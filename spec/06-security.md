@@ -19,9 +19,11 @@ repeated.
 in logs at any level, in process arguments, in environment variables, in file names, in error messages sent
 anywhere but to the authenticated caller, in crash reports, in metrics, or in any request the wallet process
 makes to the node (which can log RPC parameters, `--api-log`). Two things the node necessarily learns are outside
-this rule and are stated to users: the scripts of blocks it is asked to mine and of transactions it relays, and,
-only if the operator enables the optional scripthash accelerators, the hashes of the scripts the wallet watches
-(`04` CS-083). What a client sends in its own proxied node calls is the client's disclosure. Verified by: the canary run of `09-conformance.md` (every test wallet carries
+this rule and are stated to users: the scripts of blocks it is asked to mine and of transactions it relays; the
+wallet's unspent outpoints, which the follower must ask the node about and which identify the wallet's coins to
+anyone who can read the node's RPC log; and, only if the operator enables the optional scripthash accelerators,
+the hashes of the scripts the wallet watches (`04` CS-083). In managed mode the launcher never turns the node's
+RPC log on. What a client sends in its own proxied node calls is the client's disclosure. Verified by: the canary run of `09-conformance.md` (every test wallet carries
 recognisable canary keys and addresses; logs, `/proc/*/cmdline`, the node's API log and metrics output are
 scanned for them and the scan must find none).
 
@@ -140,6 +142,14 @@ Partial mitigations, applied where the platform supports them, and described to 
 - **SE-051** Limits of zeroing are documented, not hidden: the key types of the libraries in use are `Copy`
   (`crate:secp256k1-0.29.1/src/key.rs:57-58`, `crate:bitcoin-0.32.102/src/bip32.rs:72-74`), so copies can remain
   on the stack and in registers after the owning value is cleared.
+- **SE-053** Core accepts wallet names that are absolute paths, writes `backupwallet` to any destination and
+  reads `restorewallet` from any source (`05` §1). `rbw-walletd` cannot reach such paths under the filesystem
+  rule above, and must not be given the whole filesystem to match Core. Backup destinations and restore sources
+  are therefore handled by the launcher: the wallet process writes a backup into its own state directory and the
+  launcher moves it to the destination; the launcher copies a restore source into the walletdir, where the
+  hostile-file checks apply before it is opened. A wallet at an absolute path outside the walletdir is loadable
+  only under a directory the operator named at start; otherwise the call fails with a documented error that Core
+  does not have. This is a deliberate deviation and is listed in `11-open-questions.md`.
 - **SE-052** The shipped systemd unit adds the usual sandboxing directives and restricts `rbw-walletd`'s network
   to the node address. Platforms without these mechanisms run without them and say so at startup.
 
@@ -178,17 +188,32 @@ time, the default posture toward a wallet we did not create is suspicion:
 
 - **SE-080** Copy before first open; audit before first write; refuse the whole wallet when any record is not
   understood; never advance the best-block record past what was scanned; never touch a record of unknown type.
+- **SE-084** The pre-write copy is itself a wallet and is handled as one (`05` WF-170): outside the walletdir tree
+  so nothing lists it as a wallet, owner-only, announced to the user, never including the journal, and deleted
+  when the wallet is encrypted or its passphrase changes, so that no unencrypted copy outlives encryption.
+  After `encryptwallet` the wallet is closed and reopened, because the journal of an open wallet can still hold
+  pre-encryption pages; Core does not do this, and that residue is stated in the user documentation.
 - **SE-081** Never open a loaded `wallet.dat` through a second file descriptor in the same process (closing it
   would release the lock that keeps Core out).
-- **SE-083** Mutual exclusion with a running Bitcoin Core is tested, never assumed. Core itself briefly opens a
-  second descriptor on wallet files it inspects (`core:src/wallet/db.cpp:132-140`), and POSIX advisory locks are
-  dropped when any descriptor on the file is closed, so a wallet lock alone is not proof. Two locks are taken:
-  the datadir lock (`07`) keeps a Core from sharing our datadir, and after taking the wallet lock a child process
-  checks that it really excludes a second opener (`05` WF-174). A wallet left with a hot journal is refused, not
-  recovered (`05` WF-171).
 - **SE-082** **Mainnet-keys gate.** Until M3's exit criteria are met, `rbw-walletd` refuses to create, load or
   import private keys on mainnet. The refusal is compiled in, not a configuration default: lifting it is a
   release decision recorded in `10-milestones.md`. Watch-only wallets on mainnet are allowed from M2.
+- **SE-083** Mutual exclusion with a running Bitcoin Core is not something a file lock can prove. Core itself
+  opens and closes a second descriptor on wallet files it inspects (`core:src/wallet/db.cpp:23-73`, `:126-142`),
+  and POSIX advisory locks are dropped when any descriptor on the file is closed. Measured on Core 32.1: after
+  its own `listwalletdir`, a second process obtains an exclusive lock on a wallet Core still has loaded, and
+  Core never takes the lock back (`probe:lock-drop`; `05` §2.5). Four things stand between two writers, none sufficient alone:
+  1. the datadir lock (`07`), which only helps when Core and we would share a datadir;
+  2. the journal rule: a wallet whose `wallet.dat-journal` exists is treated as open elsewhere or left by a
+     crash, and is refused unless our own open marker shows the previous opener was us and is gone (`05` WF-171,
+     WF-172). Core keeps that file for as long as it has a wallet loaded (`probe:journal-life`);
+  3. the wallet lock, and a test that it really excludes a second opener (`05` WF-174). That test is run by a
+     helper the launcher starts: `rbw-walletd` may not exec, and doing it in-process would itself open a second
+     descriptor;
+  4. refusal of wallets on network and FUSE filesystems, where a same-host test proves nothing about another
+     host, unless the operator opts in (`05` WF-174).
+  Residual: a wallet Core has loaded and never written to since may have no journal; rule 2 then does not fire
+  and rules 3 and 4 are all that is left. Verified by: `09` CF-045.
 
 ## 11. Secrets in the project's own workflow
 
@@ -206,8 +231,10 @@ time, the default posture toward a wallet we did not create is suspicion:
 2. Unencrypted hot wallets store keys in plaintext (Core's default).
 3. The node is trusted for chain validity.
 4. Two C libraries run in the key-holding process.
-5. Third parties' unconfirmed payments can lag on large mempools (`04` §11); never treat an unconfirmed payment as
+5. The node learns which outpoints the wallet holds, and can record them if its RPC log is on.
+6. No file lock can prove that Bitcoin Core does not have the same wallet open (SE-083).
+7. Third parties' unconfirmed payments can lag on large mempools (`04` §11); never treat an unconfirmed payment as
    final in any case.
-6. iced has no screen-reader bridge today; some users cannot verify addresses in the GUI without one (`08`).
-7. The software is new. Its claim to hold funds rests on the tests of `09-conformance.md` and on outside review
+8. iced has no screen-reader bridge today; some users cannot verify addresses in the GUI without one (`08`).
+9. The software is new. Its claim to hold funds rests on the tests of `09-conformance.md` and on outside review
    at M3, not on this document.

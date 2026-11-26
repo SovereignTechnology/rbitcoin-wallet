@@ -31,6 +31,12 @@ after a duplicate check, with a reproduction on current master.
 
 Not asked for, by decision: a wallet, ZMQ, or anything the maintainers have called out of scope.
 
+### 2.1 A possible report to Bitcoin Core
+
+| # | Observation | Evidence | Status |
+|---|---|---|---|
+| C1 | Bitcoin Core 32.1 drops its own lock on every loaded SQLite wallet when `listwalletdir` runs: it checks wallet files by opening and closing a second descriptor on them (`core:src/wallet/db.cpp:23-73`, `:126-142`), and POSIX releases the process's locks on a file when any descriptor on it is closed. Afterwards a second process, a second Bitcoin Core included, can open the same wallet for writing. | `probe:lock-drop` in `conformance/probes/core-32.1/results/results.json`: `database is locked` before, an exclusive lock obtained by a second process after | Not searched for an existing report and not filed. Whether to report it, and through which channel, is the maintainer's call. Our own design no longer relies on that lock (`06` SE-083) |
+
 ## 3. To settle by measurement (before M1 closes)
 
 From `04-chain-sync.md` §11: the cost of `getrawmempool false true` at 10k, 50k and 150k transactions;
@@ -67,6 +73,8 @@ Each is in force in the documents as written. "Leaning" is the editor's view, no
 | D-j | Outside regtest the wallet does not resubmit its unconfirmed transactions to the node at load: Core adds them to its own mempool without relaying, and rbitcoin cannot accept without relaying. Mempool state is read from the node instead. | `03b` WT-706; `04a` CC-404 | resubmit (and thereby rebroadcast at every start, a privacy cost) | keep |
 | D-k | Our reader refuses some wallets Core would load: a private key that does not match its public key, inconsistent encryption records, a WAL-mode file, a hot journal. | `05` §10, decisions | load whatever Core loads | keep while the software is young; revisit at M3 |
 | D-l | The edge speaks Core's JSON-RPC envelope itself and returns the node's `result` and `error` values byte for byte inside it, instead of passing whole HTTP bodies through. | `01` TR-082 to TR-084 | whole-body pass-through, which would expose the node's envelope differences | keep |
+| D-m | A wallet named by an absolute path outside the walletdir loads only under a directory the operator named at start; backup destinations and restore sources are moved by the launcher. Core accepts any path. Reason: the wallet process is confined to the walletdir. | `06` SE-053 | give the wallet process the whole filesystem, as Core has | keep |
+| D-n | Two places where we are stricter than Core on purpose: the best-block record is lowered for the duration of an import rescan, so a crash cannot hide the import's history from a later opener (Core has that gap); and a filter-driven rescan also matches the scripts spent by unconfirmed wallet transactions, so it finds the conflicts a full scan finds (Core's fast rescan does not). | `04` CS-012, CS-042 | Core's exact behaviour, gaps included | keep |
 
 ### 5.2 Statements in the approved plan that the source contradicts
 
@@ -85,3 +93,21 @@ Corrected in the documents named. Listed so the plan is not read as still assert
 | Bitcoin-Qt shows process memory, so `getmemoryinfo` is needed | The figure is the mempool's | `08` §5 |
 | Bitcoin-Qt's PSBT dialog can combine | Sign, broadcast, copy and save only | `08-gui-parity.toml` |
 | A file lock keeps Core and us off one wallet | Core itself opens a second descriptor on wallet files, which can drop a POSIX lock; a datadir lock and a lock self-test are added | `05` WF-174, `06` SE-083 |
+
+### 5.3 What the independent review changed
+
+One reviewer who had not written the documents checked `04`, `05` and `06` against the sources and the probe
+results and reported 25 findings. All were applied or answered. The ones that changed a rule:
+
+- A file lock cannot prove Core does not have a wallet open: Core can drop its own lock. The wallet's journal
+  file is now a second signal, with an open marker to tell our own crash from someone else's (`05` WF-171,
+  WF-172; `06` SE-083).
+- Wallets on network and FUSE filesystems are refused unless the operator opts in (`05` WF-174).
+- The order of the first steps on a wallet file is fixed: raw header, journal rule, copy and audit, and only then
+  SQLite (`05` §2.1).
+- The pre-write copy has a place, a mode and a lifetime, and does not outlive encryption (`05` WF-170; `06` SE-084).
+- A disconnected block's coinbase becomes abandoned, not merely inactive (`04` CS-023).
+- The barrier re-reads the tip after the mempool step, so a transaction mined a moment ago is not shown as
+  dropped (`04` CS-060).
+- The mempool sequence number is only comparable within one node run (`04` CS-052).
+- The wallet's outpoints are named as something the node learns (`04` CS-083; `06` SE-001).

@@ -139,10 +139,17 @@ compared.
   that could create descriptor wallets (the binaries `wallet_backwards_compatibility.py` uses name the set).
 - **CF-043** **Zero unexplained writes.** Core opens and closes a wallet we wrote, with no user action. The dump
   before and after is compared; every changed record must be on the list of writes Core performs on its own
-  (`05`, load sequence). Then the same in reverse.
+  (`05`, load sequence). That list depends on the opener: its `-keypool` setting, and whether it knows the blocks
+  the wallet's coinbase transactions are in (an opener whose chain lacks them abandons those coinbases; the
+  chainless `bitcoin-wallet` tool does not update transaction state at all, `core:src/wallet/wallet.cpp:1210-1214`).
+  The comparison is run with both set equal. Then the same in reverse.
 - **CF-044** **Old Core reads ours** down to the oldest release still in maintenance at the time of the test.
-- **CF-045** **Locking.** While one side has a wallet loaded, the other must fail to open it with the documented
-  error; tested both ways, and again after `listwalletdir` and `backupwallet` have run on the loaded side.
+- **CF-045** **Locking.** While one side has a wallet loaded, the other must refuse to open it; tested both ways,
+  and again after `listwalletdir`, `backupwallet` and a `loadwallet` by absolute path have run on the loaded
+  side. The test runs in three layouts, because the datadir lock only helps in the first: a shared datadir; a
+  `-walletdir` outside either program's datadir; a wallet named by absolute path. It also records, as a
+  measurement, whether a third process can take an exclusive lock on a wallet Core has loaded after Core's
+  `listwalletdir` (`probe:lock-drop`).
 - **CF-046** **Crash safety.** `kill -9` of `rbw-walletd` at random points during a scripted workload, then Core
   must open the wallet and pass CF-041 for the operations that had been acknowledged.
 - **CF-047** **Encryption.** A wallet encrypted by either side unlocks with the same passphrase on the other;
@@ -188,8 +195,8 @@ fetch step, offline run), and has a Core control run of the same scenario.
 | Rust harnesses | a crate that spawns `bitcoind` (corepc-node, the `bitcoind` crate) starts our launcher instead, unmodified | M1 |
 | bisq-musig testenv | its test suite with our launcher as `BITCOIND_EXEC`, without the lab's faucet shim | M1 |
 | cdk, ldk-server, rust-lightning integration tests | their regtest suites | M1 |
-| joinmarket-ng | its own e2e on the `descriptor_wallet` backend, regtest then signet | M1 regtest, M2 signet |
-| JoinMarket 0.9.12 | descriptor-wallet path: sync, coinjoin on regtest | M2 |
+| joinmarket-ng (goal G8) | its own e2e on the `descriptor_wallet` backend, unpatched: regtest, then signet, then a mainnet watch-only sync | M1 regtest; M2 signet and mainnet |
+| JoinMarket 0.9.12, `joinmarket-clientserver` (goal G8) | its Bitcoin Core interface with a descriptor wallet, unpatched: sync, coinjoin, sweep, reorg, restart on regtest; then signet and a mainnet watch-only sync. Its own test suite creates legacy wallets, which Core 30 and later cannot, so the lab drives it with a descriptor wallet as its production setup does | M1 regtest; M2 signet and mainnet |
 | Sparrow (Bitcoin Core server type), Specter (Core connection), Liana (bitcoind backend), Electrum Personal Server | create or import a watch-only wallet, sync, receive, build a PSBT | M2 |
 | Jam, Fully Noded | wallet control through the RPC | M3 |
 | Eclair | needs the ZMQ publisher as well | M3 |

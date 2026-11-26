@@ -16,7 +16,7 @@ It covers the plan's T4 row (plan:54) and the wallet-file safety rails (plan:164
 
 | Notation | Meaning | Source |
 |---|---|---|
-| `u8` | 1 byte | core:src/serialize.h:251 |
+| `u8` | 1 byte | core:src/serialize.h:250 |
 | `i32`, `u32` | 4 bytes, little-endian | core:src/serialize.h:65-69, 253-254 |
 | `i64`, `u64` | 8 bytes, little-endian | core:src/serialize.h:75-79, 255-256 |
 | `bool` | 1 byte, 0 or 1 | core:src/serialize.h:279 |
@@ -107,8 +107,9 @@ Verified by: `wallet_multiwallet.py` (core:test/functional/wallet_multiwallet.py
 - Core never deletes unknown files in a wallet directory. A restore leaves a stray file in place
   (core:test/functional/wallet_backup.py:132-139).
 
-**WF-003** We MUST treat `wallet.dat` and `wallet.dat-journal` as one unit for every copy, move and backup that
-happens outside the SQLite API. Verified by: probe:journal-life, probe:kill9.
+**WF-003** We MUST treat `wallet.dat` and `wallet.dat-journal` as one unit. Outside the SQLite API, we MUST NOT
+copy, move or back up `wallet.dat` while a `wallet.dat-journal` exists (WF-171). Verified by: probe:journal-life,
+probe:kill9.
 
 ### 1.4 How `listwalletdir` finds wallets
 
@@ -130,7 +131,7 @@ It reads the file through a separate `std::ifstream` and closes it again (core:s
 RPC adds a warning only for `bdb` entries (core:src/wallet/rpc/wallet.cpp:172-182).
 
 **WF-004** Our `listwalletdir` MUST use the same walk and the same `IsSQLiteFile` test. It MUST NOT open the
-`wallet.dat` of a wallet this process has loaded; it reports those from memory instead (see WF-171).
+`wallet.dat` of a wallet this process has loaded; it reports those from memory instead (see WF-177).
 Verified by: `wallet_multiwallet.py` (core:test/functional/wallet_multiwallet.py:87, 113-118, 181-205), probe:lock-drop.
 
 ### 1.5 `settings.json`, `load_on_startup`, `-wallet=`
@@ -237,6 +238,27 @@ Core's composed error string. Verified by: `wallet_backup.py` (core:test/functio
 - With step 11, Core **writes** to a file that has a SQLite header and the right application id but no `main`
   table: it creates the table and stamps both header fields.
 
+SQLite itself acts on the file at the first read, before any statement of ours can check it:
+
+- It plays back a hot journal when it first takes a shared lock
+  (crate:libsqlite3-sys-0.38.2/sqlite3/sqlite3.c:64859, 64887, 64961). A journal is hot when it exists, no
+  process holds a RESERVED or greater lock, the database is not empty, and the journal's first byte is not 0
+  (crate:libsqlite3-sys-0.38.2/sqlite3/sqlite3.c:64708-64718).
+- It switches to WAL on its own when header byte 19 is 2 (crate:libsqlite3-sys-0.38.2/sqlite3/sqlite3.c:76462-76484).
+
+**WF-019** Opening an existing wallet MUST follow this order:
+
+0. Apply the filesystem rule of WF-174 (`statfs` on the wallet directory).
+1. Read the raw header bytes of `wallet.dat` with plain file I/O, before any SQLite handle on it exists, and
+   close that descriptor before SQLite opens the file. Check bytes 0-15, 18-19, 60-63 and 68-71 (WF-020, WF-024).
+   This is the only moment a plain open of the file is allowed, because we hold no lock on it yet (WF-177).
+2. Apply the journal rule (WF-171).
+3. Make the copy and run the audit (WF-170).
+4. Only then call `sqlite3_open_v2` on the original (WF-021, WF-023).
+
+No step may be skipped or reordered. A failure at any step refuses the wallet before SQLite has touched the
+original. Verified by: probe:restore-hostile, probe:kill9.
+
 ### 2.2 Verification on open
 
 `Verify` runs only when `DatabaseOptions::verify` is set (core:src/wallet/sqlite.cpp:712). The default is true
@@ -334,17 +356,45 @@ core:test/functional/wallet_backup.py:94-102).
 - SQLite coordinates connections within one process through its own per-inode table
   (crate:libsqlite3-sys-0.38.2/sqlite3/sqlite3.c:41403-41419). Only connections made through the same SQLite
   library instance share that table.
-- Core itself opens and closes `wallet.dat` through `std::ifstream` in `IsSQLiteFile`, from `ListDatabases` and
-  `MakeDatabase` (core:src/wallet/db.cpp:132-140; core:src/wallet/walletdb.cpp:1345). Whether that releases the
-  SQLite lock of a wallet Core has loaded is unverified (U-3, probe:lock-drop).
+- Core itself opens and closes `wallet.dat` through `std::ifstream` in `IsSQLiteFile`
+  (core:src/wallet/db.cpp:129-141), and through another `std::ifstream` in `IsBDBFile` (core:src/wallet/db.cpp:94-117).
+  Two paths reach them while a wallet is loaded:
+  - `listwalletdir`: `ListDatabases` runs both checks on every `<dir>/wallet.dat` under the wallet directory,
+    loaded wallets included (core:src/wallet/db.cpp:23-73).
+  - `loadwallet`: the "already loaded" check compares only the name string (core:src/wallet/rpc/wallet.cpp:268-271),
+    and the loading set does too (core:src/wallet/wallet.cpp:374-385). The same wallet named another way, for
+    example by its absolute path, reaches `MakeDatabase` (core:src/wallet/wallet.cpp:2996-3005), which runs both
+    checks on the file before it tries to open it (core:src/wallet/walletdb.cpp:1342-1345).
+- **Why a lock alone is not enough.** Take this sequence:
+  1. Core runs with `-walletdir=/W`, outside any datadir we lock, and has wallet `/W/x` loaded.
+  2. `listwalletdir`, or a `loadwallet` by another name, closes a second descriptor on `/W/x/wallet.dat`. By the
+     POSIX rule quoted above, that close can drop Core's own lock.
+  3. SQLite in Core still believes it holds the lock, because exclusive mode never asks for it again.
+  4. We take the exclusive lock successfully.
+  5. WF-174's check from a second process fails to lock, because we now hold the lock, so the check passes.
+  6. Both programs write the same file.
+
+  Measured on Bitcoin Core 32.1 (`probe:lock-drop`, default wallet directory): with a wallet loaded, a second
+  process is refused (`database is locked`); after Core's own `listwalletdir`, the same second process obtains
+  an EXCLUSIVE lock on that wallet, and still does after Core has written to it again and after a
+  `loadwallet` of the same name (which fails with -35). Core does not take the lock back. Throughout, the
+  journal file exists with a zeroed header. The rails that stand against this are the journal rule (WF-171 with the open
+  marker of WF-172), the filesystem rule (WF-174) and the datadir lock where Core and we share a datadir (WF-150).
+  None of them is sufficient alone; see the residual in WF-171.
 - Journal: Core never changes `journal_mode`, so the SQLite default rollback journal is used unless the file
   header says WAL. When header byte 19 equals 2, SQLite opens the file in WAL mode on its own
   (crate:libsqlite3-sys-0.38.2/sqlite3/sqlite3.c:76462-76484). WAL is a property stored in the file: one writer
   setting it would move Core to WAL as well.
 - In exclusive locking mode with a rollback journal, a finished write transaction keeps the journal file and
-  zeroes its header instead of deleting it (crate:libsqlite3-sys-0.38.2/sqlite3/sqlite3.c:61692-61696). This
-  matches the file note "usually created at start and deleted on shutdown" (core:doc/files.md:98). Whether it is
-  deleted at close is unverified (U-2).
+  zeroes its header instead of deleting it (crate:libsqlite3-sys-0.38.2/sqlite3/sqlite3.c:61692-61696).
+  - Only the 28-byte header is zeroed; the rest of the file is left as it was. Truncation happens only with a
+    `journal_size_limit`, which defaults to -1, meaning no limit (crate:libsqlite3-sys-0.38.2/sqlite3/sqlite3.c:60978-60988,
+    61001-61005, 16808-16815, 64671).
+  - The journal holds each page's content as it was before the transaction changed it
+    (crate:libsqlite3-sys-0.38.2/sqlite3/sqlite3.c:59645-59647). After commit, those old page images stay in the file.
+  - Measured on Core 32.1 (probe:journal-life, `conformance/probes/STATUS.md:64`): `wallet.dat-journal` exists
+    while the wallet is loaded and is gone after a clean stop. This matches the file note "usually created at start
+    and deleted on shutdown" (core:doc/files.md:98).
 - `synchronous`: Core leaves the SQLite default, which is FULL (2) unless built with `SQLITE_EXTRA_DURABLE`
   (crate:libsqlite3-sys-0.38.2/sqlite3/sqlite3.c:18444-18469). It sets OFF only for `-unsafesqlitesync`.
 
@@ -454,7 +504,10 @@ The type-string prefixes (`cs(len)` followed by ASCII), for searching raw dumps:
 | bestblock_nomerkle | `12 62657374626c6f636b5f6e6f6d65726b6c65` | | |
 
 **WF-040** Our codec MUST produce byte-identical keys and values for every record we write, and MUST reject
-non-canonical CompactSizes and trailing bytes in any field it parses. Verified by: roundtrip, probe:create-default.
+non-canonical CompactSizes and trailing bytes in any field it parses. Rejecting trailing bytes is stricter than
+Core: `LoadRecords` never checks that a value was fully consumed (core:src/wallet/walletdb.cpp:486-505). So a file
+from a future Core that appends fields to a record is refused by us. This is a deliberate deviation (§10.3).
+Verified by: roundtrip, probe:create-default.
 
 ---
 
@@ -787,14 +840,29 @@ State encoding (core:src/wallet/transaction.h:87-125):
 Load (core:src/wallet/walletdb.cpp:1019-1088):
 
 - The tx is decoded together with its witness variants (§4.7).
-- **A key txid that differs from the decoded tx's txid gives `NEED_RESCAN`, not refusal**
-  (core:src/wallet/walletdb.cpp:1033-1035).
+- A key txid that differs from the decoded tx's txid has two outcomes, depending on the variants:
+  - **No `wtxvariant` record under the key's txid**: `NEED_RESCAN`, not refusal (core:src/wallet/walletdb.cpp:1033-1035).
+  - **At least one variant there**: `CORRUPT`. Variants are read by the key's txid
+    (core:src/wallet/walletdb.cpp:1032, 992-994). The constructor then throws `variant txid does not match wallet
+    txid` (core:src/wallet/transaction.h:248-253), and `Error: Corrupt tx record found: ...` catches it
+    (core:src/wallet/walletdb.cpp:1045-1047).
+
+  Core 32.1 writes at least one variant for every tx, the canonical one included (core:src/wallet/walletdb.cpp:99-107;
+  probe:create-default, `conformance/probes/STATUS.md:36`). So for a file Core 32.1 wrote, a key/txid mismatch is
+  `CORRUPT`. `NEED_RESCAN` remains only for a `tx` record that has no variants, such as one written by an older release.
 - A transaction already present gives `Error: Corrupt transaction found. ...`, i.e. `CORRUPT`
   (core:src/wallet/walletdb.cpp:1041-1044; core:src/wallet/wallet.cpp:1203-1209).
 - With a chain, `updateState` turns Confirmed or BlockConflicted into Inactive when the block is not in the active
   chain, in memory (core:src/wallet/transaction.cpp:30-53).
-- After all txs are loaded, every inactive coinbase is abandoned, which writes (core:src/wallet/walletdb.cpp:1080-1086;
-  core:src/wallet/wallet.cpp:1342-1366, 1402-1424).
+- After all txs are loaded, every inactive coinbase is abandoned, which writes (core:src/wallet/walletdb.cpp:1079-1085;
+  core:src/wallet/wallet.cpp:1342-1366, 1402-1424). The abandon recurses to every wallet tx that spends it
+  (core:src/wallet/wallet.cpp:1367, 1419-1430). This happens inside `LoadTxRecords`, before the `LOAD_OK` gate
+  (core:src/wallet/walletdb.cpp:1193).
+  - "Inactive" depends on the opener. With a chain, `LoadToWallet` runs `updateState`
+    (core:src/wallet/wallet.cpp:1212-1213), so a stored Confirmed coinbase whose block that node lacks, or has
+    outside its active chain, becomes Inactive and is abandoned. A node still syncing below that block is such a node.
+  - Without a chain, as in `bitcoin-wallet info`, `updateState` is skipped, so only coinbases already stored as
+    Inactive and not abandoned are abandoned.
 - Any tx with `nOrderPos == -1`, i.e. no `"n"`, sets `any_unordered` (core:src/wallet/walletdb.cpp:1037-1039).
   `ReorderTransactions` then runs (core:src/wallet/walletdb.cpp:1199-1200; core:src/wallet/wallet.cpp:925-980):
   - unordered txs are numbered in `nTimeReceived` order, and each is written;
@@ -804,9 +872,9 @@ Load (core:src/wallet/walletdb.cpp:1019-1088):
 | Id | Requirement | Verified by |
 |---|---|---|
 | **WF-062** | Write the value byte-identically to Core: field order, the legacy dummies, and the sorted `map`. Every tx we write MUST carry `"n"`, and `nTimeSmart` whenever it is non-zero | probe:tx-encoding, roundtrip |
-| **WF-063** | Our reader MUST refuse unknown `string_values` keys and unknown `msgs_reqs` types (as Core does). It MUST refuse a key/txid mismatch (stricter than Core's rescan) | roundtrip with a tampered copy |
+| **WF-063** | Our reader MUST refuse unknown `string_values` keys and unknown `msgs_reqs` types (as Core does). It MUST refuse a key/txid mismatch: as Core does when a variant exists, and stricter than Core's rescan when none does | roundtrip with a tampered copy |
 | **WF-064** | Preserve Unrecognized states byte for byte | roundtrip |
-| **WF-065** | We MUST NOT leave an inactive, non-abandoned coinbase in the file. Core would rewrite it as abandoned | `wallet_reorgsrestore.py`, probe:load-writes |
+| **WF-065** | We MUST NOT leave a coinbase stored as Inactive and not abandoned in the file; Core would rewrite it as abandoned. This does not prevent W8 for a stored Confirmed coinbase: whether Core abandons that depends on the opener's chain (§7.3 W8) | `wallet_reorgsrestore.py`, probe:load-writes |
 
 ### 4.7 `wtxvariant` (new in the 32.x series)
 
@@ -828,13 +896,33 @@ Load (core:src/wallet/walletdb.cpp:988-1017):
 - Each must match the tx record's txid, else `variant txid does not match wallet txid`
   (core:src/wallet/transaction.h:253).
 - All of these are `CORRUPT`. Variants with no `tx` record are never read.
-- The canonical variant is the confirmed one; otherwise the one with a witness and the least weight
-  (core:src/wallet/transaction.cpp:98-108). Recomputing it can rewrite the `tx` record
-  (core:src/wallet/transaction.cpp:80-91).
+- The canonical variant is the confirmed one (core:src/wallet/transaction.cpp:69-75). Otherwise it is the result of
+  `RecomputeCanonical`. Recomputing it can rewrite the `tx` record (core:src/wallet/transaction.cpp:80-91).
+
+```
+    m_canonical_wtxid = std::ranges::min_element(m_txs, std::less{}, [](const auto& entry) {
+                            return std::make_pair(!entry.second->HasWitness(), GetTransactionWeight(*entry.second));
+                        })->first;
+```
+(core:src/wallet/transaction.cpp:105-107)
+
+How the canonical variant is chosen:
+
+- `m_txs` is a `std::map<Wtxid, CTransactionRef>` (core:src/wallet/transaction.h:423).
+- The key is `(!HasWitness, weight)`. A variant with a witness wins; among those, the least weight wins.
+- `min_element` returns the first minimal element in iteration order. A tie therefore goes to the variant with the
+  **lowest wtxid**.
+- `Wtxid` comparison is the defaulted `<=>` (core:src/primitives/transaction_identifier.h:35). For the wrapped
+  `uint256` that is lexicographic over the 32 bytes in memory order (core:src/uint256.h:64-68). This is the reverse
+  of the hex shown by RPCs (core:src/uint256.cpp:11-17).
+- A taproot key-path re-sign with the same sighash type does not change the weight: a key-path signature is 64 bytes, or 65 with an explicit sighash byte
+  (core:src/script/interpreter.cpp:1736). Such variants tie, and the lowest wtxid decides.
 - `gettransaction` and related RPCs expose the variants as `alternate_wtxids` (core:doc/release-notes.md:226-229).
 
 **WF-066** We MUST read and write `wtxvariant` records as Core does, including one record for the canonical
-variant, and MUST pick the canonical variant by Core's rule. Verified by: probe:tx-encoding.
+variant. We MUST pick the canonical variant by Core's rule: the confirmed variant if any; otherwise the minimum of
+`(!HasWitness, weight)`, with ties going to the lowest wtxid in memory byte order. Verified by: probe:tx-encoding,
+with a taproot key-path re-sign pair.
 
 ### 4.8 `name`, `purpose`, `destdata`
 
@@ -890,8 +978,11 @@ Verified by: probe:destdata, `wallet_avoidreuse.py`.
 
 - `ReadBestBlock` prefers a non-empty `bestblock` and otherwise reads `bestblock_nomerkle`
   (core:src/wallet/walletdb.cpp:193-197).
-- Locator entries run from the tip back: the first ten steps are 1, then the step doubles, ending at genesis
-  (core:src/chain.cpp:26-43).
+- Locator entries run from the tip back, ending at genesis. The step doubles only once `have.size() > 10`, and that
+  test runs after the next height has already been computed (core:src/chain.cpp:33-40). So the first **eleven**
+  steps are 1, giving twelve consecutive heights, and then the steps are 2, 4, 8 and so on.
+  - Example: at height 106 the entries are 106-95, then 93, 89, 81, 65, 33 and 0, which is 18 hashes. This matches
+    the measured count (probe:locator, `conformance/probes/STATUS.md:71`).
 - The cross-chain check uses the last entry (core:src/wallet/wallet.cpp:3246).
 
 **WF-068** We MUST write `bestblock` as the empty locator and `bestblock_nomerkle` with `LocatorEntries` exactly,
@@ -981,7 +1072,7 @@ Unlock (core:src/wallet/wallet.cpp:626-645, 3438-3451; core:src/wallet/scriptpub
 3. `SetupWalletGeneration()`. This generates a **new seed and a new set of 8 active descriptors**, unless the wallet
    is blank or has private keys disabled (core:src/wallet/wallet.cpp:3726-3736, 3650-3674). The old descriptors
    stay, inactive.
-4. Lock, then `VACUUM`.
+4. Lock, then `VACUUM`. The journal can keep pre-encryption pages after this; we close and reopen (WF-178).
 
 `walletpassphrasechange` re-encrypts the master key with a newly calibrated count and **keeps the same salt**
 (it copies the record: core:src/wallet/wallet.cpp:570, 647-677).
@@ -1096,7 +1187,7 @@ The enum values are in core:src/wallet/walletdb.h:45-57. When several errors occ
 | Result | Value | Raised at | User-visible text (core:src/wallet/wallet.cpp:2416-2454) | Load continues? |
 |---|---|---|---|---|
 | LOAD_OK | 0 | | | yes |
-| NEED_RESCAN | 1 | tx key ≠ txid (walletdb.cpp:1033-1035) | `Error reading %s! Transaction data may be missing or incorrect. Rescanning wallet.` | yes, full rescan; post-load writes skipped |
+| NEED_RESCAN | 1 | tx key ≠ txid, only when no `wtxvariant` exists under the key's txid (walletdb.cpp:1033-1035); with a variant it is CORRUPT (§4.6) | `Error reading %s! Transaction data may be missing or incorrect. Rescanning wallet.` | yes, full rescan; post-load writes skipped |
 | EXTERNAL_SIGNER_SUPPORT_REQUIRED | 3 | walletdb.cpp:1151-1156 | `... External signer wallet being loaded without external signer support compiled` | no |
 | NONCRITICAL_ERROR | 4 | `orderposnext` unreadable (walletdb.cpp:1066-1071) | `Error reading %s! All keys read correctly, but transaction data or address metadata may be missing or incorrect.` | yes; post-load writes skipped |
 | TOO_NEW | 5 | unknown mandatory flag | `Error loading %s: Wallet requires newer version of Bitcoin Core` | no |
@@ -1104,7 +1195,7 @@ The enum values are in core:src/wallet/walletdb.h:45-57. When several errors occ
 | LOAD_FAIL | 7 | `wkey` (legacy path, walletdb.cpp:734-740); a write failure during reorder (wallet.cpp:955-956, 973-974) | `Error loading %s` | no |
 | UNEXPECTED_LEGACY_ENTRY | 8 | walletdb.cpp:549-554 | `Unexpected legacy entry in descriptor wallet found. ...` | no |
 | LEGACY_WALLET | 9 | walletdb.cpp:456-460 | `Error loading %s: Wallet is a legacy wallet. ...` | no |
-| CORRUPT | 10 | every other failure: per-record strings in §4; any exception (walletdb.cpp:1179-1189); upgrade failure (1204-1208) | `Error loading %s: Wallet corrupted` | no |
+| CORRUPT | 10 | every other failure: per-record strings in §4, including tx key ≠ txid when a variant exists (transaction.h:248-253, walletdb.cpp:1045-1047); any exception (walletdb.cpp:1179-1189); upgrade failure (1204-1208) | `Error loading %s: Wallet corrupted` | no |
 
 These sit beside other failures:
 
@@ -1128,7 +1219,7 @@ The input file has no hot journal, and no user action follows the load.
 | W5 | `tx` × k and `orderposnext` | any tx without `"n"` | yes | WF-062 |
 | W6 | lhcache records and `flags` | bit 2 clear and the wallet unlocked | yes | WF-058, WF-120 |
 | W7 | `mkey` erased | private keys disabled, `mkey` present, no ckeys | yes | never write that state |
-| W8 | `tx` (abandon) | inactive non-abandoned coinbase | yes | WF-065 |
+| W8 | `tx` (abandon) for the coinbase and every wallet tx spending it | a coinbase that is Inactive after `updateState`: stored as Inactive and not abandoned, or stored Confirmed in a block the opener's chain lacks or has outside its active chain (§4.6) | yes | WF-065 avoids the first case. The second is **unavoidable**: it depends on the opener's chain, not the file. A chainless opener (`bitcoin-wallet info`) hits only the first case |
 | W9 | `walletdescriptor` for **every active descriptor** (one transaction each), plus cache records for new indices | **always**; top-up writes the descriptor unconditionally (scriptpubkeyman.cpp:1100-1107, 1162) | no, if `range_end ≥ next_index + keypool` and the string equals Core's; otherwise yes | WF-051, WF-131 |
 | W10 | `tx`, `wtxvariant`, `orderposnext`, `bestblock*` from the rescan; `bestblock*` every interval (wallet.cpp:1935-1936, 1971, 1990-1994) and at the end (wallet.cpp:3345) | the stored locator's fork is not the tip | yes | WF-132 |
 | W11 | `tx` metadata | a state-index change from mempool sync, e.g. Inactive → InMempool (transaction.cpp:69-75, 89-91; wallet.cpp:3362-3370), or a different canonical variant | bytes identical for Inactive ↔ InMempool; changed for a new canonical variant | WF-066 |
@@ -1141,9 +1232,9 @@ change even when no record does: the SQLite header's change counter is the first
 
 | Id | Requirement | Verified by |
 |---|---|---|
-| **WF-130** | The test "Core opens and closes our wallet with zero writes" MUST be specified as **zero record-level changes**: the sorted record sets from `bitcoin-wallet dump` before and after are equal. It MUST NOT be a file hash or mtime comparison, and W1, W9 and W12 are expected | probe:load-writes |
+| **WF-130** | The test "Core opens and closes our wallet with zero writes" MUST be specified as **zero record-level changes**: the sorted record sets from `bitcoin-wallet dump` before and after are equal. It MUST NOT be a file hash or mtime comparison, and W1, W9 and W12 are expected. W8 is an allowed change when the opener lacks the coinbase's block; the test SHOULD use an opener whose active chain contains every block the wallet records. The expected record set depends on the opener's `-keypool`: W9 leaves records unchanged only when every active ranged descriptor has `range_end ≥ next_index + <opener's -keypool>` (scriptpubkeyman.cpp:1121, 1161-1162). The test MUST record the opener's `-keypool`. Core's functional framework writes `keypool=1` (core:test/functional/test_framework/util.py:541) | probe:load-writes |
 | **WF-131** | Before releasing a wallet, every active ranged descriptor MUST satisfy `range_end ≥ next_index + 1000` (Core's default `-keypool`), with its cache complete | probe:keypool |
-| **WF-132** | Write `bestblock_nomerkle` only for a block that every descriptor's scripts, over its whole range, have been scanned through (Core trusts it and rescans only from the fork, wallet.cpp:3262-3271) | probe:load-writes, `wallet_reorgsrestore.py` |
+| **WF-132** | Write `bestblock_nomerkle` only for a block that every descriptor's scripts have been scanned through, **over each range as it was when that block was scanned**. That is Core's meaning of the record. Core extends ranges to its own `-keypool` at load (wallet.cpp:3219) and on use (scriptpubkeyman.cpp:1171-1191), then rescans only from the locator fork, and only if the tip differs (wallet.cpp:3262-3281). It does not rescan blocks for indices added later. So the WF-131 extension at release does not oblige us to rescan; scripts it adds are covered from the next block on, as in Core | probe:load-writes, `wallet_reorgsrestore.py` |
 
 ---
 
@@ -1163,7 +1254,15 @@ change even when no record does: the SQLite header's change counter is the first
 **WF-150** We MUST take `.lock` in our network datadir and blocks directory with the same mechanism and message.
 Before opening a wallet we MUST also refuse when the wallet directory is the wallet directory of a datadir whose
 `.lock` another process holds (a probe with `F_GETLK`, never `F_SETLK` on a foreign lock file). This is a decision,
-because Core's own wallet lock may be dropped (U-3). Verified by: `feature_filelock.py`, probe:lock-drop.
+because Core's own wallet lock may be dropped (§2.5, U-3). Verified by: `feature_filelock.py`, probe:lock-drop.
+
+Scope of WF-150:
+
+- **Covers** only a Core whose wallet directory lies inside a datadir we can find and test, that is, a datadir we
+  share or a `wallets/` beside its `.lock`.
+- **Does not cover** a Core started with `-walletdir` outside any datadir, because nothing there holds a `.lock`
+  (§1.3). It also does not cover a Core whose datadir we do not know. In those cases only WF-171, WF-172 and WF-174
+  stand between two writers.
 
 ---
 
@@ -1218,7 +1317,7 @@ Its errors are tested in core:test/functional/tool_wallet.py:248-322.
 | Candidate (plan:164-169) | Verdict | Grounds |
 |---|---|---|
 | Pre-write audit of a wallet we did not last write | **keep** | Core tolerates states we must not build on: unknown ids, Unrecognized tx states, tampered key/pubkey pairs (§4) |
-| Copy before open (journal recovery is a write) | **keep, corrected**: copy `wallet.dat` **and** `wallet.dat-journal` together, and open the copy read-only first | §1.3; a hot journal holds the rollback data; Core also writes at open (W1-W3) |
+| Copy before open (journal recovery is a write) | **keep, corrected**: copy `wallet.dat` only, after the journal rule has passed (WF-019, WF-171); audit the copy first | §1.3; a journal at all means another opener or a crash (WF-171); Core also writes at open (W1-W3) |
 | Last-writer detection by a sidecar outside `wallet.dat` | **keep, specified** | Core never touches or lists a stray file inside a wallet directory (§1.3, §1.4). The sidecar MUST hold a hash of the sorted record set as we left it; any difference means another writer |
 | Refuse on an unparsed descriptor, undecodable tx, legacy record, unknown mandatory flag | **keep** | Core does the same: UNKNOWN_DESCRIPTOR, CORRUPT, UNEXPECTED_LEGACY_ENTRY, TOO_NEW (§7.2) |
 | Never advance `bestblock` unless every descriptor was scanned | **keep** | WF-132 |
@@ -1227,20 +1326,39 @@ Its errors are tested in core:test/functional/tool_wallet.py:248-322.
 | Rollback journal only, never WAL | **keep, strengthened**: refuse WAL files | WAL is a file property (§2.5) |
 | Treat a file given to `restorewallet` as hostile | **keep, specified** | Core checks only the header, the `main` table name and `integrity_check`; it creates `main` if absent (§2.1-2.2) |
 | Explicit open flags and absolute paths | **keep** | WF-021 |
-| Filesystems without working advisory locks | **keep as a self-test** | locks are advisory POSIX locks (§2.5); Core has no detection |
+| Filesystems without working advisory locks | **keep, strengthened**: refuse network and FUSE filesystems unless the operator opts in, then run a self-test | locks are advisory POSIX locks (§2.5); a same-host test proves nothing about another host; Core has no detection |
 
 ### 10.2 Rails as requirements
 
 | Id | Requirement | Verified by |
 |---|---|---|
-| **WF-170** | Before the first write to any wallet whose record-set hash differs from our sidecar, or that has no sidecar: (1) copy `wallet.dat`, and the journal if present, to a backup; (2) open the copy; (3) run every check in §4-§6 plus WF-060, WF-061, WF-063 and WF-101; (4) refuse on any failure. Only then open the original | roundtrip with tampered copies |
-| **WF-171** | When `wallet.dat-journal` exists with a non-zero header (hot), refuse and report it. MUST NOT let SQLite roll back the original. The user or Core decides | probe:kill9 |
-| **WF-172** | Keep the sidecar `<wallet dir>/.rbw-state` (name fixed here). It holds the SHA-256 of the sorted dump record lines at our last close and our version. It is written after a clean close with temp file, fsync and rename. A sidecar that does not match is no proof of tampering, only of another writer; it triggers WF-170 | probe:load-writes |
+| **WF-170** | Before the first write to any wallet whose record-set hash differs from our sidecar, or that has no sidecar: (1) copy `wallet.dat` alone, never the journal (WF-171 has already refused when one exists, except in its own-crash case); (2) open the copy and apply WF-173; (3) run every check in §4-§6 plus WF-060, WF-061, WF-063 and WF-101; (4) refuse on any failure. Only then open the original (WF-019). **Where the copy goes:** outside the wallet directory tree, under our own network datadir, in a directory of its own (`<network datadir>/rbw-wallet-copies/`, mode 0700). The file has mode 0600 and a name that is never `wallet.dat` (`<escaped wallet name>-<UTC time>.sqlite`). The reason: Core's `listwalletdir` lists any directory under the wallet directory that holds a `wallet.dat` (core:src/wallet/db.cpp:33-40). When the wallet directory is the network datadir itself, because `wallets/` does not exist (core:src/wallet/walletutil.cpp:24-30), the copy directory lies inside the walk; it is still never listed, because the walk lists only directories holding `wallet.dat`, and regular files only at depth 0 (core:src/wallet/db.cpp:33-57). **Reporting:** the copy MUST be reported with a log line giving its path when made, and its path in the wallet's status output. **Deletion:** the copy MUST be deleted once an `encryptwallet` or `walletpassphrasechange` of that wallet has committed, because an unencrypted or old-passphrase copy must not outlive it. The user MAY delete it at any time; nothing depends on it. **Own crash:** in the own-crash case of WF-171, the copy is taken after SQLite's recovery, through the SQLite backup API on our own connection (WF-006), never by a plain file copy, and it is audited before any write | roundtrip with tampered copies |
+| **WF-171** | A `wallet.dat-journal` that exists **at all**, whatever its header, means another program has this wallet open, or one crashed. Core keeps the file for as long as it has the wallet loaded and removes it at a clean stop (probe:journal-life, `conformance/probes/STATUS.md:64`; §2.5). We MUST refuse the wallet and report why, unless one of two things holds. **(a)** The open marker of WF-172 names a previous opener that was us and whose process is gone. We then proceed, and SQLite's playback of a hot journal at our first read is the recovery of our own crash. **(b)** The operator passed `-rbwforcejournal=<wallet name>` after confirming that no Core or other program has the wallet open. In every other case we MUST NOT let SQLite read the original. Why it matters: if Core's lock has been dropped (§2.5) while Core is mid-transaction, the journal looks hot to us, because it exists, no lock is visible and its first byte is not 0 (crate:libsqlite3-sys-0.38.2/sqlite3/sqlite3.c:64708-64718). Our first read would then roll back Core's transaction (crate:libsqlite3-sys-0.38.2/sqlite3/sqlite3.c:64887, 64961). **Residual:** SQLite creates the journal only at the first page write of a transaction (crate:libsqlite3-sys-0.38.2/sqlite3/sqlite3.c:65670-65681), so a wallet Core has loaded and not written to since has no journal. Every load writes when the wallet has at least one active descriptor (W9: core:src/wallet/wallet.cpp:2630-2638, 3219; core:src/wallet/scriptpubkeyman.cpp:1100-1107, 1161-1162). The wallets that can sit loaded in Core with no journal are therefore: those with no active descriptor, such as a blank wallet (which holds only flags, version and the best-block records: probe:create-default, `conformance/probes/STATUS.md:36`) or one holding only inactive imported descriptors; and those whose top-up returns before writing the descriptor because expansion needs private keys it does not have (core:src/wallet/scriptpubkeyman.cpp:1137-1138). Both also require that no rescan ran (core:src/wallet/wallet.cpp:3281) and that no tx or block write happened (W8, W10, W11, W13). For those, this rule does not fire, and WF-174 and WF-150 are all that is left (`06-security.md` SE-083) | probe:kill9, probe:journal-life, probe:lock-drop |
+| **WF-172** | Keep the sidecar `<wallet dir>/.rbw-state` (name fixed here), with two parts. **Record-set hash:** the SHA-256 of the sorted dump record lines at our last clean close, and our version. A hash that does not match is no proof of tampering, only of another writer; it triggers WF-170. **Open marker:** our pid, the process start time, the boot id, the hostname and the wallet path. It is written before `sqlite3_open_v2` on the original and cleared at a clean close. Every write uses a temp file, fsync and rename. On open with a journal present (WF-171), the marker shows our own crash only when: the hostname matches; the boot id matches and no process with that pid and start time exists, or the boot id differs; and the path matches. A different hostname means the directory is shared with another host, and is refused. **Size:** the sidecar MUST stay under 4096 bytes. For the default wallet `""` it sits at depth 0 of the wallet directory, where Core's walk calls `IsBDBFile` on it (core:src/wallet/db.cpp:41, 50), and `IsBDBFile` returns without opening a file under 4096 bytes (core:src/wallet/db.cpp:98-103) | probe:load-writes, probe:kill9 |
 | **WF-173** | Hostile-file check on `restorewallet`, on loading any wallet we did not create, and on `createfromdump` input. The file MUST pass all of these, or is refused: `sqlite_master` holds exactly `table main` with Core's SQL text and its automatic index `sqlite_autoindex_main_1`, nothing else (no triggers, views, other tables or indexes); header bytes 18/19 = `01 01`; `application_id` and `user_version` as in §2.4; the open settings of WF-029; `integrity_check` = ok; every key and value has storage class BLOB | probe:restore-hostile |
-| **WF-174** | After taking the exclusive lock, check from a child process that `BEGIN EXCLUSIVE` on the file fails. If it succeeds, the filesystem does not enforce the lock: refuse to open | probe:lock-selftest |
+| **WF-174** | **Filesystem rule.** Before the raw header read of WF-019, `statfs` the wallet directory and refuse a network or FUSE filesystem unless the operator opts in with `-rbwallownetfs`. The refused `f_type` values are NFS `0x6969`, SMB `0x517B`, CIFS `0xFF534D42`, SMB2 `0xFE534D42`, 9p `0x01021997`, FUSE `0x65735546` (virtiofs included), AFS `0x5346414F` and Ceph `0x00c36400` (sys:/usr/include/linux/magic.h:7, 9, 39, 51, 66-68, 79). The reason: on NFS mounted with `local_lock=all` or `nolock`, and on other network filesystems, the same-host test below passes while another host can lock too. **Self-test.** After taking the exclusive lock, check that a second process cannot `BEGIN EXCLUSIVE` on the file. If it can, the filesystem does not enforce the lock: refuse to open. The test is run by a helper that the launcher starts, since the launcher is the only process that runs programs (`06-security.md` SE-011, SE-012; `rbw-walletd` has no `execve` under seccomp, `06-security.md:135`). It cannot be a fork of `rbw-walletd`, which is threaded (`03-wallet-engine.md` WE-003) and may not exec. It cannot run in-process either: a second in-process connection is answered by SQLite's per-inode table without asking the filesystem (crate:libsqlite3-sys-0.38.2/sqlite3/sqlite3.c:41403-41419), so it proves nothing, and it opens a second descriptor, which WF-177 forbids. **Limits.** The self-test proves only that this filesystem enforces locks. It does not prove that Core is not writing: if Core has lost its lock (§2.5), the test passes because we hold the lock. **Conformance runs.** Kata guests see their shared directories as virtiofs, so conformance runs there need `-rbwallownetfs` or a local disk (U-17) | probe:lock-selftest |
 | **WF-175** | Never write a record whose bytes Core would rewrite on its next load (W4-W9). We MUST emit exactly Core's encoding (WF-051, WF-062, WF-068, WF-120, WF-122, WF-131) | probe:load-writes |
 | **WF-176** | Keep Core's write grouping for multi-record operations (encrypt, descriptor setup, top-up) inside one SQLite transaction. Any operation that writes more than one record MUST be one transaction (stricter than Core's separate autocommits) | `kill -9` test (plan:308) |
 | **WF-177** | Hold one connection per wallet. Never touch the file through anything but that connection while loaded. Never place it on a path reached through a symlink to `wallet.dat` itself (NOFOLLOW) | probe:lock-drop |
+| **WF-178** | After `encryptwallet` commits, we MUST close the wallet's connection, check that `wallet.dat-journal` is gone, and only then reopen; if the journal remains, refuse to reopen and report it. The reason: in exclusive mode only the journal's 28-byte header is zeroed at commit, and the rest of the file keeps the page images written into it (§2.5). Both the encryption transaction and the `VACUUM` that follows it (core:src/wallet/wallet.cpp:916-918) journal the pages they overwrite. `VACUUM`'s copy back into the main file runs inside a transaction on the main database (crate:libsqlite3-sys-0.38.2/sqlite3/sqlite3.c:161503-161508). So page images holding plaintext key bytes can stay in `wallet.dat-journal` until the wallet is closed: either live from before encryption, or in the slack space that `VACUUM` is meant to clear from the main file (core:src/wallet/wallet.cpp:916-917). Core does not close or reopen after encrypting (core:src/wallet/wallet.cpp:905-922; the RPC reply asks only for a new backup, core:src/wallet/rpc/encrypt.cpp:281), so a Core-encrypted wallet keeps this residual until Core unloads it or stops | probe:encrypt-journal |
+
+### 10.3 Deliberate deviations from Core
+
+Each of these refuses a file that Core 32.1 would load. Refusing fails closed: the user can still open the wallet
+in Core.
+
+| Rule | Core 32.1 | Consequence |
+|---|---|---|
+| WF-040: reject trailing bytes in a parsed field | ignores them (core:src/wallet/walletdb.cpp:486-505) | a file from a future Core that appends fields to a record is refused |
+| WF-024: refuse a WAL header | follows it (§2.5) | a file someone switched to WAL is refused |
+| WF-056: cache values exactly 74 bytes | reads a vector and decodes 74 bytes (core:src/wallet/walletdb.cpp:806-809) | a malformed cache is refused rather than read past its end |
+| WF-060: plain key must derive its pubkey | skips the check (core:src/wallet/walletdb.cpp:873) | a tampered key/pubkey pair is refused |
+| WF-061: type byte ≤ 3, active id must exist | casts the byte unchecked; an unknown id is CORRUPT | a stray type byte is refused |
+| WF-063: key/txid mismatch without a variant | NEED_RESCAN and a full rescan (§4.6) | refused instead of rescanned |
+| WF-101: consistent encryption across descriptors | checks only within one descriptor (§5) | a wallet that would never unlock is refused at load |
+| WF-121: no `flags` record | aborts the process (§4.5, §6) | refused with an error |
+| WF-171: journal present | opens and plays back a hot journal | refused unless it is our own crash or the operator overrides |
+| WF-174: network and FUSE filesystems | no check | refused unless the operator opts in |
 
 ---
 
@@ -1269,7 +1387,7 @@ Its errors are tested in core:test/functional/tool_wallet.py:248-322.
 | Rejects an id mismatch | **false** | above |
 | Rejects a cache-expand failure | **true** (CORRUPT) | core:src/wallet/scriptpubkeyman.cpp:1503-1505 |
 | Rejects mixed encrypted and plain keys | **only within one descriptor** | core:src/wallet/scriptpubkeyman.cpp:857-859 |
-| Rejects a tx key that is not the tx hash | **false**: NEED_RESCAN, then a full rescan | core:src/wallet/walletdb.cpp:1033-1035 |
+| Rejects a tx key that is not the tx hash | **true for every file Core 32.1 writes, false otherwise**. With a `wtxvariant` under the key's txid (Core 32.1 always writes one) the load is CORRUPT; without one it is NEED_RESCAN, then a full rescan | core:src/wallet/transaction.h:248-253; core:src/wallet/walletdb.cpp:99-107, 1033-1035, 1045-1047 |
 | Rejects an integrity-check failure | **true when verify is on**, which is the default and RPC `loadwallet`; the startup second open skips it | core:src/wallet/sqlite.cpp:214-245; core:src/wallet/load.cpp:137 |
 | Silently rewrites the `version` record | **true** when absent or ≠ 320100, only after `LOAD_OK` | core:src/wallet/walletdb.cpp:1196-1197 |
 | Silently runs the last-hardened cache upgrade | **true** when bit 2 is clear and the wallet unlocked | core:src/wallet/wallet.cpp:552-563 |
@@ -1302,8 +1420,9 @@ Common setup for every probe:
 | load-writes | Start with `-debug=walletdb -loglevel=walletdb:trace`. Make `w`, unload, dump A, sha256. `loadwallet w`, no other RPC, `unloadwallet w`, dump B, sha256. Repeat with `stop` instead of `unloadwallet`. Repeat on a wallet written by us | `SQLite Statement:` log lines between load and unload (the write SQL text); records A vs B (expect equal); file hash (expect it to differ); which of W1-W13 appeared |
 | journal-life | Watch `ls -la $D/regtest/wallets/w/` at: before load; after load; after `getnewaddress`; after unload; after `stop` | journal presence and size at each point (U-2) |
 | kill9 | Loop `getnewaddress` and `kill -9` bitcoind mid-loop. Copy `wallet.dat` plus journal, and separately `wallet.dat` alone. Open each copy in Core | hot-journal header bytes; whether each copy loads; the integrity_check result |
-| lock-drop | Load `w`. From a second process: `python3 -I -c` open `wallet.dat`, `BEGIN EXCLUSIVE` with `timeout=0` (expect "locked"). Then `cli listwalletdir`, and retry from the second process | whether the second `BEGIN EXCLUSIVE` succeeds after `listwalletdir` (U-3). Close the second process without writing |
-| lock-selftest | Same as lock-drop, on a tmpfs path and on an NFS or 9p mount if one is available | whether the second opener is refused |
+| lock-drop | Load `w`. From a second process: `python3 -I -c` open `wallet.dat`, `BEGIN EXCLUSIVE` with `timeout=0` (expect "locked"). Then `cli listwalletdir`, and retry from the second process. Repeat in two more set-ups: (a) Core started with `-walletdir=$W`, where `W=$(mktemp -d)` lies outside any datadir, with wallet `x` loaded from `$W/x`; (b) with `w` loaded, `cli loadwallet "$D/regtest/wallets/w"` (the absolute path, a different name for the same wallet; expect an error), then retry from the second process | whether the second `BEGIN EXCLUSIVE` succeeds after `listwalletdir` and after the absolute-path `loadwallet`, in each set-up (U-3); whether `wallet.dat-journal` exists at each point. Close the second process without writing |
+| lock-selftest | Same as lock-drop, on a tmpfs path and on an NFS or 9p mount if one is available. Run the second opener as a separate program, as WF-174's helper does; also record `stat -f -c %t` of each mount | whether the second opener is refused; the `f_type` value of each mount, a virtiofs mount included (U-17) |
+| encrypt-journal | `createwallet j`; `encryptwallet <throwaway>`; while `j` is still loaded, copy `wallet.dat-journal` and check, in the pipe and printing only a count, whether any throwaway secret from before encryption (taken by `listdescriptors true` beforehand, never written to disk) occurs in it; then `unloadwallet j` and check that the journal is gone | the match count while loaded; journal presence after unload |
 | flags | On copies, set `flags` to `0400000004000000 \| 1<<36`, to `\| 1<<3`, and delete it; load each | TOO_NEW text; low bit accepted and kept after `setwalletflag avoid_reuse`; the outcome without `flags` (abort expected) |
 | unknown-record | On a copy, insert `str("zzunknown")`→`01`, a `destdata` with key `xx`, and `minversion`=`i32 999999`; load and unload; dump | inserted records still present and unchanged; no error |
 | tx-encoding | Receive, mine, send, `abandontransaction` on an unconfirmed spend, make a block conflict with `invalidateblock`, and make a witness-malleated variant (re-sign with a different signature); dump | the hash/index pair per state; mapValue keys; `wtxvariant` count per tx; the canonical choice |
@@ -1328,8 +1447,10 @@ Common setup for every probe:
 
 - **U-1** Which SQLite version and compile options the 32.1 release binaries use. depends pins 3.50.4
   (core:depends/packages/sqlite.mk:2), but release builds were not inspected. Resolved by probe:sqlite-version.
-- **U-2** Whether `wallet.dat-journal` is deleted at close in exclusive mode. Only the zero-header behaviour during
-  use was read. Resolved by probe:journal-life.
+- **U-2** Closed. probe:journal-life measured on Core 32.1 that the journal exists while the wallet is loaded and is
+  gone after a clean stop (`conformance/probes/STATUS.md:64`). `unloadwallet` without a stop reaches the same
+  `sqlite3_close` (core:src/wallet/sqlite.cpp:383-390) but was not reported separately; probe:encrypt-journal
+  records it.
 - **U-3** Whether Core's `IsSQLiteFile` (`ifstream` open and close) drops the SQLite lock of a wallet Core has
   loaded in the same process. This is inferred from SQLite's comment, not observed. Resolved by probe:lock-drop.
 - **U-4** Dump record order. There is no `ORDER BY`; the rowid scan order is inferred, not read. Resolved by
@@ -1355,3 +1476,10 @@ Common setup for every probe:
   preparation; not tested. Resolved by probe:restore-hostile.
 - **U-15** That an absolute wallet name stays absolute rests on `std::filesystem` `operator/`, not on Core source.
   Covered by `wallet_multiwallet.py` (core:test/functional/wallet_multiwallet.py:453-460).
+- **U-16** The open marker's liveness test (WF-172) uses Linux interfaces: the process start time and the boot id.
+  They were not read in any source here, and other platforms need their own equivalent.
+- **U-17** That Kata guests see their shared directories as virtiofs, and that virtiofs reports `FUSE_SUPER_MAGIC`
+  to `statfs`, come from the brief, not from source read here. Resolved by probe:lock-selftest.
+- **U-18** Closed: `-rbwforcejournal` (WF-171) and `-rbwallownetfs` (WF-174) are in `07-launcher.md` §2.4.
+- **U-19** Whether SQLite releases the journal's old page images at `sqlite3_close` by deleting the file, rather than
+  leaving a zeroed-header file behind when closing after `VACUUM`. Resolved by probe:encrypt-journal.

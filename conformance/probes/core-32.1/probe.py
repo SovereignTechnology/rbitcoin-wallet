@@ -587,6 +587,44 @@ def p_lock_while_loaded():
     return out
 
 
+def p_lock_drop():
+    """Does Core still hold its lock on a loaded wallet after it inspects the wallet directory?
+
+    Core checks wallet files by opening and closing a second descriptor on them; on POSIX, closing any
+    descriptor of a file releases every lock the process holds on it. The second opener here is another
+    process: it asks SQLite for an exclusive lock and rolls back at once, writing nothing.
+    """
+    path = DATADIR + "/regtest/wallets/w_hot/wallet.dat"
+
+    def second_opener():
+        try:
+            con = sqlite3.connect(f"file:{path}?mode=rw", uri=True, timeout=0.3, isolation_level=None)
+            con.execute("BEGIN EXCLUSIVE")
+            con.execute("ROLLBACK")
+            con.close()
+            return "EXCLUSIVE LOCK OBTAINED by a second process"
+        except sqlite3.Error as exc:
+            return f"{type(exc).__name__}: {exc}"
+
+    journal = path + "-journal"
+    out = {"journal_exists_while_loaded": os.path.exists(journal)}
+    if out["journal_exists_while_loaded"]:
+        out["journal_size"] = os.path.getsize(journal)
+        out["journal_first_8_bytes_hex"] = open(journal, "rb").read(8).hex()
+    out["before_listwalletdir"] = second_opener()
+    call("listwalletdir")
+    out["after_listwalletdir"] = second_opener()
+    try:
+        call("getnewaddress", wallet="w_hot")
+        out["core_write_after"] = "ok"
+    except RpcError as exc:
+        out["core_write_after"] = exc.err
+    out["after_core_write"] = second_opener()
+    out["loadwallet_same_name"] = err_of("loadwallet", ["w_hot"])
+    out["after_loadwallet_same_name"] = second_opener()
+    return out
+
+
 # ---------------------------------------------------------------- probes: files (node stopped)
 def read_compact(buf, pos):
     first = buf[pos]
@@ -765,6 +803,7 @@ def inspect_wallet(name):
                 entry.append({"key_rest_len": len(rest), "value_hex_or_len": value.hex() if rtype in
                               ("purpose", "lockedutxo") else len(value)})
     con.close()
+    small.pop("_wtxvariant_seen", None)
     out["record_types"] = {k: {"count": v["count"], "key_rest_len": sorted(v["key_rest_len"]),
                                "value_len": sorted(v["value_len"])[:12]} for k, v in sorted(types.items())}
     out["descriptors"] = descs
@@ -882,6 +921,7 @@ def main():
         node.start(["-persistmempool=0", "-walletbroadcast=0"])
         probe("run2_states", run2_states)
         probe("lock_while_loaded", p_lock_while_loaded)
+        probe("lock_drop", p_lock_drop)
         node.stop()
         log("run 2 done")
 

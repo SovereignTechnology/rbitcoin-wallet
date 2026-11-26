@@ -41,6 +41,7 @@ its Electrum and Esplora listeners and its health listener.
 | G5 | A Rust GUI with Bitcoin-Qt's features, working as Bitcoin-Qt works on Linux. |
 | G6 | "Compatible" is a tested property: Core's own functional tests, differential runs against real Core, wallet-file round trips, and real consumers in labs. |
 | G7 | Key handling that is honest about what it protects against, with the strongest isolation placed at Core's own seam (the external-signer interface). |
+| G8 | JoinMarket (`joinmarket-clientserver`) and joinmarket-ng use the wallet natively: through their own Bitcoin Core wallet backends, unpatched, with no shim in between. They are the named first consumers, and their end-to-end runs are milestone gates (`10-milestones.md`). |
 
 ## 4. Non-goals
 
@@ -52,6 +53,7 @@ its Electrum and Esplora listeners and its health listener.
 | N4 | A new wallet protocol or new wallet features | The contract is Core's. Extensions exist only where Bitcoin-Qt uses an internal interface with no RPC, in an `rbw_` namespace. |
 | N5 | Making node RPCs more Core-like than the node is | The envelope a client sees is Core's; the node's result and error values pass through byte for byte, apart from a closed rewrite list (`01-transport.md` TR-082 to TR-086). |
 | N6 | `gettxoutsetinfo` and anything else that needs a UTXO set | "No UTXO set and no descriptor scan" (`rbitcoin:docs/rpc.md:217`). |
+| N8 | Feature parity with Go wallets and nodes (Neutrino, neutrino-api, btcwallet/btcd) | Decided: not wanted, as long as G8 holds. joinmarket-ng's other backend, which talks to neutrino-api, keeps working against the node directly as it does today and is unaffected by this project. |
 | N7 | Platforms other than Linux in the first releases | rbitcoin: "Linux is the supported IO target" (`rbitcoin:README.md:142`). Nothing in the design blocks others later; the sandbox is Linux-only. |
 
 ## 5. The compatibility tiers
@@ -89,6 +91,7 @@ supports begins; the release we first support is chosen at M0.
 | Wallets stored natively in Bitcoin Core's SQLite descriptor-wallet format | The maintainer | 2026-11-26 |
 | GUI toolkit: iced | The maintainer | 2026-11-26 |
 | The GUI works like Bitcoin-Qt on Linux: local, Options dialog plus config file, restart to apply; no remote node management | The maintainer ("match how core gui works on linux") | 2026-11-26 |
+| No parity with Go wallets or nodes; the requirement is that `joinmarket-clientserver` and joinmarket-ng can use this wallet natively | The maintainer ("as long as joinmarket-clientserver could natively use this wallet and jm-ng") | 2026-11-26 |
 | One repository, two Cargo workspaces (daemon and GUI) with separate lockfiles | plan, approved by the maintainer | 2026-11-26 |
 | Reference dialect: Bitcoin Core v32.1 | plan, approved | 2026-11-26 |
 | Process split: a network-facing edge with no wallet data, a wallet process that never listens or execs, a launcher that is the only process to exec | plan after adversarial review, approved | 2026-11-26 |
@@ -104,10 +107,16 @@ From an inventory of the local source checkouts (2026-11-26). It sizes the miles
 | Consumer | Kind | What it needs |
 |---|---|---|
 | joinmarket-ng `descriptor_wallet` backend | production, watch-only descriptor wallet, no keys in the node | wallet lifecycle, `importdescriptors` (ranged `wpkh`, `addr()`), `listdescriptors`, `rescanblockchain` with polling of `getwalletinfo.scanning`, `listunspent` with `desc`, `listsinceblock`, batched `getaddressinfo`, `getbalances`, `gettransaction`; node side `getdescriptorinfo` |
-| JoinMarket 0.9.12 | production, watch-only | `addr()` imports with labels, `listtransactions`, `listaddressgroupings`, `listlabels`, `getaddressesbylabel`; node side `gettxoutproof`, `verifytxoutproof`, `scantxoutset` |
+| JoinMarket 0.9.12 (`joinmarket-clientserver`) | production, watch-only descriptor wallet (its legacy-wallet path needs `importmulti`, which Core 30 and later no longer have) | `addr()` imports with labels, `listtransactions`, `listaddressgroupings`, `listlabels`, `getaddressesbylabel`; node side `gettxoutproof`, `verifytxoutproof`, and `scantxoutset` only for its optional no-history mode |
 | bisq-musig testenv, cdk, ldk-server, rust-lightning, lnd's optional bitcoind miner, vortex-ng, bipnip, eltor, rgb-lib | test harnesses that use the wallet as a regtest faucet (hot keys) | `createwallet`, `loadwallet`, `listwallets`, `getnewaddress`, `sendtoaddress`, `getbalance`, `getbalances`, `gettransaction`; some add the PSBT and raw-funding calls |
 | Sparrow, Specter, Liana, Eclair, Fully Noded, Jam, Electrum Personal Server | named by rbitcoin's wallet document; no source checked out locally | inventoried from upstream source when each lab is built |
 | LND, btcwallet, NBXplorer/BTCPay, mempool | no wallet RPC at all | the regression set: they keep the node's own port and must be unaffected |
+
+Coverage of goal G8, checked mechanically against `02-rpc-overlay.toml` on 2026-11-26: every Core 32.1 method
+`joinmarket-clientserver` 0.9.12 calls (30) and every method joinmarket-ng's `descriptor_wallet` backend calls
+(28) has an owner in the matrix with milestone M0 or M1. Three further names in `joinmarket-clientserver`
+(`importaddress`, `importmulti`, `setgenerate`) are not Core 32.1 methods; it reaches them only on its
+legacy-wallet path and an old regtest helper, which Core 30 and later do not serve either.
 
 No consumer found uses encrypted wallets, `sendmany`, `send`, `bumpfee`, `lockunspent` or `-walletnotify`. Those
 stay in the contract because Core's own tests and Bitcoin-Qt parity need them; they gate no consumer.

@@ -402,8 +402,9 @@ transaction and a second add of a known one are ignored (core:src/interfaces/cha
 `test/functional/wallet_rescan_unconfirmed.py`, `test/functional/mempool_persist.py`.
 
 **CC-602** MUST. Ongoing diff: at each barrier and on a timer, rbw compares `getrawmempool false true` with its
-previous listing. An equal `mempool_sequence` means equal membership; a lower one means the node restarted and the
-listing is taken as new (rbitcoin:docs/operator/interfaces.md:245-259). Added transactions are delivered parents
+previous listing. An equal `mempool_sequence` means equal membership only within one node run (`04` CS-052 keeps a
+node-run marker beside it); a lower one, or a changed marker, means the node restarted and the listing is taken as
+new (rbitcoin:docs/operator/interfaces.md:245-259). Added transactions are delivered parents
 first, and in acceptance order when Esplora `/mempool/recent` is available (rbitcoin:COMPAT.md:309); removed ones per
 CC-206. Verified by: `test/functional/wallet_conflicts.py`, `test/functional/wallet_basic.py`.
 

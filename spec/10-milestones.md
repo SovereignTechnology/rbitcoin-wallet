@@ -54,8 +54,12 @@ plus `listdescriptors`, `rescanblockchain`, `abortrescan`, `listtransactions`, `
 - The first tranche of Core functional tests (`09` §4), also through the fault proxy with mild faults (CF-061).
 - Wallet-file oracles CF-040 to CF-046 for unencrypted wallets.
 - Deterministic differential runs (CF-030 to CF-032) for the send, fund and sign paths.
+- **JoinMarket, both implementations, on regtest (goal G8):** joinmarket-ng's own e2e on its `descriptor_wallet`
+  backend, and `joinmarket-clientserver` 0.9.12 through its Bitcoin Core interface with a descriptor wallet:
+  wallet sync, a coinjoin with makers and a taker, a sweep, a reorg, a restart. Each has a Core control run of
+  the same scenario. Neither is patched; no shim sits between them and the front.
 - Consumer labs: Rust harnesses that spawn `bitcoind`; bisq-musig testenv without the faucet shim; cdk,
-  ldk-server and rust-lightning integration tests; joinmarket-ng regtest e2e.
+  ldk-server and rust-lightning integration tests.
 - Secret canaries (CF-090) clean.
 - No custody risk: private keys exist only on regtest and signet.
 
@@ -72,8 +76,11 @@ remaining listing and label RPCs, the reorg journal for `listsinceblock`.
   `wallet_transactiontime_rescan`, `wallet_timelock`, `wallet_orphanedreward`, `wallet_spend_unconfirmed`,
   `wallet_groups`, `wallet_avoid_mixing_output_types`, `wallet_simulaterawtx`, `feature_notifications`,
   `rpc_scantxoutset`.
-- Consumer labs: joinmarket-ng on signet; JoinMarket 0.9.12; Sparrow, Specter, Liana and Electrum Personal Server
-  against a watch-only wallet.
+- **JoinMarket, both implementations, on signet and then on mainnet watch-only (goal G8):** the M1 scenarios
+  on public signet, then each client's wallet synced on mainnet beside a Core wallet with the same descriptors,
+  with identical balances, UTXO sets and transaction lists. JoinMarket keeps its own keys; the wallet here holds
+  none, so this needs no mainnet key in our code.
+- Consumer labs: Sparrow, Specter, Liana and Electrum Personal Server against a watch-only wallet.
 - Wallet-file oracles extended to watch-only wallets created by each consumer.
 - A soak: a watch-only wallet following mainnet for 30 days beside a Core wallet with the same descriptors, with
   a daily comparison of the full read-out.

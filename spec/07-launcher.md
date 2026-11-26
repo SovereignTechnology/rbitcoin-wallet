@@ -196,6 +196,9 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
 | `-rbwnodecookiefile=<path>`, `-rbwnodetokenfile=<path>` | sidecar | the node's TCP credential file (Core cookie or Bearer token); read at start |
 | `-rbwnodehealth=<ip>:<port>` | sidecar | the node's health listener, optional |
 | `-rbwcontrolfd=<n>` | both | an inherited descriptor from the GUI (§10) |
+| `-rbwwalletroot=<dir>` (repeatable) | both | a directory outside the walletdir under which a wallet named by absolute path may be loaded; without it such a wallet is refused (`06-security.md` SE-053) |
+| `-rbwforcejournal=<wallet>` | both | open this wallet although its `wallet.dat-journal` exists and is not ours, after the operator has confirmed no other program has it open (`05-wallet-file-format.md` WF-171). One wallet per use; never a default |
+| `-rbwallownetfs` | both | accept wallets on network and FUSE filesystems, where the lock test cannot see another host (`05-wallet-file-format.md` WF-174). Needed in Kata guests, whose shared directories are virtiofs |
 
 - **LA-028** Every launcher-only option MUST start with `-rbw` and none may equal a Core option name at the pin.
   None carries a secret value. *Verified by:* `probe:core-help-options`.

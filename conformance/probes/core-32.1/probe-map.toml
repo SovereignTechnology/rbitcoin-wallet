@@ -29,7 +29,7 @@ finding = "application_id is the network magic (fabfb5da on regtest), user_versi
 [probe.create-default]
 status = "answered"
 keys = ["file_w_hot.record_types", "file_w_blank.record_types", "file_w_nokeys.record_types"]
-finding = "A fresh default wallet holds 8 each of walletdescriptor, walletdescriptorcache, walletdescriptorlhcache and walletdescriptorkey, 4 activeexternalspk, 4 activeinternalspk, flags, version, bestblock, bestblock_nomerkle and orderposnext. There is no minversion record. A blank wallet holds only flags, version and the two best-block records. Every tx record has a wtxvariant record beside it."
+finding = "A fresh default wallet holds 8 each of walletdescriptor, walletdescriptorcache, walletdescriptorlhcache and walletdescriptorkey, 4 activeexternalspk, 4 activeinternalspk, flags, version, bestblock and bestblock_nomerkle; orderposnext appears with the first transaction. There is no minversion record. A blank wallet holds only flags, version and the two best-block records. Every tx record has a wtxvariant record beside it."
 
 [probe.flags]
 status = "answered"
@@ -44,8 +44,14 @@ open = "unlock on one implementation of a wallet encrypted by the other; passphr
 
 [probe.journal-life]
 status = "answered"
-keys = ["lock_while_loaded.dir_while_loaded", "file_w_hot.dir"]
-finding = "wallet.dat-journal exists while the wallet is loaded and is gone after a clean stop."
+keys = ["lock_while_loaded.dir_while_loaded", "file_w_hot.dir", "lock_drop.journal_exists_while_loaded", "lock_drop.journal_first_8_bytes_hex"]
+finding = "wallet.dat-journal exists while the wallet is loaded, with a zeroed header (first 8 bytes zero), and is gone after a clean stop."
+
+[probe.lock-drop]
+status = "partly"
+keys = ["lock_drop.before_listwalletdir", "lock_drop.after_listwalletdir", "lock_drop.after_core_write", "lock_drop.after_loadwallet_same_name"]
+finding = "With a wallet loaded in Core 32.1 a second process is refused (database is locked). After Core's own listwalletdir the same second process obtains an EXCLUSIVE lock on that wallet. It still does after Core writes to the wallet again and after a loadwallet of the same name (-35): Core never takes the lock back."
+open = "the same measurement with -walletdir outside the datadir, with a wallet loaded by absolute path, and with a second Bitcoin Core as the second opener"
 
 [probe.locator]
 status = "answered"

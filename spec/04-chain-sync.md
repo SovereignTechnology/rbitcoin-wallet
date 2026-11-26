@@ -26,7 +26,7 @@ it answers looks correct in a demo and fails every test that mines and then read
 | Reorg tools (tests) | `invalidateblock`, `reconsiderblock`, `generate*`, `setmocktime` (regtest) | `rbitcoin:docs/rpc.md:187`, `:204`, `:206` |
 | Side branches | "Side tips are not kept across a restart" | `rbitcoin:docs/rpc.md:200` |
 | Capacity | 16 in-flight RPCs by default (`--rpc-work-queue`), HTTP 503 `Work queue depth exceeded` when full; one POST is one slot, and a JSON-RPC array is still one slot; 256 connections per listener | `rbitcoin:docs/rpc.md:64`, `:80-89` |
-| Availability | RPC "binds before a catch-up that may wait for peers ...; otherwise it binds after catch-up and the scripthash materialize". Until then clients get connection refused; the node never answers `-28` | `rbitcoin:docs/operator/operations.md:545-553`, `rbitcoin:crates/rbitcoin-node/src/run.rs:1435-1438` |
+| Availability | RPC "binds before a catch-up that may wait for peers ...; otherwise it binds after catch-up and the scripthash materialize". Until then clients get connection refused. No `-28` exists in the node's RPC crate (searched at the pin) | `rbitcoin:docs/operator/operations.md:545-553`, `rbitcoin:crates/rbitcoin-node/src/run.rs:1435-1438` |
 | Health | `/healthz`, `/readyz`, `/progress` on `--health-listen`, in every phase | `rbitcoin:docs/operator/operations.md:543-653` |
 
 What the node does not offer, and this design therefore replaces: push notification of blocks or transactions
@@ -70,8 +70,18 @@ Per loaded wallet:
 
 - **CS-010** The best-block record written to the wallet file is Core's locator of the live cursor
   (`05-wallet-file-format.md`). It MUST NOT be advanced past a block unless every descriptor of the wallet was
-  scanned up to that block. Core trusts the record and will not rescan below it. Verified by: `roundtrip`
-  (interrupt a rescan, open the wallet in Core, compare balances with a clean Core rescan).
+  scanned up to that block, over its range as it was at scan time. Core trusts the record and will not rescan
+  below it.
+- **CS-012** A rescan that starts below the live cursor (an `importdescriptors` with an old timestamp,
+  `rescanblockchain`) would leave that record ahead of what was scanned for the new descriptor: after a crash,
+  Core, trusting the record, would never scan the import's history. Core itself has this gap (its import rescan
+  does not save progress, `core:src/wallet/wallet.cpp:1857-1877`). We close it: in the same batch that stores
+  the import, the record is lowered to the rescan's start block, it follows the rescan cursor while the rescan
+  runs, and it returns to the live cursor only when the rescan completes. A lower record costs a later opener a
+  longer scan and can never hide a transaction. After `abortrescan` the record returns to the live cursor, which
+  is the state Core leaves and the caller asked for. Verified by: `roundtrip` (kill `rbw-walletd` mid-rescan,
+  open the wallet in Core, compare with a clean Core rescan); `differential` of the record after a completed
+  rescan.
 - **CS-011** The recent chain and mempool view are rebuildable. They live outside `wallet.dat` and MUST be safe to
   delete.
 
@@ -115,12 +125,14 @@ connect the remembered blocks, oldest first
   conflicted. Core examines every transaction of every connected block for exactly this (`04a` block-connected
   item; `03b` conflicts). Verified by: Core `wallet_conflicts.py`, `wallet_txn_doublespend.py`,
   `wallet_abandonconflict.py`.
-- **CS-023** Disconnecting a block needs no block body. For every wallet transaction confirmed in that block the
-  state becomes inactive; for every wallet transaction recorded as conflicted by that block, the conflict is
-  lifted. The mempool reconcile that follows (§6) then decides which of them are in the mempool. This is the
-  outside equivalent of Core's block-disconnected handling and MUST produce the same states (`04a`). Verified by:
+- **CS-023** Disconnecting a block needs no block body. Every wallet transaction confirmed in that block becomes
+  inactive, and the block's coinbase becomes inactive **and abandoned**, as Core sets it
+  (`core:src/wallet/wallet.cpp:1610-1614`; `04a` CC-203). For every wallet transaction recorded as conflicted by
+  that block, the conflict is lifted; the set is found from the conflicting block hash stored with each such
+  transaction. The mempool reconcile that follows (§6) then decides which of them are in the mempool. This is the
+  outside equivalent of Core's block-disconnected handling and MUST produce the same states. Verified by:
   Core `wallet_reorgsrestore.py`, `wallet_listsinceblock.py`, `wallet_orphanedreward.py`; `differential` reorg
-  scripts.
+  scripts that compare `gettransaction` field by field, `abandoned` included.
 - **CS-024** If the walk leaves the recent chain without finding the fork point (a reorg deeper than `RECENT`, or
   a first attach), the fork point is found from the wallet's locator: the first locator entry for which
   `getblockheader` answers with `confirmations >= 0`. A hash the node does not know (it forgets side branches
@@ -163,6 +175,10 @@ the live cursor, so the wallet keeps following the tip and keeps answering `getw
      Core's behaviour.
   2. A height whose filter the node refuses as unsealed is fetched in full.
   3. A matching filter only selects the block; the block is then processed exactly as in §4.
+  4. The match set also holds the scripts of the outputs spent by every wallet transaction that is not confirmed
+     (fetched once per transaction). BIP158 filters include the scripts a block spends, so a block that
+     double-spends an input the wallet does not own still matches. Core's own fast rescan does not do this and
+     can leave such a transaction inactive where a full scan marks it conflicted; we follow the full scan.
   Verified by: Core `wallet_fast_rescan.py` (it runs with a tiny keypool, so rule 1 is exercised constantly);
   `differential`: filter rescan and full rescan of the same wallet must write identical records.
 - **CS-043** Blocks are identified by hash and checked for parent linkage, as in CS-021. If the chain changes
@@ -204,8 +220,11 @@ sources, used together.
 A payment to the wallet submitted by someone else can only be found by looking at new mempool transactions.
 
 - **CS-052** `getrawmempool false true` is diffed against the last seen txid set; unseen transactions are fetched
-  in batches and examined (outputs against the script set, inputs against wallet coins). If `mempool_sequence`
-  equals the stored one, nothing has changed and no diff is needed.
+  in batches and examined (outputs against the script set, inputs against wallet coins). The stored
+  `mempool_sequence` is kept together with a marker of the node run it came from (the node's start time, derived
+  from `uptime`). Only when both are unchanged may the diff be skipped: the sequence restarts at 1 with every node
+  start and transactions loaded from disk take no number (`rbitcoin:docs/rpc.md:177`), so an equal value after a
+  restart proves nothing. Any reconnect, or a changed marker, forces a full diff.
 - **CS-053** Two modes, chosen by the pool size the node last reported:
   - **exact** (pool at or below `MEMPOOL_EXACT_MAX`, default to be set by measurement, §11): the diff runs at
     every barrier. Wallet answers reflect the mempool as of the barrier.
@@ -251,7 +270,11 @@ tip (`04a` synchronisation section names the function and the RPCs that call it)
 - **CS-060** For exactly the RPCs Core guards this way, `rbw-walletd` MUST, before computing the answer:
   1. read `getbestblockhash`;
   2. if it differs from the live cursor, follow the tip to it (§4);
-  3. reconcile the mempool: §6.1 is already applied, §6.2 always, §6.3 in exact mode.
+  3. reconcile the mempool: §6.1 is already applied, §6.2 always, §6.3 in exact mode;
+  4. read `getbestblockhash` again; if it moved, return to step 2. A transaction that is absent from the mempool
+     listing may have been mined a moment ago, so no wallet transaction is downgraded for being absent (CS-055)
+     until this second read confirms the tip the listing was taken at. The loop is bounded by the barrier
+     deadline (CS-064).
   Verified by: the Core functional tranche (nearly every test mines and then reads); the fault-injection proxy.
 - **CS-061** For proxied calls on the rewrite list that change what the wallet should see (`sendrawtransaction`,
   `submitpackage`, `generate`, `generatetoaddress`, `generatetodescriptor`, `generateblock`, `submitblock`,
@@ -288,22 +311,29 @@ tip (`04a` synchronisation section names the function and the RPCs that call it)
 ## 9. Living inside the node's limits
 
 - **CS-080** `rbw-walletd` keeps at most `NODE_INFLIGHT` requests in flight against the node (default 4 of the
-  node's 16 slots) across all wallets, and one node connection reserved for barrier calls that rescans and the
-  background mempool load may not use.
+  node's 16 slots) across all wallets, and one of its own node connections is reserved for barrier calls, which
+  rescans and the background mempool load may not use. This reserves nothing inside the node: its queue is
+  shared with every other client. When the node answers HTTP 503 `Work queue depth exceeded`, a barrier call is
+  retried with backoff until the barrier deadline and then fails as CS-064 says; a rescan batch is retried
+  without limit and without holding anything the barrier needs.
 - **CS-081** Bulk reads (filters, headers, mempool transactions) use JSON-RPC batches, since a batch occupies one
-  slot. Batch size is bounded so that one reply stays far below the node's 32 MiB request and reply limits.
+  slot. Batch size is bounded so that a request stays far below the node's 32 MiB body limit
+  (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:20-21`) and a reply stays small enough to parse without holding
+  the connection for long.
 - **CS-082** The follower reaches the node over its unix socket when co-located (no credential, and a connection
   cap separate from TCP clients); TCP with the Bearer token otherwise (`01-transport.md`, node link).
-- **CS-083** The wallet process never sends a descriptor, a key or an address of its own to the node. The
-  follower's calls carry block hashes, heights, txids and outpoints only. (The node can log every RPC call with
-  its parameters, `--api-log`.) The optional `SHINDEX` accelerators send script hashes of wallet scripts and
-  thereby show the node which scripts the wallet watches; they are off unless the operator turns them on with that
-  stated.
+- **CS-083** The wallet process never sends a descriptor, a key or an address of its own to the node. Its calls
+  carry block hashes, heights, txids and outpoints. Outpoints are a disclosure, stated as such: the calls of §6.2
+  and Core's coin lookups hand the node the wallet's unspent outpoints, and a node that logs RPC calls with their
+  parameters (`--api-log`) thereby records which coins the wallet holds (`06` SE-001). In managed mode the launcher
+  never enables that log. The optional `SHINDEX` accelerators additionally send script hashes of wallet scripts;
+  they are off unless the operator turns them on with that stated.
 - **CS-084** `generatetodescriptor`, and `generateblock` with a descriptor output, arrive from clients with a
   descriptor. The front turns it into the single output script exactly as Core's mining RPC does (parse, refuse
   multipath and ranged descriptors with Core's errors, expand at index 0, pick the script by Core's rule for
   `combo`; `core:src/rpc/mining.cpp:215-248`) and forwards the call with that script as `raw(<hex>)`, which the
-  node accepts (`rbitcoin:docs/rpc.md:187`). The descriptor itself never reaches the node (`01` TR-081). The
+  node accepts for `generatetodescriptor` (`rbitcoin:docs/rpc.md:187`) and, as "descriptor first, then address",
+  for `generateblock` (`rbitcoin:crates/rbitcoin-rpc/src/methods/mine.rs:404-406`). The descriptor itself never reaches the node (`01` TR-081). The
   script does: the node has to build the block. Verified by: Core `rpc_generate.py`; `probe:node-api-log-clean`.
 
 ## 10. Clock
