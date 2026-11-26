@@ -1,0 +1,219 @@
+# Which of the probes the specification asks for have been run, and what they found.
+#
+# A probe name here is one cited in spec/ as `probe:<name>`. `keys` are paths into results/results.json
+# (the run of 2026-11-26 on bitcoin-32.1-x86_64-linux-gnu, regtest, throwaway keys).
+# status: "answered" = the recorded facts settle what the document asked;
+#         "partly"   = some of it; `open` says what is still missing.
+# A cited probe with no entry here has not been run. conformance/tools/check_probes.py writes the table.
+
+[probe.desc-id]
+status = "answered"
+keys = ["file_w_hot.descriptors", "file_w_enc.descriptors", "file_w_nokeys.descriptors", "file_w_reuse.descriptors", "file_w_restored.descriptors"]
+finding = "For all 42 descriptor records in five wallets, the record id equals SHA-256 of the apostrophe-marker form of the stored string with a checksum recomputed over that form. It equals SHA-256 of the stored string itself only for a descriptor with no hardened marker."
+
+[probe.compat-id]
+status = "answered"
+keys = ["file_w_hot.descriptors"]
+finding = "Same measurement as desc-id."
+
+[probe.db-string-form]
+status = "answered"
+keys = ["file_w_hot.descriptors", "run1_wallets.listdescriptors_masked"]
+finding = "The stored string of a generated descriptor uses h markers, carries its checksum, and has no origin bracket (root key, then the full path). listdescriptors prints the same descriptor in the normalized form with an origin bracket."
+
+[probe.header]
+status = "answered"
+keys = ["file_w_hot.pragma_application_id", "file_w_hot.application_id_hex", "file_w_hot.pragma_user_version", "file_w_hot.pragma_journal_mode", "file_w_hot.pragma_page_size", "file_w_hot.pragma_encoding", "file_w_hot.sqlite_master"]
+finding = "application_id is the network magic (fabfb5da on regtest), user_version 0, journal_mode delete, page size 4096, UTF-8; sqlite_master holds table main with Core's CREATE TABLE text and its automatic index, nothing else."
+
+[probe.create-default]
+status = "answered"
+keys = ["file_w_hot.record_types", "file_w_blank.record_types", "file_w_nokeys.record_types"]
+finding = "A fresh default wallet holds 8 each of walletdescriptor, walletdescriptorcache, walletdescriptorlhcache and walletdescriptorkey, 4 activeexternalspk, 4 activeinternalspk, flags, version, bestblock, bestblock_nomerkle and orderposnext. There is no minversion record. A blank wallet holds only flags, version and the two best-block records. Every tx record has a wtxvariant record beside it."
+
+[probe.flags]
+status = "answered"
+keys = ["file_w_hot.small.flags", "file_w_blank.small.flags", "file_w_nokeys.small.flags", "file_w_reuse.small.flags", "run1_wallets.getwalletinfo_values"]
+finding = "flags values: default 0x400000004, blank 0x600000004, disable_private_keys 0x500000004, avoid_reuse 0x400000005; getwalletinfo.flags names them last_hardened_xpub_cached, blank, disable_private_keys, avoid_reuse, descriptor_wallet."
+
+[probe.encryption]
+status = "partly"
+keys = ["file_w_enc.small.mkey", "file_w_enc.record_types", "file_w_restored.record_types", "run2_states.encryptwallet_result"]
+finding = "mkey value: 48-byte crypted key, 8-byte salt, method 0, a calibrated iteration count (177362 in this run), then one byte (an empty vector). walletdescriptorckey values are 49 bytes. A wallet created with a passphrase has no plaintext key record. encryptwallet on an existing wallet doubles its descriptors (8 to 16)."
+open = "unlock on one implementation of a wallet encrypted by the other; passphrase change"
+
+[probe.journal-life]
+status = "answered"
+keys = ["lock_while_loaded.dir_while_loaded", "file_w_hot.dir"]
+finding = "wallet.dat-journal exists while the wallet is loaded and is gone after a clean stop."
+
+[probe.locator]
+status = "answered"
+keys = ["file_w_hot.small.bestblock", "file_w_hot.small.bestblock_nomerkle"]
+finding = "bestblock is an empty locator (5 bytes: version 70016, count 0). bestblock_nomerkle carries version 70016 and the hashes (18 at height 106)."
+
+[probe.settings-shape]
+status = "answered"
+keys = ["datadir.settings_json", "run2_states.autoloaded_at_start"]
+finding = "settings.json lives in the network datadir and holds a _warning_ string and \"wallet\": [names]. A wallet created with load_on_startup is loaded at the next start."
+
+[probe.tx-encoding]
+status = "partly"
+keys = ["file_w_hot.tx_trailers", "file_w_hot.small.wtxvariant_samples"]
+finding = "After the serialized transaction a tx value carries the block hash, an empty branch, the index, an empty vector and a mapValue with fromaccount (empty), n and timesmart, then the time fields and flags; samples are recorded as hex. A wtxvariant value is a serialized transaction and nothing after it."
+open = "one sample per TxState with its state named; the optional mapValue keys"
+
+[probe.destdata]
+status = "partly"
+keys = ["file_w_reuse.small.destdata_subkeys", "file_w_reuse.small.destdata_value_lens"]
+finding = "An avoid_reuse wallet that has spent from an address holds a destdata record with subkey `used` and a 2-byte value."
+open = "receive-request (rr) records, which only Bitcoin-Qt writes"
+
+[probe.backup]
+status = "partly"
+keys = ["run2_states.backupwallet", "run2_states.restorewallet_shape", "file_w_restored.application_id_hex", "file_w_restored.pragma_user_version"]
+finding = "backupwallet returns null; restorewallet returns {name}; the restored file keeps application_id and user_version."
+open = "byte comparison of backup and source; error cases"
+
+[probe.dump-order]
+status = "partly"
+keys = ["wallet_tool"]
+finding = "bitcoin-wallet dump exits 0, prints a private-key warning, writes BITCOIN_CORE_WALLET_DUMP,1 then format,sqlite, one line per record and a final checksum line; its record-type counts equal a direct read of the file."
+open = "the order of record lines"
+
+[probe.keypool-counts]
+status = "answered"
+keys = ["run1_wallets.getwalletinfo_values", "run1_wallets.listdescriptors_masked", "file_w_hot.descriptors"]
+finding = "A default wallet reports keypoolsize 4000 and keypoolsize_hd_internal 4000; listdescriptors shows range [0, 1000]; the stored record has range_start 0 and range_end 1001 once one address is issued (next_index 1)."
+
+[probe.keypool]
+status = "partly"
+keys = ["run1_wallets.getwalletinfo_values", "file_w_hot.descriptors"]
+finding = "See keypool-counts."
+open = "top-up while locked; refill; behaviour at the end of the range"
+
+[probe.401-headers]
+status = "answered"
+keys = ["transport.noauth", "transport.badauth"]
+finding = "HTTP 401 with WWW-Authenticate: Basic realm=\"jsonrpc\", content-type text/html; charset=ISO-8859-1 and an empty body. Wrong credentials are answered after about 250 ms (251 ms measured); a request with no credentials at once."
+
+[probe.envelope-errors]
+status = "partly"
+keys = ["transport.parse_error", "transport.empty_body", "transport.top_level_string", "transport.batch_non_object", "transport.batch_empty", "transport.v11_ok_raw", "transport.v1_no_id"]
+finding = "Garbage and empty bodies: HTTP 500, -32700 Parse error, id null. A top-level string: HTTP 500, -32700 Top-level object parse error. A non-object batch item: HTTP 200 with -32600 Invalid Request object. An empty batch: HTTP 200 and []. jsonrpc 1.1: HTTP 400, -32600 JSON-RPC version not supported. A version 1 request with no id is answered without an id member."
+open = "version 2 envelope errors; bad method and params types"
+
+[probe.top-level-scalar]
+status = "answered"
+keys = ["transport.top_level_string"]
+finding = "HTTP 500, -32700 Top-level object parse error, id null."
+
+[probe.getnetworkinfo-fields]
+status = "answered"
+keys = ["versions.getnetworkinfo", "run1_wallets.shapes.getnetworkinfo"]
+finding = "version 320100, subversion /Satoshi:32.1.0/; field names recorded."
+
+[probe.head-put-405]
+status = "partly"
+keys = ["transport.get_root", "transport.put_root"]
+finding = "GET and PUT answer HTTP 405 with the text body `JSONRPC server handles only POST requests`."
+open = "HEAD"
+
+[probe.loadwallet-missing-text]
+status = "answered"
+keys = ["wallet_errors.loadwallet_missing"]
+finding = "-18 `Wallet file verification failed. Failed to load database path '<path>'. Path does not exist.`, HTTP 500 under version 1."
+
+[probe.node-method-on-wallet-path]
+status = "answered"
+keys = ["transport.node_rpc_on_wallet_path", "transport.node_rpc_on_unknown_wallet_path", "transport.listwallets_on_unknown_wallet_path", "transport_no_wallets"]
+finding = "A node RPC sent to /wallet/<name> succeeds whether or not that wallet exists, and so does listwallets. Only a wallet RPC needs the wallet: -18 for an unknown one, -19 at / when several are loaded, -18 `No wallet is loaded...` when none is."
+
+[probe.wallet-url-decoding]
+status = "answered"
+keys = ["transport.wallet_path_encoded"]
+finding = "/wallet/sub%2Fw_path reaches the wallet named sub/w_path."
+
+[probe.warmup-status-strings]
+status = "partly"
+keys = ["warmup_samples"]
+finding = "During startup with a load-on-startup wallet: HTTP 500, -28 `Loading wallet…` (U+2026)."
+open = "the full sequence of status strings"
+
+[probe.warmup-28-texts]
+status = "partly"
+keys = ["warmup_samples"]
+finding = "See warmup-status-strings."
+open = "the full sequence; texts during a rescan at load"
+
+[probe.stop-reply]
+status = "answered"
+keys = ["stop_result_run1"]
+finding = "`Bitcoin Core stopping`."
+
+[probe.response-headers]
+status = "partly"
+keys = ["transport.v1_ok_raw"]
+finding = "A 200 reply carries Content-Type: application/json, Content-Length and Date."
+open = "header order and name case as sent"
+
+[probe.null-trailing-positional-count]
+status = "partly"
+keys = ["transport.null_positional", "transport.params_null", "transport.params_missing"]
+finding = "getnewaddress [null, null] is accepted; `params: null` and a missing params member are accepted for a method with no required argument."
+open = "the count rule for methods with a fixed maximum"
+
+[probe.jm-status-set]
+status = "partly"
+keys = ["transport.v1_unknown_method", "transport.v1_type_error", "transport.v1_range_error", "transport.v11_ok_raw", "transport.noauth"]
+finding = "Statuses seen under version 1: 200, 400 (unsupported version), 401, 404 (unknown method), 500 (every other RPC error)."
+open = "403 and 503 cases"
+
+[probe.cookie-path-per-chain]
+status = "partly"
+keys = ["cookie", "datadir.files"]
+finding = "On regtest the cookie is <datadir>/regtest/.cookie, mode 0600, `__cookie__:` followed by 64 hex characters, no trailing newline."
+open = "the other chains, mainnet in particular"
+
+[probe.amount-parse-grid]
+status = "partly"
+keys = ["wallet_errors.amount_as_string", "wallet_errors.send_bad_amount"]
+finding = "A numeric string amount is accepted; a negative amount is `Amount out of range`."
+open = "the full grid of precision and range cases"
+
+[probe.deprecatedrpc-bip125]
+status = "answered"
+keys = ["run1_wallets.shapes.gettransaction_confirmed", "gettransaction_keys_with_deprecatedrpc_bip125"]
+finding = "By default gettransaction has no bip125-replaceable member; with -deprecatedrpc=bip125 it has one."
+
+[probe.getbalances-shape]
+status = "answered"
+keys = ["run1_wallets.shapes.getbalances_hot", "run1_wallets.getbalances_avoid_reuse"]
+finding = "mine has trusted, untrusted_pending, immature and nonmempool, plus used only in an avoid_reuse wallet; lastprocessedblock has hash and height."
+
+[probe.psbt-v2-default]
+status = "answered"
+keys = ["psbt.createpsbt_default", "psbt.walletcreatefundedpsbt_default", "psbt.createpsbt_version_0", "psbt.createpsbt_version_2"]
+finding = "createpsbt and walletcreatefundedpsbt emit PSBT version 2 by default; psbt_version 0 gives version 0."
+
+[probe.psbt-v0-version-field]
+status = "partly"
+keys = ["psbt.createpsbt_version_0"]
+finding = "decodepsbt reports psbt_version 0 for a PSBT created with psbt_version 0."
+open = "whether the version-0 serialization carries an explicit version field"
+
+[probe.psbt]
+status = "answered"
+keys = ["psbt"]
+finding = "See psbt-v2-default; result field names of the PSBT RPCs are recorded."
+
+[probe.core-version-text]
+status = "answered"
+keys = ["versions", "tarball_layout"]
+finding = "`bitcoind -version` begins `Bitcoin Core daemon version v32.1.0 bitcoind`; bitcoin-cli: `Bitcoin Core RPC client version v32.1.0`; bitcoin-wallet: `Bitcoin Core bitcoin-wallet utility version v32.1.0`. The release ships bin/: bitcoin, bitcoin-cli, bitcoin-qt, bitcoin-tx, bitcoin-util, bitcoin-wallet, bitcoind; libexec/: bitcoin-gui, bitcoin-node, test_bitcoin."
+
+[probe.core-notify-shell]
+status = "partly"
+keys = ["notify"]
+finding = "-walletnotify with `%s|%w|%b|%h` produced `<txid>|<wallet>|unconfirmed|-1` for a mempool transaction and `<txid>|<wallet>|<blockhash>|<height>` for a confirmed one; -blocknotify `%s` one block hash per line; -startupnotify ran once."
+open = "how the command is run (shell, escaping of the wallet name, blocking)"

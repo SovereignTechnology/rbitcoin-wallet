@@ -1,0 +1,234 @@
+# 09 Conformance: how "compatible" is tested
+
+"Just works with everything that uses bitcoind's wallet" is a claim about behaviour we do not define. It is only
+worth making if it is tested against the thing that does define it. This document lists the oracles, what each
+can and cannot catch, and the rules that stop the tests from being bent to fit the implementation.
+
+All of it runs in Kata VMs, on home runners only while the repository is private. Nothing runs on a workstation.
+
+## 1. Oracles at a glance
+
+| # | Oracle | Catches | Blind to |
+|---|---|---|---|
+| 1 | Transparency gate: the node's own Core-functional run, through our front | the front changing node behaviour | wallet behaviour |
+| 2 | Core's functional tests, with our launcher as `bitcoind` | RPC behaviour Core's authors thought worth asserting | file compatibility; anything the tests do not assert; scale |
+| 3 | Deterministic differential runs against real Core | field-level and byte-level divergence in responses and transactions | behaviour needing randomness |
+| 4 | Wallet-file oracles with real Core | T4: files Core cannot read, or reads differently | RPC behaviour |
+| 5 | Response-schema check | missing or mistyped result fields on any path exercised | values |
+| 6 | Fault injection between front and node | barrier races, hangs, stale answers | logic errors unrelated to timing |
+| 7 | Scale lab | cost and lag at mainnet size | correctness on small chains |
+| 8 | Consumer labs | real clients' habits no test suite encodes | clients not in a lab |
+| 9 | Fuzzing | parser crashes and differential parse disagreements | semantics |
+| 10 | Secret canaries | key material leaking into logs, argv, the node | everything else |
+| 11 | GUI checks | view logic; RPC use against real Core | rendering, accessibility (manual) |
+
+## 2. Probes (verifying the specification itself)
+
+`conformance/probes/core-32.1/probe.py` runs the pinned Core binary on regtest in a throwaway VM and records
+structure only: method lists and help text, result field names, HTTP statuses and error texts for a fixed set of
+requests, the SQLite container facts and record-type inventory of wallets it creates, the PSBT version each
+creating RPC emits, the notify-hook argument patterns, the datadir layout.
+
+- **CF-001** Every `probe:<name>` cited in the specification appears in `conformance/probes/STATUS.md`, generated
+  by `conformance/tools/check_probes.py` from the citations, the probe map
+  (`conformance/probes/core-32.1/probe-map.toml`) and the stored results
+  (`conformance/probes/core-32.1/results/`). Its status is *answered*, *partly* (with what is still open) or
+  *not run*. A requirement whose only verification is a probe that is not *answered* is unverified, and the
+  documents are written so that such a requirement rests on a source citation in the meantime.
+- **CF-005** A milestone cannot close while a probe cited by the requirements it implements is *not run*: the
+  transport and launcher probes by M0, the file-format, key and coin probes by M1. Probes that need the front
+  itself (marked *(edge)* in `01-transport.md`) are tests of the front and run in its CI.
+- **CF-002** `spec/02-rpc-matrix.toml` is generated from the probe's help dump plus the hand-kept overlay
+  (`02-rpc-overlay.toml`) by `conformance/tools/gen_rpc_matrix.py`. Regenerating it from the same inputs MUST be
+  byte-identical, and a method present in the dump but absent from the overlay fails the generator.
+- **CF-003** `conformance/tools/check_citations.py` checks that every `core:` and `rbitcoin:` citation in `spec/`
+  names a file that exists at the pinned commit and a line inside it. It proves a citation points somewhere, not
+  that the sentence is right; reviewers check that.
+- **CF-004** When a pin moves, the probe is re-run and the diff of `results.json` is reviewed before any spec text
+  changes.
+
+## 3. Oracle 1: the transparency gate
+
+rbitcoin runs an inventory of Bitcoin Core's functional tests against itself, through a test-only `bitcoind`
+adapter and RPC proxy (`rbitcoin:docs/core-functional.md`; `rbitcoin:scripts/core-functional/inventory.toml`: 73
+tests with `status = "run"`).
+
+- **CF-010** With our launcher and edge inserted in place of that adapter's proxy, in pass-through, every one of
+  the node's `run` tests MUST stay green, at the node's own test pin. This is the M0 exit gate and it stays in CI
+  for good: the front must never be the reason a node-only client breaks.
+
+## 4. Oracle 2: Core's functional tests
+
+Core's test framework starts `bitcoind` processes with Core flags and a `bitcoin.conf`, talks to them over RPC with
+cookie authentication, and connects test peers over P2P. Our launcher is that `bitcoind`.
+
+- **CF-020** The tests are Core's files at the pinned tag, unmodified, fetched by commit. We do not copy or edit
+  them.
+- **CF-021** `conformance/inventory.toml` lists every test file at the tag with `status` (`run` or `skip`) and,
+  for a skip, a `reason` from a closed list and optionally an `analog`. The schema is rbitcoin's
+  (`rbitcoin:docs/core-functional.md`, "Inventory schema"), so the two inventories can be compared mechanically.
+  `reason = "unknown"` is not allowed.
+- **CF-022** **Ratchet.** A test moves from `skip` to `run` only when the unmodified script is green three times
+  in a row. A test never moves from `run` to `skip` without a recorded reason reviewed by the owner. CI fails if
+  a `run` test fails.
+- **CF-023** **Conformance mode is enumerated.** Everything the launcher and front do differently for tests
+  (`07-launcher.md`, conformance mode) is listed in one table in this repository, each row with the test that
+  needs it and why the product behaviour differs. A difference not in the table is a bug. The table is expected
+  to shrink.
+- **CF-024** Skip reasons, closed list: `node-gap` (needs a node feature rbitcoin lacks, with the feature named:
+  `-prune`, assumeutxo, `getblockfrompeer`, BIP37, ZMQ, ...), `legacy-wallet` (BDB or legacy RPC, N2),
+  `previous-releases` (needs old Core binaries; replaced by oracle 4), `not-yet` (in scope, milestone named),
+  `node-dialect` (asserts node behaviour the node deliberately differs in, with rbitcoin's citation), `harness`
+  (framework self-tests), `gui`.
+
+The tag has 67 `wallet_*.py` files and these wallet-adjacent ones, all in scope unless a closed reason applies:
+`rpc_psbt`, `rpc_createmultisig`, `rpc_rawtransaction`, `rpc_signrawtransactionwithkey`, `rpc_deriveaddresses`,
+`rpc_getdescriptorinfo`, `rpc_scantxoutset`, `rpc_txoutproof`, `rpc_signmessagewithprivkey`, `rpc_signer`,
+`rpc_users`, `rpc_whitelist`, `rpc_named_arguments`, `rpc_deprecated`, `rpc_help`, `rpc_bind`, `rpc_uptime`,
+`interface_rpc`, `interface_http`, `interface_bitcoin_cli`, `interface_zmq`, `feature_notifications`,
+`feature_settings`, `feature_config_args`, `feature_includeconf`, `feature_filelock`, `feature_startupnotify`,
+`feature_shutdown`, `feature_help`, `feature_logging`, `tool_wallet`, `tool_rpcauth`.
+
+First tranche (M1 exit gate). Chosen because together they exercise the file format, the barrier, coin selection
+and signing on a small surface: `wallet_basic`, `wallet_balance`, `wallet_createwallet`, `wallet_multiwallet`,
+`wallet_startup`, `wallet_descriptor`, `wallet_listdescriptors`, `wallet_importdescriptors`, `wallet_keypool`,
+`wallet_keypool_topup`, `wallet_labels`, `wallet_listtransactions`, `wallet_listsinceblock`,
+`wallet_listreceivedby`, `wallet_address_types`, `wallet_change_address`, `wallet_coinbase_category`,
+`wallet_txn_clone`, `wallet_txn_doublespend`, `wallet_abandonconflict`, `wallet_conflicts`,
+`wallet_reorgsrestore`, `wallet_fallbackfee`, `wallet_create_tx`, `wallet_sendmany`,
+`wallet_signrawtransactionwithwallet`, `wallet_fundrawtransaction`, `wallet_blank`, `wallet_disable`,
+`wallet_fast_rescan`, `wallet_rescan_unconfirmed`, `wallet_resendwallettransactions`; and from the adjacent set
+`rpc_users`, `rpc_whitelist`, `interface_rpc`, `interface_http`, `interface_bitcoin_cli`, `rpc_help`,
+`rpc_named_arguments`, `rpc_createmultisig`, `rpc_deriveaddresses`, `rpc_getdescriptorinfo`,
+`rpc_signrawtransactionwithkey`, `rpc_rawtransaction`, `rpc_psbt`, `feature_filelock`, `feature_settings`.
+
+Later tranches by milestone are in `10-milestones.md`. Expected permanent skips, to be confirmed test by test:
+`wallet_migration` and `wallet_ancient_migration` (`legacy-wallet`), `wallet_assumeutxo` and `wallet_reindex`
+(`node-gap`), `wallet_backwards_compatibility` (`previous-releases`).
+
+## 5. Oracle 3: deterministic differential runs
+
+The same script runs against (a) real Core 32.1 and (b) stock rbitcoin plus this project, and the outputs are
+compared.
+
+- **CF-030** Determinism is engineered, not hoped for: both sides import the same private descriptors (regtest
+  test vectors generated in the VM), share one chain (the Core node mines; the rbitcoin node syncs from it over
+  P2P), and every spend fixes inputs, change position, fee rate and locktime. Then the comparison is **byte
+  equality of the transaction hex** and equality of every response after normalisation.
+- **CF-031** Normalisation is a closed, reviewed list of fields that legitimately differ (timestamps of receipt,
+  `lastprocessedblock` at different moments, fee estimates, node version strings). Adding a field to it requires
+  a reason.
+- **CF-032** Signatures: because both sides use the same keys and the same grinding rule (`03a`, signing), signed
+  transactions must be byte-identical. This is the test of low-R grinding parity and of size estimation.
+- **CF-033** Coin selection is random in Core. It is tested at unit level against vectors taken from Core's own
+  coin-selection tests (cited in `03b`), and end to end only for properties (a valid selection, the documented
+  option semantics, fee within the bound Core's algorithm guarantees).
+- **CF-034** Descriptors: a generator produces descriptors over Core's whole grammar; both sides answer
+  `getdescriptorinfo`, `deriveaddresses` and `importdescriptors` followed by `listdescriptors`; every string and
+  every derived script must be equal. This is the test behind the descriptor-id requirement of `05`.
+
+## 6. Oracle 4: wallet files
+
+- **CF-040** **Dump equality.** The same scripted operations (CF-030 conditions) are applied to a wallet under
+  Core and a wallet under us. `bitcoin-wallet dump` of both, with a closed list of records allowed to differ
+  (those that hold wall-clock times or random data: the master-key salt, key metadata times), must be equal
+  record for record.
+- **CF-041** **We write, Core reads.** Core loads every wallet our tests produce, and the full RPC read-out
+  (balances, transactions, descriptors, labels, locked coins, address info for every issued address) equals ours.
+- **CF-042** **Core writes, we read.** The reverse, for wallets created by Core 32.1 and by each older release
+  that could create descriptor wallets (the binaries `wallet_backwards_compatibility.py` uses name the set).
+- **CF-043** **Zero unexplained writes.** Core opens and closes a wallet we wrote, with no user action. The dump
+  before and after is compared; every changed record must be on the list of writes Core performs on its own
+  (`05`, load sequence). Then the same in reverse.
+- **CF-044** **Old Core reads ours** down to the oldest release still in maintenance at the time of the test.
+- **CF-045** **Locking.** While one side has a wallet loaded, the other must fail to open it with the documented
+  error; tested both ways, and again after `listwalletdir` and `backupwallet` have run on the loaded side.
+- **CF-046** **Crash safety.** `kill -9` of `rbw-walletd` at random points during a scripted workload, then Core
+  must open the wallet and pass CF-041 for the operations that had been acknowledged.
+- **CF-047** **Encryption.** A wallet encrypted by either side unlocks with the same passphrase on the other;
+  `walletpassphrasechange` on one side is honoured by the other.
+
+## 7. Oracle 5: response schemas
+
+- **CF-050** In debug builds every RPC response the front produces is validated against the result description
+  of that method in the matrix (from Core's own help, or `getopenrpcinfo` if the pinned binary provides it):
+  unknown fields, missing non-optional fields and wrong JSON types fail the request. Strict and compat profiles
+  are validated against their own expected field sets.
+
+## 8. Oracle 6: fault injection
+
+A proxy sits between the front and the node and adds, per call or at random: latency, HTTP 503, connection
+resets, reordering of concurrent replies, a stale reply to `getbestblockhash`, and a node that stops answering.
+
+- **CF-060** Under every fault the invariants of `04-chain-sync.md` hold: no response computed from a tip older
+  than the barrier requires; no hang past the barrier deadline; no wallet-file change that a fault-free run would
+  not make; recovery without restart.
+- **CF-061** The first tranche of oracle 2 is run repeatedly through the fault proxy with mild faults (latency and
+  occasional 503). A test that passes only without faults is a barrier bug, not a flaky test.
+
+## 9. Oracle 7: scale lab
+
+Core's tests use chains of a few hundred blocks and keypools of one. The lab uses a mainnet-synced node and a
+signet node on the fleet's lab host.
+
+- **CF-070** Measured and recorded per release: full rescan time with and without the filter index; catch-up after
+  1, 144 and 1,008 blocks offline; the barrier's added latency per wallet RPC; mempool reconcile cost at the pool
+  sizes named in `04` §11; behaviour with a wallet of 10,000 transactions and 50,000 addresses; a reorg of 100
+  blocks; the node's work-queue occupancy during a rescan while a second client polls the node.
+- **CF-071** The defaults of `04` (`MEMPOOL_EXACT_MAX`, `MEMPOOL_POLL`, `NODE_INFLIGHT`, batch sizes) are set from
+  these measurements and the measurements are kept in the repository.
+
+## 10. Oracle 8: consumer labs
+
+Each lab pins the consumer, the node and this project, runs in Kata with the fleet's lab pattern (pins file,
+fetch step, offline run), and has a Core control run of the same scenario.
+
+| Lab | Scenario | Milestone |
+|---|---|---|
+| Rust harnesses | a crate that spawns `bitcoind` (corepc-node, the `bitcoind` crate) starts our launcher instead, unmodified | M1 |
+| bisq-musig testenv | its test suite with our launcher as `BITCOIND_EXEC`, without the lab's faucet shim | M1 |
+| cdk, ldk-server, rust-lightning integration tests | their regtest suites | M1 |
+| joinmarket-ng | its own e2e on the `descriptor_wallet` backend, regtest then signet | M1 regtest, M2 signet |
+| JoinMarket 0.9.12 | descriptor-wallet path: sync, coinjoin on regtest | M2 |
+| Sparrow (Bitcoin Core server type), Specter (Core connection), Liana (bitcoind backend), Electrum Personal Server | create or import a watch-only wallet, sync, receive, build a PSBT | M2 |
+| Jam, Fully Noded | wallet control through the RPC | M3 |
+| Eclair | needs the ZMQ publisher as well | M3 |
+| Regression: LND, NBXplorer/BTCPay, mempool | unchanged behaviour on the node's own port with the front running beside it | every milestone |
+
+- **CF-080** A lab finding that is a node difference is written up with a reproduction against stock rbitcoin and
+  a Core control, and filed upstream only on the owner's go.
+
+## 11. Oracle 9: fuzzing
+
+Targets, each with a corpus seeded from Core's test data at the tag: the Core-grammar descriptor parser
+(differential against Core's `getdescriptorinfo` for accept/reject and canonical string), PSBT v0 and v2
+(differential against `decodepsbt`), the wallet-file reader and the dump parser, the JSON-RPC envelope, the
+edge-to-wallet protocol, BIP158 filter matching, the `bitcoin:` URI parser.
+
+## 12. Oracle 10: secret canaries
+
+- **CF-090** Test wallets are created from fixed regtest keys whose encodings are known to the checker. After a
+  run the checker scans, positively, every log of every process, the node's log and API log, process command
+  lines sampled during the run, metrics output and core-dump directories. Any canary found fails the run. The
+  checker reports counts and file names, never the matched text.
+
+## 13. Oracle 11: the GUI
+
+- Update functions are pure and unit-tested.
+- Simulator runs drive the GUI against a regtest stack.
+- **CF-100** The same GUI build is run against real Bitcoin Core 32.1. Every feature whose `backend` in
+  `08-gui-parity.toml` is `rpc` must work there. This is what keeps the GUI honest about using only Core's RPC.
+- Rendering, input methods and screen-reader behaviour are manual checks with a written script.
+
+## 14. What a wrong implementation could still get past
+
+Listed so nobody mistakes green CI for proof.
+
+1. Behaviour Core's tests do not assert and no differential script exercises. Mitigation: grow the scripts from
+   every lab finding.
+2. Rare coin-selection paths. Mitigation: Core's own vectors at unit level.
+3. Time-dependent behaviour (rebroadcast, passphrase timeouts) on real clocks. Mitigation: mock-time tests only
+   go so far; long-running soak on signet.
+4. Files from Core versions or build options not in the oracle-4 set.
+5. Anything at mainnet scale not in the lab's measurements.
+6. A client whose habits no lab covers.

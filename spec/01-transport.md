@@ -1,0 +1,879 @@
+# 01 Transport (T0): the `rbw-edge` endpoint
+
+Pins: Bitcoin Core tag v32.1 (commit `f0de87f04062`); rbitcoin `upstream/master` `0e2d21f19`. Status: draft.
+
+`rbw-edge` is the one process a client talks to. It speaks Core 32.1's HTTP JSON-RPC on `/` and
+`/wallet/<name>`, checks Core's credential forms and whitelist, answers control methods itself, hands wallet
+methods to `rbw-walletd` with an identity envelope (`06-security.md` SE-010), answers the gap-fill set, and
+forwards the rest to a stock rbitcoin node, passing the node's result bytes through. This document fixes the wire
+behaviour of that process. Method semantics belong to `02-rpc-matrix`, the barrier and the node budget to
+`04-chain-sync.md`, flags and process lifecycle to `07-launcher.md`.
+
+## 0. Conventions
+
+Citations follow `00-overview.md` section 11. Keys added here for client code:
+
+| Key | Source |
+|---|---|
+| `jm:` | JoinMarket `joinmarket-clientserver`, tag v0.9.12 |
+| `jmng:` | joinmarket-ng, commit `2b30f4d3a26b`, file prefix `jmwallet/src/jmwallet/backends/` |
+| `crate:bitcoincore-rpc-0.19.0/`, `crate:bitcoincore-rpc-json-0.19.0/`, `crate:jsonrpc-0.18.0/` | crates.io sources of those versions |
+| `btcd:` | Go module `github.com/btcsuite/btcd` `v0.25.1-0.20260310163610-1c55c7c18179` |
+| `cpython:` | CPython 3.13 standard library |
+
+"Core" below means Core 32.1 at the pin. "The front" is `rbw-edge` plus `rbw-walletd` as a client sees them.
+
+**Verified by** takes one of:
+
+- `<name>.py`: Core's functional test `test/functional/<name>.py` at the pin, run against the front
+  (`09-conformance.md`).
+- `probe:<name>`: a scripted exchange in section 8. It runs against the Core 32.1 binary first and its recorded
+  answer becomes the expected value for the edge. A probe marked *(edge)* has no Core run: it checks an edge
+  decision that Core has no counterpart for.
+- `differential`: one request sent to Core 32.1 and to the front, compared on status line, the headers TR-008
+  names, and body bytes. `differential (node)` compares the front with a direct call to the node.
+
+## 1. HTTP layer
+
+- **TR-001 Binding.** The edge MUST bind as Core does. With `-rpcallowip` or `-rpcbind` unset it binds `::1`
+  and `127.0.0.1` on the RPC port; with both set it binds each `-rpcbind` host[:port]
+  (`core:src/httpserver.cpp:208-239`). It logs Core's warnings verbatim: `Option -rpcallowip was specified
+  without -rpcbind; this doesn't usually make sense` and `Option -rpcbind was ignored because -rpcallowip was not
+  specified, refusing to allow everyone to connect` (`core:src/httpserver.cpp:222`, `:225`), and `The RPC server
+  is not safe to expose to untrusted networks such as the public internet` on a non-loopback bind
+  (`core:src/httpserver.cpp:1371`). Default ports: main 8332, testnet3 18332, testnet4 48332, signet 38332,
+  regtest 18443 (`core:src/chainparamsbase.cpp:40-55`). A busy port is `Unable to bind to %s on this computer.
+  %s is probably already running.` (`core:src/httpserver.cpp:774`); no endpoint bound is `Unable to bind any
+  endpoint for RPC server` and startup fails (`core:src/httpserver.cpp:1385`). The node uses the same default
+  ports (`rbitcoin:docs/rpc.md:58`); `07` gives the edge Core's port.
+  Verified by: `rpc_bind.py`; `interface_http.py` (`check_socket_exclusivity`).
+- **TR-002 Peer filter.** Peers in `127.0.0.0/8`, `::1`, and each `-rpcallowip` subnet are allowed
+  (`core:src/httpserver.cpp:90-114`, `:97-98`). An invalid subnet is the init error `Invalid -rpcallowip subnet
+  specification: %s. Valid values are ...` (`core:src/httpserver.cpp:103`). A disallowed peer's connection is
+  closed with no HTTP response (`core:src/httpserver.cpp:820-856`; `core:doc/release-notes.md:436-445`).
+  Verified by: `rpc_bind.py`; `probe:rpcallowip-reject`.
+- **TR-003 Request line.** At least 14 bytes, no NUL, exactly three space-separated parts, a method among
+  GET, POST, HEAD and PUT (anything else is "unknown"), and `HTTP/1.x` with one-digit major 1 and minor at most 9.
+  A violation answers 400 with `Cache-Control: no-store` and closes the connection
+  (`core:src/httpserver.cpp:378-424`, `:1111-1121`; `core:src/httpserver.h:72`).
+  Verified by: `interface_http.py` (`check_null_byte_in_uri`, `check_invalid_http_version`).
+- **TR-004 Headers.** All header lines together at most 8192 bytes (`core:src/httpserver.h:78`). A line with CR,
+  LF or NUL inside it, without a colon, with whitespace in the name, or with an empty name answers 400 and closes;
+  values are trimmed (`core:src/httpserver.cpp:299-353`).
+  Verified by: `interface_http.py` (`check_whitespace_in_headers`, `check_excessive_request_size`);
+  `probe:header-name-case`.
+- **TR-005 Body.** `Transfer-Encoding: chunked` wins over `Content-Length`; chunk extensions are ignored;
+  trailers are validated and dropped; repeated `Content-Length` values must agree, else 400; with neither header
+  the body is empty; a body over 32 MiB answers 413 and closes (`core:src/httpserver.cpp:431-533`, `:1097-1109`;
+  `core:src/httpserver.h:82`).
+  Verified by: `interface_http.py` (`check_chunked_transfer`, `check_request_smuggling_cl_te`,
+  `check_duplicate_content_length`, `check_excessive_request_size`).
+- **TR-006 Methods.** An unknown method answers 405 with an empty body and `Cache-Control: no-store`, before
+  routing (`core:src/httpserver.cpp:138-144`). GET, HEAD or PUT on an RPC path answers 405 with the body
+  `JSONRPC server handles only POST requests`, before authentication and without `no-store`
+  (`core:src/httprpc.cpp:198-201`).
+  Verified by: `interface_http.py` (`check_disallowed_http_methods`); `probe:head-put-405`.
+- **TR-007 Paths.** The request-target is matched in order against `/` (exact) and `/wallet/` (prefix)
+  (`core:src/httprpc.cpp:345-349`; `core:src/httpserver.cpp:147-160`). Anything else, including `/wallet`,
+  `/?x` and an absolute-form target, answers 404 with an empty body and `no-store`
+  (`core:src/httpserver.cpp:197-199`). Core registers `/wallet/` only when built with wallet support
+  (`core:src/httprpc.cpp:347`); the edge always registers it.
+  Verified by: `interface_http.py` (`check_path_traversal`); `probe:path-edge-cases`.
+- **TR-008 Response framing.** The status line is `HTTP/<major>.<minor> <code> <reason>`, echoing the
+  request's version (`core:src/httpserver.cpp:543-544`, `:368-376`), with Core's reason phrases, for example
+  `Content too large` (`core:src/rpc/protocol.h:27-43`). Each header is written `Name: value\r\n`, one space
+  after the colon (`core:src/httpserver.cpp:355-363`). On HTTP/1.1 the reply carries `Date` (RFC 1123) and
+  carries `Content-Length` whenever a body is allowed (status not 204 and not 1xx), even an empty one; on
+  HTTP/1.0 `Content-Length` appears only with keep-alive. When a body is allowed and no type was set the reply
+  carries `Content-Type: text/html; charset=ISO-8859-1`, which covers the empty 401, 404, 405 and 503 replies
+  (`core:src/httpserver.cpp:546-588`). A JSON reply carries exactly `Content-Type: application/json` and its
+  body is compact JSON plus `\n` (`core:src/httprpc.cpp:238-245`). Replies MUST NOT use chunked encoding.
+  Header order: `probe:response-headers`.
+  Verified by: `differential`; `probe:response-headers`.
+- **TR-009 Persistence.** HTTP/1.1 is keep-alive by default. HTTP/1.0 is kept alive only when the request says
+  `Connection: keep-alive`, and the reply then says it too. A request `Connection: close` gets a reply
+  `Connection: close` and the connection closes after it (`core:src/httpserver.cpp:556-598`).
+  Verified by: `interface_http.py` (`check_default_connection`, `check_keepalive_connection`,
+  `check_close_connection`); `probe:http10-keepalive`.
+- **TR-010 Pipelining.** One request per connection is in progress at a time; pipelined requests are served in
+  order; while more than 32 MiB of replies wait unsent on a connection, no further request from it is dispatched
+  (`core:src/httpserver.cpp:1085-1148`).
+  Verified by: `interface_http.py` (`check_pipelining`, `check_pipelined_data_is_throttled`,
+  `check_slow_read_throttle`).
+- **TR-011 Idle timeout.** `-rpcservertimeout`, default 30 s, 0 disables; never applied while a request on that
+  connection is in progress (`core:src/httpserver.h:42`; `core:src/httpserver.cpp:1360`, `:1165-1185`).
+  Verified by: `interface_http.py` (`check_idle_timeout`, `check_server_busy_idle_timeout`).
+- **TR-012 Connection cap.** `-rpcmaxconnections`, default 16, must be greater than zero
+  (`core:src/httpserver.h:47`; `core:src/init.cpp:1080-1082`). At the cap the edge stops accepting; further
+  connections wait in the kernel backlog and are not accepted and closed (`core:src/httpserver.cpp:994-1016`).
+  Verified by: `interface_http.py` (`check_connection_limit`).
+- **TR-013 Work queue.** At most `-rpcthreads` requests execute (default 16, minimum 1) and at most
+  `-rpcworkqueue` wait (default 64, minimum 1). A request arriving at a full queue answers 503 with the body
+  `Work queue depth exceeded` and `no-store`, and a warning is logged (`core:src/httpserver.h:34`, `:40`;
+  `core:src/httpserver.cpp:1391`, `:1397-1403`, `:164-170`). One HTTP request is one entry, a batch included
+  (`core:src/httpserver.cpp:172-189`).
+  Verified by: `interface_rpc.py` (`test_work_queue_exceeded`).
+- **TR-014 Internal fault.** An error escaping request handling answers 500 with `Connection: close`,
+  `no-store`, and the error text as body; the client is never left waiting (`core:src/httpserver.cpp:172-188`).
+  Verified by: `probe:edge-internal-fault` *(edge)*.
+- **TR-015 Shutdown.** Once shutdown starts, a newly read request answers 503 with an empty body and `no-store`
+  (`core:src/httpserver.cpp:202-206`, `:1405-1415`); one whose dispatch fails because the workers stopped answers
+  503 `Request rejected during server shutdown` (`core:src/httpserver.cpp:191-196`). Replies in progress are
+  written, waiting up to 30 s (`core:src/httpserver.cpp:1417-1450`).
+  Verified by: `probe:shutdown-503`.
+- **TR-016 Wait calls at shutdown.** A `waitfornewblock` running when `stop` arrives gets a normal reply before
+  the edge exits (`core:test/functional/feature_shutdown.py:11-13`, `:21-32` expects height 0 from a pending
+  call after `stop` with `wait=1000`). For a forwarded wait call whose node keeps running, the edge answers it in
+  Core's result shape from the node's current tip.
+  Verified by: `feature_shutdown.py`.
+
+## 2. Authentication
+
+- **TR-020 Missing header.** No `Authorization` header answers 401 with `WWW-Authenticate: Basic
+  realm="jsonrpc"`, an empty body, and no delay (`core:src/httprpc.cpp:33`, `:203-208`).
+  Verified by: `interface_http.py` (`check_auth_required`).
+- **TR-021 Bad credentials.** The header must start `Basic ` (case-sensitive); the rest is trimmed,
+  base64-decoded and split at the first colon (`core:src/httprpc.cpp:83-101`). Any failure, or credentials that
+  match no entry, logs `ThreadRPCServer incorrect password attempt from <peer>`, sleeps 250 ms, and answers 401
+  with the same `WWW-Authenticate` and an empty body (`core:src/httprpc.cpp:210-226`). Core sets no
+  `Connection` header on it, so persistence follows TR-009 (`probe:401-headers`).
+  Verified by: `interface_http.py` (`check_wrong_credentials`, `check_malformed_auth_headers`); `rpc_users.py`;
+  `probe:401-headers`.
+- **TR-022 Credential check.** Credentials are entries (user, salt, hash). A request is authorized when an
+  entry's user equals the given user under a timing-resistant compare and the lowercase hex of
+  HMAC-SHA256(key = the salt string's bytes, message = password) equals the stored hash under a timing-resistant
+  compare (`core:src/httprpc.cpp:62-81`). The hash is compared as a string, so an upper-case hash in `-rpcauth`
+  is expected never to match.
+  Verified by: `rpc_users.py`; `probe:rpcauth-uppercase-hex`.
+- **TR-023 Cookie.** With `-rpcpassword` empty the edge writes a cookie: 32 random bytes as lowercase hex, file
+  content `__cookie__:<64 hex>` with no trailing newline, written to `<path>.tmp` and renamed over `<path>`
+  (`core:src/rpc/request.cpp:86-88`, `:105-151`). `<path>` is `-rpccookiefile` (default `.cookie`); a relative
+  path lands in the chain's data directory: `<datadir>` on main, `<datadir>/testnet3`, `/testnet4`, `/signet`,
+  `/regtest` (`core:src/rpc/request.cpp:91-101`; `core:src/common/config.cpp:237-243`;
+  `core:src/chainparamsbase.cpp:40-55`). `-norpccookiefile` disables it (`core:src/rpc/request.cpp:94-96`). The
+  mode comes from umask 077 (`core:src/common/system.cpp:87`; `core:src/rpc/request.cpp:113-115`);
+  `-rpccookieperms=owner|group|all` gives 0600, 0640, 0644 (`core:test/functional/rpc_users.py:86-119`), and any
+  other value is the init error `Invalid -rpccookieperms=%s; must be one of 'owner', 'group', or 'all'.`
+  (`core:src/httprpc.cpp:256-262`). A write failure fails startup (`core:src/rpc/request.cpp:117-131`). At stop
+  the file is deleted only if this process wrote it (`core:src/rpc/server.cpp:667-677`;
+  `core:src/rpc/request.cpp:169-179`). The datadir is the edge's own Core-layout datadir, never the node's.
+  Verified by: `rpc_users.py`; `probe:cookie-path-per-chain`.
+- **TR-024 rpcuser/rpcpassword.** With `-rpcpassword` set no cookie is written; the pair is stored as an entry
+  with a random 16-byte hex salt, and Core's warning about plain-text credentials is logged verbatim
+  (`core:src/httprpc.cpp:276-295`).
+  Verified by: `rpc_users.py`.
+- **TR-025 rpcauth.** Each `-rpcauth` value split on `:` must give exactly two fields and the second split on
+  `$` exactly two, else `Invalid -rpcauth argument.` and startup fails (`core:src/httprpc.cpp:297-310`). Entries
+  from all sources accumulate. The format is what `core:share/rpcauth/rpcauth.py:20-22`, `:37`, `:45` produces.
+  Verified by: `rpc_users.py`.
+- **TR-026 Whitelist configuration.** `-rpcwhitelist=<user>:<m1>,<m2>` splits the list on any of `,` and space;
+  repeated entries for one user intersect; an entry without a colon gives that user an empty set;
+  `-rpcwhitelistdefault` defaults to true when any `-rpcwhitelist` is given (`core:src/httprpc.cpp:312-334`).
+  Verified by: `rpc_whitelist.py`.
+- **TR-027 Whitelist enforcement.**
+  - An authorized user without a whitelist, while the default is on, gets 403 with an empty body for any body,
+    before it is parsed (`core:src/httprpc.cpp:107-112`).
+  - Singleton: the envelope is parsed first (its errors win, TR-032), then a method outside the user's set gets
+    403 with an empty body (`core:src/httprpc.cpp:113-119`).
+  - Batch, for a user with a whitelist, before anything executes: a non-object item fails the whole request
+    with -32600 `Invalid Request object` (HTTP 400); an item whose `method` is missing or not a string fails the
+    whole request with -32700 and the JSON type error's text (HTTP 500); any forbidden method gets 403 for the
+    whole request and nothing runs (`core:src/httprpc.cpp:134-151`, `:186-191`).
+
+  Verified by: `rpc_whitelist.py`; `probe:whitelist-batch-missing-method`.
+- **TR-028 Credentials stay at the edge.** The `Authorization` header and client credentials are never passed
+  to `rbw-walletd` or the node. The wallet process gets the identity envelope (`06-security.md` SE-010); the
+  node link uses its own credential (section 6.3).
+  Verified by: `probe:node-link-credentials` *(edge)*.
+
+## 3. JSON-RPC layer
+
+### 3.1 Envelope
+
+- **TR-030 Unparseable body.** A body that is not JSON, an empty one included, answers HTTP 500 with
+  `{"result":null,"error":{"code":-32700,"message":"Parse error"},"id":null}`
+  (`core:src/httprpc.cpp:234-236`, `:41-58`; `core:src/rpc/request.h:57`).
+  Verified by: `interface_rpc.py` (lines 186-193).
+- **TR-031 Top-level scalar.** JSON that is neither object nor array answers -32700 `Top-level object parse
+  error`, HTTP 500 (`core:src/httprpc.cpp:184-185`).
+  Verified by: `probe:top-level-scalar`.
+- **TR-032 Request object.** Parsed in Core's order (`core:src/rpc/request.cpp:201-257`). Other keys are
+  ignored, such as the `"version":"1.1"` Core's own test client sends (`core:test/functional/interface_rpc.py:32-33`).
+
+  | Step | Input | Outcome |
+  |---|---|---|
+  | 1 | item not an object | -32600 `Invalid Request object`; id and version are not reset (TR-035) |
+  | 2 | `id` present, any JSON value including `null` | echoed in the reply; absent means no `id` in the reply |
+  | 3 | `jsonrpc` absent or `null` | version 1 |
+  |   | `jsonrpc` not a string | -32600 `jsonrpc field must be a string` |
+  |   | `"1.0"` | version 1 |
+  |   | `"2.0"` | version 2 |
+  |   | any other string, `"1.1"` included | -32600 `JSON-RPC version not supported` |
+  | 4 | `method` absent or `null` | -32600 `Missing method` |
+  |   | `method` not a string | -32600 `Method must be a string` |
+  | 5 | `params` array or object | as given |
+  |   | `params` absent or `null` | `[]` |
+  |   | `params` anything else | -32600 `Params must be an array or object` |
+
+  Verified by: `interface_rpc.py`; `probe:envelope-errors`.
+- **TR-033 Reply object.** Keys in order: `jsonrpc` (version 2 only, `"2.0"`), `result`, `error`, `id`.
+  Version 1 always carries both `result` and `error`, one of them `null`; version 2 carries only the non-null
+  one, `result` on success; `id` appears only when the request had one (`core:src/rpc/request.cpp:56-73`). An
+  error object is `{"code":<int>,"message":<string>}` in that order (`core:src/rpc/request.cpp:75-81`).
+  Verified by: `interface_rpc.py`; `differential`.
+- **TR-034 Singleton status.** (`core:src/httprpc.cpp:113-130`, `:41-58`)
+
+  | Case | HTTP | Body |
+  |---|---|---|
+  | version 1, success | 200 | version 1 reply |
+  | version 1, error | -32600 → 400, -32601 → 404, any other code → 500 | version 1 reply |
+  | version 2, error raised while executing | 200 | version 2 reply |
+  | version 2, envelope error after the version is known (step 4 or 5 of TR-032) | by code as for version 1 | version 2 reply |
+  | version 2 without `id` (notification) that parsed, success or failure | 204 | none |
+  | whitelist refusal | 403 | empty |
+
+  The fourth row follows from `JSONErrorReply` building the reply in the request's version while its guard
+  against version 2 is an `Assume` (`core:src/httprpc.cpp:46`), so a release binary is expected to answer 400
+  with a version 2 body; a notification that fails envelope parsing reaches the same path and gets that error
+  body rather than 204.
+  Verified by: `interface_rpc.py` (`test_http_status_codes`); `probe:v2-envelope-error-status`;
+  `probe:v2-notification-envelope-error`.
+- **TR-035 Batch.** (`core:src/httprpc.cpp:132-183`)
+  - Items execute in array order, one at a time, each with errors captured into its reply whatever its
+    version; HTTP 200.
+  - An item that fails to parse gets a reply built with the id and version as they stand after the failed
+    parse; any other exception becomes -32700 with its text.
+  - An item that parsed as a notification gives no entry. A non-empty batch with no entries answers 204 with no
+    body; an empty array answers `[]` with 200.
+  - A non-object item fails at step 1 of TR-032 before id and version are reset, so its error carries the
+    previous item's id and version. As the first item it carries `"id":null` and version 1
+    (`core:src/rpc/request.h:57`, `:66`). After a version 2 notification it counts as a notification and is
+    dropped. The edge MUST reproduce this.
+
+  Verified by: `interface_rpc.py` (`test_batch_requests`); `probe:batch-stale-id`;
+  `probe:batch-nonobject-after-notification`.
+- **TR-036 Execution errors.** An error a method raises passes through unchanged; a JSON type error becomes -3
+  with its text; any other exception becomes -1 with its text (`core:src/rpc/server.cpp:723-739`, `:879-894`).
+  Verified by: `differential`.
+- **TR-037 Warmup comes first.** While in warmup every method, unknown names, `help` and `stop` included,
+  answers -28 with the current status string (`core:src/rpc/server.cpp:859-866`).
+  Verified by: `probe:warmup-unknown-method`; `probe:warmup-status-strings`.
+- **TR-038 Unknown method.** -32601 `Method not found` (`core:src/rpc/server.cpp:868-877`), answered by the
+  edge and never forwarded (TR-080). btcd's rpcclient relies on this answer to `getinfo`
+  (`btcd:rpcclient/infrastructure.go:1643-1665`).
+  Verified by: `interface_rpc.py`; `probe:getinfo-32601`.
+- **TR-039 Processing order.** Peer filter (TR-002), HTTP parse (TR-003 to TR-005), HTTP method and path
+  (TR-006, TR-007), work queue (TR-013), authentication (TR-020, TR-021), default-deny whitelist (TR-027), body
+  parse (TR-030, TR-031); then per item: envelope (TR-032), whitelist method (TR-027), warmup (TR-037), method
+  lookup (TR-038), parameters (section 3.2), execution. This is Core's order (`core:src/httpserver.cpp:136-199`;
+  `core:src/httprpc.cpp:196-246`, `:103-194`; `core:src/rpc/server.cpp:859-894`).
+  Verified by: `probe:order-whitelist-vs-warmup`.
+
+### 3.2 Parameters
+
+- **TR-040 Named parameters.** Converted to positional exactly as Core's `transformNamedArguments`
+  (`core:src/rpc/server.cpp:745-847`): a repeated key is -8 `Parameter <name> specified multiple times`
+  (`:757`, `:788`); an option given under two names is -8 `Parameter <name> conflicts with parameter <name>`
+  (`:815`); an `args` array supplies leading positional values, and a name that also has a positional value is
+  -8 `Parameter <name> specified twice both as positional and named argument` (`:832`); a leftover key is -8
+  `Unknown named parameter <name>` (`:843`); gaps are filled with `null`. The component that answers applies it:
+  `rbw-walletd` for wallet methods (the edge forwards their params unparsed, SE-010), the edge for gap-fill,
+  rewritten and forwarded methods (TR-083).
+  Verified by: `rpc_named_arguments.py`; `differential`.
+- **TR-041 Explicit null.** An optional argument given as `null` is treated as omitted and passes the type check
+  (`core:src/rpc/util.cpp:908-912`). It still counts toward the argument count (`core:src/rpc/util.cpp:744-754`):
+  more values than the method declares, nulls included, is an arity error.
+  Verified by: `probe:null-trailing-positional-count`; `differential`.
+- **TR-042 Arity and type errors.** A wrong argument count answers -1 with the method's full help text as
+  message (`core:src/rpc/util.cpp:645-689`; the help result is a `std::runtime_error`, `core:src/rpc/util.h:66`,
+  mapped at `core:src/rpc/server.cpp:891-893`). A type mismatch answers -3 `Wrong type passed:\n` followed by a
+  4-space-indented JSON object of argument name to `JSON value of type <got> is not of expected type <want>`
+  (`core:src/rpc/util.cpp:665`, `:915-916`). Arguments with no expected JSON type, amounts among them, are not
+  checked here (`core:src/rpc/util.cpp:913`).
+  Verified by: `differential`.
+
+### 3.3 Error codes
+
+- **TR-043** For a condition Core reports, the front MUST use Core's code and message text.
+  Verified by: `differential`.
+
+Codes at the pin (`core:src/rpc/protocol.h:49-116`):
+
+| Group | Code | Name |
+|---|---|---|
+| JSON-RPC | -32600 / -32601 / -32602 / -32603 / -32700 | INVALID_REQUEST / METHOD_NOT_FOUND / INVALID_PARAMS / INTERNAL_ERROR / PARSE_ERROR |
+| General | -1 | MISC_ERROR |
+| | -3 | TYPE_ERROR |
+| | -5 | INVALID_ADDRESS_OR_KEY |
+| | -7 | OUT_OF_MEMORY |
+| | -8 | INVALID_PARAMETER |
+| | -20 | DATABASE_ERROR |
+| | -22 | DESERIALIZATION_ERROR |
+| | -25 | VERIFY_ERROR (alias TRANSACTION_ERROR) |
+| | -26 | VERIFY_REJECTED (alias TRANSACTION_REJECTED) |
+| | -27 | VERIFY_ALREADY_IN_UTXO_SET |
+| | -28 | IN_WARMUP |
+| | -32 | METHOD_DEPRECATED |
+| | -37 | LIMIT_EXCEEDED |
+| P2P client | -9 / -10 / -23 / -24 / -29 / -30 / -31 / -34 | CLIENT_NOT_CONNECTED / CLIENT_IN_INITIAL_DOWNLOAD / NODE_ALREADY_ADDED / NODE_NOT_ADDED / NODE_NOT_CONNECTED / INVALID_IP_OR_SUBNET / P2P_DISABLED / NODE_CAPACITY_REACHED |
+| Chain | -33 | CLIENT_MEMPOOL_DISABLED |
+| Wallet | -4 | WALLET_ERROR |
+| | -6 | WALLET_INSUFFICIENT_FUNDS |
+| | -11 | WALLET_INVALID_LABEL_NAME (alias INVALID_ACCOUNT_NAME) |
+| | -12 | WALLET_KEYPOOL_RAN_OUT |
+| | -13 | WALLET_UNLOCK_NEEDED |
+| | -14 | WALLET_PASSPHRASE_INCORRECT |
+| | -15 | WALLET_WRONG_ENC_STATE |
+| | -16 | WALLET_ENCRYPTION_FAILED |
+| | -17 | WALLET_ALREADY_UNLOCKED |
+| | -18 | WALLET_NOT_FOUND |
+| | -19 | WALLET_NOT_SPECIFIED |
+| | -35 | WALLET_ALREADY_LOADED |
+| | -36 | WALLET_ALREADY_EXISTS |
+| Reserved | -2 | FORBIDDEN_BY_SAFE_MODE |
+
+HTTP statuses Core uses: 200, 204, 400, 401, 403, 404, 405, 413, 500, 503 (`core:src/rpc/protocol.h:12-24`).
+
+### 3.4 Wallet resolution
+
+- **TR-050 Name from the path.** The wallet name is everything after `/wallet/` in the request-target, query
+  string included, URL-decoded by Core's rule: `%XX` is decoded only when two hex digits follow, otherwise `%`
+  stays; `+` is not decoded (`core:src/wallet/rpc/util.cpp:53-60`; `core:src/common/url.cpp:13-40`). `/wallet/`
+  gives the empty name. The edge decodes; `rbw-walletd` receives the decoded name in the envelope.
+  Verified by: `wallet_multiwallet.py`; `probe:wallet-url-decoding`.
+- **TR-051 Resolution for wallet methods.** (`core:src/wallet/rpc/util.cpp:62-83`)
+
+  | Situation | Code | Message |
+  |---|---|---|
+  | the path names a wallet that is not loaded | -18 | `Requested wallet does not exist or is not loaded` |
+  | `/`, no wallet loaded | -18 | `No wallet is loaded. Load a wallet using loadwallet or create a new one with createwallet. (Note: A default wallet is no longer automatically created)` |
+  | `/`, several loaded | -19 | `Multiple wallets are loaded. Please select which wallet to use by requesting the RPC through the /wallet/<walletname> URI path.` |
+  | `/`, exactly one loaded | | that wallet |
+
+  Verified by: `wallet_multiwallet.py`.
+- **TR-052 Name in path and parameter.** Methods that take a wallet name and also accept the path (`unloadwallet`
+  among them, `core:src/wallet/rpc/wallet.cpp:464`) answer -8 `The RPC endpoint wallet and the wallet name
+  parameter specify different wallets` or -8 `Either the RPC endpoint wallet or the wallet name parameter must be
+  provided` (`core:src/wallet/rpc/util.cpp:33-51`).
+  Verified by: `wallet_multiwallet.py`.
+- **TR-053 Load, create and unload texts.** Clients match these (section 7), so they are emitted exactly. Error
+  kinds map to codes by `core:src/wallet/rpc/util.cpp:124-154`.
+
+  | Case | Code | Message | Source |
+  |---|---|---|---|
+  | `loadwallet` of a loaded wallet | -35 | `Wallet "<name>" is already loaded.` | `core:src/wallet/rpc/wallet.cpp:270` |
+  | load while the same wallet is loading | -4 | `Wallet already loading.` | `core:src/wallet/wallet.cpp:374-385` |
+  | load of a missing wallet | -18 | `Failed to load database path '<path>'. Path does not exist.`, after Core's prefixes | `core:src/wallet/walletdb.cpp:1354`; `core:src/wallet/wallet.cpp:286-316` |
+  | create over an existing wallet | -36 | `... Database already exists.` | `core:src/wallet/walletdb.cpp:1366` |
+  | create with an empty name | -8 | `Wallet name cannot be empty` | `core:src/wallet/wallet.cpp:390-392` |
+  | `createwallet` with `descriptors=false` | -4 | `descriptors argument must be set to "true"; it is no longer possible to create a legacy wallet.` | `core:src/wallet/rpc/wallet.cpp:413` |
+  | unload during a rescan | -4 | `Wallet is currently rescanning. Abort existing rescan or wait.` | `core:src/wallet/rpc/wallet.cpp:476` |
+  | unload of an unloaded wallet | -1 | `Requested wallet already unloaded` | `core:src/wallet/rpc/wallet.cpp:443-494` |
+  | `rescanblockchain` while a rescan runs | -4 | `Wallet is currently rescanning. Abort existing rescan or wait.` | `core:src/wallet/rpc/transactions.cpp:885` |
+
+  Verified by: `wallet_multiwallet.py` (asserts at lines 37, 280, 283, 309, 351); `wallet_createwallet.py`;
+  `probe:loadwallet-missing-text`.
+- **TR-054 Non-wallet methods on a wallet path.** A method that does not read the path answers on
+  `/wallet/<name>` exactly as on `/`, whether `<name>` is loaded, exists, or not. Core registers one handler on
+  both paths, and only wallet methods read it (`core:src/httprpc.cpp:340-349`;
+  `core:src/wallet/rpc/util.cpp:53-60`); `listwallets`, `loadwallet` and `createwallet` do not read it
+  (`core:src/wallet/rpc/wallet.cpp:191-441`). A forwarded method goes to the node at path `/`, because the node
+  routes only `/` and `/rest/` (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:500-515`). JoinMarket 0.9.12 depends
+  on this (TR-112).
+  Verified by: `probe:node-method-on-wallet-path`; `differential`.
+
+## 4. Amounts
+
+- **TR-060 Output.** Every amount the front builds is written as Core's `ValueFromAmount`: a JSON number, `-` when
+  negative, the integer part, `.`, exactly eight digits, for example `0.00010000`, `-1.50000000`, `0.00000000`
+  (`core:src/core_io.cpp:283-294`). Which fields are amounts is `02`'s business.
+  Verified by: `differential`.
+- **TR-061 Input.** An amount argument must be a JSON number or string, else -3 `Amount is not a number or
+  string`. Its source text is parsed with eight decimals, else -3 `Invalid amount`; a value outside 0 to 21
+  million BTC is -3 `Amount out of range` (`core:src/rpc/util.cpp:103-112`;
+  `core:src/consensus/amount.h:26-27`). The grammar (`core:src/util/strencodings.cpp:270-350`): optional `-`;
+  then `0` alone or digits starting 1-9 (so `01` fails); optional `.` and at least one digit; optional `e` or
+  `E`, optional `+` or `-`, at least one digit; nothing else (no leading `+`, no spaces, no `.5`, no `5.`).
+  Trailing zeros do not count toward precision; a value finer than 1e-8 fails; a scaled exponent of 18 or more
+  fails.
+  Verified by: `probe:amount-parse-grid`; `differential`.
+- **TR-062 Fee rates.** An argument read as a fee rate of 1 BTC/kvB or more is -8 `Fee rates larger than or equal
+  to 1BTC/kvB are not accepted` (`core:src/rpc/util.cpp:115-119`).
+  Verified by: `differential`.
+- **TR-063 No floating point.** The front parses request JSON with a parser that keeps each number's source
+  text, never routes an amount through binary floating point, and re-emits forwarded values with their source
+  text unchanged.
+  Verified by: `probe:amount-parse-grid`; `differential (node)`.
+- **TR-064 Node amounts.** Results from the node pass through as bytes (TR-084); their amounts carry the node's
+  formatting, which the node documents as 8-decimal BTC for mempool fees (`rbitcoin:docs/rpc.md:177`).
+  Verified by: `differential (node)`.
+
+## 5. Warmup, shutdown and control methods
+
+- **TR-070 Edge warmup.** The edge binds before loading anything, as Core binds before init loads
+  (`core:src/init.cpp:1630-1636`), and stays in warmup until `rbw-walletd` reports the startup wallets
+  (`-wallet`, `settings.json`) verified and loaded and, when the node is serving, attached at its tip; then
+  warmup ends for good (`core:src/init.cpp:2405-2411`). When the node is not serving, warmup ends after the
+  files load and TR-071 covers the rest (Core has no such state). Status strings during warmup are Core's, in
+  its order: `RPC server started` (`core:src/rpc/server.cpp:45`), `Verifying wallet(s)…`
+  (`core:src/wallet/load.cpp:57`), `Loading wallet…` (`core:src/wallet/load.cpp:149`), `Rescanning…`
+  (`core:src/wallet/wallet.cpp:3328`). The ellipsis is U+2026.
+  Verified by: `wallet_startup.py`; `probe:warmup-status-strings`.
+- **TR-071 Node not serving.** After edge warmup, a call that needs the node (forwarded methods; wallet and
+  gap-fill calls that need chain data, per `04-chain-sync.md` section 8) answers -28. The message is
+  `Waiting for the node: <phase>`, followed by `, <stage> <percent>%` when `/progress` reports a stage and a
+  non-null percent; with no health address it is `Waiting for the node`. The node's phases and `/progress` body
+  are `rbitcoin:docs/operator/operations.md:557-559`, `:602-626`. Calls that need no node answer normally. Core
+  never answers -28 after its warmup; known clients look only at the code: `bitcoin-cli -rpcwait`
+  (`core:src/bitcoin-cli.cpp:1305-1309`) and Core's test framework
+  (`core:test/functional/test_framework/test_node.py:405-411`).
+  Verified by: `probe:node-down-28` *(edge)*.
+- **TR-072 stop.** The result is the string `Bitcoin Core stopping` (`core:src/rpc/server.cpp:158`;
+  `core:CMakeLists.txt:29`). A hidden optional `wait` (milliseconds) delays the reply after shutdown is requested
+  (`core:src/rpc/server.cpp:161-178`). The reply is written before the listener stops (TR-015). Which processes
+  stop is `07`'s; in sidecar mode the edge never forwards `stop` to the node.
+  Verified by: `feature_shutdown.py`; `rpc_users.py`; `probe:stop-reply`.
+- **TR-073 help.** Answered by the edge from the pinned binary's help dump (`02`). With no argument: methods
+  sorted by category then name, the `hidden` category left out, the first line of each method's help, a
+  `== <Category> ==` header per category, a blank line between categories, the final newline removed
+  (`core:src/rpc/server.cpp:77-125`). With an argument: that method's full help, hidden methods included; an
+  unknown name gives `help: unknown command: <name>` (`core:src/rpc/server.cpp:118-121`). The method set is the
+  listener's profile set (section 6.2): a method that answers -32601 there is not listed.
+  Verified by: `rpc_help.py`.
+- **TR-074 getrpcinfo.** The result has exactly `active_commands` (objects with `method` and `duration` in
+  microseconds) and `logpath` (`core:src/rpc/server.cpp:203-247`). `active_commands` lists every request the
+  edge is executing, forwarded and wallet calls included, the `getrpcinfo` call itself among them
+  (`core:test/functional/interface_rpc.py:96-105`; `core:test/functional/feature_shutdown.py:26` expects two
+  entries while one `waitfornewblock` runs). `logpath` is the edge's debug log at
+  `<datadir>/<chain directory>/debug.log` (`core:test/functional/interface_rpc.py:105`). The node's extra
+  `uptime` and `methods` keys never appear (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:1178-1198`).
+  Verified by: `interface_rpc.py`; `feature_shutdown.py`.
+- **TR-075 getopenrpcinfo, rpc.discover.** Answered from the pinned binary's OpenRPC document, filtered to the
+  profile's method set; `getopenrpcinfo` takes `show_hidden` (default false) (`core:src/rpc/server.cpp:571-608`,
+  `:610-618`). The wire name is `rpc.discover` (the overlay key is `rpc_discover`).
+  Verified by: `rpc_openrpc.py`.
+- **TR-076 -deprecatedrpc.** Matched exactly against each `-deprecatedrpc` value
+  (`core:src/rpc/server.cpp:716-721`) and honoured for every result the front builds (section 6.2).
+  Verified by: `rpc_deprecated.py`; `wallet_deprecated_rbf.py`.
+
+`uptime` is forwarded (owner `proxy` in `02-rpc-overlay.toml`) and reports the node's uptime; Core reports
+seconds since its own start (`core:src/rpc/server.cpp:183-201`). In sidecar mode the two differ.
+
+## 6. What the front adds
+
+### 6.1 Routing
+
+- **TR-080 Closed routing table.** Generated from `02-rpc-overlay.toml` and the pinned dump: each Core 32.1
+  method has one owner (`wallet`, `gapfill`, `local`, `rewrite`, `proxy`, `proxy-observed`, `node-absent`). A name that is
+  not a Core 32.1 method, is `node-absent`, or is outside the listener's profile set answers -32601 `Method not
+  found` from the edge and is never forwarded. (The node's own text for many unsupported Core names is
+  `<method> is not supported (see docs/rpc.md)`, `rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:704-830`.)
+  Verified by: `differential`; `probe:unknown-method-local` *(edge)*.
+- **TR-081 Never forwarded.** A call carrying descriptors or keys is never forwarded: the node can log every
+  call with its parameters (`rbitcoin:docs/operator/operations.md:92`;
+  `rbitcoin:crates/rbitcoin-rpc/src/server.rs:1670-1688`). `validateaddress` is answered locally (TR-086).
+  `generatetodescriptor`, and `generateblock` with a descriptor output, MUST be converted before forwarding;
+  `04` owns the conversion.
+  Verified by: `probe:node-api-log-clean` *(edge)*.
+- **TR-082 Forwarded item framing.** Each forwarded item is sent alone as
+  `{"jsonrpc":"2.0","id":<link id>,"method":...,"params":[...]}` with `POST /` on the node link. The edge rebuilds
+  the client's reply (TR-033) with the client's id and version around the node's `result` or `error` value
+  bytes, and sets the HTTP status by TR-034. Envelope errors are decided by the edge first (TR-032), so the node
+  never sees a request Core would reject at the envelope. A notification is forwarded too, since Core executes
+  notifications (`core:test/functional/interface_rpc.py:220-222`), and its reply is dropped.
+  Verified by: `interface_rpc.py`; `differential`.
+- **TR-083 Forwarded parameters.** The edge applies TR-040, TR-041 and TR-042 with the pinned argument list and
+  types, then sends a positional array with trailing nulls removed and each value's source text unchanged
+  (TR-063). The node accepts `args` mixing but lets the named value win on overlap instead of Core's -8
+  (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:497-532`), and reports a missing argument as -32602 `<name>
+  required` and a wrong type as -32602 `<name> must be a string` or `an integer`
+  (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:534-580`), so these checks happen at the edge. Interior nulls
+  are forwarded; how the node reads them is a per-method column in `02`.
+  Verified by: `rpc_named_arguments.py`; `differential`.
+- **TR-084 Byte pass-through.** The node's `result` and `error` value bytes are copied unchanged; nothing is
+  re-serialized except by TR-086. Visible consequence: object keys inside node results are sorted, because the
+  node writes `serde_json` maps (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1057-1058`), where Core keeps
+  insertion order. This is recorded as inherited node dialect.
+  Verified by: `differential (node)`.
+- **TR-085 Batches across owners.** Items run in order, one at a time, whatever their owner. A forwarded item
+  becomes its own node request: client traffic never uses node batches, which share one node slot and fail the
+  rest of the batch with -32603 when the queue fills (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1345-1369`,
+  `:1276-1292`). Consecutive wallet items may travel to `rbw-walletd` together but execute in order.
+  Verified by: `interface_rpc.py`; `probe:mixed-owner-batch` *(edge)*.
+- **TR-086 Rewrite list.** Closed; a change needs an edit here.
+
+  | Method | Rule |
+  |---|---|
+  | `help` | answered locally, TR-073 |
+  | `getrpcinfo` | answered locally, TR-074 |
+  | `stop` | answered locally, TR-072; lifecycle in `07` |
+  | `getnetworkinfo` | forwarded; in the reply only the value tokens of `version` and `subversion` are replaced with the profile's, every other byte unchanged |
+  | `validateaddress` | answered locally with Core's result, `error` and `error_locations` included for invalid input; never forwarded (the node omits them, `rbitcoin:docs/rpc.md:182`) |
+
+  The calls the wallet must observe (`proxy-observed` in the overlay: `sendrawtransaction`, `submitpackage`,
+  `submitblock`, `generate`, `generateblock`, `generatetoaddress`, `generatetodescriptor`, `invalidateblock`,
+  `reconsiderblock`, `setmocktime`, `mockscheduler`) are forwarded and their reply is held until the wallet has
+  processed the effect (`04-chain-sync.md` CS-061); `syncwithvalidationinterfacequeue` is answered by the front
+  (CS-062).
+  Verified by: `differential`; `probe:getnetworkinfo-fields`.
+
+### 6.2 Profiles
+
+- **TR-090 Dialect profile.** Each listener has one: `version`, `subversion`, and a method set (Core 32.1's
+  methods minus `node-absent`, optionally narrowed per profile). The default profile presents the pin: `version`
+  320100, as Core's `CLIENT_VERSION` = 10000 x 32 + 100 x 1 + 0 (`core:CMakeLists.txt:30-32`;
+  `core:src/clientversion.h:26-29`), and `subversion` `/Satoshi:32.1.0/` with `(<c1>; <c2>)` from `-uacomment`
+  appended inside the slashes (`core:src/clientversion.cpp:22`, `:65-70`; `core:src/init.cpp:1732-1738`). btcd
+  picks bitcoind behaviour by comparing `subversion` as a string after trimming `/Satoshi:` and `/`
+  (`btcd:rpcclient/backend_version.go:96-142`), so the node's `/rbitcoin:<semver>/` sorts below `0.19.0`; the node
+  documents that btcd then sends the pre-0.19 `allowhighfees` (`rbitcoin:docs/rpc.md:183`). The node defaults to
+  `version` 190000 and reports `protocolversion` 70016 (`rbitcoin:docs/rpc.md:18-50`, `:171`); Core 32.1 reports
+  70017 (`core:src/node/protocol_version.h:12`; `core:src/rpc/net.cpp:744-746`). `protocolversion` is not in the
+  profile and stays the node's.
+  Verified by: `probe:getnetworkinfo-fields`; `differential`.
+- **TR-091 Response profile.** Each listener has one: *strict* or *compat* (the default; `11-open-questions.md`
+  Q6). Strict: every result the front builds is Core 32.1 with its defaults. Compat: strict plus the deprecated
+  fields below. Explicit `-deprecatedrpc` values apply on top of either. Results passed through from the node
+  are the same in both (TR-084). The switches at the pin:
+
+  | Switch | Effect when set in Core | Source | Owner | Strict | Compat |
+  |---|---|---|---|---|---|
+  | `bip125` | `bip125-replaceable` (`yes`/`no`/`unknown`) in wallet `gettransaction`, `listtransactions`, `listsinceblock` entries | `core:src/wallet/rpc/transactions.cpp:59` | wallet | absent | present |
+  | `bip125` | `bip125-replaceable` in mempool entries (`getrawmempool` verbose, `getmempoolentry`, ancestors, descendants) | `core:src/rpc/mempool.cpp:520`, `:627` | proxy | the node always sends it (`rbitcoin:docs/rpc.md:177`) | same |
+  | `fullrbf` | `fullrbf` in `getmempoolinfo` | `core:src/rpc/mempool.cpp:1128`, `:1159` | proxy | the node always sends `true` (`rbitcoin:docs/rpc.md:177`) | same |
+  | `warnings` | `warnings` becomes one string instead of an array in `getblockchaininfo`, `getnetworkinfo`, `getmininginfo` | `core:src/rpc/blockchain.cpp:1434`, `:1500`; `core:src/rpc/net.cpp:726`, `:793`; `core:src/rpc/mining.cpp:474`, `:524` | proxy, rewrite | the node's form | the node's form: a type change, not an added field, and typed clients take both forms |
+  | `removeprunedfunds` | without it, `removeprunedfunds` answers -32 `DEPRECATION WARNING: ...` | `core:src/wallet/rpc/backup.cpp:115-117` | wallet | Core's default | Core's default: a method gate, not a field |
+
+  `create_bdb` occurs only in a test (`core:test/functional/wallet_migration.py:48`). Typed clients that need
+  compat: bitcoincore-rpc-json requires `bip125-replaceable` in `WalletTxInfo`, flattened into
+  `GetTransactionResult` and `ListTransactionResult` (`crate:bitcoincore-rpc-json-0.19.0/src/lib.rs:685-700`,
+  `:702-704`, `:721-724`), and as a boolean in `GetMempoolEntryResult` (`:1100-1134`); it and btcd accept
+  `warnings` as string or array (`crate:bitcoincore-rpc-json-0.19.0/src/lib.rs:1010-1016`;
+  `btcd:btcjson/chainsvrresults.go:427`).
+  Verified by: `wallet_deprecated_rbf.py`; `rpc_deprecated.py`; `differential`.
+
+Conformance mode (test-only dialect) is not a profile; it belongs to `07` and `09` and is never on for a product
+listener.
+
+### 6.3 The node link
+
+| Node fact | Source | Would show as | Hidden by |
+|---|---|---|---|
+| RPC exists only with `--rpc`, `--rpc-socket` or `--rpc-listen`; unix socket `{datadir}/rpc.sock` mode 0600, or `--rpc-socket` mode 0660 | `rbitcoin:docs/rpc.md:56-58`; `rbitcoin:crates/rbitcoin-rpc/src/auth.rs:58-60` | no link | `07` starts or requires it; TR-100 |
+| TCP needs `Authorization: Bearer` from `{datadir}/rpc.token` (0600, minted when missing or empty) | `rbitcoin:docs/rpc.md:59`, `:68-72`; `rbitcoin:crates/rbitcoin-rpc/src/auth.rs:54-56`, `:162-214` | 401 | TR-100, TR-105 |
+| 401 body `Unauthorized\n`, `WWW-Authenticate: Bearer realm="jsonrpc"` (Basic when a cookie file is set), connection closed | `rbitcoin:crates/rbitcoin-rpc/src/server.rs:620-648` | 401 | TR-105 |
+| 16 work-queue slots; full is HTTP 503 `Work queue depth exceeded\n`, before any call runs | `rbitcoin:crates/rbitcoin-rpc/src/server.rs:30`, `:1014-1023`, `:1394-1400`; `rbitcoin:docs/rpc.md:64` | 503 | TR-101, TR-102 |
+| a batch is one slot and fails its remainder with -32603 on overload | `rbitcoin:crates/rbitcoin-rpc/src/server.rs:1345-1369`, `:1276-1292` | partial batch | TR-085 |
+| 256 connections per listener, accepted then dropped at the cap | `rbitcoin:crates/rbitcoin-rpc/src/server.rs:33`, `:74-116`; `rbitcoin:docs/rpc.md:80-81` | connection reset | TR-103 |
+| 30 s deadline for headers, body and the next keep-alive request | `rbitcoin:docs/rpc.md:81-86`; `rbitcoin:crates/rbitcoin-rpc/src/server.rs:44` | stale pooled connection | TR-103 |
+| routes only `/` and `/rest/` | `rbitcoin:crates/rbitcoin-rpc/src/server.rs:500-515` | 404 on `/wallet/<name>` | TR-054 |
+| unix socket and TCP bind together, after catch-up, or before it when catch-up waits for peers | `rbitcoin:crates/rbitcoin-node/src/run.rs:233-260`, `:1086-1110`, `:1435-1438`; `rbitcoin:docs/operator/operations.md:546-549` | connection refused | TR-104 |
+| no warmup answer: no `-28` in `rbitcoin:crates/rbitcoin-rpc/src` | `git grep` at the pin | connection refused | TR-071 |
+| `--api-log` writes every RPC call with its parameters | `rbitcoin:docs/operator/operations.md:92`; `rbitcoin:crates/rbitcoin-rpc/src/server.rs:1670-1688` | descriptors in a log | TR-081 |
+
+- **TR-100 Link transport.** The unix socket when co-located, else TCP with `Authorization: Bearer <token>`. The
+  edge reads the token from its file itself; it never appears in argv, environment or logs (`06-security.md`
+  SE-041). A unix socket of mode 0600 needs the edge to run as the node's user; 0660 needs its group.
+  Verified by: `probe:node-link-credentials` *(edge)*.
+- **TR-101 Budget.** At most `PROXY_INFLIGHT` (default 8) forwarded requests are in flight on the link; others
+  wait in the edge, still holding their worker (TR-013). Wait calls (`waitforblock`, `waitforblockheight`,
+  `waitfornewblock`, `getblocktemplate` with `longpollid`) stop counting once forwarded, since the node drops
+  their slot while they wait (`rbitcoin:docs/rpc.md:64`). With `rbw-walletd`'s `NODE_INFLIGHT` of 4
+  (`04-chain-sync.md` CS-080) the front uses at most 12 of the node's 16 slots.
+  Verified by: `probe:node-budget` *(edge)*.
+- **TR-102 Node 503.** The node refuses at admission, before any call runs (sources in the table above). The
+  edge retries with backoff (50 ms, doubling, capped at 1 s) until `NODE_ADMIT_DEADLINE` (default 30 s) and never
+  shows the node's 503. Past the deadline a singleton answers Core's own overload reply (TR-013 form). In a batch
+  where an earlier item has run, that item and every later one answer -32603 `Work queue depth exceeded` and do
+  not run; Core never fails part of a batch for overload, and the node does the same thing here. This is the
+  overload answer `04-chain-sync.md` CS-064 asks for.
+  Verified by: `probe:node-503-retry` *(edge)*.
+- **TR-103 Node connections.** The edge pools at most 16 connections per link and retires an idle pooled
+  connection after 20 s, before the node's 30 s deadline. A connect failure, or a failure before the request
+  was fully written, is retried on a new connection. A failure after the request was written and before a reply
+  is retried once for a method the matrix marks read-only; any other item answers -1 `Node RPC connection lost;
+  the call may have run`.
+  Verified by: `probe:node-link-drop` *(edge)*.
+- **TR-104 Node not reachable.** Connection refused or a missing socket means the node is not serving; the edge
+  answers per TR-071.
+  Verified by: `probe:node-down-28` *(edge)*.
+- **TR-105 Node 401.** The edge re-reads the token file once and retries. A second 401 answers -1 `Node RPC
+  rejected the edge's credentials` and logs the token path, never the token. A node 401 is never passed to a
+  client.
+  Verified by: `probe:node-401` *(edge)*.
+- **TR-106 Other node replies.** A reply that is not a JSON-RPC reply to the link id (non-JSON, wrong id, 404,
+  405, 413) answers -1 `Unexpected reply from node RPC (HTTP <status>)` and is logged.
+  Verified by: `probe:node-garbage` *(edge)*.
+
+### 6.4 What a whole-body pass-through would have exposed
+
+Each row is a difference between the node's envelope and Core's; TR-082 rebuilds the envelope, so none reaches
+a client unless the last column says "inherited".
+
+| Case | Core | Node | Handled by |
+|---|---|---|---|
+| `"jsonrpc":"1.1"` | -32600 `JSON-RPC version not supported` (`core:src/rpc/request.cpp:224-231`) | version 1 (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1135-1143`) | TR-032 |
+| `"jsonrpc":null` | version 1 (`core:src/rpc/request.cpp:217-219`) | -32600 `jsonrpc field must be a string` (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1141`) | TR-032 |
+| `method` not a string | `Method must be a string` (`core:src/rpc/request.cpp:236-237`) | `Missing method` (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1658-1666`) | TR-032 |
+| bad `params` | -32600 `Params must be an array or object`, version 1 HTTP 400 | -32602 `params must be array or object`, version 1 HTTP 500 (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1493-1503`, `:1178-1184`) | TR-032 |
+| version 2 envelope error | HTTP 400, version 2 body (TR-034) | HTTP 200 (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1400-1404`, `:1610-1611`) | TR-034 |
+| version 2 notification with an envelope error | error body (TR-034) | no reply (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1640-1641`) | TR-034 |
+| batch item with a bad version and no `id` | reply without `id` (`core:src/rpc/request.cpp:71`) | `"id":null` (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1372-1377`) | TR-035 |
+| non-object batch item after another item | previous item's id and version | `"id":null`, version 1 (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1648-1655`) | TR-035 |
+| top-level scalar | `Top-level object parse error` | `Parse error` (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1335-1342`) | TR-031 |
+| overload | 503, `Work queue depth exceeded`, default content type, `no-store` | 503 `Work queue depth exceeded\n`; -32603 per remaining batch item | TR-102 |
+| 401 | empty body, `Basic`, 250 ms delay on bad credentials | `Unauthorized\n`, `Bearer`, `Connection: close` | section 2, TR-105 |
+| `/wallet/<name>` | routed | 404 | TR-054 |
+| connection cap | 16, kernel backlog | 256, accept then drop | TR-012, TR-103 |
+| missing argument | -1 with help text | -32602 `<name> required` (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:534-538`) | TR-083 |
+| wrong argument type | -3 `Wrong type passed:` | -32602 `<name> must be ...` (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:541-580`) | TR-083 |
+| named and positional overlap | -8 | named wins (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:521-532`) | TR-083 |
+| warmup | -28 | connection refused | TR-071, TR-104 |
+| `stop` | `Bitcoin Core stopping` | `rbitcoin stopping` (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:704-830`) | TR-072 |
+| `help` | categorized | flat list (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:834-843`) | TR-073 |
+| `getrpcinfo` | two keys | adds `uptime`, `methods` (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:1178-1198`) | TR-074 |
+| `getnetworkinfo` | 320100, `/Satoshi:32.1.0/`, 70017 | 190000, `/rbitcoin:<v>/`, 70016 | TR-090; `protocolversion` inherited |
+| invalid `validateaddress` | `error`, `error_locations` | `{isvalid:false}` only | TR-086 |
+| key order inside results | insertion order | sorted | inherited (TR-084) |
+| unknown Core name | `Method not found` | often `<m> is not supported (see docs/rpc.md)` | TR-080 |
+
+## 7. Client habits
+
+### JoinMarket 0.9.12
+
+- One persistent `http.client.HTTPConnection`; requests are `{"method","params","id"}` with no `jsonrpc` field and
+  HTTP Basic (`jm:src/jmclient/jsonrpc.py:60-66`, `:79-82`, `:136-144`).
+- 401 raises a connection error (`:91-94`); any status but 200, 404 and 500 raises `unknown error in JSON-RPC`
+  (`:96-99`), and `_rpc` then stops the reactor (`jm:src/jmclient/blockchaininterface.py:416-446`). A 400, 403 or
+  503 ends the process.
+- The body is parsed with floats as `Decimal` (`jm:src/jmclient/jsonrpc.py:103`); the reply's `id` must equal the
+  request's (`:160-161`) and `error` is read as a key (`:163-165`).
+- `BadStatusLine`, `RemoteDisconnected` among them, makes it reconnect and resend, up to 100 times (`:107-108`,
+  `:150-156`); ECONNRESET and EPIPE reconnect and retry (`:110-118`).
+- First calls go to an empty URL, which `http.client` sends as `/` (`cpython:Lib/http/client.py:1211`): it calls
+  `getblockchaininfo` (`jm:src/jmclient/blockchaininterface.py:334`), then sets `/wallet/` + name with no
+  encoding (`:352`) and sends `listwallets`, `loadwallet` and `getwalletinfo` (`:354-363`) and every later call,
+  node methods included (`getblockcount` `:624`, `sendrawtransaction` `:542`, `gettxoutproof` `:655`), to that
+  path.
+- `rescanblockchain` runs on a second connection in its own thread and blocks until done (`:373-398`).
+- The cookie is split on `:` (`jm:src/jmclient/configure.py:830-839`).
+
+Requirements:
+
+- **TR-110** A version 1 reply carries `result`, `error` and the request's `id` (TR-033).
+  Verified by: `interface_rpc.py`.
+- **TR-111** For a well-formed version 1 request from an authorized user, the front answers only 200, 404 or 500,
+  apart from Core's own overload 503 (TR-013) and whitelist 403 (TR-027). Node-link faults become -1 with HTTP
+  500 (TR-103, TR-105, TR-106).
+  Verified by: `probe:jm-status-set` *(edge)*.
+- **TR-112** Node methods and `listwallets`/`loadwallet` work on `/wallet/<name>` before the wallet is loaded
+  (TR-054).
+  Verified by: `probe:node-method-on-wallet-path`.
+- **TR-113** A long call on one connection does not stall calls on another (TR-013 worker pool).
+  Verified by: `probe:concurrent-long-call`.
+- **TR-114** The edge never closes a connection after reading a complete request without writing its reply,
+  except where Core does (TR-003 to TR-005, TR-014). JoinMarket, jsonrpc 0.18 and btcd all resend after such a
+  close, which would run a send call twice.
+  Verified by: `probe:no-silent-close` *(edge)*.
+
+### joinmarket-ng
+
+- Version 2 requests with integer ids (`jmng:descriptor_wallet.py:418-423`); wallet-scoped calls always go to
+  `<rpc_url>/wallet/<name>` (`:264`, `:426-433`).
+- It parses the JSON whatever the status, raises on `error`, then checks the status (`:436-453`). Batches are
+  version 2, 500 calls per POST, ids are chunk offsets, replies are mapped by id, foreign ids ignored, missing
+  ones turned into errors, a non-list reply raised (`:496-601`).
+- Error matching on the lowercased string `RPC error <code>: <message>`: `RPC error -18` triggers a reload
+  (`:267-270`); `already loading` or `wallet is already being loaded` means wait and poll `listwallets`
+  (`:273-283`, `:100-107`); `rpc error -4` with `rescan` means a rescan is running (`:286-289`); `-32601` or
+  `method not found` means wallet support is off (`:292-307`); `not found`, `does not exist` or `-18` during load
+  means create (`:699-703`); `private keys disabled` on `getnewaddress` (`:2312-2324`).
+- Timeouts: connect 10 s, read 600 s (`:44-66`); imports 1800 s (`:82-89`); recovery rescans unbounded
+  (`:68-76`). The rescan kick uses a 2 s client timeout and treats the timeout as success, expecting the server
+  to keep scanning (`:1296-1316`).
+
+Requirements:
+
+- **TR-115** A client disconnect never cancels or rolls back a call already dispatched. Core has no
+  cancellation: it drops the connection while the handler keeps its request, and the reply finds no client
+  (`core:src/httpserver.cpp:1176-1200`, `:601-603`). This covers wallet calls (`rescanblockchain`,
+  `importdescriptors`, `loadwallet`, `createwallet`) and forwarded calls.
+  Verified by: `probe:disconnect-mid-call`.
+- **TR-116** The texts of TR-051 and TR-053 are emitted exactly. `wallet is already being loaded` does not exist
+  in Core; joinmarket-ng also accepts Core's `Wallet already loading.`. Core's `getnewaddress` on a wallet without
+  keys says `Error: This wallet has no available keys` (`core:src/wallet/rpc/addresses.cpp:46-47`), so the
+  `private keys disabled` branch stays dead on Core and on the front.
+  Verified by: `wallet_multiwallet.py`; `differential`.
+
+### bitcoincore-rpc 0.19 (jsonrpc 0.18)
+
+- Every request is version 2 with an integer nonce (`crate:jsonrpc-0.18.0/src/client.rs:52-60`); the reply's
+  `jsonrpc` must be absent or `"2.0"` and its `id` must match (`:122-128`).
+- The path is taken verbatim from the configured URL (`crate:jsonrpc-0.18.0/src/http/simple_http.rs:286-340`).
+- Request line `POST <path> HTTP/1.1` with `Content-Type`, `Content-Length` and Basic auth (`:144-166`) on a
+  persistent socket, resent once on a fresh socket when the write fails or the first read is empty (`:168-191`).
+- The status line must start `HTTP/1.1 ` (`:203-208`); headers are lowercased and matched on the prefix
+  `content-length: ` with one space (`:213-238`); a chunked reply is refused (`:231-236`); 401 is an error
+  without reading the body (`:240-243`); the body is parsed before the status, and a non-200 with an unparseable
+  body is an HTTP error (`:245-276`). Default timeout 15 s (`:27`).
+- `handle_defaults` drops trailing nulls and fills interior ones
+  (`crate:bitcoincore-rpc-0.19.0/src/client.rs:101-147`), but some calls send explicit nulls: `getnewaddress`
+  (`:891`), `getrawchangeaddress` (`:896`), `generate` (`:917`).
+- The cookie's first line is split at the first `:` (`:205-216`); `version()` reads `getnetworkinfo.version`
+  (`:245-252`).
+
+Requirements:
+
+- **TR-117** An HTTP/1.1 request gets an HTTP/1.1 status line, `Content-Length` with one space after the colon,
+  and no chunked encoding (TR-008).
+  Verified by: `probe:response-headers`; `differential`.
+- **TR-118** `getnewaddress` with `[null, null]` and similar explicit nulls are accepted (TR-041); the typed
+  fields of TR-091 are present in compat.
+  Verified by: `probe:null-trailing-positional-count`; `differential`.
+
+### btcd rpcclient (HTTP POST mode)
+
+- Singletons carry `"jsonrpc":"1.0"`, batches `"2.0"` (`btcd:rpcclient/infrastructure.go:1016-1018`;
+  `btcd:btcjson/jsonrpc.go:17-18`), so singletons get version 1 replies.
+- Each request uses a new connection (`httpReq.Close = true`, `btcd:rpcclient/infrastructure.go:794`); transport errors are
+  retried up to 10 times with backoff (`:784-830`).
+- The body is parsed whatever the status; an unparseable one becomes `status code: %d, response: %q`
+  (`:863-878`).
+- Backend detection calls `getinfo`; error code -32601 means bitcoind, and then `getnetworkinfo.subversion` is
+  parsed (`:1634-1684`; `btcd:rpcclient/backend_version.go:96-142`). A unix socket address is supported
+  (`infrastructure.go:1376-1399`).
+
+Requirements:
+
+- **TR-119** `getinfo` answers -32601 `Method not found` (TR-038, TR-080; it is not a Core 32.1 method).
+  Verified by: `probe:getinfo-32601`.
+- **TR-120** The default profile's `subversion` is Core's (TR-090).
+  Verified by: `probe:getnetworkinfo-fields`.
+
+### Core's own client code and harnesses
+
+- `AuthServiceProxy` sends version 2 with ids and sends mixed calls as `{"args":[...], <named>}`
+  (`core:test/functional/test_framework/authproxy.py:107-124`). It requires `Content-Type` to be exactly
+  `application/json`, else -342 `non-JSON HTTP response with '<status> <reason>' from server: <body>`
+  (`:186-190`); a 204 must have an empty body (`:181-184`); a version 2 reply with a non-200 status is -342
+  (`:141-145`); a reply without `jsonrpc` is accepted (`:129-139`).
+- `wait_for_rpc_connection` tolerates -28, -342, ECONNREFUSED, ECONNRESET, ETIMEDOUT, ECONNABORTED and a missing
+  cookie, treats a successful `getblockcount` as up, then waits for `getmempoolinfo.loaded`
+  (`core:test/functional/test_framework/test_node.py:370-374`, `:405-440`).
+- The cookie is read from `<datadir>/<chain>/.cookie` and split on `:`
+  (`core:test/functional/test_framework/util.py:604-626`).
+- Wallet paths: the test framework uses `urllib.parse.quote`, which keeps `/`
+  (`core:test/functional/test_framework/test_node.py:484-490`); `bitcoin-cli` percent-encodes everything but
+  unreserved characters (`core:src/bitcoin-cli.cpp:1292-1295`; `core:src/common/url.cpp:42-62`).
+- `bitcoin-cli`: 401 gives `Authorization failed: ...`; 503 prints `Server response: <body>`; any other status
+  of 400 or more except 400, 404 and 500 gives `server returned HTTP error <n>`; an empty body gives `no response
+  from server` (`core:src/bitcoin-cli.cpp:1237-1261`).
+
+Requirements:
+
+- **TR-121** The 503 bodies are Core's exact text (`bitcoin-cli` prints them;
+  `core:test/functional/interface_rpc.py:86` asserts one).
+  Verified by: `interface_rpc.py`.
+- **TR-122** `getblockcount` does not succeed before the startup wallets are loaded, since harnesses take it as
+  ready (TR-070 covers it).
+  Verified by: `wallet_startup.py`.
+
+## 8. Facts to confirm on the 32.1 binary
+
+Each probe records status line, all headers in order, and body bytes. *(edge)* probes have no Core run.
+
+| Probe | Send | Record |
+|---|---|---|
+| `rpcallowip-reject` | connect from an address outside the allow list, then send a valid POST | whether any byte is answered before close |
+| `header-name-case` | `authorization:` and `AUTHORIZATION:` instead of `Authorization:` | status |
+| `head-put-405` | HEAD and PUT on `/` and `/wallet/x` | status, headers, whether a body is sent for HEAD |
+| `path-edge-cases` | POST to `/wallet`, `/?x`, `//`, `http://host/`, `/wallet/` | status per target |
+| `response-headers` | HTTP/1.1 and HTTP/1.0 POSTs: success, -32601, 401, 404, 405, 413, 503 | header names and order, `Date` format |
+| `http10-keepalive` | HTTP/1.0 with and without `Connection: keep-alive` | `Connection`, `Content-Length`, whether the socket stays open |
+| `edge-internal-fault` *(edge)* | fault injected in the edge handler | 500, `Connection: close`, body text |
+| `shutdown-503` | a POST sent right after `stop` replies | status, body (empty or `Request rejected during server shutdown`) |
+| `401-headers` | no header; bad password; malformed base64 | headers, body, delay, whether the connection stays open |
+| `rpcauth-uppercase-hex` | `-rpcauth` with the hash in upper case | status |
+| `cookie-path-per-chain` | start on main, testnet3, testnet4, signet, regtest; stop | cookie path, mode, contents shape (never the value), deletion |
+| `whitelist-batch-missing-method` | whitelisted user, batch with an item lacking `method` | status, error code and message |
+| `node-link-credentials` *(edge)* | traffic between edge and node during a client call | no client `Authorization` on the link |
+| `top-level-scalar` | bodies `1`, `"x"`, `null`, `true` | status and body |
+| `envelope-errors` | each row of TR-032 as a singleton, versions 1 and 2, with and without `id` | status and body |
+| `v2-envelope-error-status` | `{"jsonrpc":"2.0","id":1}` and `{"jsonrpc":"2.0","id":1,"method":"x","params":1}` | status and body |
+| `v2-notification-envelope-error` | the same without `id` | status and body |
+| `batch-stale-id` | `[{"id":7,"method":"getblockcount"}, 5]`, and with a `jsonrpc":"2.0"` first item | the second entry |
+| `batch-nonobject-after-notification` | `[{"jsonrpc":"2.0","method":"getblockcount"}, 5]` | status, entries |
+| `warmup-unknown-method` | during warmup: `nosuchmethod`, `help`, `stop` | code and message |
+| `warmup-status-strings` | poll during startup with wallets in `-wallet` and `settings.json` | each distinct -28 message, bytes |
+| `order-whitelist-vs-warmup` | during warmup, a whitelisted user calling a method outside its set | 403 or -28 |
+| `named-arg-errors` | each error of TR-040 | message bytes |
+| `null-trailing-positional-count` | `getnewaddress` with `[null, null]`, `[null, null, null]`; `getblockhash` with `[0, null]` | status and body |
+| `wallet-url-decoding` | wallets named `a/b`, `a b`, `a+b`, `a%`, `a?x`; paths `%2F`, `%2f`, `+`, trailing `%`, `%4` | resolved name or -18 |
+| `loadwallet-missing-text` | `loadwallet` of a name with no directory | full message |
+| `node-method-on-wallet-path` | `getblockcount`, `listwallets`, `loadwallet` on `/wallet/<not loaded>` | result |
+| `amount-parse-grid` | `sendtoaddress` amounts: `1e-8`, `0.000000010`, `0.000000001`, `01`, `.5`, `5.`, `+1`, `"1"`, `1E+2`, `-0`, `21000001` | code and message per value |
+| `node-down-28` *(edge)* | wallet and forwarded calls while the node is in each phase | -28 message |
+| `stop-reply` | `stop`, `stop 1000` | result bytes, time to reply |
+| `getnetworkinfo-fields` | `getnetworkinfo` with and without `-uacomment` | `version`, `subversion`, `protocolversion`, `warnings` type |
+| `unknown-method-local` *(edge)* | `getinfo`, `gettxoutsetinfo`, `nosuchmethod` | answered without a node request |
+| `node-api-log-clean` *(edge)* | every gap-fill and rewrite call with `<xpub>`-style test descriptors, node `--api-log` on | no descriptor or key in the log |
+| `mixed-owner-batch` *(edge)* | batch mixing wallet, forwarded, gap-fill and unknown items | order of execution and entries |
+| `node-budget` *(edge)* | 40 concurrent forwarded calls | peak in-flight on the link |
+| `node-503-retry` *(edge)* | fault proxy answers 503 for 1 s, then for 40 s | client sees success, then TR-102's answer |
+| `node-link-drop` *(edge)* | fault proxy drops the connection after the request, for a read-only and a send call | retry or -1 |
+| `node-401` *(edge)* | rotate the token file under a running edge | retry succeeds; with an unreadable file, -1 |
+| `node-garbage` *(edge)* | fault proxy returns HTML, a wrong id, 404 | -1 message |
+| `jm-status-set` *(edge)* | JoinMarket's request shape across fault cases | status set is 200, 404, 500 |
+| `concurrent-long-call` | `waitfornewblock` on one connection, `getblockcount` on another | second reply time |
+| `no-silent-close` *(edge)* | idle-timeout and shutdown races around a pipelined request | every read request answered or rejected per Core |
+| `disconnect-mid-call` | `rescanblockchain` with the client closing after 2 s | `getwalletinfo.scanning` continues; scan completes |
+| `getinfo-32601` | `getinfo`, version 1 | status and body |
+
+## 9. Corrections and cross-spec notes
+
+Statements in the plan that source contradicts:
+
+1. "joinmarket-ng matches `already being loaded`": no Core string contains it. A concurrent load is -4 `Wallet
+   already loading.` (`core:src/wallet/wallet.cpp:378`); an already loaded wallet is -35 `Wallet "<name>" is
+   already loaded.` (`core:src/wallet/rpc/wallet.cpp:270`). joinmarket-ng matches both `already loading` and the
+   longer form (`jmng:descriptor_wallet.py:283`), so Core's text suffices.
+2. "TCP RPC binds only after catch-up": the unix socket and TCP bind together in `start_rpc_listener`
+   (`rbitcoin:crates/rbitcoin-node/src/run.rs:233-260`), after catch-up, or before it when the catch-up waits for
+   peers (`rbitcoin:crates/rbitcoin-node/src/run.rs:1086-1110`; `rbitcoin:docs/operator/operations.md:546-549`). The unix link is absent too.
+3. "`.cookie` at `<datadir>/<chain>/`": mainnet's chain directory is empty, so its cookie is `<datadir>/.cookie`
+   (`core:src/chainparamsbase.cpp:44`).
+4. Node-bound calls arriving on `/wallet/<name>` must be sent to `/`; the node routes nothing else
+   (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:500-515`).
+
+Notes for sibling specs (this file does not edit them):
+
+5. `02-rpc-overlay.toml` says a `node-absent` client gets "the node's Method not found"; TR-080 answers locally
+   with Core's text.
+6. The overlay's `rewrite` means "forwarded, reply rewritten"; TR-086 answers `help`, `getrpcinfo`, `stop` and
+   `validateaddress` without forwarding.
+7. The overlay's `generatetodescriptor = proxy-observed` must still meet TR-081 (no descriptor to the node).
+8. The overlay key `rpc_discover` names the wire method `rpc.discover`.
+
+## Unverified
+
+Not normative until the named probe or a source read settles it.
+
+- The node's 503 `Content-Type` (axum's default for a string body) and its 405 body for a non-POST.
+- Whether the node's 16 work-queue slots are shared by the unix and TCP listeners.
+- The node's `warnings` form (string or array) in `getblockchaininfo` and `getnetworkinfo`.
+- How the node reads interior `null` arguments, per method.
+- Whether the node accepts `generatetodescriptor` and what its `--api-log` line holds for it.
+- Core's response header order, header-name case handling, the HEAD 405 body, and connection persistence after
+  401 (`probe:response-headers`, `probe:header-name-case`, `probe:head-put-405`, `probe:401-headers`).
+- The release-build answer to a version 2 envelope error, and to a malformed version 2 notification
+  (`probe:v2-envelope-error-status`, `probe:v2-notification-envelope-error`).
+- The exact whitelist-batch type-error message (`probe:whitelist-batch-missing-method`).
+- That `bitcoind` emits the warmup strings untranslated with U+2026, and the order they appear in
+  (`probe:warmup-status-strings`); whether `Rescanning…` appears during warmup for a startup wallet.
+- The full message assembly for `loadwallet` of a missing wallet (`probe:loadwallet-missing-text`).
+- Whether `rpc_help.py` passes when `help` lists fewer methods than Core.
+- Whether any client gates on `protocolversion` (node 70016, Core 70017).
+- That Core keeps running a dispatched call after the client disconnects, beyond the absence of a cancellation
+  path in `httpserver.cpp` (`probe:disconnect-mid-call`).
+- For a forwarded `waitfornewblock` pending at edge shutdown in sidecar mode, that answering from the current tip
+  is what `feature_shutdown.py` accepts.

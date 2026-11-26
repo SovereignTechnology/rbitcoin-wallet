@@ -1,0 +1,11 @@
+/target/
+/gui/target/
+*.swp
+.DS_Store
+__pycache__/
+# never commit wallet files, datadirs or credentials
+wallet.dat
+*.dat-journal
+.cookie
+rpc.token
+*.env

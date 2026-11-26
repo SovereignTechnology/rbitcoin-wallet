@@ -1,0 +1,100 @@
+# 03 Wallet engine
+
+The engine is the part of `rbw-walletd` that decides what the wallet knows and does. Its behaviour is Core's,
+and is specified in two documents that follow Core's source closely:
+
+| Document | Covers |
+|---|---|
+| `03a-descriptors-keys-psbt.md` (`WK-`) | Core's descriptor language and string forms, the key model of descriptor wallets, keypool and address issuance, encryption at the RPC level, signing, PSBT, the external signer |
+| `03b-transactions-coins-fees.md` (`WT-`) | wallet transactions and their states, balances and trust, the listing RPCs, transaction creation and coin selection, fees, fee bumping, commit and broadcast, notifications |
+
+Two neighbours complete it: `04-chain-sync.md` (how the engine learns about blocks and the mempool) and
+`05-wallet-file-format.md` (how its state is stored). This file holds only what is ours to decide: the engine's
+shape.
+
+## 1. Why not an existing wallet library
+
+The contract is Core's wallet, including its file. Three facts from the crates themselves settle it:
+
+- `rust-miniscript` 12.3.8 parses `pkh`, `wpkh`, `sh`, `wsh`, `tr` and bare scripts at the top level and nothing
+  else (`crate:miniscript-12.3.8/src/descriptor/mod.rs:924-934`); it has no `combo`, `addr`, `rawtr` or
+  `sortedmulti_a`, and it cannot print Core's canonical string. Core hashes that string into the id under which a
+  descriptor is stored (`05`). Details and the exact boundary: `03a`.
+- `rust-bitcoin` 0.32 rejects any PSBT whose version is not 0 (`crate:bitcoin-0.32.102/src/psbt/map/global.rs:163-168`),
+  and Core 32.1 creates version 2 by default (`03a`, PSBT; `probe:psbt`).
+- A general wallet library's transaction graph picks one canonical transaction among conflicts and has no
+  "abandoned" or "conflicted at depth N" state; Core's wallet stores exactly those states in its file (`03b`,
+  `05`).
+
+- **WE-001** The engine is built on `bitcoin` (types, script, sighash, BIP158 filter matching), `secp256k1`, and
+  `miniscript` for the inner miniscript type system and satisfaction only. Descriptor parsing and printing, PSBT,
+  the wallet-transaction model and coin selection are first-party, each a crate with its own differential and
+  fuzz tests (`09`).
+- **WE-002** Coin selection is a port of Core's algorithms and waste metric (`03b`), not a substitute with the
+  same option names: the option semantics, the effective-value rules and the bounds on fees are part of T3.
+
+## 2. Crates
+
+| Crate | Role | May depend on |
+|---|---|---|
+| `rbw-rpc-model` | typed requests, results and error codes of every Core RPC in the matrix; serde only | `serde`, `serde_json` |
+| `rbw-descriptor` | Core's descriptor grammar: parse, the three print forms, checksum, expansion, caches, inference | `bitcoin`, `secp256k1`, `miniscript` |
+| `rbw-psbt` | PSBT v0 and v2 with Core's field set and roles | `bitcoin` |
+| `rbw-keys` | derivation, signing with Core's grinding rule, message signing, Core's wallet encryption | `bitcoin`, `secp256k1`, RustCrypto ciphers and hashes, `zeroize` |
+| `rbw-walletdb` | Core's SQLite wallet file: container, record codecs, batches, the safety rails | `rusqlite`, `bitcoin` |
+| `rbw-coinselect` | the port of Core's selection | none beyond `bitcoin` |
+| `rbw-wallet` | the engine: one `Wallet` per loaded wallet, composing the crates above | all of the above |
+| `rbw-chain` | node client, follower, rescans, mempool view (`04`) | `bitcoin`, `serde_json` |
+
+- **WE-003** No crate in this table uses an async runtime. `rbw-walletd` is threads and blocking I/O (`06` SE-061).
+
+## 3. One wallet, one writer
+
+- **WE-010** Each loaded wallet has exactly one writer: a single thread owns the `Wallet` value and the SQLite
+  handle, and every state change (an RPC that mutates, a block, a mempool event, a rescan batch) is a message to
+  it, applied in arrival order. This is the outside equivalent of Core's wallet lock, and it is what makes
+  "one block is one atomic batch" (`04` CS-020) simple to guarantee.
+- **WE-011** Read-only RPCs run against the writer too, in order, after the barrier of `04` §7. Parallel readers
+  are a later optimisation and need their own proof that a response is computed from one consistent state.
+- **WE-012** Long work never blocks the writer for its whole duration: a rescan is a sequence of bounded batches
+  between which other messages are served; Core answers `getwalletinfo` during a rescan and so must we.
+- **WE-013** The order of two RPCs on one connection is preserved. Across connections, an RPC that returned
+  before another was sent has taken effect before the other is answered.
+- **WE-014** Wallets are independent: one wallet's rescan or slow disk does not delay another wallet's RPCs.
+  They share only the node-request budget (`04` §9).
+
+## 4. Where each piece of state lives
+
+| State | Owner | Persisted |
+|---|---|---|
+| Descriptors, caches, keys, wallet transactions, address book, locked coins, flags, best block | `Wallet` | `wallet.dat`, in Core's records only (`05`) |
+| Stored receive requests of the GUI | `Wallet` | `wallet.dat`, in the records Bitcoin-Qt uses (`05`, `08`) |
+| Unlock state and its timer | `Wallet` | never |
+| Recent chain, mempool view, reorg journal | follower (`rbw-chain`) | a sidecar file in the wallet directory; rebuildable (`04` CS-011) |
+| Last-writer marker (who wrote `wallet.dat` last) | `rbw-walletdb` | a sidecar file (`05`, safety rails) |
+| Load-on-startup list | launcher | `settings.json`, in Core's shape (`07`) |
+
+- **WE-020** Nothing the engine needs to be correct is stored outside `wallet.dat`. Deleting every sidecar file
+  costs a rescan from the best-block record at worst, never data.
+- **WE-021** Nothing of ours is added to `wallet.dat`: no new record types, no extra tables, no pragmas Core does
+  not set. A wallet we have used is a wallet Core would have written.
+
+## 5. Option surface
+
+Core's wallet options (`-keypool`, `-addresstype`, `-changetype`, `-fallbackfee`, `-mintxfee`, `-maxtxfee`,
+`-discardfee`, `-consolidatefeerate`, `-maxapsfee`, `-txconfirmtarget`, `-spendzeroconfchange`,
+`-avoidpartialspends`, `-walletbroadcast`, `-walletnotify`, `-signer`, `-wallet`, `-walletdir`,
+`-disablewallet`, `-walletcrosschain`, `-unsafesqlitesync`) are accepted by the launcher with Core's names,
+defaults and units and handed to `rbw-walletd` (`07`, option table). Their behaviour is specified where they act
+(`03a`, `03b`, `05`).
+
+Two options older clients may still pass are gone or going at the pin: `-walletrbf` is accepted with Core's
+deprecation warning (`core:src/wallet/wallet.cpp:3120-3124`), and `-paytxfee` and the `settxfee` RPC no longer
+exist in Core 32.1 (`03b`, fees).
+
+- **WE-030** Where Core's wallet reads a policy constant from its node (minimum relay fee, dust relay fee,
+  incremental relay fee, maximum standard weight, mempool minimum fee), the engine uses the node's reported value
+  when the node reports one, and otherwise Core's default at the pin, never the node's looser rule. The node does
+  not enforce dust and replaces by feerate without BIP125 rules
+  (`rbitcoin:docs/operator/operations.md:713-728`); a wallet that followed the node there would create
+  transactions Core's network would not relay. The table of constants and their sources is in `03b`.

@@ -1,0 +1,333 @@
+# 04 Chain sync: following a stock rbitcoin node
+
+Core's wallet lives inside the node: it is called synchronously for every block and every mempool change, and its
+RPCs can wait until the wallet has caught up with validation. `04a-core-wallet-chain-contract.md` states that
+contract item by item. This document says how `rbw-walletd` meets each item from the outside, over the node's
+JSON-RPC, and where it cannot be exact, what the stated bound is.
+
+This is the main technical risk of the project. A wallet that is one block or one mempool transaction behind when
+it answers looks correct in a demo and fails every test that mines and then reads a balance.
+
+## 1. What the node offers (pinned facts)
+
+| Need | Node surface | Source |
+|---|---|---|
+| Tip, headers | `getbestblockhash`, `getblockcount` (both "wait for the in-flight tip-accept job (not the rest of a catch-up burst)"), `getblockheader` (a stored header off the active chain returns `confirmations: -1`), `getblockhash` | `rbitcoin:docs/rpc.md:167-168` |
+| Block bodies | `getblock` verbosity 0-3; below `pruneheight` verbosity 0 and 2 answer `-1` `Block not available (pruned data)` | `rbitcoin:docs/rpc.md:168` |
+| Tip wake-up | `waitfornewblock`, `waitforblock`, `waitforblockheight`; while waiting they hold neither a work-queue slot nor a disk permit | `rbitcoin:docs/rpc.md:64`, `:203` |
+| Historical filters | `getblockfilter` `basic`, only with `--block-filter-index`; a sealed height is served, an unsealed best-chain gap is refused with "still in the process of being indexed" | `rbitcoin:docs/rpc.md:63`, `:197` |
+| Index state | `getindexinfo` lists `basic block filter index` with `synced` and `best_block_height` when the flag is on; the scripthash index is not listed | `rbitcoin:docs/rpc.md:199` |
+| Mempool listing | `getrawmempool false true`: txids plus `mempool_sequence`, "from one read of the pool"; the sequence starts at 1 at node start and advances on every add and removal; `-10` for a nonempty pool before maintenance | `rbitcoin:docs/rpc.md:177` |
+| Mempool spends | `gettxspendingprevout`: the live mempool spender of each outpoint | `rbitcoin:docs/rpc.md:195` |
+| Mempool removals | Esplora `GET /mempool/removed`: sequence, txid, Core's removal reason, replacement txid | `rbitcoin:docs/rpc.md:177`, `rbitcoin:docs/operator/interfaces.md:235-262` |
+| Transactions | `getrawtransaction` by txid with no txindex flag (mempool and confirmed); pruned heights answer Core's no-txindex `-5` | `rbitcoin:docs/rpc.md:179` |
+| Coins | `gettxout` with the mempool overlay | `rbitcoin:docs/rpc.md:198` |
+| Broadcast | `sendrawtransaction`; refused while the node is in IBD or its tip is not ready ("relay disabled") | `rbitcoin:docs/rpc.md:183` |
+| Reorg tools (tests) | `invalidateblock`, `reconsiderblock`, `generate*`, `setmocktime` (regtest) | `rbitcoin:docs/rpc.md:187`, `:204`, `:206` |
+| Side branches | "Side tips are not kept across a restart" | `rbitcoin:docs/rpc.md:200` |
+| Capacity | 16 in-flight RPCs by default (`--rpc-work-queue`), HTTP 503 `Work queue depth exceeded` when full; one POST is one slot, and a JSON-RPC array is still one slot; 256 connections per listener | `rbitcoin:docs/rpc.md:64`, `:80-89` |
+| Availability | RPC "binds before a catch-up that may wait for peers ...; otherwise it binds after catch-up and the scripthash materialize". Until then clients get connection refused; the node never answers `-28` | `rbitcoin:docs/operator/operations.md:545-553`, `rbitcoin:crates/rbitcoin-node/src/run.rs:1435-1438` |
+| Health | `/healthz`, `/readyz`, `/progress` on `--health-listen`, in every phase | `rbitcoin:docs/operator/operations.md:543-653` |
+
+What the node does not offer, and this design therefore replaces: push notification of blocks or transactions
+(no ZMQ, `rbitcoin:docs/wallets.md:233-242`), `syncwithvalidationinterfacequeue`, a cheap "has the mempool
+changed" signal (the sequence number only arrives together with the whole txid list), `scantxoutset` and any UTXO
+set (`rbitcoin:docs/rpc.md:217`).
+
+## 2. Capabilities
+
+The follower discovers what the node can do when it attaches and again after every node restart.
+
+| Capability | Detected by | Enables |
+|---|---|---|
+| `BASE` | `getblockchaininfo` answers | everything in this document's baseline |
+| `FILTERS` | `getindexinfo` shows `basic block filter index` with `synced: true` | filter-driven historical rescans (§5) |
+| `ESPLORA` | an Esplora address is configured and `/blocks/tip/hash` answers | removal reasons (§6.4) |
+| `SHINDEX` | Electrum or Esplora is configured and a scripthash query does not answer "scripthash index disabled" | the optional accelerators (§6.6, §5.5) |
+| `HEALTH` | a health address is configured | warmup text (§8) |
+
+- **CS-001** The baseline (tip following, rescans without filters, mempool tracking, the barrier) MUST work with
+  `BASE` alone. No capability beyond `BASE` may be required for correctness. Verified by: the Core functional
+  tranche run against a node started with no index flags.
+- **CS-002** At attach the follower MUST compare the node's genesis hash (`getblockhash 0`) and `chain` with the
+  network of every wallet it loads, and refuse a wallet of another network with Core's cross-chain error
+  (`04a` startup-attach section; `05` application id). Verified by: Core `wallet_crosschain.py`.
+- **CS-003** `getblockchaininfo.pruned` and `pruneheight` MUST be re-read whenever a block fetch fails with the
+  pruned error, never cached across it.
+
+## 3. State
+
+Per loaded wallet:
+
+- **Live cursor**: hash and height of the last block the wallet has fully processed.
+- **Recent chain**: for the last `RECENT` processed blocks (default 2016), hash, parent hash and height. It lets a
+  reorg be resolved without asking the node about blocks it may have forgotten.
+- **Per wallet transaction**: Core's state (`03b`): the confirming block hash, height and index, or the conflicting
+  block hash and height, or in-mempool, inactive, abandoned.
+- **Mempool view**: the set of txids last seen, the `mempool_sequence` it was read at, and the wallet's own
+  unconfirmed transactions.
+- **Rescan cursor**: only while a rescan runs (§5).
+
+- **CS-010** The best-block record written to the wallet file is Core's locator of the live cursor
+  (`05-wallet-file-format.md`). It MUST NOT be advanced past a block unless every descriptor of the wallet was
+  scanned up to that block. Core trusts the record and will not rescan below it. Verified by: `roundtrip`
+  (interrupt a rescan, open the wallet in Core, compare balances with a clean Core rescan).
+- **CS-011** The recent chain and mempool view are rebuildable. They live outside `wallet.dat` and MUST be safe to
+  delete.
+
+## 4. Following the tip
+
+### 4.1 Wake-ups
+
+The follower re-examines the tip when any of these happens:
+
+1. `waitforblockheight(cursor.height + 1, timeout)` returns. It costs the node no work-queue slot while it waits.
+2. A short timer fires (default 2 s). This is what catches a reorg to a same-height or lower tip, which the
+   height wait cannot see.
+3. The barrier runs (§7).
+4. The edge reports that a proxied call on the rewrite list returned (`generate*`, `invalidateblock`,
+   `reconsiderblock`, `submitblock`).
+
+`waitfornewblock` is not used: it takes only a timeout, so a block that arrives between two calls is missed
+(`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1532`).
+
+### 4.2 The walk
+
+```
+best = getbestblockhash
+if best == cursor.hash: done
+walk: h = best
+      until h is in the recent chain (the fork point):
+          hdr = getblockheader(h); remember (h, hdr.previousblockhash, hdr.height); h = hdr.previousblockhash
+disconnect every block of the recent chain above the fork point, newest first
+connect the remembered blocks, oldest first
+```
+
+- **CS-020** Blocks are connected strictly in chain order, one at a time, each in one atomic wallet-file batch
+  that includes every transaction change it causes. Verified by: `kill -9` during a 1,000-block catch-up, then
+  reload and compare with a clean rescan.
+- **CS-021** Before a block is processed, its `previousblockhash` MUST equal the hash of the block processed just
+  before it. On a mismatch the walk restarts from `getbestblockhash`. Heights are never trusted alone.
+- **CS-022** **Every block connected at the tip is fetched in full** (`getblock <hash> 0`) and every transaction in
+  it is examined. BIP158 filters MUST NOT be used to skip a tip block. Reason: a block can confirm a transaction
+  that double-spends an input the wallet does not own of a transaction that pays the wallet. No wallet script
+  appears in that block, so a filter test says "skip", and the wallet would never mark its incoming payment as
+  conflicted. Core examines every transaction of every connected block for exactly this (`04a` block-connected
+  item; `03b` conflicts). Verified by: Core `wallet_conflicts.py`, `wallet_txn_doublespend.py`,
+  `wallet_abandonconflict.py`.
+- **CS-023** Disconnecting a block needs no block body. For every wallet transaction confirmed in that block the
+  state becomes inactive; for every wallet transaction recorded as conflicted by that block, the conflict is
+  lifted. The mempool reconcile that follows (§6) then decides which of them are in the mempool. This is the
+  outside equivalent of Core's block-disconnected handling and MUST produce the same states (`04a`). Verified by:
+  Core `wallet_reorgsrestore.py`, `wallet_listsinceblock.py`, `wallet_orphanedreward.py`; `differential` reorg
+  scripts.
+- **CS-024** If the walk leaves the recent chain without finding the fork point (a reorg deeper than `RECENT`, or
+  a first attach), the fork point is found from the wallet's locator: the first locator entry for which
+  `getblockheader` answers with `confirmations >= 0`. A hash the node does not know (it forgets side branches
+  across a restart) is treated as "not on the active chain", never as an error.
+- **CS-025** After a restart of either side, the follower MUST re-verify in one batched call that the confirming
+  block of every confirmed wallet transaction newer than the fork point is still on the active chain.
+- **CS-026** `listsinceblock` must report transactions removed by a reorg (`removed`), for a block hash the node
+  may no longer know. The follower therefore keeps a reorg journal: for each disconnected block within `RECENT`,
+  its hash, height and the wallet transactions it held. Verified by: Core `wallet_listsinceblock.py`.
+
+### 4.3 Pruned nodes
+
+With `--prune-seqsigwit` the node keeps full bodies only for a recent window; `getblock` verbosity 0 fails below
+`pruneheight` (`rbitcoin:docs/rpc.md:168`).
+
+- **CS-030** If catching up needs a block below `pruneheight`, the wallet MUST fail exactly as Core does on a
+  pruned node: the same error text at load, the same RPC errors for `rescanblockchain` and `importdescriptors`
+  with an old timestamp (`04a` startup-attach and rescan sections quote them). It MUST NOT substitute partial
+  data from another interface: Core stores the full transaction, and the pruned node cannot supply it.
+  Verified by: `differential` against a pruned Core; a lab with `--prune-seqsigwit`.
+- **CS-031** The documentation states the consequence plainly: on a pruned node the wallet must not stay offline
+  longer than the node's body window, and historical rescans are impossible.
+
+## 5. Rescans
+
+A rescan covers `[start, stop]` on the active chain as of the moment it starts. It runs on its own cursor, beside
+the live cursor, so the wallet keeps following the tip and keeps answering `getwalletinfo` while it runs.
+
+- **CS-040** Start block selection (from a height, or from a timestamp for `importdescriptors` and wallet birth)
+  MUST match Core's, including its time window (`04a` rescan section). Verified by: Core
+  `wallet_transactiontime_rescan.py`, `wallet_importdescriptors.py`; `differential` (same wallet, same chain,
+  compare the reported `start_height`).
+- **CS-041** Without `FILTERS`, every block of the range is fetched and examined, as Core does without a filter
+  index.
+- **CS-042** With `FILTERS`, the rescan requests filters in JSON-RPC batches (one batch is one node work-queue
+  slot) and fetches a block only when its filter matches the wallet's script set, as Core's fast rescan does.
+  Three rules keep it equal to a full scan:
+  1. When processing block N tops up a keypool, every filter already fetched for a block after N is tested again
+     against the grown script set before that block is skipped. Blocks before N are not revisited, which is also
+     Core's behaviour.
+  2. A height whose filter the node refuses as unsealed is fetched in full.
+  3. A matching filter only selects the block; the block is then processed exactly as in §4.
+  Verified by: Core `wallet_fast_rescan.py` (it runs with a tiny keypool, so rule 1 is exercised constantly);
+  `differential`: filter rescan and full rescan of the same wallet must write identical records.
+- **CS-043** Blocks are identified by hash and checked for parent linkage, as in CS-021. If the chain changes
+  under a running rescan, the rescan ends the way Core's does (`04a`), reporting the last block it completed.
+- **CS-044** A rescan is owned by the wallet, not by the HTTP request that started it. It MUST continue when the
+  client disconnects or times out (joinmarket-ng starts `rescanblockchain` with a 2-second client timeout and then
+  polls). `abortrescan` stops it. `getwalletinfo.scanning` reports duration and progress. While it runs, the RPCs
+  Core refuses answer `-4` with Core's text (`04a`). Verified by: Core `wallet_importdescriptors.py`,
+  `wallet_rescan_unconfirmed.py`; the JM-NG lab.
+- **CS-045** A rescan yields to the barrier: it never holds the node connection reserved for barrier calls
+  (§9), and it pauses between batches when a barrier is waiting.
+- **CS-046** `scanblocks` and `scantxoutset` (T2) reuse this machinery. `scanblocks` requires `FILTERS` and
+  answers Core's "index not enabled" error without it. `scantxoutset` requires `SHINDEX` (the node has no UTXO
+  set; address history is its scripthash index) and answers a clear error without it.
+
+## 6. The mempool
+
+Core's wallet is told about every transaction entering and leaving the mempool. From outside there are four
+sources, used together.
+
+### 6.1 Own submissions (exact)
+
+- **CS-050** A transaction the wallet creates is committed to the wallet file first and then submitted, as Core
+  does (`03b` commit and broadcast). A transaction a client submits through the front (`sendrawtransaction`,
+  `submitpackage`) is handed to the wallet by the edge after the node accepts it and before the client receives
+  the reply. Verified by: Core `wallet_basic.py`, `wallet_balance.py` (they read wallet state immediately after
+  `sendrawtransaction`).
+
+### 6.2 Spends of the wallet's coins (exact, cheap)
+
+- **CS-051** One `gettxspendingprevout` call over the wallet's unspent outputs and the inputs of its unconfirmed
+  transactions finds every mempool transaction that spends a wallet coin or conflicts with a wallet transaction,
+  whoever submitted it. Each spender not yet known is fetched (`getrawtransaction`) and processed. This runs at
+  every barrier. Verified by: Core `wallet_conflicts.py`; a lab where a second wallet with the same descriptors
+  spends.
+
+### 6.3 Incoming payments from others (exact when small, bounded when large)
+
+A payment to the wallet submitted by someone else can only be found by looking at new mempool transactions.
+
+- **CS-052** `getrawmempool false true` is diffed against the last seen txid set; unseen transactions are fetched
+  in batches and examined (outputs against the script set, inputs against wallet coins). If `mempool_sequence`
+  equals the stored one, nothing has changed and no diff is needed.
+- **CS-053** Two modes, chosen by the pool size the node last reported:
+  - **exact** (pool at or below `MEMPOOL_EXACT_MAX`, default to be set by measurement, §11): the diff runs at
+    every barrier. Wallet answers reflect the mempool as of the barrier.
+  - **bounded** (larger pools): the diff runs on a timer (`MEMPOOL_POLL`, default 2 s) and not at the barrier.
+    Wallet answers reflect every block, every own submission and every spend of wallet coins exactly, and third
+    parties' unconfirmed payments at most `MEMPOOL_POLL` plus fetch time late.
+  The mode in force is visible (an `rbw_` status method and a log line). Verified by: Core functional tranche in
+  exact mode (test pools are tiny); a scale lab in bounded mode measuring the lag.
+- **CS-054** The first reconcile after attach examines the whole pool. It is a background task with a request
+  budget (§9); until it completes, the wallet reports itself as still loading that part (visible in the status
+  method) and third-party unconfirmed payments may be missing. With `SHINDEX` it is replaced by a per-script
+  mempool query, which costs the wallet's script count, not the pool's size.
+
+### 6.4 Removals
+
+- **CS-055** A wallet transaction that was in the mempool and is absent from a new listing, and is not confirmed,
+  becomes inactive. Its conflicts and replacements are derived as Core derives them from its own records (`03b`).
+  With `ESPLORA`, `/mempool/removed` supplies the reason and the replacing txid and MUST be preferred, because it
+  distinguishes replacement from eviction and expiry.
+- **CS-056** The wallet rebroadcasts its own unconfirmed transactions on Core's schedule (`03b`). The node's
+  mempool rules differ from Core's (it replaces by feerate without BIP125 signalling,
+  `rbitcoin:docs/operator/operations.md:713-728`); the wallet applies Core's rules to what it creates and treats
+  the node's verdict on what others send as fact.
+
+### 6.5 After a reorg
+
+- **CS-057** After disconnecting blocks (CS-023) the follower runs a full mempool reconcile before the barrier
+  completes: transactions of the disconnected blocks may or may not have returned to the pool.
+
+### 6.6 Optional accelerators
+
+- **CS-058** With `SHINDEX`, an Electrum connection subscribed to the wallet's scripts MAY be used as a wake-up
+  for §6.3, so bounded mode converges sooner. It is never the barrier: its notifications are not ordered against
+  RPC replies. One connection holds at most `--electrum-max-subs` subscriptions, default 10000
+  (`rbitcoin:docs/wallets.md:38-40`); a default wallet with a 1000-key lookahead on eight descriptors is near
+  that limit, so the subscription set is the scripts near each descriptor's next index, not the whole lookahead.
+
+## 7. The barrier
+
+Core's wallet RPCs that read chain-dependent state first wait until the wallet has processed the node's current
+tip (`04a` synchronisation section names the function and the RPCs that call it).
+
+- **CS-060** For exactly the RPCs Core guards this way, `rbw-walletd` MUST, before computing the answer:
+  1. read `getbestblockhash`;
+  2. if it differs from the live cursor, follow the tip to it (§4);
+  3. reconcile the mempool: §6.1 is already applied, §6.2 always, §6.3 in exact mode.
+  Verified by: the Core functional tranche (nearly every test mines and then reads); the fault-injection proxy.
+- **CS-061** For proxied calls on the rewrite list that change what the wallet should see (`sendrawtransaction`,
+  `submitpackage`, `generate`, `generatetoaddress`, `generatetodescriptor`, `generateblock`, `submitblock`,
+  `invalidateblock`, `reconsiderblock`), the edge MUST hold the node's reply until the wallet process confirms it
+  has processed the effect, then forward the reply unchanged. A client may therefore assume, as with Core, that a
+  wallet call made after the reply sees it.
+- **CS-062** `syncwithvalidationinterfacequeue` (hidden, used by Core's tests) is answered by the front: tip
+  follow plus a full mempool reconcile for every loaded wallet, then `null`.
+- **CS-063** Any `lastprocessedblock` a response carries MUST be the live cursor the rest of that response was
+  computed from.
+- **CS-064** The barrier has a deadline. If the node does not answer, the RPC fails with the error `01` assigns
+  (`-28` while the node is not serving, HTTP 503 under overload). It never blocks without limit and never
+  answers from stale state silently.
+- **CS-065** In conformance mode the node is started with `RBITCOIN_RPC_WAIT_TIP_IDLE=1`, so `getblockcount` and
+  `getbestblockhash` wait for the whole accept lane, not only the job in flight
+  (`rbitcoin:docs/core-functional.md`, "Runner"; `rbitcoin:docs/env-knobs.md`). The product never sets it.
+
+## 8. When the node is not serving
+
+| Node state | Seen as | Wallet behaviour |
+|---|---|---|
+| Starting, catching up, indexing | connection refused on RPC; `/readyz` 503 with a reason | wallet RPCs that need the chain answer `-28` with the phase text from `/progress` when `HEALTH` is available; RPCs that need no chain (for example `listwallets`, `getwalletinfo` without sync, `walletlock`) answer |
+| Serving, in IBD | `initialblockdownload: true`; `sendrawtransaction` refused | the wallet follows the tip; a created transaction is committed and rebroadcast later, as Core does when broadcast fails |
+| Mempool not ready | `getrawmempool` answers `-10` | mempool reconcile is skipped and retried; the barrier still applies §4 |
+| Overloaded | HTTP 503 | retried with backoff inside the barrier deadline |
+| Gone | connection errors | the follower backs off and re-attaches; on return it re-runs §2 and CS-025 |
+
+- **CS-070** Node unavailability never corrupts or rolls back wallet state, and never prevents `unloadwallet`,
+  `backupwallet`, `walletlock` or shutdown.
+- **CS-071** "The node answers RPC" does not mean "the node is caught up": a catch-up that is waiting for peers
+  binds RPC early (`rbitcoin:crates/rbitcoin-node/src/run.rs:1096-1100`). Readiness is decided as `04a` CC-402
+  states it (`blocks == headers` and not in IBD, or an operator-confirmed stand-alone chain such as regtest).
+
+## 9. Living inside the node's limits
+
+- **CS-080** `rbw-walletd` keeps at most `NODE_INFLIGHT` requests in flight against the node (default 4 of the
+  node's 16 slots) across all wallets, and one node connection reserved for barrier calls that rescans and the
+  background mempool load may not use.
+- **CS-081** Bulk reads (filters, headers, mempool transactions) use JSON-RPC batches, since a batch occupies one
+  slot. Batch size is bounded so that one reply stays far below the node's 32 MiB request and reply limits.
+- **CS-082** The follower reaches the node over its unix socket when co-located (no credential, and a connection
+  cap separate from TCP clients); TCP with the Bearer token otherwise (`01-transport.md`, node link).
+- **CS-083** The wallet process never sends a descriptor, a key or an address of its own to the node. The
+  follower's calls carry block hashes, heights, txids and outpoints only. (The node can log every RPC call with
+  its parameters, `--api-log`.) The optional `SHINDEX` accelerators send script hashes of wallet scripts and
+  thereby show the node which scripts the wallet watches; they are off unless the operator turns them on with that
+  stated.
+- **CS-084** `generatetodescriptor`, and `generateblock` with a descriptor output, arrive from clients with a
+  descriptor. The front turns it into the single output script exactly as Core's mining RPC does (parse, refuse
+  multipath and ranged descriptors with Core's errors, expand at index 0, pick the script by Core's rule for
+  `combo`; `core:src/rpc/mining.cpp:215-248`) and forwards the call with that script as `raw(<hex>)`, which the
+  node accepts (`rbitcoin:docs/rpc.md:187`). The descriptor itself never reaches the node (`01` TR-081). The
+  script does: the node has to build the block. Verified by: Core `rpc_generate.py`; `probe:node-api-log-clean`.
+
+## 10. Clock
+
+- **CS-090** The wallet's clock is the node's clock for everything Core takes from mockable time (`04a` clock
+  section). When a `setmocktime` or `mockscheduler` call passes through the edge (regtest only on this node), the
+  wallet process applies the same value before the reply is forwarded.
+
+## 11. What is exact and what is bounded
+
+| Property | Guarantee |
+|---|---|
+| Confirmed state at the time of an RPC | exact (barrier) |
+| The wallet's own submissions | exact |
+| Spends of wallet coins and conflicts with wallet transactions in the mempool | exact (barrier) |
+| Third parties' unconfirmed payments, small pool | exact (barrier) |
+| Third parties' unconfirmed payments, large pool | within `MEMPOOL_POLL` plus fetch time |
+| Reason a transaction left the mempool | exact with `ESPLORA`, inferred otherwise |
+| First mempool view after attach | background; flagged until complete |
+
+To set the defaults honestly, these are measured on a real node before M1 closes (`09-conformance.md`, scale lab):
+the cost of `getrawmempool false true` at 10k, 50k and 150k transactions; `getblockfilter` batch throughput on
+mainnet; `gettxspendingprevout` with 10,000 outpoints; `waitforblockheight` behaviour across a reorg to the same
+height; the time from `generatetoaddress` returning to `getbestblockhash` reporting the new tip, with and without
+the test knob.
+
+Upstream changes that would turn "bounded" into "exact" are listed in `11-open-questions.md`.

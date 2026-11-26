@@ -1,0 +1,18 @@
+# Short file names that exist more than once at the pins, and which file each document means by them.
+# Used only by normalize_citations.py. Add an entry only after reading the citations it will rewrite.
+
+["01-transport.md"]
+"server.rs" = "rbitcoin:crates/rbitcoin-rpc/src/server.rs"
+"mod.rs" = "rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs"
+
+["07-launcher.md"]
+"error.rs" = "rbitcoin:crates/rbitcoin-node/src/error.rs"
+"init.cpp" = "core:src/init.cpp"
+"init.h" = "core:src/init.h"
+"validation.h" = "core:src/validation.h"
+"wallet.h" = "core:src/wallet/wallet.h"
+
+["03a-descriptors-keys-psbt.md"]
+"global.rs" = "crate:bitcoin-0.32.102/src/psbt/map/global.rs"
+"input.rs" = "crate:bitcoin-0.32.102/src/psbt/map/input.rs"
+"output.rs" = "crate:bitcoin-0.32.102/src/psbt/map/output.rs"

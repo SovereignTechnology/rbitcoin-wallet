@@ -1,0 +1,175 @@
+# 00 Overview
+
+## 1. What this is
+
+A wallet for the rbitcoin full node, written in Rust, with two faces:
+
+1. **A headless service** that makes a stock rbitcoin node look like Bitcoin Core's `bitcoind` with its wallet
+   enabled: same RPC endpoint, same wallet RPCs, same wallet files, same process conventions.
+2. **A desktop GUI** (iced) with Bitcoin-Qt's features, which also shows node statistics and applies node settings
+   the way Bitcoin-Qt does on Linux.
+
+The requirement that drives every document: software written against `bitcoind`'s wallet works unchanged.
+
+## 2. Why it has to be a separate project
+
+rbitcoin states that it will never contain a wallet:
+
+- "Core wallet RPC (`importdescriptors`, `walletcreatefundedpsbt`, `signrawtransactionwithwallet`, and the rest of
+  the keystore) is a permanent non-goal." (`rbitcoin:docs/wallets.md:12-15`)
+- ZMQ: "A publisher. Out of scope." (`rbitcoin:docs/wallets.md:233-242`)
+- "What this is not: a wallet, a GUI ..." (`rbitcoin:README.md:136-139`); "No wallet and no GUI"
+  (`rbitcoin:docs/architecture.md:82`).
+- Its crates are not a library: plain `pub` exists only for in-tree use or "a documented public library API (we
+  do not have one)" (`rbitcoin:CONTRIBUTING.md:236-243`).
+
+The same document lists the applications this blocks (`rbitcoin:docs/wallets.md:165-178`, `:233-242`): Sparrow in
+Bitcoin Core mode, Specter's Core connection, Liana's bitcoind backend, Fully Noded, JoinMarket and Jam, Electrum
+Personal Server, and Eclair and Dojo (which also need ZMQ). That list is the starting compatibility target.
+
+So: the node stays stock and unpatched. We link none of its code. We talk to it over its JSON-RPC, and optionally
+its Electrum and Esplora listeners and its health listener.
+
+## 3. Goals
+
+| # | Goal |
+|---|---|
+| G1 | Every wallet RPC of the pinned Bitcoin Core behaves as Core's does: names, parameters, result fields, error codes and error texts. |
+| G2 | One endpoint that is indistinguishable from `bitcoind`'s for a wallet client: paths, authentication, JSON-RPC behaviour, plus the node-side utility RPCs wallet clients call that the node lacks. |
+| G3 | Wallets live in Bitcoin Core's own SQLite descriptor-wallet format. A wallet directory opens in Core or here, never both at once. |
+| G4 | Drop-in process behaviour: a program that launches `bitcoind` with Core flags and a `bitcoin.conf`, or shells out to `bitcoin-cli`, works. |
+| G5 | A Rust GUI with Bitcoin-Qt's features, working as Bitcoin-Qt works on Linux. |
+| G6 | "Compatible" is a tested property: Core's own functional tests, differential runs against real Core, wallet-file round trips, and real consumers in labs. |
+| G7 | Key handling that is honest about what it protects against, with the strongest isolation placed at Core's own seam (the external-signer interface). |
+
+## 4. Non-goals
+
+| # | Non-goal | Why |
+|---|---|---|
+| N1 | Patching or forking rbitcoin | Decided: the node stays stock. Gaps are reported upstream on the owner's go. |
+| N2 | Legacy (BDB, non-descriptor) wallets | Core 30 removed them. Emulating legacy RPCs and migrating BDB files is a late optional tier; no production caller was found (§8). |
+| N3 | Remote node management from the GUI | Decided: "match how core gui works on linux". Bitcoin-Qt runs its own node on the same machine. |
+| N4 | A new wallet protocol or new wallet features | The contract is Core's. Extensions exist only where Bitcoin-Qt uses an internal interface with no RPC, in an `rbw_` namespace. |
+| N5 | Making node RPCs more Core-like than the node is | The envelope a client sees is Core's; the node's result and error values pass through byte for byte, apart from a closed rewrite list (`01-transport.md` TR-082 to TR-086). |
+| N6 | `gettxoutsetinfo` and anything else that needs a UTXO set | "No UTXO set and no descriptor scan" (`rbitcoin:docs/rpc.md:217`). |
+| N7 | Platforms other than Linux in the first releases | rbitcoin: "Linux is the supported IO target" (`rbitcoin:README.md:142`). Nothing in the design blocks others later; the sandbox is Linux-only. |
+
+## 5. The compatibility tiers
+
+| Tier | Contract | Document | Proven by |
+|---|---|---|---|
+| T0 transport | The RPC endpoint: paths, authentication, JSON-RPC, errors, statuses, warmup | `01-transport.md` | Core `interface_rpc.py`, `interface_http.py`, `rpc_users.py`, `rpc_whitelist.py`; stock `bitcoin-cli` |
+| T1 wallet RPC | Every wallet method of the pin | `02-rpc-matrix.*`, `03*.md` | Core `wallet_*.py`; response-schema check |
+| T2 node gap-fill | Core RPCs wallet clients call that the node lacks | `02-rpc-matrix.*`, `01-transport.md` | Core `rpc_psbt.py`, `rpc_createmultisig.py`, ... |
+| T3 behaviour | What the wallet does: balances, conflicts, coin selection, fees, rescans, sync guarantees | `03b-…md`, `04-chain-sync.md`, `04a-…md` | Core `wallet_*.py`; deterministic differential runs |
+| T4 files | Core's wallet file format and directory rules | `05-wallet-file-format.md` | round trips with real Core; dump equality |
+| T5 process | `bitcoind`/`bitcoin-cli` process conventions | `07-launcher.md` | Core's test framework launching our binary |
+| T6 GUI | Bitcoin-Qt on Linux, feature for feature | `08-gui.md`, `08-gui-parity.toml` | the matrix; the GUI run against real Core |
+
+## 6. Pins
+
+| What | Pin | Used for |
+|---|---|---|
+| Bitcoin Core | tag **v32.1**, commit `f0de87f040621468b956f01f526a43a010310501` ("Finalise 32.1", 2026-10-26) | reference dialect; every `core:` citation; the wallet test list (67 `wallet_*.py` at the tag) |
+| Bitcoin Core binary | `bitcoin-32.1-x86_64-linux-gnu.tar.gz`, sha256 `61545c17c3120fb7412f896d248b11993af04ec8817aad3649c55b2afb044963` (same pin as `rbitcoin:scripts/core-functional/inventory.toml:7-13`) | probes, the differential oracle, the RPC matrix |
+| rbitcoin | upstream `master` at `0e2d21f19` (2026-11-25, version 0.9.99, the pre-0.10.0 marker) | every `rbitcoin:` citation |
+
+One commit defines the wallet dialect. rbitcoin's own node inventory tests against a later Core master commit
+(`e211dd01`, `rbitcoin:scripts/core-functional/inventory.toml:4-5`); we do not mix its test tree with a 32.1
+matrix. When the pin moves, the matrix, the probes and the inventory move in the same change.
+
+rbitcoin is pre-1.0 and its master moves daily. A fact cited at `0e2d21f19` is re-checked when work on the area it
+supports begins; the release we first support is chosen at M0.
+
+## 7. Decisions and who made them
+
+| Decision | Made by | Date |
+|---|---|---|
+| A separate project beside a stock node; the node is never patched | follows from rbitcoin's stated non-goal; owner's standing rule for rbitcoin labs | 2026-11-26 |
+| Wallets stored natively in Bitcoin Core's SQLite descriptor-wallet format | The maintainer | 2026-11-26 |
+| GUI toolkit: iced | The maintainer | 2026-11-26 |
+| The GUI works like Bitcoin-Qt on Linux: local, Options dialog plus config file, restart to apply; no remote node management | The maintainer ("match how core gui works on linux") | 2026-11-26 |
+| One repository, two Cargo workspaces (daemon and GUI) with separate lockfiles | plan, approved by the maintainer | 2026-11-26 |
+| Reference dialect: Bitcoin Core v32.1 | plan, approved | 2026-11-26 |
+| Process split: a network-facing edge with no wallet data, a wallet process that never listens or execs, a launcher that is the only process to exec | plan after adversarial review, approved | 2026-11-26 |
+| Milestone order: regtest/signet hot wallet first with mainnet keys refused, then mainnet watch-only, then mainnet keys | plan after review, approved | 2026-11-26 |
+| Descriptor wallets only; legacy RPC emulation and BDB migration late and optional | plan, approved | 2026-11-26 |
+
+Still open: `11-open-questions.md`.
+
+## 8. Who calls the Core wallet today
+
+From an inventory of the local source checkouts (2026-11-26). It sizes the milestones; it is not the whole world.
+
+| Consumer | Kind | What it needs |
+|---|---|---|
+| joinmarket-ng `descriptor_wallet` backend | production, watch-only descriptor wallet, no keys in the node | wallet lifecycle, `importdescriptors` (ranged `wpkh`, `addr()`), `listdescriptors`, `rescanblockchain` with polling of `getwalletinfo.scanning`, `listunspent` with `desc`, `listsinceblock`, batched `getaddressinfo`, `getbalances`, `gettransaction`; node side `getdescriptorinfo` |
+| JoinMarket 0.9.12 | production, watch-only | `addr()` imports with labels, `listtransactions`, `listaddressgroupings`, `listlabels`, `getaddressesbylabel`; node side `gettxoutproof`, `verifytxoutproof`, `scantxoutset` |
+| bisq-musig testenv, cdk, ldk-server, rust-lightning, lnd's optional bitcoind miner, vortex-ng, bipnip, eltor, rgb-lib | test harnesses that use the wallet as a regtest faucet (hot keys) | `createwallet`, `loadwallet`, `listwallets`, `getnewaddress`, `sendtoaddress`, `getbalance`, `getbalances`, `gettransaction`; some add the PSBT and raw-funding calls |
+| Sparrow, Specter, Liana, Eclair, Fully Noded, Jam, Electrum Personal Server | named by rbitcoin's wallet document; no source checked out locally | inventoried from upstream source when each lab is built |
+| LND, btcwallet, NBXplorer/BTCPay, mempool | no wallet RPC at all | the regression set: they keep the node's own port and must be unaffected |
+
+No consumer found uses encrypted wallets, `sendmany`, `send`, `bumpfee`, `lockunspent` or `-walletnotify`. Those
+stay in the contract because Core's own tests and Bitcoin-Qt parity need them; they gate no consumer.
+
+## 9. Architecture in one picture
+
+```
+ clients (JoinMarket, Sparrow, Specter, Liana, harnesses, bitcoin-cli, the GUI)
+        | Core JSON-RPC over HTTP, Basic auth
+   +----v---------------+   node RPC, byte pass-through        +----------------------+
+   | rbw-edge           +--------------------------------------> stock rbitcoin-node  |
+   | TCP, HTTP, auth,   |                                       +----------^-----------+
+   | whitelist, profile |                                                  | node RPC (unix socket)
+   | no wallet data     |  authenticated request + identity                |
+   +---------+----------+----------------------------> +-------------------+---------+
+             | socketpair                              | rbw-walletd                 |
+   +---------+------------------------------------+    | wallet file, engine,        |
+   | rbw-launcher: parent of all. Core flags,     |    | follower, keys, signing.    |
+   | bitcoin.conf, settings.json. Starts the node |    | never listens, never execs  |
+   | (managed) or attaches (sidecar). Only process|    +-----------------------------+
+   | that runs external commands.                 |
+   +----------------------------------------------+
+```
+
+| Process | Holds | Never |
+|---|---|---|
+| `rbw-edge` | listening sockets, RPC credentials of clients, the node link for proxied calls | wallet data, descriptors, addresses, keys |
+| `rbw-walletd` | the wallet files, the engine, the chain follower, key material | listens on a socket; runs an external command |
+| `rbw-launcher` | configuration, child processes, the node's conf file in managed mode | parses client requests; touches wallet files |
+| `rbw-gui` | RPC credentials, a passphrase in transit | keys; wallet files; a private interface to the wallet |
+
+## 10. Documents
+
+| File | Content | Requirement ids |
+|---|---|---|
+| `00-overview.md` | this file | |
+| `01-transport.md` | T0: the endpoint | `TR-` |
+| `02-rpc-matrix.toml`, `02-rpc-matrix.md` | T1 + T2: one row per Core RPC, generated from the pinned binary plus a hand-kept overlay | |
+| `03-wallet-engine.md` | the engine's structure; index to 03a and 03b | `WE-` |
+| `03a-descriptors-keys-psbt.md` | descriptors, key model, keypool, encryption semantics, signing, PSBT, external signer | `WK-` |
+| `03b-transactions-coins-fees.md` | wallet transactions, balances, listing, coin selection, fees, bumping, broadcast | `WT-` |
+| `04-chain-sync.md` | how the wallet follows a stock rbitcoin node | `CS-` |
+| `04a-core-wallet-chain-contract.md` | what Core's wallet assumes of its node | `CC-` |
+| `05-wallet-file-format.md` | T4: Core's wallet file, record by record, and our safety rails | `WF-` |
+| `06-security.md` | threat model, process split, sandbox, secret-grade data, supply chain | `SE-` |
+| `07-launcher.md` | T5: process contract, option mapping, managed and sidecar modes | `LA-` |
+| `08-gui.md`, `08-gui-parity.toml` | T6 | `GU-` |
+| `09-conformance.md` | how every tier is tested | `CF-` |
+| `10-milestones.md` | build order and exit gates | |
+| `11-open-questions.md` | undecided items, upstream asks | |
+
+## 11. Conventions
+
+- **Citations.** `core:<path>:<line>` is Bitcoin Core at the pinned commit. `rbitcoin:<path>:<line>` is rbitcoin at
+  the pinned commit. `crate:<name>/<path>:<line>` is a Rust crate version named in the text. `probe:<name>` is a
+  fact read off the pinned Core binary by `conformance/probes/`.
+- **No statement about Core's internals is written from memory.** It carries a citation or sits in the document's
+  "Unverified" list, which is not normative.
+- **Requirements** use MUST, SHOULD and MAY, carry an id, and name how they are verified.
+- **Secret-grade data.** In this project extended public keys, descriptors and addresses are treated like
+  secrets: an xpub exposes a whole wallet and cannot be rotated. They are never logged, never placed in argv or
+  environment variables, and never appear in this specification. Examples use placeholders (`<xpub>`, `<addr>`).
+- **Words.** "The front" means `rbw-edge` plus `rbw-walletd` as seen by a client. "Managed mode": the launcher
+  starts the node. "Sidecar mode": the launcher attaches to a node something else runs. "Strict" and "compat" are
+  the two response profiles of `01-transport.md`.

@@ -1,0 +1,3950 @@
+# 08-gui-parity.toml: Bitcoin-Qt v32.1 (Linux) feature matrix for the rbitcoin-wallet GUI.
+#
+# Sources: Bitcoin Core v32.1 at commit f0de87f04062 (`core:<path>:<line>`), rbitcoin
+# upstream/master 0e2d21f19 (`rbitcoin:<path>:<line>`). Narrative, requirements and the
+# Unverified list are in spec/08-gui.md; this file never overrides it.
+#
+# Keys of every [[feature]]:
+#   id               dotted, unique
+#   area             overview | send | receive | transactions | addressbook | signverify | psbt |
+#                    wallet-lifecycle | node-window | options | intro | tray-notify | uri | menu |
+#                    cli-args | display | accessibility-i18n
+#   summary          what the user sees or does
+#   qt_source        list of core:src/qt/... citations (other core: paths only as supporting facts)
+#   backend          rpc            Core JSON-RPC through rbw-edge (node pass-through or rbw-walletd), and
+#                                   the node's health listener, written "health:/route" in `rpc`
+#                    rbw-extension  an rbw_ method (08-gui.md section 7)
+#                    gui-local      GUI state, GUI settings file or pure computation
+#                    launcher       the launcher control channel: settings.json, conf files, process lifecycle
+#                    os             desktop integration: XDG files, local socket, clipboard, notifications, dialogs
+#   rpc              methods or routes the GUI calls; [] when none
+#   qt_uses          the interfaces::Node / interfaces::Wallet / WalletLoader call Qt makes, or "none"
+#   stock_node       works | degraded | unavailable: the feature with rbw-edge + rbw-walletd beside a STOCK
+#                    rbitcoin node. Wallet RPC is served by rbw-walletd, so a wallet feature is "works" unless
+#                    something the node lacks limits it.
+#                    It is judged once the node has finished catch-up: before that the node's RPC is not bound
+#                    (rbitcoin:docs/operator/operations.md:545-548) and node-backed rows fall back to the health
+#                    routes or show "not available yet" (08-gui.md section 5.6).
+#   stock_node_note  present when stock_node is not "works"; carries the rbitcoin citation
+#   linux_note       optional; Linux desktop behaviour or a deliberate difference from Bitcoin-Qt
+#   milestone        as spec/10-milestones.md: G0 (shell, launcher, node window, stats, Options and Node tab,
+#                    intro; no wallet), G1 (wallet views on regtest/signet, PSBT creation), G2 (encryption,
+#                    sign/verify, PSBT operations, external signer, fee bumping, tray, notifications, URIs,
+#                    autostart, translations, the remaining options and arguments)
+
+# ---------------------------------------------------------------- menu
+
+[[feature]]
+id = "menu.tab.overview"
+area = "menu"
+summary = "Overview tab action, Alt+1, checkable, in the toolbar"
+qt_source = ["core:src/qt/bitcoingui.cpp:258-262"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "menu.tab.send"
+area = "menu"
+summary = "Send tab action, Alt+2"
+qt_source = ["core:src/qt/bitcoingui.cpp:265-269"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "menu.tab.receive"
+area = "menu"
+summary = "Receive tab action, Alt+3"
+qt_source = ["core:src/qt/bitcoingui.cpp:272-276"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "menu.tab.transactions"
+area = "menu"
+summary = "Transactions tab action, Alt+4"
+qt_source = ["core:src/qt/bitcoingui.cpp:279-283"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "menu.file"
+area = "menu"
+summary = "File menu: Create, Open, Close, Close All, Migrate | Backup, Restore, Export watch-only | Open URI, Sign, Verify, Load PSBT from file, Load PSBT from clipboard | Exit"
+qt_source = ["core:src/qt/bitcoingui.cpp:554-647"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+linux_note = "G0 builds show only Open URI (disabled until G1) and Exit; wallet entries appear at G1"
+milestone = "G0"
+
+[[feature]]
+id = "menu.settings"
+area = "menu"
+summary = "Settings menu: Encrypt Wallet, Change Passphrase | Mask values | Options"
+qt_source = ["core:src/qt/bitcoingui.cpp:554-647"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "menu.window"
+area = "menu"
+summary = "Window menu: Minimize (Ctrl+M) | Sending addresses, Receiving addresses | one entry per node-window tab with its shortcut"
+qt_source = ["core:src/qt/bitcoingui.cpp:554-647", "core:src/qt/rpcconsole.cpp:1358-1368"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "menu.help"
+area = "menu"
+summary = "Help menu: Command-line options | About, About Qt"
+qt_source = ["core:src/qt/bitcoingui.cpp:554-647"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "menu.exit"
+area = "menu"
+summary = "Exit (Ctrl+Q) quits the application: clean shutdown of the node and wallet with the shutdown window"
+qt_source = ["core:src/qt/bitcoingui.cpp:299-302", "core:src/qt/bitcoin.cpp:329-377"]
+backend = "launcher"
+rpc = ["stop"]
+qt_uses = "Node::startShutdown"
+stock_node = "works"
+linux_note = "the launcher stops walletd and the node with SIGTERM or `stop`, never SIGKILL (08-gui.md GU-904)"
+milestone = "G0"
+
+[[feature]]
+id = "menu.about"
+area = "menu"
+summary = "About %1: version, copyright and licence text"
+qt_source = ["core:src/qt/bitcoingui.cpp:303", "core:src/qt/utilitydialog.cpp:31-125"]
+backend = "rpc"
+rpc = ["getnetworkinfo"]
+qt_uses = "none"
+stock_node = "degraded"
+stock_node_note = "Qt shows its own binary version, which is the node's. Here the GUI shows its own version plus the node's subversion /rbitcoin:<semver>/ (rbitcoin:docs/rpc.md:31); getnetworkinfo.version is a 190000 shape floor, not a version (rbitcoin:docs/rpc.md:20-21)"
+milestone = "G0"
+
+[[feature]]
+id = "menu.aboutqt"
+area = "menu"
+summary = "About Qt: toolkit version and licence"
+qt_source = ["core:src/qt/bitcoingui.cpp:307"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+linux_note = "becomes an About-toolkit entry listing the GUI's toolkit and third-party licences"
+milestone = "G0"
+
+[[feature]]
+id = "menu.cmdline_options"
+area = "menu"
+summary = "Command-line options dialog listing the client's options and help text"
+qt_source = ["core:src/qt/bitcoingui.cpp:371", "core:src/qt/utilitydialog.cpp:31-125"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+linux_note = "lists the GUI's own options (cli-args area) and the launcher's Core-flag mapping summary"
+milestone = "G0"
+
+[[feature]]
+id = "menu.shortcut.console"
+area = "menu"
+summary = "Ctrl+Shift+C opens the node window on the Console tab"
+qt_source = ["core:src/qt/bitcoingui.cpp:550"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "menu.shortcut.nodewindow"
+area = "menu"
+summary = "Ctrl+Shift+D opens the node window"
+qt_source = ["core:src/qt/bitcoingui.cpp:551"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "menu.toolbar"
+area = "menu"
+summary = "Main toolbar with the four tab buttons, not movable, text beside icon"
+qt_source = ["core:src/qt/bitcoingui.cpp:649-683"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "menu.toolbar.wallet_selector"
+area = "menu"
+summary = "'Wallet:' combo box in the toolbar, visible only when more than one wallet is loaded"
+qt_source = ["core:src/qt/bitcoingui.cpp:649-683", "core:src/qt/bitcoingui.cpp:804-809"]
+backend = "rpc"
+rpc = ["listwallets"]
+qt_uses = "WalletLoader::getWallets"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "menu.statusbar.connections"
+area = "menu"
+summary = "Connections icon in five levels (0, 1-3, 4-6, 7-9, 10+), tooltip '%n active connection(s) to Bitcoin network.'"
+qt_source = ["core:src/qt/bitcoingui.cpp:1070-1127"]
+backend = "rpc"
+rpc = ["getnetworkinfo"]
+qt_uses = "Node::getNodeCount"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "menu.statusbar.connections.menu.peers"
+area = "menu"
+summary = "Clicking the connections icon opens a menu with 'Show Peers tab'"
+qt_source = ["core:src/qt/bitcoingui.cpp:1070-1127"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "menu.statusbar.connections.menu.network_toggle"
+area = "menu"
+summary = "Same menu: 'Disable network activity' / 'Enable network activity'; tooltip 'Network activity disabled.' when off"
+qt_source = ["core:src/qt/bitcoingui.cpp:1070-1127"]
+backend = "rpc"
+rpc = ["setnetworkactive", "getnetworkinfo"]
+qt_uses = "Node::setNetworkActive, Node::getNetworkActive"
+stock_node = "unavailable"
+stock_node_note = "no setnetworkactive in the method table (rbitcoin:docs/rpc.md:162-206); getnetworkinfo.networkactive is always true (rbitcoin:crates/rbitcoin-rpc/src/methods/net.rs:455). Entry shown disabled with the reason"
+milestone = "G0"
+
+[[feature]]
+id = "menu.statusbar.proxy"
+area = "menu"
+summary = "Proxy icon, tooltip 'Proxy is enabled: %1'; click opens Options on the Network tab"
+qt_source = ["core:src/qt/bitcoingui.cpp:1528-1544", "core:src/qt/bitcoingui.cpp:222-224", "core:src/qt/optionsdialog.cpp:268-276"]
+backend = "rpc"
+rpc = ["getnetworkinfo"]
+qt_uses = "Node::getProxy"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "menu.statusbar.encryption"
+area = "menu"
+summary = "Encryption icon: no keys, unencrypted, unlocked, locked"
+qt_source = ["core:src/qt/bitcoingui.cpp:1479-1512", "core:src/qt/walletmodel.cpp:305-324"]
+backend = "rpc"
+rpc = ["getwalletinfo"]
+qt_uses = "Wallet::isCrypted, Wallet::isLocked, Wallet::privateKeysDisabled"
+stock_node = "works"
+linux_note = "state from getwalletinfo.unlocked_until (absent: unencrypted; 0: locked) and private_keys_enabled"
+milestone = "G1"
+
+[[feature]]
+id = "menu.statusbar.hd"
+area = "menu"
+summary = "HD icon: 'HD key generation is enabled/disabled', or 'Private key disabled'"
+qt_source = ["core:src/qt/bitcoingui.cpp:1472-1477"]
+backend = "rpc"
+rpc = ["getwalletinfo", "listdescriptors"]
+qt_uses = "Wallet::hdEnabled, Wallet::privateKeysDisabled"
+stock_node = "works"
+milestone = "G1"
+
+# ---------------------------------------------------------------- tray-notify
+
+[[feature]]
+id = "tray.icon"
+area = "tray-notify"
+summary = "System tray icon, created when a tray is available; visibility follows the 'Show tray icon' option"
+qt_source = ["core:src/qt/bitcoingui.cpp:894-988", "core:src/qt/bitcoingui.cpp:726-733"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+linux_note = "Qt's tray availability test on Linux is toolkit behaviour (08-gui.md Unverified); spike S3"
+milestone = "G2"
+
+[[feature]]
+id = "tray.tooltip"
+area = "tray-notify"
+summary = "Tray tooltip '%1 client' plus the network name off mainnet"
+qt_source = ["core:src/qt/bitcoingui.cpp:894-988"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "tray.menu.showhide"
+area = "tray-notify"
+summary = "Tray menu 'Show / Hide'"
+qt_source = ["core:src/qt/bitcoingui.cpp:894-988"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "tray.menu.send_receive"
+area = "tray-notify"
+summary = "Tray menu Send and Receive entries"
+qt_source = ["core:src/qt/bitcoingui.cpp:894-988"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "tray.menu.sign_verify"
+area = "tray-notify"
+summary = "Tray menu Sign message and Verify message entries"
+qt_source = ["core:src/qt/bitcoingui.cpp:894-988"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "tray.menu.options_nodewindow"
+area = "tray-notify"
+summary = "Tray menu Options and Node window entries"
+qt_source = ["core:src/qt/bitcoingui.cpp:894-988"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "tray.menu.exit"
+area = "tray-notify"
+summary = "Tray menu Exit entry"
+qt_source = ["core:src/qt/bitcoingui.cpp:894-988"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "tray.click.toggle"
+area = "tray-notify"
+summary = "Left click (activation) on the tray icon toggles the main window hidden or shown"
+qt_source = ["core:src/qt/bitcoingui.cpp:894-988"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "tray.modal.disable"
+area = "tray-notify"
+summary = "Tray menu actions are disabled while a modal dialog is open"
+qt_source = ["core:src/qt/bitcoingui.cpp:894-988"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "tray.minimize_to_tray"
+area = "tray-notify"
+summary = "With 'Minimize to the tray', minimizing hides the window instead of showing it in the taskbar"
+qt_source = ["core:src/qt/bitcoingui.cpp:1346-1399", "core:src/qt/optionsmodel.cpp:160-260"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "tray.minimize_on_close"
+area = "tray-notify"
+summary = "Window close quits unless 'Minimize on close' is set, then it minimizes"
+qt_source = ["core:src/qt/bitcoingui.cpp:1346-1399"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "notify.incoming_tx"
+area = "tray-notify"
+summary = "Notification 'Incoming transaction' with Date, Amount, Wallet (when multiwallet), Type, Label or Address"
+qt_source = ["core:src/qt/bitcoingui.cpp:1410-1425"]
+backend = "rpc"
+rpc = ["listsinceblock"]
+qt_uses = "Wallet::handleTransactionChanged"
+stock_node = "works"
+linux_note = "Qt is pushed a signal; the GUI polls listsinceblock and notifies on new rows"
+milestone = "G2"
+
+[[feature]]
+id = "notify.sent_tx"
+area = "tray-notify"
+summary = "Notification 'Sent transaction' with the same fields"
+qt_source = ["core:src/qt/bitcoingui.cpp:1410-1425"]
+backend = "rpc"
+rpc = ["listsinceblock"]
+qt_uses = "Wallet::handleTransactionChanged"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "notify.message_routing"
+area = "tray-notify"
+summary = "Messages flagged modal open a message box; the rest go to the desktop notifier"
+qt_source = ["core:src/qt/bitcoingui.cpp:1286-1344"]
+backend = "gui-local"
+rpc = []
+qt_uses = "Node::handleMessageBox, Node::handleQuestion"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "notify.dbus"
+area = "tray-notify"
+summary = "Freedesktop org.freedesktop.Notifications Notify: app name, summary, body, icon_data 128 px, timeout 10000 ms"
+qt_source = ["core:src/qt/notificator.cpp:33-57", "core:src/qt/notificator.cpp:142-194", "core:src/qt/notificator.h:47-51", "core:CMakeLists.txt:128"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+linux_note = "WITH_DBUS is on for Linux GUI builds; D-Bus takes precedence over the tray balloon when valid"
+milestone = "G2"
+
+[[feature]]
+id = "notify.tray_fallback"
+area = "tray-notify"
+summary = "Without D-Bus, the tray icon's balloon message when the tray supports messages"
+qt_source = ["core:src/qt/notificator.cpp:33-57"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "notify.critical_fallback"
+area = "tray-notify"
+summary = "With no notifier at all, only Critical messages appear, as a message box"
+qt_source = ["core:src/qt/notificator.cpp:234-240"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+# ---------------------------------------------------------------- uri
+
+[[feature]]
+id = "uri.parse.scheme"
+area = "uri"
+summary = "Only the 'bitcoin' scheme is accepted; a trailing '/' after the address is trimmed"
+qt_source = ["core:src/qt/guiutil.cpp:149-203"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "uri.parse.params"
+area = "uri"
+summary = "Recognised keys label, message, amount (BTC); any other 'req-' key rejects the URI"
+qt_source = ["core:src/qt/guiutil.cpp:149-203"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "uri.format"
+area = "uri"
+summary = "BIP21 URI builder: bech32 addresses uppercased, amount, label, message percent-encoded"
+qt_source = ["core:src/qt/guiutil.cpp:211-239"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "uri.cmdline"
+area = "uri"
+summary = "A 'bitcoin:' URI given as a command-line argument opens the Send tab prefilled"
+qt_source = ["core:src/qt/bitcoin.cpp:521-547", "core:src/qt/paymentserver.cpp:174-182"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "uri.singleinstance.send"
+area = "uri"
+summary = "A second start hands its URIs to the running instance over a local socket (1000 ms timeout) and exits"
+qt_source = ["core:src/qt/bitcoin.cpp:603", "core:src/qt/bitcoin.cpp:620-621", "core:src/qt/paymentserver.cpp:35-36", "core:src/qt/paymentserver.cpp:92-123"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+linux_note = "Qt's server name is 'BitcoinQt' + hash of the network datadir; ours uses its own prefix so it never answers for a real Bitcoin-Qt (GU-207)"
+milestone = "G2"
+
+[[feature]]
+id = "uri.singleinstance.listen"
+area = "uri"
+summary = "The running instance listens on that socket, removes a stale one first, and warns 'Cannot start bitcoin: click-to-pay handler' when it cannot"
+qt_source = ["core:src/qt/paymentserver.cpp:43-54", "core:src/qt/paymentserver.cpp:125-152", "core:src/qt/paymentserver.cpp:241-259"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+linux_note = "Core v32.1 ships no .desktop file or x-scheme-handler/bitcoin registration in its tree; registration is packaging (08-gui.md section 2)"
+milestone = "G2"
+
+[[feature]]
+id = "uri.queue_until_ready"
+area = "uri"
+summary = "URIs received before the UI is ready are kept and delivered once it is"
+qt_source = ["core:src/qt/paymentserver.cpp:174-182"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "uri.reject.doubleslash"
+area = "uri"
+summary = "'bitcoin://' is refused with \"'bitcoin://' is not a valid URI. Use 'bitcoin:' instead.\""
+qt_source = ["core:src/qt/paymentserver.cpp:192-196"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "uri.bip70.refused"
+area = "uri"
+summary = "A URI with r= and no valid address, or a payment-request file argument, shows the 'BIP70 not supported' warning"
+qt_source = ["core:src/qt/paymentserver.cpp:209-215", "core:src/qt/paymentserver.cpp:231-238"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "uri.parse_error"
+area = "uri"
+summary = "Unparseable URI shows 'URI cannot be parsed!' with the cause"
+qt_source = ["core:src/qt/paymentserver.cpp:223-225"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "uri.dialog"
+area = "uri"
+summary = "File > Open URI dialog 'Open bitcoin URI' with a 'bitcoin:' placeholder and a paste-from-clipboard button"
+qt_source = ["core:src/qt/bitcoingui.cpp:342", "core:src/qt/forms/openuridialog.ui:14-39"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "uri.dragdrop"
+area = "uri"
+summary = "Dropping URIs on the main window handles them like an opened URI"
+qt_source = ["core:src/qt/bitcoingui.cpp:1428-1445"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "uri.send_prefill"
+area = "uri"
+summary = "A handled URI fills an empty send entry (address, label, amount, read-only message)"
+qt_source = ["core:src/qt/sendcoinsdialog.cpp:638", "core:src/qt/sendcoinsdialog.cpp:658", "core:src/qt/sendcoinsentry.cpp:175-177"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+# ---------------------------------------------------------------- cli-args
+
+[[feature]]
+id = "cli.choosedatadir"
+area = "cli-args"
+summary = "-choosedatadir: show the data directory chooser at startup (default false)"
+qt_source = ["core:src/qt/bitcoin.cpp:470-478", "core:src/qt/intro.h:14", "core:src/qt/intro.cpp:125-140"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "cli.lang"
+area = "cli-args"
+summary = "-lang=<lang>: language, e.g. de_DE (default: system locale); wins over the stored setting"
+qt_source = ["core:src/qt/bitcoin.cpp:470-478", "core:src/qt/bitcoin.cpp:96-109"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "cli.min"
+area = "cli-args"
+summary = "-min: start minimized, or tray-only when minimize-to-tray is on and a tray exists; suppresses the splash"
+qt_source = ["core:src/qt/bitcoin.cpp:470-478", "core:src/qt/bitcoin.cpp:379-431", "core:src/qt/bitcoin.cpp:646-647"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "cli.resetguisettings"
+area = "cli-args"
+summary = "-resetguisettings: reset all settings changed in the GUI (same path as Reset Options) and show the intro"
+qt_source = ["core:src/qt/bitcoin.cpp:470-478", "core:src/qt/bitcoin.cpp:652", "core:src/qt/optionsmodel.cpp:281-307", "core:src/qt/intro.cpp:125-140"]
+backend = "launcher"
+rpc = []
+qt_uses = "Node::resetSettings"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "cli.splash"
+area = "cli-args"
+summary = "-splash: show the splash screen (default true)"
+qt_source = ["core:src/qt/bitcoin.cpp:470-478", "core:src/qt/guiconstants.h:25", "core:src/qt/bitcoin.cpp:646-647"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "cli.uiplatform"
+area = "cli-args"
+summary = "-uiplatform (debug-only option): select platform style; 'other' on Linux"
+qt_source = ["core:src/qt/bitcoin.cpp:470-478", "core:src/qt/bitcoingui.cpp:81-89"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+linux_note = "debug-only in Core; the GUI MAY omit it"
+milestone = "G2"
+
+[[feature]]
+id = "cli.help_version"
+area = "cli-args"
+summary = "-? / -help / -version print the help or version and exit"
+qt_source = ["core:src/qt/bitcoin.cpp:566-570"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "cli.token_errors"
+area = "cli-args"
+summary = "A loose argument that is not a bitcoin: URI is an error; 'Options ('%1') cannot follow a BIP-21 payment URI'"
+qt_source = ["core:src/qt/bitcoin.cpp:521-547"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "cli.node_options"
+area = "cli-args"
+summary = "bitcoin-qt accepts every bitcoind option on its command line and in bitcoin.conf"
+qt_source = ["core:src/qt/bitcoin.cpp:588"]
+backend = "launcher"
+rpc = []
+qt_uses = "none"
+stock_node = "degraded"
+stock_node_note = "the launcher gives every Core option one of four dispositions (spec/07-launcher.md section 3), so some have no effect or are refused; the node itself takes its own snake_case keys and refuses unknown ones (rbitcoin:crates/rbitcoin-node/src/config.rs:1462-1467)"
+milestone = "G0"
+
+[[feature]]
+id = "cli.settings_read_error"
+area = "cli-args"
+summary = "Unreadable settings.json: dialog 'Do you want to reset settings to default values, or to abort without making changes?' with Reset / Abort"
+qt_source = ["core:src/qt/bitcoin.cpp:154-171"]
+backend = "launcher"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "cli.settings_write_error"
+area = "cli-args"
+summary = "Unwritable settings.json: fatal 'Check that settings file is writable, or try running with -nosettings.'"
+qt_source = ["core:src/qt/bitcoin.cpp:173-184"]
+backend = "launcher"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+# ---------------------------------------------------------------- intro
+
+[[feature]]
+id = "intro.show_conditions"
+area = "intro"
+summary = "Intro shows when the data directory does not exist, or with -choosedatadir, after Reset Options, or with -resetguisettings; never with -datadir"
+qt_source = ["core:src/qt/intro.cpp:125-140", "core:src/qt/bitcoin.cpp:580"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "intro.welcome"
+area = "intro"
+summary = "'Welcome' dialog, 'Welcome to %1.' and the first-run explanation"
+qt_source = ["core:src/qt/forms/intro.ui:14-49", "core:src/qt/forms/intro.ui:206-226"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "intro.default_dir"
+area = "intro"
+summary = "'Use the default data directory' radio"
+qt_source = ["core:src/qt/forms/intro.ui:66", "core:src/qt/intro.cpp:125-140"]
+backend = "launcher"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+linux_note = "Core's default is $HOME/.bitcoin (core:doc/files.md:31); ours is the launcher's ${XDG_DATA_HOME:-$HOME/.local/share}/<product> (spec/07-launcher.md D15), reported over the control channel"
+milestone = "G0"
+
+[[feature]]
+id = "intro.custom_dir"
+area = "intro"
+summary = "'Use a custom data directory:' with a 'Choose data directory' folder dialog"
+qt_source = ["core:src/qt/forms/intro.ui:73", "core:src/qt/intro.cpp:245"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "intro.create_dir"
+area = "intro"
+summary = "Creates the directory and its wallets/ subdirectory; error 'Error: Specified data directory \"%1\" cannot be created.'"
+qt_source = ["core:src/qt/intro.cpp:156-175"]
+backend = "launcher"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "intro.persist"
+area = "intro"
+summary = "Stores the choice (strDataDir) and clears fReset; passes -datadir only when it differs from the default"
+qt_source = ["core:src/qt/intro.cpp:180-181", "core:src/qt/intro.cpp:187-189"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "intro.space"
+area = "intro"
+summary = "Free space and needs: '%n GB of space available', '(of %n GB needed)', '(%n GB needed for full chain)', 'At least %1 GB of data will be stored…'"
+qt_source = ["core:src/qt/intro.cpp:223-228", "core:src/qt/intro.cpp:297-316"]
+backend = "launcher"
+rpc = []
+qt_uses = "none"
+stock_node = "degraded"
+stock_node_note = "Qt reads chain-size constants from chainparams; no rbitcoin size figure was found (defaults table rbitcoin:docs/operator/storage.md:20-37 has none), so the needed-space line shows only what the launcher can state (Unverified)"
+milestone = "G0"
+
+[[feature]]
+id = "intro.prune"
+area = "intro"
+summary = "'Limit block chain storage to' N GB: minimum 550 MiB rounded up, auto-checked when space is short, disabled when -prune is given; backup-age hint"
+qt_source = ["core:src/qt/intro.cpp:61-71", "core:src/qt/intro.cpp:212-213", "core:src/qt/intro.cpp:297-316"]
+backend = "launcher"
+rpc = []
+qt_uses = "none"
+stock_node = "degraded"
+stock_node_note = "rbitcoin prunes only witness data older than 288 blocks and has no size target (rbitcoin:docs/operator/operations.md:97); the checkbox maps to prune_seqsigwit and the GB field is disabled with that reason"
+milestone = "G0"
+
+[[feature]]
+id = "intro.prune_warning"
+area = "intro"
+summary = "Text 'Reverting this setting requires re-downloading the entire blockchain. It is faster to download the full chain first and prune it later. Disables some advanced features.'"
+qt_source = ["core:src/qt/forms/intro.ui:238-241"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "degraded"
+stock_node_note = "on rbitcoin the wording must be its own: pruning cannot be turned off at all on a pruned datadir (rbitcoin:crates/rbitcoin-query/src/lib.rs:1413-1416)"
+milestone = "G0"
+
+[[feature]]
+id = "intro.init_prune"
+area = "intro"
+summary = "The intro's prune choice is written as the prune setting before the node starts"
+qt_source = ["core:src/qt/bitcoin.cpp:656-659"]
+backend = "launcher"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+# ---------------------------------------------------------------- display
+
+[[feature]]
+id = "display.units"
+area = "display"
+summary = "Four units: BTC (8 decimals), mBTC (5), µBTC (bits) (2), Satoshi (sat) (0), with long names and descriptions"
+qt_source = ["core:src/qt/bitcoinunits.cpp:31-81"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "display.unit_control"
+area = "display"
+summary = "Status-bar unit control: click for a menu of units; tooltip 'Unit to show amounts in. Click to select another unit.'"
+qt_source = ["core:src/qt/bitcoingui.cpp:1667-1746"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "display.amount_field"
+area = "display"
+summary = "Amount entry with its own unit selector, step of 100000 sat, fixup on focus loss, settable maximum"
+qt_source = ["core:src/qt/bitcoinamountfield.cpp:43-117", "core:src/qt/bitcoinamountfield.cpp:154", "core:src/qt/bitcoinamountfield.cpp:230", "core:src/qt/bitcoinamountfield.cpp:314-316"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "display.amount_format"
+area = "display"
+summary = "Amounts formatted with thin-space digit groups and the unit short name; HTML variant does not wrap"
+qt_source = ["core:src/qt/bitcoinunits.cpp:133-152"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "display.mask_values"
+area = "display"
+summary = "Settings > Mask values (Ctrl+Shift+M, checkable, persisted): masks Overview amounts, hides recent transactions, disables the Transactions action, sets the privacy status tip"
+qt_source = ["core:src/qt/bitcoingui.cpp:375-378", "core:src/qt/bitcoingui.cpp:529-530", "core:src/qt/bitcoingui.cpp:758-764", "core:src/qt/overviewpage.cpp:165-176"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "display.window_title"
+area = "display"
+summary = "Main window title: client name, then ' - ' wallet name, then ' - ' network when not mainnet"
+qt_source = ["core:src/qt/bitcoingui.cpp:1546-1561"]
+backend = "rpc"
+rpc = ["getblockchaininfo"]
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "display.geometry.main"
+area = "display"
+summary = "Main window geometry restored at start and saved at exit (MainWindowGeometry)"
+qt_source = ["core:src/qt/bitcoingui.cpp:98-102", "core:src/qt/bitcoingui.cpp:241-242"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "display.geometry.nodewindow"
+area = "display"
+summary = "Node window geometry, peers splitter sizes and peer/ban table header states persisted"
+qt_source = ["core:src/qt/rpcconsole.cpp:450-467", "core:src/qt/rpcconsole.cpp:564-578"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "display.header_state.transactions"
+area = "display"
+summary = "Transactions table header state persisted (TransactionViewHeaderState-2025)"
+qt_source = ["core:src/qt/transactionview.cpp:149", "core:src/qt/transactionview.cpp:196"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "display.header_state.requests"
+area = "display"
+summary = "Requested-payments table header state persisted (RecentRequestsViewHeaderState)"
+qt_source = ["core:src/qt/receivecoinsdialog.cpp:62", "core:src/qt/receivecoinsdialog.cpp:116"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "display.sync.label"
+area = "display"
+summary = "Status-bar sync text: 'Synchronizing with network…', 'Indexing blocks on disk…', 'Processing blocks on disk…', 'Connecting to peers…', 'Syncing Headers (%1%)…'"
+qt_source = ["core:src/qt/bitcoingui.cpp:1129-1143", "core:src/qt/bitcoingui.cpp:1158-1274"]
+backend = "rpc"
+rpc = ["getblockchaininfo", "getconnectioncount", "health:/progress"]
+qt_uses = "Node::getNumBlocks, Node::getHeaderTip, Node::isLoadingBlocks"
+stock_node = "degraded"
+stock_node_note = "no RPC reports block loading from disk (isLoadingBlocks); on rbitcoin the text comes from the /progress phase and stage (rbitcoin:docs/operator/operations.md:602-653), and TCP RPC is not bound during catch-up (rbitcoin:docs/operator/operations.md:545-548)"
+milestone = "G0"
+
+[[feature]]
+id = "display.sync.presync"
+area = "display"
+summary = "'Pre-syncing Headers (%1%)…' during low-work header pre-synchronisation"
+qt_source = ["core:src/qt/bitcoingui.cpp:1129-1143", "core:src/qt/modaloverlay.cpp:160-171"]
+backend = "rpc"
+rpc = ["getpeerinfo"]
+qt_uses = "Node::handleNotifyHeaderTip (presync)"
+stock_node = "unavailable"
+stock_node_note = "Core exposes getpeerinfo.presynced_headers (core:src/rpc/net.cpp:190); rbitcoin's peer rows have no such field (rbitcoin:crates/rbitcoin-rpc/src/methods/net.rs:75-146). Line never shown"
+milestone = "G0"
+
+[[feature]]
+id = "display.sync.progressbar"
+area = "display"
+summary = "Status-bar progress bar '%1 behind' and progress label; hidden when up to date"
+qt_source = ["core:src/qt/bitcoingui.cpp:1158-1274"]
+backend = "rpc"
+rpc = ["getblockchaininfo", "health:/progress"]
+qt_uses = "Node::getVerificationProgress, Node::getLastBlockTime"
+stock_node = "degraded"
+stock_node_note = "verificationprogress is blocks/headers, not Core's transaction-count estimate (rbitcoin:docs/rpc.md:167); during catch-up only the health listener answers (rbitcoin:docs/operator/operations.md:545-551)"
+milestone = "G0"
+
+[[feature]]
+id = "display.sync.tooltip"
+area = "display"
+summary = "Sync tooltip: 'Catching up…' / 'Up to date', 'Processed %n block(s) of transaction history.', 'Last received block was generated %1 ago.', 'Transactions after this will not yet be visible.' (up to date when the tip is under 90 minutes old)"
+qt_source = ["core:src/qt/bitcoingui.cpp:79", "core:src/qt/bitcoingui.cpp:1158-1274"]
+backend = "rpc"
+rpc = ["getblockchaininfo"]
+qt_uses = "Node::getNumBlocks, Node::getLastBlockTime"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "display.sync.overlay"
+area = "display"
+summary = "Sync overlay: Number of blocks left, Last block time, Progress, Progress increase per hour, Estimated time left until synced; speed from samples more than 500 s apart"
+qt_source = ["core:src/qt/modaloverlay.cpp:86-136", "core:src/qt/modaloverlay.cpp:160-171", "core:src/qt/forms/modaloverlay.ui:133-312"]
+backend = "rpc"
+rpc = ["getblockchaininfo", "getchaintips", "getblockheader", "health:/progress"]
+qt_uses = "Node::getHeaderTip, Node::getNumBlocks, Node::getVerificationProgress"
+stock_node = "degraded"
+stock_node_note = "driven by /progress during catch-up and indexing, since RPC is down then (rbitcoin:docs/operator/operations.md:545-551, 602-653); the progress figure is blocks/headers (rbitcoin:docs/rpc.md:167)"
+milestone = "G0"
+
+[[feature]]
+id = "display.sync.overlay_headers"
+area = "display"
+summary = "Overlay headers text 'Unknown. Syncing Headers (%1, %2%)…' while more than 24 headers are left"
+qt_source = ["core:src/qt/modaloverlay.cpp:156-171", "core:src/qt/modaloverlay.h:13"]
+backend = "rpc"
+rpc = ["getblockchaininfo", "health:/progress"]
+qt_uses = "Node::getHeaderTip"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "display.sync.overlay_toggle"
+area = "display"
+summary = "Overlay opened by clicking the blocks icon, progress bar or out-of-sync warning; 'Hide' (Esc); reopens itself only until the user hides it"
+qt_source = ["core:src/qt/bitcoingui.cpp:226-227", "core:src/qt/bitcoingui.cpp:811", "core:src/qt/modaloverlay.cpp:176-204"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "display.splash"
+area = "display"
+summary = "Splash with version and init messages; 'press q to shutdown' and the Q key; wallet load progress"
+qt_source = ["core:src/qt/splashscreen.cpp:144-200"]
+backend = "rpc"
+rpc = ["health:/progress"]
+qt_uses = "Node::handleInitMessage, Node::handleShowProgress"
+stock_node = "degraded"
+stock_node_note = "rbitcoin has no init-message stream; the splash shows the /progress phase and stage (rbitcoin:docs/operator/operations.md:602-653)"
+milestone = "G0"
+
+[[feature]]
+id = "display.shutdown_window"
+area = "display"
+summary = "Shutdown window '%1 is shutting down…' / 'Do not shut down the computer until this window disappears.'"
+qt_source = ["core:src/qt/utilitydialog.cpp:143-152", "core:src/qt/bitcoin.cpp:329-377"]
+backend = "launcher"
+rpc = ["health:/readyz"]
+qt_uses = "none"
+stock_node = "works"
+linux_note = "the window stays until the launcher reports every child exited; rbitcoin's phase is 'stopping' meanwhile (rbitcoin:docs/operator/operations.md:580)"
+milestone = "G0"
+
+[[feature]]
+id = "display.runaway_exception"
+area = "display"
+summary = "Fatal-error dialog for an unexpected exception, then exit"
+qt_source = ["core:src/qt/bitcoin.cpp:433-440"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "display.money_font"
+area = "display"
+summary = "Overview amounts in the chosen font: embedded Roboto Mono, the system font, or a custom font"
+qt_source = ["core:src/qt/overviewpage.cpp:210-211", "core:src/qt/overviewpage.cpp:294", "core:src/qt/guiutil.cpp:100-106", "core:src/qt/optionsdialog.cpp:61-63"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "display.address_placeholder"
+area = "display"
+summary = "Address fields show a sample address with an invalid checksum as placeholder"
+qt_source = ["core:src/qt/guiutil.cpp:108-142"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "display.network_style"
+area = "display"
+summary = "Per-network application name and icon tint (hue shift and desaturation for testnet, testnet4, signet, regtest), and a network suffix in titles and splash"
+qt_source = ["core:src/qt/networkstyle.cpp:18-24", "core:src/qt/networkstyle.cpp:28-40", "core:src/qt/guiconstants.h:49-55"]
+backend = "rpc"
+rpc = ["getblockchaininfo"]
+qt_uses = "none"
+stock_node = "works"
+linux_note = "rbitcoin also runs testnet5 (rbitcoin:crates/rbitcoin-node/src/config.rs:2140), which Qt has no style for; it takes a style of its own"
+milestone = "G0"
+
+[[feature]]
+id = "display.file_dialogs"
+area = "display"
+summary = "Save dialogs start in the user's documents folder and append the selected filter's suffix when the name has none"
+qt_source = ["core:src/qt/guiutil.cpp:315-355"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+linux_note = "native versus toolkit dialog on Linux is spike S7"
+milestone = "G0"
+
+[[feature]]
+id = "display.clipboard"
+area = "display"
+summary = "Every copy action sets both the clipboard and, where supported, the X11 primary selection"
+qt_source = ["core:src/qt/guiutil.cpp:663-670"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+linux_note = "clipboard and primary selection under X11 and Wayland is spike S9"
+milestone = "G0"
+
+[[feature]]
+id = "display.formatters"
+area = "display"
+summary = "Shared formatters: network names, connection types, durations, peer age, services, ping 'N/A' / '%1 ms', time offset, bytes (B, kB, MB, GB)"
+qt_source = ["core:src/qt/guiutil.cpp:682-830"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+# ---------------------------------------------------------------- accessibility-i18n
+
+[[feature]]
+id = "i18n.translations"
+area = "accessibility-i18n"
+summary = "Translations shipped as Qt resources: 101 bitcoin_*.ts files in src/qt/locale, bitcoin_locale.qrc lists 101 compiled catalogues including en (bitcoin_en.ts is the source)"
+qt_source = ["core:src/qt/bitcoin_locale.qrc:3-103","core:src/qt/CMakeLists.txt:57-59", "core:doc/translation_process.md:13-17"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+linux_note = "format and loader for the GUI's toolkit are spike S10 (08-gui.md section 8)"
+milestone = "G2"
+
+[[feature]]
+id = "i18n.language_resolution"
+area = "accessibility-i18n"
+summary = "Language = system locale, overridden by the stored language setting, overridden by -lang"
+qt_source = ["core:src/qt/bitcoin.cpp:96-109"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "i18n.translator_order"
+area = "accessibility-i18n"
+summary = "Loads qt_<lang>, qt_<lang_territory>, then the app's <lang> and <lang_territory> catalogues, most specific last"
+qt_source = ["core:src/qt/bitcoin.cpp:111-152"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "i18n.plurals"
+area = "accessibility-i18n"
+summary = "Count-dependent strings use plural forms (%n), e.g. '%n active connection(s) to Bitcoin network.'"
+qt_source = ["core:src/qt/bitcoingui.cpp:1070-1127", "core:src/qt/intro.cpp:297-316"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "a11y.close_shortcut"
+area = "accessibility-i18n"
+summary = "Ctrl+W closes secondary windows"
+qt_source = ["core:src/qt/guiutil.cpp:426-429"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "a11y.tooltips"
+area = "accessibility-i18n"
+summary = "Input widgets carry explanatory tooltips (e.g. pay-to, address book and paste buttons)"
+qt_source = ["core:src/qt/forms/sendcoinsentry.ui:53-83", "core:src/qt/forms/optionsdialog.ui:33"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+linux_note = "Core sets no accessible names anywhere in src/qt (zero setAccessibleName); screen-reader output is whatever the toolkit derives (spike S5)"
+milestone = "G1"
+
+[[feature]]
+id = "a11y.tab_order"
+area = "accessibility-i18n"
+summary = "Explicit keyboard tab order through send entries"
+qt_source = ["core:src/qt/sendcoinsentry.cpp:166-167"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "a11y.mnemonics"
+area = "accessibility-i18n"
+summary = "Alt mnemonics on labels and buttons (&-marked: '&Main', 'Pay &To:', 'S&end', '&Reset Options')"
+qt_source = ["core:src/qt/forms/optionsdialog.ui:27", "core:src/qt/forms/sendcoinsentry.ui:35", "core:src/qt/forms/optionsdialog.ui:875"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+# ---------------------------------------------------------------- options
+
+[[feature]]
+id = "options.open"
+area = "options"
+summary = "Settings > Options… opens the Options dialog (tabs Main, Wallet, Network, Window, Display)"
+qt_source = ["core:src/qt/bitcoingui.cpp:310", "core:src/qt/forms/optionsdialog.ui:14-686"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+linux_note = "a 'Node' tab is added for rbitcoin's own keys (08-gui.md section 4)"
+milestone = "G0"
+
+[[feature]]
+id = "options.main.start_at_login"
+area = "options"
+summary = "'&Start %1 on system login': XDG autostart .desktop file with -min; no restart"
+qt_source = ["core:src/qt/forms/optionsdialog.ui:33-36", "core:src/qt/guiutil.cpp:581-654", "core:src/qt/optionsdialog.cpp:281"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+linux_note = "Qt writes $XDG_CONFIG_HOME/autostart/bitcoin.desktop (bitcoin-<chain>.desktop off main); ours uses its own file name (GU-205)"
+milestone = "G2"
+
+[[feature]]
+id = "options.main.prune"
+area = "options"
+summary = "'Prune &block storage to' N GB with warning 'Reverting this setting requires re-downloading the entire blockchain.'; settings.json 'prune'; restart required"
+qt_source = ["core:src/qt/forms/optionsdialog.ui:58-96", "core:src/qt/optionsmodel.cpp:80-108", "core:src/qt/optionsmodel.cpp:536-665", "core:src/qt/guiconstants.h:61"]
+backend = "launcher"
+rpc = []
+qt_uses = "Node::updateRwSetting, Node::getPersistentSetting"
+stock_node = "degraded"
+stock_node_note = "maps to prune_seqsigwit: witness older than 288 blocks only, no size (rbitcoin:docs/operator/operations.md:97); one-way on a pruned datadir (rbitcoin:crates/rbitcoin-query/src/lib.rs:1413-1416). GB field disabled with the reason; checkbox disabled once pruned"
+milestone = "G0"
+
+[[feature]]
+id = "options.main.dbcache"
+area = "options"
+summary = "'Size of &database cache' MiB (default 1 GiB on 64-bit with at least 4 GiB RAM, else 450 MiB; min 4 MiB); settings.json 'dbcache'; restart required"
+qt_source = ["core:src/qt/forms/optionsdialog.ui:111-127", "core:src/qt/optionsmodel.cpp:401-484", "core:src/qt/optionsdialog.cpp:98"]
+backend = "launcher"
+rpc = []
+qt_uses = "Node::updateRwSetting"
+stock_node = "unavailable"
+stock_node_note = "no cache-size key among the node's conf keys (rbitcoin:crates/rbitcoin-node/src/config.rs:1477-2148); shown disabled: 'rbitcoin has no database cache setting'"
+milestone = "G0"
+
+[[feature]]
+id = "options.main.par"
+area = "options"
+summary = "'Number of script &verification threads' '(0 = auto, <0 = leave that many cores free)', range -cores..15; settings.json 'par'; restart required"
+qt_source = ["core:src/qt/forms/optionsdialog.ui:157-170", "core:src/qt/optionsmodel.cpp:401-484"]
+backend = "launcher"
+rpc = []
+qt_uses = "Node::updateRwSetting"
+stock_node = "unavailable"
+stock_node_note = "no script-thread key (rbitcoin:crates/rbitcoin-node/src/config.rs:1477-2148); upstream's own Core shim ignores -par (rbitcoin:scripts/core-functional/bitcoind:177-179). Shown disabled with the reason"
+milestone = "G0"
+
+[[feature]]
+id = "options.main.server"
+area = "options"
+summary = "'Enable R&PC server' (settings.json 'server', default off); restart required"
+qt_source = ["core:src/qt/forms/optionsdialog.ui:192-195", "core:src/qt/optionsdialog.cpp:297"]
+backend = "launcher"
+rpc = []
+qt_uses = "Node::updateRwSetting"
+stock_node = "degraded"
+stock_node_note = "the GUI is an RPC client, so the RPC link to the edge is always on; the box only controls whether the edge also accepts external Core-style clients (TCP listener). The node's own RPC is always on for walletd (rbitcoin:docs/rpc.md:56-58)"
+milestone = "G0"
+
+[[feature]]
+id = "options.wallet.subfee_default"
+area = "options"
+summary = "'Subtract &fee from amount by default'; GUI setting; no restart"
+qt_source = ["core:src/qt/forms/optionsdialog.ui:225", "core:src/qt/optionsdialog.cpp:290"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "options.wallet.coin_control"
+area = "options"
+summary = "Expert: 'Enable coin &control features'; GUI setting; no restart"
+qt_source = ["core:src/qt/forms/optionsdialog.ui:238-241", "core:src/qt/optionsdialog.cpp:289"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "options.wallet.spend_zeroconf_change"
+area = "options"
+summary = "Expert: '&Spend unconfirmed change' (default on); settings.json 'spendzeroconfchange'; restart required"
+qt_source = ["core:src/qt/forms/optionsdialog.ui:248-251", "core:src/qt/optionsmodel.cpp:401-484", "core:src/wallet/wallet.h:126"]
+backend = "launcher"
+rpc = []
+qt_uses = "Node::updateRwSetting"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "options.wallet.psbt_controls"
+area = "options"
+summary = "Expert: 'Enable &PSBT controls'; GUI setting; no restart"
+qt_source = ["core:src/qt/forms/optionsdialog.ui:258-261", "core:src/qt/optionsdialog.cpp:292"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "options.wallet.signer_path"
+area = "options"
+summary = "'&External signer script path'; settings.json 'signer'; restart required; disabled with a tooltip when built without external-signer support"
+qt_source = ["core:src/qt/forms/optionsdialog.ui:271-289", "core:src/qt/optionsdialog.cpp:141-147", "core:src/qt/optionsmodel.cpp:717-720"]
+backend = "launcher"
+rpc = []
+qt_uses = "Node::updateRwSetting"
+stock_node = "works"
+linux_note = "the launcher's exec broker runs the signer (plan architecture); the GUI never executes it"
+milestone = "G2"
+
+[[feature]]
+id = "options.wallet.hidden_without_wallet"
+area = "options"
+summary = "Wallet tab and third-party URL field hidden when the wallet is disabled"
+qt_source = ["core:src/qt/optionsdialog.cpp:134-139"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+linux_note = "G0 builds have no wallet: the tab is hidden as Qt does with -disablewallet"
+milestone = "G0"
+
+[[feature]]
+id = "options.net.natpmp"
+area = "options"
+summary = "'Map port using PCP or NA&T-PMP' (default on); settings.json 'natpmp'; applied at once, no restart"
+qt_source = ["core:src/qt/forms/optionsdialog.ui:321-324", "core:src/qt/optionsmodel.cpp:504-694", "core:src/mapport.h:8"]
+backend = "launcher"
+rpc = []
+qt_uses = "Node::mapPort, Node::updateRwSetting"
+stock_node = "unavailable"
+stock_node_note = "no port-mapping key (rbitcoin:crates/rbitcoin-node/src/config.rs:1477-2148); the upstream shim ignores -natpmp/-upnp (rbitcoin:scripts/core-functional/bitcoind:218-219). Shown disabled with the reason"
+milestone = "G0"
+
+[[feature]]
+id = "options.net.listen"
+area = "options"
+summary = "'Allow incomin&g connections' (default on); settings.json 'listen'; restart required"
+qt_source = ["core:src/qt/forms/optionsdialog.ui:331-334", "core:src/qt/optionsdialog.cpp:296", "core:src/net.h:79"]
+backend = "launcher"
+rpc = []
+qt_uses = "Node::updateRwSetting"
+stock_node = "works"
+linux_note = "off maps to no_listen=1 (rbitcoin:docs/operator/operations.md:70); max_inbound stays as set on the Node tab"
+milestone = "G0"
+
+[[feature]]
+id = "options.net.proxy"
+area = "options"
+summary = "'&Connect through SOCKS5 proxy (default proxy):' with Proxy IP and Port (default 127.0.0.1:9050); settings.json 'proxy'; restart required"
+qt_source = ["core:src/qt/forms/optionsdialog.ui:341-410", "core:src/qt/optionsmodel.cpp:31", "core:src/qt/optionsdialog.cpp:299-301"]
+backend = "launcher"
+rpc = []
+qt_uses = "Node::updateRwSetting"
+stock_node = "works"
+linux_note = "maps to proxy=HOST:PORT (rbitcoin:docs/operator/operations.md:78)"
+milestone = "G0"
+
+[[feature]]
+id = "options.net.proxy_reach"
+area = "options"
+summary = "Read-only 'Used for reaching peers via:' IPv4, IPv6, Tor boxes showing which networks use the default proxy"
+qt_source = ["core:src/qt/forms/optionsdialog.ui:434-503", "core:src/qt/optionsdialog.cpp:450-467"]
+backend = "rpc"
+rpc = ["getnetworkinfo"]
+qt_uses = "Node::getProxy"
+stock_node = "works"
+linux_note = "from getnetworkinfo.networks[].proxy (rbitcoin:docs/rpc.md:171)"
+milestone = "G0"
+
+[[feature]]
+id = "options.net.onion"
+area = "options"
+summary = "'Use separate SOCKS&5 proxy to reach peers via Tor onion services:' with IP and Port; settings.json 'onion'; restart required"
+qt_source = ["core:src/qt/forms/optionsdialog.ui:528-597", "core:src/qt/optionsdialog.cpp:303-305"]
+backend = "launcher"
+rpc = []
+qt_uses = "Node::updateRwSetting"
+stock_node = "works"
+linux_note = "maps to onion=HOST:PORT (rbitcoin:docs/operator/operations.md:79)"
+milestone = "G0"
+
+[[feature]]
+id = "options.net.proxy_validation"
+area = "options"
+summary = "Invalid proxy: status 'The supplied proxy address is invalid.' and OK disabled"
+qt_source = ["core:src/qt/optionsdialog.cpp:433-448"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "options.window.show_tray"
+area = "options"
+summary = "'&Show tray icon'; GUI setting (stored inverted as fHideTrayIcon); no restart; disabled without a system tray"
+qt_source = ["core:src/qt/forms/optionsdialog.ui:639-642", "core:src/qt/optionsdialog.cpp:196-201", "core:src/qt/optionsmodel.cpp:160-260"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "options.window.minimize_to_tray"
+area = "options"
+summary = "'&Minimize to the tray instead of the taskbar'; GUI setting; effective only with the tray icon shown"
+qt_source = ["core:src/qt/forms/optionsdialog.ui:652-655", "core:src/qt/optionsmodel.cpp:160-260"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "options.window.minimize_on_close"
+area = "options"
+summary = "'M&inimize on close'; GUI setting"
+qt_source = ["core:src/qt/forms/optionsdialog.ui:662-665", "core:src/qt/optionsdialog.cpp:313"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "options.display.language"
+area = "options"
+summary = "'User Interface &language:' '(default)' plus each translation by native name; settings.json 'lang'; restart required"
+qt_source = ["core:src/qt/forms/optionsdialog.ui:694-707", "core:src/qt/optionsdialog.cpp:149-174", "core:src/qt/optionsdialog.cpp:317"]
+backend = "launcher"
+rpc = []
+qt_uses = "Node::updateRwSetting"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "options.display.unit"
+area = "options"
+summary = "'&Unit to show amounts in:'; GUI setting (DisplayBitcoinUnit, default BTC); no restart"
+qt_source = ["core:src/qt/forms/optionsdialog.ui:718-731", "core:src/qt/optionsdialog.cpp:318"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "options.display.thirdparty_urls"
+area = "options"
+summary = "'&Third-party transaction URLs': %s replaced by the txid, entries separated by |; GUI setting; restart required"
+qt_source = ["core:src/qt/forms/optionsdialog.ui:742-755", "core:src/qt/optionsdialog.cpp:319"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "options.display.money_font"
+area = "options"
+summary = "'Font in the Overview tab:' Embedded \"%1\", Default system font \"%1\", Custom…; GUI setting; no restart"
+qt_source = ["core:src/qt/forms/optionsdialog.ui:769", "core:src/qt/optionsdialog.cpp:61-63"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "options.overridden"
+area = "options"
+summary = "'Options set in this dialog are overridden by the command line:' followed by '-name=value' for each ignored setting, or 'none'"
+qt_source = ["core:src/qt/forms/optionsdialog.ui:814", "core:src/qt/optionsmodel.cpp:154-157", "core:src/qt/optionsmodel.cpp:216-229"]
+backend = "launcher"
+rpc = []
+qt_uses = "Node::isSettingIgnored"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "options.open_config"
+area = "options"
+summary = "'Open Configuration File': confirm 'Configuration options' (Continue/Cancel), create the file if missing, open it in the desktop's editor; error 'The configuration file could not be opened.'"
+qt_source = ["core:src/qt/forms/optionsdialog.ui:859-862", "core:src/qt/optionsdialog.cpp:355-377", "core:src/qt/guiutil.cpp:440-462"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+linux_note = "opens the launcher's bitcoin.conf; a second entry opens the rbitcoin conf the Node tab writes"
+milestone = "G0"
+
+[[feature]]
+id = "options.reset"
+area = "options"
+summary = "'&Reset Options': confirm 'Confirm options reset' (restart text, backup path, 'Client will be shut down. Do you want to proceed?'), back up GUI settings to guisettings.ini.bak, reset settings.json, remove autostart, quit"
+qt_source = ["core:src/qt/forms/optionsdialog.ui:872-875", "core:src/qt/optionsdialog.cpp:327-353", "core:src/qt/optionsmodel.cpp:281-307"]
+backend = "launcher"
+rpc = []
+qt_uses = "Node::resetSettings"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "options.restart_warning"
+area = "options"
+summary = "Changing a restart option shows red 'This change would require a client restart.' for 10 s"
+qt_source = ["core:src/qt/optionsdialog.cpp:247-265", "core:src/qt/optionsdialog.cpp:408-431"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "options.restart_required"
+area = "options"
+summary = "After OK with such a change, 'Client restart required to activate changes.' shows persistently on every later open until restart"
+qt_source = ["core:src/qt/optionsdialog.cpp:225-226", "core:src/qt/optionsdialog.cpp:408-431", "core:src/qt/optionsmodel.cpp:705-715"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "options.ok_cancel"
+area = "options"
+summary = "'&OK' applies all mapped fields at once; '&Cancel' discards"
+qt_source = ["core:src/qt/forms/optionsdialog.ui:955-968", "core:src/qt/optionsdialog.cpp:281-319"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "options.read_error"
+area = "options"
+summary = "A settings.json value of the wrong type: 'Could not read setting \"%1\", %2.'"
+qt_source = ["core:src/qt/optionsmodel.cpp:226"]
+backend = "launcher"
+rpc = []
+qt_uses = "Node::getPersistentSetting"
+stock_node = "works"
+milestone = "G0"
+
+# ---------------------------------------------------------------- node-window: general
+
+[[feature]]
+id = "nodewin.open"
+area = "node-window"
+summary = "Window > Node window opens the Node window (Information, Console, Network Traffic, Peers)"
+qt_source = ["core:src/qt/bitcoingui.cpp:331", "core:src/qt/forms/debugwindow.ui:14-901"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.tab_shortcuts"
+area = "node-window"
+summary = "Tab shortcuts Information Ctrl+I, Console Ctrl+T, Network Traffic Ctrl+N, Peers Ctrl+P"
+qt_source = ["core:src/qt/rpcconsole.cpp:1358-1368"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.title"
+area = "node-window"
+summary = "Title 'Node window - [%1]' with the network name off mainnet"
+qt_source = ["core:src/qt/rpcconsole.cpp:1376-1384"]
+backend = "rpc"
+rpc = ["getblockchaininfo"]
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.alerts"
+area = "node-window"
+summary = "Warnings banner shown in the node window when the wallet is disabled"
+qt_source = ["core:src/qt/rpcconsole.cpp:635-639", "core:src/qt/forms/debugwindow.ui:23"]
+backend = "rpc"
+rpc = ["getnetworkinfo"]
+qt_uses = "Node::getWarnings"
+stock_node = "works"
+linux_note = "warnings from getnetworkinfo.warnings (rbitcoin:crates/rbitcoin-rpc/src/methods/net.rs:463)"
+milestone = "G0"
+
+# ---------------------------------------------------------------- node-window: Information
+
+[[feature]]
+id = "nodewin.info.client_version"
+area = "node-window"
+summary = "Information: Client version"
+qt_source = ["core:src/qt/rpcconsole.cpp:726-731", "core:src/qt/forms/debugwindow.ui:65"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "degraded"
+stock_node_note = "the client is the GUI, not the node: shows the GUI version; the node's integer version is a 190000 floor (rbitcoin:docs/rpc.md:20-21), so its real version is read from subversion"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.info.user_agent"
+area = "node-window"
+summary = "Information: User Agent"
+qt_source = ["core:src/qt/rpcconsole.cpp:726-731", "core:src/qt/forms/debugwindow.ui:88"]
+backend = "rpc"
+rpc = ["getnetworkinfo"]
+qt_uses = "none"
+stock_node = "works"
+linux_note = "getnetworkinfo.subversion, /rbitcoin:<semver>/ (rbitcoin:docs/rpc.md:31)"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.info.datadir"
+area = "node-window"
+summary = "Information: Datadir, with tooltip naming the option that sets it"
+qt_source = ["core:src/qt/rpcconsole.cpp:726-731", "core:src/qt/forms/debugwindow.ui:114-127"]
+backend = "launcher"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.info.blocksdir"
+area = "node-window"
+summary = "Information: Blocksdir"
+qt_source = ["core:src/qt/rpcconsole.cpp:726-731", "core:src/qt/forms/debugwindow.ui:143-156"]
+backend = "launcher"
+rpc = []
+qt_uses = "none"
+stock_node = "degraded"
+stock_node_note = "no blocks directory; the nearest is datadir_cold for append-only IBD files (rbitcoin:docs/operator/operations.md:65). Row shows datadir_cold or 'same as Datadir'"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.info.startup_time"
+area = "node-window"
+summary = "Information: Startup time"
+qt_source = ["core:src/qt/rpcconsole.cpp:726-731", "core:src/qt/forms/debugwindow.ui:172"]
+backend = "rpc"
+rpc = ["uptime"]
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.info.network_name"
+area = "node-window"
+summary = "Information: Network Name"
+qt_source = ["core:src/qt/forms/debugwindow.ui:201-218"]
+backend = "rpc"
+rpc = ["getblockchaininfo"]
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.info.connections"
+area = "node-window"
+summary = "Information: Number of connections 'N (In: x / Out: y)', plus '(Network activity disabled)'"
+qt_source = ["core:src/qt/rpcconsole.cpp:939-950", "core:src/qt/forms/debugwindow.ui:231"]
+backend = "rpc"
+rpc = ["getnetworkinfo"]
+qt_uses = "Node::getNodeCount, Node::getNetworkActive"
+stock_node = "works"
+linux_note = "connections_in / connections_out (rbitcoin:crates/rbitcoin-rpc/src/methods/net.rs:456-458); the disabled suffix never appears because networkactive is always true (net.rs:455)"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.info.local_addresses"
+area = "node-window"
+summary = "Information: Local Addresses"
+qt_source = ["core:src/qt/rpcconsole.cpp:952-962", "core:src/qt/forms/debugwindow.ui:254-282"]
+backend = "rpc"
+rpc = ["getnetworkinfo"]
+qt_uses = "Node::getNetLocalAddresses"
+stock_node = "works"
+linux_note = "localaddresses (rbitcoin:docs/rpc.md:171)"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.info.block_height"
+area = "node-window"
+summary = "Information: Current block height"
+qt_source = ["core:src/qt/rpcconsole.cpp:978-984", "core:src/qt/forms/debugwindow.ui:302"]
+backend = "rpc"
+rpc = ["getblockchaininfo"]
+qt_uses = "Node::getNumBlocks"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.info.last_block_time"
+area = "node-window"
+summary = "Information: Last block time"
+qt_source = ["core:src/qt/rpcconsole.cpp:978-984", "core:src/qt/forms/debugwindow.ui:325"]
+backend = "rpc"
+rpc = ["getblockchaininfo"]
+qt_uses = "Node::getLastBlockTime"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.info.mempool_count"
+area = "node-window"
+summary = "Information: Memory Pool, Current number of transactions"
+qt_source = ["core:src/qt/rpcconsole.cpp:986-996", "core:src/qt/forms/debugwindow.ui:361", "core:src/qt/clientmodel.cpp:56-57"]
+backend = "rpc"
+rpc = ["getmempoolinfo"]
+qt_uses = "Node::getMempoolSize"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.info.mempool_usage"
+area = "node-window"
+summary = "Information: Memory Pool, Memory usage 'X kB|MB / Y MB' (dynamic memory vs -maxmempool)"
+qt_source = ["core:src/qt/rpcconsole.cpp:986-996", "core:src/qt/forms/debugwindow.ui:384"]
+backend = "rpc"
+rpc = ["getmempoolinfo"]
+qt_uses = "Node::getMempoolDynamicUsage, Node::getMempoolMaxUsage"
+stock_node = "degraded"
+stock_node_note = "usage equals bytes (virtual size), not memory (rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:56); maxmempool is the weight cap / 4 (mempool.rs:60). Label reads 'Size (vB)' with that reason in the tooltip"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.info.debuglog"
+area = "node-window"
+summary = "Information: Debug log file '&Open' opens the node's debug.log"
+qt_source = ["core:src/qt/rpcconsole.cpp:1124-1127", "core:src/qt/guiutil.cpp:431-438", "core:src/qt/forms/debugwindow.ui:425-435"]
+backend = "launcher"
+rpc = []
+qt_uses = "none"
+stock_node = "degraded"
+stock_node_note = "rbitcoin logs to stderr (rbitcoin:docs/operator/operations.md:407) while getrpcinfo.logpath names {datadir}/debug.log (rbitcoin:crates/rbitcoin-rpc/src/server.rs:350). '&Open' opens the launcher's debug.log; a second button opens the managed node's own log, <net datadir>/rbitcoin/node.log (spec/07-launcher.md D17)"
+milestone = "G0"
+
+# ---------------------------------------------------------------- node-window: Console
+
+[[feature]]
+id = "nodewin.console.exec"
+area = "node-window"
+summary = "Console: run any RPC command and print the result"
+qt_source = ["core:src/qt/rpcconsole.cpp:1018-1047"]
+backend = "rpc"
+rpc = ["*"]
+qt_uses = "Node::executeRpc"
+stock_node = "degraded"
+stock_node_note = "node methods are rbitcoin's documented subset (rbitcoin:docs/rpc.md:160-206); Core names it lacks return method-not-found unless rbw gap-fills them"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.console.nested"
+area = "node-window"
+summary = "Console parser: nested calls in parentheses, comma or space separators, quotes and escapes, [key]/[index] result queries"
+qt_source = ["core:src/qt/rpcconsole.cpp:122-140", "core:src/qt/rpcconsole.cpp:142-385"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.console.parse_error"
+area = "node-window"
+summary = "Console: 'Parse error: unbalanced ' or \"'"
+qt_source = ["core:src/qt/rpcconsole.cpp:418"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.console.error_format"
+area = "node-window"
+summary = "Console: RPC errors printed as 'message (code N)'"
+qt_source = ["core:src/qt/rpcconsole.cpp:424-436"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.console.history"
+area = "node-window"
+summary = "Console history of 50 entries; Up/Down browse it"
+qt_source = ["core:src/qt/rpcconsole.cpp:56-59", "core:src/qt/rpcconsole.cpp:583-625"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.console.history_filter"
+area = "node-window"
+summary = "Arguments of createwallet, createwalletdescriptor, migratewallet, signmessagewithprivkey, signrawtransactionwithkey, walletpassphrase, walletpassphrasechange, encryptwallet (also when nested) become '(…)' in history and echo"
+qt_source = ["core:src/qt/rpcconsole.cpp:75-83", "core:src/qt/rpcconsole.cpp:142-385"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.console.autocomplete"
+area = "node-window"
+summary = "Console autocompletion over the command list plus 'help <cmd>' and 'help-console'"
+qt_source = ["core:src/qt/rpcconsole.cpp:733-752"]
+backend = "rpc"
+rpc = ["help", "getrpcinfo"]
+qt_uses = "Node::listRpcCommands"
+stock_node = "works"
+linux_note = "rbitcoin's help with no argument is a flat list (rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:834-843) and getrpcinfo carries 'methods' (mod.rs:1196); Core's help is grouped; the edge rewrites help (plan rewrite list)"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.console.help_console"
+area = "node-window"
+summary = "'help-console' prints the console syntax help"
+qt_source = ["core:src/qt/rpcconsole.cpp:395-414"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.console.wallet_selector"
+area = "node-window"
+summary = "'Wallet:' selector when two or more wallets are loaded; wallet calls go to /wallet/<percent-encoded name>; echo 'Executing command using \"%1\" wallet' or 'without any wallet'"
+qt_source = ["core:src/qt/rpcconsole.cpp:302-305", "core:src/qt/rpcconsole.cpp:762-789", "core:src/qt/rpcconsole.cpp:1031-1047", "core:src/qt/forms/debugwindow.ui:478-489"]
+backend = "rpc"
+rpc = ["listwallets"]
+qt_uses = "WalletLoader::getWallets"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "nodewin.console.executing"
+area = "node-window"
+summary = "'Executing…' shown while a command runs; 'stop' runs even while another command is busy"
+qt_source = ["core:src/qt/rpcconsole.cpp:1018-1047"]
+backend = "gui-local"
+rpc = ["stop"]
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.console.welcome"
+area = "node-window"
+summary = "Welcome text with the scam warning about people asking to type commands"
+qt_source = ["core:src/qt/rpcconsole.cpp:872-894"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.console.font_size"
+area = "node-window"
+summary = "Font bigger (Ctrl++ / Ctrl+=) and smaller (Ctrl+- / Ctrl+_), range 4-40, persisted as consoleFontSize"
+qt_source = ["core:src/qt/rpcconsole.cpp:56-59", "core:src/qt/rpcconsole.cpp:522-532", "core:src/qt/rpcconsole.cpp:805-829", "core:src/qt/forms/debugwindow.ui:510-530"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.console.clear"
+area = "node-window"
+summary = "Clear console button, Ctrl+L"
+qt_source = ["core:src/qt/forms/debugwindow.ui:550-569"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.console.input_limits"
+area = "node-window"
+summary = "Command line accepts up to 16 MiB; PageUp/PageDown scroll output; typing in the output moves focus to the input"
+qt_source = ["core:src/qt/rpcconsole.cpp:538", "core:src/qt/rpcconsole.cpp:583-625"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+# ---------------------------------------------------------------- node-window: Network Traffic
+
+[[feature]]
+id = "nodewin.traffic.graph"
+area = "node-window"
+summary = "Traffic graph of in/out kB/s, 800 samples across the chosen range"
+qt_source = ["core:src/qt/trafficgraphwidget.cpp:17", "core:src/qt/trafficgraphwidget.cpp:74"]
+backend = "rpc"
+rpc = ["getnettotals"]
+qt_uses = "Node::getTotalBytesRecv, Node::getTotalBytesSent"
+stock_node = "works"
+linux_note = "rates are computed by the GUI from getnettotals deltas (rbitcoin:docs/rpc.md:172)"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.traffic.range"
+area = "node-window"
+summary = "Range slider in 5-minute steps, initial 30 minutes; '&Reset' clears the graph"
+qt_source = ["core:src/qt/rpcconsole.cpp:56-59", "core:src/qt/rpcconsole.cpp:1135-1146", "core:src/qt/forms/debugwindow.ui:700"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.traffic.totals"
+area = "node-window"
+summary = "Totals: Received and Sent byte counts"
+qt_source = ["core:src/qt/rpcconsole.cpp:1148-1152", "core:src/qt/forms/debugwindow.ui:716-860"]
+backend = "rpc"
+rpc = ["getnettotals"]
+qt_uses = "Node::getTotalBytesRecv, Node::getTotalBytesSent"
+stock_node = "works"
+linux_note = "rbitcoin counts raw TCP bytes on live sessions only (rbitcoin:docs/rpc.md:172)"
+milestone = "G0"
+
+# ---------------------------------------------------------------- node-window: Peers
+
+[[feature]]
+id = "nodewin.peers.table"
+area = "node-window"
+summary = "Peer table columns Peer, Age, Address, Direction, Type, Network, Ping (min ping), Sent, Received, User Agent; sortable"
+qt_source = ["core:src/qt/peertablemodel.h:48-59", "core:src/qt/peertablemodel.h:82-112"]
+backend = "rpc"
+rpc = ["getpeerinfo"]
+qt_uses = "Node::getNodesStats"
+stock_node = "works"
+linux_note = "id, conntime, addr, inbound, connection_type, network, minping, bytessent, bytesrecv, subver (rbitcoin:crates/rbitcoin-rpc/src/methods/net.rs:96-146)"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.refresh"
+area = "node-window"
+summary = "Peer table refreshes every 250 ms while the Peers tab is visible, and stops when hidden"
+qt_source = ["core:src/qt/peertablemodel.cpp:24", "core:src/qt/guiconstants.h:14", "core:src/qt/rpcconsole.cpp:1242-1267"]
+backend = "rpc"
+rpc = ["getpeerinfo"]
+qt_uses = "Node::getNodesStats"
+stock_node = "degraded"
+stock_node_note = "the node serves 16 in-flight HTTP RPC calls (rbitcoin:docs/rpc.md:62); the GUI polls no faster than 1 s and never more than one getpeerinfo in flight (GU-501)"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.tooltips"
+area = "node-window"
+summary = "Header and field tooltips explain connection types, transport (detecting, v1, v2) and high-bandwidth values"
+qt_source = ["core:src/qt/rpcconsole.cpp:469-512"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.detail.heading"
+area = "node-window"
+summary = "Detail heading 'address (peer: id)'; 'Select a peer to view detailed information.' with none selected"
+qt_source = ["core:src/qt/rpcconsole.cpp:1156-1168", "core:src/qt/forms/debugwindow.ui:1053"]
+backend = "rpc"
+rpc = ["getpeerinfo"]
+qt_uses = "Node::getNodesStats"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.detail.addrlocal"
+area = "node-window"
+summary = "Heading suffix 'via <local address>' (the address the peer sees us as)"
+qt_source = ["core:src/qt/rpcconsole.cpp:1168"]
+backend = "rpc"
+rpc = ["getpeerinfo"]
+qt_uses = "Node::getNodesStats"
+stock_node = "unavailable"
+stock_node_note = "no addrlocal in rbitcoin's peer rows (rbitcoin:crates/rbitcoin-rpc/src/methods/net.rs:75-146); suffix omitted"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.detail.permissions"
+area = "node-window"
+summary = "Detail: Permissions, joined with ' & ', or N/A"
+qt_source = ["core:src/qt/rpcconsole.cpp:1199-1205", "core:src/qt/forms/debugwindow.ui:1151"]
+backend = "rpc"
+rpc = ["getpeerinfo"]
+qt_uses = "Node::getNodesStats"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.detail.direction_type"
+area = "node-window"
+summary = "Detail: Direction/Type, e.g. 'Outbound Full Relay'"
+qt_source = ["core:src/qt/rpcconsole.cpp:1187", "core:src/qt/forms/debugwindow.ui:1174-1177"]
+backend = "rpc"
+rpc = ["getpeerinfo"]
+qt_uses = "Node::getNodesStats"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.detail.transport"
+area = "node-window"
+summary = "Detail: Transport (v1, v2, detecting)"
+qt_source = ["core:src/qt/rpcconsole.cpp:1188", "core:src/qt/forms/debugwindow.ui:1200-1203"]
+backend = "rpc"
+rpc = ["getpeerinfo"]
+qt_uses = "Node::getNodesStats"
+stock_node = "works"
+linux_note = "rbitcoin reports v1 or v2 per peer (rbitcoin:docs/rpc.md:171)"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.detail.session_id"
+area = "node-window"
+summary = "Detail: Session ID (BIP324), shown only for v2 peers"
+qt_source = ["core:src/qt/rpcconsole.cpp:1190-1195", "core:src/qt/forms/debugwindow.ui:1226-1229"]
+backend = "rpc"
+rpc = ["getpeerinfo"]
+qt_uses = "Node::getNodesStats"
+stock_node = "unavailable"
+stock_node_note = "no session_id in rbitcoin's peer rows (rbitcoin:crates/rbitcoin-rpc/src/methods/net.rs:75-146); row hidden as Qt hides it for v1"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.detail.network"
+area = "node-window"
+summary = "Detail: Network (IPv4, IPv6, Onion, I2P, CJDNS)"
+qt_source = ["core:src/qt/rpcconsole.cpp:1197", "core:src/qt/forms/debugwindow.ui:1252-1255"]
+backend = "rpc"
+rpc = ["getpeerinfo"]
+qt_uses = "Node::getNodesStats"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.detail.version"
+area = "node-window"
+summary = "Detail: Version (protocol)"
+qt_source = ["core:src/qt/rpcconsole.cpp:1185", "core:src/qt/forms/debugwindow.ui:1278"]
+backend = "rpc"
+rpc = ["getpeerinfo"]
+qt_uses = "Node::getNodesStats"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.detail.user_agent"
+area = "node-window"
+summary = "Detail: User Agent"
+qt_source = ["core:src/qt/rpcconsole.cpp:1186", "core:src/qt/forms/debugwindow.ui:1301"]
+backend = "rpc"
+rpc = ["getpeerinfo"]
+qt_uses = "Node::getNodesStats"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.detail.services"
+area = "node-window"
+summary = "Detail: Services"
+qt_source = ["core:src/qt/rpcconsole.cpp:1213", "core:src/qt/forms/debugwindow.ui:1324"]
+backend = "rpc"
+rpc = ["getpeerinfo"]
+qt_uses = "Node::getNodesStats"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.detail.tx_relay"
+area = "node-window"
+summary = "Detail: Transaction Relay (Yes/No)"
+qt_source = ["core:src/qt/rpcconsole.cpp:1230", "core:src/qt/forms/debugwindow.ui:1350-1353"]
+backend = "rpc"
+rpc = ["getpeerinfo"]
+qt_uses = "Node::getNodesStats"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.detail.high_bandwidth"
+area = "node-window"
+summary = "Detail: High Bandwidth (BIP152: To, From, No)"
+qt_source = ["core:src/qt/rpcconsole.cpp:1173", "core:src/qt/forms/debugwindow.ui:1376-1379"]
+backend = "rpc"
+rpc = ["getpeerinfo"]
+qt_uses = "Node::getNodesStats"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.detail.synced_headers"
+area = "node-window"
+summary = "Detail: Synced Headers"
+qt_source = ["core:src/qt/rpcconsole.cpp:1216-1218", "core:src/qt/forms/debugwindow.ui:1402"]
+backend = "rpc"
+rpc = ["getpeerinfo"]
+qt_uses = "Node::getNodesStats"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.detail.synced_blocks"
+area = "node-window"
+summary = "Detail: Synced Blocks (last common block with the peer)"
+qt_source = ["core:src/qt/rpcconsole.cpp:1222-1224", "core:src/qt/forms/debugwindow.ui:1425"]
+backend = "rpc"
+rpc = ["getpeerinfo"]
+qt_uses = "Node::getNodesStats"
+stock_node = "degraded"
+stock_node_note = "rbitcoin's synced_blocks is the peer's advertised best height when that hash is on our chain, else -1 (rbitcoin:docs/rpc.md:171), not Core's last common block"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.detail.conn_time"
+area = "node-window"
+summary = "Detail: Connection Time (duration)"
+qt_source = ["core:src/qt/rpcconsole.cpp:1176", "core:src/qt/forms/debugwindow.ui:1448"]
+backend = "rpc"
+rpc = ["getpeerinfo"]
+qt_uses = "Node::getNodesStats"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.detail.last_block"
+area = "node-window"
+summary = "Detail: Last Block (time since the peer last sent a novel block)"
+qt_source = ["core:src/qt/rpcconsole.cpp:1177", "core:src/qt/forms/debugwindow.ui:1471-1474"]
+backend = "rpc"
+rpc = ["getpeerinfo"]
+qt_uses = "Node::getNodesStats"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.detail.last_tx"
+area = "node-window"
+summary = "Detail: Last Transaction"
+qt_source = ["core:src/qt/rpcconsole.cpp:1178", "core:src/qt/forms/debugwindow.ui:1497-1500"]
+backend = "rpc"
+rpc = ["getpeerinfo"]
+qt_uses = "Node::getNodesStats"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.detail.last_send_recv"
+area = "node-window"
+summary = "Detail: Last Send and Last Receive"
+qt_source = ["core:src/qt/rpcconsole.cpp:1179-1180", "core:src/qt/forms/debugwindow.ui:1523-1546"]
+backend = "rpc"
+rpc = ["getpeerinfo"]
+qt_uses = "Node::getNodesStats"
+stock_node = "works"
+linux_note = "rbitcoin counts BIP324 handshake bytes too; 0 means never (rbitcoin:docs/rpc.md:171)"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.detail.bytes"
+area = "node-window"
+summary = "Detail: Sent and Received bytes"
+qt_source = ["core:src/qt/rpcconsole.cpp:1181-1182", "core:src/qt/forms/debugwindow.ui:1569-1592"]
+backend = "rpc"
+rpc = ["getpeerinfo"]
+qt_uses = "Node::getNodesStats"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.detail.ping"
+area = "node-window"
+summary = "Detail: Ping Time, Ping Wait (outstanding ping), Min Ping"
+qt_source = ["core:src/qt/rpcconsole.cpp:1183-1184", "core:src/qt/rpcconsole.cpp:1226", "core:src/qt/forms/debugwindow.ui:1615-1664"]
+backend = "rpc"
+rpc = ["getpeerinfo"]
+qt_uses = "Node::getNodesStats"
+stock_node = "works"
+linux_note = "pingtime, minping, pingwait are present when known (rbitcoin:crates/rbitcoin-rpc/src/methods/net.rs:133-141)"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.detail.time_offset"
+area = "node-window"
+summary = "Detail: Time Offset"
+qt_source = ["core:src/qt/rpcconsole.cpp:1212", "core:src/qt/forms/debugwindow.ui:1687"]
+backend = "rpc"
+rpc = ["getpeerinfo"]
+qt_uses = "Node::getNodesStats"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.detail.mapped_as"
+area = "node-window"
+summary = "Detail: Mapped AS, or N/A"
+qt_source = ["core:src/qt/rpcconsole.cpp:1207", "core:src/qt/forms/debugwindow.ui:1710-1713"]
+backend = "rpc"
+rpc = ["getpeerinfo"]
+qt_uses = "Node::getNodesStats"
+stock_node = "works"
+linux_note = "present only with an asmap (rbitcoin:docs/rpc.md:171)"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.detail.addr_relay"
+area = "node-window"
+summary = "Detail: Address Relay (Yes/No)"
+qt_source = ["core:src/qt/rpcconsole.cpp:1227", "core:src/qt/forms/debugwindow.ui:1736-1739"]
+backend = "rpc"
+rpc = ["getpeerinfo"]
+qt_uses = "Node::getNodesStats"
+stock_node = "unavailable"
+stock_node_note = "no addr_relay_enabled in rbitcoin's peer rows (rbitcoin:crates/rbitcoin-rpc/src/methods/net.rs:75-146); row shows N/A"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.detail.addr_counts"
+area = "node-window"
+summary = "Detail: Addresses Processed and Addresses Rate-Limited"
+qt_source = ["core:src/qt/rpcconsole.cpp:1228-1229", "core:src/qt/forms/debugwindow.ui:1762-1791"]
+backend = "rpc"
+rpc = ["getpeerinfo"]
+qt_uses = "Node::getNodesStats"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.detail.hide"
+area = "node-window"
+summary = "'Hide Peers Detail' button, Ctrl+X"
+qt_source = ["core:src/qt/forms/debugwindow.ui:1105-1126"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.menu.copy"
+area = "node-window"
+summary = "Peer context menu '&Copy address'"
+qt_source = ["core:src/qt/rpcconsole.cpp:675-687"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.menu.disconnect"
+area = "node-window"
+summary = "Peer context menu '&Disconnect' for the selected peers (multi-select)"
+qt_source = ["core:src/qt/rpcconsole.cpp:682"]
+backend = "rpc"
+rpc = ["disconnectnode"]
+qt_uses = "Node::disconnectById"
+stock_node = "works"
+linux_note = "disconnectnode by nodeid (rbitcoin:crates/rbitcoin-rpc/src/methods/net.rs:202-236)"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.menu.ban"
+area = "node-window"
+summary = "Peer context menu 'Ban for' 1 hour / 1 day / 1 week / 1 year, then disconnect"
+qt_source = ["core:src/qt/rpcconsole.cpp:675-687", "core:src/qt/rpcconsole.cpp:1297-1312"]
+backend = "rpc"
+rpc = ["setban"]
+qt_uses = "Node::ban, Node::disconnectByAddress"
+stock_node = "unavailable"
+stock_node_note = "no setban (rbitcoin:docs/rpc.md:162-206). Submenu disabled: 'This node has no ban list.'"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.banlist"
+area = "node-window"
+summary = "'Banned peers' table (IP/Netmask, Banned Until), shown only when non-empty"
+qt_source = ["core:src/qt/bantablemodel.cpp:85", "core:src/qt/rpcconsole.cpp:1338-1346", "core:src/qt/forms/debugwindow.ui:977"]
+backend = "rpc"
+rpc = ["listbanned"]
+qt_uses = "Node::getBanned"
+stock_node = "unavailable"
+stock_node_note = "no listbanned (rbitcoin:docs/rpc.md:162-206); the table stays hidden, as Qt hides an empty one"
+milestone = "G0"
+
+[[feature]]
+id = "nodewin.peers.banlist.menu"
+area = "node-window"
+summary = "Ban table context menu '&Copy IP/Netmask' and '&Unban'"
+qt_source = ["core:src/qt/rpcconsole.cpp:708-717"]
+backend = "rpc"
+rpc = ["setban"]
+qt_uses = "Node::unban"
+stock_node = "unavailable"
+stock_node_note = "no setban (rbitcoin:docs/rpc.md:162-206)"
+milestone = "G0"
+
+# ---------------------------------------------------------------- wallet-lifecycle
+
+[[feature]]
+id = "wallet.no_wallet_page"
+area = "wallet-lifecycle"
+summary = "With no wallet loaded: 'No wallet has been loaded. Go to File > Open Wallet to load a wallet. - OR -' and 'Create a new wallet'"
+qt_source = ["core:src/qt/walletframe.cpp:45-50"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "wallet.create.dialog"
+area = "wallet-lifecycle"
+summary = "File > Create Wallet…: Wallet Name, 'Encrypt Wallet', Advanced Options 'Disable Private Keys', 'Make Blank Wallet', 'External signer'; always a descriptor wallet"
+qt_source = ["core:src/qt/bitcoingui.cpp:353", "core:src/qt/forms/createwalletdialog.ui:14-162", "core:src/qt/walletcontroller.cpp:250-270"]
+backend = "rpc"
+rpc = ["createwallet"]
+qt_uses = "WalletLoader::createWallet"
+stock_node = "works"
+linux_note = "Qt passes load_on_start=true (core:src/wallet/interfaces.cpp:578); the GUI sends load_on_startup=true"
+milestone = "G1"
+
+[[feature]]
+id = "wallet.create.encrypt"
+area = "wallet-lifecycle"
+summary = "Create with 'Encrypt Wallet' asks the passphrase twice (Encrypt mode) before creating"
+qt_source = ["core:src/qt/walletcontroller.cpp:230-255", "core:src/qt/askpassphrasedialog.cpp:41-45"]
+backend = "rpc"
+rpc = ["createwallet"]
+qt_uses = "WalletLoader::createWallet"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "wallet.create.signer"
+area = "wallet-lifecycle"
+summary = "External signer option lists signers; errors 'Can't list signers', 'Too many external signers found'"
+qt_source = ["core:src/qt/walletcontroller.cpp:300-310", "core:src/qt/forms/createwalletdialog.ui:159-162"]
+backend = "rpc"
+rpc = ["enumeratesigners", "createwallet"]
+qt_uses = "Node::listExternalSigners"
+stock_node = "works"
+linux_note = "enumeratesigners is answered by the launcher's exec broker through the edge, never by the node (plan architecture)"
+milestone = "G2"
+
+[[feature]]
+id = "wallet.create.progress"
+area = "wallet-lifecycle"
+summary = "Progress 'Creating Wallet <b>%1</b>…'; errors 'Create wallet failed', warnings 'Create wallet warning'"
+qt_source = ["core:src/qt/walletcontroller.cpp:251-288"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "wallet.open.menu"
+area = "wallet-lifecycle"
+summary = "File > Open Wallet submenu from the wallet directory: loaded wallets disabled, legacy (BDB) ones '(needs migration)' and disabled, 'No wallets available' when empty"
+qt_source = ["core:src/qt/bitcoingui.cpp:345", "core:src/qt/bitcoingui.cpp:408-439"]
+backend = "rpc"
+rpc = ["listwalletdir", "listwallets"]
+qt_uses = "WalletLoader::listWalletDir, WalletLoader::getWallets"
+stock_node = "works"
+linux_note = "a BDB entry is recognised by listwalletdir's warnings (core:src/wallet/rpc/wallet.cpp:170-185)"
+milestone = "G1"
+
+[[feature]]
+id = "wallet.open.action"
+area = "wallet-lifecycle"
+summary = "Opening a wallet: progress 'Opening Wallet <b>%1</b>…'; 'Open wallet failed' / 'Open wallet warning'"
+qt_source = ["core:src/qt/walletcontroller.cpp:338-357"]
+backend = "rpc"
+rpc = ["loadwallet"]
+qt_uses = "WalletLoader::loadWallet"
+stock_node = "works"
+linux_note = "load_on_startup=true as Qt (core:src/wallet/interfaces.cpp:592)"
+milestone = "G1"
+
+[[feature]]
+id = "wallet.load_at_start"
+area = "wallet-lifecycle"
+summary = "Wallets listed for load-on-startup are loaded at launch with 'Loading wallets…'"
+qt_source = ["core:src/qt/walletcontroller.cpp:381-384"]
+backend = "rpc"
+rpc = ["listwallets"]
+qt_uses = "WalletLoader::getWallets"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "wallet.close"
+area = "wallet-lifecycle"
+summary = "File > Close Wallet…: 'Are you sure you wish to close the wallet <i>%1</i>?' with the pruning warning; unloads and drops it from load-on-startup"
+qt_source = ["core:src/qt/bitcoingui.cpp:350", "core:src/qt/walletcontroller.cpp:83-101", "core:src/wallet/interfaces.cpp:493"]
+backend = "rpc"
+rpc = ["unloadwallet"]
+qt_uses = "Wallet::remove"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "wallet.close_all"
+area = "wallet-lifecycle"
+summary = "File > Close All Wallets…: 'Are you sure you wish to close all wallets?'"
+qt_source = ["core:src/qt/bitcoingui.cpp:363", "core:src/qt/walletcontroller.cpp:106-114"]
+backend = "rpc"
+rpc = ["unloadwallet"]
+qt_uses = "Wallet::remove"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "wallet.restore"
+area = "wallet-lifecycle"
+summary = "File > Restore Wallet…: file dialog 'Load Wallet Backup' (*.dat *.wallet), name prompt 'Restore Wallet' / 'Wallet Name', empty name error; progress and result messages"
+qt_source = ["core:src/qt/bitcoingui.cpp:358", "core:src/qt/bitcoingui.cpp:440-469", "core:src/qt/walletcontroller.cpp:407-435"]
+backend = "rpc"
+rpc = ["restorewallet"]
+qt_uses = "WalletLoader::restoreWallet"
+stock_node = "works"
+linux_note = "the chosen path is local; walletd reads it (local all-in-one only)"
+milestone = "G1"
+
+[[feature]]
+id = "wallet.backup"
+area = "wallet-lifecycle"
+summary = "File > Backup Wallet…: save dialog 'Backup Wallet' (Wallet Data *.dat); 'Backup Successful' / 'Backup Failed'"
+qt_source = ["core:src/qt/bitcoingui.cpp:318", "core:src/qt/walletview.cpp:214-226"]
+backend = "rpc"
+rpc = ["backupwallet"]
+qt_uses = "Wallet::backupWallet"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "wallet.export_watchonly"
+area = "wallet-lifecycle"
+summary = "File > Export watch-only wallet: enabled only when private keys are enabled; 'Save Watch-only Wallet Export' (*.dat); 'Export Successful' / 'Export Error'"
+qt_source = ["core:src/qt/bitcoingui.cpp:380-382", "core:src/qt/bitcoingui.cpp:531-546", "core:src/qt/bitcoingui.cpp:856"]
+backend = "rpc"
+rpc = ["exportwatchonlywallet"]
+qt_uses = "Wallet::exportWatchOnlyWallet"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "wallet.encrypt"
+area = "wallet-lifecycle"
+summary = "Settings > Encrypt Wallet… (checkable): passphrase twice, 'Confirm wallet encryption' (LOSE ALL OF YOUR BITCOINS warning, Continue/Back), success and failure texts, backup reminder"
+qt_source = ["core:src/qt/bitcoingui.cpp:315", "core:src/qt/askpassphrasedialog.cpp:41-45", "core:src/qt/askpassphrasedialog.cpp:98-157"]
+backend = "rpc"
+rpc = ["encryptwallet"]
+qt_uses = "Wallet::encryptWallet"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "wallet.change_passphrase"
+area = "wallet-lifecycle"
+summary = "Settings > Change Passphrase…: old and new twice; 'Wallet passphrase was successfully changed.'; failure texts incl. the null-character hint"
+qt_source = ["core:src/qt/bitcoingui.cpp:320", "core:src/qt/askpassphrasedialog.cpp:56-58", "core:src/qt/askpassphrasedialog.cpp:189-218", "core:src/qt/walletmodel.cpp:345-349"]
+backend = "rpc"
+rpc = ["walletpassphrasechange"]
+qt_uses = "Wallet::changeWalletPassphrase"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "wallet.unlock"
+area = "wallet-lifecycle"
+summary = "Unlock dialog when an operation needs keys: 'This operation needs your wallet passphrase to unlock the wallet.'; relocks when the operation ends; null-character hint"
+qt_source = ["core:src/qt/askpassphrasedialog.cpp:47-54", "core:src/qt/askpassphrasedialog.cpp:159-183", "core:src/qt/walletmodel.cpp:429-463"]
+backend = "rpc"
+rpc = ["walletpassphrase", "walletlock"]
+qt_uses = "Wallet::unlock, Wallet::lock"
+stock_node = "works"
+linux_note = "walletpassphrase needs a timeout (capped at 100000000 s, core:src/wallet/rpc/encrypt.cpp:24-66); GU-911 bounds it and relocks explicitly"
+milestone = "G2"
+
+[[feature]]
+id = "wallet.passphrase_dialog"
+area = "wallet-lifecycle"
+summary = "Passphrase fields limited to 1024 characters, 'Show passphrase' toggle, 'Warning: The Caps Lock key is on!', fields securely cleared"
+qt_source = ["core:src/qt/askpassphrasedialog.cpp:30-32", "core:src/qt/askpassphrasedialog.cpp:72-94", "core:src/qt/askpassphrasedialog.cpp:252-262", "core:src/qt/guiconstants.h:19"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "wallet.migrate"
+area = "wallet-lifecycle"
+summary = "File > Migrate Wallet submenu of legacy wallets: confirm 'Migrate wallet' with 'Load wallet after migration', passphrase if encrypted, result naming watch-only and solvables wallets"
+qt_source = ["core:src/qt/bitcoingui.cpp:366", "core:src/qt/bitcoingui.cpp:477-528", "core:src/qt/walletcontroller.cpp:443-503", "core:src/qt/walletcontroller.cpp:544-546"]
+backend = "rpc"
+rpc = ["migratewallet"]
+qt_uses = "WalletLoader::migrateWallet"
+stock_node = "works"
+linux_note = "BDB migration is a late optional walletd tier (plan scope); until then the submenu is disabled with that reason"
+milestone = "G2"
+
+[[feature]]
+id = "wallet.restore_migrate"
+area = "wallet-lifecycle"
+summary = "'Restore and Migrate Wallet File…' (*.dat): confirm 'Restore and Migrate wallet', then restore + migrate"
+qt_source = ["core:src/qt/bitcoingui.cpp:477-528", "core:src/qt/walletcontroller.cpp:503-546"]
+backend = "rpc"
+rpc = ["restorewallet", "migratewallet"]
+qt_uses = "WalletLoader::restoreWallet, WalletLoader::migrateWallet"
+stock_node = "works"
+linux_note = "same late optional tier as wallet.migrate"
+milestone = "G2"
+
+[[feature]]
+id = "wallet.multiwallet_switch"
+area = "wallet-lifecycle"
+summary = "Switching the active wallet in the toolbar selector switches every wallet view"
+qt_source = ["core:src/qt/bitcoingui.cpp:804-809"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+# ---------------------------------------------------------------- overview
+
+[[feature]]
+id = "overview.balance.available"
+area = "overview"
+summary = "'Available:' spendable balance"
+qt_source = ["core:src/qt/overviewpage.cpp:190", "core:src/qt/forms/overviewpage.ui:208-221"]
+backend = "rpc"
+rpc = ["getbalances"]
+qt_uses = "Wallet::getBalances"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "overview.balance.pending"
+area = "overview"
+summary = "'Pending:' unconfirmed amount not yet counted as spendable"
+qt_source = ["core:src/qt/overviewpage.cpp:191", "core:src/qt/forms/overviewpage.ui:120-123", "core:src/qt/forms/overviewpage.ui:234"]
+backend = "rpc"
+rpc = ["getbalances"]
+qt_uses = "Wallet::getBalances"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "overview.balance.immature"
+area = "overview"
+summary = "'Immature:' mined balance, shown only when non-zero"
+qt_source = ["core:src/qt/overviewpage.cpp:192", "core:src/qt/overviewpage.cpp:196-198", "core:src/qt/forms/overviewpage.ui:153-182"]
+backend = "rpc"
+rpc = ["getbalances"]
+qt_uses = "Wallet::getBalances"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "overview.balance.total"
+area = "overview"
+summary = "'Total:' sum of available, pending and immature"
+qt_source = ["core:src/qt/overviewpage.cpp:193", "core:src/qt/forms/overviewpage.ui:143-195"]
+backend = "rpc"
+rpc = ["getbalances"]
+qt_uses = "Wallet::getBalances"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "overview.balance.refresh"
+area = "overview"
+summary = "Balances re-read on a 250 ms timer, recomputed when the tip changed"
+qt_source = ["core:src/qt/walletmodel.cpp:50-75"]
+backend = "rpc"
+rpc = ["getbalances", "getbestblockhash"]
+qt_uses = "Wallet::tryGetBalances"
+stock_node = "works"
+linux_note = "the GUI polls; interval per GU-501"
+milestone = "G1"
+
+[[feature]]
+id = "overview.recent"
+area = "overview"
+summary = "'Recent transactions': the 5 newest, conflicted ones excluded, newest first"
+qt_source = ["core:src/qt/overviewpage.cpp:29", "core:src/qt/overviewpage.cpp:225", "core:src/qt/overviewpage.cpp:257-262", "core:src/qt/forms/overviewpage.ui:280"]
+backend = "rpc"
+rpc = ["listtransactions"]
+qt_uses = "Wallet::getWalletTxs"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "overview.recent.click"
+area = "overview"
+summary = "Clicking a recent transaction opens the Transactions tab focused on it"
+qt_source = ["core:src/qt/overviewpage.cpp:151", "core:src/qt/overviewpage.cpp:159-162", "core:src/qt/walletview.cpp:77-79"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "overview.out_of_sync"
+area = "overview"
+summary = "Out-of-sync warning icons by Balances and Recent transactions; clicking opens the sync overlay"
+qt_source = ["core:src/qt/forms/overviewpage.ui:76", "core:src/qt/forms/overviewpage.ui:296", "core:src/qt/overviewpage.cpp:155-156", "core:src/qt/walletview.cpp:81"]
+backend = "rpc"
+rpc = ["getblockchaininfo", "health:/readyz"]
+qt_uses = "Node::isInitialBlockDownload"
+stock_node = "degraded"
+stock_node_note = "initialblockdownload means relay-inhibited on rbitcoin, not 'still catching up' (rbitcoin:docs/rpc.md:167); the warning follows /readyz instead (rbitcoin:docs/operator/operations.md:571-586)"
+milestone = "G1"
+
+[[feature]]
+id = "overview.alerts"
+area = "overview"
+summary = "Warnings banner at the top of Overview (e.g. pre-release build)"
+qt_source = ["core:src/qt/overviewpage.cpp:207", "core:src/qt/overviewpage.cpp:282", "core:src/qt/forms/overviewpage.ui:23", "core:src/qt/clientmodel.cpp:173"]
+backend = "rpc"
+rpc = ["getnetworkinfo"]
+qt_uses = "Node::getWarnings"
+stock_node = "works"
+milestone = "G1"
+
+# ---------------------------------------------------------------- send
+
+[[feature]]
+id = "send.entry.payto"
+area = "send"
+summary = "'Pay &To:' address field, validated as typed"
+qt_source = ["core:src/qt/forms/sendcoinsentry.ui:35-53", "core:src/qt/sendcoinsentry.cpp:112-120"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+linux_note = "validated locally; never sent to node-level validateaddress (GU-905)"
+milestone = "G1"
+
+[[feature]]
+id = "send.entry.addressbook"
+area = "send"
+summary = "'Choose previously used address' button (Alt+A) opens the sending address book in selection mode"
+qt_source = ["core:src/qt/forms/sendcoinsentry.ui:60-76", "core:src/qt/sendcoinsentry.cpp:52"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "send.entry.paste"
+area = "send"
+summary = "'Paste address from clipboard' button (Alt+P)"
+qt_source = ["core:src/qt/forms/sendcoinsentry.ui:83-99", "core:src/qt/sendcoinsentry.cpp:46-49"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "send.entry.label"
+area = "send"
+summary = "'&Label:' filled from the address book for a known address; a new label adds the address to the sending list"
+qt_source = ["core:src/qt/forms/sendcoinsentry.ui:128-144", "core:src/qt/sendcoinsentry.cpp:67"]
+backend = "rpc"
+rpc = ["getaddressinfo"]
+qt_uses = "Wallet::getAddress"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "send.entry.amount"
+area = "send"
+summary = "'A&mount:' in the selected unit"
+qt_source = ["core:src/qt/forms/sendcoinsentry.ui:151-166", "core:src/qt/sendcoinsentry.cpp:126"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "send.entry.subtract_fee"
+area = "send"
+summary = "'S&ubtract fee from amount' per recipient; fee split equally among checked recipients"
+qt_source = ["core:src/qt/forms/sendcoinsentry.ui:173-176"]
+backend = "rpc"
+rpc = ["walletcreatefundedpsbt", "send"]
+qt_uses = "Wallet::createTransaction"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "send.entry.use_available"
+area = "send"
+summary = "'Use available balance' fills the amount with the spendable balance (respecting coin control) minus other recipients"
+qt_source = ["core:src/qt/forms/sendcoinsentry.ui:183", "core:src/qt/sendcoinsdialog.cpp:765-789"]
+backend = "rpc"
+rpc = ["getbalances", "listunspent"]
+qt_uses = "Wallet::getAvailableBalance"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "send.entry.message"
+area = "send"
+summary = "Read-only 'Message:' from a bitcoin: URI, stored with the transaction 'for your reference', not sent on the network"
+qt_source = ["core:src/qt/forms/sendcoinsentry.ui:192-202", "core:src/qt/sendcoinsentry.cpp:89-91", "core:src/qt/sendcoinsentry.cpp:175-177", "core:src/qt/walletmodel.cpp:236-255"]
+backend = "rbw-extension"
+rpc = ["rbw_settxmessages"]
+qt_uses = "Wallet::commitTransaction (order form)"
+stock_node = "works"
+linux_note = "against real Core the message is kept GUI-local (section 7)"
+milestone = "G1"
+
+[[feature]]
+id = "send.entry.remove"
+area = "send"
+summary = "'Remove this entry' button"
+qt_source = ["core:src/qt/forms/sendcoinsentry.ui:106", "core:src/qt/sendcoinsdialog.cpp:609"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "send.entry.dust"
+area = "send"
+summary = "An amount that would be dust at the dust relay fee marks the amount field invalid"
+qt_source = ["core:src/qt/sendcoinsentry.cpp:139", "core:src/qt/guiutil.cpp:241-247", "core:src/policy/policy.h:68"]
+backend = "gui-local"
+rpc = []
+qt_uses = "Node::getDustRelayFee"
+stock_node = "works"
+linux_note = "no RPC exposes the dust relay fee; the GUI uses Core's default 3000 sat/kvB. rbitcoin does not enforce dust (rbitcoin:docs/operator/operations.md:718), so the GUI and walletd apply Core's rule"
+milestone = "G1"
+
+[[feature]]
+id = "send.add_recipient"
+area = "send"
+summary = "'Add &Recipient' adds a send entry"
+qt_source = ["core:src/qt/sendcoinsdialog.cpp:575"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "send.clear_all"
+area = "send"
+summary = "'Clear &All' resets every entry and coin control"
+qt_source = ["core:src/qt/sendcoinsdialog.cpp:545"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "send.balance"
+area = "send"
+summary = "Balance label under the entries ('External balance:' with an external signer)"
+qt_source = ["core:src/qt/sendcoinsdialog.cpp:690-700"]
+backend = "rpc"
+rpc = ["getbalances"]
+qt_uses = "Wallet::getBalances"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "send.fee.section"
+area = "send"
+summary = "'Transaction Fee:' section, minimizable ('Choose…' / Hide); state persisted (fFeeSectionMinimized, default minimized)"
+qt_source = ["core:src/qt/forms/sendcoinsdialog.ui:704-718", "core:src/qt/sendcoinsdialog.cpp:119-133", "core:src/qt/sendcoinsdialog.cpp:744"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "send.fee.recommended"
+area = "send"
+summary = "'Recommended:' with 'Confirmation time target:' combo {2, 4, 6, 12, 24, 48, 144, 504, 1008} shown as '%1 (%2 blocks)'; persisted nConfTarget, else the wallet's default target"
+qt_source = ["core:src/qt/forms/sendcoinsdialog.ui:892", "core:src/qt/forms/sendcoinsdialog.ui:997", "core:src/qt/sendcoinsdialog.cpp:45-61", "core:src/qt/sendcoinsdialog.cpp:173-174", "core:src/qt/sendcoinsdialog.cpp:209-230"]
+backend = "rpc"
+rpc = ["estimatesmartfee"]
+qt_uses = "Wallet::getConfirmTarget"
+stock_node = "degraded"
+stock_node_note = "the estimate is a 10-minute-inclusion blend, not Core's history tracker (rbitcoin:docs/mempool-fee-estimation.md:3-34); far targets lean on block history and a fresh node has no rate until history is ready (mempool-fee-estimation.md:80-96)"
+milestone = "G1"
+
+[[feature]]
+id = "send.fee.smart_label"
+area = "send"
+summary = "Smart fee label '%1/kvB' and 'Estimated to begin confirmation within %n block(s).'"
+qt_source = ["core:src/qt/sendcoinsdialog.cpp:825-867", "core:src/wallet/fees.cpp:32-88"]
+backend = "rpc"
+rpc = ["estimatesmartfee", "getmempoolinfo", "getnetworkinfo"]
+qt_uses = "Wallet::getMinimumFee"
+stock_node = "works"
+linux_note = "recomputed as GetMinimumFeeRate does: estimate, else fallback; floored at mempoolminfee and the required fee (08-gui.md section 6)"
+milestone = "G1"
+
+[[feature]]
+id = "send.fee.fallback_warning"
+area = "send"
+summary = "No estimate: '(Smart fee not initialized yet. This usually takes a few blocks…)' and 'Warning: Fee estimation is currently not possible.' with the fallbackfee tooltip"
+qt_source = ["core:src/qt/sendcoinsdialog.cpp:835-867", "core:src/qt/forms/sendcoinsdialog.ui:742"]
+backend = "rpc"
+rpc = ["estimatesmartfee"]
+qt_uses = "Wallet::getMinimumFee"
+stock_node = "works"
+linux_note = "shown when estimatesmartfee returns {errors, blocks} (rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:1430-1440)"
+milestone = "G1"
+
+[[feature]]
+id = "send.fee.custom"
+area = "send"
+summary = "'Custom:' fee 'per kilobyte' (of virtual size), persisted nFeeRadio / nTransactionFee; 'A too low fee might result in a never confirming transaction (read the tooltip)'"
+qt_source = ["core:src/qt/forms/sendcoinsdialog.ui:833-922", "core:src/qt/sendcoinsdialog.cpp:122-132", "core:src/qt/sendcoinsdialog.cpp:789-811"]
+backend = "rpc"
+rpc = ["walletcreatefundedpsbt", "send"]
+qt_uses = "Wallet::createTransaction"
+stock_node = "works"
+linux_note = "the field's minimum is the wallet's required fee, max(mintxfee, relay fee) (core:src/qt/sendcoinsdialog.cpp:183-188, core:src/wallet/fees.cpp:28-30); with Core's default mintxfee of 1000 sat/kvB (core:src/wallet/wallet.h:110) that is 1 sat/vB, above rbitcoin's 0.1 sat/vB relay floor (rbitcoin:docs/operator/operations.md:717)"
+milestone = "G1"
+
+[[feature]]
+id = "send.fee.no_mode_no_rbf_toggle"
+area = "send"
+summary = "No economical/conservative choice and no RBF checkbox: wallet default signals RBF, and with it economical estimates; confirm text says 'You can increase the fee later.'"
+qt_source = ["core:src/qt/sendcoinsdialog.cpp:356-358", "core:src/wallet/wallet.h:132", "core:src/wallet/fees.cpp:53-59"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+linux_note = "rbitcoin validates estimate_mode and ignores it (rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:1389-1410), and replaces by feerate (full RBF, rbitcoin:docs/operator/operations.md:720)"
+milestone = "G1"
+
+[[feature]]
+id = "send.coincontrol.section"
+area = "send"
+summary = "'Coin Control Features' section shown only with the option on: 'Inputs…', 'automatically selected', 'Insufficient funds!'"
+qt_source = ["core:src/qt/sendcoinsdialog.cpp:906-918", "core:src/qt/forms/sendcoinsdialog.ui:120-139"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "send.coincontrol.labels"
+area = "send"
+summary = "Quantity, Bytes, Amount, Fee, After Fee, Change labels for the selection"
+qt_source = ["core:src/qt/sendcoinsdialog.cpp:999-1047", "core:src/qt/forms/coincontroldialog.ui:51-266"]
+backend = "rpc"
+rpc = ["walletcreatefundedpsbt"]
+qt_uses = "Wallet::getMinimumFee, Wallet::getCoins"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "send.coincontrol.clipboard"
+area = "send"
+summary = "Right-click copy of quantity, amount, fee, after fee, bytes, change"
+qt_source = ["core:src/qt/sendcoinsdialog.cpp:99-104", "core:src/qt/coincontroldialog.cpp:64-83"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "send.coincontrol.change_address"
+area = "send"
+summary = "'Custom change address' with 'Warning: Invalid Bitcoin address', 'Warning: Unknown change address', 'Confirm custom change address'"
+qt_source = ["core:src/qt/forms/sendcoinsdialog.ui:498", "core:src/qt/sendcoinsdialog.cpp:927-990"]
+backend = "rpc"
+rpc = ["getaddressinfo"]
+qt_uses = "Wallet::isSpendable"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "send.coincontrol.no_other_inputs"
+area = "send"
+summary = "With coins selected, only those inputs are used"
+qt_source = ["core:src/qt/sendcoinsdialog.cpp:278"]
+backend = "rpc"
+rpc = ["walletcreatefundedpsbt"]
+qt_uses = "Wallet::createTransaction"
+stock_node = "works"
+linux_note = "add_inputs=false with explicit inputs"
+milestone = "G1"
+
+[[feature]]
+id = "send.prepare"
+area = "send"
+summary = "Preparing: duplicate-address check, amount over balance, create the transaction, absurd-fee check against the wallet maximum"
+qt_source = ["core:src/qt/walletmodel.cpp:160-234"]
+backend = "rpc"
+rpc = ["walletcreatefundedpsbt"]
+qt_uses = "Wallet::createTransaction, Wallet::getDefaultMaxTxFee"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "send.confirm"
+area = "send"
+summary = "'Confirm send coins': per-recipient lines, 'from wallet' when multiwallet, 'Do you want to create this transaction?', fee with size in kvB, Total Amount in every unit, 'Show Details…'"
+qt_source = ["core:src/qt/sendcoinsdialog.cpp:235-382", "core:src/qt/sendcoinsdialog.cpp:463-475", "core:src/qt/sendcoinsdialog.cpp:1047"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "send.confirm.delay"
+area = "send"
+summary = "Send button disabled with a 3-second countdown 'Send (3)'"
+qt_source = ["core:src/qt/sendcoinsdialog.h:130-137", "core:src/qt/sendcoinsdialog.cpp:1057-1095"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "send.commit"
+area = "send"
+summary = "Sign, commit and broadcast; new addresses enter the address book as sending with their labels; existing entries get the new label, purpose unchanged"
+qt_source = ["core:src/qt/walletmodel.cpp:236-280"]
+backend = "rpc"
+rpc = ["send", "setlabel", "rbw_settxmessages"]
+qt_uses = "Wallet::commitTransaction, Wallet::setAddressBook"
+stock_node = "works"
+linux_note = "the preview of send.prepare is committed with send using the previewed inputs (add_inputs=false), change position and fee rate, so the wallet stores and broadcasts it as commitTransaction does (core:src/wallet/rpc/spend.cpp:1199-1228); setlabel gives purpose send for a foreign address (core:src/wallet/rpc/addresses.cpp:118-152)"
+milestone = "G1"
+
+[[feature]]
+id = "send.psbt_controls"
+area = "send"
+summary = "With PSBT controls on, the confirm dialog also offers 'Create Unsigned'"
+qt_source = ["core:src/qt/sendcoinsdialog.cpp:235-382"]
+backend = "rpc"
+rpc = ["walletcreatefundedpsbt"]
+qt_uses = "Wallet::fillPSBT"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "send.watchonly_unsigned"
+area = "send"
+summary = "Watch-only wallet: button 'Cr&eate Unsigned'; result 'Unsigned Transaction', PSBT copied to clipboard, optional 'Save Transaction Data' (*.psbt binary), 'PSBT saved to disk'"
+qt_source = ["core:src/qt/sendcoinsdialog.cpp:194-205", "core:src/qt/sendcoinsdialog.cpp:384-431"]
+backend = "rpc"
+rpc = ["walletcreatefundedpsbt"]
+qt_uses = "Wallet::fillPSBT"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "send.signer"
+area = "send"
+summary = "External signer: 'Sign on device' with hints 'Connect your hardware wallet first.' / 'Set external signer script path in Options -> Wallet'; signer errors; incomplete result shown as PSBT"
+qt_source = ["core:src/qt/sendcoinsdialog.cpp:194-205", "core:src/qt/sendcoinsdialog.cpp:433-461", "core:src/qt/sendcoinsdialog.cpp:503-526"]
+backend = "rpc"
+rpc = ["walletprocesspsbt", "send"]
+qt_uses = "Wallet::fillPSBT"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "send.unlock"
+area = "send"
+summary = "An encrypted wallet asks to unlock before the transaction is prepared"
+qt_source = ["core:src/qt/sendcoinsdialog.cpp:263-269", "core:src/qt/walletmodel.cpp:429-463"]
+backend = "rpc"
+rpc = ["walletpassphrase", "walletlock"]
+qt_uses = "Wallet::unlock"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "send.errors"
+area = "send"
+summary = "Error texts: invalid address, amount must be larger than 0, exceeds balance, total with fee exceeds balance, duplicate address, 'Transaction creation failed!', 'A fee higher than %1 is considered an absurdly high fee.'"
+qt_source = ["core:src/qt/sendcoinsdialog.cpp:709-741"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+# ---------------------------------------------------------------- send: coin control dialog
+
+[[feature]]
+id = "send.coincontrol.dialog"
+area = "send"
+summary = "'Coin Selection' dialog: spendable outputs with checkboxes; columns Amount, Label, Address, Date, Confirmations; header sort, default amount descending"
+qt_source = ["core:src/qt/forms/coincontroldialog.ui:14", "core:src/qt/forms/coincontroldialog.ui:391-414", "core:src/qt/coincontroldialog.h:77-85", "core:src/qt/coincontroldialog.cpp:102-110", "core:src/qt/coincontroldialog.cpp:303-314"]
+backend = "rpc"
+rpc = ["listunspent", "listlockunspent"]
+qt_uses = "Wallet::listCoins"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "send.coincontrol.tree_mode"
+area = "send"
+summary = "Tree mode groups outputs under the address that owns them (change grouped with its origin address); List mode is flat; mode and sort persisted"
+qt_source = ["core:src/qt/forms/coincontroldialog.ui:322-335", "core:src/qt/coincontroldialog.cpp:86-87", "core:src/qt/coincontroldialog.cpp:114-134"]
+backend = "rpc"
+rpc = ["listunspent", "getaddressinfo", "gettransaction"]
+qt_uses = "Wallet::listCoins"
+stock_node = "works"
+linux_note = "Qt's grouping walks change back to a non-change ancestor (Wallet::listCoins); the GUI rebuilds it from listunspent plus parent lookups"
+milestone = "G1"
+
+[[feature]]
+id = "send.coincontrol.select_all"
+area = "send"
+summary = "'(un)select all' toggles every unlocked output"
+qt_source = ["core:src/qt/forms/coincontroldialog.ui:306", "core:src/qt/coincontroldialog.cpp:152-161"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "send.coincontrol.menu"
+area = "send"
+summary = "Context menu: Copy address, Copy label, Copy amount, 'Copy transaction &ID and output index', 'L&ock unspent', '&Unlock unspent'"
+qt_source = ["core:src/qt/coincontroldialog.cpp:54-60"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "send.coincontrol.lock"
+area = "send"
+summary = "Lock/unlock an output; locks are written to the wallet (persistent); locked outputs show a lock icon and '(%1 locked)' in the header"
+qt_source = ["core:src/qt/coincontroldialog.cpp:233-251", "core:src/qt/coincontroldialog.cpp:363"]
+backend = "rpc"
+rpc = ["lockunspent", "listlockunspent"]
+qt_uses = "Wallet::lockCoin, Wallet::unlockCoin"
+stock_node = "works"
+linux_note = "lockunspent with persistent=true (core:src/wallet/rpc/coins.cpp:240)"
+milestone = "G1"
+
+[[feature]]
+id = "send.coincontrol.live_labels"
+area = "send"
+summary = "Checking an output updates Quantity, Bytes, Amount, Fee, After Fee, Change at once"
+qt_source = ["core:src/qt/coincontroldialog.cpp:336-346", "core:src/qt/forms/coincontroldialog.ui:51-250"]
+backend = "gui-local"
+rpc = []
+qt_uses = "Wallet::getMinimumFee"
+stock_node = "works"
+milestone = "G1"
+
+# ---------------------------------------------------------------- receive
+
+[[feature]]
+id = "receive.form"
+area = "receive"
+summary = "'Use this form to request payments. All fields are optional.': &Label, &Amount, &Message with their tooltips"
+qt_source = ["core:src/qt/forms/receivecoinsdialog.ui:34-96"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "receive.address_type"
+area = "receive"
+summary = "Address type combo Base58 (Legacy), Base58 (P2SH-SegWit), Bech32 (SegWit), Bech32m (Taproot) with tooltips; default from the wallet's default type (bech32); only types the wallet can produce"
+qt_source = ["core:src/qt/receivecoinsdialog.cpp:89-101", "core:src/wallet/wallet.h:148"]
+backend = "rpc"
+rpc = ["getwalletinfo", "listdescriptors"]
+qt_uses = "Wallet::getDefaultAddressType, Wallet::taprootEnabled"
+stock_node = "works"
+linux_note = "the default type comes from the launcher's walletd settings (addresstype), not an RPC"
+milestone = "G1"
+
+[[feature]]
+id = "receive.create"
+area = "receive"
+summary = "'&Create new receiving address': new receive address with the label, then a stored request record and the request dialog"
+qt_source = ["core:src/qt/forms/receivecoinsdialog.ui:111", "core:src/qt/receivecoinsdialog.cpp:146-189", "core:src/qt/recentrequeststablemodel.cpp:173-186"]
+backend = "rbw-extension"
+rpc = ["getnewaddress", "rbw_setreceiverequest"]
+qt_uses = "Wallet::getNewDestination, Wallet::setAddressReceiveRequest"
+stock_node = "works"
+linux_note = "against real Core the record goes to the GUI-local store (08-gui.md section 7)"
+milestone = "G1"
+
+[[feature]]
+id = "receive.create.disabled"
+area = "receive"
+summary = "Create disabled when the wallet cannot produce addresses (no keys or exhausted)"
+qt_source = ["core:src/qt/receivecoinsdialog.cpp:104-109"]
+backend = "rpc"
+rpc = ["getwalletinfo"]
+qt_uses = "Wallet::canGetAddresses"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "receive.create.errors"
+area = "receive"
+summary = "Errors 'Could not unlock wallet.' and 'Could not generate new %1 address'"
+qt_source = ["core:src/qt/receivecoinsdialog.cpp:175-180"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "receive.clear"
+area = "receive"
+summary = "'Clear' resets the form"
+qt_source = ["core:src/qt/forms/receivecoinsdialog.ui:134-137", "core:src/qt/receivecoinsdialog.cpp:120"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "receive.history"
+area = "receive"
+summary = "'Requested payments history' table: Date, Label, Message, Requested amount; placeholders '(no label)', '(no message)', '(no amount requested)'"
+qt_source = ["core:src/qt/forms/receivecoinsdialog.ui:273", "core:src/qt/recentrequeststablemodel.cpp:29-34", "core:src/qt/recentrequeststablemodel.cpp:72-89"]
+backend = "rbw-extension"
+rpc = ["rbw_listreceiverequests"]
+qt_uses = "Wallet::getAddressReceiveRequests"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "receive.history.show"
+area = "receive"
+summary = "'Show' or double-click opens the request dialog; Show/Remove enabled only with a selection"
+qt_source = ["core:src/qt/forms/receivecoinsdialog.ui:298-301", "core:src/qt/receivecoinsdialog.cpp:192", "core:src/qt/receivecoinsdialog.cpp:206"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "receive.history.remove"
+area = "receive"
+summary = "'Remove' deletes the selected request records (the address stays in the wallet)"
+qt_source = ["core:src/qt/forms/receivecoinsdialog.ui:318-321", "core:src/qt/recentrequeststablemodel.cpp:145-154", "core:src/wallet/interfaces.cpp:218-235"]
+backend = "rbw-extension"
+rpc = ["rbw_setreceiverequest"]
+qt_uses = "Wallet::setAddressReceiveRequest (empty value erases)"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "receive.history.menu"
+area = "receive"
+summary = "Context menu Copy &URI, &Copy address, Copy &label, Copy &message, Copy &amount (entries disabled when the field is empty)"
+qt_source = ["core:src/qt/receivecoinsdialog.cpp:46-50", "core:src/qt/receivecoinsdialog.cpp:266-268"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "receive.request_dialog"
+area = "receive"
+summary = "'Request payment to %1' dialog: Payment information, URI, Address, Amount, Label, Message, Wallet (multiwallet); Copy &URI, Copy &Address"
+qt_source = ["core:src/qt/receiverequestdialog.cpp:46", "core:src/qt/forms/receiverequestdialog.ui:14-250"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "receive.request_dialog.verify"
+area = "receive"
+summary = "'&Verify' shows the address on an external signer, only for external-signer wallets"
+qt_source = ["core:src/qt/forms/receiverequestdialog.ui:260-263", "core:src/qt/receiverequestdialog.cpp:90-93"]
+backend = "rpc"
+rpc = ["walletdisplayaddress"]
+qt_uses = "Wallet::displayAddress"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "receive.qr"
+area = "receive"
+summary = "QR code of the URI, 300 px with the address as text below; 'Resulting URI too long, try to reduce the text for label / message.' over 255 chars; 'Error encoding URI into QR Code.'"
+qt_source = ["core:src/qt/qrimagewidget.h:12-17", "core:src/qt/qrimagewidget.cpp:36-88"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "receive.qr.save_copy"
+area = "receive"
+summary = "QR '&Save Image…' ('Save QR Code', PNG Image *.png) and '&Copy Image'"
+qt_source = ["core:src/qt/qrimagewidget.cpp:28-29", "core:src/qt/qrimagewidget.cpp:118-136", "core:src/qt/forms/receiverequestdialog.ui:273"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "receive.header_persist"
+area = "receive"
+summary = "Requests table sort and column widths persisted"
+qt_source = ["core:src/qt/receivecoinsdialog.cpp:62", "core:src/qt/receivecoinsdialog.cpp:116"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+# ---------------------------------------------------------------- transactions
+
+[[feature]]
+id = "tx.table"
+area = "transactions"
+summary = "Transactions table columns status icon, Date, Type, Label, Amount (unit in the title); header tooltips"
+qt_source = ["core:src/qt/transactiontablemodel.cpp:257", "core:src/qt/transactiontablemodel.h:34-40", "core:src/qt/transactiontablemodel.cpp:642-650"]
+backend = "rpc"
+rpc = ["listtransactions"]
+qt_uses = "Wallet::getWalletTxs"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "tx.decompose"
+area = "transactions"
+summary = "Each wallet transaction becomes one or more rows: one per received output to us, one per sent output to others (fee on the first), a single payment-to-yourself row when all is ours, 'Other' otherwise"
+qt_source = ["core:src/qt/transactionrecord.cpp:27-133"]
+backend = "rbw-extension"
+rpc = ["listtransactions", "rbw_gettxdetails"]
+qt_uses = "Wallet::getWalletTxs (txin_is_mine, txout_is_mine, txout_is_change, txout_address)"
+stock_node = "works"
+linux_note = "listtransactions gives per-output send/receive rows but not change marks or the all-mine test; against Core they are rebuilt with getaddressinfo (08-gui.md section 7)"
+milestone = "G1"
+
+[[feature]]
+id = "tx.status"
+area = "transactions"
+summary = "Status: Unconfirmed, Abandoned, 'Confirming (%1 of %2 recommended confirmations)', 'Confirmed (%1 confirmations)', Conflicted, 'Immature (%1 confirmations, will be available after %2)', 'Generated but not accepted'; 6 recommended confirmations"
+qt_source = ["core:src/qt/transactiontablemodel.cpp:316-334", "core:src/qt/transactionrecord.cpp:135-201", "core:src/qt/transactionrecord.h:25-35", "core:src/qt/transactionrecord.h:76"]
+backend = "rpc"
+rpc = ["listtransactions", "gettransaction"]
+qt_uses = "Wallet::tryGetTxStatus"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "tx.type_text"
+area = "transactions"
+summary = "Type texts 'Received with', 'Received from', 'Sent to', 'Mined', payment to yourself, '(n/a)'"
+qt_source = ["core:src/qt/transactiontablemodel.cpp:372-380", "core:src/qt/transactiontablemodel.cpp:416"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "tx.sort"
+area = "transactions"
+summary = "Default order newest first; ties broken by a status sort key (block height, coinbase, time, output index)"
+qt_source = ["core:src/qt/transactionrecord.cpp:149-154"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "tx.filter.date"
+area = "transactions"
+summary = "Date filter All, Today, This week, This month, Last month, This year, 'Range…' with 'Range:' from 'to' date pickers"
+qt_source = ["core:src/qt/transactionview.cpp:66-72", "core:src/qt/transactionview.cpp:243-290", "core:src/qt/transactionview.cpp:527-535"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "tx.filter.type"
+area = "transactions"
+summary = "Type filter All, Received with, Sent to, Mined, Other"
+qt_source = ["core:src/qt/transactionview.cpp:82-88"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "tx.filter.search"
+area = "transactions"
+summary = "Search box 'Enter address, transaction id, or label to search', case-insensitive substring, typing delay"
+qt_source = ["core:src/qt/transactionview.cpp:93", "core:src/qt/transactionview.cpp:298-305", "core:src/qt/transactionfilterproxy.cpp:20-44"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "tx.filter.min_amount"
+area = "transactions"
+summary = "'Min amount' filter on the absolute amount"
+qt_source = ["core:src/qt/transactionview.cpp:97", "core:src/qt/transactionview.cpp:305-318", "core:src/qt/transactionfilterproxy.cpp:20-44"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "tx.menu.copy"
+area = "transactions"
+summary = "Context menu '&Copy address', 'Copy &label', 'Copy &amount', 'Copy transaction &ID', 'Copy &raw transaction', 'Copy full transaction &details'"
+qt_source = ["core:src/qt/transactionview.cpp:160-165", "core:src/qt/transactionview.cpp:417-446"]
+backend = "rpc"
+rpc = ["gettransaction"]
+qt_uses = "Wallet::getTx"
+stock_node = "works"
+linux_note = "raw hex from gettransaction.hex"
+milestone = "G1"
+
+[[feature]]
+id = "tx.details"
+area = "transactions"
+summary = "'&Show transaction details' or double-click opens 'Details for %1' with the HTML description"
+qt_source = ["core:src/qt/transactionview.cpp:166", "core:src/qt/transactionview.cpp:493-509"]
+backend = "rbw-extension"
+rpc = ["gettransaction", "rbw_gettxdetails"]
+qt_uses = "Wallet::getWalletTxDetails"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "tx.details.status"
+area = "transactions"
+summary = "Description 'Status:': '%1/unconfirmed', '0/unconfirmed, in memory pool' / 'not in memory pool', ', abandoned', 'conflicted with a transaction with %1 confirmations', '%1 confirmations'"
+qt_source = ["core:src/qt/transactiondesc.cpp:30-66", "core:src/qt/transactiondesc.cpp:116"]
+backend = "rbw-extension"
+rpc = ["gettransaction", "rbw_gettxdetails"]
+qt_uses = "Wallet::getWalletTxDetails (in_mempool)"
+stock_node = "works"
+linux_note = "in_mempool is not in gettransaction; against Core it comes from getmempoolentry (08-gui.md section 7)"
+milestone = "G1"
+
+[[feature]]
+id = "tx.details.from_to"
+area = "transactions"
+summary = "Description 'Date', 'Source: Generated', 'From' (stored sender or 'unknown'), 'To' with own-address and label marks"
+qt_source = ["core:src/qt/transactiondesc.cpp:119-162"]
+backend = "rbw-extension"
+rpc = ["rbw_gettxdetails"]
+qt_uses = "Wallet::getWalletTxDetails (value_map 'from')"
+stock_node = "works"
+linux_note = "'From' is only set by legacy flows; against Core it is hidden"
+milestone = "G1"
+
+[[feature]]
+id = "tx.details.amounts"
+area = "transactions"
+summary = "Description 'Credit' (with 'matures in %n more block(s)' / 'not accepted'), per-output To/Debit/Credit lines, 'Total debit', 'Total credit', 'Transaction fee', 'Net amount'"
+qt_source = ["core:src/qt/transactiondesc.cpp:182-268"]
+backend = "rbw-extension"
+rpc = ["gettransaction", "rbw_gettxdetails"]
+qt_uses = "Wallet::getWalletTxDetails (txin_is_mine, txout_is_mine, txout_is_change)"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "tx.details.message_comment"
+area = "transactions"
+summary = "Description 'Message' (BIP21 order form), 'Comment', and order-form 'Message' lines"
+qt_source = ["core:src/qt/transactiondesc.cpp:274-287"]
+backend = "rbw-extension"
+rpc = ["gettransaction", "rbw_gettxdetails"]
+qt_uses = "Wallet::getWalletTxDetails (value_map, order_form)"
+stock_node = "works"
+linux_note = "gettransaction exposes only 'comment' and 'to' (core:src/wallet/rpc/transactions.cpp:71-72)"
+milestone = "G1"
+
+[[feature]]
+id = "tx.details.ids_sizes"
+area = "transactions"
+summary = "Description 'Transaction ID', 'Transaction total size', 'Transaction virtual size', 'Output index'"
+qt_source = ["core:src/qt/transactiondesc.cpp:280-283"]
+backend = "rpc"
+rpc = ["gettransaction"]
+qt_uses = "Wallet::getWalletTxDetails"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "tx.details.merchant"
+area = "transactions"
+summary = "Description 'Merchant' from a stored BIP70 payment request certificate"
+qt_source = ["core:src/qt/transactiondesc.cpp:70-100", "core:src/qt/transactiondesc.cpp:289-298"]
+backend = "rbw-extension"
+rpc = ["rbw_gettxdetails"]
+qt_uses = "Wallet::getWalletTxDetails (order_form PaymentRequest)"
+stock_node = "works"
+linux_note = "only for wallets that hold such records; new ones are never created (BIP70 refused, uri.bip70.refused)"
+milestone = "G2"
+
+[[feature]]
+id = "tx.details.maturity"
+area = "transactions"
+summary = "Coinbase note 'Generated coins must mature %1 blocks before they can be spent…'"
+qt_source = ["core:src/qt/transactiondesc.cpp:300-305"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "tx.details.debug"
+area = "transactions"
+summary = "When any debug log category is on: 'Debug information' with per-input Debit, per-output Credit, the decoded transaction and 'Inputs' still in the UTXO set (address, Amount, IsMine)"
+qt_source = ["core:src/qt/transactiondesc.cpp:307-344"]
+backend = "rbw-extension"
+rpc = ["logging", "decoderawtransaction", "rbw_gettxdetails"]
+qt_uses = "Node::getLogCategories, Node::getUnspentOutput"
+stock_node = "degraded"
+stock_node_note = "rbitcoin's logging categories are its own set (rbitcoin:docs/rpc.md:165) and the decoded text is not Core's CTransaction::ToString; the block shows decoderawtransaction JSON"
+milestone = "G2"
+
+[[feature]]
+id = "tx.edit_label"
+area = "transactions"
+summary = "'&Edit address label' opens the address editor for the row's address, or a new sending entry when it is not in the book"
+qt_source = ["core:src/qt/transactionview.cpp:172", "core:src/qt/transactionview.cpp:447-492"]
+backend = "rpc"
+rpc = ["setlabel"]
+qt_uses = "Wallet::setAddressBook"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "tx.abandon"
+area = "transactions"
+summary = "'A&bandon transaction', enabled only for an unconfirmed transaction not in the mempool and not already abandoned"
+qt_source = ["core:src/qt/transactionview.cpp:171", "core:src/qt/transactionview.cpp:371", "core:src/qt/transactionview.cpp:381-393"]
+backend = "rpc"
+rpc = ["abandontransaction", "rbw_gettxdetails"]
+qt_uses = "Wallet::transactionCanBeAbandoned, Wallet::abandonTransaction"
+stock_node = "works"
+linux_note = "can_abandon from rbw_gettxdetails; against Core enabled by confirmations 0 plus getmempoolentry miss, and Core's error shown"
+milestone = "G1"
+
+[[feature]]
+id = "tx.bumpfee"
+area = "transactions"
+summary = "'Increase transaction &fee': 'Do you want to increase the fee?' with Current fee, Increase, New fee and the change/inputs warning, 3-second delay; 'Create Unsigned' copies a fee-bump PSBT; errors titled 'Fee bump error'"
+qt_source = ["core:src/qt/transactionview.cpp:168-170", "core:src/qt/transactionview.cpp:372", "core:src/qt/transactionview.cpp:395-415", "core:src/qt/walletmodel.cpp:465-552"]
+backend = "rpc"
+rpc = ["psbtbumpfee", "bumpfee", "rbw_gettxdetails"]
+qt_uses = "Wallet::transactionCanBeBumped, Wallet::createBumpTransaction, Wallet::commitBumpTransaction"
+stock_node = "works"
+linux_note = "preview from psbtbumpfee (origfee, fee), commit with bumpfee at the previewed fee_rate; rbitcoin replaces by feerate with full RBF (rbitcoin:docs/operator/operations.md:720)"
+milestone = "G2"
+
+[[feature]]
+id = "tx.thirdparty_urls"
+area = "transactions"
+summary = "'Show in <host>' menu entries for each configured third-party URL"
+qt_source = ["core:src/qt/transactionview.cpp:222-235", "core:src/qt/transactionview.cpp:510-525"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+linux_note = "opening a third-party URL leaks the txid to that host; the entry names the host"
+milestone = "G1"
+
+[[feature]]
+id = "tx.export"
+area = "transactions"
+summary = "'&Export' to CSV ('Export Transaction History'): Confirmed, Date, Type, Label, Address, Amount, ID; 'Exporting Successful' / 'Exporting Failed'"
+qt_source = ["core:src/qt/walletview.cpp:50-51", "core:src/qt/transactionview.cpp:319-356"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "tx.hide_conflicted"
+area = "transactions"
+summary = "Conflicted transactions are hidden unless inactive transactions are shown"
+qt_source = ["core:src/qt/transactionfilterproxy.cpp:20-44"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "tx.focus_from_overview"
+area = "transactions"
+summary = "Focus a transaction by txid (from Overview, after a bump) and select it"
+qt_source = ["core:src/qt/transactionview.cpp:564-590"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+# ---------------------------------------------------------------- addressbook
+
+[[feature]]
+id = "addressbook.open"
+area = "addressbook"
+summary = "Window > Sending addresses / Receiving addresses: titles 'Sending addresses - %1' / 'Receiving addresses - %1' with the wallet name"
+qt_source = ["core:src/qt/bitcoingui.cpp:337-339", "core:src/qt/addressbookpage.cpp:318-319"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "addressbook.select_mode"
+area = "addressbook"
+summary = "Selection mode titles 'Choose the address to send coins to' / 'Choose the address to receive coins with', button 'C&hoose'"
+qt_source = ["core:src/qt/addressbookpage.cpp:72-81"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "addressbook.list"
+area = "addressbook"
+summary = "Columns Label, Address; '(no label)'; sending tab = purpose send, receiving tab = purpose receive; refund hidden, change never listed"
+qt_source = ["core:src/qt/addresstablemodel.cpp:56-62", "core:src/qt/addresstablemodel.cpp:167", "core:src/qt/addresstablemodel.cpp:205"]
+backend = "rpc"
+rpc = ["listlabels", "getaddressesbylabel"]
+qt_uses = "Wallet::getAddresses"
+stock_node = "works"
+linux_note = "getaddressesbylabel returns each address's purpose (core:src/wallet/rpc/addresses.cpp:575-609)"
+milestone = "G1"
+
+[[feature]]
+id = "addressbook.explanation"
+area = "addressbook"
+summary = "Explanation text per tab (sending: check amount and address; receiving: use the Receive tab, signing only with legacy addresses)"
+qt_source = ["core:src/qt/addressbookpage.cpp:86-94"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "addressbook.search"
+area = "addressbook"
+summary = "'Enter address or label to search' filter"
+qt_source = ["core:src/qt/forms/addressbookpage.ui:27", "core:src/qt/addressbookpage.cpp:125-130"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "addressbook.new_sending"
+area = "addressbook"
+summary = "'&New' on the sending tab: 'New sending address' dialog with &Label and &Address; invalid and duplicate warnings"
+qt_source = ["core:src/qt/forms/addressbookpage.ui:64-67", "core:src/qt/editaddressdialog.cpp:29", "core:src/qt/editaddressdialog.cpp:108-155", "core:src/qt/addresstablemodel.cpp:349-367"]
+backend = "rpc"
+rpc = ["setlabel", "getaddressinfo"]
+qt_uses = "Wallet::setAddressBook"
+stock_node = "works"
+linux_note = "setlabel on a foreign address creates a send entry (core:src/wallet/rpc/addresses.cpp:118-152); an address already ours is refused as Qt does"
+milestone = "G1"
+
+[[feature]]
+id = "addressbook.new_receiving_hidden"
+area = "addressbook"
+summary = "Receiving tab hides New and Delete (new receive addresses come from the Receive tab)"
+qt_source = ["core:src/qt/addressbookpage.cpp:86-94"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "addressbook.edit_label"
+area = "addressbook"
+summary = "'&Edit' (or double-click): 'Edit sending address' / 'Edit receiving address'; label editable for both"
+qt_source = ["core:src/qt/addressbookpage.cpp:102", "core:src/qt/editaddressdialog.cpp:32-36", "core:src/qt/addresstablemodel.cpp:255-286"]
+backend = "rpc"
+rpc = ["setlabel"]
+qt_uses = "Wallet::setAddressBook"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "addressbook.edit_address"
+area = "addressbook"
+summary = "Sending entries only: changing the address replaces the entry (old deleted, new written with the label); 'This can only be modified for sending addresses.'"
+qt_source = ["core:src/qt/forms/editaddressdialog.ui:52", "core:src/qt/addresstablemodel.cpp:255-286"]
+backend = "rbw-extension"
+rpc = ["setlabel", "rbw_deleteaddressbookentry"]
+qt_uses = "Wallet::delAddressBook, Wallet::setAddressBook"
+stock_node = "works"
+linux_note = "against real Core no RPC deletes an entry: the address field is read-only with that reason (08-gui.md section 7)"
+milestone = "G1"
+
+[[feature]]
+id = "addressbook.delete"
+area = "addressbook"
+summary = "'&Delete' (sending tab only, one row): removes the entry; receiving entries can never be deleted"
+qt_source = ["core:src/qt/forms/addressbookpage.ui:98-101", "core:src/qt/addressbookpage.cpp:104-105", "core:src/qt/addresstablemodel.cpp:396-408"]
+backend = "rbw-extension"
+rpc = ["rbw_deleteaddressbookentry"]
+qt_uses = "Wallet::delAddressBook"
+stock_node = "works"
+linux_note = "against real Core: disabled, 'Bitcoin Core has no RPC to delete an address book entry.'"
+milestone = "G1"
+
+[[feature]]
+id = "addressbook.copy"
+area = "addressbook"
+summary = "'&Copy' button and context menu '&Copy Address', 'Copy &Label'"
+qt_source = ["core:src/qt/forms/addressbookpage.ui:81-84", "core:src/qt/addressbookpage.cpp:100-101"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "addressbook.export"
+area = "addressbook"
+summary = "'&Export' current tab to CSV ('Export Address List', Label, Address); 'Exporting Failed' message"
+qt_source = ["core:src/qt/forms/addressbookpage.ui:128-131", "core:src/qt/addressbookpage.cpp:258-288"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+[[feature]]
+id = "addressbook.edit_errors"
+area = "addressbook"
+summary = "Editor errors 'The entered address \"%1\" is not a valid Bitcoin address.', duplicate (already receiving / already in the book with label), 'Could not unlock wallet.', 'New key generation failed.'"
+qt_source = ["core:src/qt/editaddressdialog.cpp:108-155"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G1"
+
+# ---------------------------------------------------------------- signverify
+
+[[feature]]
+id = "signverify.open"
+area = "signverify"
+summary = "File > Sign message… / Verify message… open 'Signatures - Sign / Verify a Message' on the matching tab"
+qt_source = ["core:src/qt/bitcoingui.cpp:322-324", "core:src/qt/forms/signverifymessagedialog.ui:14-240"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "signverify.sign"
+area = "signverify"
+summary = "'Sign &Message': address (address book Alt+A, paste Alt+P), message, signature output; 'Message signed.'"
+qt_source = ["core:src/qt/forms/signverifymessagedialog.ui:27-164", "core:src/qt/signverifymessagedialog.cpp:111-165"]
+backend = "rpc"
+rpc = ["signmessage"]
+qt_uses = "Wallet::signMessage"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "signverify.sign.errors"
+area = "signverify"
+summary = "Sign errors: invalid address, 'does not refer to a legacy (P2PKH) key', 'Wallet unlock was cancelled.', 'Private key for the entered address is not available.', 'Message signing failed.'"
+qt_source = ["core:src/qt/signverifymessagedialog.cpp:122-158"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "signverify.sign.unlock"
+area = "signverify"
+summary = "Signing with an encrypted wallet asks for the passphrase and relocks after"
+qt_source = ["core:src/qt/signverifymessagedialog.cpp:133-140"]
+backend = "rpc"
+rpc = ["walletpassphrase", "walletlock"]
+qt_uses = "Wallet::unlock"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "signverify.copy_signature"
+area = "signverify"
+summary = "'Copy the current signature to the clipboard'"
+qt_source = ["core:src/qt/forms/signverifymessagedialog.ui:140"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "signverify.verify"
+area = "signverify"
+summary = "'Verify &Message': address, message, signature; 'Message verified.' or one of: invalid address, not P2PKH, 'The signature could not be decoded.', 'The signature did not match the message digest.', 'Message verification failed.'"
+qt_source = ["core:src/qt/forms/signverifymessagedialog.ui:240-321", "core:src/qt/signverifymessagedialog.cpp:204-246"]
+backend = "gui-local"
+rpc = []
+qt_uses = "MessageVerify"
+stock_node = "works"
+linux_note = "rbitcoin has no verifymessage (absent from rbitcoin:docs/rpc.md:162-206); done in the GUI so the five outcomes stay distinct, as the RPC collapses them"
+milestone = "G2"
+
+[[feature]]
+id = "signverify.clear"
+area = "signverify"
+summary = "'Clear &All' on each tab"
+qt_source = ["core:src/qt/forms/signverifymessagedialog.ui:178-181", "core:src/qt/forms/signverifymessagedialog.ui:335-338"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+# ---------------------------------------------------------------- psbt
+
+[[feature]]
+id = "psbt.load_file"
+area = "psbt"
+summary = "File > Load PSBT from &file…: 'Load Transaction Data' (*.psbt), files over 100 MiB refused, decode error shown"
+qt_source = ["core:src/qt/bitcoingui.cpp:326", "core:src/qt/walletframe.cpp:205-234"]
+backend = "rpc"
+rpc = ["decodepsbt"]
+qt_uses = "DecodeRawPSBT"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "psbt.load_clipboard"
+area = "psbt"
+summary = "File > Load PSBT from clip&board…: base64 from the clipboard; error 'Unable to decode PSBT from clipboard (invalid base64)'"
+qt_source = ["core:src/qt/bitcoingui.cpp:328", "core:src/qt/walletframe.cpp:195-203"]
+backend = "rpc"
+rpc = ["decodepsbt"]
+qt_uses = "DecodeRawPSBT"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "psbt.dialog"
+area = "psbt"
+summary = "PSBT Operations dialog: on open the wallet fills (no signing, with BIP32 derivations); shows 'Sends %1 to %2' per output ('own address' marked), 'Pays transaction fee:', 'Total Amount', unsigned-input count, and status"
+qt_source = ["core:src/qt/psbtoperationsdialog.cpp:57-74", "core:src/qt/psbtoperationsdialog.cpp:174-293"]
+backend = "rpc"
+rpc = ["walletprocesspsbt", "analyzepsbt", "decodepsbt", "getaddressinfo"]
+qt_uses = "Wallet::fillPSBT"
+stock_node = "works"
+linux_note = "walletprocesspsbt with sign=false, bip32derivs=true"
+milestone = "G2"
+
+[[feature]]
+id = "psbt.sign"
+area = "psbt"
+summary = "'Sign Tx': 'Cannot sign inputs while wallet is locked.', 'Could not sign any more inputs.', 'Signed %n input(s), but more signatures are still required.', 'Signed transaction successfully. Transaction is ready to broadcast.'"
+qt_source = ["core:src/qt/forms/psbtoperationsdialog.ui:86", "core:src/qt/psbtoperationsdialog.cpp:86-106"]
+backend = "rpc"
+rpc = ["walletprocesspsbt"]
+qt_uses = "Wallet::fillPSBT"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "psbt.broadcast"
+area = "psbt"
+summary = "'Broadcast Tx' when complete: finalize, extract, broadcast with the default maximum fee rate; success or error text"
+qt_source = ["core:src/qt/forms/psbtoperationsdialog.ui:102", "core:src/qt/psbtoperationsdialog.cpp:110-129"]
+backend = "rpc"
+rpc = ["finalizepsbt", "sendrawtransaction"]
+qt_uses = "Node::broadcastTransaction"
+stock_node = "works"
+linux_note = "rbitcoin's sendrawtransaction default maxfeerate is 0.10 BTC/kvB, Core's DEFAULT_MAX_RAW_TX_FEE_RATE (rbitcoin:docs/rpc.md:183)"
+milestone = "G2"
+
+[[feature]]
+id = "psbt.copy_save"
+area = "psbt"
+summary = "'Copy to Clipboard' (base64) and 'Save…' ('Save Transaction Data', *.psbt binary, default name from the outputs)"
+qt_source = ["core:src/qt/forms/psbtoperationsdialog.ui:122-129", "core:src/qt/psbtoperationsdialog.cpp:134-170"]
+backend = "os"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+milestone = "G2"
+
+[[feature]]
+id = "psbt.no_combine"
+area = "psbt"
+summary = "No Combine in the Qt PSBT dialog (buttons are Sign, Broadcast, Copy, Save, Close)"
+qt_source = ["core:src/qt/psbtoperationsdialog.cpp:39-47", "core:src/qt/forms/psbtoperationsdialog.ui:86-136"]
+backend = "gui-local"
+rpc = []
+qt_uses = "none"
+stock_node = "works"
+linux_note = "kept out for parity; combinepsbt stays reachable from the console"
+milestone = "G2"

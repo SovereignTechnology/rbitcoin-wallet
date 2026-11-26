@@ -1,0 +1,144 @@
+# 10 Milestones
+
+Each milestone has an exit gate made of tests from `09-conformance.md`. A milestone is done when its gate is
+green in CI, not when its features exist.
+
+Order matters and was changed during review: Core's functional test framework imports a private key into every
+test wallet at setup, so a first milestone without private keys would have no Core-test gate at all. The order
+below reaches Core's tests early while keeping real funds out until the end.
+
+```
+M0 transparency ──► M1 regtest/signet hot wallet ──► M2 mainnet watch-only ──► M3 mainnet keys ──► R release
+G0 node window (parallel with M0) ─────► G1 wallet views (after M1) ─────────► G2 Qt parity (after M3)
+```
+
+## M0 Transparency
+
+**Builds:** `rbw-launcher` (managed and sidecar, Core flag and `bitcoin.conf` parsing, four-valued option
+mapping), `rbw-edge` in pure pass-through with the full T0 transport (paths, all of Core's auth forms, batches,
+status mapping, `-28`, dialect and response profiles), the stateless T2 gap-fill RPCs (`createrawtransaction`,
+`combinerawtransaction`, `signrawtransactionwithkey`, `createmultisig`, `deriveaddresses`, `getdescriptorinfo`,
+the PSBT utilities, message sign/verify, `gettxoutproof`, `verifytxoutproof`), `rbw-rpc-model`, the descriptor
+parser and printer, the PSBT module, the conformance runner and inventory with every wallet test listed as
+`skip not-yet`.
+
+**Decides:** the first supported rbitcoin release and the versioned table of its conf keys.
+
+**Exit gate:**
+- Transparency (CF-010): the node's own `run` functional tests stay green through the front.
+- Core `interface_rpc`, `interface_http`, `rpc_users`, `rpc_whitelist`, `rpc_named_arguments`, `rpc_help`,
+  `interface_bitcoin_cli` (with stock `bitcoin-cli`), `rpc_createmultisig`, `rpc_deriveaddresses`,
+  `rpc_getdescriptorinfo`, `rpc_signrawtransactionwithkey`, `rpc_signmessagewithprivkey`, `rpc_txoutproof`,
+  and the non-wallet parts of `rpc_psbt` and `rpc_rawtransaction`.
+- Descriptor differential (CF-034) and the descriptor and PSBT fuzz targets running.
+- Regression labs: LND, NBXplorer and mempool unaffected.
+
+## M1 Regtest and signet hot wallet (mainnet keys refused)
+
+**Builds:** `rbw-walletd`: Core wallet file reading and writing with the safety rails, the key model and
+keypool, the follower and the barrier, wallet transactions and balances, coin selection, fees, signing, labels,
+locked coins, multi-wallet lifecycle, backup and restore, `settings.json` load-on-startup. Unencrypted wallets
+only. The mainnet-keys gate (`06` SE-082) is compiled in.
+
+**Method set:** everything upstream's own test adapter already found necessary that exists at the pin
+(`createwallet`, `loadwallet`, `unloadwallet`, `listwallets`, `listwalletdir`, `getwalletinfo`,
+`importdescriptors`, `getnewaddress`, `getrawchangeaddress`, `getaddressinfo`, `listunspent`, `getbalance`,
+`getbalances`, `lockunspent`, `send`, `sendtoaddress`, `sendmany`, `fundrawtransaction`,
+`signrawtransactionwithwallet`, `bumpfee`, `gettransaction`, `scantxoutset`; `rbitcoin:scripts/core-functional/rpc_wallet.py:156-181`),
+plus `listdescriptors`, `rescanblockchain`, `abortrescan`, `listtransactions`, `listsinceblock`,
+`listlockunspent`, `listlabels`, `setlabel`, `getaddressesbylabel`, `listaddressgroupings`,
+`getreceivedbyaddress`, `listreceivedbyaddress`, `abandontransaction`, `walletcreatefundedpsbt`,
+`walletprocesspsbt`, `backupwallet`, `restorewallet`, `signmessage`.
+
+**Exit gate:**
+- The first tranche of Core functional tests (`09` §4), also through the fault proxy with mild faults (CF-061).
+- Wallet-file oracles CF-040 to CF-046 for unencrypted wallets.
+- Deterministic differential runs (CF-030 to CF-032) for the send, fund and sign paths.
+- Consumer labs: Rust harnesses that spawn `bitcoind`; bisq-musig testenv without the faucet shim; cdk,
+  ldk-server and rust-lightning integration tests; joinmarket-ng regtest e2e.
+- Secret canaries (CF-090) clean.
+- No custody risk: private keys exist only on regtest and signet.
+
+## M2 Watch-only on mainnet
+
+**Builds:** mainnet-scale rescans (filter path, progress, abort, survival of client disconnect), pruned-node
+behaviour, the bounded mempool mode with measured defaults, `-walletnotify` and `-blocknotify` through the exec
+broker, `scanblocks`, `exportwatchonlywallet`, `importprunedfunds`/`removeprunedfunds`, `avoid_reuse`, the
+remaining listing and label RPCs, the reorg journal for `listsinceblock`.
+
+**Exit gate:**
+- Scale lab measurements recorded and defaults set (CF-070, CF-071).
+- Core tests: `wallet_avoidreuse`, `wallet_importprunedfunds`, `wallet_exported_watchonly`,
+  `wallet_transactiontime_rescan`, `wallet_timelock`, `wallet_orphanedreward`, `wallet_spend_unconfirmed`,
+  `wallet_groups`, `wallet_avoid_mixing_output_types`, `wallet_simulaterawtx`, `feature_notifications`,
+  `rpc_scantxoutset`.
+- Consumer labs: joinmarket-ng on signet; JoinMarket 0.9.12; Sparrow, Specter, Liana and Electrum Personal Server
+  against a watch-only wallet.
+- Wallet-file oracles extended to watch-only wallets created by each consumer.
+- A soak: a watch-only wallet following mainnet for 30 days beside a Core wallet with the same descriptors, with
+  a daily comparison of the full read-out.
+
+## M3 Mainnet keys
+
+**Builds:** wallet encryption byte-compatible with Core (`encryptwallet`, `walletpassphrase`, `walletlock`,
+`walletpassphrasechange`), `psbtbumpfee`, `sendall`, `gethdkeys`, `createwalletdescriptor`, taproot script-path
+and miniscript signing, MuSig2 as far as the pin has it, the external signer (HWI) and, if wanted, `rbw-signer`;
+then the ZMQ publisher. Late and optional: legacy-RPC emulation, BDB migration, an `rbw-cli` drop-in for
+`bitcoin-cli`.
+
+**Exit gate:**
+- Core tests: `wallet_encryption`, `wallet_bumpfee`, `wallet_send`, `wallet_sendall`, `wallet_hd`,
+  `wallet_gethdkeys`, `wallet_createwalletdescriptor`, `wallet_derivehdkey`, `wallet_taproot`,
+  `wallet_miniscript`, `wallet_multisig_descriptor_psbt`,
+  `wallet_miniscript_decaying_multisig_descriptor_psbt`, `wallet_musig`, `wallet_signer`, `rpc_signer`,
+  `wallet_signmessagewithaddress`, `wallet_v3_txs`, `wallet_anchor`, `wallet_backup`, `wallet_crosschain`,
+  `wallet_deprecated_rbf`, the wallet parts of `rpc_psbt`; `interface_zmq` when the publisher lands.
+- Encryption oracle CF-047; the full oracle-4 set for encrypted wallets.
+- External-signer lab with device emulators.
+- Outside review of `rbw-walletd`, the file format code and the signing path, with findings closed or accepted
+  in writing by the owner.
+- A canary: a small mainnet hot wallet run for 30 days beside a Core wallet with the same keys.
+- Only then is the mainnet-keys gate lifted, by a recorded release decision.
+- Consumer labs: Eclair (with ZMQ), Jam, Fully Noded.
+
+## G0 GUI: node window, stats, options (parallel with M0)
+
+Needs no wallet. It is also where the toolkit is tested early.
+
+**Builds:** the application shell, the launcher integration (managed mode), the node window (Information,
+Console, Network Traffic, Peers), the rbitcoin extras from `/progress` and `/metrics`, the Options dialog and the
+Node tab with the restart flow, the intro screen, the iced spikes named in `08-gui.md`.
+
+**Exit gate:** every `G0` row of `08-gui-parity.toml` checked; the same build run against real Core 32.1 for
+every `backend = "rpc"` row (CF-100); spike questions answered in writing, including a go or no-go on any that
+would block parity.
+
+## G1 GUI: wallet views on regtest and signet (after M1)
+
+Overview, receive, transactions, send with coin control, address books, PSBT creation, wallet create, open,
+close, backup and restore.
+
+**Exit gate:** every `G1` row checked, against our front and against real Core.
+
+## G2 GUI: full Bitcoin-Qt parity (after M3)
+
+Encryption dialogs, sign and verify message, PSBT operations, external signer, fee bumping, tray, notifications,
+`bitcoin:` URI handling, autostart, translations, the remaining options and command-line arguments.
+
+**Exit gate:** every row of `08-gui-parity.toml` is checked or carries an accepted, written exception.
+
+## R Release
+
+Static binaries, `.deb`, AppImage, reproducible builds with published hashes, the systemd unit, user
+documentation that states the custody arrangements (`06` §4) and the residual risks (`06` §12). A StartOS package
+is later and separate.
+
+## What is deliberately late
+
+| Item | Why late |
+|---|---|
+| Legacy RPCs (`importmulti`, `importprivkey`, `dumpprivkey`, ...) | Not in Core 32.1. Only callers found: JoinMarket 0.9.12's legacy-wallet path and its test suite, a raspiblitz install script, chantools' generated scripts. |
+| `migratewallet` from BDB | Needs a BDB reader. Users can migrate with Core once and bring the result. |
+| ZMQ publisher | Node events, not wallet events; needed only by Eclair and Dojo among wallet clients. |
+| `rbw-cli` | Stock `bitcoin-cli` already works against the front (an M0 gate). |
+| Platforms other than Linux | `00` N7. |

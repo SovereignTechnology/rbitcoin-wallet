@@ -1,0 +1,205 @@
+# 02-rpc-overlay.toml: the hand-kept half of the RPC matrix.
+#
+# One entry per RPC of the pinned Bitcoin Core (v32.1). conformance/tools/gen_rpc_matrix.py joins it with
+# the help dump of the pinned binary and the node's method list, and fails if the three disagree.
+#
+# owner (routing is specified in 01-transport.md section 6.1):
+#   wallet          answered by rbw-walletd
+#   gapfill         the node lacks it; answered by the front itself (tier T2)
+#   local           the node has a method of this name, but the front answers itself and never forwards
+#   rewrite         forwarded to the node; named fields of the reply are replaced (01 TR-086)
+#   proxy           forwarded; the node's result or error value is returned byte for byte
+#   proxy-observed  as proxy, and the reply is held until the wallet has processed the effect
+#                   (04-chain-sync.md CS-061, CS-090)
+#   node-absent     the node lacks it and the front does not supply it: the edge answers Core's
+#                   "Method not found" itself
+# milestone: the milestone whose exit gate first requires it (10-milestones.md). "late" = optional tier.
+# spec: the document that specifies its behaviour.
+# capability: node capability needed beyond the baseline (04-chain-sync.md section 2).
+# consumers: keys of [consumers], from the inventory in 00-overview.md section 8.
+# note: anything a reader of the matrix must know that the columns do not say.
+
+[consumers]
+jmng = "joinmarket-ng descriptor_wallet backend (production, watch-only)"
+jmcs = "JoinMarket 0.9.12 (production, watch-only)"
+harness = "regtest test harnesses: bisq-musig testenv, cdk, ldk-server, rust-lightning, vortex-ng, bipnip, eltor"
+rln = "rgb-lib / RLN test stack"
+lndminer = "lnd's optional bitcoind miner (tests)"
+
+[rpc]
+abandontransaction               = { owner = "wallet", milestone = "M1", spec = "03b" }
+abortprivatebroadcast            = { owner = "node-absent" }
+abortrescan                      = { owner = "wallet", milestone = "M1", spec = "04" }
+addconnection                    = { owner = "proxy", milestone = "M0", spec = "01" }
+addhdkey                         = { owner = "wallet", milestone = "M3", spec = "03a" }
+addnode                          = { owner = "proxy", milestone = "M0", spec = "01" }
+addpeeraddress                   = { owner = "proxy", milestone = "M0", spec = "01" }
+analyzepsbt                      = { owner = "gapfill", milestone = "M0", spec = "03a" }
+backupwallet                     = { owner = "wallet", milestone = "M1", spec = "05" }
+bumpfee                          = { owner = "wallet", milestone = "M1", spec = "03b" }
+clearbanned                      = { owner = "node-absent" }
+combinepsbt                      = { owner = "gapfill", milestone = "M0", spec = "03a" }
+combinerawtransaction            = { owner = "gapfill", milestone = "M0", spec = "03a" }
+converttopsbt                    = { owner = "gapfill", milestone = "M0", spec = "03a" }
+createmultisig                   = { owner = "gapfill", milestone = "M0", spec = "03a" }
+createpsbt                       = { owner = "gapfill", milestone = "M0", spec = "03a" }
+createrawtransaction             = { owner = "gapfill", milestone = "M0", spec = "03a" }
+createwallet                     = { owner = "wallet", milestone = "M1", spec = "03a", consumers = ["jmng", "harness", "lndminer"] }
+createwalletdescriptor           = { owner = "wallet", milestone = "M3", spec = "03a" }
+decodepsbt                       = { owner = "gapfill", milestone = "M0", spec = "03a" }
+decoderawtransaction             = { owner = "proxy", milestone = "M0", spec = "01" }
+decodescript                     = { owner = "proxy", milestone = "M0", spec = "01" }
+deriveaddresses                  = { owner = "gapfill", milestone = "M0", spec = "03a" }
+derivehdkey                      = { owner = "wallet", milestone = "M3", spec = "03a" }
+descriptorprocesspsbt            = { owner = "gapfill", milestone = "M0", spec = "03a" }
+disconnectnode                   = { owner = "proxy", milestone = "M0", spec = "01" }
+dumptxoutset                     = { owner = "node-absent" }
+echo                             = { owner = "proxy", milestone = "M0", spec = "01" }
+echoipc                          = { owner = "node-absent" }
+echojson                         = { owner = "proxy", milestone = "M0", spec = "01" }
+encryptwallet                    = { owner = "wallet", milestone = "M3", spec = "03a" }
+enumeratesigners                 = { owner = "wallet", milestone = "M3", spec = "03a" }
+estimaterawfee                   = { owner = "proxy", milestone = "M0", spec = "01" }
+estimatesmartfee                 = { owner = "proxy", milestone = "M0", spec = "01" }
+exportasmap                      = { owner = "node-absent" }
+exportwatchonlywallet            = { owner = "wallet", milestone = "M2", spec = "03a" }
+finalizepsbt                     = { owner = "gapfill", milestone = "M0", spec = "03a", consumers = ["rln"] }
+fundrawtransaction               = { owner = "wallet", milestone = "M1", spec = "03b", consumers = ["lndminer"] }
+generate                         = { owner = "proxy-observed", milestone = "M1", spec = "04" }
+generateblock                    = { owner = "proxy-observed", milestone = "M1", spec = "04", note = "a descriptor argument is turned into its script by the front before forwarding (04 CS-084)" }
+generatetoaddress                = { owner = "proxy-observed", milestone = "M1", spec = "04" }
+generatetodescriptor             = { owner = "proxy-observed", milestone = "M1", spec = "04", note = "a descriptor argument is turned into its script by the front before forwarding (04 CS-084)" }
+getaddednodeinfo                 = { owner = "node-absent" }
+getaddressesbylabel              = { owner = "wallet", milestone = "M1", spec = "03b", consumers = ["jmcs"] }
+getaddressinfo                   = { owner = "wallet", milestone = "M1", spec = "03b", consumers = ["jmng", "jmcs"] }
+getaddrmaninfo                   = { owner = "node-absent" }
+getbalance                       = { owner = "wallet", milestone = "M1", spec = "03b", consumers = ["harness"] }
+getbalances                      = { owner = "wallet", milestone = "M1", spec = "03b", consumers = ["jmng", "harness"] }
+getbestblockhash                 = { owner = "proxy", milestone = "M0", spec = "01" }
+getblock                         = { owner = "proxy", milestone = "M0", spec = "01" }
+getblockchaininfo                = { owner = "proxy", milestone = "M0", spec = "01" }
+getblockcount                    = { owner = "proxy", milestone = "M0", spec = "01" }
+getblockfilter                   = { owner = "proxy", milestone = "M0", spec = "01" }
+getblockfrompeer                 = { owner = "node-absent" }
+getblockhash                     = { owner = "proxy", milestone = "M0", spec = "01" }
+getblockheader                   = { owner = "proxy", milestone = "M0", spec = "01" }
+getblockstats                    = { owner = "proxy", milestone = "M0", spec = "01" }
+getblocktemplate                 = { owner = "proxy", milestone = "M0", spec = "01" }
+getchainstates                   = { owner = "node-absent" }
+getchaintips                     = { owner = "proxy", milestone = "M0", spec = "01" }
+getchaintxstats                  = { owner = "node-absent" }
+getconnectioncount               = { owner = "proxy", milestone = "M0", spec = "01" }
+getdeploymentinfo                = { owner = "proxy", milestone = "M0", spec = "01" }
+getdescriptoractivity            = { owner = "gapfill", milestone = "M2", spec = "04" }
+getdescriptorinfo                = { owner = "gapfill", milestone = "M0", spec = "03a", consumers = ["jmng"] }
+getdifficulty                    = { owner = "proxy", milestone = "M0", spec = "01" }
+gethdkeys                        = { owner = "wallet", milestone = "M3", spec = "03a" }
+getindexinfo                     = { owner = "proxy", milestone = "M0", spec = "01" }
+getmemoryinfo                    = { owner = "node-absent" }
+getmempoolancestors              = { owner = "proxy", milestone = "M0", spec = "01" }
+getmempoolcluster                = { owner = "proxy", milestone = "M0", spec = "01" }
+getmempooldescendants            = { owner = "proxy", milestone = "M0", spec = "01" }
+getmempoolentry                  = { owner = "proxy", milestone = "M0", spec = "01" }
+getmempoolfeeratediagram         = { owner = "proxy", milestone = "M0", spec = "01" }
+getmempoolinfo                   = { owner = "proxy", milestone = "M0", spec = "01" }
+getmininginfo                    = { owner = "proxy", milestone = "M0", spec = "01" }
+getnettotals                     = { owner = "proxy", milestone = "M0", spec = "01" }
+getnetworkhashps                 = { owner = "proxy", milestone = "M0", spec = "01" }
+getnetworkinfo                   = { owner = "rewrite", milestone = "M0", spec = "01" }
+getnewaddress                    = { owner = "wallet", milestone = "M1", spec = "03a", consumers = ["harness", "lndminer"] }
+getnodeaddresses                 = { owner = "proxy", milestone = "M0", spec = "01" }
+getopenrpcinfo                   = { owner = "gapfill", milestone = "M0", spec = "01" }
+getorphantxs                     = { owner = "proxy", milestone = "M0", spec = "01" }
+getpeerinfo                      = { owner = "proxy", milestone = "M0", spec = "01" }
+getprioritisedtransactions       = { owner = "proxy", milestone = "M0", spec = "01" }
+getprivatebroadcastinfo          = { owner = "node-absent" }
+getrawaddrman                    = { owner = "node-absent" }
+getrawchangeaddress              = { owner = "wallet", milestone = "M1", spec = "03a", consumers = ["harness"] }
+getrawmempool                    = { owner = "proxy", milestone = "M0", spec = "01" }
+getrawtransaction                = { owner = "proxy", milestone = "M0", spec = "01" }
+getreceivedbyaddress             = { owner = "wallet", milestone = "M1", spec = "03b", consumers = ["jmng"] }
+getreceivedbylabel               = { owner = "wallet", milestone = "M1", spec = "03b" }
+getrpcinfo                       = { owner = "local", milestone = "M0", spec = "01" }
+gettransaction                   = { owner = "wallet", milestone = "M1", spec = "03b", consumers = ["jmng", "jmcs", "harness"] }
+gettxout                         = { owner = "proxy", milestone = "M0", spec = "01" }
+gettxoutproof                    = { owner = "gapfill", milestone = "M0", spec = "01", consumers = ["jmcs"] }
+gettxoutsetinfo                  = { owner = "node-absent" }
+gettxspendingprevout             = { owner = "proxy", milestone = "M0", spec = "01" }
+getwalletinfo                    = { owner = "wallet", milestone = "M1", spec = "03b", consumers = ["jmng", "jmcs"] }
+getzmqnotifications              = { owner = "gapfill", milestone = "M0", spec = "07", consumers = ["harness"] }
+help                             = { owner = "local", milestone = "M0", spec = "01" }
+importdescriptors                = { owner = "wallet", milestone = "M1", spec = "03a", consumers = ["jmng", "jmcs"] }
+importmempool                    = { owner = "proxy", milestone = "M0", spec = "01" }
+importprunedfunds                = { owner = "wallet", milestone = "M2", spec = "03b" }
+invalidateblock                  = { owner = "proxy-observed", milestone = "M1", spec = "04" }
+joinpsbts                        = { owner = "gapfill", milestone = "M0", spec = "03a" }
+keypoolrefill                    = { owner = "wallet", milestone = "M1", spec = "03a" }
+listaddressgroupings             = { owner = "wallet", milestone = "M1", spec = "03b", consumers = ["jmcs"] }
+listbanned                       = { owner = "node-absent" }
+listdescriptors                  = { owner = "wallet", milestone = "M1", spec = "03a", consumers = ["jmng"] }
+listlabels                       = { owner = "wallet", milestone = "M1", spec = "03b", consumers = ["jmcs"] }
+listlockunspent                  = { owner = "wallet", milestone = "M1", spec = "03b", consumers = ["jmng"] }
+listreceivedbyaddress            = { owner = "wallet", milestone = "M1", spec = "03b" }
+listreceivedbylabel              = { owner = "wallet", milestone = "M1", spec = "03b" }
+listsinceblock                   = { owner = "wallet", milestone = "M1", spec = "03b", consumers = ["jmng"] }
+listtransactions                 = { owner = "wallet", milestone = "M1", spec = "03b", consumers = ["jmcs", "harness"] }
+listunspent                      = { owner = "wallet", milestone = "M1", spec = "03b", consumers = ["jmng", "jmcs"] }
+listwalletdir                    = { owner = "wallet", milestone = "M1", spec = "05", consumers = ["jmng"] }
+listwallets                      = { owner = "wallet", milestone = "M1", spec = "05", consumers = ["jmng", "jmcs", "harness"] }
+loadtxoutset                     = { owner = "node-absent" }
+loadwallet                       = { owner = "wallet", milestone = "M1", spec = "05", consumers = ["jmng", "jmcs", "harness"] }
+lockunspent                      = { owner = "wallet", milestone = "M1", spec = "03b" }
+logging                          = { owner = "proxy", milestone = "M0", spec = "01" }
+migratewallet                    = { owner = "wallet", milestone = "late", spec = "05" }
+mockscheduler                    = { owner = "proxy-observed", milestone = "M1", spec = "04" }
+ping                             = { owner = "proxy", milestone = "M0", spec = "01" }
+preciousblock                    = { owner = "proxy", milestone = "M0", spec = "01" }
+prioritisetransaction            = { owner = "proxy", milestone = "M0", spec = "01" }
+pruneblockchain                  = { owner = "node-absent" }
+psbtbumpfee                      = { owner = "wallet", milestone = "M3", spec = "03b" }
+reconsiderblock                  = { owner = "proxy-observed", milestone = "M1", spec = "04" }
+removeprunedfunds                = { owner = "wallet", milestone = "M2", spec = "03b" }
+rescanblockchain                 = { owner = "wallet", milestone = "M1", spec = "04", consumers = ["jmng", "jmcs"] }
+restorewallet                    = { owner = "wallet", milestone = "M1", spec = "05" }
+"rpc.discover"                    = { owner = "gapfill", milestone = "M0", spec = "01" }
+savemempool                      = { owner = "proxy", milestone = "M0", spec = "01" }
+scanblocks                       = { owner = "gapfill", milestone = "M2", spec = "04", capability = "block-filter-index" }
+scantxoutset                     = { owner = "gapfill", milestone = "M1", spec = "04", capability = "sh-index", consumers = ["jmcs"] }
+send                             = { owner = "wallet", milestone = "M1", spec = "03b" }
+sendall                          = { owner = "wallet", milestone = "M3", spec = "03b" }
+sendmany                         = { owner = "wallet", milestone = "M1", spec = "03b" }
+sendmsgtopeer                    = { owner = "node-absent" }
+sendrawtransaction               = { owner = "proxy-observed", milestone = "M1", spec = "04" }
+sendtoaddress                    = { owner = "wallet", milestone = "M1", spec = "03b", consumers = ["harness", "rln"] }
+setban                           = { owner = "node-absent" }
+setlabel                         = { owner = "wallet", milestone = "M1", spec = "03b" }
+setmocktime                      = { owner = "proxy-observed", milestone = "M1", spec = "04" }
+setnetworkactive                 = { owner = "node-absent" }
+setwalletflag                    = { owner = "wallet", milestone = "M2", spec = "05" }
+signmessage                      = { owner = "wallet", milestone = "M1", spec = "03a" }
+signmessagewithprivkey           = { owner = "gapfill", milestone = "M0", spec = "03a" }
+signrawtransactionwithkey        = { owner = "gapfill", milestone = "M0", spec = "03a" }
+signrawtransactionwithwallet     = { owner = "wallet", milestone = "M1", spec = "03a", consumers = ["lndminer"] }
+simulaterawtransaction           = { owner = "wallet", milestone = "M2", spec = "03b" }
+stop                             = { owner = "local", milestone = "M0", spec = "07" }
+submitblock                      = { owner = "proxy-observed", milestone = "M1", spec = "04" }
+submitheader                     = { owner = "proxy", milestone = "M0", spec = "01" }
+submitpackage                    = { owner = "proxy-observed", milestone = "M1", spec = "04" }
+syncwithvalidationinterfacequeue = { owner = "gapfill", milestone = "M1", spec = "04" }
+testmempoolaccept                = { owner = "proxy", milestone = "M0", spec = "01" }
+unloadwallet                     = { owner = "wallet", milestone = "M1", spec = "05", consumers = ["jmng"] }
+uptime                           = { owner = "proxy", milestone = "M0", spec = "01" }
+utxoupdatepsbt                   = { owner = "gapfill", milestone = "M0", spec = "03a" }
+validateaddress                  = { owner = "local", milestone = "M0", spec = "01" }
+verifychain                      = { owner = "node-absent" }
+verifymessage                    = { owner = "gapfill", milestone = "M0", spec = "03a" }
+verifytxoutproof                 = { owner = "gapfill", milestone = "M0", spec = "01", consumers = ["jmcs"] }
+waitforblock                     = { owner = "proxy", milestone = "M0", spec = "01" }
+waitforblockheight               = { owner = "proxy", milestone = "M0", spec = "01" }
+waitfornewblock                  = { owner = "proxy", milestone = "M0", spec = "01" }
+walletcreatefundedpsbt           = { owner = "wallet", milestone = "M1", spec = "03b", consumers = ["rln"] }
+walletdisplayaddress             = { owner = "wallet", milestone = "M3", spec = "03a" }
+walletlock                       = { owner = "wallet", milestone = "M3", spec = "03a" }
+walletpassphrase                 = { owner = "wallet", milestone = "M3", spec = "03a" }
+walletpassphrasechange           = { owner = "wallet", milestone = "M3", spec = "03a" }
+walletprocesspsbt                = { owner = "wallet", milestone = "M1", spec = "03a", consumers = ["rln"] }
