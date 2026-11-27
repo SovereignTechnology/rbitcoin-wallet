@@ -21,7 +21,11 @@ Citations follow `00-overview.md` section 11. Keys added here for client code:
 | `btcd:` | Go module `github.com/btcsuite/btcd` `v0.25.1-0.20260310163610-1c55c7c18179` |
 | `cpython:` | CPython 3.13 standard library |
 
-"Core" below means Core 32.1 at the pin. "The front" is `rbw-edge` plus `rbw-walletd` as a client sees them.
+"Core" below means Core 32.1 at the pin. "The front" is `rbw-edge`, `rbw-chain` and the wallet processes as a
+client sees them. There is one `rbw-walletd` process per loaded wallet (`00-overview.md` §9): where this document
+says a request goes "to `rbw-walletd`", it goes to the process of the wallet the request names, and wallet
+lifecycle requests (`createwallet`, `loadwallet`, `unloadwallet`, `restorewallet`, `listwallets`,
+`listwalletdir`) involve the launcher first (`07-launcher.md` §10a).
 
 **Verified by** takes one of:
 
@@ -507,7 +511,6 @@ seconds since its own start (`core:src/rpc/server.cpp:183-201`). In sidecar mode
   | `help` | answered locally, TR-073 |
   | `getrpcinfo` | answered locally, TR-074 |
   | `stop` | answered locally, TR-072; lifecycle in `07` |
-  | `getnetworkinfo` | forwarded; in the reply only the value tokens of `version` and `subversion` are replaced with the profile's, every other byte unchanged |
   | `validateaddress` | answered locally with Core's result, `error` and `error_locations` included for invalid input; never forwarded (the node omits them, `rbitcoin:docs/rpc.md:182`) |
 
   The calls the wallet must observe (`proxy-observed` in the overlay: `sendrawtransaction`, `submitpackage`,
@@ -519,18 +522,23 @@ seconds since its own start (`core:src/rpc/server.cpp:183-201`). In sidecar mode
 
 ### 6.2 Profiles
 
-- **TR-090 Dialect profile.** Each listener has one: `version`, `subversion`, and a method set (Core 32.1's
-  methods minus `node-absent`, optionally narrowed per profile). The default profile presents the pin: `version`
-  320100, as Core's `CLIENT_VERSION` = 10000 x 32 + 100 x 1 + 0 (`core:CMakeLists.txt:30-32`;
-  `core:src/clientversion.h:26-29`), and `subversion` `/Satoshi:32.1.0/` with `(<c1>; <c2>)` from `-uacomment`
-  appended inside the slashes (`core:src/clientversion.cpp:22`, `:65-70`; `core:src/init.cpp:1732-1738`). btcd
-  picks bitcoind behaviour by comparing `subversion` as a string after trimming `/Satoshi:` and `/`
-  (`btcd:rpcclient/backend_version.go:96-142`), so the node's `/rbitcoin:<semver>/` sorts below `0.19.0`; the node
-  documents that btcd then sends the pre-0.19 `allowhighfees` (`rbitcoin:docs/rpc.md:183`). The node defaults to
-  `version` 190000 and reports `protocolversion` 70016 (`rbitcoin:docs/rpc.md:18-50`, `:171`); Core 32.1 reports
-  70017 (`core:src/node/protocol_version.h:12`; `core:src/rpc/net.cpp:744-746`). `protocolversion` is not in the
-  profile and stays the node's.
-  Verified by: `probe:getnetworkinfo-fields`; `differential`.
+- **TR-090 Dialect profile; no identity of our own in RPC.** Each listener has a method set (Core 32.1's methods
+  minus `node-absent`, optionally narrowed) and a whitelist. It has no version of its own: `getnetworkinfo` is
+  not rewritten (owner's decision, 2026-11-26: our own name everywhere, the front poses as nothing). Clients
+  therefore see the node's values: `version` 190000 by default, which the node chose as an RPC shape floor so that
+  typed clients keep working, `subversion` `/rbitcoin:<semver>/`, `protocolversion` 70016
+  (`rbitcoin:docs/rpc.md:18-50`, `:171`). Core 32.1 would report 320100, `/Satoshi:32.1.0/` and 70017
+  (`core:CMakeLists.txt:30-32`; `core:src/clientversion.h:26-29`; `core:src/node/protocol_version.h:12`).
+  Consequences, stated so nobody is surprised:
+  - A client that requires a higher `version` (Liana's bitcoind backend, for example) needs the operator to raise
+    the node's own `--rpc-client-version` (managed mode: `-rbwnode-rpc_client_version=<n>`), the mechanism the
+    node documents for this (`rbitcoin:docs/rpc.md:46-50`, `:65`). Each such client is listed with its number in
+    the user documentation.
+  - btcd-based clients compare `subversion` as a string after trimming `/Satoshi:` and `/`
+    (`btcd:rpcclient/backend_version.go:96-142`), so they treat this endpoint as they treat the node: as a
+    pre-0.19 bitcoind (`rbitcoin:docs/rpc.md:183`).
+  - Neither JoinMarket implementation gates on the version (`00-overview.md` §8), so goal G8 is unaffected.
+  Verified by: `probe:getnetworkinfo-fields`; `differential (node)`.
 - **TR-091 Response profile.** Each listener has one: *strict* or *compat* (the default; `11-open-questions.md`
   Q6). Strict: every result the front builds is Core 32.1 with its defaults. Compat: strict plus the deprecated
   fields below. Explicit `-deprecatedrpc` values apply on top of either. Results passed through from the node
@@ -632,7 +640,7 @@ a client unless the last column says "inherited".
 | `stop` | `Bitcoin Core stopping` | `rbitcoin stopping` (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:704-830`) | TR-072 |
 | `help` | categorized | flat list (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:834-843`) | TR-073 |
 | `getrpcinfo` | two keys | adds `uptime`, `methods` (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:1178-1198`) | TR-074 |
-| `getnetworkinfo` | 320100, `/Satoshi:32.1.0/`, 70017 | 190000, `/rbitcoin:<v>/`, 70016 | TR-090; `protocolversion` inherited |
+| `getnetworkinfo` | 320100, `/Satoshi:32.1.0/`, 70017 | 190000, `/rbitcoin:<v>/`, 70016 | not hidden, by decision (TR-090): clients see the node's values |
 | invalid `validateaddress` | `error`, `error_locations` | `{isvalid:false}` only | TR-086 |
 | key order inside results | insertion order | sorted | inherited (TR-084) |
 | unknown Core name | `Method not found` | often `<m> is not supported (see docs/rpc.md)` | TR-080 |
@@ -747,7 +755,8 @@ Requirements:
 
 - **TR-119** `getinfo` answers -32601 `Method not found` (TR-038, TR-080; it is not a Core 32.1 method).
   Verified by: `probe:getinfo-32601`.
-- **TR-120** The default profile's `subversion` is Core's (TR-090).
+- **TR-120** `subversion` is the node's, unrewritten (TR-090): btcd-based clients behave toward this endpoint as
+  they do toward the node.
   Verified by: `probe:getnetworkinfo-fields`.
 
 ### Core's own client code and harnesses

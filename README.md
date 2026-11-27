@@ -1,4 +1,4 @@
-# rbitcoin-wallet (working name)
+# rbitcoin-wallet
 
 A Rust wallet for the [rbitcoin](https://github.com/rbitcoin-org/rbitcoin) full node that looks, to every
 client, like Bitcoin Core's `bitcoind` with its wallet, plus a Rust desktop GUI with Bitcoin-Qt's features.
@@ -46,4 +46,7 @@ python3 conformance/tools/check_probes.py
 python3 conformance/tools/gen_rpc_matrix.py
 ```
 
-License: not chosen yet (proposal: `MIT OR Apache-2.0`, as rbitcoin).
+## License
+
+Licensed under either of Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE)) or MIT license
+([LICENSE-MIT](LICENSE-MIT)) at your option. Algorithms ported from Bitcoin Core keep Bitcoin Core's MIT notice.

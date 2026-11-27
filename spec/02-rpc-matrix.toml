@@ -1208,7 +1208,7 @@ help_sha256 = "b5f7a983721f3e1777267072cedffb7a2803fae98ffc5386a15378f36d37946f"
 [[rpc]]
 name = "getnetworkinfo"
 category = "network"
-owner = "rewrite"
+owner = "proxy"
 node = "present"
 milestone = "M0"
 spec = "01"

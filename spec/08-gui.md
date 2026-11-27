@@ -23,7 +23,7 @@ These are the drafter's choices where the plan is silent. Each needs the owner's
 | D6 | Address-book deletion and changing a sending entry's address use `rbw_deleteaddressbookentry`; against real Core both are disabled with a reason. | Core has no RPC that deletes an address-book entry; Bitcoin-Qt calls `delAddressBook` (`core:src/qt/addresstablemodel.cpp:396-408`). |
 | D7 | No fee extension. The GUI recomputes Qt's smart-fee label from public RPC plus wallet settings the launcher knows (§6). | Core's `GetMinimumFeeRate` is reproducible from `estimatesmartfee`, `getmempoolinfo` and `getnetworkinfo` (`core:src/wallet/fees.cpp:26-88`). |
 | D8 | A send is previewed with `walletcreatefundedpsbt` and committed with `send` using the previewed inputs (`add_inputs=false`), change position and fee rate. | `send` stores the transaction in the wallet and broadcasts it, as `commitTransaction` does (`core:src/wallet/rpc/spend.cpp:1199-1228`); `sendrawtransaction` would bypass the wallet. |
-| D9 | The Node tab writes rbitcoin keys as `rbwnode-<key>` settings through the launcher (`07` D4) and offers "Restart node now" behind a confirmation. | The node reads its configuration only at start and has no reload: SIGHUP, SIGUSR1 and SIGUSR2 shut it down (`rbitcoin:crates/rbitcoin-node/src/run.rs:170-230`). |
+| D9 | The Node tab writes rbitcoin keys as `rbwnode-<key>` settings through the launcher (`07` D4) No restart button: a changed setting shows Qt's restart-required label and applies at the next start (owner's decision, 2026-11-26). | The node reads its configuration only at start and has no reload: SIGHUP, SIGUSR1 and SIGUSR2 shut it down (`rbitcoin:crates/rbitcoin-node/src/run.rs:170-230`). |
 | D10 | Unlocking calls `walletpassphrase` with a timeout of at most 300 s and `walletlock` when the operation ends. | Qt relocks when its unlock context ends (`core:src/qt/walletmodel.cpp:429-463`); the RPC needs a timeout (`core:src/wallet/rpc/encrypt.cpp:24`, `:64-66`). |
 | D11 | In managed mode the launcher turns on the node's health listener on loopback with `metrics`, and reports its address over the control channel. | During catch-up the node's RPC is not bound and only the health listener answers (`rbitcoin:docs/operator/operations.md:545-553`). |
 | D12 | The peer table polls at most once per second with one call in flight, not Qt's 250 ms. | The node serves 16 RPC calls in flight for every client (`rbitcoin:docs/operator/operations.md:125`); a GUI must not compete with LND or the wallet. |
@@ -200,9 +200,8 @@ Bitcoin-Qt does not restart anything when an option changes:
 
 - **GU-301** The Options dialog MUST reproduce steps 1-3 with Qt's strings and timing, for exactly the options Qt
   flags. It MUST NOT restart the node on OK. *Verified by:* `simulator: options-restart-flow`.
-- **GU-302** A restart that the user wants is Quit and start again, as in Qt. The Node tab MAY offer "Restart node
-  now" (D9); it MUST ask "The node will stop and start again. Wallets stay loaded. Continue?" and then ask the
-  launcher for a node restart, never signal the node itself. *Verified by:* `simulator: node-restart`.
+- **GU-302** A restart that the user wants is Quit and start again, as in Qt. The GUI MUST NOT offer a control
+  that restarts the node, on the Node tab or anywhere else (D9). *Verified by:* `simulator: options-restart-flow`.
 - **GU-303** In attached mode every launcher-backed option MUST be read-only with the tooltip "Set by the running
   node's own configuration." *Verified by:* `against-core: g0-g1-session`.
 

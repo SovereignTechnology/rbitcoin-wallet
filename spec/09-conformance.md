@@ -150,8 +150,13 @@ compared.
   `-walletdir` outside either program's datadir; a wallet named by absolute path. It also records, as a
   measurement, whether a third process can take an exclusive lock on a wallet Core has loaded after Core's
   `listwalletdir` (`probe:lock-drop`).
-- **CF-046** **Crash safety.** `kill -9` of `rbw-walletd` at random points during a scripted workload, then Core
+- **CF-046** **Crash safety.** `kill -9` of a wallet process at random points during a scripted workload, then Core
   must open the wallet and pass CF-041 for the operations that had been acknowledged.
+- **CF-048** **Process isolation.** With two wallets loaded: a wallet process cannot open the other wallet's
+  file or any path outside its own folder, and cannot create a socket (negative tests run inside the process
+  under its real confinement); `kill -9` of one wallet process leaves the other answering and the first
+  reported as not loaded; a wallet at an absolute path outside the walletdir loads, backs up to an arbitrary
+  destination and restores from an arbitrary source exactly as Core does.
 - **CF-047** **Encryption.** A wallet encrypted by either side unlocks with the same passphrase on the other;
   `walletpassphrasechange` on one side is honoured by the other.
 

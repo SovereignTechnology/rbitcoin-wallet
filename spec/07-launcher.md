@@ -9,7 +9,7 @@ another file.
 - reads Core's command line, `bitcoin.conf` and `settings.json` with Core's rules (§2);
 - gives every option `bitcoind` 32.1 registers one of four dispositions (§3);
 - starts `rbitcoin-node` (managed mode, §4) or attaches to one something else runs (sidecar mode, §5);
-- starts `rbw-edge` and `rbw-walletd` and is their parent (`00-overview.md` §9);
+- starts `rbw-edge`, `rbw-chain` and one `rbw-walletd` per loaded wallet, and is their parent (`00-overview.md` §9; §10a);
 - owns the datadir, its `.lock`, `bitcoind.pid`, `debug.log` and `settings.json` (§6);
 - is the only process that runs external commands (§7, `06-security.md` SE-012);
 - in a separate build, carries the test-only differences Core's functional tests need (§8).
@@ -24,7 +24,7 @@ These are the drafter's choices where the plan is silent. Each needs the owner's
 | # | Decision | Why |
 |---|---|---|
 | D1 | `CLIENT_NAME` is a build constant holding our product name, never "Bitcoin Core". Text that Core builds from `CLIENT_NAME` is built the same way from ours. | Core's own tests read the name from the framework's `config.ini`, not from a literal (`core:test/functional/feature_filelock.py:32-37`, `core:test/functional/feature_settings.py:47`, `core:test/functional/interface_bitcoin_cli.py:439-442`, `core:test/functional/wallet_multiwallet.py:258`). The product name itself is an open question. |
-| D2 | `-version` prints Core's first-line shape with the pinned version, `<CLIENT_NAME> daemon version v32.1.0 bitcoind`; our own version follows on the next line. | Harnesses parse that line (`core:test/functional/tool_bitcoin.py:108-110`); the default dialect profile presents the pin (plan, "Dialect profiles"). |
+| D2 | `-version` prints Core's first-line SHAPE with our own name and our own version: `rbitcoin-wallet daemon version v<our version> bitcoind`, then a line naming the Core RPC level it implements (32.1). Decided by the owner on 2026-11-26: our own identity everywhere, nothing poses as Bitcoin Core. | A harness that reads a Core version out of that line will read ours; that is accepted. The conformance build (D13) prints the pinned Core version where one of Core's own tests parses it. |
 | D3 | Launcher-only options use a `-rbw` prefix and never shadow a Core name (§2.4). | Mirrors the `rbw_` RPC namespace rule (plan). |
 | D4 | rbitcoin's own settings are reachable as `-rbwnode-<key>` options generated from the versioned key table, so they follow Core's precedence like any other option. | One precedence model for the command line, `bitcoin.conf`, `settings.json` and the GUI's Node tab. |
 | D5 | The managed node's datadir is `<net datadir>/rbitcoin/`. | The node wants one datadir per network and never adds a per-network directory (`rbitcoin:docs/operator/operations.md:354`). |
@@ -91,7 +91,7 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
   and exit status 1, including the loose-token message. *Verified by:* `test/functional/feature_config_args.py`,
   `test/functional/feature_help.py`, `probe:core-parse-errors`.
 - **LA-002** `-version` and `-help` MUST print to stdout and exit 0 before reading any datadir. The first line is
-  `<CLIENT_NAME> daemon version v32.1.0 bitcoind` (D1, D2); the last word is always `bitcoind`. The help text
+  `<CLIENT_NAME> daemon version v<our version> bitcoind` (D1, D2); the last word is always `bitcoind`. The help text
   lists Core's options in Core's groups and order (`core:src/common/args.cpp:720-810`), adds an `-rbw` group, and
   SHOULD append a bracketed note to each refused or no-effect option. *Verified by:*
   `test/functional/feature_help.py`, `test/functional/tool_bitcoin.py`, `probe:core-version-text`.
@@ -196,7 +196,6 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
 | `-rbwnodecookiefile=<path>`, `-rbwnodetokenfile=<path>` | sidecar | the node's TCP credential file (Core cookie or Bearer token); read at start |
 | `-rbwnodehealth=<ip>:<port>` | sidecar | the node's health listener, optional |
 | `-rbwcontrolfd=<n>` | both | an inherited descriptor from the GUI (§10) |
-| `-rbwwalletroot=<dir>` (repeatable) | both | a directory outside the walletdir under which a wallet named by absolute path may be loaded; without it such a wallet is refused (`06-security.md` SE-053) |
 | `-rbwforcejournal=<wallet>` | both | open this wallet although its `wallet.dat-journal` exists and is not ours, after the operator has confirmed no other program has it open (`05-wallet-file-format.md` WF-171). One wallet per use; never a default |
 | `-rbwallownetfs` | both | accept wallets on network and FUSE filesystems, where the lock test cannot see another host (`05-wallet-file-format.md` WF-174). Needed in Kata guests, whose shared directories are virtiofs |
 
@@ -782,6 +781,48 @@ non-default datadir.
 - **LA-187** GUI-only settings MUST live under our product's name, never under Qt's `Bitcoin` organization, so the
   two GUIs never share or clobber them. *Verified by:* `probe:qt-settings-shapes`.
 
+## 10a. Wallet processes and the chain process
+
+Decided by the owner on 2026-11-26: one `rbw-walletd` process per loaded wallet, each confined to its wallet's
+own folder, and one shared `rbw-chain` process that follows the node (`00-overview.md` §9; `06-security.md`
+SE-014, SE-015; `04-chain-sync.md` §2a). The launcher is what makes that work.
+
+- **LA-200** The launcher starts one `rbw-chain` process after the node link is known, and before any wallet
+  process. *Verified by:* `simulator: process-tree`.
+- **LA-201** A wallet process is started for exactly one wallet folder: at startup for every `-wallet=` and every
+  load-on-startup entry of `settings.json`, and at run time for `createwallet`, `loadwallet`, `restorewallet` and
+  `migratewallet`. It is stopped at `unloadwallet` and at shutdown, after it has closed its wallet cleanly.
+  *Verified by:* `test/functional/wallet_multiwallet.py`, `test/functional/wallet_startup.py`.
+- **LA-202** The launcher resolves a wallet name to its folder with Core's rules and Core's error texts
+  (`05-wallet-file-format.md` §1.2): names relative to the walletdir, names with `/`, absolute paths, the default
+  wallet. It answers "already loaded" (-35), "does not exist" (-18) and "already exists" (-4) itself, before any
+  process is started, and it holds the table of loaded wallets that `listwallets` reports. `listwalletdir` is
+  answered by the launcher walking the walletdir; it is a different process from every lock holder, so its
+  inspection of wallet files cannot release a wallet's lock. *Verified by:*
+  `test/functional/wallet_multiwallet.py`, `test/functional/wallet_createwallet.py`.
+- **LA-203** The edge reads only the wallet name and the load-on-startup flag out of a lifecycle request and asks
+  the launcher to start or stop the process. The request itself, with any passphrase, goes from the edge to the
+  new wallet process and nowhere else; the launcher never sees it (`06-security.md` SE-010). *Verified by:*
+  `probe:no-secret-on-argv`, `probe:launcher-sees-no-params` *(edge)*.
+- **LA-204** A wallet process is started with: three inherited descriptors (to the edge, to `rbw-chain`, to the
+  launcher's broker), its wallet folder as its only writable path, no network, an empty environment, and nothing
+  secret on its argv. Confinement is applied before the wallet file is read. *Verified by:*
+  `probe:no-secret-on-argv`, `09-conformance.md` CF-048.
+- **LA-205** `backupwallet <destination>`: the wallet process writes the backup inside its own folder and the
+  launcher moves it to the destination with Core's error behaviour for an unwritable or existing destination.
+  `restorewallet <name> <source>`: the launcher copies the source into the new wallet's folder, then starts the
+  process, which runs the hostile-file checks before opening it. *Verified by:*
+  `test/functional/wallet_backup.py`.
+- **LA-206** If a wallet process exits unexpectedly, the launcher records it, that wallet is reported as not
+  loaded (-18 for its RPCs, absent from `listwallets`), every other wallet keeps working, and the process is not
+  restarted automatically: an unexpected exit may mean a damaged file, and the next `loadwallet` runs the full
+  open checks. *Verified by:* `09-conformance.md` CF-048.
+- **LA-207** Shutdown order extends LA-010: wallet processes close their wallets and exit, then `rbw-chain`, then
+  the edge, then (managed mode) the node. *Verified by:* `test/functional/feature_shutdown.py`.
+- **LA-208** The number of wallet processes is bounded by a launcher option with a default high enough for
+  Core's own tests; reaching it fails `loadwallet` with a documented error. *Verified by:*
+  `test/functional/wallet_multiwallet.py`.
+
 ## 11. Differences from the plan
 
 Found in source while writing this document. The plan is not edited; each item needs the owner's decision.
@@ -954,7 +995,7 @@ Nothing below is used as a normative fact; each is a reason a requirement names 
 16. Whether Core applies any timeout to a signer call; none was found in `core:src/common/run_command.cpp`.
 17. Whether the node raises a warning string for the cases Core's `-alertnotify` covers (unknown version
     bits), which LA-124 needs.
-18. The final product name for `CLIENT_NAME` (D1): an open question for the owner.
+18. Closed: `CLIENT_NAME` is `rbitcoin-wallet` (owner's decision, 2026-11-26).
 19. Which of the fields LA-083 would check the node reports (`getnetworkinfo.networks[].proxy` and `reachable`,
     `localrelay`, `getblockchaininfo.pruned`, `getindexinfo`), and that Core's `localrelay` is false under
     `-blocksonly`.

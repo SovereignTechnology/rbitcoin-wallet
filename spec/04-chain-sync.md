@@ -2,7 +2,7 @@
 
 Core's wallet lives inside the node: it is called synchronously for every block and every mempool change, and its
 RPCs can wait until the wallet has caught up with validation. `04a-core-wallet-chain-contract.md` states that
-contract item by item. This document says how `rbw-walletd` meets each item from the outside, over the node's
+contract item by item. This document says how the wallet meets each item from the outside, over the node's
 JSON-RPC, and where it cannot be exact, what the stated bound is.
 
 This is the main technical risk of the project. A wallet that is one block or one mempool transaction behind when
@@ -54,6 +54,29 @@ The follower discovers what the node can do when it attaches and again after eve
   (`04a` startup-attach section; `05` application id). Verified by: Core `wallet_crosschain.py`.
 - **CS-003** `getblockchaininfo.pruned` and `pruneheight` MUST be re-read whenever a block fetch fails with the
   pruned error, never cached across it.
+
+## 2a. Where the follower runs
+
+There is one wallet process per loaded wallet, and none of them has network access (`00` §9, `06` §3). The node
+is followed once, by one process, for all of them.
+
+- **CS-005** One `rbw-chain` process holds the only node link used for chain following. It keeps the header
+  chain it has walked, a bounded cache of block bodies and filters, and the mempool's txid set with the
+  transactions it has fetched. It holds no wallet data: no descriptor, script, key, label or balance.
+- **CS-006** A wallet process receives from `rbw-chain`, over a socketpair set up by the launcher: tip changes as
+  a chain of hashes from the fork point, block bodies in order, mempool additions and removals, and the answers
+  to its own queries (a block or filter by hash for a rescan, coins by outpoint, mempool spenders of outpoints,
+  fee estimates, node policy values, the node's clock).
+- **CS-007** Matching against a wallet's scripts happens only in that wallet's process. `rbw-chain` sends every
+  new block and every new mempool transaction to every wallet process, so it does not learn which mattered. From
+  a wallet process it learns only what that process asks about: outpoints, txids and block ranges. It MUST NOT
+  log them.
+- **CS-008** The barrier (§7) is a request from a wallet process to `rbw-chain`: "bring me to the node's current
+  tip and mempool". `rbw-chain` makes the node calls of §4 and §6 once, however many wallets ask at the same
+  moment, and each wallet process applies the result in order before it answers its RPC.
+
+Everywhere below, "the follower" is `rbw-chain` for what is fetched from the node and the wallet's own process
+for what is applied to the wallet.
 
 ## 3. State
 
@@ -203,7 +226,7 @@ sources, used together.
 
 - **CS-050** A transaction the wallet creates is committed to the wallet file first and then submitted, as Core
   does (`03b` commit and broadcast). A transaction a client submits through the front (`sendrawtransaction`,
-  `submitpackage`) is handed to the wallet by the edge after the node accepts it and before the client receives
+  `submitpackage`) is handed, through `rbw-chain`, to every loaded wallet's process after the node accepts it and before the client receives
   the reply. Verified by: Core `wallet_basic.py`, `wallet_balance.py` (they read wallet state immediately after
   `sendrawtransaction`).
 
@@ -267,7 +290,8 @@ A payment to the wallet submitted by someone else can only be found by looking a
 Core's wallet RPCs that read chain-dependent state first wait until the wallet has processed the node's current
 tip (`04a` synchronisation section names the function and the RPCs that call it).
 
-- **CS-060** For exactly the RPCs Core guards this way, `rbw-walletd` MUST, before computing the answer:
+- **CS-060** For exactly the RPCs Core guards this way, the wallet's process MUST, through `rbw-chain` (§2a),
+  before computing the answer:
   1. read `getbestblockhash`;
   2. if it differs from the live cursor, follow the tip to it (§4);
   3. reconcile the mempool: §6.1 is already applied, §6.2 always, §6.3 in exact mode;
@@ -278,7 +302,7 @@ tip (`04a` synchronisation section names the function and the RPCs that call it)
   Verified by: the Core functional tranche (nearly every test mines and then reads); the fault-injection proxy.
 - **CS-061** For proxied calls on the rewrite list that change what the wallet should see (`sendrawtransaction`,
   `submitpackage`, `generate`, `generatetoaddress`, `generatetodescriptor`, `generateblock`, `submitblock`,
-  `invalidateblock`, `reconsiderblock`), the edge MUST hold the node's reply until the wallet process confirms it
+  `invalidateblock`, `reconsiderblock`), the edge MUST hold the node's reply until `rbw-chain` reports that every loaded wallet's process
   has processed the effect, then forward the reply unchanged. A client may therefore assume, as with Core, that a
   wallet call made after the reply sees it.
 - **CS-062** `syncwithvalidationinterfacequeue` (hidden, used by Core's tests) is answered by the front: tip
@@ -310,7 +334,7 @@ tip (`04a` synchronisation section names the function and the RPCs that call it)
 
 ## 9. Living inside the node's limits
 
-- **CS-080** `rbw-walletd` keeps at most `NODE_INFLIGHT` requests in flight against the node (default 4 of the
+- **CS-080** `rbw-chain` keeps at most `NODE_INFLIGHT` requests in flight against the node (default 4 of the
   node's 16 slots) across all wallets, and one of its own node connections is reserved for barrier calls, which
   rescans and the background mempool load may not use. This reserves nothing inside the node: its queue is
   shared with every other client. When the node answers HTTP 503 `Work queue depth exceeded`, a barrier call is
@@ -322,8 +346,8 @@ tip (`04a` synchronisation section names the function and the RPCs that call it)
   the connection for long.
 - **CS-082** The follower reaches the node over its unix socket when co-located (no credential, and a connection
   cap separate from TCP clients); TCP with the Bearer token otherwise (`01-transport.md`, node link).
-- **CS-083** The wallet process never sends a descriptor, a key or an address of its own to the node. Its calls
-  carry block hashes, heights, txids and outpoints. Outpoints are a disclosure, stated as such: the calls of §6.2
+- **CS-083** No descriptor, key or address of a wallet ever reaches the node: wallet processes do not talk to
+  the node at all, and `rbw-chain`'s calls carry block hashes, heights, txids and outpoints. Outpoints are a disclosure, stated as such: the calls of §6.2
   and Core's coin lookups hand the node the wallet's unspent outpoints, and a node that logs RPC calls with their
   parameters (`--api-log`) thereby records which coins the wallet holds (`06` SE-001). In managed mode the launcher
   never enables that log. The optional `SHINDEX` accelerators additionally send script hashes of wallet scripts;
@@ -339,8 +363,8 @@ tip (`04a` synchronisation section names the function and the RPCs that call it)
 ## 10. Clock
 
 - **CS-090** The wallet's clock is the node's clock for everything Core takes from mockable time (`04a` clock
-  section). When a `setmocktime` or `mockscheduler` call passes through the edge (regtest only on this node), the
-  wallet process applies the same value before the reply is forwarded.
+  section). When a `setmocktime` or `mockscheduler` call passes through the edge (regtest only on this node),
+  every wallet process applies the same value before the reply is forwarded.
 
 ## 11. What is exact and what is bounded
 

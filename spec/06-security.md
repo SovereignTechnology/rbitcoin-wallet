@@ -48,32 +48,53 @@ tests assert on may be written to the test datadir's `debug.log`. Conformance mo
 
 ```
 rbw-edge      network-facing. Parses HTTP and the JSON-RPC envelope, authenticates, applies the whitelist,
-              routes. Holds: listening sockets, client credentials, the node link for proxied calls.
-              Holds NO wallet data.
-rbw-walletd   Holds the wallet files, the engine, the follower, keys. Receives only authenticated requests
-              from the edge over an inherited socketpair. Never listens. Never runs a command.
-rbw-launcher  Parent of both. Reads configuration, starts and stops children, and is the only process that
-              runs external commands (notify hooks, the external signer).
+              routes. Holds: listening sockets, client credentials, a node link for proxied calls, one socket
+              to each loaded wallet's process. Holds NO wallet data.
+rbw-chain     follows the node for every wallet: tip, blocks, filters, mempool. Holds the node link for that
+              and a cache. Holds NO wallet data and no keys. Never listens. Never runs a command.
+rbw-walletd   one process per loaded wallet. Holds that wallet's files, its engine and its keys. Confined to
+              that wallet's own folder. No network at all. Receives only authenticated requests from the edge
+              and chain data from rbw-chain, over inherited socketpairs. Never listens. Never runs a command.
+rbw-launcher  parent of all. Reads configuration, resolves wallet names to paths, starts and stops children
+              (a wallet process per wallet), and is the only process that runs external commands (notify
+              hooks, the external signer).
 ```
 
 - **SE-010** `rbw-edge` MUST NOT open any wallet file, and no wallet data (descriptor, address, key, label,
   transaction) may be held in it beyond the bytes of the request and reply in flight. It does not parse the
   parameters of wallet methods: it forwards the authenticated request with an identity envelope (authenticated
-  user, source address, listener profile, wallet name from the path).
-- **SE-011** `rbw-walletd` MUST NOT create a listening socket, and MUST NOT execute a program. Its only
-  connections are the socketpair to the edge, the node link, and the socket to the launcher's exec broker.
+  user, source address, listener profile, wallet name from the path). The one exception is the wallet-lifecycle
+  methods (`createwallet`, `loadwallet`, `unloadwallet`, `restorewallet`, `migratewallet`), from which it reads
+  the wallet name and the load-on-startup flag so the launcher can start or stop the right process; the full
+  request, passphrase included, still goes only to that wallet's process.
+- **SE-011** A wallet process MUST NOT create a socket of any kind, MUST NOT execute a program, and MUST NOT open
+  a path outside its own wallet folder. Its only channels are three descriptors inherited at start: to the
+  edge, to `rbw-chain`, and to the launcher's broker.
+- **SE-014** One wallet process serves exactly one wallet (decision of 2026-11-26). The launcher starts it for
+  the folder Core's rules resolve the wallet name to (`05` §1.2), wherever on disk that is, and the process is
+  confined to that folder before it reads a byte of it. Consequences: any path Core accepts works; a flaw
+  exploited through one wallet's data reaches neither another wallet nor anything else on disk; one wallet's
+  crash does not stop the others; and because the lock holder is a process that opens the file exactly once,
+  nothing in our own software can drop that lock by inspecting wallet directories (the launcher lists them from
+  another process). Verified by: `09` CF-048.
+- **SE-015** `rbw-chain` holds no wallet data. It sends every block and every mempool transaction to every
+  wallet process and so does not learn which ones mattered; what it does learn from a wallet process (outpoints,
+  txids, block ranges) it MUST NOT log (`04` CS-007).
 - **SE-012** External commands (`-walletnotify`, `-blocknotify`, `-startupnotify`, `-shutdownnotify`,
   `-alertnotify`, `-signer`) run only in `rbw-launcher`, with the hardening of `07-launcher.md`. The wallet
   process asks; the launcher runs.
-- **SE-013** The protocol between edge and wallet process is the Core JSON-RPC request itself plus the envelope,
+- **SE-013** The protocol between the edge and a wallet process is the Core JSON-RPC request itself plus the envelope,
   using the shared `rbw-rpc-model` types. There is no second, private wallet API to design, fuzz and keep in step.
 
 **What the split buys.** All parsing of unauthenticated input happens in a process with nothing worth stealing.
-A memory-disclosure or logic bug in the HTTP layer cannot reach keys, descriptors or addresses. The process that
-holds keys has no listening socket and cannot be made to run a program.
+A memory-disclosure or logic bug in the HTTP layer cannot reach keys, descriptors or addresses. A process that
+holds keys has no socket at all, cannot be made to run a program, and can touch one wallet's folder and nothing
+else. The process that talks to the node holds no wallet data.
 
 **What it does not buy, stated plainly:**
 
+- A wallet process still holds its own wallet's keys: confinement limits how far damage spreads, not what a
+  wallet's own process can do with its own wallet.
 - It does nothing against adversary C. A holder of full RPC credentials is, by Core's design, the wallet's owner.
 - The passphrase of an encrypted wallet passes through `rbw-edge` in the body of `walletpassphrase`. Core's RPC
   defines it that way. A compromised edge can capture it.
@@ -114,7 +135,7 @@ separate program.
 
 ## 6. The node link
 
-- **SE-040** In managed mode and whenever co-located, the wallet reaches the node over the node's unix socket,
+- **SE-040** In managed mode and whenever co-located, `rbw-chain` and `rbw-edge` reach the node over the node's unix socket,
   whose protection is its file mode (`rbitcoin:docs/rpc.md:56-57`). No node credential then exists to leak.
 - **SE-041** Over TCP the Bearer token is read from its file by the process that needs it, never passed in
   argv or environment, and never logged.
@@ -129,13 +150,13 @@ separate program.
 
 Partial mitigations, applied where the platform supports them, and described to users as partial.
 
-| Mechanism | `rbw-edge` | `rbw-walletd` |
-|---|---|---|
-| Filesystem (landlock) | read: its config and cookie directory | read-write: the walletdir and its own state directory; nothing else |
-| System calls (seccomp) | no `execve` | no `execve`, no `listen`/`accept`, no `ptrace` |
-| Not dumpable, no core dumps | yes | yes |
-| Locked memory for secrets | n/a | best effort (`mlock`), with zeroize on drop |
-| Network | listen addresses and the node link | the node link only |
+| Mechanism | `rbw-edge` | `rbw-chain` | `rbw-walletd` (each) |
+|---|---|---|---|
+| Filesystem (landlock) | read: its config and cookie directory | read-write: its cache directory | read-write: its own wallet folder; nothing else |
+| System calls (seccomp) | no `execve` | no `execve`, no `listen`/`accept` | no `execve`, no `socket`, no `ptrace` |
+| Not dumpable, no core dumps | yes | yes | yes |
+| Locked memory for secrets | n/a | n/a | best effort (`mlock`), with zeroize on drop |
+| Network | listen addresses and the node link | the node link only | none |
 
 - **SE-050** First-party crates are `#![forbid(unsafe_code)]`. The containment calls come from vetted crates, or
   from one small first-party crate that is the only place `unsafe` is permitted, reviewed line by line.
@@ -143,13 +164,11 @@ Partial mitigations, applied where the platform supports them, and described to 
   (`crate:secp256k1-0.29.1/src/key.rs:57-58`, `crate:bitcoin-0.32.102/src/bip32.rs:72-74`), so copies can remain
   on the stack and in registers after the owning value is cleared.
 - **SE-053** Core accepts wallet names that are absolute paths, writes `backupwallet` to any destination and
-  reads `restorewallet` from any source (`05` §1). `rbw-walletd` cannot reach such paths under the filesystem
-  rule above, and must not be given the whole filesystem to match Core. Backup destinations and restore sources
-  are therefore handled by the launcher: the wallet process writes a backup into its own state directory and the
-  launcher moves it to the destination; the launcher copies a restore source into the walletdir, where the
-  hostile-file checks apply before it is opened. A wallet at an absolute path outside the walletdir is loadable
-  only under a directory the operator named at start; otherwise the call fails with a documented error that Core
-  does not have. This is a deliberate deviation and is listed in `11-open-questions.md`.
+  reads `restorewallet` from any source (`05` §1). All three work as in Core without widening any wallet
+  process: a wallet at any path gets its own process confined to that path's folder (SE-014); a backup is
+  written by the wallet process inside its own folder and moved to the destination by the launcher; a restore
+  source is copied by the launcher into the new wallet's folder, where the hostile-file checks (`05` WF-173) run
+  before the file is opened.
 - **SE-052** The shipped systemd unit adds the usual sandboxing directives and restricts `rbw-walletd`'s network
   to the node address. Platforms without these mechanisms run without them and say so at startup.
 

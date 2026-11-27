@@ -7,7 +7,8 @@
 #   wallet          answered by rbw-walletd
 #   gapfill         the node lacks it; answered by the front itself (tier T2)
 #   local           the node has a method of this name, but the front answers itself and never forwards
-#   rewrite         forwarded to the node; named fields of the reply are replaced (01 TR-086)
+#   rewrite         forwarded to the node; named fields of the reply are replaced. Unused since the decision
+#                   of 2026-11-26 not to rewrite getnetworkinfo (01 TR-090); kept for the generator.
 #   proxy           forwarded; the node's result or error value is returned byte for byte
 #   proxy-observed  as proxy, and the reply is held until the wallet has processed the effect
 #                   (04-chain-sync.md CS-061, CS-090)
@@ -105,7 +106,7 @@ getmempoolinfo                   = { owner = "proxy", milestone = "M0", spec = "
 getmininginfo                    = { owner = "proxy", milestone = "M0", spec = "01" }
 getnettotals                     = { owner = "proxy", milestone = "M0", spec = "01" }
 getnetworkhashps                 = { owner = "proxy", milestone = "M0", spec = "01" }
-getnetworkinfo                   = { owner = "rewrite", milestone = "M0", spec = "01" }
+getnetworkinfo                   = { owner = "proxy", milestone = "M0", spec = "01" }
 getnewaddress                    = { owner = "wallet", milestone = "M1", spec = "03a", consumers = ["harness", "lndminer"] }
 getnodeaddresses                 = { owner = "proxy", milestone = "M0", spec = "01" }
 getopenrpcinfo                   = { owner = "gapfill", milestone = "M0", spec = "01" }

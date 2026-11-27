@@ -22,7 +22,8 @@ the PSBT utilities, message sign/verify, `gettxoutproof`, `verifytxoutproof`), `
 parser and printer, the PSBT module, the conformance runner and inventory with every wallet test listed as
 `skip not-yet`.
 
-**Decides:** the first supported rbitcoin release and the versioned table of its conf keys.
+**Targets:** rbitcoin 0.10.0 as the first supported release (decided 2026-11-26; built against master until it
+ships), with the versioned table of its conf keys.
 
 **Exit gate:**
 - Transparency (CF-010): the node's own `run` functional tests stay green through the front.
@@ -35,7 +36,8 @@ parser and printer, the PSBT module, the conformance runner and inventory with e
 
 ## M1 Regtest and signet hot wallet (mainnet keys refused)
 
-**Builds:** `rbw-walletd`: Core wallet file reading and writing with the safety rails, the key model and
+**Builds:** `rbw-chain` (the shared follower) and `rbw-walletd` (one confined process per loaded wallet, started
+and stopped by the launcher): Core wallet file reading and writing with the safety rails, the key model and
 keypool, the follower and the barrier, wallet transactions and balances, coin selection, fees, signing, labels,
 locked coins, multi-wallet lifecycle, backup and restore, `settings.json` load-on-startup. Unencrypted wallets
 only. The mainnet-keys gate (`06` SE-082) is compiled in.
@@ -61,7 +63,11 @@ plus `listdescriptors`, `rescanblockchain`, `abortrescan`, `listtransactions`, `
 - Consumer labs: Rust harnesses that spawn `bitcoind`; bisq-musig testenv without the faucet shim; cdk,
   ldk-server and rust-lightning integration tests.
 - Secret canaries (CF-090) clean.
+- Process isolation (CF-048).
 - No custody risk: private keys exist only on regtest and signet.
+
+**After the gate:** the repository goes public (GitHub and a Nostr origin beside the private GitLab), under the
+name `rbitcoin-wallet` and the license `MIT OR Apache-2.0` (decided 2026-11-26).
 
 ## M2 Watch-only on mainnet
 
@@ -89,8 +95,8 @@ remaining listing and label RPCs, the reorg journal for `listsinceblock`.
 
 **Builds:** wallet encryption byte-compatible with Core (`encryptwallet`, `walletpassphrase`, `walletlock`,
 `walletpassphrasechange`), `psbtbumpfee`, `sendall`, `gethdkeys`, `createwalletdescriptor`, taproot script-path
-and miniscript signing, MuSig2 as far as the pin has it, the external signer (HWI) and, if wanted, `rbw-signer`;
-then the ZMQ publisher. Late and optional: legacy-RPC emulation, BDB migration, an `rbw-cli` drop-in for
+and miniscript signing, MuSig2 as far as the pin has it, the external signer (HWI) and `rbw-signer` (the
+software signer behind the same protocol; decided 2026-11-26); then the ZMQ publisher. Late and optional: legacy-RPC emulation, BDB migration, an `rbw-cli` drop-in for
 `bitcoin-cli`.
 
 **Exit gate:**
@@ -102,7 +108,7 @@ then the ZMQ publisher. Late and optional: legacy-RPC emulation, BDB migration, 
   `wallet_deprecated_rbf`, the wallet parts of `rpc_psbt`; `interface_zmq` when the publisher lands.
 - Encryption oracle CF-047; the full oracle-4 set for encrypted wallets.
 - External-signer lab with device emulators.
-- Outside review of `rbw-walletd`, the file format code and the signing path, with findings closed or accepted
+- Outside review of the wallet process, `rbw-signer`, the file format code and the signing path, with findings closed or accepted
   in writing by the owner.
 - A canary: a small mainnet hot wallet run for 30 days beside a Core wallet with the same keys.
 - Only then is the mainnet-keys gate lifted, by a recorded release decision.

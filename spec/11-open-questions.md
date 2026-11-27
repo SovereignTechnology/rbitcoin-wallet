@@ -2,40 +2,59 @@
 
 What is not decided, who decides it, and what waits on it. Settled decisions are in `00-overview.md` §7.
 
-## 1. For the maintainer
+## 1. Decided on 2026-11-26
+
+The maintainer answered these as multiple-choice questions. They are recorded in `00-overview.md` §7 and written into
+the documents named.
+
+| Was | Question | Answer | Where it lands |
+|---|---|---|---|
+| Q1 | Name | `rbitcoin-wallet`, for good | `07` D1; README |
+| Q2 | License | `MIT OR Apache-2.0` | `LICENSE-MIT`, `LICENSE-APACHE` |
+| Q3 | When public | after M1's exit gate | `10` M1 |
+| Q4 | `rbw-signer` | yes, in M3 | `10` M3; `06` §4 |
+| Q5 | First supported rbitcoin release | 0.10.0 when it ships | `10` M0 |
+| Q6 | Deprecated fields by default | included (compat profile); strict for Core's own tests | `01` TR-091 |
+| D-a | Identity on the wallet port | our own name everywhere; `getnetworkinfo` is not rewritten, so clients see the node's own number (190000 unless raised with the node's `--rpc-client-version`) and the node's `subversion`. Chosen knowing that version-gated clients then need that node flag raised | `01` TR-090; `07` D2 |
+| D-b | Core's `-prune` | mapped to the node's witness pruning for 550 or more, with a warning | `07` D11 |
+| D-f | "Restart node now" button | no; Bitcoin-Qt's restart-required flow only | `08` D9, GU-302 |
+| D-m | Wallets at any path | one wallet process per loaded wallet, each confined to its wallet's folder ("most secure"); any path then works as in Core | `00` §9; `06` SE-014; `07` §10a; `04` §2a |
+| D-k | Our reader stricter than Core | kept as drafted | `05` §10 |
+| C1 | The Core 32.1 lock finding | report publicly and submit a fix at the same time | §2.1 |
+| U1-U7 | Requests to rbitcoin | prepare and file all four groups | §2 |
+| | Feature parity with Go wallets or nodes | not wanted, as long as JoinMarket and joinmarket-ng use the wallet natively | `00` G8, N8 |
+| | Next step | plan M0, then build it | `10` M0 |
+
+## 1a. Still open
 
 | # | Question | Default if no answer | Blocks |
 |---|---|---|---|
-| Q1 | **Name.** `rbitcoin-wallet` is a working name. rbitcoin's maintainers state a wallet and a GUI are not part of their project, so a public name built on theirs may read as an official component. | keep the working name while private | going public |
-| Q2 | **License.** Proposal: `MIT OR Apache-2.0`, as rbitcoin. Ported algorithms come from Bitcoin Core (MIT) and keep its notice. iced is MIT. | the proposal | first public push |
-| Q3 | **When it goes public,** and whether to offer rbitcoin a row for this project in its `docs/wallets.md`. | private until asked | nothing |
-| Q4 | **`rbw-signer`:** build the software signer behind Core's external-signer protocol in M3 (`06` §4)? It is the only arrangement that keeps keys out of the wallet process on a server. | spec it, decide at M2's end | M3 scope |
-| Q5 | **First supported rbitcoin release.** The spec cites master at `0e2d21f19`; the last published release is 0.9.2 and lacks facts the design uses (`mempool_sequence`, `logging`, the fatal unknown-conf-key rule). Target 0.10.0 when it ships? | 0.10.0 | M0 |
-| Q6 | **Compat profile as the default.** The default response profile adds deprecated fields Core 32.1 no longer sends unless asked (`01`). Agreed as default, with strict for Core's own tests? | yes | M0 |
 | Q7 | **Outside review** for M3: who, and with what budget. | decide at M2's end | lifting the mainnet-keys gate |
+| Q8 | Whether to offer rbitcoin a row for this project in its `docs/wallets.md` once it is public. | ask when M1 is done | nothing |
 
 ## 2. Upstream asks (rbitcoin)
 
-Each is something the design works without, at a stated cost. Each is filed only on the maintainer's go, one at a time,
-after a duplicate check, with a reproduction on current master.
+Each is something the design works without, at a stated cost. On 2026-11-26 the maintainer asked for all of them to be
+prepared and filed: each after a duplicate check, with a reproduction on current master, posted from his GitHub
+account. The status of each is kept in this table.
 
-| # | Ask | What it would buy | Cost of not having it |
-|---|---|---|---|
-| U1 | `mempool_sequence` on `getmempoolinfo`, or a long-poll that returns when the mempool changes | a cheap "has anything changed" test at the barrier | third parties' unconfirmed payments are bounded-stale on large pools (`04` §6.3) |
-| U2 | An "added" feed beside `/mempool/removed`, or a delta-since-sequence call | mempool tracking by delta | the wallet diffs whole txid lists |
-| U3 | A current-tip argument on `waitfornewblock` (Core has one) | one long-poll that cannot miss a block | we use `waitforblockheight` plus a timer (`04` §4.1) |
-| U4 | `setban`, `listbanned`, `clearbanned` | Bitcoin-Qt's peer ban actions | shown disabled in the GUI |
-| U5 | `setnetworkactive` | Bitcoin-Qt's network on/off toggle | shown disabled |
-| U6 | The scripthash index in `getindexinfo` | capability detection without probing Electrum or Esplora | a probe query at attach |
-| U7 | A machine-readable description of the node's flags and conf keys (name, type, default) | the GUI's settings table generated instead of hand-kept per release | a hand-kept, versioned table (`07`, `08`) |
+| # | Ask | What it would buy | Cost of not having it | Status |
+|---|---|---|---|---|
+| U1 | `mempool_sequence` on `getmempoolinfo`, or a long-poll that returns when the mempool changes | a cheap "has anything changed" test at the barrier | third parties' unconfirmed payments are bounded-stale on large pools (`04` §6.3) | to prepare |
+| U2 | An "added" feed beside `/mempool/removed`, or a delta-since-sequence call | mempool tracking by delta | the wallet diffs whole txid lists | to prepare |
+| U3 | A current-tip argument on `waitfornewblock` (Core has one) | one long-poll that cannot miss a block | we use `waitforblockheight` plus a timer (`04` §4.1) | to prepare |
+| U4 | `setban`, `listbanned`, `clearbanned` | Bitcoin-Qt's peer ban actions | shown disabled in the GUI | to prepare |
+| U5 | `setnetworkactive` | Bitcoin-Qt's network on/off toggle | shown disabled | to prepare |
+| U6 | The scripthash index in `getindexinfo` | capability detection without probing Electrum or Esplora | a probe query at attach | to prepare |
+| U7 | A machine-readable description of the node's flags and conf keys (name, type, default) | the GUI's settings table generated instead of hand-kept per release | a hand-kept, versioned table (`07`, `08`) | to prepare |
 
 Not asked for, by decision: a wallet, ZMQ, or anything the maintainers have called out of scope.
 
-### 2.1 A possible report to Bitcoin Core
+### 2.1 A report to Bitcoin Core
 
 | # | Observation | Evidence | Status |
 |---|---|---|---|
-| C1 | Bitcoin Core 32.1 drops its own lock on every loaded SQLite wallet when `listwalletdir` runs: it checks wallet files by opening and closing a second descriptor on them (`core:src/wallet/db.cpp:23-73`, `:126-142`), and POSIX releases the process's locks on a file when any descriptor on it is closed. Afterwards a second process, a second Bitcoin Core included, can open the same wallet for writing. | `probe:lock-drop` in `conformance/probes/core-32.1/results/results.json`: `database is locked` before, an exclusive lock obtained by a second process after | Not searched for an existing report and not filed. Whether to report it, and through which channel, is the maintainer's call. Our own design no longer relies on that lock (`06` SE-083) |
+| C1 | Bitcoin Core 32.1 drops its own lock on every loaded SQLite wallet when `listwalletdir` runs: it checks wallet files by opening and closing a second descriptor on them (`core:src/wallet/db.cpp:23-73`, `:126-142`), and POSIX releases the process's locks on a file when any descriptor on it is closed. Afterwards a second process, a second Bitcoin Core included, can open the same wallet for writing. | `probe:lock-drop` in `conformance/probes/core-32.1/results/results.json`: `database is locked` before, an exclusive lock obtained by a second process after | The maintainer, 2026-11-26: report it publicly and submit a fix together, after a duplicate search. In preparation. Our own design no longer relies on that lock (`06` SE-083) |
 
 ## 3. To settle by measurement (before M1 closes)
 
@@ -55,25 +74,26 @@ back here as a question for the maintainer.
 Items the individual documents could not confirm in source are in each document's "Unverified" list. The ones
 that need a decision rather than a lookup are collected here.
 
-### 5.1 Decisions the drafts made, for the maintainer to confirm or overturn
+### 5.1 Decisions the drafts made
 
-Each is in force in the documents as written. "Leaning" is the editor's view, not a decision.
+Put to the maintainer on 2026-11-26. D-a, D-b, D-f and D-m were answered (§1) and the rows below show the outcome; the
+others stand as drafted and were not objected to.
 
 | # | Decision | Where | Alternative | Leaning |
 |---|---|---|---|---|
-| D-a | The wallet listener presents Core's identity numbers: `getnetworkinfo.version` 320100 and `subversion` `/Satoshi:32.1.0/`, and `-version` prints Core's first-line shape with `v32.1.0` under our product name. Clients parse both. The node's own port keeps the node's identity. | `01` TR-090; `07` D1, D2 | present our own version and let clients that gate on Core's fall back | keep |
-| D-b | A Core `-prune` of 550 or more is mapped to the node's witness pruning (`prune_seqsigwit`), with a warning that the size target has no effect. Witness pruning is one-way. | `07` D11 | refuse `-prune` in the product and require the explicit `-rbwnode-prune_seqsigwit=1`; map it only in conformance mode and behind the GUI's own warning | **refuse**: a flag that means something else should not trigger an irreversible change |
+| D-a | Drafted: the wallet listener presents Core's identity numbers. **Overturned:** our own name everywhere and no rewriting of `getnetworkinfo`; clients see the node's number and `subversion`. | `01` TR-090; `07` D1, D2 | | decided |
+| D-b | A Core `-prune` of 550 or more is mapped to the node's witness pruning (`prune_seqsigwit`), with a warning that the size target has no effect. Witness pruning is one-way. | `07` D11 | refuse `-prune` and require the explicit option | **decided: map it, with the warning** (the editor had leaned toward refusing) |
 | D-c | Default datadir `${XDG_DATA_HOME:-~/.local/share}/<product>`, never `~/.bitcoin`. | `07` D15 | a dot-directory in `$HOME`, as Core | keep |
 | D-d | `-connect=0` and `-addnode` are refused in the product: the node has no "dial nobody" switch and its `connect` is exclusive. | `07` D21 | approximate them | keep (and it is upstream ask material) |
 | D-e | Conformance mode is a separate binary, so "never in the product" can be checked on the release artefact. | `07` D13 | a hidden flag | keep |
-| D-f | The Node tab offers "Restart node now" behind a confirmation. Bitcoin-Qt has no such button: it only shows "Client restart required to activate changes". | `08` D9 | Qt's flow only: label, and the user restarts the application | Qt's flow only, to honour "match how core gui works on linux"; the button can be added later |
+| D-f | The Node tab offers "Restart node now" behind a confirmation. Bitcoin-Qt has no such button: it only shows "Client restart required to activate changes". | `08` D9 | Qt's flow only: label, and the user restarts the application | **decided: no button**, Qt's flow only |
 | D-g | The GUI has an "attached" mode: it connects to an already-running local `bitcoind` (ours or Bitcoin Core's), loopback or unix socket only, and starts nothing. It exists so the same build is tested against real Core. No settings pages in that mode. | `08` D2, GU-104 | none: without it the GUI cannot be tested against Core | keep |
 | D-h | The GUI unlocks a wallet for at most 300 s and relocks when the operation ends. | `08` D10 | unlock per operation only | keep |
 | D-i | Where a screen exists in Bitcoin-Qt, the GUI's English strings are Qt's verbatim, so Core's translation catalogues can be imported. | `08` D17 | our own strings | keep |
 | D-j | Outside regtest the wallet does not resubmit its unconfirmed transactions to the node at load: Core adds them to its own mempool without relaying, and rbitcoin cannot accept without relaying. Mempool state is read from the node instead. | `03b` WT-706; `04a` CC-404 | resubmit (and thereby rebroadcast at every start, a privacy cost) | keep |
 | D-k | Our reader refuses some wallets Core would load: a private key that does not match its public key, inconsistent encryption records, a WAL-mode file, a hot journal. | `05` §10, decisions | load whatever Core loads | keep while the software is young; revisit at M3 |
 | D-l | The edge speaks Core's JSON-RPC envelope itself and returns the node's `result` and `error` values byte for byte inside it, instead of passing whole HTTP bodies through. | `01` TR-082 to TR-084 | whole-body pass-through, which would expose the node's envelope differences | keep |
-| D-m | A wallet named by an absolute path outside the walletdir loads only under a directory the operator named at start; backup destinations and restore sources are moved by the launcher. Core accepts any path. Reason: the wallet process is confined to the walletdir. | `06` SE-053 | give the wallet process the whole filesystem, as Core has | keep |
+| D-m | Drafted: a wallet by absolute path loads only under a directory named at start. **Replaced:** one wallet process per loaded wallet, each confined to its own folder, so any path works as in Core and confinement is tighter than before. | `06` SE-014, SE-053; `07` §10a | | decided |
 | D-n | Two places where we are stricter than Core on purpose: the best-block record is lowered for the duration of an import rescan, so a crash cannot hide the import's history from a later opener (Core has that gap); and a filter-driven rescan also matches the scripts spent by unconfirmed wallet transactions, so it finds the conflicts a full scan finds (Core's fast rescan does not). | `04` CS-012, CS-042 | Core's exact behaviour, gaps included | keep |
 
 ### 5.2 Statements in the approved plan that the source contradicts

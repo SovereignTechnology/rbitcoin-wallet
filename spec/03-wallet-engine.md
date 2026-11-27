@@ -44,11 +44,17 @@ The contract is Core's wallet, including its file. Three facts from the crates t
 | `rbw-walletdb` | Core's SQLite wallet file: container, record codecs, batches, the safety rails | `rusqlite`, `bitcoin` |
 | `rbw-coinselect` | the port of Core's selection | none beyond `bitcoin` |
 | `rbw-wallet` | the engine: one `Wallet` per loaded wallet, composing the crates above | all of the above |
-| `rbw-chain` | node client, follower, rescans, mempool view (`04`) | `bitcoin`, `serde_json` |
+| `rbw-chain` | the node client and the shared follower process (`04` §2a); the wallet-side half that applies blocks and mempool changes is part of `rbw-wallet` | `bitcoin`, `serde_json` |
+| `rbw-ipc` | the three local protocols: edge to wallet process, chain process to wallet process, launcher control | `serde`, `rbw-rpc-model` |
 
-- **WE-003** No crate in this table uses an async runtime. `rbw-walletd` is threads and blocking I/O (`06` SE-061).
+- **WE-003** No crate in this table uses an async runtime. `rbw-walletd` and `rbw-chain` are threads and blocking
+  I/O (`06` SE-061).
 
-## 3. One wallet, one writer
+## 3. One wallet, one process, one writer
+
+- **WE-015** Each loaded wallet runs in its own `rbw-walletd` process, started by the launcher for that
+  wallet's folder and stopped at unload (`07`, wallet processes; `06` SE-014). A wallet process loads exactly
+  one wallet. Nothing below depends on two wallets sharing memory.
 
 - **WE-010** Each loaded wallet has exactly one writer: a single thread owns the `Wallet` value and the SQLite
   handle, and every state change (an RPC that mutates, a block, a mempool event, a rescan batch) is a message to
@@ -60,8 +66,8 @@ The contract is Core's wallet, including its file. Three facts from the crates t
   between which other messages are served; Core answers `getwalletinfo` during a rescan and so must we.
 - **WE-013** The order of two RPCs on one connection is preserved. Across connections, an RPC that returned
   before another was sent has taken effect before the other is answered.
-- **WE-014** Wallets are independent: one wallet's rescan or slow disk does not delay another wallet's RPCs.
-  They share only the node-request budget (`04` §9).
+- **WE-014** Wallets are independent: one wallet's rescan, slow disk or crash does not delay or stop another
+  wallet's RPCs. They share only `rbw-chain` and its node-request budget (`04` §9).
 
 ## 4. Where each piece of state lives
 
@@ -70,7 +76,8 @@ The contract is Core's wallet, including its file. Three facts from the crates t
 | Descriptors, caches, keys, wallet transactions, address book, locked coins, flags, best block | `Wallet` | `wallet.dat`, in Core's records only (`05`) |
 | Stored receive requests of the GUI | `Wallet` | `wallet.dat`, in the records Bitcoin-Qt uses (`05`, `08`) |
 | Unlock state and its timer | `Wallet` | never |
-| Recent chain, mempool view, reorg journal | follower (`rbw-chain`) | a sidecar file in the wallet directory; rebuildable (`04` CS-011) |
+| The wallet's recent chain, mempool view and reorg journal | the wallet's process | a sidecar file in the wallet directory; rebuildable (`04` CS-011) |
+| Shared caches of blocks, filters and mempool transactions | `rbw-chain` | not persisted beyond a cache; holds no wallet data |
 | Last-writer marker (who wrote `wallet.dat` last) | `rbw-walletdb` | a sidecar file (`05`, safety rails) |
 | Load-on-startup list | launcher | `settings.json`, in Core's shape (`07`) |
 

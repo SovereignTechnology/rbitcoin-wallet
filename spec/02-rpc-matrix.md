@@ -13,9 +13,9 @@ Bitcoin Core `/Satoshi:32.1.0/` (version 320100); rbitcoin `0e2d21f19`.
 | `wallet` | answered by `rbw-walletd` | 60 |
 | `gapfill` | the node lacks it; answered by the front (tier T2) | 26 |
 | `local` | the node has it, but the front answers itself and never forwards | 4 |
-| `rewrite` | forwarded; named reply fields replaced (`01-transport.md` TR-086) | 1 |
+| `rewrite` | forwarded; named reply fields replaced (`01-transport.md` TR-086) | 0 |
 | `proxy-observed` | as proxy; the reply is held until the wallet has processed the effect | 11 |
-| `proxy` | forwarded; the node's result or error value returned byte for byte | 53 |
+| `proxy` | forwarded; the node's result or error value returned byte for byte | 54 |
 | `node-absent` | the node lacks it and the front does not supply it; the edge answers `Method not found` | 21 |
 
 Total: 176 methods.
@@ -148,7 +148,6 @@ Total: 176 methods.
 
 | Method | Core category | Node | Milestone | Spec | Needs | Consumers | Note |
 |---|---|---|---|---|---|---|---|
-| `getnetworkinfo` | network | present | M0 | 01 |  |  |  |
 
 ## `proxy-observed`
 
@@ -203,6 +202,7 @@ Total: 176 methods.
 | `getmininginfo` | mining | present | M0 | 01 |  |  |  |
 | `getnettotals` | network | present | M0 | 01 |  |  |  |
 | `getnetworkhashps` | mining | present | M0 | 01 |  |  |  |
+| `getnetworkinfo` | network | present | M0 | 01 |  |  |  |
 | `getnodeaddresses` | network | present | M0 | 01 |  |  |  |
 | `getorphantxs` | hidden | hidden | M0 | 01 |  |  |  |
 | `getpeerinfo` | network | present | M0 | 01 |  |  |  |

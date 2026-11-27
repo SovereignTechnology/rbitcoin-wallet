@@ -81,7 +81,7 @@ One commit defines the wallet dialect. rbitcoin's own node inventory tests again
 matrix. When the pin moves, the matrix, the probes and the inventory move in the same change.
 
 rbitcoin is pre-1.0 and its master moves daily. A fact cited at `0e2d21f19` is re-checked when work on the area it
-supports begins; the release we first support is chosen at M0.
+supports begins. The first supported release is 0.10.0, when it ships (§7).
 
 ## 7. Decisions and who made them
 
@@ -97,6 +97,18 @@ supports begins; the release we first support is chosen at M0.
 | Process split: a network-facing edge with no wallet data, a wallet process that never listens or execs, a launcher that is the only process to exec | plan after adversarial review, approved | 2026-11-26 |
 | Milestone order: regtest/signet hot wallet first with mainnet keys refused, then mainnet watch-only, then mainnet keys | plan after review, approved | 2026-11-26 |
 | Descriptor wallets only; legacy RPC emulation and BDB migration late and optional | plan, approved | 2026-11-26 |
+| The name is `rbitcoin-wallet`, for good | The maintainer | 2026-11-26 |
+| License `MIT OR Apache-2.0` | The maintainer | 2026-11-26 |
+| The repository goes public after M1's exit gate | The maintainer | 2026-11-26 |
+| First supported rbitcoin release: 0.10.0, when it ships | The maintainer | 2026-11-26 |
+| Identity: our own name everywhere; the front rewrites nothing in `getnetworkinfo`, so clients see the node's own `version` number (190000 unless the operator raises it with the node's flag) and the node's `subversion` | The maintainer | 2026-11-26 |
+| Deprecated-but-supported result fields are included by default (compat profile); a strict listener exists for Core's own tests | The maintainer | 2026-11-26 |
+| Core's `-prune` of 550 or more is mapped to the node's witness pruning, with a warning | The maintainer | 2026-11-26 |
+| No "Restart node now" button in the GUI: Bitcoin-Qt's restart-required flow only | The maintainer | 2026-11-26 |
+| One wallet process per loaded wallet, each confined to its wallet's folder; one shared chain follower | The maintainer ("most secure") | 2026-11-26 |
+| `rbw-signer`, a software signer behind Core's external-signer protocol, is built in M3 | The maintainer | 2026-11-26 |
+| Report the Core 32.1 lock finding publicly, with a fix | The maintainer | 2026-11-26 |
+| Prepare and file four requests to rbitcoin (mempool-change signal, ban and network-toggle RPCs, tip argument on `waitfornewblock`, machine-readable flag list) | The maintainer | 2026-11-26 |
 
 Still open: `11-open-questions.md`.
 
@@ -125,28 +137,40 @@ stay in the contract because Core's own tests and Bitcoin-Qt parity need them; t
 
 ```
  clients (JoinMarket, Sparrow, Specter, Liana, harnesses, bitcoin-cli, the GUI)
-        | Core JSON-RPC over HTTP, Basic auth
-   +----v---------------+   node RPC, byte pass-through        +----------------------+
-   | rbw-edge           +--------------------------------------> stock rbitcoin-node  |
-   | TCP, HTTP, auth,   |                                       +----------^-----------+
-   | whitelist, profile |                                                  | node RPC (unix socket)
-   | no wallet data     |  authenticated request + identity                |
-   +---------+----------+----------------------------> +-------------------+---------+
-             | socketpair                              | rbw-walletd                 |
-   +---------+------------------------------------+    | wallet file, engine,        |
-   | rbw-launcher: parent of all. Core flags,     |    | follower, keys, signing.    |
-   | bitcoin.conf, settings.json. Starts the node |    | never listens, never execs  |
-   | (managed) or attaches (sidecar). Only process|    +-----------------------------+
-   | that runs external commands.                 |
-   +----------------------------------------------+
+    | Core JSON-RPC over HTTP, Basic auth
++---v--------------+   node methods: the node's result bytes     +-----------------------+
+| rbw-edge         +---------------------------------------------> stock rbitcoin-node   |
+| TCP, HTTP, auth, |                                             +-----------^-----------+
+| whitelist, routes|                                                         | node RPC (unix socket)
+| no wallet data   |  wallet methods: one socket per loaded wallet +---------+-----------+
++--+--------+------+-------+------------------+                    | rbw-chain           |
+   |        |              |                  |                    | the follower: tip,  |
+   |   +----v-----+   +----v-----+       +----v-----+   blocks,    | blocks, filters,    |
+   |   | rbw-     |   | rbw-     |  ...  | rbw-     |<--mempool----+ mempool.            |
+   |   | walletd A|   | walletd B|       | walletd N|  (socketpairs)| no wallet data,     |
+   |   +----------+   +----------+       +----------+              | no keys             |
+   |    one process per loaded wallet, confined to that wallet's   +---------------------+
+   |    own folder: wallet file, engine, keys, signing.
+   |    no network, never listens, never runs a program.
++--v-------------------------------------------------------------------------------------+
+| rbw-launcher: parent of all. Core flags, bitcoin.conf, settings.json. Starts the node  |
+| (managed) or attaches to one (sidecar). Starts and stops one wallet process per wallet.|
+| The only process that runs external commands.                                          |
++----------------------------------------------------------------------------------------+
 ```
 
 | Process | Holds | Never |
 |---|---|---|
-| `rbw-edge` | listening sockets, RPC credentials of clients, the node link for proxied calls | wallet data, descriptors, addresses, keys |
-| `rbw-walletd` | the wallet files, the engine, the chain follower, key material | listens on a socket; runs an external command |
-| `rbw-launcher` | configuration, child processes, the node's conf file in managed mode | parses client requests; touches wallet files |
+| `rbw-edge` | listening sockets, RPC credentials of clients, a node link for proxied calls, one socket to each loaded wallet's process | wallet data, descriptors, addresses, keys |
+| `rbw-chain` | the node link used to follow the chain; a cache of recent blocks, filters and mempool transactions | wallet data, descriptors, scripts, keys. It learns only the outpoints, txids and block ranges wallet processes ask about |
+| `rbw-walletd`, one per loaded wallet | that wallet's files, its engine, its key material | a network socket of any kind; a file outside its own wallet folder; a listening socket; an external command |
+| `rbw-launcher` | configuration, child processes, the node's conf file in managed mode, wallet names and paths, `settings.json` | parses the parameters of wallet methods; holds keys |
 | `rbw-gui` | RPC credentials, a passphrase in transit | keys; wallet files; a private interface to the wallet |
+
+Why one process per wallet (decided 2026-11-26): Core's wallet can open a wallet at any path, and a single wallet
+process could only match that by having the whole filesystem. With a process per wallet, each is confined to the
+one folder it needs, any path works exactly as in Core, a flaw exploited through one wallet's data cannot reach
+another wallet or the rest of the disk, and a crash takes down one wallet only.
 
 ## 10. Documents
 
@@ -179,6 +203,6 @@ stay in the contract because Core's own tests and Bitcoin-Qt parity need them; t
 - **Secret-grade data.** In this project extended public keys, descriptors and addresses are treated like
   secrets: an xpub exposes a whole wallet and cannot be rotated. They are never logged, never placed in argv or
   environment variables, and never appear in this specification. Examples use placeholders (`<xpub>`, `<addr>`).
-- **Words.** "The front" means `rbw-edge` plus `rbw-walletd` as seen by a client. "Managed mode": the launcher
+- **Words.** "The front" means `rbw-edge`, `rbw-chain` and the wallet processes as seen by a client. "Managed mode": the launcher
   starts the node. "Sidecar mode": the launcher attaches to a node something else runs. "Strict" and "compat" are
   the two response profiles of `01-transport.md`.
