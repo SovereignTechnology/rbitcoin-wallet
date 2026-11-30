@@ -264,3 +264,40 @@ sockets, logging, netbase, the argument manager and the thread pool. By reading,
   consumed.
 - Target, header names and values and bodies are bytes, as in S1 and S2. Before authentication one connection
   can hold a body of 32 MiB (twice that in capacity), so the connection cap is also the memory bound.
+
+**S7 `rbw-rpc-model`** (table checked against the recorded help of all 176 methods, the recorded OpenRPC document
+of 157 and Core's client conversion table; not yet against a running binary).
+- The table is `src/table_gen.rs`, written by `conformance/tools/gen_rpc_model.py <Core checkout>`. Method set,
+  categories and help text are the recorded `help.json`; owner and milestone are `spec/02-rpc-overlay.toml`;
+  argument kinds (Core's `RPCArg::Type`, not JSON types), aliases, hidden arguments, `skip_type_check` and the
+  members of options objects are parsed from Core's source, because no recording carries them in full, and
+  checked against every recording that carries part of them. The generator stops at anything it cannot fully
+  describe.
+- `gen_rpc_model.py <Core checkout> --check` needs Core's source, so it is a lab-tier check and runs in
+  `conformance/differential/run-all.sh`. The unit tier checks only that the three inputs inside the repository
+  still have the hashes the table records.
+- The first probe run masked key-shaped runs of the help texts. The generator restores 125 of them from Core's
+  source and lists each in `tests/data/core-32.1-help-restored.tsv`; given an unmasked recording it restores
+  none. Until that recording lands those bytes are Core's source, not the binary's.
+- S12: `method(name)`, then `Method::prepare(&params)` once the envelope has made an absent or null `params`
+  into `[]`; the reply's error is `RpcError::to_value()`. `http_status()` is for version 1 singletons and
+  envelope errors only. `help` is `help_result(command, served)`. While wallet-owned methods are not served,
+  `Signer` leaves the listing together with `Wallet` (`enumeratesigners` is wallet-owned), so `rpc_help.py`
+  needs a test configuration with the external signer off and ZMQ on. Once the configuration says the wallet
+  is compiled, `rpc_help.py` requires the argument map to cover the client's whole conversion table,
+  `node-absent` methods included (`01-transport.md` TR-073). `getopenrpcinfo` and `rpc.discover` are not built.
+- S13: `plan_named_arguments` says which member of the `params` object goes to which position, by index, so a
+  forwarded request can be built from `scan_members` spans. Dropping trailing nulls (TR-083) is not built.
+- S18: the same `prepare`. `AMOUNT`, `RANGE` and `skip_type_check` arguments are checked by the method body
+  only. Of Core's body helpers `AmountFromValue` and `ParseFeeRate` are ported; `RPCTypeCheckObj`, `ParseRange`,
+  `ParseHashV` and `ParseVerbosity` are not.
+- One knowing difference from Core: with several unknown named parameters Core names whichever its
+  `std::unordered_map` iterates first; we name the last key of the request (TR-040). Differential requests
+  carry at most one unknown name.
+- Open for S12, from M1 on: `rpc_help.py`, once the test configuration says a wallet is compiled in, wants
+  the non-string rows of `help dump_all_command_conversions` to equal Core's client table, which includes
+  methods the node lacks (`dumptxoutset`). Either that dump is not filtered like the `help` listing, or the test
+  stays expected-fail; `dump_arg_map(served)` takes the predicate either way.
+- The first probe run masked its help recordings (40 of 176 texts); the generator restored those runs from
+  Core's source. The oracle job records them unmasked (`conformance/harness/record_core_rpc.py`); once they
+  replace the probe's files the generator must report zero restored runs.

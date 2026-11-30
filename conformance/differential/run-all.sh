@@ -15,6 +15,8 @@ got="$(git -C "${core}" rev-parse HEAD)"
 
 echo "== differential: vendored vectors"
 python3 "${here}/../tools/check_vendored.py" --core "${core}"
+echo "== differential: rpc model"
+python3 "${here}/../tools/gen_rpc_model.py" "${core}" --check
 for crate in coreutil univalue; do
     echo "== differential: ${crate}"
     bash "${here}/${crate}/run.sh" "${core}"

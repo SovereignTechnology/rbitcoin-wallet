@@ -324,25 +324,89 @@ lifecycle requests (`createwallet`, `loadwallet`, `unloadwallet`, `restorewallet
 
 ### 3.2 Parameters
 
-- **TR-040 Named parameters.** Converted to positional exactly as Core's `transformNamedArguments`
-  (`core:src/rpc/server.cpp:745-847`): a repeated key is -8 `Parameter <name> specified multiple times`
-  (`:757`, `:788`); an option given under two names is -8 `Parameter <name> conflicts with parameter <name>`
-  (`:815`); an `args` array supplies leading positional values, and a name that also has a positional value is
-  -8 `Parameter <name> specified twice both as positional and named argument` (`:832`); a leftover key is -8
-  `Unknown named parameter <name>` (`:843`); gaps are filled with `null`. The component that answers applies it:
-  `rbw-walletd` for wallet methods (the edge forwards their params unparsed, SE-010), the edge for gap-fill,
-  rewritten and forwarded methods (TR-083).
+- **TR-040 Named parameters.** A `params` object is converted to positional values exactly as Core's
+  `transformNamedArguments` does (`core:src/rpc/server.cpp:745-847`); a `params` array is passed on as it is
+  (`:884-888`). The component that answers applies it: `rbw-walletd` for wallet methods (the edge forwards their
+  params unparsed, SE-010), the edge for gap-fill, rewritten and forwarded methods (TR-083). The conversion
+  walks the method's parameters in declared order:
+  - A parameter is found under its name or under an alias: the first of its declared names that the object has
+    (`:773-780`). At the pin two parameters have an alias, both `verbosity|verbose`
+    (`core:src/rpc/blockchain.cpp:845`; `core:src/rpc/rawtransaction.cpp:274`). Giving both names is not a
+    conflict: the first is taken and the second is an unknown name (row 4 below).
+  - The members of an options object (`RPCArg::Type::OBJ_NAMED_PARAMS`, `core:src/rpc/util.h:193-199`) are
+    named-only parameters and come before their object in the walk (`core:src/rpc/util.cpp:754-767`). Those
+    given by name are collected, in declared order and under the keys the request used, into one object that
+    takes the position of the options object (`core:src/rpc/server.cpp:785-793`, `:820-823`). An options object
+    given by name is copied as it is, whatever its members.
+  - A name that a positional parameter shares with a member of an options object (`also_positional`,
+    `core:src/rpc/util.h:174-182`) is claimed by whichever comes first in the walk. In `send` and `sendall`
+    that is the positional `conf_target`, `estimate_mode` and `fee_rate`
+    (`core:src/wallet/rpc/spend.cpp:1192-1196`, `:1321-1326`). `fundrawtransaction` and
+    `walletcreatefundedpsbt` carry the flag on members that have no positional twin (`:441-443`), and there the
+    value goes into the options object.
+  - A gap before a given parameter is filled with `null`. Gaps after the last given parameter are left out, so
+    the result can be shorter than the declared list (`core:src/rpc/server.cpp:796-808`).
+  - A member named `args` that no parameter claimed supplies the leading positional values when it is an
+    array, and named values follow from its length on (`:829-840`). It may be longer than the declared list,
+    in which case TR-042 answers. An `args` that is not an array is dropped without an error (`:830`).
+
+  The errors are -8, in the order Core finds them:
+
+  | Order | Condition | Message |
+  |---|---|---|
+  | 1 | the object has a key twice, whatever the key: a parameter, an unknown name or `args` (`core:src/rpc/server.cpp:754-759`; `core:test/functional/interface_bitcoin_cli.py:136`) | `Parameter <key> specified multiple times` |
+  | 2 | a named-only parameter is given by name and its options object is given too (`core:src/rpc/server.cpp:813-816`) | `Parameter <key of the options object> conflicts with parameter <key>`, the second key being that of the first named-only parameter given, in declared order |
+  | 3 | `args` is an array with more elements than the method has leading parameters not given by name, and a parameter is given by name (`:831-833`) | `Parameter <names> specified twice both as positional and named argument` |
+  | 4 | a key is left that no parameter claimed (`:842-844`) | `Unknown named parameter <key>` |
+
+  In row 3 `<names>` is the whole declared name pattern of the first parameter given by name, aliases included
+  (`Parameter verbosity|verbose specified twice ...`), or that of the options object when a named-only
+  parameter is the first one given. Keys go into the messages as the bytes they are.
+
+  **Known difference from Core.** With two or more unclaimed keys Core names the first element of an
+  `std::unordered_map` (`core:src/rpc/server.cpp:753`, `:843`), which depends on the hash function and bucket
+  order of the C++ standard library the binary was built with, not on the request alone. The front MUST name
+  the unclaimed key that comes last in the request. With one unclaimed key, the only case Core's tests have,
+  the two answers are the same; a `differential` request carries at most one unknown name.
   Verified by: `rpc_named_arguments.py`; `differential`.
-- **TR-041 Explicit null.** An optional argument given as `null` is treated as omitted and passes the type check
-  (`core:src/rpc/util.cpp:908-912`). It still counts toward the argument count (`core:src/rpc/util.cpp:744-754`):
-  more values than the method declares, nulls included, is an arity error.
+- **TR-041 Explicit null.** `null` given for an optional argument passes the type check as if the argument had
+  been left out (`core:src/rpc/util.cpp:911`); optional means a default, a default hint or
+  `RPCArg::Optional::OMITTED` (`:932-939`). An optional argument may stand before a required one, and `null` is
+  accepted there (`prioritisetransaction`'s `dummy`, `core:src/rpc/mining.cpp:538`). For an argument that is
+  not optional, `null` is a mismatch like any other, `JSON value of type null is not of expected type <want>`
+  (`core:test/functional/rpc_invalid_address_message.py:105`), unless its kind is one TR-042 does not check.
+  Every value counts toward the argument count, `null` included (`core:src/rpc/util.cpp:653`, `:742-752`):
+  more values than the method declares is a count error. A hidden argument counts as declared: `stop` takes one
+  value, `wait`, though its help shows none (`core:src/rpc/server.cpp:166`).
   Verified by: `probe:null-trailing-positional-count`; `differential`.
-- **TR-042 Arity and type errors.** A wrong argument count answers -1 with the method's full help text as
-  message (`core:src/rpc/util.cpp:645-689`; the help result is a `std::runtime_error`, `core:src/rpc/util.h:66`,
-  mapped at `core:src/rpc/server.cpp:891-893`). A type mismatch answers -3 `Wrong type passed:\n` followed by a
-  4-space-indented JSON object of argument name to `JSON value of type <got> is not of expected type <want>`
-  (`core:src/rpc/util.cpp:665`, `:915-916`). Arguments with no expected JSON type, amounts among them, are not
-  checked here (`core:src/rpc/util.cpp:913`).
+- **TR-042 Arity and type errors.** After TR-040 and before the method body, Core checks the positional values
+  against the method's declared arguments (`RPCMethod::HandleRequest`, `core:src/rpc/util.cpp:644-666`).
+  - *Count.* Fewer values than the position of the last argument that is not optional, or more values than the
+    method declares, hidden arguments included (`:742-752`), answers -1 with the method's whole help text as
+    the message (`:653-655`; the help result is a `std::runtime_error`, `core:src/rpc/util.h:66-68`, mapped at
+    `core:src/rpc/server.cpp:891-892`). The text is the one `help <method>` returns (TR-073), its final newline
+    included.
+  - *Types.* Each declared argument is matched against the value at its position, a missing trailing value
+    counting as `null` (`core:src/rpc/util.cpp:657-663`). All mismatches are reported in one error: -3 with
+    `Wrong type passed:\n` followed by a JSON object printed with an indent of 4, one member per mismatch in
+    argument order. A member's key is `Position <n> (<names>)`, `n` counted from 1 and `<names>` the
+    argument's whole declared name pattern, aliases included (`Position 2 (verbosity|verbose)`). Its value is
+    `JSON value of type <got> is not of expected type <want>` (`:661`, `:665`, `:916`), the type names being
+    `null`, `bool`, `object`, `array`, `string` and `number` (`core:src/univalue/lib/univalue.cpp:217-230`).
+  - *What is matched.* Core matches by its own argument kinds (`RPCArg::Type`, `core:src/rpc/util.h:187-204`),
+    not by JSON type: `STR` and `STR_HEX` expect a string, `NUM` a number, `BOOL` a bool, `ARR` an array, and
+    `OBJ`, `OBJ_NAMED_PARAMS` and `OBJ_USER_KEYS` an object (`core:src/rpc/util.cpp:874-906`). `AMOUNT` and
+    `RANGE` have no expected type and pass whatever they are (`:885-892`). So does every argument declared
+    with `skip_type_check` (`:910`): at the pin 29 arguments of 11 methods, among them the `verbosity` of
+    `getblock` and `getrawtransaction`, the `outputs` of `createrawtransaction`, `createpsbt`, `send` and
+    `walletcreatefundedpsbt`, the `hash_or_height` of `getblockstats` and `gettxoutsetinfo`, and every argument
+    of `echo` and `echojson`. For these the method body is the only check, and its error has another text:
+    for `getblock`'s `verbosity` the bare `JSON value of type string is not of expected type number`
+    (`core:test/functional/rpc_blockchain.py:722`).
+
+  No recording of the binary carries the kinds, aliases, hidden arguments and `skip_type_check` flags in full.
+  The table of `rbw-rpc-model` takes them from Core's source and checks them against the recorded help, the
+  recorded OpenRPC document and Core's client conversion table (`conformance/tools/gen_rpc_model.py`).
   Verified by: `differential`.
 
 ### 3.3 Error codes
@@ -442,16 +506,20 @@ HTTP statuses Core uses: 200, 204, 400, 401, 403, 404, 405, 413, 500, 503 (`core
   (`core:src/core_io.cpp:283-294`). Which fields are amounts is `02`'s business.
   Verified by: `differential`.
 - **TR-061 Input.** An amount argument must be a JSON number or string, else -3 `Amount is not a number or
-  string`. Its source text is parsed with eight decimals, else -3 `Invalid amount`; a value outside 0 to 21
-  million BTC is -3 `Amount out of range` (`core:src/rpc/util.cpp:103-112`;
-  `core:src/consensus/amount.h:26-27`). The grammar (`core:src/util/strencodings.cpp:270-350`): optional `-`;
-  then `0` alone or digits starting 1-9 (so `01` fails); optional `.` and at least one digit; optional `e` or
-  `E`, optional `+` or `-`, at least one digit; nothing else (no leading `+`, no spaces, no `.5`, no `5.`).
-  Trailing zeros do not count toward precision; a value finer than 1e-8 fails; a scaled exponent of 18 or more
-  fails.
+  string`. Its text, a number's source text or a string's bytes, is parsed with eight decimals, else -3
+  `Invalid amount`; a parsed value below 0 or above 21 million BTC is -3 `Amount out of range`
+  (`core:src/rpc/util.cpp:103-113`; `core:src/consensus/amount.h:26-27`). An amount is not looked at before the
+  method body (TR-042), so all three come from the body. The grammar
+  (`core:src/util/strencodings.cpp:270-360`): optional `-`; then `0` alone or digits starting 1-9 (so `01`
+  fails); optional `.` and at least one digit; optional `e` or `E`, optional `+` or `-`, at least one digit;
+  nothing else (no leading `+`, no spaces, no `.5`, no `5.`). Trailing zeros do not count toward precision; a
+  value finer than 1e-8 fails (`:343-344`). The parser's own limits come before the range check: it holds 18
+  significant digits (`:251-268`) and refuses a scaled exponent of 18 or more (`:345-346`). So a value of
+  10^10 BTC or more (`1e10`, `92233720368.54775807`) is `Invalid amount`, and `Amount out of range` is what
+  `-1`, `21000000.00000001` and `9999999999.99999999` get.
   Verified by: `probe:amount-parse-grid`; `differential`.
 - **TR-062 Fee rates.** An argument read as a fee rate of 1 BTC/kvB or more is -8 `Fee rates larger than or equal
-  to 1BTC/kvB are not accepted` (`core:src/rpc/util.cpp:115-119`).
+  to 1BTC/kvB are not accepted` (`core:src/rpc/util.cpp:115-120`).
   Verified by: `differential`.
 - **TR-063 No floating point.** The front parses request JSON with a parser that keeps each number's source
   text, never routes an amount through binary floating point, and re-emits forwarded values with their source
@@ -486,12 +554,33 @@ HTTP statuses Core uses: 200, 204, 400, 401, 403, 404, 405, 413, 500, 503 (`core
   (`core:src/rpc/server.cpp:161-178`). The reply is written before the listener stops (TR-015). Which processes
   stop is `07`'s; in sidecar mode the edge never forwards `stop` to the node.
   Verified by: `feature_shutdown.py`; `rpc_users.py`; `probe:stop-reply`.
-- **TR-073 help.** Answered by the edge from the pinned binary's help dump (`02`). With no argument: methods
-  sorted by category then name, the `hidden` category left out, the first line of each method's help, a
-  `== <Category> ==` header per category, a blank line between categories, the final newline removed
-  (`core:src/rpc/server.cpp:77-125`). With an argument: that method's full help, hidden methods included; an
-  unknown name gives `help: unknown command: <name>` (`core:src/rpc/server.cpp:118-121`). The method set is the
-  listener's profile set (section 6.2): a method that answers -32601 there is not listed.
+- **TR-073 help.** Answered by the edge from the pinned binary's help dump (`02`), which `rbw-rpc-model` carries.
+  - With no argument, or with an empty string: the methods sorted bytewise by the string `<category><name>`
+    (`core:src/rpc/server.cpp:85-87`), which for Core's ten categories is by category, then name; the `hidden`
+    category left out (`:95`); of each method the first line of its help (`:107-108`); a `== <Category> ==`
+    header before the first listed method of each category, the category's first letter capitalized, and an
+    empty line between categories (`:110-116`); the final newline removed (`:123`). A category with no listed
+    method has no header.
+  - With any other argument: that method's whole help text, hidden methods included (`:95`). It is
+    `RPCMethod::ToString` (`core:src/rpc/util.cpp:779-840`) and keeps the newline its last section ends with:
+    Core appends one newline and removes one (`core:src/rpc/server.cpp:118`, `:123`). An argument that names
+    no method gives `help: unknown command: <name>`, the argument's bytes as they came and no final newline
+    (`:121-123`). A listing in which nothing is listed gives the same text with an empty name.
+  - With the argument `dump_all_command_conversions`: the argument map instead of text (`:146-149`,
+    `:986-1001`), an array with a `[method, position, name, is_string]` row for every name and alias of every
+    argument of every method, hidden arguments included, and for every member of an options object at the
+    object's position (`core:src/rpc/util.cpp:842-872`); methods in bytewise order of name, `is_string` true
+    for the kinds `STR` and `STR_HEX`. Core calls it testing-only and undocumented
+    (`core:src/rpc/server.cpp:147`). `rpc_help.py` depends on it: where its configuration says the wallet is
+    compiled, it requires the rows that are not strings to equal the client's conversion table without
+    `echojson` (`core:test/functional/rpc_help.py:69-84`; `core:src/rpc/client.cpp:60-404`), and that table
+    lists methods of every owner, `node-absent` ones such as `dumptxoutset` among them.
+
+  `help` goes through TR-042 like any method: `help foo bar` is the count error and `help 0` the type error
+  (`core:test/functional/rpc_help.py:126-131`). The method set is the listener's profile set (section 6.2): a
+  method that answers -32601 there is neither listed nor known by name, as in a Core build without it. The
+  category titles `rpc_help.py` expects are those of its configuration: `Wallet` if the wallet is compiled,
+  `Signer` if the external signer is, `Zmq` if ZMQ is (`:136-150`).
   Verified by: `rpc_help.py`.
 - **TR-074 getrpcinfo.** The result has exactly `active_commands` (objects with `method` and `duration` in
   microseconds) and `logpath` (`core:src/rpc/server.cpp:203-247`). `active_commands` lists every request the
