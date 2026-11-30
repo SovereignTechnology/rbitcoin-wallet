@@ -232,3 +232,35 @@ approved earlier, or are his by nature; the rest are engineering choices recorde
 vendored vector files; it needs g++ and Core's source, so it is a lab-tier check, not part of `tools/check.sh`.
 A new ported crate gets a directory there with the same shape (corpus generator, C++ driver, Rust driver, a
 negative control).
+
+**S3 `rbw-http`** (55 tests in the gate; no differential, because `httpserver.cpp` does not compile without
+sockets, logging, netbase, the argument manager and the thread pool. By reading, the replies recorded in
+`conformance/probes/core-32.1/results/results.json` under `transport` have the headers its reply writer gives).
+- The driver (S11) runs Core's loop (`core:src/httpserver.cpp:890-929`): send what is queued; read at most
+  `RECV_BUFFER_SIZE` only when nothing waits to be sent and `Connection::wants_receive()`; then call
+  `try_read_request(send_buffer_len, now)` once per turn, read or not. `receive()` has no cap of its own: that
+  read policy is what bounds the buffer. A read of zero bytes is the end of the stream and never goes to it.
+- From `ReadOutcome::Complete` until `reply_queued(reply.keep_alive)` the connection is busy and nothing more
+  is read from it, so a bad pipelined request is refused only after the reply before it. `Held` is the 32 MiB
+  send backlog; Core logs `Received a %s request for %s ...` at `Complete` only.
+- When the send buffer is written out and `keep_alive()` is false, close at once. Stock `bitcoin-cli` depends
+  on it: it sends `Connection: close` and reads a reply with `Content-Length: 0` or none until the server
+  closes (`core:src/bitcoin-cli.cpp:1089-1116`), so a connection left open makes it wait out
+  `-rpcclienttimeout`.
+- Only the request decides keep-alive: a handler's own `Connection: close` (Core's 500) is sent and the
+  connection stays open. A 400 or 413 comes out of `try_read_request` as `Rejected`, built from the request as
+  far as it was read; whether to write it out before closing or drop it as Core can is open for S11
+  (`spec/01-transport.md` TR-003).
+- Left to S11: sockets, the allow list, the connection cap, the idle timer (`request_busy()` is what it asks),
+  the send buffer, dispatch (the 405 for an unknown method, handler prefixes, 404 and 503 are each one
+  `write_no_store_error_reply`) and Core's HTTP log lines. Left to S12: 401 with `WWW-Authenticate` and the
+  405 for a non-POST on an RPC path.
+- `write_header` and `Headers::stringify` check nothing, as in Core: never put bytes of the request into a
+  reply header. `Reply::to_bytes` trusts that the body is the one whose length went into `write_reply`.
+- One `ReplyParser` per reply (S13, and test clients from S8 on). It is stricter than the reader inside
+  `bitcoin-cli`: CR LF only, no 1xx, one statement of the body's length, no coding but `chunked`.
+  `ClosedBeforeReply` means the server dropped an idle connection and the request may be sent again;
+  `ReceivedReply::keep_alive()` says whether the connection may be pooled; bytes after a reply are not
+  consumed.
+- Target, header names and values and bodies are bytes, as in S1 and S2. Before authentication one connection
+  can hold a body of 32 MiB (twice that in capacity), so the connection cap is also the memory bound.

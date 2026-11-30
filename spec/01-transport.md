@@ -56,20 +56,52 @@ lifecycle requests (`createwallet`, `loadwallet`, `unloadwallet`, `restorewallet
   specification: %s. Valid values are ...` (`core:src/httpserver.cpp:103`). A disallowed peer's connection is
   closed with no HTTP response (`core:src/httpserver.cpp:820-856`; `core:doc/release-notes.md:436-445`).
   Verified by: `rpc_bind.py`; `probe:rpcallowip-reject`.
-- **TR-003 Request line.** At least 14 bytes, no NUL, exactly three space-separated parts, a method among
-  GET, POST, HEAD and PUT (anything else is "unknown"), and `HTTP/1.x` with one-digit major 1 and minor at most 9.
-  A violation answers 400 with `Cache-Control: no-store` and closes the connection
-  (`core:src/httpserver.cpp:378-424`, `:1111-1121`; `core:src/httpserver.h:72`).
+- **TR-003 Request line.** A line ends at LF, and one CR directly before it is dropped, so a bare LF is accepted
+  wherever CR LF is; this holds for every line the edge reads (`core:src/util/string.cpp:35-68`). The request line
+  is at most 8192 bytes before its LF, a CR included (`core:src/httpserver.cpp:1226`; `core:src/httpserver.h:78`),
+  at least 14 bytes (`core:src/httpserver.h:72`) and holds no NUL, and split on every single space it has exactly
+  three parts (`core:src/httpserver.cpp:386-394`). The method is compared exactly with GET, POST, HEAD and PUT;
+  anything else, the empty string too, is "unknown" and no parse error (`:396-406`). The target is kept as
+  received: it is not decoded or normalised, may be empty and may hold a CR (`:408`). The third part must have its
+  last `HTTP/` at its start, followed by two one-character fields around one dot, the first `1` and the second a
+  digit: versions 1.0 to 1.9 (`:410-421`). Empty lines before a request line are not skipped, so a CR LF sent after
+  a body is a request line of length 0 (`:380-386`). The edge MUST accept and refuse exactly these lines. A
+  violation answers 400 with `Cache-Control: no-store` and the connection is closed (`:1110-1121`, `:130-134`); the
+  400 is an `HTTP/1.1` reply whatever the line said, because the version is stored only once the whole line is
+  valid (`:420-421`; `core:src/httpserver.h:133-142`). After a refused request Core drops the client at the end of
+  the same I/O loop turn (`core:src/httpserver.cpp:1108`, `:1120`, `:1177-1179`): the error reply gets one
+  non-blocking send, and only if nothing was waiting in the send buffer (`:645-651`), so the reply, and any earlier
+  reply still unsent, can be lost. Either way the edge MUST log Core's line `HTTPResponse (status code: %d size:
+  %lld) added to send buffer for client %s (id=%llu)` for it (`:637-643`), which `interface_http.py` greps
+  (`core:test/functional/interface_http.py:121`). Open for S11: whether the edge writes the error reply out before
+  closing or drops it as Core can.
   Verified by: `interface_http.py` (`check_null_byte_in_uri`, `check_invalid_http_version`).
-- **TR-004 Headers.** All header lines together at most 8192 bytes (`core:src/httpserver.h:78`). A line with CR,
-  LF or NUL inside it, without a colon, with whitespace in the name, or with an empty name answers 400 and closes;
-  values are trimmed (`core:src/httpserver.cpp:299-353`).
+- **TR-004 Headers.** All header lines of a request together are at most 8192 bytes (`core:src/httpserver.h:78`).
+  The count includes each line's terminator and the empty line that ends the block, leaves out the request line,
+  runs over all reads, and includes the trailer lines of a chunked body (`core:src/httpserver.cpp:303-313`, `:350`,
+  `:466-472`); each single line is also capped at 8192 bytes before its LF (`:1226`). A line with a NUL or with a
+  CR that is not part of its line end, without a colon, with whitespace (space, tab, CR, LF, FF, VT) before its
+  first colon, or with nothing before it answers 400 and closes as in TR-003; the tests run in that order, and a
+  folded continuation line fails one of them (`:322-340`). Nothing else about a name is checked: control characters
+  and bytes above 0x7f pass. The value is what follows the first colon, trimmed of the same whitespace on both
+  sides; it may be empty (`:335`). Names keep their spelling and are looked up without regard to the case of A to
+  Z; repeated names are kept in order and a lookup finds the first (`:265-284`).
   Verified by: `interface_http.py` (`check_whitespace_in_headers`, `check_excessive_request_size`);
   `probe:header-name-case`.
-- **TR-005 Body.** `Transfer-Encoding: chunked` wins over `Content-Length`; chunk extensions are ignored;
-  trailers are validated and dropped; repeated `Content-Length` values must agree, else 400; with neither header
-  the body is empty; a body over 32 MiB answers 413 and closes (`core:src/httpserver.cpp:431-533`, `:1097-1109`;
-  `core:src/httpserver.h:82`).
+- **TR-005 Body.** The body is chunked when the FIRST `Transfer-Encoding` header is exactly `chunked`, in any case;
+  `Content-Length` is then not looked at, not even to see that it is a number (`core:src/httpserver.cpp:434-435`).
+  A value such as `gzip, chunked`, or `chunked` in a second `Transfer-Encoding` line, is not chunked. Otherwise,
+  with no `Content-Length` header the request has no body and the bytes after its headers are the next request
+  (`:507-509`); with one or more, all values must be the same bytes after trimming (`5` and `05` differ), else 400,
+  and the first must be a decimal number that fits 64 bits with nothing around it, else 400 (`:511-519`). A value
+  above 32 MiB (`core:src/httpserver.h:82`) answers 413 as soon as the headers are complete, before any body byte
+  is read (`core:src/httpserver.cpp:521`). In a chunked body a chunk-size line is cut at its first `;` (extensions
+  are ignored, within the 8192 bytes of a line), trimmed, and read as hexadecimal; a line that is not a hexadecimal
+  number that fits 64 bits answers 400 (`:441-453`). A chunk that would take the body past 32 MiB answers 413 at
+  its size line, before its data (`:455-457`). The line after a chunk's data must be empty, else 400 (`:489-496`).
+  After the chunk of size 0 the trailer lines are validated as headers, counted with them (TR-004) and dropped, and
+  an empty line ends the request (`:464-473`). Every 400 and 413 here carries `Cache-Control: no-store` and closes
+  the connection as in TR-003 (`:1097-1122`).
   Verified by: `interface_http.py` (`check_chunked_transfer`, `check_request_smuggling_cl_te`,
   `check_duplicate_content_length`, `check_excessive_request_size`).
 - **TR-006 Methods.** An unknown method answers 405 with an empty body and `Cache-Control: no-store`, before
@@ -83,20 +115,33 @@ lifecycle requests (`createwallet`, `loadwallet`, `unloadwallet`, `restorewallet
   (`core:src/httpserver.cpp:197-199`). Core registers `/wallet/` only when built with wallet support
   (`core:src/httprpc.cpp:347`); the edge always registers it.
   Verified by: `interface_http.py` (`check_path_traversal`); `probe:path-edge-cases`.
-- **TR-008 Response framing.** The status line is `HTTP/<major>.<minor> <code> <reason>`, echoing the
-  request's version (`core:src/httpserver.cpp:543-544`, `:368-376`), with Core's reason phrases, for example
-  `Content too large` (`core:src/rpc/protocol.h:27-43`). Each header is written `Name: value\r\n`, one space
-  after the colon (`core:src/httpserver.cpp:355-363`). On HTTP/1.1 the reply carries `Date` (RFC 1123) and
-  carries `Content-Length` whenever a body is allowed (status not 204 and not 1xx), even an empty one; on
-  HTTP/1.0 `Content-Length` appears only with keep-alive. When a body is allowed and no type was set the reply
-  carries `Content-Type: text/html; charset=ISO-8859-1`, which covers the empty 401, 404, 405 and 503 replies
-  (`core:src/httpserver.cpp:546-588`). A JSON reply carries exactly `Content-Type: application/json` and its
-  body is compact JSON plus `\n` (`core:src/httprpc.cpp:238-245`). Replies MUST NOT use chunked encoding.
-  Header order: `probe:response-headers`.
+- **TR-008 Response framing.** The status line is `HTTP/<major>.<minor> <code> <reason>`, echoing the request's
+  version, 1.0 to 1.9 (`core:src/httpserver.cpp:543`, `:368-376`), with Core's reason phrases, for example `Content
+  too large` (`core:src/rpc/protocol.h:27-43`). Each header is written `Name: value\r\n`, one space after the
+  colon, and an empty line ends the block (`core:src/httpserver.cpp:355-366`). The headers and their order are
+  fixed by the source, which settles what `probe:response-headers` left open (the probe run recorded which headers
+  each reply has, not their order). In order: the headers the handler set, as set (`:540`); on HTTP/1.0 only, and
+  only when the request said `Connection: keep-alive`, `Connection: keep-alive` (`:559-568`); on HTTP/1.1 to 1.9
+  only, `Date` in RFC 1123 form (`:571-573`); `Content-Length`, whenever a body is allowed (status not 204 and not
+  1xx), even an empty one, on HTTP/1.1 to 1.9, and on HTTP/1.0 only with keep-alive (`:550`, `:566`, `:576`,
+  `:583-585`); when a body is allowed and the handler set no `Content-Type`, `Content-Type: text/html;
+  charset=ISO-8859-1`, which covers the empty 401, 404, 405 and 503 replies (`:587-590`); last, when the request
+  said `Connection: close`, `Connection: close`, replacing any `Connection` header written before it (`:592-598`).
+  An HTTP/1.0 reply therefore has no `Date`, and without keep-alive no `Content-Length`: the end of the connection
+  ends its body. A JSON reply carries exactly `Content-Type: application/json` and its body is compact JSON plus
+  `\n` (`core:src/httprpc.cpp:238-245`). Replies MUST NOT use chunked encoding.
   Verified by: `differential`; `probe:response-headers`.
-- **TR-009 Persistence.** HTTP/1.1 is keep-alive by default. HTTP/1.0 is kept alive only when the request says
-  `Connection: keep-alive`, and the reply then says it too. A request `Connection: close` gets a reply
-  `Connection: close` and the connection closes after it (`core:src/httpserver.cpp:556-598`).
+- **TR-009 Persistence.** Only the request decides. HTTP/1.1 to 1.9 is keep-alive by default. HTTP/1.0 is kept
+  alive only when the request says `Connection: keep-alive`, and the reply then says it too. A request `Connection:
+  close` gets a reply `Connection: close` and the connection closes once that reply is written out
+  (`core:src/httpserver.cpp:553-599`, `:1328-1337`). The request's FIRST `Connection` header is compared whole, in
+  any case, after trimming: `keep-alive, Upgrade` is neither `keep-alive` nor `close` (`:560-561`, `:592-593`). A
+  `Connection` header set by the handler decides nothing (TR-014). A 400 or 413 reply (TR-003 to TR-005) is built
+  the same way from the request as far as it was read, so it has the request's version and follows its `Connection`
+  header if those were read before the error (`:1107`, `:1119`), but the connection is closed after it whatever it
+  says (`:1108`, `:1120`). The edge MUST close a connection as soon as a reply that does not keep it alive is
+  written out: stock `bitcoin-cli` sends `Connection: close` and, for a reply with `Content-Length: 0` or none,
+  reads until the server closes (`core:src/bitcoin-cli.cpp:887`, `:1089-1116`).
   Verified by: `interface_http.py` (`check_default_connection`, `check_keepalive_connection`,
   `check_close_connection`); `probe:http10-keepalive`.
 - **TR-010 Pipelining.** One request per connection is in progress at a time; pipelined requests are served in
@@ -117,8 +162,12 @@ lifecycle requests (`createwallet`, `loadwallet`, `unloadwallet`, `restorewallet
   `core:src/httpserver.cpp:1391`, `:1397-1403`, `:164-170`). One HTTP request is one entry, a batch included
   (`core:src/httpserver.cpp:172-189`).
   Verified by: `interface_rpc.py` (`test_work_queue_exceeded`).
-- **TR-014 Internal fault.** An error escaping request handling answers 500 with `Connection: close`,
-  `no-store`, and the error text as body; the client is never left waiting (`core:src/httpserver.cpp:172-188`).
+- **TR-014 Internal fault.** An error escaping request handling answers 500 with the reply headers `Connection:
+  close` and `Cache-Control: no-store` and the error text as body; the client is never left waiting
+  (`core:src/httpserver.cpp:172-188`). That `Connection: close` is only a header: whether the connection closes is
+  decided by the request alone (TR-009), so after this 500 to an HTTP/1.1 request that did not say `Connection:
+  close` Core keeps the connection open (`:592-599`). The edge MUST send the header and MUST NOT take it as a
+  reason to close.
   Verified by: `probe:edge-internal-fault` *(edge)*.
 - **TR-015 Shutdown.** Once shutdown starts, a newly read request answers 503 with an empty body and `no-store`
   (`core:src/httpserver.cpp:202-206`, `:1405-1415`); one whose dispatch fails because the workers stopped answers
