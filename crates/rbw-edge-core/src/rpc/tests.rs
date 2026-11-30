@@ -20,15 +20,20 @@ const GENESIS: &str = "0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a114
 /// the call's own parameters.
 struct FakeLink {
     calls: Arc<Mutex<Vec<(String, String)>>>,
-    serving: bool,
+    /// `(long_poll, read_only)` of each call.
+    flags: Arc<Mutex<Vec<(bool, bool)>>>,
+    /// The fault every call meets, if any.
+    fault: Arc<Mutex<Option<LinkFault>>>,
 }
 
 impl NodeLink for FakeLink {
-    fn call(&self, method: &'static str, params: &[u8]) -> Result<Outcome, LinkFault> {
-        let params = String::from_utf8_lossy(params).into_owned();
+    fn call(&self, call: &NodeCall<'_>) -> Result<Outcome, LinkFault> {
+        let method = call.method;
+        let params = String::from_utf8_lossy(call.params).into_owned();
         lock(&self.calls).push((method.to_owned(), params.clone()));
-        if !self.serving {
-            return Err(LinkFault::NotServing);
+        lock(&self.flags).push((call.long_poll, call.read_only));
+        if let Some(fault) = *lock(&self.fault) {
+            return Err(fault);
         }
         let node_error = |code: i32, message: &str| {
             Outcome::Error(ErrorObject {
@@ -52,6 +57,8 @@ impl NodeLink for FakeLink {
 struct Fixture {
     rpc: Rpc,
     calls: Arc<Mutex<Vec<(String, String)>>>,
+    flags: Arc<Mutex<Vec<(bool, bool)>>>,
+    fault: Arc<Mutex<Option<LinkFault>>>,
     launcher: MessageReader,
     log: Log,
 }
@@ -91,9 +98,12 @@ fn config(whitelist: &[(&str, &[&str])], whitelist_default: bool) -> EdgeConfig 
 impl Fixture {
     fn with(whitelist: &[(&str, &[&str])], whitelist_default: bool, serving: bool) -> Self {
         let calls = Arc::new(Mutex::new(Vec::new()));
+        let flags = Arc::new(Mutex::new(Vec::new()));
+        let fault = Arc::new(Mutex::new((!serving).then_some(LinkFault::NotServing)));
         let link = FakeLink {
             calls: Arc::clone(&calls),
-            serving,
+            flags: Arc::clone(&flags),
+            fault: Arc::clone(&fault),
         };
         let (edge_end, launcher_end) = UnixStream::pair().unwrap();
         let rpc = Rpc::new(
@@ -105,9 +115,16 @@ impl Fixture {
         Self {
             rpc,
             calls,
+            flags,
+            fault,
             launcher: MessageReader::new(launcher_end, 1 << 16),
             log: Log::new(),
         }
+    }
+
+    /// Makes every call to the node from now on meet `fault`, or none.
+    fn set_fault(&self, fault: Option<LinkFault>) {
+        *lock(&self.fault) = fault;
     }
 
     fn new() -> Self {
@@ -126,6 +143,7 @@ impl Fixture {
         match answer {
             HttpAnswer::Empty(status) => (status.0, String::new(), stop),
             HttpAnswer::Json(status, reply) => (status.0, String::from_utf8(reply).unwrap(), stop),
+            HttpAnswer::Overloaded => (503, "Work queue depth exceeded".to_owned(), stop),
         }
     }
 
@@ -174,9 +192,10 @@ fn the_routing_table() {
             "syncwithvalidationinterfacequeue",
         ]
     );
-    // Every method of owner `proxy` or `proxy-observed`, and no other.
+    // Every method of owner `proxy` or `proxy-observed` but `generatetodescriptor`, whose
+    // parameter is a descriptor (TR-081), and no other.
     let forwarded = by_route(|r| r == Route::Forward);
-    assert_eq!(forwarded.len(), 65);
+    assert_eq!(forwarded.len(), 64);
     for name in [
         "getblockcount",
         "uptime",
@@ -189,8 +208,9 @@ fn the_routing_table() {
     assert_eq!(by_route(|r| r == Route::Wallet).len(), 60);
     // Not answered: the node lacks them, or `rbw-util` is not built.
     let nobody = by_route(|r| r == Route::NotFound);
-    assert_eq!(nobody.len(), 176 - 7 - 65 - 60);
+    assert_eq!(nobody.len(), 176 - 7 - 64 - 60);
     for name in [
+        "generatetodescriptor",
         "validateaddress",
         "createmultisig",
         "scantxoutset",
@@ -892,7 +912,8 @@ fn warmup_comes_before_the_method() {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let link = FakeLink {
         calls: Arc::clone(&calls),
-        serving: true,
+        flags: Arc::default(),
+        fault: Arc::default(),
     };
     let (edge_end, _launcher_end) = UnixStream::pair().unwrap();
     let rpc = Rpc::new(
@@ -913,6 +934,7 @@ fn warmup_comes_before_the_method() {
                 (status.0, String::from_utf8(reply).unwrap(), stop)
             }
             (HttpAnswer::Empty(status), stop) => (status.0, String::new(), stop),
+            (HttpAnswer::Overloaded, stop) => (503, String::new(), stop),
         }
     };
     let warming = (
@@ -1233,6 +1255,46 @@ fn forwarded_parameters_are_the_clients_bytes() {
     );
 }
 
+/// TR-081: a descriptor is never forwarded. `generatetodescriptor` is answered by nobody until
+/// the front converts its descriptor itself, and `generateblock` reaches the node with an
+/// address only (`core:src/rpc/mining.cpp:336-342`).
+#[test]
+fn a_descriptor_never_reaches_the_node() {
+    let f = Fixture::new();
+    assert_eq!(
+        f.post(r#"{"method":"generatetodescriptor","params":[1,"raw(51)"],"id":1}"#),
+        (404, error_body_v1(-32601, "Method not found", ",\"id\":1"))
+    );
+    for output in ["raw(51)", "wpkh(02aa)#checksum", "addr(bcrt1q)", "("] {
+        let body = format!(r#"{{"method":"generateblock","params":["{output}",[]],"id":1}}"#);
+        assert_eq!(
+            f.post(&body),
+            (
+                500,
+                error_body_v1(
+                    -1,
+                    "generateblock: a descriptor as output is not supported yet",
+                    ",\"id\":1"
+                )
+            ),
+            "{output}"
+        );
+        let named = format!(
+            r#"{{"method":"generateblock","params":{{"transactions":[],"output":"{output}"}},"id":1}}"#
+        );
+        assert_eq!(f.post(&named).0, 500, "{output}");
+    }
+    assert!(f.calls().is_empty());
+    assert_eq!(
+        f.forwarded(r#"{"method":"generateblock","params":["bcrt1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqdku202",[]]}"#),
+        r#"["bcrt1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqdku202",[]]"#
+    );
+    assert_eq!(
+        f.forwarded(r#"{"method":"generatetoaddress","params":[1,"bcrt1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqdku202"]}"#),
+        r#"[1,"bcrt1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqdku202"]"#
+    );
+}
+
 /// TR-071, TR-104: a call for the node while the node is not serving is `-28`; a call that needs
 /// no node is answered as ever.
 #[test]
@@ -1259,10 +1321,195 @@ fn a_node_that_is_not_serving_is_28() {
         500
     );
     assert_eq!(f.calls().len(), 2);
+}
+
+/// Section 6.3 of `spec/01-transport.md`: what a client gets for each thing the link cannot
+/// deliver. TR-111: for a version 1 request these are all HTTP 500 with a JSON body, which
+/// JoinMarket takes as an error of the call, never as a dead server.
+#[test]
+fn link_faults_are_answered_as_the_spec_says() {
+    let f = Fixture::new();
+    for (fault, code, message) in [
+        (LinkFault::NotServing, -28, "Waiting for the node"),
+        // TR-103
+        (
+            LinkFault::Lost,
+            -1,
+            "Node RPC connection lost; the call may have run",
+        ),
+        // TR-105
+        (
+            LinkFault::Credentials,
+            -1,
+            "Node RPC rejected the edge's credentials",
+        ),
+        // TR-106
+        (
+            LinkFault::Unexpected(Some(404)),
+            -1,
+            "Unexpected reply from node RPC (HTTP 404)",
+        ),
+        (
+            LinkFault::Unexpected(Some(200)),
+            -1,
+            "Unexpected reply from node RPC (HTTP 200)",
+        ),
+        (
+            LinkFault::Unexpected(None),
+            -1,
+            "Unexpected reply from node RPC (not HTTP)",
+        ),
+        (LinkFault::TooLarge, -1, "Node RPC reply too large"),
+        // TR-016: a long poll other than a wait call, ended by the edge's stop
+        (LinkFault::ShuttingDown, -9, "Shutting down"),
+    ] {
+        f.set_fault(Some(fault));
+        assert_eq!(
+            f.post(r#"{"method":"getblockcount","id":1}"#),
+            (500, error_body_v1(code, message, ",\"id\":1")),
+            "{fault:?}"
+        );
+        let (status, reply) = f.post(r#"{"jsonrpc":"2.0","method":"getblockcount","id":1}"#);
+        assert_eq!(status, 200, "{fault:?}");
+        assert!(reply.contains(&format!("\"code\":{code},")), "{reply}");
+        // What the edge answers itself goes on, and so does the next call.
+        assert_eq!(f.post(r#"{"method":"getzmqnotifications","id":1}"#).0, 200);
+    }
+    f.set_fault(None);
+    assert_eq!(f.post(r#"{"method":"getblockcount","id":1}"#).0, 200);
+}
+
+/// TR-102: a call the node did not admit until the deadline. A request of which nothing has run
+/// is answered as Core answers overload, 503 and `Work queue depth exceeded`; in a batch of which
+/// something has run, that item and every later one answer `-32603` and do not run.
+#[test]
+fn a_node_that_admits_nothing_is_cores_overload() {
+    let f = Fixture::new();
+    f.set_fault(Some(LinkFault::Overloaded));
+    let overloaded = (503, "Work queue depth exceeded".to_owned());
+    assert_eq!(f.post(r#"{"method":"getblockcount","id":1}"#), overloaded);
     assert_eq!(
-        NoNode.call("getblockcount", b"[]"),
-        Err(LinkFault::NotServing)
+        f.post(r#"{"jsonrpc":"2.0","method":"getblockcount","id":1}"#),
+        overloaded
     );
+    assert_eq!(
+        f.post(r#"{"jsonrpc":"2.0","method":"getblockcount"}"#),
+        overloaded
+    );
+    // A batch whose first call for the node is refused, with nothing run before it: the same,
+    // also behind items that ran nothing.
+    assert_eq!(f.post(r#"[{"method":"getblockcount","id":1}]"#), overloaded);
+    assert_eq!(
+        f.post(r#"[7,{"method":"nosuchmethod","id":1},{"method":"getblockcount","id":2},{"method":"help","id":3}]"#),
+        overloaded
+    );
+    f.calls();
+
+    // Something ran before: the batch is answered, and nothing runs after the refused item.
+    let work_queue = "{\"code\":-32603,\"message\":\"Work queue depth exceeded\"}";
+    let body = r#"[{"method":"getzmqnotifications","id":1},
+        {"method":"getblockcount","id":2},
+        {"jsonrpc":"2.0","method":"getblockhash","params":[0],"id":3},
+        {"method":"stop","id":4},
+        {"jsonrpc":"2.0","method":"getblockcount"},
+        {"id":5},
+        {"method":"nosuchmethod","id":6}]"#;
+    assert_eq!(
+        f.post_as("alice", body),
+        (
+            200,
+            format!(
+                "[{{\"result\":[],\"error\":null,\"id\":1}},\
+                 {{\"result\":null,\"error\":{work_queue},\"id\":2}},\
+                 {{\"jsonrpc\":\"2.0\",\"error\":{work_queue},\"id\":3}},\
+                 {{\"result\":null,\"error\":{work_queue},\"id\":4}},\
+                 {{\"result\":null,\"error\":{{\"code\":-32600,\"message\":\"Missing method\"}},\"id\":5}},\
+                 {{\"result\":null,\"error\":{work_queue},\"id\":6}}]\n"
+            ),
+            false
+        )
+    );
+    // The node was asked once, for the item that was refused.
+    assert_eq!(f.calls(), [("getblockcount".to_owned(), "[]".to_owned())]);
+}
+
+/// TR-101 and TR-103: which forwarded calls are long polls, and which may be sent again.
+#[test]
+fn long_polls_and_read_only_calls_are_marked() {
+    let f = Fixture::new();
+    let flags = |body: &str| {
+        f.post(body);
+        let flags = std::mem::take(&mut *lock(&f.flags));
+        assert_eq!(flags.len(), 1, "{body}");
+        flags[0]
+    };
+    for (body, long_poll, read_only) in [
+        (r#"{"method":"waitfornewblock"}"#, true, false),
+        (r#"{"method":"waitforblock","params":["00"]}"#, true, false),
+        (
+            r#"{"method":"waitforblockheight","params":[5,1000]}"#,
+            true,
+            false,
+        ),
+        (
+            r#"{"method":"getblocktemplate","params":[{"rules":["segwit"],"longpollid":"x1"}]}"#,
+            true,
+            false,
+        ),
+        (
+            r#"{"method":"getblocktemplate","params":{"template_request":{"longpollid":"x1"}}}"#,
+            true,
+            false,
+        ),
+        (
+            r#"{"method":"getblocktemplate","params":[{"rules":["segwit"]}]}"#,
+            false,
+            false,
+        ),
+        (
+            r#"{"method":"getblocktemplate","params":[{"longpollid":null}]}"#,
+            false,
+            false,
+        ),
+        (
+            r#"{"method":"getblocktemplate","params":[{}]}"#,
+            false,
+            false,
+        ),
+        (r#"{"method":"getblockcount"}"#, false, true),
+        (r#"{"method":"getrawmempool","params":[true]}"#, false, true),
+        (r#"{"method":"uptime"}"#, false, true),
+        (
+            r#"{"method":"sendrawtransaction","params":["00"]}"#,
+            false,
+            false,
+        ),
+        (
+            r#"{"method":"generatetoaddress","params":[1,"a"]}"#,
+            false,
+            false,
+        ),
+        (r#"{"method":"setmocktime","params":[0]}"#, false, false),
+        (r#"{"method":"ping"}"#, false, false),
+    ] {
+        assert_eq!(flags(body), (long_poll, read_only), "{body}");
+    }
+    // The list is closed, sorted, and holds forwarded methods only.
+    assert!(READ_ONLY.is_sorted());
+    for name in READ_ONLY {
+        let method = rbw_rpc_model::method(name).unwrap_or_else(|| panic!("{name}"));
+        assert_eq!(route(method), Route::Forward, "{name}");
+        assert_eq!(method.owner, Owner::Proxy, "{name}");
+    }
+    // Every forwarded method whose name says it only reads is on it.
+    for method in rbw_rpc_model::methods() {
+        if route(method) == Route::Forward
+            && method.name.starts_with("get")
+            && method.name != "getblocktemplate"
+        {
+            assert!(READ_ONLY.contains(&method.name), "{}", method.name);
+        }
+    }
 }
 
 /// The local methods through the whole path: `core:test/functional/interface_rpc.py:96-105`

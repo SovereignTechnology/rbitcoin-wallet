@@ -7,7 +7,7 @@ use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -21,6 +21,7 @@ use rbw_ipc::{
     MessageReader, NodeLink, RecvError, Role, Secret, Subnet, write_message,
 };
 use rbw_json::Value;
+use rbw_testkit::{Answer, FakeNode, TempDir};
 
 /// Long enough that a loaded machine does not trip it, short enough that a hang fails the test.
 pub const PATIENCE: Duration = Duration::from_secs(120);
@@ -187,6 +188,15 @@ impl Edge {
         let (edge, addrs) = Self::start(binary, config);
         assert_eq!(addrs.len(), 1, "{addrs:?}");
         (edge, addrs[0])
+    }
+
+    /// Reads the edge's next control message, which must be `node_serving`
+    /// (`spec/07-launcher.md` LA-067).
+    pub fn wait_node_serving(&mut self) {
+        match self.recv() {
+            Ok(Message::NodeServing) => {}
+            other => panic!("no node_serving: {other:?}\n{}", self.log_text()),
+        }
     }
 
     /// Sends a control message as the launcher.
@@ -607,4 +617,118 @@ pub fn assert_recorded(section: &str, name: &str, reply: &ReceivedReply) {
             assert_eq!(ours.len().to_string(), length, "{got}");
         }
     }
+}
+
+/// The regtest genesis block (`core:test/functional/interface_rpc.py:122`).
+pub const GENESIS: &str = "0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206";
+
+/// The node link of the example `rbw-edge-test-handlers` (its `TEST_LINK_LIMITS`): what a test of
+/// that binary can count on.
+pub mod test_link {
+    use std::time::Duration;
+
+    /// Calls in flight.
+    pub const INFLIGHT: usize = 2;
+    /// How long the node's 503 is waited out.
+    pub const ADMIT_DEADLINE: Duration = Duration::from_secs(2);
+    /// Idle connections kept.
+    pub const POOL_MAX: u64 = 2;
+    /// After how long an idle connection is closed.
+    pub const IDLE_RETIRE: Duration = Duration::from_secs(3);
+    /// How long a reply is waited for.
+    pub const REPLY_TIMEOUT: Duration = Duration::from_secs(2);
+    /// The largest reply body.
+    pub const REPLY_MAX: usize = 64 * 1024;
+}
+
+/// A fake node scripted as a small regtest node: it reports its chain (which is what the edge's
+/// probe asks), a block count of 106 as in the 32.1 recordings, the genesis hash at height 0 and
+/// Core's error for any other height.
+pub fn script_regtest(fake: &FakeNode) {
+    fake.on(
+        "getblockchaininfo",
+        Answer::result(format!(
+            "{{\"bestblockhash\":\"{GENESIS}\",\"blocks\":106,\"chain\":\"regtest\"}}"
+        )),
+    );
+    fake.on("getblockcount", Answer::result("106"));
+    fake.on_call("getblockhash", |call| {
+        if call.params == b"[0]" {
+            Answer::result(format!("\"{GENESIS}\""))
+        } else {
+            Answer::error(-8, "Block height out of range")
+        }
+    });
+}
+
+/// [`rpc_config`] with the unix socket at `socket` as the node link.
+pub fn node_config(socket: &Path) -> EdgeConfig {
+    let mut config = rpc_config();
+    config.node = NodeLink::Unix {
+        path: socket.to_owned(),
+    };
+    config
+}
+
+/// A fake node on a unix socket of its own, and the directory the socket is in.
+pub struct Node {
+    /// The fake.
+    pub fake: FakeNode,
+    dir: TempDir,
+}
+
+impl Node {
+    /// A fake node on a unix socket in a short directory of its own, scripted by
+    /// [`script_regtest`].
+    pub fn regtest() -> Self {
+        let dir = TempDir::short().unwrap();
+        let fake = FakeNode::unix(dir.join("rpc.sock")).unwrap();
+        script_regtest(&fake);
+        Self { fake, dir }
+    }
+
+    /// The path of the node's socket.
+    pub fn socket(&self) -> PathBuf {
+        self.dir.join("rpc.sock")
+    }
+
+    /// [`node_config`] for this node's socket.
+    pub fn config(&self) -> EdgeConfig {
+        node_config(&self.socket())
+    }
+
+    /// Starts an edge on this node and waits until it reports the node as serving.
+    pub fn start_edge(&self, binary: Binary) -> (Edge, SocketAddr) {
+        self.start_edge_with(binary, self.config())
+    }
+
+    /// [`Self::start_edge`] with a configuration made from [`Self::config`].
+    pub fn start_edge_with(&self, binary: Binary, config: EdgeConfig) -> (Edge, SocketAddr) {
+        let (mut edge, addr) = Edge::start_one(binary, config);
+        edge.wait_node_serving();
+        (edge, addr)
+    }
+}
+
+/// Posts a JSON-RPC body to `/` with the cookie of [`rpc_config`], on a connection of its own.
+pub fn rpc(addr: SocketAddr, body: impl AsRef<[u8]>) -> ReceivedReply {
+    Http::connect(addr).request(post("/", Some(&cookie_auth()), body))
+}
+
+/// The JSON-RPC bodies the fake received for `method`, in order.
+pub fn node_bodies(fake: &FakeNode, method: &str) -> Vec<String> {
+    fake.requests()
+        .into_iter()
+        .filter(|request| request.method.as_deref() == Some(method))
+        .map(|request| String::from_utf8(request.body).unwrap())
+        .collect()
+}
+
+/// The `params` the fake received for `method`, in order, as sent.
+pub fn node_params(fake: &FakeNode, method: &str) -> Vec<String> {
+    fake.requests()
+        .into_iter()
+        .filter(|request| request.method.as_deref() == Some(method))
+        .map(|request| String::from_utf8(request.params.unwrap_or_default()).unwrap())
+        .collect()
 }

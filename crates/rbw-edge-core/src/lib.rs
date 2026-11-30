@@ -10,8 +10,13 @@
 //! of `core:src/rpc/request.cpp` and `core:src/rpc/server.cpp`: Basic authentication against the entries the
 //! launcher sends (`auth`), the JSON-RPC envelope (`envelope`), singletons, batches, the whitelist and the
 //! routing table (`rpc`), and the methods the edge answers itself (`local`). `rpc`'s module documentation
-//! walks a request from the handler to its reply. Methods the node answers go to the node link, which is
-//! the next step: until then they are answered as while the node is not serving, `-28`.
+//! walks a request from the handler to its reply.
+//!
+//! Step S13 is the link to the node (`link`), which is not Core's: a blocking JSON-RPC client on the node's
+//! unix socket, or on TCP with the node's token, with a small pool of connections, a budget of calls in
+//! flight, and the answers of `spec/01-transport.md` section 6.3 for everything a node can do wrong. A
+//! probe on the same link says when the node serves; until then, and whenever the node is gone, a call
+//! for it is answered `-28`.
 //!
 //! # Start and stop
 //!
@@ -23,10 +28,12 @@
 //! channel (the launcher is gone), runs `InterruptHTTPServer` and `StopHTTPServer` and ends the process with
 //! status 0. Nothing is read from argv, the environment or any file.
 //!
-//! The edge writes to the channel three times at most: `listeners_bound` or `init_error` at start, and
-//! `stop_requested`, once, after the reply to the first `stop` call is written
-//! (`spec/07-launcher.md` LA-009). The credentials of `edge_config` are taken into `auth::Credentials`
-//! before the server starts; the configuration is dropped right after and nothing else keeps them.
+//! After its `hello` the edge writes to the channel: `listeners_bound` or `init_error` at start;
+//! `node_serving` each time the node starts to answer on the link for the launcher's chain
+//! (`spec/07-launcher.md` LA-067); and `stop_requested`, once, after the reply to the first `stop` call
+//! is written (LA-009). The credentials of `edge_config` are taken into `auth::Credentials` before the
+//! server starts; the configuration is dropped right after and nothing else keeps them. The one file the
+//! edge ever reads is the node's token file, when the link is TCP.
 //!
 //! # Threads and locks
 //!
@@ -42,6 +49,8 @@
 //!   of a large reply, the next pipelined request, closing the connection) it finds at its next turn, at
 //!   most 50 ms later. This port keeps that.
 //! * **The main thread** reads the control channel and runs the stop sequence.
+//! * **The probe** (`nodeprobe`) asks the node for its chain once a second while the node does not
+//!   serve, and sleeps while it does.
 //!
 //! Locks: per client `conn` (the receive side) and `send` (the send buffer and its flag); the pool's queue
 //! lock; and the server's `rejecting` (Core's dispatcher mutex), which the socket thread holds while it
@@ -109,6 +118,7 @@ mod auth;
 mod client;
 mod dispatch;
 mod envelope;
+mod link;
 mod listen;
 mod local;
 mod log;
@@ -130,12 +140,14 @@ use rbw_ipc::{
 };
 
 pub use dispatch::{Handler, HandlerError, Handlers, HttpRequest};
+pub use link::LinkLimits;
 pub use log::{Category, Log};
 pub use rbw_http::{RequestMethod, StatusCode};
 
+use crate::link::Link;
 use crate::log::own_error;
 use crate::pool::lock;
-use crate::rpc::{NoNode, Rpc, start_http_rpc};
+use crate::rpc::{Rpc, start_http_rpc};
 use crate::server::Server;
 
 /// The build identity the edge puts in its `hello` and expects in the launcher's
@@ -170,6 +182,12 @@ pub trait Hooks: Send + Sync + 'static {
     /// (`core:src/httpserver.cpp:1432`).
     fn graceful_shutdown(&self) -> Duration {
         Duration::from_secs(30)
+    }
+
+    /// The numbers of the node link (`spec/01-transport.md` TR-101 to TR-103). A test build makes
+    /// them small enough to reach.
+    fn link_limits(&self) -> LinkLimits {
+        LinkLimits::default()
     }
 }
 
@@ -292,9 +310,15 @@ fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
         other => return Err(unexpected(&other)),
     };
     ctx.log.set_categories(&config.log);
+    let link = Link::new(
+        &config,
+        ctx.hooks.link_limits(),
+        Arc::clone(ctx),
+        control.clone(),
+    );
     // Core's `InitRPCAuthentication` (`core:src/httprpc.cpp:248-337`): from here on the credentials
     // are in `rpc` only.
-    let rpc = Arc::new(Rpc::new(&config, Box::new(NoNode), control.clone()));
+    let rpc = Arc::new(Rpc::new(&config, Box::new(link.clone()), control.clone()));
 
     // With `-server=0` the launcher names no address (`rbw_ipc::EdgeConfig::binds`), and Core starts
     // no HTTP server (`core:src/init.cpp:1633-1637`).
@@ -329,6 +353,14 @@ fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
     // The edge loads nothing before it serves (`spec/01-transport.md` TR-070): its warmup is the
     // time until its listeners are reported.
     rpc.warmup_finished();
+    // The probe that tells the launcher when the node serves (`spec/07-launcher.md` LA-067),
+    // whether or not this edge listens. It starts here, so that `node_serving` never comes before
+    // `listeners_bound`.
+    if outcome.is_ok() {
+        outcome = link
+            .start_probe()
+            .map_err(|e| fault("cannot start a thread", &e));
+    }
     if outcome.is_ok() {
         outcome = match reader.read_message(None) {
             // The end of the channel means the launcher is gone, and is handled as `shutdown`.
@@ -337,12 +369,16 @@ fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
             Err(error) => Err(error.to_string()),
         };
     }
-    if let Some(server) = server {
-        // `Interrupt` and `Shutdown` of `core:src/init.cpp:294-296`, `:324-327`.
-        server.interrupt();
-        rpc.interrupt(&ctx.log);
-        rpc.stop(&ctx.log);
-        server.stop(ctx.hooks.graceful_shutdown());
+    match server {
+        Some(server) => {
+            // `Interrupt` and `Shutdown` of `core:src/init.cpp:294-296`, `:324-327`.
+            server.interrupt();
+            rpc.interrupt(&ctx.log);
+            rpc.stop(&ctx.log);
+            server.stop(ctx.hooks.graceful_shutdown());
+        }
+        // With no server there is the probe to end.
+        None => rpc.interrupt_link(),
     }
     outcome
 }

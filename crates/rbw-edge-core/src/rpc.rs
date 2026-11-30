@@ -24,7 +24,10 @@
 //! table is `rbw_rpc_model`'s; [`route`] says who answers. For a method the edge answers or
 //! forwards, `Method::prepare` applies Core's rules for named arguments, count and types (TR-040 to
 //! TR-042, TR-083) before anything else happens. A forwarded call goes to the [`NodeLink`] as the
-//! method's name and a positional array in which every parameter is the client's own bytes.
+//! method's name and a positional array in which every parameter is the client's own bytes, and the
+//! node's `result` or `error` bytes go into the client's reply unchanged, under the client's own id
+//! and version (TR-082, TR-084). Only the `code` of a node's error is read, for the status of a
+//! version 1 reply. What the link cannot deliver is answered as section 6.3 says ([`LinkFault`]).
 //!
 //! # What a request can cost
 //!
@@ -59,7 +62,11 @@ const WWW_AUTH_HEADER_DATA: &str = "Basic realm=\"jsonrpc\"";
 /// How long a worker sleeps before it answers a failed login (`core:src/httprpc.cpp:221`).
 const BAD_PASSWORD_DELAY: Duration = Duration::from_millis(250);
 
-/// Core's `WALLET_ENDPOINT_BASE` (`core:src/wallet/rpc/util.cpp:21`).
+/// Core's text for a full work queue (`core:src/httpserver.cpp:169`), which is also the answer
+/// to a call the node did not admit in time (TR-102).
+const WORK_QUEUE_EXCEEDED: &str = "Work queue depth exceeded";
+
+/// Core's `WALLET_ENDPOINT_BASE` (`core:src/wallet/rpc/util.cpp:19`).
 const WALLET_ENDPOINT_BASE: &[u8] = b"/wallet/";
 
 /// The most bytes the replies of one batch may come to. Core has no such bound: it builds any
@@ -69,35 +76,140 @@ const WALLET_ENDPOINT_BASE: &[u8] = b"/wallet/";
 /// batch may carry whatever a single call may.
 pub(crate) const BATCH_REPLY_MAX: usize = 256 * 1024 * 1024;
 
-/// The methods whose result is their parameters (`core:src/rpc/node.cpp:226-254`): a trailing null
+/// The methods whose result is their parameters (`core:src/rpc/node.cpp:286-320`): a trailing null
 /// is part of their answer, so none is dropped when they are forwarded
 /// (`core:test/functional/rpc_named_arguments.py:31` expects ten nulls back).
 const ECHO_METHODS: [&str; 2] = ["echo", "echojson"];
 
-/// Why the node gave no answer to a forwarded call.
+/// The forwarded methods that change nothing at the node: after a reply that was lost they are
+/// sent again, once (`spec/01-transport.md` TR-103). The matrix has no column for this yet, so the
+/// list is here and closed: a method is on it only when running it twice is the same as running it
+/// once. The wait calls and `getblocktemplate` are left out because a second run waits again.
+const READ_ONLY: [&str; 39] = [
+    "decoderawtransaction",
+    "decodescript",
+    "echo",
+    "echojson",
+    "estimaterawfee",
+    "estimatesmartfee",
+    "getbestblockhash",
+    "getblock",
+    "getblockchaininfo",
+    "getblockcount",
+    "getblockfilter",
+    "getblockhash",
+    "getblockheader",
+    "getblockstats",
+    "getchaintips",
+    "getconnectioncount",
+    "getdeploymentinfo",
+    "getdifficulty",
+    "getindexinfo",
+    "getmempoolancestors",
+    "getmempoolcluster",
+    "getmempooldescendants",
+    "getmempoolentry",
+    "getmempoolfeeratediagram",
+    "getmempoolinfo",
+    "getmininginfo",
+    "getnettotals",
+    "getnetworkhashps",
+    "getnetworkinfo",
+    "getnodeaddresses",
+    "getorphantxs",
+    "getpeerinfo",
+    "getprioritisedtransactions",
+    "getrawmempool",
+    "getrawtransaction",
+    "gettxout",
+    "gettxspendingprevout",
+    "testmempoolaccept",
+    "uptime",
+];
+
+/// Whether a forwarded call is one the node parks without a work-queue slot until something
+/// happens (`rbitcoin:docs/rpc.md:64`), so that it stops counting against the link's budget once
+/// it is sent (TR-101): the three wait calls, and `getblocktemplate` with a `longpollid`.
+fn is_long_poll(method: &Method, positional: &Value) -> bool {
+    match method.name {
+        "waitforblock" | "waitforblockheight" | "waitfornewblock" => true,
+        "getblocktemplate" => !positional.at(0).find_value("longpollid").is_null(),
+        _ => false,
+    }
+}
+
+/// Whether a call that would be forwarded carries a descriptor, which is never forwarded (TR-081):
+/// `generateblock` takes an address or a descriptor as its `output`
+/// (`core:src/rpc/mining.cpp:336-342`), and every descriptor has a `(`, which no address has.
+fn carries_descriptor(method: &Method, positional: &Value) -> bool {
+    method.name == "generateblock" && positional.at(0).val_bytes().contains(&b'(')
+}
+
+/// One forwarded call, as the link gets it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct NodeCall<'a> {
+    /// The method's name, from the method table.
+    pub(crate) method: &'static str,
+    /// The JSON text of the positional parameters, an array (TR-083).
+    pub(crate) params: &'a [u8],
+    /// See [`is_long_poll`].
+    pub(crate) long_poll: bool,
+    /// See [`READ_ONLY`].
+    pub(crate) read_only: bool,
+}
+
+/// Why the node gave no answer to a forwarded call (`spec/01-transport.md` section 6.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LinkFault {
-    /// The node is not serving (`spec/01-transport.md` TR-071, TR-104).
+    /// The node is not serving (TR-071, TR-104).
     NotServing,
+    /// The node refused the call for a full work queue until the deadline (TR-102). It did not run.
+    Overloaded,
+    /// The request was written and no reply came: the call may have run (TR-103).
+    Lost,
+    /// The node refused the edge's credentials twice (TR-105).
+    Credentials,
+    /// The node's answer is not the JSON-RPC reply to the call; the HTTP status when it had one
+    /// (TR-106).
+    Unexpected(Option<u16>),
+    /// The node's reply is larger than the link reads.
+    TooLarge,
+    /// The edge is stopping and the call was a long poll (TR-016).
+    ShuttingDown,
+}
+
+impl LinkFault {
+    /// The error a client gets for the fault. `Overloaded` is the text of the partial-batch case
+    /// (TR-102); a request that had run nothing is answered Core's 503 instead.
+    fn error(self) -> RpcError {
+        let misc = |message: String| RpcError::new(RpcErrorCode::MiscError, message);
+        match self {
+            // The health listener's `/progress` text is appended here once the edge reads it
+            // (step S24).
+            Self::NotServing => RpcError::new(RpcErrorCode::InWarmup, "Waiting for the node"),
+            Self::Overloaded => RpcError::new(RpcErrorCode::InternalError, WORK_QUEUE_EXCEEDED),
+            Self::Lost => misc("Node RPC connection lost; the call may have run".to_owned()),
+            Self::Credentials => misc("Node RPC rejected the edge's credentials".to_owned()),
+            Self::Unexpected(Some(status)) => {
+                misc(format!("Unexpected reply from node RPC (HTTP {status})"))
+            }
+            Self::Unexpected(None) => misc("Unexpected reply from node RPC (not HTTP)".to_owned()),
+            Self::TooLarge => misc("Node RPC reply too large".to_owned()),
+            // `RpcInterruptionPoint` (`core:src/rpc/server.cpp:684-687`), as Core's long poll
+            // answers it (`core:src/rpc/mining.cpp:874`).
+            Self::ShuttingDown => RpcError::new(RpcErrorCode::ClientNotConnected, "Shutting down"),
+        }
+    }
 }
 
 /// The link to the node, as the JSON-RPC layer uses it (`spec/01-transport.md` TR-082).
 pub(crate) trait NodeLink: Send + Sync {
-    /// Sends one call to the node and waits for its answer: `method` is a name of the method table
-    /// and `params` the JSON text of the positional parameters, an array. The answer is the node's
-    /// `result` bytes or its error object, unchanged (TR-084). May block its worker.
-    fn call(&self, method: &'static str, params: &[u8]) -> Result<Outcome, LinkFault>;
-}
+    /// Sends one call to the node and waits for its answer: the node's `result` bytes or its
+    /// error object, unchanged (TR-084). May block its worker.
+    fn call(&self, call: &NodeCall<'_>) -> Result<Outcome, LinkFault>;
 
-/// The link of a node that never serves: every forwarded call is answered as TR-071 says. It stands
-/// in until the node link is built.
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct NoNode;
-
-impl NodeLink for NoNode {
-    fn call(&self, _method: &'static str, _params: &[u8]) -> Result<Outcome, LinkFault> {
-        Err(LinkFault::NotServing)
-    }
+    /// The edge is stopping: long polls in flight are ended (TR-016).
+    fn interrupt(&self) {}
 }
 
 /// Who answers a method (`spec/01-transport.md` TR-080).
@@ -127,6 +239,10 @@ pub(crate) fn route(method: &Method) -> Route {
         "rpc.discover" => Route::Local(Local::RpcDiscover),
         "getzmqnotifications" => Route::Local(Local::GetZmqNotifications),
         "syncwithvalidationinterfacequeue" => Route::Local(Local::SyncWithValidationInterfaceQueue),
+        // Its parameter is a descriptor, and a descriptor is never forwarded (TR-081): the node
+        // can log every call with its parameters. Until the front turns the descriptor into its
+        // script (`spec/04-chain-sync.md` CS-084), nobody answers it.
+        "generatetodescriptor" => Route::NotFound,
         _ => match method.owner {
             Owner::Proxy | Owner::ProxyObserved => Route::Forward,
             Owner::Wallet => Route::Wallet,
@@ -154,12 +270,6 @@ fn wallet_not_built(_wallet: Option<&[u8]>) -> RpcError {
     method_not_found()
 }
 
-/// The answer to a call that needs the node while the node is not serving (TR-071). The health
-/// listener's `/progress` text is appended here once the edge reads it (step S24).
-fn node_not_serving() -> RpcError {
-    RpcError::new(RpcErrorCode::InWarmup, "Waiting for the node")
-}
-
 /// The wallet a request-target names: Core's `GetWalletNameFromJSONRPCRequest`
 /// (`core:src/wallet/rpc/util.cpp:53-60`), TR-050. Everything after `/wallet/`, a query string
 /// included, with `%XX` decoded by Core's rule.
@@ -174,6 +284,20 @@ pub(crate) enum HttpAnswer {
     Empty(StatusCode),
     /// `Content-Type: application/json` and the reply's text with its newline (`:243-244`).
     Json(StatusCode, Vec<u8>),
+    /// The node admitted nothing of the request until the deadline: Core's own answer to
+    /// overload, 503 `Work queue depth exceeded` (`core:src/httpserver.cpp:164-170`; TR-102).
+    Overloaded,
+}
+
+/// What the items of one HTTP request did so far.
+#[derive(Debug, Default)]
+struct Run {
+    /// `stop` ran: the launcher is told after the reply.
+    stop: bool,
+    /// A method ran, here or at the node.
+    ran: bool,
+    /// The node did not admit a call in time (TR-102): nothing more of this request runs.
+    overloaded: bool,
 }
 
 /// The value at a span of the body, which the scanner found valid; an empty array for no span.
@@ -337,10 +461,18 @@ impl Rpc {
 
     /// The log lines of Core's `InterruptHTTPRPC` and `InterruptRPC` (`core:src/httprpc.cpp:353-356`,
     /// `core:src/rpc/server.cpp:656-665`), which Core runs after `InterruptHTTPServer`
-    /// (`core:src/init.cpp:294-296`). Requests in flight are finished, as Core finishes them.
+    /// (`core:src/init.cpp:294-296`). Requests in flight are finished, as Core finishes them; a long
+    /// poll at the node is ended and answered (TR-016).
     pub(crate) fn interrupt(&self, log: &Log) {
         log.debug(Category::Rpc, || "Interrupting HTTP RPC server");
         log.debug(Category::Rpc, || "Interrupting RPC");
+        // Interrupt e.g. running longpolls
+        self.interrupt_link();
+    }
+
+    /// Ends what the link has running: its long polls and its probe.
+    pub(crate) fn interrupt_link(&self) {
+        self.link.interrupt();
     }
 
     /// The log lines of Core's `StopHTTPRPC` and `StopRPC` (`core:src/httprpc.cpp:358-365`,
@@ -406,6 +538,10 @@ impl Rpc {
                 req.write_header("Content-Type", "application/json");
                 req.write_reply(status, &reply);
             }
+            HttpAnswer::Overloaded => req.write_no_store_error_reply(
+                StatusCode::SERVICE_UNAVAILABLE,
+                WORK_QUEUE_EXCEEDED.as_bytes(),
+            ),
         }
         if stop && !self.stop_sent.swap(true, Ordering::AcqRel) {
             // A launcher that is gone needs no word; the main thread sees the channel end.
@@ -446,12 +582,12 @@ impl Rpc {
     /// says that `stop` ran.
     pub(crate) fn execute_http_rpc(&self, body: &[u8], caller: &Caller<'_>) -> (HttpAnswer, bool) {
         let mut jreq = JsonRequest::new();
-        let mut stop = false;
+        let mut run = Run::default();
         let parse_error = |message: &str| RpcError::new(RpcErrorCode::ParseError, message);
         let Ok(top) = scan_top(body) else {
             return (
                 Self::json_error_reply(parse_error("Parse error"), &jreq),
-                stop,
+                false,
             );
         };
 
@@ -467,7 +603,7 @@ impl Rpc {
                     &mut jreq,
                     caller,
                     user_has_whitelist,
-                    &mut stop,
+                    &mut run,
                 ),
                 // array of requests
                 Top::Array(items) => self.batch(
@@ -476,14 +612,14 @@ impl Rpc {
                     &mut jreq,
                     caller,
                     user_has_whitelist,
-                    &mut stop,
+                    &mut run,
                 ),
                 Top::Scalar(_) => {
                     Self::json_error_reply(parse_error("Top-level object parse error"), &jreq)
                 }
             }
         };
-        (answer, stop)
+        (answer, run.stop)
     }
 
     /// One request object (`core:src/httprpc.cpp:113-133`).
@@ -494,7 +630,7 @@ impl Rpc {
         jreq: &mut JsonRequest,
         caller: &Caller<'_>,
         user_has_whitelist: bool,
-        stop: &mut bool,
+        run: &mut Run,
     ) -> HttpAnswer {
         if let Err(error) = jreq.parse(body, members, caller) {
             return Self::json_error_reply(error, jreq);
@@ -508,7 +644,9 @@ impl Rpc {
         // 2.0 behavior is to catch exceptions and return HTTP success with
         // RPC errors, as long as there is not an actual HTTP server error.
         let catch_errors = jreq.version == Version::V2;
-        let outcome = match self.execute(jreq, body, caller, stop) {
+        let outcome = match self.execute(jreq, body, caller, run) {
+            // The node admitted nothing: Core's own answer to overload (TR-102).
+            _ if run.overloaded => return HttpAnswer::Overloaded,
             Outcome::Error(error) if !catch_errors => {
                 return Self::json_error_reply(error, jreq);
             }
@@ -532,7 +670,7 @@ impl Rpc {
         jreq: &mut JsonRequest,
         caller: &Caller<'_>,
         user_has_whitelist: bool,
-        stop: &mut bool,
+        run: &mut Run,
     ) -> HttpAnswer {
         // Check authorization for each request's method
         if user_has_whitelist {
@@ -571,7 +709,18 @@ impl Rpc {
             // Batches never throw HTTP errors, they are always just included
             // in "HTTP OK" responses. Notifications never get any response.
             let outcome = match jreq.parse_item(body, item, vtype, caller) {
-                Ok(()) => self.execute(jreq, body, caller, stop),
+                // TR-102: once the node did not admit an item in time, that item and every
+                // later one answer the overload and do not run.
+                Ok(()) if run.overloaded => LinkFault::Overloaded.error().into(),
+                Ok(()) => {
+                    let ran_before = run.ran;
+                    let outcome = self.execute(jreq, body, caller, run);
+                    if run.overloaded && !ran_before {
+                        // Nothing of the batch has run: it is refused whole, as a singleton is.
+                        return HttpAnswer::Overloaded;
+                    }
+                    outcome
+                }
                 Err(error) => error.into(),
             };
             if !jreq.is_notification() {
@@ -605,13 +754,13 @@ impl Rpc {
     /// the routing table in the place of Core's `mapCommands`: warmup, lookup, then for a method
     /// the edge answers or forwards the entry in the list of running commands and Core's checks of
     /// the parameters. Every failure is the error Core would throw; `JSONRPCExec`'s part
-    /// (`:723-739`), putting the outcome into a reply, is the caller's.
+    /// (`:723-739`), putting the outcome into a reply, is the caller's. `run` is told what ran.
     fn execute(
         &self,
         jreq: &JsonRequest,
         body: &[u8],
         caller: &Caller<'_>,
-        stop: &mut bool,
+        run: &mut Run,
     ) -> Outcome {
         // Return immediately if in warmup
         if let Err(error) = self.warmup.check() {
@@ -643,9 +792,10 @@ impl Rpc {
                     active: &self.active,
                     openrpc: &self.openrpc,
                 };
+                run.ran = true;
                 match local::run(which, &positional, &context, served) {
                     Ok((result, stopping)) => {
-                        *stop |= stopping;
+                        run.stop |= stopping;
                         Outcome::Result(result)
                     }
                     Err(error) => error.into(),
@@ -656,11 +806,37 @@ impl Rpc {
                     Ok(forwarded) => forwarded,
                     Err(error) => return error.into(),
                 };
+                if carries_descriptor(method, &positional) {
+                    // The edge's own text: Core runs this call, and the front will once it
+                    // converts the descriptor itself (`spec/04-chain-sync.md` CS-084).
+                    return RpcError::new(
+                        RpcErrorCode::MiscError,
+                        "generateblock: a descriptor as output is not supported yet",
+                    )
+                    .into();
+                }
+                let call = NodeCall {
+                    method: method.name,
+                    params: &forwarded,
+                    long_poll: is_long_poll(method, &positional),
+                    read_only: READ_ONLY.contains(&method.name),
+                };
                 drop(positional);
                 drop(params);
-                match self.link.call(method.name, &forwarded) {
-                    Ok(outcome) => outcome,
-                    Err(LinkFault::NotServing) => node_not_serving().into(),
+                match self.link.call(&call) {
+                    Ok(outcome) => {
+                        run.ran = true;
+                        outcome
+                    }
+                    Err(fault) => {
+                        // A call the node never took did not run; any other may have.
+                        match fault {
+                            LinkFault::Overloaded => run.overloaded = true,
+                            LinkFault::NotServing => {}
+                            _ => run.ran = true,
+                        }
+                        fault.error().into()
+                    }
                 }
             }
         }

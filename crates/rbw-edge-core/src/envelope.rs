@@ -16,7 +16,7 @@ use rbw_rpc_model::{RpcError, RpcErrorCode};
 
 use crate::log::{Category, Log};
 
-/// Core's `JSONRPCVersion` (`core:src/rpc/request.h:16-19`).
+/// Core's `JSONRPCVersion` (`core:src/rpc/request.h:18-21`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Version {
     /// `V1_LEGACY`: no `jsonrpc` member, or `"1.0"`.
@@ -115,7 +115,7 @@ pub(crate) struct JsonRequest {
 }
 
 /// The first member called `key`, which is the one `UniValue::find_value` returns
-/// (`core:src/univalue/lib/univalue.cpp:233-240`).
+/// (`core:src/univalue/lib/univalue.cpp:232-240`).
 fn first<'a>(members: &'a [Member], key: &[u8]) -> Option<&'a Member> {
     members.iter().find(|member| member.key == key)
 }

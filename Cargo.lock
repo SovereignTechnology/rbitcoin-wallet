@@ -77,6 +77,7 @@ dependencies = [
  "rbw-http",
  "rbw-ipc",
  "rbw-json",
+ "rbw-testkit",
 ]
 
 [[package]]

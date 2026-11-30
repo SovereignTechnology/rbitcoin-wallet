@@ -111,10 +111,10 @@ pub(crate) enum Local {
     /// `rpc.discover` (TR-075).
     RpcDiscover,
     /// `getzmqnotifications`: no notifier exists, so the list is empty
-    /// (`core:src/zmq/zmqrpc.cpp:39-53`).
+    /// (`core:src/zmq/zmqrpc.cpp:23-58`).
     GetZmqNotifications,
-    /// `syncwithvalidationinterfacequeue`: null. The edge has no queue; with a wallet this is where
-    /// its barrier goes (`spec/04-chain-sync.md` CS-062).
+    /// `syncwithvalidationinterfacequeue` (`core:src/rpc/blockchain.cpp:513-528`): null. The edge
+    /// has no queue; with a wallet this is where its barrier goes (`spec/04-chain-sync.md` CS-062).
     SyncWithValidationInterfaceQueue,
 }
 

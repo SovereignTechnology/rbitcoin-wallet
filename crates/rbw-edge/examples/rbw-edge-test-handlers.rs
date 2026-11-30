@@ -17,6 +17,9 @@
 //! Each handler writes one `rpc` debug line when it starts, so that a test can wait for a request to
 //! be with a worker. The clock of the `Date` header stands still at the moment Core's own test fixes it
 //! to, and the stop waits two seconds for its clients where the product waits thirty.
+//!
+//! The JSON-RPC handler is the product's, on a node link with numbers a test can reach
+//! ([`TEST_LINK_LIMITS`]).
 
 use std::collections::HashSet;
 use std::process::ExitCode;
@@ -25,7 +28,22 @@ use std::thread;
 use std::time::Duration;
 
 use rbw_edge_core::{
-    BUILD_IDENTITY, Category, HandlerError, Handlers, Hooks, HttpRequest, StatusCode, run,
+    BUILD_IDENTITY, Category, HandlerError, Handlers, Hooks, HttpRequest, LinkLimits, StatusCode,
+    run,
+};
+
+/// The node link of this build: two calls in flight, two pooled connections that are retired
+/// after three seconds, two seconds for the node to admit a call and two to answer it, replies of
+/// at most 64 KiB, and a probe every 100 ms. `tests/common` has the same numbers.
+const TEST_LINK_LIMITS: LinkLimits = LinkLimits {
+    inflight: 2,
+    admit_deadline: Duration::from_secs(2),
+    pool_max: 2,
+    idle_retire: Duration::from_secs(3),
+    io_timeout: Duration::from_secs(10),
+    reply_timeout: Duration::from_secs(2),
+    reply_max: 64 * 1024,
+    probe_interval: Duration::from_millis(100),
 };
 
 /// The names `/release/<name>` was asked for.
@@ -167,6 +185,10 @@ impl Hooks for TestHooks {
     /// Short, so that a test can see what the stop does with a client that never goes away.
     fn graceful_shutdown(&self) -> Duration {
         Duration::from_secs(2)
+    }
+
+    fn link_limits(&self) -> LinkLimits {
+        TEST_LINK_LIMITS
     }
 }
 
