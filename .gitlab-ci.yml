@@ -1,0 +1,27 @@
+# rbitcoin-wallet CI on the project's private GitLab.
+#
+# DORMANT: builds are disabled on the GitLab project and no runner carries the `rbitcoin-wallet` tag yet.
+# This repository is private, so it runs on home runners only, never on alpha. Until it is onboarded the same
+# gate runs by hand: `kata-run --net --cwd <checkout> -- bash tools/check.sh ci`.
+#
+# One job on purpose: the home runner takes one job at a time and each job waits in its queue.
+
+stages: [check]
+
+default:
+  tags: [rbitcoin-wallet]
+  image: rust:1.98.0-bookworm@sha256:82150a52ec202c1b14d7817e14516c392bb7f5cfebd88f1ed531cb37ebd39922
+  timeout: 30m
+  retry:
+    max: 2
+    when: [runner_system_failure, stuck_or_timeout_failure]
+
+variables:
+  CARGO_HOME: $CI_PROJECT_DIR/.cargo-home
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+check:
+  stage: check
+  script:
+    - bash tools/check.sh ci

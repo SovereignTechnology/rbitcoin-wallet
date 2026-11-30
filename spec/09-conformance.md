@@ -53,9 +53,14 @@ rbitcoin runs an inventory of Bitcoin Core's functional tests against itself, th
 adapter and RPC proxy (`rbitcoin:docs/core-functional.md`; `rbitcoin:scripts/core-functional/inventory.toml`: 73
 tests with `status = "run"`).
 
-- **CF-010** With our launcher and edge inserted in place of that adapter's proxy, in pass-through, every one of
-  the node's `run` tests MUST stay green, at the node's own test pin. This is the M0 exit gate and it stays in CI
-  for good: the front must never be the reason a node-only client breaks.
+- **CF-010** With our launcher and edge in place of that adapter, every one of the node's `run` tests MUST be
+  green at the node's own test pin, or be skipped in our inventory with a closed reason. The adapter does more
+  than pass calls through (`docs/m0-plan.md` section 1): it answers `scantxoutset` and
+  `syncwithvalidationinterfacequeue` itself, holds calls until the node relays, rewrites some replies, and
+  creates files that tests then find. We answer the first two in M0, keep the hold as a listed conformance-mode
+  difference, and copy neither the rewrites nor the files; a test that passes upstream only on those is skipped
+  as `node-dialect` or `node-gap` by name. About 65 of the 73 are expected green. This is M0b's gate and it stays
+  in every later gate: the front must never be the reason a node-only client breaks.
 
 ## 4. Oracle 2: Core's functional tests
 
@@ -78,15 +83,16 @@ cookie authentication, and connects test peers over P2P. Our launcher is that `b
 - **CF-024** Skip reasons, closed list: `node-gap` (needs a node feature rbitcoin lacks, with the feature named:
   `-prune`, assumeutxo, `getblockfrompeer`, BIP37, ZMQ, ...), `legacy-wallet` (BDB or legacy RPC, N2),
   `previous-releases` (needs old Core binaries; replaced by oracle 4), `not-yet` (in scope, milestone named),
-  `node-dialect` (asserts node behaviour the node deliberately differs in, with rbitcoin's citation), `harness`
-  (framework self-tests), `gui`.
+  `node-dialect` (asserts node behaviour the node deliberately differs in, with rbitcoin's citation), `pin-skew`
+  (the script at one test tree asserts what only that Core version does; the other tree's copy runs, CF-026),
+  `harness` (framework self-tests), `gui`.
 
 - **CF-025** **The node's `no-wallet` list (goal G9).** rbitcoin's inventory skips 73 of Core's tests with the
   one reason `no-wallet` (`rbitcoin:scripts/core-functional/inventory.toml`, read at upstream/master `46d5be660`).
   Every one of them, plus the two wallet tests the node runs on its test-only wallet stand-in, has a row in
   `conformance/wallet-tests.toml` naming the milestone whose gate turns the whole unmodified script green, or a
   closed skip reason with what is missing. `conformance/tools/check_wallet_tests.py` reads rbitcoin's inventory
-  and fails when a `no-wallet` test has no row; it prints the count that is green. Today: 3 at M0, 34 at M1, 13
+  and fails when a `no-wallet` test has no row; it prints the count that is green. Today: 4 at M0, 33 at M1, 13
   at M2, 21 at M3, 3 at M4, and one `node-gap`: `wallet_assumeutxo` needs `dumptxoutset` and `loadtxoutset`, and
   the node keeps no UTXO set.
 - **CF-026** **Two test trees.** The milestone gates are Core's files at the dialect tag (v32.1). G9 is counted

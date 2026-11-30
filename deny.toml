@@ -1,0 +1,33 @@
+# Supply-chain gate. Run by tools/check.sh: `cargo deny --locked check`.
+# Every exception needs a one-line reason in this file.
+
+[graph]
+all-features = false
+no-default-features = false
+
+[advisories]
+yanked = "deny"
+unsound = "all"
+unmaintained = "all"
+ignore = []
+
+[licenses]
+confidence-threshold = 0.8
+# Each further licence is added, with its reason, by the change that first needs it.
+allow = [
+    "MIT",
+    "Apache-2.0",
+]
+
+[bans]
+multiple-versions = "deny"
+# `workspace = true` lines are reported as wildcards by cargo-deny 0.20; the tree has no `version = "*"`.
+wildcards = "allow"
+deny = []
+skip = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

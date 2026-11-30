@@ -9,3 +9,4 @@ wallet.dat
 .cookie
 rpc.token
 *.env
+/.cargo-home/

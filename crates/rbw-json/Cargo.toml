@@ -1,0 +1,13 @@
+[package]
+name = "rbw-json"
+description = "Bitcoin Core's UniValue JSON reader and writer, ported byte for byte, with a span scanner"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

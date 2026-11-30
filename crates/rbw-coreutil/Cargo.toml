@@ -1,0 +1,13 @@
+[package]
+name = "rbw-coreutil"
+description = "Bitcoin Core's string, number and encoding helpers, ported byte for byte"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

@@ -1,0 +1,45 @@
+# The daemon workspace. The GUI is a second workspace under gui/ with its own lockfile (spec/06 SE-060).
+[workspace]
+resolver = "3"
+members = [
+    "crates/rbw-coreutil",
+    "crates/rbw-json",
+]
+exclude = ["gui", "fuzz"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.98"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Rule for every external crate added here: the newest release that is at least 7 days old, an exact `=` pin for
+# anything that touches keys, hashes or the network, and one comment line saying why it is here.
+[workspace.dependencies]
+rbw-coreutil = { path = "crates/rbw-coreutil" }
+rbw-json = { path = "crates/rbw-json" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+unexpected_cfgs = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unwrap_used = "deny"
+expect_used = "warn"
+# Output goes through one logging module per binary; libraries never print (xpubs, descriptors and addresses are
+# secret-grade here, spec/06 section 8).
+print_stdout = "deny"
+print_stderr = "deny"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.test]
+debug = "line-tables-only"
+
+[profile.release]
+overflow-checks = true

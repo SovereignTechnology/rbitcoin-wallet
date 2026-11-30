@@ -25,8 +25,8 @@ Total: 176 methods.
 | Milestone | Methods |
 |---|---|
 | - | 21 |
-| M0 | 80 |
-| M1 | 55 |
+| M0 | 82 |
+| M1 | 53 |
 | M2 | 7 |
 | M3 | 12 |
 | late | 1 |
@@ -127,10 +127,10 @@ Total: 176 methods.
 | `joinpsbts` | rawtransactions | absent | M0 | 03a |  |  |  |
 | `rpc.discover` | control | absent | M0 | 01 |  |  |  |
 | `scanblocks` | blockchain | absent | M2 | 04 | block-filter-index |  |  |
-| `scantxoutset` | blockchain | absent | M1 | 04 | sh-index | jmcs |  |
+| `scantxoutset` | blockchain | absent | M0 | 04 | sh-index | jmcs |  |
 | `signmessagewithprivkey` | util | absent | M0 | 03a |  |  |  |
 | `signrawtransactionwithkey` | rawtransactions | absent | M0 | 03a |  |  |  |
-| `syncwithvalidationinterfacequeue` | hidden | absent | M1 | 04 |  |  |  |
+| `syncwithvalidationinterfacequeue` | hidden | absent | M0 | 04 |  |  |  |
 | `utxoupdatepsbt` | rawtransactions | absent | M0 | 03a |  |  |  |
 | `verifymessage` | util | absent | M0 | 03a |  |  |  |
 | `verifytxoutproof` | blockchain | absent | M0 | 01 |  | jmcs |  |

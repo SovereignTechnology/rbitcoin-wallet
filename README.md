@@ -3,7 +3,11 @@
 A Rust wallet for the [rbitcoin](https://github.com/rbitcoin-org/rbitcoin) full node that looks, to every
 client, like Bitcoin Core's `bitcoind` with its wallet, plus a Rust desktop GUI with Bitcoin-Qt's features.
 
-**Status: specification only.** There is no wallet code in this repository yet. Nothing here can hold funds.
+**Status: specification, and the start of milestone M0.** There is no wallet code in this repository yet. Nothing here
+can hold funds. The build order is in [`docs/m0-plan.md`](docs/m0-plan.md); the Core tests the wallet must pass are
+tracked one by one in [`conformance/wallet-tests.toml`](conformance/wallet-tests.toml).
+
+The gate runs in a Kata VM, never on a workstation: `kata-run --net --cwd <checkout> -- bash tools/check.sh ci`.
 
 rbitcoin itself has no wallet and states that Core wallet RPC is a permanent non-goal. This project sits beside a
 stock, unpatched node and supplies what software written for `bitcoind`'s wallet expects.

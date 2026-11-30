@@ -16,24 +16,34 @@ G0 node window (parallel with M0) ─────► G1 wallet views (after M1) 
 ## M0 Transparency
 
 **Builds:** `rbw-launcher` (managed and sidecar, Core flag and `bitcoin.conf` parsing, four-valued option
-mapping), `rbw-edge` in pure pass-through with the full T0 transport (paths, all of Core's auth forms, batches,
-status mapping, `-28`, dialect and response profiles), the stateless T2 gap-fill RPCs (`createrawtransaction`,
-`combinerawtransaction`, `signrawtransactionwithkey`, `createmultisig`, `deriveaddresses`, `getdescriptorinfo`,
-the PSBT utilities, message sign/verify, `gettxoutproof`, `verifytxoutproof`), `rbw-rpc-model`, the descriptor
-parser and printer, the PSBT module, the conformance runner and inventory with every wallet test listed as
-`skip not-yet`.
+mapping), `rbw-edge` with the full T0 transport (paths, all of Core's auth forms, batches, status mapping,
+`-28`, dialect and response profiles), `rbw-util` (a confined helper that answers the stateless T2 gap-fill
+RPCs: `createrawtransaction`, `combinerawtransaction`, `signrawtransactionwithkey`, `createmultisig`,
+`deriveaddresses`, `getdescriptorinfo`, the PSBT utilities, message sign/verify, `gettxoutproof`,
+`verifytxoutproof`, `scantxoutset`, `validateaddress`), a minimal `rbw-chain` that fetches for it,
+`rbw-rpc-model`, the descriptor parser and printer, the PSBT module, the conformance runner and inventory with
+every wallet test listed as `skip not-yet` and runnable on demand as expected-fail.
+
+**Order:** 36 steps in three gates, in `docs/m0-plan.md`: M0a "front door" (launcher and edge against a fake
+node; Core's transport tests), M0b "transparency" (the node's own tests through the front; the chain-side
+gap-fill), M0c "descriptors and PSBT" (library work that runs beside the other two).
 
 **Targets:** rbitcoin 0.10.0 as the first supported release (decided 2026-11-26; built against master until it
 ships), with the versioned table of its conf keys.
 
-**Exit gate:**
-- Transparency (CF-010): the node's own `run` functional tests stay green through the front.
-- Core `interface_rpc`, `interface_http`, `rpc_users`, `rpc_whitelist`, `rpc_named_arguments`, `rpc_help`,
-  `interface_bitcoin_cli` (with stock `bitcoin-cli`), `rpc_createmultisig`, `rpc_deriveaddresses`,
-  `rpc_getdescriptorinfo`, `rpc_signrawtransactionwithkey`, `rpc_signmessagewithprivkey`, `rpc_txoutproof`,
-  and the non-wallet parts of `rpc_psbt` and `rpc_rawtransaction`.
-- Descriptor differential (CF-034) and the descriptor and PSBT fuzz targets running.
-- Regression labs: LND, NBXplorer and mempool unaffected.
+**Exit gate.** A gate is green when a recorded lab run at the tagged commit is green; unit and spawn tests run
+on every merge request.
+- **M0a:** Core `interface_rpc`, `rpc_users`, `rpc_whitelist`, `rpc_named_arguments`, `rpc_help`,
+  `feature_shutdown`, `rpc_uptime`, `feature_uacomment`, `feature_includeconf`, `feature_help`, and
+  `interface_bitcoin_cli` in the no-wallet profile with stock `bitcoin-cli`.
+- **M0b:** transparency (CF-010); Core `interface_http`, `rpc_txoutproof`, `rpc_createmultisig`,
+  `feature_signet`, `feature_startupnotify`, `wallet_disable`; sidecar smoke; regression labs: LND, NBXplorer
+  and mempool unaffected.
+- **M0c:** Core `rpc_deriveaddresses`, `rpc_getdescriptorinfo`, `rpc_signrawtransactionwithkey`,
+  `rpc_signmessagewithprivkey`; the vectors of Core's `rpc_psbt.json` through the PSBT RPCs (`rpc_psbt.py` skips
+  itself whole without a wallet, so it is an M3 test); descriptor differential (CF-034) and a PSBT
+  differential; the descriptor and PSBT fuzz targets running; `rpc_rawtransaction` if it is green (the node's
+  own inventory lists it as dialect).
 
 ## M1 Regtest and signet hot wallet (mainnet keys refused)
 

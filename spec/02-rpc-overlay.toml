@@ -165,7 +165,7 @@ restorewallet                    = { owner = "wallet", milestone = "M1", spec = 
 "rpc.discover"                    = { owner = "gapfill", milestone = "M0", spec = "01" }
 savemempool                      = { owner = "proxy", milestone = "M0", spec = "01" }
 scanblocks                       = { owner = "gapfill", milestone = "M2", spec = "04", capability = "block-filter-index" }
-scantxoutset                     = { owner = "gapfill", milestone = "M1", spec = "04", capability = "sh-index", consumers = ["jmcs"] }
+scantxoutset                     = { owner = "gapfill", milestone = "M0", spec = "04", capability = "sh-index", consumers = ["jmcs"] }
 send                             = { owner = "wallet", milestone = "M1", spec = "03b" }
 sendall                          = { owner = "wallet", milestone = "M3", spec = "03b" }
 sendmany                         = { owner = "wallet", milestone = "M1", spec = "03b" }
@@ -186,7 +186,7 @@ stop                             = { owner = "local", milestone = "M0", spec = "
 submitblock                      = { owner = "proxy-observed", milestone = "M1", spec = "04" }
 submitheader                     = { owner = "proxy", milestone = "M0", spec = "01" }
 submitpackage                    = { owner = "proxy-observed", milestone = "M1", spec = "04" }
-syncwithvalidationinterfacequeue = { owner = "gapfill", milestone = "M1", spec = "04" }
+syncwithvalidationinterfacequeue = { owner = "gapfill", milestone = "M0", spec = "04" }
 testmempoolaccept                = { owner = "proxy", milestone = "M0", spec = "01" }
 unloadwallet                     = { owner = "wallet", milestone = "M1", spec = "05", consumers = ["jmng"] }
 uptime                           = { owner = "proxy", milestone = "M0", spec = "01" }

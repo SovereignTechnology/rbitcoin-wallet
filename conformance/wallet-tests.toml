@@ -235,7 +235,8 @@ name = "wallet_disable.py"
 upstream = "no-wallet"
 status = "skip"
 reason = "not-yet"
-milestone = "M1"
+milestone = "M0"
+needs = "no wallet code: `-disablewallet`, `-32601` for `getwalletinfo`, `validateaddress` (gate G-b)"
 
 [[test]]
 name = "wallet_encryption.py"

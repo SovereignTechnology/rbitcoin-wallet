@@ -1,0 +1,205 @@
+# M0 implementation plan
+
+Written 2026-11-30. M0 is the milestone of `spec/10-milestones.md` that builds the launcher and the RPC front
+with no wallet. This file says in what order it is built, what each step proves, and which choices were made
+on the way. The contracts are the spec's; where this plan found the spec wrong or silent, the edit is listed in
+section 7 and lands with the step that implements it.
+
+Sources read for it: the spec, Bitcoin Core v32.1, rbitcoin's test adapter at upstream/master `3ad81411a`
+(`scripts/core-functional/`), and the conventions of the owner's other Rust workspaces.
+
+## 1. What the research changed
+
+1. **Pass-through is not enough for rbitcoin's 73 `run` tests.** Its test proxy answers calls the node lacks:
+   `scantxoutset` (Core's test wallet calls it at setup in 30 of the 73), `syncwithvalidationinterfacequeue`,
+   `createrawtransaction`, `signrawtransactionwithkey`, `createmultisig`, `combinerawtransaction`,
+   `deriveaddresses`. Both `scantxoutset` and `syncwithvalidationinterfacequeue` are M0 work, not M1.
+2. **Some of the 73 pass upstream only on things we will not copy.** `rpc_getblockstats` renames a dummy
+   `blk00000.dat` the adapter creates. `rpc_generate`, `rpc_packages`, `mempool_package_limits` and perhaps
+   `mining_template_verification` depend on the adapter rewriting the node's replies. Two (`wallet_txn_clone`,
+   `wallet_txn_doublespend`) need a wallet. So the transparency gate is a classified set: about 65 expected
+   green, each of the others skipped with a named reason. Experiment E1 gives the exact list.
+3. **Core's own transport test asserts Core's own HTTP server.** `interface_http.py` checks log lines, a 400 for
+   an oversized header block, a 32 MiB send backlog, HTTP versions 1.0 to 1.9 and `/rest/` paths. A general HTTP
+   library answers differently in each case. Hence decision D2.
+4. **Stock `bitcoin-cli -netinfo` refuses a server that reports a version below 209900**
+   (`core:src/bitcoin-cli.cpp:519-520`). The node reports 190000 and the owner decided not to rewrite it. See D7.
+5. **`wallet_disable.py` is green at the end of M0b with no wallet code**, so four of goal G9's tests fall in M0.
+6. **Core's test framework cannot build its 199-block cache through us** (it deletes directory entries by name),
+   but it copies a cache directory that already exists. The harness pre-builds the cache in our own layout.
+7. **Unix socket paths under Core's test runner reach about 105 bytes** against a limit of 108. The launcher puts
+   the node's socket in a short private directory when the default path is too long.
+8. **Cheap exact oracles exist in Core's tree**: SHA-256 hashes over thousands of settings merges
+   (`core:src/test/argsman_tests.cpp`, `settings_tests.cpp`), 1,108 lines of HTTP cases
+   (`core:src/test/httpserver_tests.cpp`), 55 JSON vector files (`core:src/univalue/test/`). The unit tiers port
+   these, so most of M0 is checked without starting a node.
+
+## 2. Process tree at M0's exit
+
+```
+bitcoind = rbw-launcher        debug.log, locks, pid file, cookie file, settings.json, node conf, notify hooks
+ ├─ rbitcoin-node --conf …     managed mode only; stock; cleared environment
+ ├─ rbw-chain                  node link; no listening socket, no exec
+ ├─ rbw-util                   answers the stateless RPCs; no network, no files, no exec
+ └─ rbw-edge                   listeners, auth, routing, node link; no exec; parses no key or descriptor
+```
+
+`rbw-util` is new (D1). It is M1's wallet process without a wallet: the same worker runtime, the same
+confinement, the same request envelope. Every child gets a control socketpair and a stderr pipe into
+`debug.log`; configuration, credentials included, travels over the socketpair, never argv or environment.
+
+## 3. Steps
+
+Three gates. Each step is one merge request of at most about 1,500 hand-written lines with its tests. Tracks:
+**L** launcher, **E** edge, **C** libraries, **H** harness. After S2 the tracks run in parallel.
+
+### M0a "front door"
+
+| Step | Track | Crates | Adds | Tests |
+|---|---|---|---|---|
+| S1 | all | root, `rbw-coreutil` | workspace, the gate script, Core's string, number and encoding helpers | Core's `util_tests.cpp`, `base64_tests.cpp`, `common_url_tests.cpp`, `util_string_tests.cpp` cases |
+| S2 | all | `rbw-json` | UniValue port and a span scanner | Core's 55 vector files and `object.cpp` cases |
+| S3 | E | `rbw-http` | sans-IO request parser, reply writer, client reply parser, Core's limits | `httpserver_tests.cpp` cases |
+| S4 | L | `rbw-args` | settings model, argv, conf files with sections and `includeconf`, merge rules | the three hash oracles, `getarg_tests.cpp` |
+| S5 | L | `rbw-args` | chain selection, datadir rules, `settings.json`, soft-set, argument logging | `util_datadir`, `util_ReadWriteSettings` |
+| S6 | L | tools, data | option table generated from Core's `AddArg` calls plus a hand-kept overlay | every option has a row; set equals the recorded `-help-debug` |
+| S7 | E | `rbw-rpc-model` | method table, named arguments, arity and type errors, amounts, help | every transport error text; help equals the recorded dump |
+| S8 | E/L | `rbw-ipc`, `rbw-testkit` | control frames; a fake node with fault modes | frame round trips |
+| S9 | L | `rbw-launcher` | umask, datadir, locks, pid file, `debug.log`, `-help`, `-version`, init errors | spawn tests |
+| S10 | L | `rbw-launcher` | node version check, node conf, supervision, signals, shutdown order | spawn tests against the fake node |
+| S11 | E | `rbw-edge` | binds, peer filter, connection cap, connection state machine, work queue | recorded Core exchanges replayed byte for byte |
+| S12 | E | `rbw-edge` | auth, whitelist, envelope, batches, status mapping, the local methods | transport requirement rows; probe goldens |
+| S13 | E | `rbw-edge` | node link, forwarding with byte splice, `-28` | every edge probe against the fake node |
+| S14 | L+E | both, two conformance bins | cookie lifecycle, `-daemon`, hook traits, dependency budgets | end to end with the fake node; release binary carries no conformance marker |
+| S15 | H | `conformance/`, `lab/` | inventory, selector, runner, config profiles, cache builder, pins | first lab run |
+
+**Gate G-a:** unit and spawn suites green; Core v32.1 `interface_rpc`, `rpc_users`, `rpc_whitelist`,
+`rpc_named_arguments`, `rpc_help`, `feature_shutdown`, `rpc_uptime`, `feature_uacomment`, `feature_includeconf`,
+`feature_help`, and `interface_bitcoin_cli` in the no-wallet profile with the stock client.
+
+### M0b "transparency"
+
+| Step | Track | Crates | Adds | Tests |
+|---|---|---|---|---|
+| S16 | E | `rbw-sandbox` | landlock, seccomp, not-dumpable; says so when unavailable | negative tests inside the confined process |
+| S17 | E | `rbw-nodelink`, `rbw-chain` | blocking node client; block, header, tip, coin and tx queries; raw-block cache; tip and warning events | against the fake node |
+| S18 | E | `rbw-worker`, `rbw-util` | worker protocol and runtime, edge routing, `validateaddress` | Core's `key_io_valid.json`, `key_io_invalid.json` |
+| S19 | C | `rbw-keys`, `rbw-util` | WIF, low-R ECDSA, legacy and segwit v0 sighash, `createrawtransaction`, `signrawtransactionwithkey`, `combinerawtransaction` | `sighash.json` |
+| S20 | C | `rbw-descriptor`, `rbw-util` | checksum, the simple descriptor forms, `createmultisig`, `deriveaddresses` (slice) | matching `descriptor_tests.cpp` cases |
+| S21 | E | `rbw-util`, `rbw-chain` | `scantxoutset` by block scan, `gettxoutproof`, `verifytxoutproof`, `syncwithvalidationinterfacequeue` | `pmt_tests`, `merkleblock_tests` vectors |
+| S22 | L | `rbw-launcher` | the remaining option dispositions and Core's value checks | one test per refused and mapped row |
+| S23 | L | launcher, conformance bin | `-startupnotify`, `-shutdownnotify`, `-alertnotify`; signet magic line; node-log mapper | Core's substitution bytes; all map rules compile |
+| S24 | E | edge, conformance bin | `/rest/` pass-through, `/progress` text for `-28`, relay-ready hold | fake node |
+| S25 | L | launcher | sidecar mode | fake node on TCP with a token file |
+| S26 | H | harness | transparency classification, the node-pin tree, expected-fail mode, conformance-mode table check | gate run |
+
+**Gate G-b:** the transparency set; Core v32.1 `interface_http`, `rpc_txoutproof`, `rpc_createmultisig`,
+`feature_signet`, `feature_startupnotify`, `wallet_disable`; sidecar smoke; LND, NBXplorer and mempool unaffected
+on the node's own port.
+
+### M0c "descriptors and PSBT"
+
+Library work; it can start right after S2, beside everything above.
+
+| Step | Crates | Adds | Tests |
+|---|---|---|---|
+| S27 | `rbw-descriptor` | key expressions, the string forms | `descriptor_tests.cpp` vectors |
+| S28 | `rbw-descriptor` | `tr`, `rawtr`, `multi_a`, `sortedmulti_a`, `musig`; cache; expansion | same |
+| S29 | `rbw-descriptor` | miniscript bridge with Core's texts, inference | `miniscript_tests` vectors |
+| S30 | `rbw-util`, edge | `getdescriptorinfo`, full `deriveaddresses`, descriptor conversion for `generate*` | Core's scripts |
+| S31 | `rbw-keys`, `rbw-util` | signing for legacy, segwit v0 and taproot key path; message sign and verify | `bip341_wallet_vectors.json` |
+| S32 | `rbw-psbt` | v0 and v2 model, parse, serialize | `rpc_psbt.json` |
+| S33 | `rbw-psbt` | merge, sign input, finalize, analyze | `psbt_tests.cpp` cases |
+| S34 | `rbw-util` | `createpsbt`, `converttopsbt`, `decodepsbt`, `combinepsbt`, `joinpsbts`, `finalizepsbt` | `rpc_psbt.json` roles |
+| S35 | `rbw-util` | `analyzepsbt`, `utxoupdatepsbt`, `descriptorprocesspsbt` | same |
+| S36 | harness | descriptor and PSBT differential against the Core binary, fuzz wiring | gate run |
+
+**Gate G-c = M0's exit:** Core v32.1 `rpc_deriveaddresses`, `rpc_getdescriptorinfo`,
+`rpc_signrawtransactionwithkey`, `rpc_signmessagewithprivkey`; the `rpc_psbt.json` vectors through the RPCs; both
+differentials; fuzz targets running; G-a and G-b still green.
+
+A port of Core's script interpreter (`rbw-script`) is not needed by any M0 test. M1 needs it; it starts during
+M0c without gating M0.
+
+### From M0 to the first wallet test
+
+1. `wallet_disable.py` is green at G-b.
+2. `wallet_startup.py` is the first test that needs a wallet process: create, load, unload, list,
+   load-on-startup, restarts; no chain, no key import. New crates: `rbw-walletdb`, `rbw-wallet` (create and load
+   only), `rbw-walletd` on the worker runtime. About four merge requests after M0.
+3. `wallet_coinbase_category.py` is the first with the chain follower and the transaction model.
+
+From S15 the harness can run any wallet test on demand in expected-fail mode, so each of goal G9's tests is
+tried as soon as its RPCs exist.
+
+## 4. Where tests run
+
+| Tier | What | Where | When |
+|---|---|---|---|
+| A | unit tests and ported Core vectors | `kata-run --net --cwd <checkout> -- bash tools/check.sh quick <crate>` | every merge request |
+| B | spawn tests of our binaries against the fake node | same, in `tools/check.sh ci` | every merge request |
+| C | Core's Python tests, probes, differential | a lab host, offline Kata VMs after a fetch step | each gate, and one test on demand |
+
+One CI job per merge request: the home runner takes one job at a time and each job waits in its queue. A gate
+is "green in a recorded lab run at the tagged commit", not "green in CI" (D13).
+
+## 5. Decisions
+
+Defaults taken on 2026-11-30 so that work can start. Rows marked **owner** change something the maintainer decided or
+approved earlier, or are his by nature; the rest are engineering choices recorded for review.
+
+| # | Question | Taken | |
+|---|---|---|---|
+| D1 | Where the stateless RPCs that take keys or descriptors run | A confined helper, `rbw-util`. The edge routes them unparsed; `rbw-chain` only fetches. Keys never enter a process with a listening socket | |
+| D2 | HTTP server: a port of Core's own, or `hyper` | **Port of Core's.** The approved plan said `hyper`. With `hyper`, `interface_http.py` leaves the gate and four transport rules cannot be met exactly | **owner** |
+| D3 | JSON: a UniValue port, or `serde_json` | Port. It defines "valid" on this endpoint and keeps number text and key order | |
+| D4 | Transparency gate: all 73, or a classified set | Classified set, each skip named; the adapter's reply rewrites are not copied | |
+| D5 | `scantxoutset` in M0 | A block scan with a height bound; the scripthash-index path stays for long chains | |
+| D6 | Tests that pass upstream on invented evidence | `feature_signet`: the launcher logs the real derived magic, as Core does. `rpc_getblockstats`: skipped. `feature_port`: kept, on the node's own "listening on" line | |
+| D7 | The node's reported version | **Unchanged: 190000 in the product** (decided 2026-11-26). The conformance build raises it to 320100, listed in the conformance-mode table. Consequence to know: stock `bitcoin-cli -netinfo` refuses the product until this is raised | **owner** |
+| D8 | `CLIENT_NAME` in the test configuration | Per-test profile: `Bitcoin Core` where the assertion is about the stock client, ours elsewhere | |
+| D9 | Who writes the cookie file | The launcher, after the edge reports its binds; the edge needs no write access | |
+| D10 | `cargo vet` | At the first public release (after M1). Until then: `cargo deny`, exact pins, per-binary allow-lists | **owner** |
+| D11 | `-rest` | Mapped to the node's REST and forwarded (S24); the spec refused it | **owner** |
+| D12 | M0's gate list | "Non-wallet parts of `rpc_psbt`" removed (the script skips itself whole without a wallet); the `rpc_psbt.json` vectors and a PSBT differential added; `rpc_rawtransaction` only if green | |
+| D13 | "Green in CI" | A recorded lab run at the tagged commit | |
+| D14 | How the conformance build is separated | Separate binary crates and a hooks trait; a dependency check and a strings check prove the release binary has none of it | |
+| D15 | Lints | `print_stdout` and `print_stderr` denied; `overflow-checks` on in release | |
+| D16 | Signing scope in M0 | Legacy, segwit v0, taproot key path. Script path and miniscript satisfaction stay M3 | |
+| D18 | Core's small vector files copied into crate test data, with provenance and a hash check | Yes; the unit tier must not need a Core checkout | |
+| D19 | Who watches tip and warnings for the notify hooks | `rbw-chain`, with typed events to the launcher | |
+| D21 | Which Core test tree the gates use (`spec/11` Q9) | Both through M0; the runner handles both and identical scripts run once | **owner** |
+
+## 6. Risks and the experiment that settles each
+
+| # | Risk | Experiment |
+|---|---|---|
+| E1 | Which of the 73 need the relay hold, the reply rewrites or the index | three lab runs of rbitcoin's own adapter with one behaviour switched off each, before S13 |
+| E2 | Our stricter parameter checks reject calls the node accepts | record every (method, parameter shape) of one adapter run; replay through `rbw-rpc-model` after S7 |
+| E3 | `--jobs 4` makes p2p tests flaky | the adapter run at jobs 1 and 4 |
+| E4 | Stock `bitcoin-cli` meets node fields it cannot read | run the 32.1 client against the node directly |
+| E5 | Socket path over 108 bytes | a probe, plus a short temp prefix in the runner |
+| E6 | Node exit status and stop time against the test framework's 60 s | a probe in the first lab run |
+| E7 | Node REST over the unix socket; its budget against Core's send backlog | `interface_http.py` in expected-fail mode after S24 |
+| E8 | Landlock and seccomp inside Kata guests | print the landlock ABI in a Kata VM; S16 degrades with a logged line |
+| E9 | Node master reports `0.9.99` for many commits | the lab pins the commit; the key table is diffed at every pin bump |
+| E11 | `rust-miniscript` disagrees with Core on sanity or spelling | differential fuzz in S36; start S29 early |
+| E15 | M0 is about 45,000 lines in 36 steps | three gates, four parallel tracks, library steps independent of the processes |
+
+## 7. Spec edits owed, by step
+
+- With this plan: `02-rpc-overlay.toml` (`scantxoutset`, `syncwithvalidationinterfacequeue` to M0);
+  `10-milestones.md` (M0a, M0b, M0c and the corrected gate list); `09-conformance.md` (the transparency gate as a
+  classified set, the `pin-skew` reason); `conformance/wallet-tests.toml` (`wallet_disable` to M0).
+- S3, S11 to S13: `01-transport.md` gains what Core's server does that the spec leaves unsaid: "not JSON" means
+  what `UniValue::read` rejects; `id` is re-serialized, not echoed; the work-queue depth counts waiting requests
+  only; bare-LF line endings; Core's HTTP log lines; names for the node-link limits; a second listener and
+  profile option; what a wallet method answers before M1 (`-32601`).
+- S14: `07-launcher.md` (the launcher writes the cookie; the conformance-mode rows; the edge's conformance binary).
+- S16 to S18: `00-overview.md` and `06-security.md` (`rbw-util` in the picture, the process table and the
+  confinement table; the edge's filesystem access becomes "none"); `03-wallet-engine.md` section 2 (the new
+  crates; `rbw-rpc-model` is no longer "serde only").
+- S21: `04-chain-sync.md` (block-scan strategy for `scantxoutset`; a minimal `rbw-chain` from M0b).
+- S23, S24: `07-launcher.md` (`-rest`, the signet magic line as product behaviour).
+- S15, S26: `09-conformance.md` (inventory fields `trees`, `config`, `gate`; the three tiers; expected-fail mode;
+  a PSBT differential requirement).
