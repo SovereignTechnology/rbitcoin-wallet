@@ -58,4 +58,4 @@ needs = ["bitcoin-wallet"]
 # later failure of ours can be told from a failure of the harness or the guest (conformance/baseline/).
 [profile.core-release]
 client = "core"
-set = { ENABLE_WALLET_TOOL = true, BUILD_BITCOIN_TX = true, ENABLE_BITCOIN_TX = true, ENABLE_BITCOIN_UTIL = true, ENABLE_EXTERNAL_SIGNER = true }
+set = { ENABLE_WALLET_TOOL = true, BUILD_BITCOIN_TX = true, ENABLE_BITCOIN_TX = true, ENABLE_BITCOIN_UTIL = true, ENABLE_EXTERNAL_SIGNER = true, ENABLE_ZMQ = true }

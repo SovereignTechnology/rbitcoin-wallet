@@ -30,6 +30,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -194,19 +195,60 @@ def row_result(row, results):
     return result, entries
 
 
-def keep_failure_logs(tmp_prefix, out, limit_lines):
-    """Core's framework leaves the directory of a failed test behind. Keep the tail of its own log."""
+def mask(text):
+    """Blank out anything shaped like an address, a key or a long hash in a diagnostic line.
+
+    Core's tests use throwaway regtest keys, but a log that leaves the guest should not carry key-shaped text
+    at all. Used only for the failure excerpts, never for results.
+    """
+    text = re.sub(r"\b(bcrt|tb|bc)1[0-9a-z]{20,}", "<addr>", text)
+    text = re.sub(r"\b[xtuvyz](pub|prv)[1-9A-HJ-NP-Za-km-z]{20,}", "<xkey>", text)
+    text = re.sub(r"\b[0-9a-fA-F]{40,}\b", "<hex>", text)
+    text = re.sub(r"\b[1-9A-HJ-NP-Za-km-z]{30,}\b", "<b58>", text)
+    return text
+
+
+def keep_failure_logs(tmp_prefix, before, out, limit_lines):
+    """Core's framework leaves the directory of a failed test behind. Keep the masked tail of its own log
+    for the directories this call created, then remove them."""
     kept = {}
-    for log in sorted(Path(tmp_prefix).glob("test_runner_*/*/test_framework.log")):
-        test_dir = log.parent.name
-        if test_dir == "cache":
+    for run_dir in sorted(Path(tmp_prefix).glob("test_runner_*")):
+        if run_dir in before:
             continue
-        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()[-limit_lines:]
-        dest = out / "failed" / test_dir
-        dest.mkdir(parents=True, exist_ok=True)
-        (dest / "test_framework.log.tail").write_text("\n".join(lines) + "\n", encoding="utf-8")
-        kept[test_dir] = lines
+        for log in sorted(run_dir.glob("*/test_framework.log")):
+            test_dir = log.parent.name
+            if test_dir == "cache":
+                continue
+            lines = log.read_text(encoding="utf-8", errors="replace").splitlines()[-limit_lines:]
+            lines = [mask(line)[:400] for line in lines]
+            dest = out / "failed" / test_dir
+            dest.mkdir(parents=True, exist_ok=True)
+            (dest / "test_framework.log.tail").write_text("\n".join(lines) + "\n", encoding="utf-8")
+            kept[test_dir] = lines
+        shutil.rmtree(run_dir, ignore_errors=True)
     return kept
+
+
+def kill_leftovers(binaries, tmp_prefix):
+    """End daemons a failed test left running, so that they cannot disturb the next group: every process
+    whose executable is one of ours and whose command line names the test directory prefix."""
+    ours = {str(path) for path in binaries.values()}
+    killed = 0
+    for proc in Path("/proc").iterdir():
+        if not proc.name.isdigit():
+            continue
+        try:
+            exe = os.readlink(proc / "exe")
+            cmdline = (proc / "cmdline").read_bytes().decode("utf-8", "replace")
+        except OSError:
+            continue
+        if exe in ours and tmp_prefix in cmdline:
+            try:
+                os.kill(int(proc.name), signal.SIGKILL)
+                killed += 1
+            except OSError:
+                pass
+    return killed
 
 
 def main():
@@ -235,7 +277,7 @@ def main():
     ap.add_argument("--label", default="")
     ap.add_argument("--emit", action="store_true", help="print the summary between marker lines")
     ap.add_argument("--emit-logs", type=int, default=0, metavar="N",
-                    help="include the last N lines of each failed test's own log in the summary")
+                    help="include the last N lines of each failed test's own log in the summary, masked")
     args = ap.parse_args()
 
     pins = inv.load_toml(inv.PINS)
@@ -313,6 +355,7 @@ def main():
         "tests": [],
     }
     regressions = 0
+    failure_logs = {}
     for profile, group_rows in sorted(groups.items()):
         group = f"{args.tree}-{profile}-{'wallet' if args.wallet else 'nowallet'}"
         spec = profiles["profile"][profile]
@@ -328,11 +371,16 @@ def main():
             print(f"== {group}: {len(group_rows)} tests, jobs {args.jobs}", flush=True)
             csv_path = out / f"results-{group}.csv"
             log_path = out / f"runner-{group}.log"
+            before = set(Path(args.tmpdirprefix).glob("test_runner_*"))
             status, seconds = run_group(build, tokens, env, log_path, csv_path, args)
             results = read_results(csv_path)
             if not results:
                 print(f"  the runner exited {status} after {seconds} s without a result", flush=True)
                 print_log_tail(log_path)
+            killed = kill_leftovers(binaries, args.tmpdirprefix)
+            if killed:
+                print(f"  ended {killed} daemon(s) a failed test left running", flush=True)
+            failure_logs.update(keep_failure_logs(args.tmpdirprefix, before, out, max(args.emit_logs, 400)))
         summary["groups"][group] = {"runner_exit": status, "seconds": seconds, "missing": missing}
         for row in group_rows:
             result, entries = row_result(row, results)
@@ -354,9 +402,8 @@ def main():
                 "entries": {k: {"status": s, "seconds": t} for k, (s, t) in sorted(entries.items())},
             })
 
-    kept = keep_failure_logs(args.tmpdirprefix, out, max(args.emit_logs, 400))
     if args.emit_logs:
-        summary["failure_logs"] = {name: lines[-args.emit_logs:] for name, lines in kept.items()}
+        summary["failure_logs"] = {name: lines[-args.emit_logs:] for name, lines in sorted(failure_logs.items())}
 
     totals = {}
     for t in summary["tests"]:

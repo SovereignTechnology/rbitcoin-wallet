@@ -25,7 +25,7 @@ python3 "${here}/record_core_texts.py" --bindir "${work}/core-release/bin" --emi
 python3 "${here}/record_core_rpc.py" --bindir "${work}/core-release/bin" --emit || echo "rpc help: NOT recorded"
 
 common=(--bindir "${work}/core-release/bin" --wallet --force-profile core-release --scope required
-        --jobs "${jobs}" --timeout-factor 3 --emit)
+        --jobs "${jobs}" --timeout-factor 3 --emit --emit-logs 45)
 # One quick test first: if the runner cannot run it on Core itself, the long runs would only repeat that.
 python3 "${here}/run_functional.py" --tree v32_1 --tree-dir "${work}/tree-v32_1" --out "${work}/out-smoke" \
     --bindir "${work}/core-release/bin" --wallet --force-profile core-release --name rpc_uptime \
