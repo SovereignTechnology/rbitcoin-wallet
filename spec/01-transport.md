@@ -260,7 +260,18 @@ lifecycle requests (`createwallet`, `loadwallet`, `unloadwallet`, `restorewallet
   the edge exits (`core:test/functional/feature_shutdown.py:11-13`, `:21-32` expects height 0 from a pending
   call after `stop` with `wait=1000`). For a forwarded wait call whose node keeps running, the edge answers it in
   Core's result shape from the node's current tip.
-  Verified by: `feature_shutdown.py`.
+  As built at step S13 of `docs/m0-plan.md`: when the launcher's `shutdown` arrives, the edge MUST end every long
+  poll it has at the node (TR-101) within a quarter of a second, by giving up that call's connection. A
+  `waitfornewblock`, `waitforblock` or `waitforblockheight` ended this way MUST be answered
+  `{"hash":<h>,"height":<n>}`, which is what Core returns from these three on exit
+  (`core:src/rpc/blockchain.cpp:335`, `:378-384`, `:439-445`, `:502-508`): the edge asks the node
+  `getblockchaininfo` once more and copies the bytes of its `bestblockhash` and `blocks` members. When that call
+  fails, and for a `getblocktemplate` long poll, the answer is Core's own for a long poll at shutdown, -9
+  `Shutting down` (`core:src/rpc/server.cpp:684-687`; `core:src/rpc/mining.cpp:874`). A call that is no long poll
+  is not ended: it runs to its reply or to `NODE_REPLY_TIMEOUT` (TR-106), and the edge's stop waits for it, as
+  Core's stop waits for its workers (TR-015).
+  Verified by: `feature_shutdown.py`; the edge's spawn tests (`crates/rbw-edge/tests/node.rs`: a waiting call is
+  answered with the fake node's tip when the edge is stopped).
 
 ## 2. Authentication
 
@@ -306,20 +317,39 @@ lifecycle requests (`createwallet`, `loadwallet`, `unloadwallet`, `restorewallet
   `-rpcwhitelistdefault` defaults to true when any `-rpcwhitelist` is given (`core:src/httprpc.cpp:312-334`).
   Verified by: `rpc_whitelist.py`.
 - **TR-027 Whitelist enforcement.**
-  - An authorized user without a whitelist, while the default is on, gets 403 with an empty body for any body,
-    before it is parsed (`core:src/httprpc.cpp:107-112`).
+  - An authorized user without a whitelist, while the default is on, gets 403 with an empty body for any body
+    that is JSON, a top-level scalar and an empty batch included, before anything in it is looked at
+    (`core:src/httprpc.cpp:107-112`). A body that is not JSON is refused before that, with TR-030's answer: Core
+    reads the body as JSON first and enters this check only when that succeeded (`core:src/httprpc.cpp:232-236`).
+    Each 403 is logged as a warning: `RPC User %s not allowed to call any methods` here, `RPC User %s not allowed
+    to call method %s` in the two cases below (`:109`, `:117`, `:146`).
   - Singleton: the envelope is parsed first (its errors win, TR-032), then a method outside the user's set gets
     403 with an empty body (`core:src/httprpc.cpp:113-119`).
   - Batch, for a user with a whitelist, before anything executes: a non-object item fails the whole request
     with -32600 `Invalid Request object` (HTTP 400); an item whose `method` is missing or not a string fails the
     whole request with -32700 and the JSON type error's text (HTTP 500); any forbidden method gets 403 for the
     whole request and nothing runs (`core:src/httprpc.cpp:134-151`, `:186-191`).
+    The type error's text is `JSON value of type <got> is not of expected type string`, `<got>` being `null` for
+    a missing `method` (`core:src/httprpc.cpp:144`; `core:src/univalue/lib/univalue.cpp:209-215`), read from the
+    source: the probe has not run. Both error replies are built before any item was parsed as a request, so they
+    are version 1 replies with `"id":null` (`core:src/rpc/request.h:57`, `:65`).
 
-  Verified by: `rpc_whitelist.py`; `probe:whitelist-batch-missing-method`.
+  Verified by: `rpc_whitelist.py`; `probe:whitelist-batch-missing-method`; the edge's unit tests
+  (`crates/rbw-edge-core/src/rpc/tests.rs`: the three places and what comes before each).
 - **TR-028 Credentials stay at the edge.** The `Authorization` header and client credentials are never passed
   to `rbw-walletd` or the node. The wallet process gets the identity envelope (`06-security.md` SE-010); the
   node link uses its own credential (section 6.3).
   Verified by: `probe:node-link-credentials` *(edge)*.
+
+**What a holder of credentials can do.** Authentication is Core's, and so is what it grants: everything (`06` §2,
+adversary C). For the edge as built at step S13 of `docs/m0-plan.md`, a user with no whitelist (TR-026) can: call
+`stop`; reach every `proxy` and `proxy-observed` method of the node, among them `setmocktime`,
+`generatetoaddress`, `invalidateblock`, `addnode`, `disconnectnode`, `logging`, and `importmempool` and
+`savemempool`, which name a file on the node's side; occupy every worker for as long as it likes, with long polls
+(TR-101) or with `stop`'s `wait`, which Core allows as well (`core:src/rpc/server.cpp:175-177`); fill the link's
+budget with slow calls, so that other clients' forwarded calls wait (TR-101); and make the edge hold and spend
+what `06` SE-074 counts, per request and per batch. A whitelist narrows the methods, not the cost of a permitted
+one. None of this is new with the edge: the same credentials do the same to Core.
 
 ## 3. JSON-RPC layer
 
@@ -387,6 +417,16 @@ lifecycle requests (`createwallet`, `loadwallet`, `unloadwallet`, `restorewallet
 
   Verified by: `interface_rpc.py` (`test_batch_requests`); `probe:batch-stale-id`;
   `probe:batch-nonobject-after-notification`.
+- **TR-044 Batch reply bound.** The edge MUST NOT let the reply of one batch grow without bound. Core has no such
+  bound: it builds any batch's reply in memory (`core:src/httprpc.cpp:155-171`), and a batch of small requests
+  can ask for many large replies. After each item the edge compares the bytes of the entries made so far with
+  `BATCH_REPLY_MAX`, 256 MiB, which is `NODE_REPLY_MAX` (TR-106), so that a batch may carry whatever one call
+  may. Once they are more, no further item runs and the whole request is answered HTTP 500 with
+  `{"result":null,"error":{"code":-32603,"message":"Batch reply too large"},"id":null}`: a request that failed
+  while some of its calls may have run, which is what TR-103 says of a lost reply. An array with fewer entries
+  than items would look like a success. The reply under construction is therefore at most `BATCH_REPLY_MAX` and
+  one entry. A singleton needs no such rule: its reply is one entry. The text and the number are the edge's own.
+  Verified by: the edge's unit tests (`crates/rbw-edge-core/src/rpc/tests.rs`, with a small bound).
 - **TR-036 Execution errors.** An error a method raises passes through unchanged; a JSON type error becomes -3
   with its text; any other exception becomes -1 with its text (`core:src/rpc/server.cpp:723-739`, `:879-894`).
   Verified by: `differential`.
@@ -397,12 +437,20 @@ lifecycle requests (`createwallet`, `loadwallet`, `unloadwallet`, `restorewallet
   edge and never forwarded (TR-080). btcd's rpcclient relies on this answer to `getinfo`
   (`btcd:rpcclient/infrastructure.go:1643-1665`).
   Verified by: `interface_rpc.py`; `probe:getinfo-32601`.
-- **TR-039 Processing order.** Peer filter (TR-002), HTTP parse (TR-003 to TR-005), HTTP method and path
-  (TR-006, TR-007), work queue (TR-013), authentication (TR-020, TR-021), default-deny whitelist (TR-027), body
-  parse (TR-030, TR-031); then per item: envelope (TR-032), whitelist method (TR-027), warmup (TR-037), method
-  lookup (TR-038), parameters (section 3.2), execution. This is Core's order (`core:src/httpserver.cpp:136-199`;
-  `core:src/httprpc.cpp:196-246`, `:103-194`; `core:src/rpc/server.cpp:859-894`).
-  Verified by: `probe:order-whitelist-vs-warmup`.
+- **TR-039 Processing order.** Peer filter (TR-002), HTTP parse (TR-003 to TR-005), HTTP method and path (TR-006,
+  TR-007), work queue (TR-013); then, on a worker: the 405 for anything but POST (TR-006), authentication
+  (TR-020, TR-021), the body read as JSON (TR-030), default-deny whitelist (TR-027), the top-level type (TR-031);
+  then per item: envelope (TR-032), whitelist method (TR-027), warmup (TR-037), method lookup (TR-038),
+  parameters (section 3.2), execution. For a batch of a user with a whitelist, the method of every item is
+  checked before the first item is parsed as a request (TR-027). This is Core's order
+  (`core:src/httpserver.cpp:136-199`; `core:src/httprpc.cpp:196-246`, `:103-194`;
+  `core:src/rpc/server.cpp:859-894`). This requirement used to put the default-deny check before the reading of
+  the body; Core reads the body first (`core:src/httprpc.cpp:232-236`, then `:107-112`), so a user who is refused
+  everything still gets `Parse error` for a body that is not JSON. For a forwarded method "parameters" comes
+  before the node: a call with a wrong count or type of arguments gets Core's answer whether or not the node is
+  serving (TR-071, TR-083).
+  Verified by: `probe:order-whitelist-vs-warmup`; the edge's unit tests
+  (`crates/rbw-edge-core/src/rpc/tests.rs`).
 
 ### 3.2 Parameters
 
@@ -621,6 +669,13 @@ HTTP statuses Core uses: 200, 204, 400, 401, 403, 404, 405, 413, 500, 503 (`core
   its order: `RPC server started` (`core:src/rpc/server.cpp:45`), `Verifying wallet(s)…`
   (`core:src/wallet/load.cpp:57`), `Loading wallet…` (`core:src/wallet/load.cpp:149`), `Rescanning…`
   (`core:src/wallet/wallet.cpp:3328`). The ellipsis is U+2026.
+  As built at step S12 of `docs/m0-plan.md`, with no wallet process to wait for: the edge is in warmup, with the
+  status `RPC server started`, from the moment its workers run, and it MUST end its warmup before it sends
+  `listeners_bound` (`06` §3.1), not after. The launcher writes the cookie when it has read that message (`07`
+  LA-212), and a client that connects at that moment must not meet `-28` from an edge that has nothing left to
+  load. The first build ended the warmup after the message; a spawn test that sent a request the moment it had
+  read `listeners_bound` then got HTTP 500 in one gate run, which is what `-28` is for a version 1 call (TR-034).
+  From M1 the wallet's report takes that place, and `listeners_bound` comes long before it.
   Verified by: `wallet_startup.py`; `probe:warmup-status-strings`.
 - **TR-071 Node not serving.** After edge warmup, a call that needs the node (forwarded methods; wallet and
   gap-fill calls that need chain data, per `04-chain-sync.md` section 8) answers -28. The message is
@@ -630,12 +685,36 @@ HTTP statuses Core uses: 200, 204, 400, 401, 403, 404, 405, 413, 500, 503 (`core
   never answers -28 after its warmup; known clients look only at the code: `bitcoin-cli -rpcwait`
   (`core:src/bitcoin-cli.cpp:1305-1309`) and Core's test framework
   (`core:test/functional/test_framework/test_node.py:405-411`).
-  Verified by: `probe:node-down-28` *(edge)*.
+  As built at step S13 of `docs/m0-plan.md`: the edge does not read `/progress` yet, so the message is `Waiting
+  for the node` in every case, with a health address or without; the phase and the stage come with step S24. "Not
+  serving" is the state of TR-104, which only the edge's probe ends: while it lasts a forwarded call is answered
+  without the node being asked. The parameters are checked first (TR-039), so a call Core would refuse for its
+  arguments gets that refusal and not `-28`.
+  Verified by: `probe:node-down-28` *(edge)*; the edge's spawn tests (`crates/rbw-edge/tests/node.rs`).
 - **TR-072 stop.** The result is the string `Bitcoin Core stopping` (`core:src/rpc/server.cpp:158`;
   `core:CMakeLists.txt:29`). A hidden optional `wait` (milliseconds) delays the reply after shutdown is requested
   (`core:src/rpc/server.cpp:161-178`). The reply is written before the listener stops (TR-015). Which processes
   stop is `07`'s; in sidecar mode the edge never forwards `stop` to the node.
-  Verified by: `feature_shutdown.py`; `rpc_users.py`; `probe:stop-reply`.
+  In Core's source the string is `<CLIENT_NAME> stopping` (`core:src/rpc/server.cpp:158`), and the edge builds it
+  from the `CLIENT_NAME` the launcher sends (`07` LA-009), so it is `Bitcoin Core stopping` where the
+  configuration says so (`docs/m0-plan.md` D8). A `wait` that is a number is slept on the worker, a negative one
+  not at all; a number that is no `int` is -1 `JSON integer out of range` (`:175-177`;
+  `core:src/univalue/include/univalue.h:142-153`).
+
+  **Known difference from Core.** Core asks for the shutdown first, then sleeps, then answers
+  (`core:src/rpc/server.cpp:174-178`). Its main thread therefore starts to stop the server while the reply still
+  waits: a request read during the wait is answered 503 (TR-015; `core:src/init.cpp:294-296`), long polls are
+  ended (`core:src/rpc/server.cpp:656-665`), and the reply is written when the sleep is over, because the stop
+  waits for its workers. The edge sleeps, answers, and only then tells the launcher, with `stop_requested` (`06`
+  §3.1), once however many `stop` calls come; the launcher then stops it (`07` LA-010). The reason is who owns
+  the shutdown. The edge cannot begin its own stop, and a message that means "the reply is written" lets the
+  launcher act on it at once, with no rule about what the edge still owes its client. What a client can see of
+  the difference: during a `wait`, and until the launcher's `shutdown` arrives, the edge serves every request and
+  keeps its long polls, where Core answers 503 and returns them. The reply, its delay and the end of a waiting
+  call (TR-016) are the same, and those are what Core's test asserts
+  (`core:test/functional/feature_shutdown.py:21-32`).
+  Verified by: `feature_shutdown.py`; `rpc_users.py`; `probe:stop-reply`; the edge's spawn tests (the reply, then
+  `stop_requested` on the launcher's end, once).
 - **TR-073 help.** Answered by the edge from the pinned binary's help dump (`02`), which `rbw-rpc-model` carries.
   - With no argument, or with an empty string: the methods sorted bytewise by the string `<category><name>`
     (`core:src/rpc/server.cpp:85-87`), which for Core's ten categories is by category, then name; the `hidden`
@@ -671,17 +750,57 @@ HTTP statuses Core uses: 200, 204, 400, 401, 403, 404, 405, 413, 500, 503 (`core
   entries while one `waitfornewblock` runs). `logpath` is the edge's debug log at
   `<datadir>/<chain directory>/debug.log` (`core:test/functional/interface_rpc.py:105`). The node's extra
   `uptime` and `methods` keys never appear (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:1178-1198`).
+  The edge has no log file and is told no datadir: `logpath` is the `log_path` of `edge_config` (`06` §3.1),
+  which the launcher MUST set to what Core reports there, the path of its debug log
+  (`core:src/rpc/server.cpp:240-242`). The edge answers with those bytes and never opens the file. (`log_ips`,
+  the field added to `edge_config` with it, is TR-077's.) A command is in `active_commands` from the moment its
+  method is found in the table until its reply is made, as in Core (`:62-75`, `:882`): a call for a method nobody
+  answers (TR-080) is never listed, and one that fails its parameter check is listed while the check runs.
   Verified by: `interface_rpc.py`; `feature_shutdown.py`.
 - **TR-075 getopenrpcinfo, rpc.discover.** Answered from the pinned binary's OpenRPC document, filtered to the
   profile's method set; `getopenrpcinfo` takes `show_hidden` (default false) (`core:src/rpc/server.cpp:571-608`,
   `:610-618`). The wire name is `rpc.discover` (the overlay key is `rpc_discover`).
-  Verified by: `rpc_openrpc.py`.
+  As built at step S12 of `docs/m0-plan.md`: the document is the recording
+  `conformance/probes/core-32.1/results/openrpc.json` of `getopenrpcinfo` without `show_hidden`, compiled into
+  the edge, with `methods` cut down to the methods this edge serves, itself or by forwarding (TR-080), and
+  `openrpc` and `info` as the binary gave them. With `show_hidden` true Core adds the methods of the `hidden`
+  category and the hidden arguments (`core:src/rpc/server.cpp:910`, `:922`), and no recording holds either: the
+  157 recorded methods are the visible ones, and `stop`'s `wait` is not among its parameters there. Until that
+  half is recorded, `getopenrpcinfo true` MUST be refused, not answered with the visible document: -1
+  `getopenrpcinfo: the document with hidden commands and arguments is not available`, a text of the edge's own.
+  Owed: one more call in `conformance/harness/record_core_rpc.py`, `getopenrpcinfo true`, and its file. Core's
+  test asks for that half (`core:test/functional/rpc_openrpc.py:46-50`) and for methods that will be `rbw-util`'s
+  (`createrawtransaction`, `deriveaddresses`), so it stays in the inventory as it is.
+  Verified by: `rpc_openrpc.py`; the edge's unit tests (the recorded document, cut down).
 - **TR-076 -deprecatedrpc.** Matched exactly against each `-deprecatedrpc` value
   (`core:src/rpc/server.cpp:716-721`) and honoured for every result the front builds (section 6.2).
+  Not built at steps S12 and S13 of `docs/m0-plan.md`: `edge_config` has no field for the option's values and the
+  edge builds no result they change; no step of that plan names it, and the first result it changes is the
+  wallet's (M1).
   Verified by: `rpc_deprecated.py`; `wallet_deprecated_rbf.py`.
+- **TR-077 Log lines of the JSON-RPC layer.** The edge MUST write Core's lines for what it does in Core's place,
+  on its standard error, which the launcher copies into `debug.log` (`07` §3.8). For every request object whose
+  `method` is a string, at category `rpc`: `ThreadRPCServer method=%s user=%s id=%s`, and with `-logips`
+  `ThreadRPCServer method=%s user=%s peeraddr=%s id=%s` (`core:src/rpc/request.cpp:241-247`). The method and the
+  id pass Core's `SanitizeString`; the id is a string's bytes, a number's text, `1` for `true` and nothing for
+  anything else, which is what Core's `getValStr` gives. `-logips` reaches the edge as the `log_ips` of
+  `edge_config` (`06` §3.1). Core's test greps this line as `method=<name> `
+  (`core:test/functional/interface_http.py:672-677`). For credentials that do not authorize, a warning with the
+  peer and nothing of the header: `ThreadRPCServer incorrect password attempt from %s`
+  (`core:src/httprpc.cpp:216`). For a whitelist refusal, the two warnings of TR-027. At category `rpc`, at start
+  and stop: `Starting RPC`, `Starting HTTP RPC server`, `Interrupting HTTP RPC server`, `Interrupting RPC`,
+  `Stopping HTTP RPC server`, `Stopping RPC`, `RPC stopped.` (`core:src/rpc/server.cpp:650-677`;
+  `core:src/httprpc.cpp:339-365`). No line holds a password, an `Authorization` value, a parameter or anything of
+  a reply; the user name of an authorized request and the method's name are in Core's lines and stay in them.
+  Core's lines about which kind of credential is configured (`core:src/httprpc.cpp:270-299`) are the launcher's:
+  only it reads the options.
+  Verified by: `interface_http.py`; `rpc_users.py`; the edge's spawn tests (`crates/rbw-edge/tests/rpc.rs`).
 
 `uptime` is forwarded (owner `proxy` in `02-rpc-overlay.toml`) and reports the node's uptime; Core reports
 seconds since its own start (`core:src/rpc/server.cpp:183-201`). In sidecar mode the two differ.
+Kept at step S13 of `docs/m0-plan.md`. Core's test asserts that the number is positive after a second and does
+not jump with `setmocktime` (`core:test/functional/rpc_uptime.py:23-32`), and the node's is the time since its
+start on a steady clock (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:385-387`), read, not run.
 
 ## 6. What the front adds
 
@@ -692,20 +811,69 @@ seconds since its own start (`core:src/rpc/server.cpp:183-201`). In sidecar mode
   not a Core 32.1 method, is `node-absent`, or is outside the listener's profile set answers -32601 `Method not
   found` from the edge and is never forwarded. (The node's own text for many unsupported Core names is
   `<method> is not supported (see docs/rpc.md)`, `rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:704-830`.)
-  Verified by: `differential`; `probe:unknown-method-local` *(edge)*.
+  As built at steps S12 and S13 of `docs/m0-plan.md`, the edge's table is the owner column and eight names
+  (`route` in `crates/rbw-edge-core/src/rpc.rs`):
+
+  | Methods | Owner in the overlay | Answer today |
+  |---|---|---|
+  | `help`, `getrpcinfo`, `stop` | `local` | the edge (TR-072 to TR-074) |
+  | `getopenrpcinfo`, `rpc.discover`, `getzmqnotifications`, `syncwithvalidationinterfacequeue` | `gapfill` | the edge: these four need nothing but the edge. TR-075; an empty list, there being no notifier (`core:src/zmq/zmqrpc.cpp:23-58`); `null` (`04` CS-062, where a wallet later puts its barrier) |
+  | the other 22 | `gapfill` | -32601 until `rbw-util` answers them (steps S19 to S21 and S30 to S35 of `docs/m0-plan.md` for those of M0) |
+  | `validateaddress` | `local` | -32601 until `rbw-util` answers it (step S18; TR-086) |
+  | 60 methods | `wallet` | -32601 until M1, on `/` and on `/wallet/<name>` |
+  | 54 and 10 methods | `proxy`, `proxy-observed` | forwarded (TR-082); nothing observes yet, there being no wallet |
+  | `generatetodescriptor` | `proxy-observed` | -32601 until its descriptor is converted (TR-081) |
+  | 21 methods, and any other name | `node-absent` | -32601 |
+
+  A method that answers -32601 here is, to a client, a method of a Core built without it: its parameters are not
+  looked at, `help` neither lists nor knows it (TR-073), it is not in the OpenRPC document (TR-075), and a call
+  of it makes no entry in `active_commands` (TR-074). `uptime` is `proxy` and forwarded (the paragraph after
+  TR-077).
+
+  **Before M1: wallet methods and wallet paths.** The edge registers `/wallet/` (TR-007) and decodes the name
+  (TR-050), which nothing reads yet. A method that is not the wallet's answers there as on `/` (TR-054). A wallet
+  method answers -32601 `Method not found` on either path, HTTP 404 for a version 1 call. That is Core's answer
+  when it runs with `-disablewallet`: the wallet's methods are not registered and the path is
+  (`core:src/wallet/init.cpp:105-108`; `core:src/httprpc.cpp:347`; `core:test/functional/wallet_disable.py:18`,
+  `:23`). A Core built without a wallet answers the same on `/` and does not register `/wallet/` at all
+  (`core:src/dummywallet.cpp:21`), which the edge does not copy. It is not what the recordings
+  `transport_no_wallets`, `transport.wallet_root_multi` and `transport.wallet_unknown` show. Those are of the
+  release binary, which has wallet support, with no wallet loaded or with a name it does not know, and it answers
+  -18 or -19 with HTTP 500 (TR-051). The edge answers -32601 because that is true of it, no wallet code being
+  there to run; because clients read that code as "wallet support is off" (joinmarket-ng, section 7); and because
+  `wallet_disable.py` is the wallet test M0 has to pass (`docs/m0-plan.md` section 1, item 5). From M1 the
+  answers are TR-051's.
+  Verified by: `differential`; `probe:unknown-method-local` *(edge)*; the edge's unit tests (the routing of all
+  176 methods).
 - **TR-081 Never forwarded.** A call carrying descriptors or keys is never forwarded: the node can log every
   call with its parameters (`rbitcoin:docs/operator/operations.md:92`;
   `rbitcoin:crates/rbitcoin-rpc/src/server.rs:1670-1688`). `validateaddress` is answered locally (TR-086).
   `generatetodescriptor`, and `generateblock` with a descriptor output, MUST be converted before forwarding;
   `04` owns the conversion.
-  Verified by: `probe:node-api-log-clean` *(edge)*.
+  Until the conversion exists (`04` CS-084; step S30 of `docs/m0-plan.md`) the edge MUST refuse both rather than
+  forward them. `generatetodescriptor` is answered by nobody: -32601, as in TR-080. `generateblock` is forwarded
+  only when its `output` holds no `(`, which every descriptor has and no address has
+  (`core:src/rpc/mining.cpp:336-342`); otherwise it answers -1 `generateblock: a descriptor as output is not
+  supported yet`, a text of the edge's own, and the node is not asked. `echo` and `echojson` forward whatever
+  they are given: they are Core's test methods, and what a client passes them is the client's choice.
+  Verified by: `probe:node-api-log-clean` *(edge)*; the edge's unit tests (neither call reaches the link).
 - **TR-082 Forwarded item framing.** Each forwarded item is sent alone as
   `{"jsonrpc":"2.0","id":<link id>,"method":...,"params":[...]}` with `POST /` on the node link. The edge rebuilds
   the client's reply (TR-033) with the client's id and version around the node's `result` or `error` value
   bytes, and sets the HTTP status by TR-034. Envelope errors are decided by the edge first (TR-032), so the node
   never sees a request Core would reject at the envelope. A notification is forwarded too, since Core executes
   notifications (`core:test/functional/interface_rpc.py:220-222`), and its reply is dropped.
-  Verified by: `interface_rpc.py`; `differential`.
+  As built at step S13 of `docs/m0-plan.md`: the link id is a counter of the edge, a JSON number, never the
+  client's id; the method is the name from the method table; the request carries `Host`, `Content-Type:
+  application/json`, `Content-Length` and, on TCP only, the token (TR-100), and of the client's request nothing
+  but its parameters. Of the node's reply the edge reads this much and no more. It must be HTTP 200 with a body
+  that is one JSON object whose `id` is the link id, byte for byte. A member `error` that is not `null` must be
+  an object with a `code` that is a JSON integer of 32 bits: its bytes are the client's `error`, and the code
+  decides the HTTP status of a version 1 reply (TR-034). Otherwise the bytes of `result` are the client's
+  `result`. Anything else is TR-106. The node answers a version 2 request with 200 whatever the call came to
+  (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1161-1175`).
+  Verified by: `interface_rpc.py`; `differential`; the edge's spawn tests against the fake node (the request as
+  the node gets it).
 - **TR-083 Forwarded parameters.** The edge applies TR-040, TR-041 and TR-042 with the pinned argument list and
   types, then sends a positional array with trailing nulls removed and each value's source text unchanged
   (TR-063). The node accepts `args` mixing but lets the named value win on overlap instead of Core's -8
@@ -713,6 +881,14 @@ seconds since its own start (`core:src/rpc/server.cpp:183-201`). In sidecar mode
   required` and a wrong type as -32602 `<name> must be a string` or `an integer`
   (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:534-580`), so these checks happen at the edge. Interior nulls
   are forwarded; how the node reads them is a per-method column in `02`.
+  Two methods are excepted from the removal of trailing nulls: `echo` and `echojson`, whose result is their
+  parameters (`core:src/rpc/node.cpp:286-320`). Core's test calls `echojson(arg9=None)` and expects ten nulls
+  back (`core:test/functional/rpc_named_arguments.py:31`); with the nulls removed the node would be sent `[]` and
+  would echo that. For these two the edge MUST forward every value, nulls included. The node returns its
+  positional parameters as it got them (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:855-914`, read, not
+  run). "Source text unchanged", as built: each value is copied from the request's bytes by its span, the spacing
+  inside it and its escapes included; the values of named-only parameters are copied the same way into an options
+  object, of which only the keys are written again (TR-040).
   Verified by: `rpc_named_arguments.py`; `differential`.
 - **TR-084 Byte pass-through.** The node's `result` and `error` value bytes are copied unchanged; nothing is
   re-serialized except by TR-086. Visible consequence: object keys inside node results are sorted, because the
@@ -738,6 +914,10 @@ seconds since its own start (`core:src/rpc/server.cpp:183-201`). In sidecar mode
   `reconsiderblock`, `setmocktime`, `mockscheduler`) are forwarded and their reply is held until the wallet has
   processed the effect (`04-chain-sync.md` CS-061); `syncwithvalidationinterfacequeue` is answered by the front
   (CS-062).
+  As built at steps S12 and S13 of `docs/m0-plan.md`: the rows `help`, `getrpcinfo` and `stop` are built.
+  `validateaddress` is not: it needs address decoding, which is `rbw-util`'s (step S18), and answers -32601 until
+  then (TR-080). The `proxy-observed` calls are forwarded with no hold, there being no wallet to wait for (the
+  hold is CS-061's, M1), `generatetodescriptor` excepted (TR-081).
   Verified by: `differential`; `probe:getnetworkinfo-fields`.
 
 ### 6.2 Profiles
@@ -758,6 +938,9 @@ seconds since its own start (`core:src/rpc/server.cpp:183-201`). In sidecar mode
     (`btcd:rpcclient/backend_version.go:96-142`), so they treat this endpoint as they treat the node: as a
     pre-0.19 bitcoind (`rbitcoin:docs/rpc.md:183`).
   - Neither JoinMarket implementation gates on the version (`00-overview.md` §8), so goal G8 is unaffected.
+
+  Not built at steps S12 and S13 of `docs/m0-plan.md` beyond one listener set with one method set, that of
+  TR-080: no option makes a second listener or narrows a set, and no step of that plan names one.
   Verified by: `probe:getnetworkinfo-fields`; `differential (node)`.
 - **TR-091 Response profile.** Each listener has one: *strict* or *compat* (the default; `11-open-questions.md`
   Q6). Strict: every result the front builds is Core 32.1 with its defaults. Compat: strict plus the deprecated
@@ -778,6 +961,8 @@ seconds since its own start (`core:src/rpc/server.cpp:183-201`). In sidecar mode
   `:702-704`, `:721-724`), and as a boolean in `GetMempoolEntryResult` (`:1100-1134`); it and btcd accept
   `warnings` as string or array (`crate:bitcoincore-rpc-json-0.19.0/src/lib.rs:1010-1016`;
   `btcd:btcjson/chainsvrresults.go:427`).
+  Not built at steps S12 and S13 of `docs/m0-plan.md`: the edge builds no result that a profile changes, and what
+  it forwards is the same in both. The switch comes with the first such result, the wallet's (M1).
   Verified by: `wallet_deprecated_rbf.py`; `rpc_deprecated.py`; `differential`.
 
 Conformance mode (test-only dialect) is not a profile; it belongs to `07` and `09` and is never on for a product
@@ -802,36 +987,143 @@ listener.
 - **TR-100 Link transport.** The unix socket when co-located, else TCP with `Authorization: Bearer <token>`. The
   edge reads the token from its file itself; it never appears in argv, environment or logs (`06-security.md`
   SE-041). A unix socket of mode 0600 needs the edge to run as the node's user; 0660 needs its group.
-  Verified by: `probe:node-link-credentials` *(edge)*.
+  As built at step S13 of `docs/m0-plan.md`: the edge reads the token file when it builds a request on a TCP link
+  and holds no token, which is first at the probe's first try (TR-104), not at start. It reads at most 4096
+  bytes, takes them without the whitespace around them, as the node does
+  (`rbitcoin:crates/rbitcoin-rpc/src/auth.rs:186-214`), and uses them only if every byte is printable ASCII, so
+  that nothing in the file can leave the header line it is written into. A file that cannot be read, or holds no
+  such token, means a request without `Authorization`, which the node answers 401 (TR-105); the file is then read
+  again before each request. On a unix socket the file is never read (`06` SE-040).
+  Verified by: `probe:node-link-credentials` *(edge)*; the edge's spawn tests against the fake node on TCP.
 - **TR-101 Budget.** At most `PROXY_INFLIGHT` (default 8) forwarded requests are in flight on the link; others
   wait in the edge, still holding their worker (TR-013). Wait calls (`waitforblock`, `waitforblockheight`,
   `waitfornewblock`, `getblocktemplate` with `longpollid`) stop counting once forwarded, since the node drops
   their slot while they wait (`rbitcoin:docs/rpc.md:64`). With `rbw-walletd`'s `NODE_INFLIGHT` of 4
   (`04-chain-sync.md` CS-080) the front uses at most 12 of the node's 16 slots.
-  Verified by: `probe:node-budget` *(edge)*.
+  As built: a call takes its place before its request is written and gives it back when its reply is read or the
+  call has failed; a call that waits for a place holds its worker and nothing at the node. A wait call is known
+  by its method's name, and `getblocktemplate` by a `longpollid` in its first parameter that is not `null`; these
+  give their place back as soon as their request is written. A call that is sent again after the node's 503
+  (TR-102) keeps its place meanwhile. The probe (TR-104) and the tip request of TR-016 take no place.
+  Verified by: `probe:node-budget` *(edge)*; the edge's spawn tests (six calls at once, two with the fake node at
+  a time; four long polls at once).
 - **TR-102 Node 503.** The node refuses at admission, before any call runs (sources in the table above). The
   edge retries with backoff (50 ms, doubling, capped at 1 s) until `NODE_ADMIT_DEADLINE` (default 30 s) and never
   shows the node's 503. Past the deadline a singleton answers Core's own overload reply (TR-013 form). In a batch
   where an earlier item has run, that item and every later one answer -32603 `Work queue depth exceeded` and do
   not run; Core never fails part of a batch for overload, and the node does the same thing here. This is the
   overload answer `04-chain-sync.md` CS-064 asks for.
-  Verified by: `probe:node-503-retry` *(edge)*.
+  As built: the time runs from the call's first try, and the edge gives up when the next pause would end past the
+  deadline, so the answer comes within `NODE_ADMIT_DEADLINE`, not after it. "An earlier item has run" means that
+  an earlier item of the batch reached a method: a method the edge answers ran, or a forwarded call got anything
+  from the link but this refusal and the `-28` of TR-104. An item that failed at its envelope, at the method
+  lookup or at the parameter check ran nothing. So a batch whose first call for the node is refused, with nothing
+  run before it, is answered whole as a singleton is, with Core's 503. In a batch of which something ran, the
+  refused item and every later item that parses answer -32603 `Work queue depth exceeded` in their own version
+  and do not run, whoever owns them; a later item that fails its envelope still gets its envelope error, and a
+  notification still gets no entry. A pause that the edge's stop interrupts ends the call as the deadline does.
+  Verified by: `probe:node-503-retry` *(edge)*; the edge's unit and spawn tests.
 - **TR-103 Node connections.** The edge pools at most 16 connections per link and retires an idle pooled
   connection after 20 s, before the node's 30 s deadline. A connect failure, or a failure before the request
   was fully written, is retried on a new connection. A failure after the request was written and before a reply
   is retried once for a method the matrix marks read-only; any other item answers -1 `Node RPC connection lost;
   the call may have run`.
-  Verified by: `probe:node-link-drop` *(edge)*.
+  As built: "pooled" means idle. A connection in use is not counted, and the number open at once is bounded by
+  the workers, one each, and the probe. A connection goes back to the pool only after a whole reply that keeps it
+  open, with no byte behind it. What is sent again and what is lost:
+  - a connect that fails otherwise than as TR-104 says is tried twice more, 50 ms apart, and then counts as
+    TR-104's;
+  - a request that could not be written whole is sent again on another connection, whatever the method: a node
+    cannot run a request it did not get whole;
+  - a pooled connection that ends or is reset before one byte of a reply has come is taken as closed while it
+    was idle: the request is sent again on another connection, whatever the method (`ClosedBeforeReply` of
+    `rbw_http::ReplyParser`); this and the case before it together at most `NODE_POOL_MAX` + 2 times for one
+    call, after which it answers as lost;
+  - a request that was written and whose reply did not come whole, the connection having ended or broken inside
+    the reply, or before it on a connection that was new, is sent again once when the method is read-only; any
+    other method, and a read-only one the second time, answers -1 `Node RPC connection lost; the call may have
+    run`;
+  - a reply that does not come within `NODE_REPLY_TIMEOUT` (TR-106) answers the same and is not sent again,
+    whatever the method: a second try would hold the worker as long again.
+
+  The read-only methods are a closed list in the edge (`READ_ONLY` in `crates/rbw-edge-core/src/rpc.rs`), because
+  the matrix has no column for them yet: every forwarded method whose name begins with `get` but
+  `getblocktemplate`, and `decoderawtransaction`, `decodescript`, `echo`, `echojson`, `estimaterawfee`,
+  `estimatesmartfee`, `testmempoolaccept` and `uptime`, 39 in all. The wait calls are not on it: sent again, they
+  would wait again. The column is owed in `02`.
+  Verified by: `probe:node-link-drop` *(edge)*; the edge's spawn tests (the fake node closing before, inside and
+  after a reply; the pool's reuse, its cap and its idle time).
 - **TR-104 Node not reachable.** Connection refused or a missing socket means the node is not serving; the edge
   answers per TR-071.
-  Verified by: `probe:node-down-28` *(edge)*.
+  As built: "not serving" is a state of the link, not a test made for each call. It holds from the start, and
+  again from any connect that is refused or finds no socket. While it holds, every forwarded call is answered
+  `-28` at once and clients' calls ask the node nothing. It ends when the edge's probe gets an answer:
+  `getblockchaininfo` on the link every `NODE_PROBE_INTERVAL`, whose `chain` must be the launcher's (`07`
+  LA-067); the launcher is then told (`node_serving`, `06` §3.1). A node of another chain is never served: the
+  probe goes on, and one warning is logged, `rbw-edge: the node on the link answers for chain <theirs>, not
+  <ours>: not serving`.
+  Verified by: `probe:node-down-28` *(edge)*; the edge's spawn tests (no node, a node that appears, goes and
+  comes back, a node of another chain).
 - **TR-105 Node 401.** The edge re-reads the token file once and retries. A second 401 answers -1 `Node RPC
   rejected the edge's credentials` and logs the token path, never the token. A node 401 is never passed to a
   client.
-  Verified by: `probe:node-401` *(edge)*.
+  As built: the second reading and the second try happen once in each call. The log line is a warning, `rbw-edge:
+  the node refused the token of <path>`, or on a unix socket, where no token is sent, `rbw-edge: the node refused
+  a request on its socket as unauthorized`; a client's call writes it each time, the probe once, and the probe
+  goes on probing. A token file that cannot be read gives a client the same answer. The link does not stop
+  serving for a 401: the first call after the file is right again succeeds.
+  Verified by: `probe:node-401` *(edge)*; the edge's spawn tests (a token that changes, one the file does not
+  have, a file that is gone).
 - **TR-106 Other node replies.** A reply that is not a JSON-RPC reply to the link id (non-JSON, wrong id, 404,
   405, 413) answers -1 `Unexpected reply from node RPC (HTTP <status>)` and is logged.
-  Verified by: `probe:node-garbage` *(edge)*.
+  As built at step S13 of `docs/m0-plan.md`: every status but 200, 401 and 503 answers with that status in the
+  text; a 200 whose body is not the reply TR-082 describes answers `(HTTP 200)`. Two cases have no status to
+  name. Bytes that are no HTTP reply this client reads (the rules of `rbw_http::ReplyParser`) answer -1
+  `Unexpected reply from node RPC (not HTTP)`. A body larger than `NODE_REPLY_MAX`, declared or reached while
+  reading, answers -1 `Node RPC reply too large` and is not read to its end. After any of these the connection is
+  given up. Not built: the log line; none of these answers is logged yet.
+
+  **Timeouts and sizes.** `NODE_REPLY_TIMEOUT`, 900 s, is the time from a request written to its reply read
+  whole, for a call that is no long poll; past it TR-103 answers. Core has no such limit: a call holds its worker
+  for as long as it runs. The edge has one because the node is another process and can hang, and a worker held
+  for good is a worker lost; 900 s is what stock `bitcoin-cli` waits by default (`core:src/bitcoin-cli.cpp:65`),
+  so no stock client is still listening when it ends. A long poll (TR-101) has no limit: its caller chose its
+  timeout, and the edge's stop ends it (TR-016). `NODE_REPLY_MAX`, 256 MiB, bounds what one call makes the edge
+  hold (`06` SE-074). Core has no bound here either; the number is several times the largest reply a node gives
+  in practice (`getrawmempool true` on a full mempool, `getblock` at verbosity 3 of a 4 MB block).
+  Verified by: `probe:node-garbage` *(edge)*; the edge's spawn tests (each fault of the fake node).
+
+**The link's numbers, as built at step S13 of `docs/m0-plan.md`.** They are constants of the edge (`LinkLimits`
+in `crates/rbw-edge-core/src/link.rs`), not options. Only the first two had a name here before.
+
+| Name | Field of `LinkLimits` | Value | Requirement |
+|---|---|---|---|
+| `PROXY_INFLIGHT` | `inflight` | 8 calls in flight | TR-101 |
+| `NODE_ADMIT_DEADLINE` | `admit_deadline` | 30 s | TR-102 |
+| admission backoff | | 50 ms, doubling, at most 1 s | TR-102 |
+| `NODE_POOL_MAX` | `pool_max` | 16 idle connections | TR-103 |
+| `NODE_IDLE_RETIRE` | `idle_retire` | 20 s | TR-103 |
+| `NODE_IO_TIMEOUT` | `io_timeout` | 30 s, for a TCP connect and for the writing of a request | TR-103 |
+| `NODE_REPLY_TIMEOUT` | `reply_timeout` | 900 s | TR-106 |
+| `NODE_REPLY_MAX` | `reply_max` | 256 MiB | TR-106 |
+| `NODE_PROBE_INTERVAL` | `probe_interval` | 1 s | TR-104 |
+| `BATCH_REPLY_MAX` | (in `rpc.rs`) | 256 MiB | TR-044 |
+
+**The link's answers.** Each but the first of TR-102 is a JSON-RPC error in the client's own version: HTTP 500
+for a version 1 call, 200 for a version 2 call and for an item of a batch (TR-111).
+
+| Case | Answer | Requirement |
+|---|---|---|
+| the node is not serving; the connection is refused; there is no socket | -28 `Waiting for the node` | TR-071, TR-104 |
+| the node's 503 until the deadline, nothing of the request having run | HTTP 503 `Work queue depth exceeded`, `Cache-Control: no-store` | TR-102, TR-013 |
+| the same, in a batch of which something ran | -32603 `Work queue depth exceeded`, for that item and every later one | TR-102 |
+| the node's 401 twice | -1 `Node RPC rejected the edge's credentials` | TR-105 |
+| the request written, the reply lost or late | -1 `Node RPC connection lost; the call may have run` | TR-103, TR-106 |
+| a status other than 200, 401 and 503; a 200 that is not the reply | -1 `Unexpected reply from node RPC (HTTP <status>)` | TR-106 |
+| no HTTP reply | -1 `Unexpected reply from node RPC (not HTTP)` | TR-106 |
+| a body past `NODE_REPLY_MAX` | -1 `Node RPC reply too large` | TR-106 |
+| a wait call ended by the edge's stop | the node's tip, as a result | TR-016 |
+| another long poll ended by the edge's stop | -9 `Shutting down` | TR-016 |
 
 ### 6.4 What a whole-body pass-through would have exposed
 
@@ -1082,6 +1374,9 @@ Notes for sibling specs (this file does not edit them):
    `validateaddress` without forwarding.
 7. The overlay's `generatetodescriptor = proxy-observed` must still meet TR-081 (no descriptor to the node).
 8. The overlay key `rpc_discover` names the wire method `rpc.discover`.
+9. `02-rpc-matrix` has no read-only column, which TR-103 needs; until it has one the list is in the edge.
+10. The overlay says of a `gapfill` method that the front answers it "itself". Four are answered by the edge and
+    the others by `rbw-util` (TR-080); the overlay has one word for both.
 
 ## Unverified
 
@@ -1107,3 +1402,12 @@ Not normative until the named probe or a source read settles it.
   wallet's side: that a rescan goes on.
 - For a forwarded `waitfornewblock` pending at edge shutdown in sidecar mode, that answering from the current tip
   is what `feature_shutdown.py` accepts.
+- That the real node's `echo` and `echojson` return trailing nulls as they got them (TR-083), and how it reads an
+  interior null of each forwarded method: read in its source, never run.
+- Every answer of section 6.3 against a real node. Step S13 of `docs/m0-plan.md` proved them against the fake
+  node of `rbw-testkit`, which follows the node's source and was itself never compared with a running node. Among
+  what that leaves open: what the node's HTTP library does with the edge's `Host: rbitcoin-node`, and how it
+  frames a reply of several megabytes.
+- `NODE_REPLY_TIMEOUT`, `NODE_REPLY_MAX`, `BATCH_REPLY_MAX` and the pool's and the probe's numbers at their
+  product values: the tests reach each rule with small values (a test build's link numbers, a small batch bound
+  in a unit test), and unit tests hold the product's numbers to this document, `NODE_IO_TIMEOUT` excepted.

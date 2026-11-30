@@ -49,7 +49,8 @@ tests assert on may be written to the test datadir's `debug.log`. Conformance mo
 ```
 rbw-edge      network-facing. Parses HTTP and the JSON-RPC envelope, authenticates, applies the whitelist,
               routes. Holds: listening sockets, client credentials, a node link for proxied calls, one socket
-              to each loaded wallet's process. Holds NO wallet data.
+              to each loaded wallet's process. Holds NO wallet data. Reads exactly ONE file: the node's token
+              file, and that only when its node link is TCP (SE-041).
 rbw-chain     follows the node for every wallet: tip, blocks, filters, mempool. Holds the node link for that
               and a cache. Holds NO wallet data and no keys. Never listens. Never runs a command.
 rbw-walletd   one process per loaded wallet. Holds that wallet's files, its engine and its keys. Confined to
@@ -179,15 +180,17 @@ decision D22 there). This section defines the channel; the launcher's side is `0
 
 The messages at step S8. The set grows with the steps that need more, and any change to it, or to a field,
 raises the protocol version.
+The version is 2 since step S12 of `docs/m0-plan.md`, which added two fields to `edge_config`: `log_path` and
+`log_ips`. Step S13 added nothing to the channel; it is the first to send `node_serving`.
 
 | `type` | Direction | Meaning |
 |---|---|---|
 | `hello` | both, first | protocol version, role, build identity (SE-018) |
-| `edge_config` | launcher to edge, once, after the hellos | all the edge is told: the chain, `CLIENT_NAME`, the addresses to bind and the allowed subnets as the launcher resolved them, the credentials as (user, salt, hash) entries, the cookie's password, the whitelists, the four limits (`-rpcthreads`, `-rpcworkqueue`, `-rpcservertimeout`, `-rpcmaxconnections`), the node link (a unix socket path, or a TCP address and the path of the token file), the node's health address, the logging categories that are on |
-| `listeners_bound` | edge to launcher, once | the addresses actually bound, with the kernel's port where 0 was asked; the launcher then writes the cookie file (`07` LA-212) |
+| `edge_config` | launcher to edge, once, after the hellos | all the edge is told: the chain, `CLIENT_NAME`, the addresses to bind and the allowed subnets as the launcher resolved them, the credentials as (user, salt, hash) entries, the cookie's password, the whitelists, the four limits (`-rpcthreads`, `-rpcworkqueue`, `-rpcservertimeout`, `-rpcmaxconnections`), the node link (a unix socket path, or a TCP address and the path of the token file), the node's health address, the logging categories that are on; and, since version 2, `log_path`, the path of the launcher's debug log as Core's `getrpcinfo` reports it, which the edge answers with and never opens (`01` TR-074), and `log_ips`, whether `-logips` is on, for the peer in Core's `ThreadRPCServer` line (`01` TR-077) |
+| `listeners_bound` | edge to launcher, once | the addresses actually bound, with the kernel's port where 0 was asked; the launcher then writes the cookie file (`07` LA-212). The edge's own warmup is over before it sends this (`01` TR-070), and `node_serving` never comes before it |
 | `init_error` | child to launcher | start-up failed; the text is Core's message without the `Error: ` prefix; the launcher prints it, shuts down and exits 1 (`07` LA-008, LA-011) |
-| `node_serving` | edge to launcher | the node answered `getblockchaininfo` on the node link and its `chain` is the launcher's (`07` LA-067) |
-| `stop_requested` | edge to launcher | a client called `stop` and its reply is written; the launcher starts its shutdown (`07` LA-009, LA-010) |
+| `node_serving` | edge to launcher, each time the node starts to answer | the node answered `getblockchaininfo` on the node link and its `chain` is the launcher's (`07` LA-067). Sent by the edge's probe, which asks once a second while the node does not serve: never before `listeners_bound`; once when the node first answers; and again each time it answers after a connection to it was refused or found no socket (`01` TR-104). Never sent for a node of another chain. Nothing is sent when the node stops answering |
+| `stop_requested` | edge to launcher, at most once | a client called `stop` and its reply is written; the launcher starts its shutdown (`07` LA-009, LA-010). Sent by the worker that answered, after the reply is handed to the connection and so after `stop`'s `wait`; a second `stop` call is answered and not reported again. Core asks for its shutdown before the wait (`01` TR-072) |
 | `warning` | child to launcher | one line for `debug.log` at warning level; nothing goes to the launcher's stderr (`07` LA-007) |
 | `shutdown` | launcher to child | stop: finish what is in flight and exit 0 |
 
@@ -237,6 +240,13 @@ separate program.
   file's path (`edge_config`, §3.1) and reads the file itself, at start and once more after the node answers 401
   (`01` TR-105), so that a node restarted with a new token is picked up without the launcher. The edge's
   confinement therefore leaves it that one file to read (§7).
+  As built at step S13 of `docs/m0-plan.md`, "at start" is the first request on the link, which is the first try
+  of the edge's probe, after `listeners_bound`: the edge reads the file when it builds a request for a TCP link
+  and holds no token, once more in a call the node answered 401, and before every request for as long as the file
+  gives it no token. It reads at most 4096 bytes and uses them, trimmed, only if every byte is printable ASCII,
+  so that nothing in the file can leave the header line it is written into (`01` TR-100). On a unix link it never
+  opens the file (SE-040). This is the only file the edge opens: it has no log file, reads no configuration and
+  no cookie, and its recorded data (the OpenRPC document of `01` TR-075) is compiled in.
 - **SE-042** The wallet trusts the node for validity and chain selection, as Core's wallet trusts its own node.
   It verifies what is cheap to verify and catches plain inconsistency: block parent linkage (`04` CS-021), the
   hash of a fetched block against the requested hash, a transaction's txid against the requested txid, the
@@ -324,6 +334,35 @@ step S16 is built.
   `http` debug category on, have log lines written as fast as it sends. A client with credentials can in addition
   ask for large replies and not read them, which costs 32 MiB and one reply per connection until the idle timeout
   ends it (`01` TR-010, TR-011). Verified by: the edge's spawn tests (step S11 of `docs/m0-plan.md`).
+
+- **SE-074** What a client with credentials can make the edge hold and spend is bounded, and stated, per request
+  and per batch (`01` TR-044, TR-101 to TR-106; as built at steps S12 and S13 of `docs/m0-plan.md`). What a peer
+  without credentials can do is the business of Core's own limits (`01` TR-003 to TR-013).
+  - *Memory, for one request on one worker.* Its body, at most 32 MiB. The scan of its top level: 24 bytes for
+    each item of a batch, so about 400 MiB for a body of 16.7 million one-byte items, and up to twice that while
+    the list grows. The `id` of the item in progress as a value tree, and for a method the edge answers or
+    forwards its `params` as one: for hostile nesting, tens of times their text. Core holds the whole body as
+    such a tree; the edge holds one item's at a time and drops a forwarded item's before it asks the node. For a
+    forwarded item: one copy of its parameters, the node's reply of at most 256 MiB (`NODE_REPLY_MAX`), the
+    client's reply as a second copy of it, and the send buffer as a third while the reply is handed over. For a
+    batch: the entries made so far, at most 256 MiB (`BATCH_REPLY_MAX`) and one entry. All of it times
+    `-rpcthreads`.
+  - *Time, for one worker.* 250 ms for a failed login. For `stop`, its `wait`: any `int` of milliseconds, as in
+    Core. For a forwarded call: up to 30 s of the node's refusals (`NODE_ADMIT_DEADLINE`) and 900 s for its reply
+    (`NODE_REPLY_TIMEOUT`), twice for a read-only call that is sent again. For a long poll: no limit until the
+    node answers or the edge is stopped, with a worker held and no place taken in the link's budget. For a batch:
+    the sum over its items, and a body of 32 MiB holds more than a million of the shortest.
+  - *What such a client can therefore do.* Hold every worker with long polls or with `stop`'s `wait`; fill the
+    link's 8 places with slow calls, so that other clients' forwarded calls wait; have the edge allocate the
+    above; and everything the methods themselves do (`01` section 2, "What a holder of credentials can do"). Core
+    gives the same client the same or more: it bounds neither a reply nor a batch.
+  - *Not bounded, and owed.* A call that is no long poll is not given up when the edge is stopped, so the edge's
+    exit can wait for a node that does not answer for up to `NODE_REPLY_TIMEOUT`. And none of the memory above is
+    counted across workers: the sum is `-rpcthreads` times one request's.
+
+  Verified by: the edge's unit and spawn tests, for the two bounds that are numbers (`BATCH_REPLY_MAX` and
+  `NODE_REPLY_MAX`, each reached with a small test value) and for the budget and the timeouts; the rest is read
+  from the code, not measured.
 
 ## 10. Wallet-file safety
 

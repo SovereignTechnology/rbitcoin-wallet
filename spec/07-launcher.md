@@ -169,8 +169,14 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
   tests.
 - **LA-009** The `stop` RPC MUST be answered by the edge with `<CLIENT_NAME> stopping` and start the launcher's
   shutdown. The node's own reply, `rbitcoin stopping`
-  (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:717-721`), never reaches a client. *Verified by:*
-  `test/functional/feature_shutdown.py`, `test/functional/interface_rpc.py`.
+  (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:717-721`), never reaches a client. The order is the edge's
+  reply first, then the shutdown: the edge sends `stop_requested` when the reply is written, at most once in a
+  run, and the launcher MUST start LA-010 when it reads that message and MUST NOT wait for anything more from the
+  edge first. Core asks for its shutdown before `stop`'s `wait` and answers after it; the edge answers and then
+  asks, which a client can tell apart only while a `wait` runs. `01` TR-072 has the difference and the reason.
+  The `CLIENT_NAME` in the reply is the one the launcher puts in `edge_config`. *Verified by:*
+  `test/functional/feature_shutdown.py`, `test/functional/interface_rpc.py`, the edge's spawn tests (the reply,
+  then `stop_requested` on the launcher's end, once).
 - **LA-010** Shutdown MUST run in this order: (1) run every `-shutdownnotify` command concurrently and wait for all of them;
   (2) the edge stops accepting and finishes or fails requests in flight; (3) `rbw-walletd` flushes and closes
   every wallet; (4) managed mode only: the node is stopped per LA-069; (5) the launcher deletes the cookie file, if
@@ -726,7 +732,14 @@ Paths below are under `rbitcoin:crates/rbitcoin-node/src/` unless given in full.
 - **LA-067** Liveness MUST be judged by `/healthz` only. "Node serving" is judged by the edge, not by the
   launcher, which sends the node no RPC of its own: it is the first successful `getblockchaininfo` over the node
   link whose `chain` is the launcher's chain, and the edge reports it with `node_serving` (LA-211; `06` §3.1). A
-  node that answers for another chain MUST NOT be reported as serving. The launcher MUST hand the edge the node
+  node that answers for another chain MUST NOT be reported as serving. As built at step S13 of `docs/m0-plan.md`:
+  the edge asks once a second for as long as the node does not serve, and sends `node_serving` each time the node
+  starts to answer, not once in a run: after a node whose socket refused a connection has come back, the message
+  comes again. The edge MUST NOT send it before `listeners_bound`; it starts asking only when that message is
+  sent, with a listener or without one, so the order LA-211 gives always holds. The launcher MUST take every
+  `node_serving` as "the node serves now" and none of them as an error. Nothing tells it that the node stopped
+  serving: that is `/healthz`'s to show and LA-068's to act on. For a node of another chain the edge logs one
+  warning and goes on asking. The launcher MUST hand the edge the node
   link and the health address before the node serves, and does so by putting both in the edge's configuration.
   In managed mode it therefore waits for `run/health.addr` (LA-064) before it sends `edge_config`: the node
   binds and publishes its health listener first, before it takes its datadir lock or opens its store
@@ -1118,7 +1131,8 @@ and the table of messages. Here: what the launcher does with it, and in which or
   error. The launcher MUST read a child with the 256 KiB limit of `06` SE-017, and MUST take a frame it cannot
   decode as the failure of that child: the channel cannot be resynchronized. *Verified by:* the launcher's spawn
   tests (steps S9 and S10 of `docs/m0-plan.md`).
-- **LA-211** The edge is brought up in this order: (1) the health address is known: in managed mode the node
+- **LA-211** The edge is brought up in this order (`node_serving` comes only after `listeners_bound`, and again
+  each time the node starts to serve: LA-067): (1) the health address is known: in managed mode the node
   has been started and its `run/health.addr` has appeared (LA-064, LA-067), in sidecar mode it is
   `-rbwnodehealth` if that is given (§2.4); (2) the socket pair, the edge, the two hellos (LA-209, LA-210); (3)
   `edge_config`, in which the bind addresses and the `-rpcallowip` subnets are already resolved: the launcher
@@ -1133,9 +1147,18 @@ and the table of messages. Here: what the launcher does with it, and in which or
 - **LA-212** The launcher, not the edge, MUST write and delete the cookie file (`docs/m0-plan.md` D9), so that
   the network-facing process needs no write access to the datadir. With a cookie in use (`01` TR-023) the
   launcher makes the password, sends it to the edge in `edge_config`, and writes the file as TR-023 has it
-  (content, `.tmp` and rename, permissions, place) only after `listeners_bound`. The edge salts the password
-  into a credential entry for the user `__cookie__`, as Core does with its own
-  (`core:src/httprpc.cpp:284-295`; `core:src/rpc/request.cpp:105-151`), and keeps no plain copy. At shutdown
+  (content, `.tmp` and rename, permissions, place) only after `listeners_bound`. The cookie crosses as its
+  password, and the edge keeps of it only a keyed hash: its entry for the user `__cookie__` is the hex of
+  HMAC-SHA256 over the password, keyed with a fixed label (`rbw-edge cookie entry`), where Core's entry is the
+  same HMAC keyed with the hex of 16 random bytes (`core:src/httprpc.cpp:284-295`;
+  `core:src/rpc/request.cpp:105-151`). The difference is deliberate, and sound for this secret. A random salt
+  keeps one guess from being tried on many stored hashes and makes tables computed beforehand useless, which
+  matters for a password a person chose. The cookie is 256 random bits made for this run: no table holds it, no
+  guessing finds it, and there is one entry to try it on. A fixed label needs no random source in the process
+  that faces the network, and the hash still keeps the password out of what the edge holds for its lifetime: what
+  it holds cannot be sent as a credential. The comparison is Core's (`01` TR-022). The edge keeps no plain copy
+  beyond the configuration message, which it drops before it reports its listeners; that memory is not wiped
+  (`06` SE-019). At shutdown
   the launcher deletes the file only if this run wrote it, which is Core's rule
   (`core:src/rpc/request.cpp:103`, `:144`, `:169-179`; `core:src/rpc/server.cpp:667-677`). The other credentials
   cross already salted: the launcher turns the `-rpcuser`/`-rpcpassword` pair into a (user, salt, hash) entry

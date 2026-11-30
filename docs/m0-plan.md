@@ -676,3 +676,104 @@ reading; nothing here has run against a real `rbitcoin-node` or under Core's tes
   4. The framework waits 60 s for the exit (`test_node.py:46`, `:557-560`). The launcher waits for the node
      with no deadline, and a real node that is stopped in the middle of catch-up is said to take 40 to 125 s
      (risk E6).
+
+**S12 and S13: the edge's JSON-RPC layer and the node link** (in the gate: 74 unit tests of `rbw-edge-core`, of
+which 23 drive the whole JSON-RPC server without a socket, and 23 spawn tests of the real binary with the test as
+its launcher, 12 without a node and 11 against `rbw_testkit::FakeNode`; 29 recorded exchanges of the 32.1 binary
+come out equal in status, header set and body. Nothing ran against a real node or under Core's test framework.)
+- The path of a request, `crates/rbw-edge-core/src/rpc.rs`, each step with the Core lines it ports:
+  1. Anything but POST is 405, before the credentials (`core:src/httprpc.cpp:198-202`).
+  2. No `Authorization` header is 401 at once; one that does not authorize is a warning with the peer, 250 ms on
+     the worker, then 401 (`:203-226`; `RPCAuthorized` and `CheckUserAuthorized`, `:62-101`, in `auth.rs`).
+  3. The body is scanned, not read into a tree; not JSON is `Parse error` (`:232-236`).
+  4. `ExecuteHTTPRPC` (`:103-194`): the default-deny 403, then an object as one request, an array as a batch,
+     anything else as `Top-level object parse error`.
+  5. `JSONRPCRequest::parse` over member spans (`core:src/rpc/request.cpp:201-257`, in `envelope.rs`): id,
+     version, method, Core's debug line, params. One request value lives for the whole HTTP request, which is
+     where 32.1's stale id and version for an item that is no object come from.
+  6. `CRPCTable::execute` (`core:src/rpc/server.cpp:859-894`): warmup, the method table of `rbw-rpc-model`, the
+     route, the entry in the list of running commands, `Method::prepare`, then the method in `local.rs` or the
+     link.
+  7. The reply is `JSONRPCReplyObj`'s bytes and a newline (`core:src/rpc/request.cpp:56-73`), with the status of
+     `JSONErrorReply` for version 1 errors and envelope errors (`core:src/httprpc.cpp:41-58`).
+  8. After the reply to `stop` is written, `stop_requested`, once.
+- What arrives for authentication (`rbw_ipc::EdgeConfig`): `auth`, the (user, salt, hash) entries, which are
+  every `-rpcauth` value and the `-rpcuser`/`-rpcpassword` pair as the launcher salted it; and `cookie`, the
+  cookie's password. The edge makes the cookie's entry itself, for `__cookie__`, as the hex of HMAC-SHA256 keyed
+  with a fixed label, and has no random source (`spec/07-launcher.md` LA-212). The credentials are taken into
+  `auth::Credentials`, whose `Debug` prints a count, before the server starts; the configuration is dropped
+  before `listeners_bound`.
+- Routing is the overlay's owner column and eight names (`rpc::route`). Answered by the edge: `help`,
+  `getrpcinfo`, `stop` (`local`) and `getopenrpcinfo`, `rpc.discover`, `getzmqnotifications`,
+  `syncwithvalidationinterfacequeue` (`gapfill`; the plan had the last under S21, and what S21 owes it is the
+  wallet's barrier, which has nothing to wait for before M1). Forwarded: `proxy` and `proxy-observed`, `uptime`
+  among them, with no hold yet. `Method not found`, with the parameters not looked at and no place in `help`:
+  `wallet`, the other 22 `gapfill` methods, `validateaddress`, `node-absent`, and `generatetodescriptor`, whose
+  descriptor must not reach the node (`spec/01-transport.md` TR-080, TR-081). `/wallet/<name>` is served and its
+  name decoded; nothing reads the name yet.
+- The link is behind a trait, `rpc::NodeLink`: `call(&NodeCall) -> Result<Outcome, LinkFault>` and `interrupt()`.
+  A `NodeCall` is the method's name from the table, the positional parameters as the JSON text of an array, and
+  two flags, long poll and read-only; an `Outcome` is the bytes of a result or of an error object with its code;
+  a `LinkFault` is one of seven reasons, each with its answer in `LinkFault::error`. `link::Link` is the one
+  implementation, and the unit tests of `rpc` have a recording one. Its numbers are `LinkLimits`, public, with
+  the product's as the default; a test build passes smaller ones through `Hooks::link_limits` (the example
+  `rbw-edge-test-handlers` does). The numbers and every answer are tabled in `spec/01-transport.md` section 6.3.
+- Forwarding, what is copied and what is parsed. Copied: every parameter, from the request's bytes by span
+  (`scan_top` for a `params` array, `scan_members` with `plan_named_arguments` for an object), so numbers keep
+  their text and strings their escapes; and from the node's reply the span of `result` or of `error`, into the
+  edge's own envelope with the client's id and version. Parsed: the `id` (it is written again, as Core writes
+  it); `params` as a tree, once, for `Method::prepare`, dropped before the node is asked; of the node's reply
+  only its `id`, compared as bytes with the link's, and the `code` of an error. Trailing nulls are dropped but
+  for `echo` and `echojson`.
+- The probe (`nodeprobe`, in `link.rs`) is what makes the node "serving": `getblockchaininfo` on the link once a
+  second while the node does not serve, with `chain` compared to `EdgeConfig::chain`. Until it succeeds, and
+  again after a refused connection, calls for the node are `-28` and the node is not asked. It starts after
+  `listeners_bound` is sent and tells the launcher with `node_serving` each time the node starts to answer.
+- Tests, by kind. Unit: the header parsing and the HMAC against the `rpcauth` lines of Core's own tests; the
+  envelope; the server without sockets (every case of `test_batch_requests` in `interface_rpc.py`, its status
+  codes, `rpc_whitelist.py`'s users, `rpc_named_arguments.py`, `rpc_help.py`, warmup, the routing of all 176
+  methods, each `LinkFault`, the overload rule); the cutting of the node's reply. Spawn, without a node
+  (`tests/rpc.rs`): the three authentication checks and the 405 of `interface_http.py`, `rpc_users.py`, the log
+  lines, `stop` with `stop_requested` seen on the launcher's end. Spawn, with the fake node on a unix socket and
+  on TCP with a token (`tests/node.rs`): the request as the node gets it; every fault of the fake; the pool, the
+  budget, the probe; a batch of 1,000, a result of 20 MiB; `feature_shutdown.py`'s waiting call. Each test that
+  mirrors an assertion of Core's names its file and line.
+- The recorded exchanges that match (`results.json`, `transport`): without a node `noauth`, `badauth`,
+  `get_root`, `put_root`, `post_other_path`, `v11_ok_raw`, `v1_unknown_method`, `v2_unknown_method`,
+  `v1_type_error`, `v2_type_error`, `parse_error`, `empty_body`, `top_level_string`, `batch_empty`,
+  `batch_non_object`, `named_unknown_key`; with the fake node `v1_ok_raw`, `v2_ok_raw`, `v1_range_error`,
+  `v2_range_error`, `batch_v1_mixed`, `batch_v2_mixed`, `v2_notification`, `v1_no_id`, `named_ok`,
+  `named_args_mix`, `params_null`, `params_missing`, `string_id_echo`. The wallet exchanges do not match and are
+  not meant to before M1: the record is of a wallet-enabled build, which answers -18 where the edge answers
+  `Method not found`.
+- Not run: anything against a real `rbitcoin-node` (the fake follows its source); Core's Python tests; the
+  product values of the link's numbers, which the tests reach through small ones while a unit test pins the
+  constants; `-logips` beyond one spawn test. Read, not run: that the node's `echo` keeps trailing nulls, and
+  every Core behaviour cited.
+- Two things the gate found. The 20 MiB test had its expected length wrong by one. And the warmup ended after
+  `listeners_bound` was written: a client that connected at once could get `-28`, which one spawn test met as
+  HTTP 500 in one run; the warmup now ends before the message is sent (`spec/01-transport.md` TR-070).
+- For S14, the launcher's side. Build `EdgeConfig` at protocol 2 (`rbw-ipc`'s `PROTOCOL_VERSION`): the two new
+  fields are `log_path`, the debug log's path as Core's `getrpcinfo` reports it, and `log_ips`. Send the cookie's
+  password in `cookie` and the other credentials as salted entries. Write the cookie file when `listeners_bound`
+  is read, never before. Take `node_serving`, which never comes before `listeners_bound` and can come more than
+  once, as "the node serves now". Start the shutdown on `stop_requested`, which comes at most once and after the
+  reply is written, and send `shutdown`: the edge then answers a waiting `waitfornewblock` from the node's tip,
+  so the node has to be still running at that point (LA-010's order). Log Core's lines about which credentials
+  are in use: the edge cannot.
+- For S18 and S24. S18 changes `rpc::route`: `validateaddress` and the `gapfill` methods go from
+  `Route::NotFound` to a route of their own to `rbw-util`, unparsed; they then join `help` and the OpenRPC
+  document through `rpc::served` with no other change. S24 has two places: `LinkFault::error`, where the text of
+  `-28` gets the phase and stage of `/progress` (`EdgeConfig::node_health` is not read yet), and
+  `Hooks::register_handlers` or a registration beside `start_http_rpc` for `/rest/`, with `Link` as the client.
+  The descriptor conversion of S30 replaces `rpc::carries_descriptor` and the `NotFound` of
+  `generatetodescriptor`.
+- Also changed: `rbw-ipc` (`edge_config` gained `log_path` and `log_ips`; protocol 2). `bitcoin_hashes` 1.2.0 is
+  now a normal dependency of the edge, with no feature on, for the HMAC; it and the two crates it pulls in are
+  CC0-1.0, with one licence exception each in `deny.toml`. Sizes: about 1,400 lines of source without tests for
+  S12 and 1,000 for S13; with their tests each is over the 1,500 lines section 3 allows a step (about 4,500 and
+  2,500 lines added).
+- Open, and written into the specs with this step: `getopenrpcinfo true` is refused until the hidden half of the
+  document is recorded; a batch's reply is cut at 256 MiB, which Core does not do; an unexpected reply of the
+  node is answered and not yet logged; a call that is no long poll is not given up when the edge stops; the
+  read-only methods are a list in `rpc.rs` until the matrix has a column.
