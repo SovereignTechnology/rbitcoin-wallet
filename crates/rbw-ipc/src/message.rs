@@ -349,9 +349,11 @@ pub enum Message {
         addrs: Vec<SocketAddr>,
     },
     /// **Child to launcher**: start-up failed. The text is Core's message without the `Error: `
-    /// prefix (for the edge: `Unable to bind any endpoint for RPC server`). The launcher prints
-    /// `Error: <text>` on stderr, logs it, shuts down and exits 1 (`spec/07-launcher.md` LA-008,
-    /// LA-011). The child exits after sending it.
+    /// prefix. For the edge it is what Core shows its user, `Unable to start HTTP server. See debug
+    /// log for details.` (`core:src/init.cpp:1635-1636`); the reason, `Unable to bind any endpoint
+    /// for RPC server`, is a line of the edge's log (`core:src/httpserver.cpp:1385`). The launcher
+    /// prints `Error: <text>` on stderr, logs it, shuts down and exits 1 (`spec/07-launcher.md`
+    /// LA-008, LA-011). The child exits after sending it.
     InitError {
         /// Core's message.
         text: String,

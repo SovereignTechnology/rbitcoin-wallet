@@ -68,7 +68,7 @@ Three gates. Each step is one merge request of at most about 1,500 hand-written 
 | S8 | E/L | `rbw-ipc`, `rbw-testkit` | control frames; a fake node with fault modes | frame round trips |
 | S9 | L | `rbw-launcher` | umask, datadir, locks, pid file, `debug.log`, `-help`, `-version`, init errors | spawn tests |
 | S10 | L | `rbw-launcher` | node version check, node conf, supervision, signals, shutdown order | spawn tests against the fake node |
-| S11 | E | `rbw-edge` | binds, peer filter, connection cap, connection state machine, work queue | recorded Core exchanges replayed byte for byte |
+| S11 | E | `rbw-edge-core`, `rbw-edge` | binds, peer filter, connection cap, connection state machine, work queue | unit tests of the pure parts; spawn tests of the real binary over its control channel and TCP, mirroring `interface_http.py` and the socket cases of `httpserver_tests.cpp` |
 | S12 | E | `rbw-edge` | auth, whitelist, envelope, batches, status mapping, the local methods | transport requirement rows; probe goldens |
 | S13 | E | `rbw-edge` | node link, forwarding with byte splice, `-28` | every edge probe against the fake node |
 | S14 | L+E | both, two conformance bins | cookie lifecycle, `-daemon`, hook traits, dependency budgets | end to end with the fake node; release binary carries no conformance marker |
@@ -171,6 +171,7 @@ approved earlier, or are his by nature; the rest are engineering choices recorde
 | D19 | Who watches tip and warnings for the notify hooks | `rbw-chain`, with typed events to the launcher | |
 | D21 | Which Core test tree the gates use (`spec/11` Q9) | Both through M0; the runner handles both and identical scripts run once | **owner** |
 | D22 | Which descriptor carries the control channel | The child's standard input: one end of a socket pair, handed over with `Command::stdin` and adopted in the child with safe `std` calls. `std` has no safe way to adopt descriptor 3, and first-party code forbids `unsafe`. Descriptor 3 is dropped from the design (`spec/06` SE-016, `spec/07` section 10b) | |
+| D23 | The edge's concurrency | Core's own shape: one socket thread on `poll` and a pool of worker threads, std sockets and `rustix`; no async runtime. The loop follows `core:src/httpserver.cpp` line by line, which is what `interface_http.py` measures, and the network-facing binary links three third-party crates. It replaces the design note's `tokio`, as D2 replaced its `hyper` (`spec/06` SE-061) | |
 
 ## 6. Risks and the experiment that settles each
 
@@ -194,9 +195,13 @@ approved earlier, or are his by nature; the rest are engineering choices recorde
   `10-milestones.md` (M0a, M0b, M0c and the corrected gate list); `09-conformance.md` (the transparency gate as a
   classified set, the `pin-skew` reason); `conformance/wallet-tests.toml` (`wallet_disable` to M0; since S15 its rows live in `conformance/inventory.toml`).
 - S3, S11 to S13: `01-transport.md` gains what Core's server does that the spec leaves unsaid: "not JSON" means
-  what `UniValue::read` rejects; `id` is re-serialized, not echoed; the work-queue depth counts waiting requests
-  only; bare-LF line endings; Core's HTTP log lines; names for the node-link limits; a second listener and
-  profile option; what a wallet method answers before M1 (`-32601`).
+  what `UniValue::read` rejects; `id` is re-serialized, not echoed; bare-LF line endings; Core's HTTP log lines;
+  names for the node-link limits; a second listener and profile option; what a wallet method answers before M1
+  (`-32601`). Landed with S11: who logs what about binding, the peer filter's rules, the decision on a refused
+  request, the loop's 50 ms turn, the idle timer's whole seconds, the work-queue count, the stop and its 30 s,
+  the two places where the edge's loop differs (TR-001 to TR-015); `06` SE-061 and SE-073; `07` LA-214 to LA-217.
+  Still owed from S11: a requirement that lists Core's HTTP log lines, whose texts are in `rbw-edge-core` and its
+  tests.
 - S14: `07-launcher.md` (the conformance-mode rows; the edge's conformance binary). That the launcher writes the
   cookie landed with S8 (LA-212).
 - S16 to S18: `00-overview.md` and `06-security.md` (`rbw-util` in the picture, the process table and the
@@ -480,3 +485,61 @@ bytes. Not yet run under Core's test framework, which waits for an RPC answer.)
   `bitcoind` is still owed.
 - Not built yet is listed in `spec/07-launcher.md` section 3.9: parameter interaction, `-daemon`, rate limiting
   among them. `XDG_DATA_HOME` is not read yet (LA-100): S10 owes it.
+
+**S11 `rbw-edge`: the server loop** (26 unit tests and 30 spawn tests in the gate: 18 on the real binary, 12 on
+the example `rbw-edge-test-handlers`, the same `main` with handlers registered through the hooks. Nothing was run
+against Core itself, the real `interface_http.py` or stock `bitcoin-cli`.)
+- The crates are `rbw-edge-core` (the library) and `rbw-edge` (a `main` of one line): a port of `HTTPServer`,
+  `HTTPRemoteClient`, the dispatch and the thread pool, function by function, in D23's shape. The socket thread
+  waits at most 50 ms, then per client sends, reads at most 64 KiB and tries once to take a request, then
+  accepts, then drops; `-rpcthreads` workers run the handlers; the main thread reads the control channel. Core
+  has no wake-up for its socket thread and its workers write their own replies
+  (`core:src/httpserver.cpp:645-651`): after a worker's reply, a close, the next pipelined request and the rest
+  of a large reply each wait up to one turn. Kept as Core has it.
+- Locks: per client `conn` (the `rbw_http::Connection`) and `send` (the send buffer and its flag), the pool's
+  queue lock, and the server's `rejecting`, held during one dispatch. `rejecting` first, then any one of the
+  other three; no two of those three together.
+- S12: implement `Handler` (`fn handle(&self, req: &mut HttpRequest, path: &[u8]) -> Result<(), HandlerError>`)
+  and register it with `Handlers::register(prefix, exact_match, handler)` in `Server::init` (`server.rs`), before
+  the hooks register theirs: the first registered match wins. A handler runs on a worker, may block, and has to
+  reply (`write_header`, `write_reply`) before it returns; there is no way to reply later from another thread. An
+  `Err`, a panic and a return without a reply all become Core's 500, and a second reply is ignored.
+  `HttpRequest::peer()` is Core's `GetPeer().ToStringAddrPort()`, `log()` is the log and `Category::Rpc` the
+  category of S12's lines. `serve` in `lib.rs` drops the configuration once the listeners are bound: S12 takes
+  the credentials, the cookie and the whitelists out of it there, before the drop.
+- S10: a child's stderr is one line per message, `<category> <level> <message>`, the message escaped as Core
+  escapes, and never anything else (`spec/07` LA-214; the crate docs of `rbw-edge-core`). Also LA-215 (a process
+  group per child: the edge cannot ignore a signal), LA-216 (the stop can take 30 s; the exit statuses) and
+  LA-217 (the build identity is the package version today). The launcher resolves the bind addresses and writes
+  the warnings about `-rpcbind` and `-rpcallowip` (`spec/01` TR-001); the edge's `init_error` text is `Unable to
+  start HTTP server. See debug log for details.`
+- The product binary today: hello, configuration, binds, `listeners_bound`, then Core's HTTP layer with no
+  handler: 404 for every readable request, 405 for an unknown method, 400 and 413, with Core's persistence,
+  limits, idle timeout, connection cap and log lines, until `shutdown` or the end of the channel. With no bind
+  address (`-server=0`) it serves nothing and waits.
+- Of `interface_http.py`, covered with a 404 or a test handler in place of the JSON-RPC answer: the three
+  persistence checks, socket exclusivity, the size limits, pipelining with and without a bad second request,
+  chunked bodies, both idle-timeout checks, the five unknown methods, path traversal, smuggling, duplicate
+  `Content-Length`, the NUL byte, bad versions, whitespace in headers, the connection limit and both throttles;
+  the three grepped log lines are asserted with their whole text. Waiting: for S12 the three authentication
+  checks, the GET on `/` and the `method=` log lines; for S13 the JSON results; for S24 the `/rest/` requests. Of
+  `httpserver_tests.cpp`: `http_server_socket_tests` (the reply compared byte for byte) and
+  `http_server_rejects_disallowed_client_before_read` run over real sockets; `http_socket_error_tests` is not
+  ported as written (it needs a mock socket), and its paths run in the large-reply test.
+- Memory before authentication, per connection: about 72 KiB of receive buffer, a body of at most 32 MiB (up to
+  twice that reserved), and a send buffer that takes no new reply once more than 32 MiB wait. In total
+  `-rpcmaxconnections` of these (16: about 512 MiB of bodies), one request per connection with the workers,
+  `-rpcthreads` and two more threads (`spec/06` SE-073). From S12 on the send side depends on the largest reply a
+  handler makes.
+- Two deliberate differences from Core, both where its loop spins: the listeners leave the wait-set once
+  accepting has stopped, and for one turn after an `accept` that failed (`spec/01` TR-012).
+- No test reaches: a failed `accept` and the pause after it, a socket that refuses non-blocking mode, a thread
+  the system refuses at start, a failing `poll`, a write that fails (`Error sending HTTP response data`), the 503
+  `Request rejected during server shutdown` (unreachable in Core's sequence too), the guard that ends the process
+  when the socket thread fails, the effect of `IPV6_V6ONLY` on a bind to `::`, the branch for a machine without
+  `::1`, and the product's 30 s wait itself (the test build's 2 s ran). The tests that depend on time (the idle
+  timeout, the stop, both throttles, the work queue) have run twice, green both times; that is all that is known
+  about their steadiness.
+- `rustix` 1.1.6 with `event` (`poll`) and `net` (socket, the options before bind, bind and listen as separate
+  calls) is the edge's one direct third-party crate; `deps/rbw-edge.allow` is its budget. It came out at 1,500
+  lines of code without comments and tests, 2,239 with the doc comments.

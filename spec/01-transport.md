@@ -41,20 +41,46 @@ lifecycle requests (`createwallet`, `loadwallet`, `unloadwallet`, `restorewallet
 
 - **TR-001 Binding.** The edge MUST bind as Core does. With `-rpcallowip` or `-rpcbind` unset it binds `::1`
   and `127.0.0.1` on the RPC port; with both set it binds each `-rpcbind` host[:port]
-  (`core:src/httpserver.cpp:208-239`). It logs Core's warnings verbatim: `Option -rpcallowip was specified
-  without -rpcbind; this doesn't usually make sense` and `Option -rpcbind was ignored because -rpcallowip was not
-  specified, refusing to allow everyone to connect` (`core:src/httpserver.cpp:222`, `:225`), and `The RPC server
-  is not safe to expose to untrusted networks such as the public internet` on a non-loopback bind
-  (`core:src/httpserver.cpp:1371`). Default ports: main 8332, testnet3 18332, testnet4 48332, signet 38332,
-  regtest 18443 (`core:src/chainparamsbase.cpp:40-55`). A busy port is `Unable to bind to %s on this computer.
-  %s is probably already running.` (`core:src/httpserver.cpp:774`); no endpoint bound is `Unable to bind any
-  endpoint for RPC server` and startup fails (`core:src/httpserver.cpp:1385`). The node uses the same default
-  ports (`rbitcoin:docs/rpc.md:58`); `07` gives the edge Core's port.
+  (`core:src/httpserver.cpp:208-239`). Default ports: main 8332, testnet3 18332, testnet4 48332, signet 38332,
+  regtest 18443 (`core:src/chainparamsbase.cpp:40-55`). The node uses the same default ports
+  (`rbitcoin:docs/rpc.md:58`); `07` gives the edge Core's port. The work is split in two, because the edge is
+  given addresses and subnets that are already resolved (`06` §3.1, `edge_config`). The launcher works out the
+  list (Core's `GetBindAddresses`), resolves each host without a name lookup as Core does
+  (`core:src/httpserver.cpp:1368`), and MUST itself log, verbatim, what concerns the options: `Option -rpcallowip
+  was specified without -rpcbind; this doesn't usually make sense` and `Option -rpcbind was ignored because
+  -rpcallowip was not specified, refusing to allow everyone to connect` (`core:src/httpserver.cpp:222`, `:225`),
+  the bad-port error of a `-rpcbind` value (`:231-233`), and `Could not bind RPC on address %s port %i: Address
+  lookup failed.` for a host that does not resolve (`:1380`). An invalid `-rpcallowip` is the launcher's too
+  (TR-002). The edge MUST, for each address in the order given, log `Binding RPC on address %s port %i` (`:1367`;
+  Core prints the option's host text there, the edge the resolved address); log `The RPC server is not safe to
+  expose to untrusted networks such as the public internet` when, and only when, the address is `0.0.0.0` or `::`
+  (Core's `IsBindAny`, `:1370-1372`; `core:src/netaddress.cpp:303-309`), not for every address off loopback; and
+  bind a non-blocking TCP socket with `SO_REUSEADDR`, with `IPV6_V6ONLY` on an IPv6 address and with the backlog
+  `SOMAXCONN` (`core:src/httpserver.cpp:738`, `:750`, `:785`). An address that cannot be bound is a warning,
+  `Binding RPC on address %s failed: %s` (`:1375`), whose reason is Core's: `Unable to bind to %s on this
+  computer. %s is probably already running.` for a busy port, with `CLIENT_NAME` (`:774`), and `Unable to bind to
+  %s on this computer (bind returned error %s)` otherwise (`:778`). Start-up fails only when no address at all is
+  bound (`:1373-1387`). The edge then logs `Unable to bind any endpoint for RPC server` at error level (`:1385`)
+  and answers `init_error`; what Core's user sees on stderr is not that line but `Error: Unable to start HTTP
+  server. See debug log for details.` (`core:src/init.cpp:1635-1636`), so that sentence, without the prefix, is
+  the text of the edge's `init_error` (`07` LA-211). With `-server=0` the launcher names no address and the edge
+  serves nothing (`core:src/init.cpp:1633-1637`).
   Verified by: `rpc_bind.py`; `interface_http.py` (`check_socket_exclusivity`).
 - **TR-002 Peer filter.** Peers in `127.0.0.0/8`, `::1`, and each `-rpcallowip` subnet are allowed
   (`core:src/httpserver.cpp:90-114`, `:97-98`). An invalid subnet is the init error `Invalid -rpcallowip subnet
-  specification: %s. Valid values are ...` (`core:src/httpserver.cpp:103`). A disallowed peer's connection is
-  closed with no HTTP response (`core:src/httpserver.cpp:820-856`; `core:doc/release-notes.md:436-445`).
+  specification: %s. Valid values are ...` (`core:src/httpserver.cpp:103`). The launcher parses the subnets as
+  Core does (`core:src/netbase.cpp:831-864`), reports an invalid one itself, and gives the edge an address and a
+  prefix length for each; that says all of a subnet, because Core takes a netmask only when it is a run of
+  leading one-bits (`core:src/netaddress.cpp:926-945`, `:966-996`). The edge MUST match as Core's
+  `CSubNet::Match` does (`core:src/netaddress.cpp:1025-1051`). A subnet admits peers of its own address family
+  only: `0.0.0.0/0` admits no IPv6 peer and `::/0` no IPv4 peer. An IPv4 address embedded in IPv6
+  (`::ffff:a.b.c.d`) is that IPv4 address (`core:src/netaddress.cpp:144-147`). A peer whose address is not valid
+  by Core's rule is refused whatever the list says: `0.0.0.0`, `255.255.255.255`, `::`, the documentation ranges
+  `2001:db8::/32` and `3fff::/20`, and the two IPv6 prefixes Core reserves for its own use
+  (`core:src/httpserver.cpp:81`; `core:src/netaddress.cpp:430-457`, `:148-158`). The check is made right after
+  `accept`, before anything is read: a disallowed peer's connection is closed with nothing read from it and no
+  HTTP response (`core:src/httpserver.cpp:820-856`; `core:src/test/httpserver_tests.cpp:1063-1106`;
+  `core:doc/release-notes.md:436-445`).
   Verified by: `rpc_bind.py`; `probe:rpcallowip-reject`.
 - **TR-003 Request line.** A line ends at LF, and one CR directly before it is dropped, so a bare LF is accepted
   wherever CR LF is; this holds for every line the edge reads (`core:src/util/string.cpp:35-68`). The request line
@@ -71,10 +97,13 @@ lifecycle requests (`createwallet`, `loadwallet`, `unloadwallet`, `restorewallet
   valid (`:420-421`; `core:src/httpserver.h:133-142`). After a refused request Core drops the client at the end of
   the same I/O loop turn (`core:src/httpserver.cpp:1108`, `:1120`, `:1177-1179`): the error reply gets one
   non-blocking send, and only if nothing was waiting in the send buffer (`:645-651`), so the reply, and any earlier
-  reply still unsent, can be lost. Either way the edge MUST log Core's line `HTTPResponse (status code: %d size:
-  %lld) added to send buffer for client %s (id=%llu)` for it (`:637-643`), which `interface_http.py` greps
-  (`core:test/functional/interface_http.py:121`). Open for S11: whether the edge writes the error reply out before
-  closing or drops it as Core can.
+  reply still unsent, can be lost. The edge MUST do the same and no more (decided at step S11 of `docs/m0-plan.md`,
+  where this was the open point): the reply is put in the send buffer, written with one attempt when nothing was
+  waiting before it, and the client is dropped in that turn; the edge MUST NOT keep the connection in order to
+  write the reply out. A client that is still sending when it is dropped sees a reset and may lose the reply, which
+  Core's test allows (`core:test/functional/interface_http.py:114-128`). Either way the edge MUST log Core's line
+  `HTTPResponse (status code: %d size: %lld) added to send buffer for client %s (id=%llu)` for it
+  (`core:src/httpserver.cpp:637-643`), which that test greps (`core:test/functional/interface_http.py:121`).
   Verified by: `interface_http.py` (`check_null_byte_in_uri`, `check_invalid_http_version`).
 - **TR-004 Headers.** All header lines of a request together are at most 8192 bytes (`core:src/httpserver.h:78`).
   The count includes each line's terminator and the empty line that ends the block, leaves out the request line,
@@ -147,32 +176,85 @@ lifecycle requests (`createwallet`, `loadwallet`, `unloadwallet`, `restorewallet
 - **TR-010 Pipelining.** One request per connection is in progress at a time; pipelined requests are served in
   order; while more than 32 MiB of replies wait unsent on a connection, no further request from it is dispatched
   (`core:src/httpserver.cpp:1085-1148`).
+  The rule is Core's loop, and the edge MUST keep that loop's shape (`docs/m0-plan.md` D23). The socket thread
+  waits for socket events for at most 50 ms (`SELECT_TIMEOUT`, `core:src/httpserver.cpp:47`, `:1066-1072`) and
+  then, for every client, writes what is queued, reads once, at most 64 KiB (`:933`), and tries once to take a
+  request out of what it has (`:890-929`). While a request is with a worker nothing of its connection is parsed
+  (`:1087-1090`) and at most one more read is taken from it (`:1043-1049`); what the client sends beyond that
+  stays in the kernel. While reply bytes wait behind a write that did not take them all, the socket is waited on
+  for writing only and nothing is read (`:1022-1028`), and a complete request is held back for as long as more
+  than 32 MiB wait (`:1131-1134`): a send buffer holds at most 32 MiB and one reply. There is no wake-up of the
+  socket thread. A reply is put in the send buffer by the thread that made it, and written at once by that same
+  thread when nothing was waiting before it (`:645-651`); the rest of a reply the socket did not take whole, the
+  next pipelined request, and the closing of a connection whose reply ends it (TR-009) are left to the socket
+  thread's next turn, so each can come up to one tick, 50 ms, after the reply. A client that closes or resets its
+  connection while its request is with a worker is dropped when the socket thread reads the end of its stream;
+  the worker runs the call to its end and the reply is discarded (`:939-956`, `:1177-1179`, `:601-603`).
   Verified by: `interface_http.py` (`check_pipelining`, `check_pipelined_data_is_throttled`,
   `check_slow_read_throttle`).
 - **TR-011 Idle timeout.** `-rpcservertimeout`, default 30 s, 0 disables; never applied while a request on that
   connection is in progress (`core:src/httpserver.h:42`; `core:src/httpserver.cpp:1360`, `:1165-1185`).
+  A connection's time runs from its accept and again from the last bytes read from it or written to it (`:959`,
+  `:1345`), is counted in whole seconds of the steady clock, and ends when more than the timeout has passed
+  (`:1152`, `:1173-1175`): the connection is dropped between the timeout and one second more after its last byte,
+  at the loop's next turn (TR-010). Only a request that is with a worker exempts a connection (`:1175`). The
+  timeout therefore also ends a connection that never sent anything, one whose request is not complete, and one
+  whose client does not read its reply: reply bytes that make no progress for that long are dropped with the
+  connection (`:1177-1179`). The edge MUST time out exactly these.
   Verified by: `interface_http.py` (`check_idle_timeout`, `check_server_busy_idle_timeout`).
 - **TR-012 Connection cap.** `-rpcmaxconnections`, default 16, must be greater than zero
   (`core:src/httpserver.h:47`; `core:src/init.cpp:1080-1082`). At the cap the edge stops accepting; further
   connections wait in the kernel backlog and are not accepted and closed (`core:src/httpserver.cpp:994-1016`).
+  Below the cap, every waiting connection is accepted in one turn of the loop, until the cap is reached, the
+  queue is empty, or one is refused (`:991-999`). The edge's loop differs from Core's in two places, on purpose,
+  both where Core's loop turns without waiting while it serves nobody. (1) Once accepting has stopped for
+  shutdown, Core still waits on its listening sockets and never accepts from them (`:984`, `:1012-1016`), so a
+  connection that arrives then makes its loop spin until the stop is over, up to 30 s (TR-015); the edge takes
+  the listening sockets out of its wait-set at that point. (2) After an `accept` that fails with the connection
+  still in the queue, as when the process is out of descriptors, Core waits on the listening socket again at once
+  and fails again (`:829-839`); the edge leaves the listening sockets out of its wait-set for one turn after such
+  a failure. Neither difference is visible to a client: in both cases the connection stays in the kernel's queue,
+  as it does in Core.
   Verified by: `interface_http.py` (`check_connection_limit`).
 - **TR-013 Work queue.** At most `-rpcthreads` requests execute (default 16, minimum 1) and at most
   `-rpcworkqueue` wait (default 64, minimum 1). A request arriving at a full queue answers 503 with the body
   `Work queue depth exceeded` and `no-store`, and a warning is logged (`core:src/httpserver.h:34`, `:40`;
   `core:src/httpserver.cpp:1391`, `:1397-1403`, `:164-170`). One HTTP request is one entry, a batch included
   (`core:src/httpserver.cpp:172-189`).
+  What is counted is the requests that wait for a worker, not those a worker is running
+  (`core:src/httpserver.cpp:166`; `core:src/util/threadpool.h:274-277`), and the count is taken when a request is
+  dispatched: one that arrives after another was queued, and before a worker has taken that other from the queue,
+  can be refused while a worker is idle (`core:src/util/threadpool.h:184-197`, `:60-87`). The edge MUST count the
+  same way. A connection has at most one request with the workers (TR-010), so `-rpcmaxconnections` bounds the
+  running and the waiting requests together. Persistence follows TR-009: the refused client keeps its connection.
   Verified by: `interface_rpc.py` (`test_work_queue_exceeded`).
 - **TR-014 Internal fault.** An error escaping request handling answers 500 with the reply headers `Connection:
   close` and `Cache-Control: no-store` and the error text as body; the client is never left waiting
   (`core:src/httpserver.cpp:172-188`). That `Connection: close` is only a header: whether the connection closes is
   decided by the request alone (TR-009), so after this 500 to an HTTP/1.1 request that did not say `Connection:
   close` Core keeps the connection open (`:592-599`). The edge MUST send the header and MUST NOT take it as a
-  reason to close.
+  reason to close. Confirmed by test at step S11 (`crates/rbw-edge/tests/http.rs`): after the 500 the same
+  connection is served again, and it is closed when the request said `Connection: close`. A handler of the edge
+  can fail in three ways, and each MUST end in this reply: an error it returns, which is Core's `std::exception`
+  and whose text is logged and is the body (`core:src/httpserver.cpp:177-179`); a panic; and a return without a
+  reply. The last two are Core's `catch (...)`, with the body `unknown error` (`core:src/httpserver.cpp:180-183`);
+  the text of a panic MUST NOT be sent to the client.
   Verified by: `probe:edge-internal-fault` *(edge)*.
 - **TR-015 Shutdown.** Once shutdown starts, a newly read request answers 503 with an empty body and `no-store`
   (`core:src/httpserver.cpp:202-206`, `:1405-1415`); one whose dispatch fails because the workers stopped answers
-  503 `Request rejected during server shutdown` (`core:src/httpserver.cpp:191-196`). Replies in progress are
-  written, waiting up to 30 s (`core:src/httpserver.cpp:1417-1450`).
+  503 `Request rejected during server shutdown` (`core:src/httpserver.cpp:191-196`). In Core's own sequence that
+  second answer cannot occur: the server is switched to rejecting under the lock that every dispatch holds, and
+  only then are the workers told to take no more (`:925-926`, `:1410-1414`), so a request is either handed to
+  workers that still take it or rejected with the empty 503. The edge ports the branch all the same. Replies in
+  progress are written, waiting up to 30 s (`core:src/httpserver.cpp:1417-1450`): the workers finish the requests
+  they have and those that wait, and are joined (`:1421-1422`); accepting stops (`:1427`); then each client is
+  dropped as soon as nothing is left to write to it (`:1429`, `:1187-1199`). "Nothing left" is Core's
+  `m_connection_busy`, which is set when a client connects and whenever bytes are read from it, and cleared only
+  when a reply to it has been written out (`core:src/httpserver.h:614-620`; `core:src/httpserver.cpp:962`,
+  `:1330`). A client that connected and sent nothing, or sent part of a request, therefore holds the stop until
+  its idle timeout ends it (TR-011) or the 30 s are over (`:1432-1439`); what is still connected then is dropped
+  as it is, with Core's two warnings (`:1435`, `:1217`). The edge MUST stop in this order and with these waits,
+  so its exit can come up to 30 s after `shutdown` (`07` LA-216).
   Verified by: `probe:shutdown-503`.
 - **TR-016 Wait calls at shutdown.** A `waitfornewblock` running when `stop` arrives gets a normal reply before
   the edge exits (`core:test/functional/feature_shutdown.py:11-13`, `:21-32` expects height 0 from a pending
@@ -1020,7 +1102,8 @@ Not normative until the named probe or a source read settles it.
 - The full message assembly for `loadwallet` of a missing wallet (`probe:loadwallet-missing-text`).
 - Whether `rpc_help.py` passes when `help` lists fewer methods than Core.
 - Whether any client gates on `protocolversion` (node 70016, Core 70017).
-- That Core keeps running a dispatched call after the client disconnects, beyond the absence of a cancellation
-  path in `httpserver.cpp` (`probe:disconnect-mid-call`).
+- Settled by a source read at step S11, and stated in TR-010: Core's HTTP layer runs a dispatched call to its end
+  after the client has gone and discards the reply. What `probe:disconnect-mid-call` still has to show is the
+  wallet's side: that a rescan goes on.
 - For a forwarded `waitfornewblock` pending at edge shutdown in sidecar mode, that answering from the current tip
   is what `feature_shutdown.py` accepts.

@@ -148,7 +148,8 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
   (`rbitcoin:crates/rbitcoin-node/src/run.rs:170-229`). SIGPIPE is ignored. *Verified by:* `probe:core-sighup`,
   `test/functional/feature_shutdown.py`.
 - **LA-007** Outside errors and Core's own warnings, the launcher MUST write nothing to stderr, and children's
-  stderr MUST NOT reach the launcher's stderr. Log lines go to stdout only under `-printtoconsole`. *Verified by:*
+  stderr MUST NOT reach the launcher's stderr: what a child writes there is log lines in the form of LA-214, for
+  `debug.log`. Log lines go to stdout only under `-printtoconsole`. *Verified by:*
   every test in the inventory (the framework's stop check), `test/functional/feature_logging.py`.
 - **LA-008** The exit status MUST be 1 for a parse error, an init error, a refused option (§3) or an unexpected child exit;
   0 for help, version and a requested shutdown that completed. *Verified by:*
@@ -509,7 +510,7 @@ passes the effective values to `rbw-walletd` at start.
 ### 3.8 Logging (`core:src/init/common.cpp`) and hidden options
 
 `debug.log` holds the lines of the launcher, the edge and the wallet process; the launcher is its only writer
-(children's stderr is piped to it). The node's level follows the global setting; categories apply to our processes.
+(children's stderr is piped to it, LA-214). The node's level follows the global setting; categories apply to our processes.
 
 | Option | Core default | Owner | Disposition | Notes | Line |
 |---|---|---|---|---|---|
@@ -953,12 +954,15 @@ and the table of messages. Here: what the launcher does with it, and in which or
 - **LA-211** The edge is brought up in this order: (1) the health address is known: in managed mode the node
   has been started and its `run/health.addr` has appeared (LA-064, LA-067), in sidecar mode it is
   `-rbwnodehealth` if that is given (§2.4); (2) the socket pair, the edge, the two hellos (LA-209, LA-210); (3)
-  `edge_config`; (4) the launcher waits for `listeners_bound` or `init_error`. On `listeners_bound` it writes
-  the cookie (LA-212). On `init_error` it prints `Error: <text>` on stderr, logs it, shuts down per LA-010 and
-  exits 1 (LA-008, LA-011); the edge's texts are Core's (`01` TR-001). Afterwards `node_serving` is logged
-  (LA-067), `stop_requested` starts LA-010 (LA-009), and `warning` becomes one `debug.log` line at warning level
-  with nothing on stderr (LA-007, D9). *Verified by:* `test/functional/interface_rpc.py`,
-  `test/functional/feature_shutdown.py`, the launcher's spawn tests.
+  `edge_config`, in which the bind addresses and the `-rpcallowip` subnets are already resolved: the launcher
+  itself writes Core's warnings and errors about those options (`01` TR-001, TR-002); (4) the launcher waits for
+  `listeners_bound` or `init_error`. On `listeners_bound` it writes the cookie (LA-212). On `init_error` it
+  prints `Error: <text>` on stderr, logs it, shuts down per LA-010 and exits 1 (LA-008, LA-011); the edge's text
+  is the one Core shows its user, `Unable to start HTTP server. See debug log for details.`, and the reason is in
+  the edge's log lines (`01` TR-001). Afterwards `node_serving` is logged (LA-067), `stop_requested` starts
+  LA-010 (LA-009), and `warning` becomes one `debug.log` line at warning level with nothing on stderr (LA-007,
+  D9). *Verified by:* `test/functional/interface_rpc.py`, `test/functional/feature_shutdown.py`, the launcher's
+  spawn tests.
 - **LA-212** The launcher, not the edge, MUST write and delete the cookie file (`docs/m0-plan.md` D9), so that
   the network-facing process needs no write access to the datadir. With a cookie in use (`01` TR-023) the
   launcher makes the password, sends it to the edge in `edge_config`, and writes the file as TR-023 has it
@@ -976,6 +980,56 @@ and the table of messages. Here: what the launcher does with it, and in which or
   child exit (LA-008; for a wallet process LA-206). A child takes the end of the channel as `shutdown` (`06`
   SE-018), so a launcher that dies takes its children down without sending a signal. *Verified by:*
   `test/functional/feature_shutdown.py`, the launcher's spawn tests.
+- **LA-214** **A child's log lines.** A child of the launcher's own has no log file: it writes one line per
+  message to its stderr, and the launcher writes each to `debug.log`. The form is the edge's, the first child
+  built (step S11 of `docs/m0-plan.md`; the crate docs of `rbw-edge-core`), and every later child MUST use it:
+  `<category> <level> <message>` and a line feed, with one space between the parts. `category` is Core's name for
+  the logging category (`http`, `rpc`, ...), or `all` for a line Core writes whatever `-debug` says
+  (`core:src/util/log.h:125-127`; `core:src/logging.cpp:263`). `level` is Core's name for the level: `debug`,
+  `info`, `warning` or `error` (`core:src/logging.cpp:243-258`). `message` is the rest of the line: Core's text
+  for the event, already escaped as Core escapes a log message, a byte below 32 or equal to 127 as `\xNN`
+  (`core:src/logging.cpp:338-349`), and the line feed escaped as well, so that one message is one line. It is
+  bytes and need not be UTF-8: a request-target is logged as it was received, as Core logs it. A message that
+  begins `rbw-edge: `, or with another child's own name, reports a fault of the child itself, for which Core has
+  no text: a broken control channel, a panic. A child MUST write nothing else to its stderr; the edge reports a
+  panic in this form too. The launcher MUST add the time stamp and Core's prefix for the category and the level
+  (`core:src/logging.cpp:352-376`) and write the message's bytes unchanged. It MUST NOT filter by `-debug` a
+  second time: the child was told which categories are on (`06` §3.1). A line that is not of this form can only
+  come from below the child's own code, and the launcher SHOULD log it whole as a warning that names the child.
+  The launcher MUST read every child's stderr without pause for as long as the child lives: a child blocks in its
+  next log line when the pipe is full, and for the edge that stops the serving of every client. *Verified by:*
+  the edge's spawn tests (every line of every run is checked against the form); the launcher's spawn tests (step
+  S10 of `docs/m0-plan.md`).
+- **LA-215** **Signals and the launcher's children.** A child of the launcher's own cannot change what a signal
+  does to it: the standard library has no call for that, and first-party code has no `unsafe` (`06` SE-050).
+  SIGINT, SIGTERM, SIGHUP and SIGQUIT therefore end such a child at once; SIGPIPE alone is ignored, by the
+  language's runtime. A terminal sends SIGINT, SIGQUIT and SIGHUP to every process of its foreground group, which
+  would end the children while the launcher is starting its orderly shutdown (LA-006, LA-010). The launcher MUST
+  start each child of its own in a process group of its own, which the standard library's process builder can do,
+  so that a terminal's signals reach the launcher alone; it stops its children itself, with `shutdown` (LA-213).
+  A child that a signal ends all the same is an unexpected child exit (LA-008). The node handles signals itself
+  and is stopped as LA-069 says. *Verified by:* the launcher's spawn tests (step S10 of `docs/m0-plan.md`).
+- **LA-216** **How the edge ends.** After `shutdown` the edge runs Core's stop (`01` TR-015): it waits for the
+  requests that are with its workers, then for up to 30 s for clients that still have a reply coming or have not
+  sent a whole request, and exits. The launcher MUST NOT take the edge for hung before that time is over; step
+  (2) of LA-010 lasts as long. The edge's exit status is 0 after `shutdown`, and after the end of the control
+  channel while it was serving, which to the edge means that the launcher is gone (`06` SE-018). It is 1 when
+  start-up failed, after `init_error`; when the launcher's `hello` was not acceptable, or the channel ended or
+  broke before the configuration; when a message arrived that the edge does not expect (if it was serving, it
+  makes the same orderly stop first); and when its socket thread failed. An edge that a signal ended has no exit
+  status of its own (LA-215). Every end of the edge that the launcher did not ask for is an unexpected child exit
+  (LA-008, LA-213). *Verified by:* the edge's spawn tests; the launcher's spawn tests (step S10 of
+  `docs/m0-plan.md`).
+- **LA-217** **The build identity.** The build identity in `hello` (`06` SE-018) MUST come from one place for the
+  launcher and for every child, so that two binaries carry the same one exactly when they were built together.
+  Today it is the workspace's package version, which the edge takes from its own crate
+  (`rbw_edge_core::BUILD_IDENTITY`): every build of one version has the same identity, so the check tells
+  versions apart and not builds, and nothing yet makes the launcher use the same constant. Better, and to be
+  settled by the step that builds the launcher's side of the channel: one constant in `rbw-ipc`, which every
+  binary links, set when the binaries are built to the commit id of the source tree, which the release build
+  passes in and the compiler reads (the package version when nothing is passed). That value differs between
+  commits, is the same in every binary of one build, and leaves the build reproducible (`06` SE-064), which a
+  time stamp or a random value would not. *Verified by:* the launcher's spawn tests.
 
 **Not settled.** A child may need socket pairs to other children: from M0b the edge with `rbw-util`, and
 `rbw-util` with `rbw-chain`; from M1 each wallet process with the edge and with `rbw-chain` (`06` SE-011,

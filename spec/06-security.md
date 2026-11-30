@@ -266,7 +266,11 @@ of the filesystem rules is settled with the sandbox (step S16 of `docs/m0-plan.m
   `cargo deny` bans plus a check of `cargo tree`. Adding a crate to `rbw-walletd` is a reviewed change.
   Expected: `bitcoin`, `secp256k1`, `miniscript` (inner use only), `rusqlite` over a trimmed SQLite build, RustCrypto
   `aes`/`cbc`/`sha2`, `serde`, `serde_json`, `zeroize`, and the containment crates. No async runtime.
-  `rbw-edge` adds `hyper` (HTTP/1 only) and `tokio`. Nothing else without a recorded reason.
+  `rbw-edge` links three third-party crates as built at step S11 of `docs/m0-plan.md`: `rustix`, for the `poll`
+  call and for the listening socket's own calls, and with it `bitflags` and `linux-raw-sys`. Its list is
+  `deps/rbw-edge.allow`, which `tools/check-deps.sh` compares with `cargo tree`. It has no async runtime either,
+  no `hyper` and no `tokio`: the approved plan named those two, and decisions D2 and D23 of `docs/m0-plan.md`
+  replace them with a port of Core's own server on plain threads. Nothing else without a recorded reason.
 - **SE-062** `cargo deny` (advisories, licenses, bans, sources) and `cargo vet` apply to both workspaces. The GUI
   is not "untrusted, so unaudited": it holds RPC credentials and a passphrase in transit.
 - **SE-063** SQLite is compiled without loadable extensions, without the URI filename handler unless required,
@@ -283,6 +287,20 @@ of the filesystem rules is settled with the sandbox (step S16 of `docs/m0-plan.m
   credentials and the whole wallet.
 - **SE-072** Failed authentication is rate-limited as Core does it (`01`), and logged without the attempted
   credential.
+- **SE-073** What a peer without credentials can make the edge hold is bounded by Core's own limits (`01` TR-003
+  to TR-013). Per connection: a receive buffer of one unfinished line and one read, about 72 KiB; a request body
+  of at most 32 MiB; a send buffer that takes no further reply once more than 32 MiB wait in it. One case reads
+  more than the 72 KiB, as in Core: a peer that reset its connection while its request is with a worker is read
+  from until the kernel has nothing left for it, which is at most the socket's receive buffer. In total:
+  `-rpcmaxconnections` connections, 16 by default, so about 512 MiB of request bodies at the worst and up to
+  twice that in reserved memory while bodies grow; one request per connection with the workers and
+  `-rpcworkqueue` of them waiting; `-rpcthreads` workers and two more threads. Connections over the cap wait in
+  the kernel and cost the edge nothing. What such a peer can still do is what it can do to Core, and is stated,
+  not hidden: hold every connection slot, since there is no limit per address; have those bodies allocated; hold
+  the stop of the endpoint for up to 30 s with one connection that sends nothing (`01` TR-015); and, with the
+  `http` debug category on, have log lines written as fast as it sends. A client with credentials can in addition
+  ask for large replies and not read them, which costs 32 MiB and one reply per connection until the idle timeout
+  ends it (`01` TR-010, TR-011). Verified by: the edge's spawn tests (step S11 of `docs/m0-plan.md`).
 
 ## 10. Wallet-file safety
 
@@ -342,3 +360,5 @@ time, the default posture toward a wallet we did not create is suspicion:
 8. iced has no screen-reader bridge today; some users cannot verify addresses in the GUI without one (`08`).
 9. The software is new. Its claim to hold funds rests on the tests of `09-conformance.md` and on outside review
    at M3, not on this document.
+10. A peer without credentials can occupy every connection of the RPC endpoint and delay its stop, as with
+    Core (SE-073).
