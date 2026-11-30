@@ -42,7 +42,7 @@ its Electrum and Esplora listeners and its health listener.
 | G6 | "Compatible" is a tested property: Core's own functional tests, differential runs against real Core, wallet-file round trips, and real consumers in labs. |
 | G7 | Key handling that is honest about what it protects against, with the strongest isolation placed at Core's own seam (the external-signer interface). |
 | G8 | JoinMarket (`joinmarket-clientserver`) and joinmarket-ng use the wallet natively: through their own Bitcoin Core wallet backends, unpatched, with no shim in between. They are the named first consumers, and their end-to-end runs are milestone gates (`10-milestones.md`). |
-| G9 | The Core functional tests that rbitcoin's own inventory skips for one reason, `no-wallet` (73 at its test pin on 2026-11-29), run green through stock rbitcoin plus this project: unmodified scripts, our launcher as `bitcoind`. Each is tracked by name with the milestone that turns it green (`conformance/wallet-tests.toml`; `09` CF-025). One cannot pass on this node and says why. Asked for by the maintainer on 2026-11-30. |
+| G9 | The Core functional tests that rbitcoin's own inventory skips for one reason, `no-wallet` (73 at its test pin on 2026-11-29), run green through stock rbitcoin plus this project: unmodified scripts, our launcher as `bitcoind`. Each is tracked by name with the milestone that turns it green (`conformance/inventory.toml`; `09` CF-025). One cannot pass on this node and says why. Asked for by the maintainer on 2026-11-30. |
 
 ## 4. Non-goals
 

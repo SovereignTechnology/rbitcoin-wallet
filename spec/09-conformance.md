@@ -69,10 +69,31 @@ cookie authentication, and connects test peers over P2P. Our launcher is that `b
 
 - **CF-020** The tests are Core's files at the pinned tag, unmodified, fetched by commit. We do not copy or edit
   them.
-- **CF-021** `conformance/inventory.toml` lists every test file at the tag with `status` (`run` or `skip`) and,
-  for a skip, a `reason` from a closed list and optionally an `analog`. The schema is rbitcoin's
-  (`rbitcoin:docs/core-functional.md`, "Inventory schema"), so the two inventories can be compared mechanically.
-  `reason = "unknown"` is not allowed.
+- **CF-021** `conformance/inventory.toml` lists every test file of both test trees (CF-026) with `status` (`run`
+  or `skip`) and, for a skip, a `reason` from the closed list of CF-024. `name`, `status` and `reason` are
+  rbitcoin's own fields (`rbitcoin:docs/core-functional.md`, "Inventory schema"), and each row carries
+  rbitcoin's classification of the same script in `upstream`, so the two inventories compare mechanically.
+  Our own fields: `trees` and `same` (which tree has the script, and whether the two copies are identical),
+  `gate` (the first gate that requires a pass: `G-a`, `G-b`, `G-c` inside M0, then `M1` to `M4`; a gate runs
+  its own rows and those of every earlier gate), `milestone` where the whole script is green later than its
+  gate, `profile` (extra test configuration, `conformance/harness/profiles.toml`), `variants`, `tree_skip`,
+  `needs` and `note`. `reason = "unknown"` is not allowed. `conformance/tools/check_inventory.py` checks the
+  schema offline, and against rbitcoin's inventory and the two Core trees when given them.
+- **CF-027** **A skip is not a pass.** Core's framework lets a script skip itself when the test configuration
+  says a component is missing (exit status 77), and Core's runner then reports success. Our runner
+  (`conformance/harness/run_functional.py`) counts a row green only if every runner entry of the script
+  passed; `Skipped` is recorded as such and is never green. M0's gates run with no wallet in the test
+  configuration (`ENABLE_WALLET=false`), M1 and later gates with one, so a wallet test cannot turn green by
+  skipping.
+- **CF-028** **Expected-fail mode.** The runner runs any row on demand, whatever its status. For a `skip` row it
+  records `xpass` or `xfail` and never fails the run; for a `run` row anything but a pass is a regression and
+  fails it. Every test of goal G9 can therefore be tried from the day its RPCs exist; three `xpass` in a row is
+  the ratchet signal of CF-022.
+- **CF-029** **The oracle run.** The same runner, with Bitcoin Core's own release binaries in place of ours
+  (`conformance/harness/baseline.sh`), is recorded in `conformance/baseline/` for both trees. A test that fails
+  there fails because of the guest or the harness, or, in the node-pin tree, because the script asserts
+  behaviour the 32.1 release does not have (CF-026); a later failure of ours on a test that passes there is
+  ours. The run is repeated when a pin moves.
 - **CF-022** **Ratchet.** A test moves from `skip` to `run` only when the unmodified script is green three times
   in a row. A test never moves from `run` to `skip` without a recorded reason reviewed by the owner. CI fails if
   a `run` test fails.
@@ -85,22 +106,25 @@ cookie authentication, and connects test peers over P2P. Our launcher is that `b
   `previous-releases` (needs old Core binaries; replaced by oracle 4), `not-yet` (in scope, milestone named),
   `node-dialect` (asserts node behaviour the node deliberately differs in, with rbitcoin's citation), `pin-skew`
   (the script at one test tree asserts what only that Core version does; the other tree's copy runs, CF-026),
+  `core-tool` (tests one of Core's own tools that this project does not replace: `bitcoin-tx`, `bitcoin-util`,
+  `bitcoin-chainstate`, the signet miner and the like),
   `harness` (framework self-tests), `gui`.
 
 - **CF-025** **The node's `no-wallet` list (goal G9).** rbitcoin's inventory skips 73 of Core's tests with the
   one reason `no-wallet` (`rbitcoin:scripts/core-functional/inventory.toml`, read at upstream/master `46d5be660`).
   Every one of them, plus the two wallet tests the node runs on its test-only wallet stand-in, has a row in
-  `conformance/wallet-tests.toml` naming the milestone whose gate turns the whole unmodified script green, or a
-  closed skip reason with what is missing. `conformance/tools/check_wallet_tests.py` reads rbitcoin's inventory
-  and fails when a `no-wallet` test has no row; it prints the count that is green. Today: 4 at M0, 33 at M1, 13
-  at M2, 21 at M3, 3 at M4, and one `node-gap`: `wallet_assumeutxo` needs `dumptxoutset` and `loadtxoutset`, and
-  the node keeps no UTXO set.
+  `conformance/inventory.toml` naming the gate and milestone that turn the whole unmodified script green, or a
+  closed skip reason with what is missing. `conformance/tools/check_inventory.py` reads rbitcoin's inventory
+  and fails when a `no-wallet` test has no such row; it prints the count that is green. Of the 73 today: 4 at
+  M0, 31 at M1, 13 at M2, 21 at M3, 3 at M4, and one `node-gap`: `wallet_assumeutxo` needs `dumptxoutset` and
+  `loadtxoutset`, and the node keeps no UTXO set. (The two stand-in tests are M1 as well.)
 - **CF-026** **Two test trees.** The milestone gates are Core's files at the dialect tag (v32.1). G9 is counted
   at the node's own test pin, a later Core master commit (`e211dd01` today), because that is the tree the 73 are
-  counted in. A script that is byte-identical in both trees is run once (32 of the 75 rows on 2026-11-30). Where
-  the newer script asserts behaviour the 32.1 release does not have (`wallet_listrawtransactions.py` exists only
-  there), the behaviour is added behind the dialect profile and never changes what a 32.1 client sees. Whether
-  the gates should move to the node's tree altogether is `11` Q9.
+  counted in. A script that is byte-identical in both trees is run once (172 of the 284 scripts both trees
+  have, and 39 of goal G9's 75 rows, on 2026-11-30). Where the newer script asserts behaviour the 32.1 release
+  does not have (`wallet_listrawtransactions.py` exists only there), the behaviour is added behind the dialect
+  profile and never changes what a 32.1 client sees. Whether the gates should move to the node's tree
+  altogether is `11` Q9.
 
 The tag has 67 `wallet_*.py` files and these wallet-adjacent ones, all in scope unless a closed reason applies:
 `rpc_psbt`, `rpc_createmultisig`, `rpc_rawtransaction`, `rpc_signrawtransactionwithkey`, `rpc_deriveaddresses`,

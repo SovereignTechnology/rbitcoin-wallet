@@ -190,7 +190,7 @@ approved earlier, or are his by nature; the rest are engineering choices recorde
 
 - With this plan: `02-rpc-overlay.toml` (`scantxoutset`, `syncwithvalidationinterfacequeue` to M0);
   `10-milestones.md` (M0a, M0b, M0c and the corrected gate list); `09-conformance.md` (the transparency gate as a
-  classified set, the `pin-skew` reason); `conformance/wallet-tests.toml` (`wallet_disable` to M0).
+  classified set, the `pin-skew` reason); `conformance/wallet-tests.toml` (`wallet_disable` to M0; since S15 its rows live in `conformance/inventory.toml`).
 - S3, S11 to S13: `01-transport.md` gains what Core's server does that the spec leaves unsaid: "not JSON" means
   what `UniValue::read` rejects; `id` is re-serialized, not echoed; the work-queue depth counts waiting requests
   only; bare-LF line endings; Core's HTTP log lines; names for the node-link limits; a second listener and

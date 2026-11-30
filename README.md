@@ -5,7 +5,8 @@ client, like Bitcoin Core's `bitcoind` with its wallet, plus a Rust desktop GUI 
 
 **Status: specification, and the start of milestone M0.** There is no wallet code in this repository yet. Nothing here
 can hold funds. The build order is in [`docs/m0-plan.md`](docs/m0-plan.md); the Core tests the wallet must pass are
-tracked one by one in [`conformance/wallet-tests.toml`](conformance/wallet-tests.toml).
+tracked one by one in [`conformance/inventory.toml`](conformance/inventory.toml)
+(`python3 conformance/tools/check_inventory.py --git <rbitcoin checkout>` prints the count that is green).
 
 The gate runs in a Kata VM, never on a workstation: `kata-run --net --cwd <checkout> -- bash tools/check.sh ci`.
 
