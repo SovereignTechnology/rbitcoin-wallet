@@ -14,7 +14,8 @@ fn hex(b: &[u8]) -> String {
 }
 
 fn int<T: JsonInt + ToString>(v: &Value) -> String {
-    v.get_int::<T>().map_or_else(|_| "E".to_owned(), |x| x.to_string())
+    v.get_int::<T>()
+        .map_or_else(|_| "E".to_owned(), |x| x.to_string())
 }
 
 fn main() {

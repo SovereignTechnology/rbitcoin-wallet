@@ -1,0 +1,11 @@
+# A standalone project on purpose: it is a test driver, not part of the daemon workspace or its lockfile.
+[package]
+name = "coreutil-differential"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+rbw-coreutil = { path = "../../../../crates/rbw-coreutil" }

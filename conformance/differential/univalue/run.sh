@@ -5,7 +5,8 @@
 #
 # gen.py writes a deterministic corpus (documents, number texts, doubles, strings). driver.cpp runs it through
 # Core's code, rust/ through ours; the two outputs must be identical line for line. Needs g++, python3 and
-# cargo: run it in a Kata VM, never on a workstation. Exit 0 only on "DIFFERENTIAL-AGREES".
+# cargo: run it in a Kata VM, never on a workstation. Exit 0 only on "DIFFERENTIAL-AGREES" and a passing negative
+# control.
 set -euo pipefail
 core="${1:?usage: run.sh <path to a Bitcoin Core v32.1 checkout>}"
 uv="${core}/src/univalue"
@@ -21,7 +22,7 @@ g++ -std=c++20 -O1 -I"${uv}/include" "${uv}/lib/univalue.cpp" "${uv}/lib/univalu
     "${uv}/lib/univalue_read.cpp" "${uv}/lib/univalue_write.cpp" driver.cpp -o "${work}/driver"
 "${work}/driver" "${work}/corpus.txt" > "${work}/cpp.out"
 CARGO_TARGET_DIR="${work}/target" cargo run --quiet --release --manifest-path rust/Cargo.toml -- "${work}/corpus.txt" > "${work}/rust.out"
-python3 - "${work}/cpp.out" "${work}/rust.out" <<'PY'
+cat > "${work}/compare.py" <<'PY'
 import sys
 a = open(sys.argv[1], encoding="latin-1").read().split("\n")
 b = open(sys.argv[2], encoding="latin-1").read().split("\n")
@@ -39,3 +40,13 @@ if n == 0 and len(a) == len(b):
 print("DIFFERENTIAL-DIFFERS:", n, "records differ; lines", len(a) - 1, len(b) - 1)
 sys.exit(1)
 PY
+python3 "${work}/compare.py" "${work}/cpp.out" "${work}/rust.out"
+
+# Negative control: the comparison has to notice one changed line, or its "agrees" above proves nothing.
+sed '1s/$/x/' "${work}/rust.out" > "${work}/rust.bad"
+if python3 "${work}/compare.py" "${work}/cpp.out" "${work}/rust.bad" > "${work}/control.out"; then
+    echo "NEGATIVE-CONTROL-FAILED: a changed line was not noticed" >&2
+    exit 1
+fi
+grep -q '^DIFFERENTIAL-DIFFERS: 1 records differ' "${work}/control.out" || { echo "NEGATIVE-CONTROL-FAILED: unexpected report" >&2; exit 1; }
+echo "negative control: one changed line was noticed"

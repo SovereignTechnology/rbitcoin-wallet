@@ -203,3 +203,32 @@ approved earlier, or are his by nature; the rest are engineering choices recorde
 - S23, S24: `07-launcher.md` (`-rest`, the signet magic line as product behaviour).
 - S15, S26: `09-conformance.md` (inventory fields `trees`, `config`, `gate`; the three tiers; expected-fail mode;
   a PSBT differential requirement).
+
+## 8. What the built steps found (read before building on them)
+
+**S1 `rbw-coreutil`** (differential against Core's compiled sources: 1,422,128 calls, no difference).
+- Core's strings are bytes. The `&str` functions are exact for what Core's callers pass; `trim_bytes`,
+  `trim_bytes_with`, `sanitize_bytes`, `LineReader` and `url_decode` take bytes. For the integer, hex and base64
+  parsers `std::str::from_utf8(b).ok().and_then(f)` gives Core's answer, since input that is not UTF-8 fails in
+  Core too.
+- `split_host_port` is `None` where Core returns `false`. Core's `Lookup` and `ConnectNode` ignore that result
+  and carry on with the host it wrote: use `split_host_port_parts` there.
+- `to_integral` is `std::from_chars`, not `str::parse`: no `+`, no whitespace, `-` for signed types only.
+  `CoreInt` has no `usize` (Core's REST code parses `size_t`: use `u64`).
+- Dates outside years -32768 to 32767 print what Core built with GCC prints (libstdc++'s wrap), not a calendar.
+- Not ported yet, wanted by later steps: `FormatParagraph` (help text, S6 and S9), `ParseByteUnits`,
+  `FormatISO8601Date`, `ParseISO8601DateTime`, `UrlEncode`, `ParseMoney`, `FormatMoney`, base32,
+  `CaseInsensitiveEqual` (it is `<[u8]>::eq_ignore_ascii_case`).
+
+**S2 `rbw-json`** (differential against Core's compiled UniValue: 466,720 records, no difference).
+- Strings and object keys are bytes (`Vec<u8>`), not `String`: Core's reader accepts overlong UTF-8 and code
+  points up to 0x1FFFFF and writes them back as it read them. `get_str()` is the checked UTF-8 view,
+  `get_str_bytes()` is Core's `get_str`. `write()` returns bytes.
+- `read`, `write` and the scanners do not recurse, so nesting depth costs heap, not stack.
+- `scan_top` and `scan_members` give byte spans into the request without building a tree: the edge uses them to
+  splice a request to the node unchanged (S13).
+
+**Both.** `bash conformance/differential/run-all.sh <Core v32.1 checkout>` repeats the comparisons and checks the
+vendored vector files; it needs g++ and Core's source, so it is a lab-tier check, not part of `tools/check.sh`.
+A new ported crate gets a directory there with the same shape (corpus generator, C++ driver, Rust driver, a
+negative control).
