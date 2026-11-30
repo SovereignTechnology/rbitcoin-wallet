@@ -33,8 +33,11 @@ BUILD_GUI = false
 [profile.default]
 client = "ours"
 
+# The stock `bitcoin-cli` of the 32.1 release is built with IPC support, and `interface_bitcoin_cli.py` asserts
+# a different error for `-ipcconnect` when the configuration says otherwise (seen in the oracle run).
 [profile.corecli]
 client = "core"
+set = { ENABLE_IPC = true }
 
 [profile.signer]
 client = "ours"
@@ -58,4 +61,4 @@ needs = ["bitcoin-wallet"]
 # later failure of ours can be told from a failure of the harness or the guest (conformance/baseline/).
 [profile.core-release]
 client = "core"
-set = { ENABLE_WALLET_TOOL = true, BUILD_BITCOIN_TX = true, ENABLE_BITCOIN_TX = true, ENABLE_BITCOIN_UTIL = true, ENABLE_EXTERNAL_SIGNER = true, ENABLE_ZMQ = true }
+set = { ENABLE_WALLET_TOOL = true, BUILD_BITCOIN_TX = true, ENABLE_BITCOIN_TX = true, ENABLE_BITCOIN_UTIL = true, ENABLE_EXTERNAL_SIGNER = true, ENABLE_ZMQ = true, ENABLE_IPC = true }
