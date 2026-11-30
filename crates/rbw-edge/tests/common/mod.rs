@@ -88,6 +88,8 @@ pub fn config() -> EdgeConfig {
                 level: LogLevel::Debug,
             })
             .collect(),
+        log_path: PathBuf::from("/nonexistent/regtest/debug.log"),
+        log_ips: false,
     }
 }
 

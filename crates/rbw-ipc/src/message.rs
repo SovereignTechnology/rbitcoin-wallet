@@ -19,7 +19,7 @@ use crate::wire::{self, Fields, Obj, display_value, path_value};
 /// The version of this protocol: the frame, the set of messages and their fields. A change to any of
 /// them raises it. [`Message::Hello`] is the exception: its encoding never changes, so that two builds
 /// can always tell each other apart.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// Which program a process is (`docs/m0-plan.md` section 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -320,6 +320,14 @@ pub struct EdgeConfig {
     pub node_health: Option<SocketAddr>,
     /// The logging categories that are on.
     pub log: Vec<LogCategory>,
+    /// The path of the launcher's `debug.log` as Core reports it in `getrpcinfo.logpath`
+    /// (`core:src/rpc/server.cpp:240`, `spec/01-transport.md` TR-074): the value of
+    /// `-debuglogfile` made absolute, which Core reports whether or not it writes the file. The
+    /// edge answers with it and never opens it: its own lines go to its standard error.
+    pub log_path: PathBuf,
+    /// `-logips`: whether the edge's `ThreadRPCServer method=...` line names the peer
+    /// (`core:src/rpc/request.cpp:242-247`).
+    pub log_ips: bool,
 }
 
 /// One message on the control channel between the launcher and a process it started.
@@ -541,6 +549,8 @@ fn edge_config_fields(obj: Obj, config: &EdgeConfig) -> Obj {
                 .text("level", category.level.name())
                 .done()
         })
+        .put("log_path", path_value(&config.log_path))
+        .flag("log_ips", config.log_ips)
 }
 
 fn read_secret(value: &Value, field: &'static str) -> Result<Secret, DecodeError> {
@@ -616,6 +626,8 @@ fn read_edge_config(f: &mut Fields<'_>) -> Result<EdgeConfig, DecodeError> {
         c.finish()?;
         Ok(category)
     })?;
+    let log_path = f.path("log_path")?;
+    let log_ips = f.flag("log_ips")?;
 
     Ok(EdgeConfig {
         chain,
@@ -630,5 +642,7 @@ fn read_edge_config(f: &mut Fields<'_>) -> Result<EdgeConfig, DecodeError> {
         node,
         node_health,
         log,
+        log_path,
+        log_ips,
     })
 }

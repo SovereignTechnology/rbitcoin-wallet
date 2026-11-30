@@ -78,6 +78,8 @@ fn full_config() -> EdgeConfig {
                 level: LogLevel::Trace,
             },
         ],
+        log_path: PathBuf::from(std::ffi::OsString::from("/data/regtest/debug.log \u{20bf}")),
+        log_ips: true,
     }
 }
 
@@ -104,6 +106,8 @@ fn bare_config() -> EdgeConfig {
         },
         node_health: None,
         log: Vec::new(),
+        log_path: PathBuf::from("/d/debug.log"),
+        log_ips: false,
     }
 }
 
@@ -209,7 +213,7 @@ fn the_bytes_are_the_documented_ones() {
     let hello = Message::Hello(Hello::new(Role::Edge, "b1"));
     assert_eq!(
         hello.encode().unwrap(),
-        frame(br#"{"type":"hello","protocol":1,"role":"edge","build":"b1"}"#)
+        frame(br#"{"type":"hello","protocol":2,"role":"edge","build":"b1"}"#)
     );
     assert_eq!(
         Message::Shutdown.encode().unwrap(),
@@ -232,7 +236,7 @@ fn the_bytes_are_the_documented_ones() {
             r#""limits":{"rpc_threads":1,"rpc_work_queue":1,"rpc_server_timeout":0,"#,
             r#""rpc_max_connections":1},"#,
             r#""node":{"kind":"tcp","addr":"127.0.0.1:8332","token_file":"2f6e6f64652f7270632e746f6b656e"},"#,
-            r#""node_health":null,"log":[]}"#
+            r#""node_health":null,"log":[],"log_path":"2f642f64656275672e6c6f67","log_ips":false}"#
         )
     );
 }
@@ -463,6 +467,8 @@ fn a_missing_field_is_refused() {
         "node",
         "node_health",
         "log",
+        "log_path",
+        "log_ips",
         "addr",
         "prefix",
         "user",
@@ -563,6 +569,8 @@ fn a_mistyped_field_is_refused() {
             "node_health",
         ),
         (r#""level":"debug""#, r#""level":0"#, "level"),
+        (r#""log_ips":true"#, r#""log_ips":"true""#, "log_ips"),
+        (r#""log_path":""#, r#""log_path":7,"y":""#, "log_path"),
     ];
     for (from, to, name) in swaps {
         let changed = config.replacen(from, to, 1);

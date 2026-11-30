@@ -45,6 +45,8 @@ fn config(auth_entries: usize) -> Message {
         },
         node_health: None,
         log: Vec::new(),
+        log_path: PathBuf::from("/data/signet/debug.log"),
+        log_ips: false,
     }))
 }
 
