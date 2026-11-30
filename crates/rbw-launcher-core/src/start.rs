@@ -1,0 +1,684 @@
+//! The start sequence: everything `bitcoind` does before it would start a child process, in Core's order
+//! (`core:src/bitcoind.cpp:263`, `core:src/init.cpp`; `spec/07-launcher.md` sections 1, 2 and 6).
+//!
+//! The steps, each with the Core line it follows; where the order is ours the reason is given:
+//!
+//!  1. umask 077 (`core:src/common/system.cpp:86`, LA-103).
+//!  2. The command line (`ParseParameters`, `core:src/bitcoind.cpp:120`).
+//!  3. `InitConfig` up to `settings.json` (`core:src/common/init.cpp:20-99`): `-datadir`, the configuration
+//!     files, the chain, the data directories, the ignored `bitcoin.conf`.
+//!  4. `settings.json` is read (`core:src/common/init.cpp:101`). It is not written yet: no lock is held
+//!     (LA-002, decision D10).
+//!  5. A loose token on the command line (`core:src/bitcoind.cpp:128`).
+//!  6. `-help`, `-h`, `-?`, `-help-debug` and `-version` print and exit 0 (`core:src/bitcoind.cpp:137`).
+//!  7. OURS: the lock on the chain's data directory (`LockDirectory`, `core:src/init.cpp:1230`). Core takes
+//!     it after step 12; the launcher must hold it before it writes any file (LA-004).
+//!  8. `settings.json` is read again under the lock and written back (`core:src/common/init.cpp:101-114`).
+//!  9. `-server` is soft-set (`core:src/bitcoind.cpp:186`).
+//! 10. The logging options and the version line (`InitLogging`, `core:src/init.cpp:883`).
+//! 11. Of `AppInitParameterInteraction` (`core:src/init.cpp:949`): the warnings for removed options, the
+//!     options that only apply in their chain's section, the testnet3 line, the unknown sections; OURS: the
+//!     disposition engine (LA-041); the blocks directory and its lock; `-debug` and `-loglevel`.
+//! 12. The pid file (`core:src/init.cpp:1507`), then the log is opened and the lines kept so far are
+//!     written (`init::StartLogging`, `core:src/init.cpp:1511`).
+//! 13. The seam: [`Children::run`] would start the node and the edge (steps S10 and S14 of
+//!     `docs/m0-plan.md`).
+//! 14. Shutdown: the pid file is removed and the locks are released (`core:src/init.cpp:309-435`).
+
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use rbw_args::{
+    ArgsError, ArgsManager, ChainType, ConfigError, ConfigStatus, LogKind, SettingsFileError,
+    help_requested, init_config_dirs, init_settings,
+};
+use rbw_coreutil::{format_paragraph, try_parse_hex};
+use rustix::fs::Mode;
+
+use crate::disposition::{Finding, Verdict, evaluate};
+use crate::files::{DirLock, LockError, PidFile, lock_directory};
+use crate::hooks::{Hooks, Timestamp};
+use crate::log::{Categories, Entry, Level, LogConfig, Logger, SourceLoc, here};
+use crate::options::register_options;
+use crate::output::{Console, Secrets, mask_error, mask_log_line, masked_log_args};
+
+/// The directory of the default data directory under `$HOME/.local/share` (decision D15).
+const DATA_DIR_NAME: &str = "rbitcoin-wallet";
+
+/// The process ends now with this exit status: 1 after an init error (LA-008), 0 after help or version.
+struct Exit(u8);
+
+type Step<T = ()> = Result<T, Exit>;
+
+fn cat(parts: &[&[u8]]) -> Vec<u8> {
+    parts.concat()
+}
+
+fn bytes(path: &Path) -> &[u8] {
+    path.as_os_str().as_bytes()
+}
+
+/// `HOME`. This is the only place where the launcher reads its environment (`spec/06-security.md`: no
+/// setting and no secret comes from it).
+pub fn home_from_environment() -> Option<OsString> {
+    std::env::var_os("HOME").filter(|home| !home.is_empty())
+}
+
+/// The default data directory: `$HOME/.local/share/rbitcoin-wallet`, never Core's `~/.bitcoin` (decision
+/// D15, LA-100). `None` without a `HOME`, which is a start error unless `-datadir` is given.
+pub fn default_data_dir(home: Option<&OsStr>) -> Option<PathBuf> {
+    let home = home.filter(|home| !home.is_empty())?;
+    Some(Path::new(home).join(".local/share").join(DATA_DIR_NAME))
+}
+
+/// What `-help` and `-version` print: Core's text with our client name and version (LA-002, decisions
+/// D1 and D2). The first line always ends in `bitcoind`.
+///
+/// Port of `ProcessInitCommands` (`core:src/bitcoind.cpp:137`). For `-version` Core prints its licence
+/// (`LicenseInfo`, `core:src/common/license_info.cpp:26`) where this names the Core release whose interface
+/// is implemented, and our licences.
+pub fn usage_text<H: Hooks>(hooks: &H, args: &ArgsManager) -> Result<String, ArgsError> {
+    let client = hooks.client_name();
+    let mut usage = format!("{client} daemon version {} bitcoind\n", hooks.version());
+    if args.get_bool_arg_or("-version", false)? {
+        let license = format!(
+            "Implements the bitcoind interface of Bitcoin Core {} in front of an rbitcoin node.\n\nThis is experimental software.\nDistributed under the MIT software license or the Apache License 2.0, see the accompanying files LICENSE-MIT and LICENSE-APACHE.\n",
+            hooks.core_version()
+        );
+        usage.push_str(&format_paragraph(&license, 79, 0));
+    } else {
+        usage.push_str(&format!(
+            "\nThe {client} daemon (bitcoind) is a headless program that connects to the Bitcoin network to validate and relay transactions and blocks, as well as relaying addresses.\n\nIt provides the backbone of the Bitcoin network and its RPC, REST and ZMQ services can provide various transaction, block and address-related services.\n\nThere is an optional wallet component which provides transaction services.\n\nIt can be used in a headless environment or as part of a server setup.\n\nUsage: bitcoind [options]\n\n"
+        ));
+        usage.push_str(&args.get_help_message()?);
+    }
+    Ok(usage)
+}
+
+/// What Core checks of the chain's parameters where it builds them: on signet, `-signetchallenge` is one
+/// hex string.
+///
+/// Port of `ReadSigNetArgs` (`core:src/chainparams.cpp:101`); the deployment options of the other chains
+/// are step S22.
+fn check_chain_params(args: &ArgsManager, chain: ChainType) -> Result<(), ArgsError> {
+    if chain != ChainType::Signet {
+        return Ok(());
+    }
+    let challenge = args.get_args("-signetchallenge")?;
+    match challenge.as_slice() {
+        [] => Ok(()),
+        [one] => {
+            let hex = std::str::from_utf8(one).ok().and_then(try_parse_hex);
+            hex.map(|_| ()).ok_or_else(|| {
+                ArgsError::new(cat(&[b"-signetchallenge must be hex, not '", one, b"'."]))
+            })
+        }
+        _ => Err(ArgsError::new(
+            "-signetchallenge cannot be multiple values.",
+        )),
+    }
+}
+
+/// What the launcher has worked out when it is ready to start its child processes: the point where Core's
+/// `AppInitMain` goes on to start its services (`core:src/init.cpp:1516`).
+pub struct StartContext<'a> {
+    /// The arguments, merged from the command line, the configuration files and `settings.json`.
+    pub args: &'a ArgsManager,
+    /// The chain that was selected when the configuration was read.
+    pub chain: ChainType,
+    /// The chain's data directory, locked for the life of the process.
+    pub datadir_net: &'a Path,
+    /// What the options mean on this node: the node conf lines and the owners of the emulated options.
+    pub findings: &'a [Finding],
+    logger: &'a mut Logger,
+    console: &'a Console,
+    clock: &'a dyn Fn() -> Timestamp,
+}
+
+impl StartContext<'_> {
+    /// Writes a line to `debug.log`, and to the console under `-printtoconsole`.
+    pub fn log(&mut self, level: Level, message: &[u8]) {
+        let entry = Entry {
+            time: (self.clock)(),
+            level,
+            loc: here!(),
+            message: message.to_vec(),
+        };
+        self.logger.log(self.console, entry);
+    }
+}
+
+/// The seam between this step and the next ones: what runs between the end of the start sequence and
+/// shutdown. Step S10 puts the node and its supervision here, step S14 the edge (`docs/m0-plan.md`).
+pub trait Children {
+    /// Starts the child processes and returns when the launcher is to shut down. The data directory is
+    /// locked, the pid file written and `debug.log` open; on return the launcher removes the pid file,
+    /// releases its locks and exits, with status 0 for `Ok` and, after `Error: <text>` on standard error,
+    /// with status 1 for `Err` (LA-008, LA-011).
+    fn run(&mut self, context: &mut StartContext<'_>) -> Result<(), Vec<u8>>;
+}
+
+/// No child process: this step's product behaviour. It logs one line and lets the launcher shut down.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoChildren;
+
+impl Children for NoChildren {
+    fn run(&mut self, context: &mut StartContext<'_>) -> Result<(), Vec<u8>> {
+        context.log(
+            Level::Info,
+            b"No child process is started in this build (the node and the RPC front are later steps); shutting down",
+        );
+        Ok(())
+    }
+}
+
+struct Launcher<'a, H: Hooks> {
+    hooks: &'a H,
+    console: Console,
+    logger: Logger,
+    args: ArgsManager,
+    categories: Categories,
+}
+
+impl<H: Hooks> Launcher<'_, H> {
+    fn log(&mut self, level: Level, loc: SourceLoc, message: &[u8]) {
+        let entry = Entry {
+            time: self.hooks.now(),
+            level,
+            loc,
+            message: message.to_vec(),
+        };
+        self.logger.log(&self.console, entry);
+    }
+
+    /// `InitError` (`core:src/node/interface_ui.cpp:15`, `core:src/noui.cpp:20`): the message is logged as
+    /// an error and printed as `Error: <message>` on standard error; the start has failed (LA-008).
+    fn init_error<T>(&mut self, loc: SourceLoc, message: &[u8]) -> Step<T> {
+        self.log(Level::Error, loc, message);
+        self.console.stderr(&cat(&[b"Error: ", message, b"\n"]));
+        Err(Exit(1))
+    }
+
+    /// `InitWarning` (`core:src/node/interface_ui.cpp:33`): logged and printed as `Warning: <message>`.
+    fn init_warning(&mut self, loc: SourceLoc, message: &[u8]) {
+        self.log(Level::Warning, loc, message);
+        self.console.stderr(&cat(&[b"Warning: ", message, b"\n"]));
+    }
+
+    /// What a getter throws in Core, for a `settings.json` value of a type it cannot convert, ends the
+    /// start as an init error.
+    fn check<T>(&mut self, loc: SourceLoc, result: Result<T, ArgsError>) -> Step<T> {
+        match result {
+            Ok(value) => Ok(value),
+            Err(error) => self.init_error(loc, error.as_bytes()),
+        }
+    }
+
+    /// Takes over what `rbw-args` would have logged or printed, masked (LA-027), and notes the secrets
+    /// the arguments now hold.
+    fn drain_args_log(&mut self) {
+        self.console.secrets = Secrets::collect(&self.args);
+        for line in self.args.take_log() {
+            let text = mask_log_line(&line.text);
+            match line.kind {
+                LogKind::Info => self.log(Level::Info, here!(), &text),
+                LogKind::Warning => self.log(Level::Warning, here!(), &text),
+                LogKind::Stderr => self.console.stderr(&cat(&[&text, b"\n"])),
+            }
+        }
+    }
+
+    fn lock(&mut self, dir: &Path) -> Step<DirLock> {
+        match lock_directory(dir) {
+            Ok(lock) => Ok(lock),
+            Err(LockError::Write) => self.init_error(
+                here!(),
+                &cat(&[
+                    b"Cannot write to directory '",
+                    bytes(dir),
+                    b"'; check permissions.",
+                ]),
+            ),
+            Err(LockError::Lock(reason)) => {
+                let logged = cat(&[
+                    b"Error while attempting to lock directory ",
+                    bytes(dir),
+                    b": ",
+                    reason.as_bytes(),
+                ]);
+                self.log(Level::Error, here!(), &logged);
+                let client = self.hooks.client_name().as_bytes();
+                self.init_error(
+                    here!(),
+                    &cat(&[
+                        b"Cannot obtain a lock on directory ",
+                        bytes(dir),
+                        b". ",
+                        client,
+                        b" is probably already running.",
+                    ]),
+                )
+            }
+        }
+    }
+
+    /// Steps 2 to 12, then the rest with the pid file in hand so that every way out removes it.
+    fn start(
+        &mut self,
+        argv: &[Vec<u8>],
+        home: Option<&OsStr>,
+        children: &mut dyn Children,
+    ) -> Step {
+        let registered = register_options(&mut self.args);
+        if let Err(error) = registered {
+            return self.init_error(here!(), error.to_string().as_bytes());
+        }
+        let default_datadir = default_data_dir(home);
+        if let Some(dir) = &default_datadir {
+            self.args.set_default_data_dir(dir);
+        }
+
+        // Step 2 (core:src/bitcoind.cpp:120).
+        let parse = self.args.parse_parameters(argv);
+        self.drain_args_log();
+        if let Err(error) = parse {
+            let text = mask_error(error.as_bytes());
+            return self.init_error(
+                here!(),
+                &cat(&[b"Error parsing command line arguments: ", &text]),
+            );
+        }
+        if default_datadir.is_none() && !self.args.is_arg_set("-datadir") {
+            return self.init_error(
+                here!(),
+                b"Cannot determine the default data directory: HOME is not set. Specify -datadir.",
+            );
+        }
+
+        // Step 3 (core:src/bitcoind.cpp:124, core:src/common/init.cpp:20-99).
+        let mut chain = ChainType::Main;
+        let dirs = init_config_dirs(&mut self.args, |args, selected| {
+            chain = selected;
+            check_chain_params(args, selected)
+        });
+        self.drain_args_log();
+        if let Err(error) = dirs {
+            return self.init_error(here!(), &mask_error(&error.full_message()));
+        }
+
+        // Step 4: read only, as no lock is held (LA-002, D10).
+        let before_settings = self.logger.buffered_len();
+        if self.check(here!(), self.args.settings_enabled())? {
+            let read = self.args.read_settings_file();
+            self.drain_args_log();
+            match read {
+                Ok(()) => {}
+                Err(SettingsFileError::Exception(error)) => {
+                    return self.init_error(here!(), error.as_bytes());
+                }
+                Err(SettingsFileError::Failed(details)) => {
+                    let error = ConfigError {
+                        status: ConfigStatus::Failed,
+                        message: ArgsError::new("Settings file could not be read"),
+                        details,
+                    };
+                    return self.init_error(here!(), &error.full_message());
+                }
+            }
+        }
+
+        // Step 5 (core:src/bitcoind.cpp:128): error out when loose non-argument tokens are encountered.
+        for arg in argv.iter().skip(1) {
+            if arg.first() != Some(&b'-') {
+                return self.init_error(
+                    here!(),
+                    &cat(&[
+                        b"Command line contains unexpected token '",
+                        arg,
+                        b"', see bitcoind -h for a list of options.",
+                    ]),
+                );
+            }
+        }
+
+        // Step 6 (core:src/bitcoind.cpp:140, :283).
+        if help_requested(&self.args)
+            || self.check(here!(), self.args.get_bool_arg_or("-version", false))?
+        {
+            let usage = self.check(here!(), usage_text(self.hooks, &self.args))?;
+            Console::stdout_constant(usage.as_bytes());
+            return Err(Exit(0));
+        }
+
+        // Step 7 (core:src/init.cpp:1244; LA-004).
+        let datadir_net = self.check(here!(), self.args.get_data_dir_net())?;
+        let _datadir_lock = self.lock(&datadir_net)?;
+
+        // Step 8 (core:src/common/init.cpp:101-114): what was read without the lock is read again.
+        self.logger.truncate_buffer(before_settings);
+        let settings = init_settings(&mut self.args, self.hooks.client_name(), None);
+        self.drain_args_log();
+        if let Err(error) = settings {
+            return self.init_error(here!(), &error.full_message());
+        }
+
+        // Step 9 (core:src/bitcoind.cpp:186): -server defaults to true for bitcoind.
+        self.args.soft_set_bool_arg("-server", true);
+
+        // Step 10 (core:src/init.cpp:883, core:src/init/common.cpp:150).
+        let log_config = self.check(here!(), LogConfig::from_args(&self.args))?;
+        let version = format!(
+            "{} version {} (release build)",
+            self.hooks.client_name(),
+            self.hooks.version()
+        );
+        self.log(Level::Info, here!(), version.as_bytes());
+
+        // Step 11 (core:src/init.cpp:957-996).
+        for (option, text) in [
+            (
+                "-checkpoints",
+                "Option '-checkpoints' is set but checkpoints were removed. This option has no effect.",
+            ),
+            (
+                "-limitancestorsize",
+                "Option '-limitancestorsize' is given but ancestor size limits have been replaced with cluster size limits (see -limitclustersize). This option has no effect.",
+            ),
+            (
+                "-limitdescendantsize",
+                "Option '-limitdescendantsize' is given but descendant size limits have been replaced with cluster size limits (see -limitclustersize). This option has no effect.",
+            ),
+        ] {
+            if self.args.is_arg_set(option) {
+                self.init_warning(here!(), text.as_bytes());
+            }
+        }
+        let name = chain.as_str();
+        let errors: String = self
+            .args
+            .get_unsuitable_section_only_args()
+            .iter()
+            .map(|arg| {
+                format!(
+                    "Config setting for {arg} only applied on {name} network when in [{name}] section.\n"
+                )
+            })
+            .collect();
+        if !errors.is_empty() {
+            return self.init_error(here!(), errors.as_bytes());
+        }
+        if chain == ChainType::Testnet {
+            self.log(
+                Level::Info,
+                here!(),
+                b"Warning: Support for testnet3 is deprecated and will be removed in an upcoming release. Consider switching to testnet4.\n",
+            );
+        }
+        let mut warnings = Vec::new();
+        for section in self.args.get_unrecognized_sections() {
+            let line = section.line.to_string();
+            warnings.extend_from_slice(&cat(&[
+                &section.file,
+                b":",
+                line.as_bytes(),
+                b" Section [",
+                &section.name,
+                b"] is not recognized.\n",
+            ]));
+        }
+        if !warnings.is_empty() {
+            self.init_warning(here!(), &warnings);
+        }
+
+        // OURS (LA-041): a refused option stops the start before any child could run.
+        let findings = self.check(here!(), evaluate(&self.args, chain))?;
+        for finding in &findings {
+            match &finding.verdict {
+                Verdict::Refused(text) => return self.init_error(here!(), text),
+                Verdict::Warning(text) => self.log(Level::Warning, here!(), text),
+                Verdict::NodeConf(_) | Verdict::Emulated(_) => {}
+            }
+        }
+
+        // core:src/init.cpp:998, and the second lock of core:src/init.cpp:1245 (decision D20).
+        let blocks_dir = self.check(here!(), self.args.get_blocks_dir_path())?;
+        if !blocks_dir.is_dir() {
+            let given = self.check(here!(), self.args.get_arg_or("-blocksdir", ""))?;
+            return self.init_error(
+                here!(),
+                &cat(&[
+                    b"Specified blocks directory \"",
+                    &given,
+                    b"\" does not exist.",
+                ]),
+            );
+        }
+        let _blocks_lock = self.lock(&blocks_dir)?;
+
+        // core:src/init.cpp:1139-1140.
+        let mut categories = Categories::default();
+        self.check(here!(), categories.set_from_args(&self.args))?;
+        self.categories = categories;
+        self.log(
+            Level::Info,
+            here!(),
+            b"Log output may contain privacy-sensitive information. Be cautious when sharing logs.",
+        );
+        self.check(here!(), Categories::check_log_levels(&self.args))?;
+
+        // Step 12 (core:src/init.cpp:1507): the pid file, unless `-nopid`.
+        let mut pid_file = None;
+        if !self.args.is_arg_negated("-pid") {
+            let name = self.check(
+                here!(),
+                self.args.get_path_arg("-pid", Path::new("bitcoind.pid")),
+            )?;
+            let path = self.check(here!(), self.args.abs_path_for_config_val(&name, true))?;
+            match PidFile::create(&path) {
+                Ok(file) => pid_file = Some(file),
+                Err(reason) => {
+                    return self.init_error(
+                        here!(),
+                        &cat(&[
+                            b"Unable to create the PID file '",
+                            bytes(&path),
+                            b"': ",
+                            reason.as_bytes(),
+                        ]),
+                    );
+                }
+            }
+        }
+
+        let context = (chain, datadir_net.as_path(), findings.as_slice());
+        let outcome = self.run_started(log_config, default_datadir.as_deref(), context, children);
+
+        // Step 14 (core:src/init.cpp:314, :432, :434).
+        self.log(Level::Info, here!(), b"Shutdown in progress...");
+        if let Some(pid_file) = pid_file {
+            let path = pid_file.path().to_path_buf();
+            if let Err(reason) = pid_file.remove() {
+                let text = cat(&[
+                    b"Unable to remove PID file (",
+                    bytes(&path),
+                    b"): ",
+                    reason.as_bytes(),
+                ]);
+                self.log(Level::Warning, here!(), &text);
+            }
+        }
+        self.log(Level::Info, here!(), b"Shutdown done");
+        outcome
+    }
+
+    /// The end of step 12 and step 13: `debug.log` is opened and Core's first lines are written
+    /// (`init::StartLogging`, `core:src/init/common.cpp:109`; `core:src/init.cpp:1519`, `:1556`), then the
+    /// children run.
+    fn run_started(
+        &mut self,
+        log_config: LogConfig,
+        default_datadir: Option<&Path>,
+        (chain, datadir_net, findings): (ChainType, &Path, &[Finding]),
+        children: &mut dyn Children,
+    ) -> Step {
+        let shrink_default = self.categories.none_enabled();
+        let shrink = self.check(
+            here!(),
+            self.args
+                .get_bool_arg_or("-shrinkdebugfile", shrink_default),
+        )?;
+        let (timestamps, log_path) = (log_config.timestamps, log_config.file_path.clone());
+        let now = self.hooks.now();
+        if self
+            .logger
+            .start(&self.console, log_config, shrink, now)
+            .is_err()
+        {
+            return self.init_error(
+                here!(),
+                &cat(&[b"Could not open debug log file ", bytes(&log_path)]),
+            );
+        }
+        if !timestamps {
+            let time = rbw_coreutil::format_iso8601_date_time(now.secs);
+            self.log(
+                Level::Info,
+                here!(),
+                format!("Startup time: {time}").as_bytes(),
+            );
+        }
+        let default_datadir = default_datadir.map(bytes).unwrap_or_default();
+        self.log(
+            Level::Info,
+            here!(),
+            &cat(&[b"Default data directory ", default_datadir]),
+        );
+        self.log(
+            Level::Info,
+            here!(),
+            &cat(&[b"Using data directory ", bytes(datadir_net)]),
+        );
+
+        // OURS (LA-100, decision D18): an explicit data directory that holds a real Core's chain data is
+        // accepted, and said.
+        if self.args.is_arg_set("-datadir") && datadir_net.join("chainstate").exists() {
+            self.log(
+                Level::Warning,
+                here!(),
+                &cat(&[
+                    b"Data directory ",
+                    bytes(datadir_net),
+                    b" holds a chainstate of Bitcoin Core; only the launcher's own files in it are used",
+                ]),
+            );
+        }
+
+        // Only log conf file usage message if conf file actually exists.
+        let config_path = self
+            .args
+            .get_config_file_path()
+            .unwrap_or(Path::new(""))
+            .to_path_buf();
+        let config = bytes(&config_path);
+        if self.args.is_arg_negated("-conf") {
+            self.log(Level::Info, here!(), b"Config file: <disabled>");
+        } else if config_path.is_dir() {
+            self.log(
+                Level::Warning,
+                here!(),
+                &cat(&[b"Config file: ", config, b" (is directory, not file)"]),
+            );
+        } else if config_path.exists() {
+            self.log(Level::Info, here!(), &cat(&[b"Config file: ", config]));
+        } else if self.args.is_arg_set("-conf") {
+            self.init_warning(
+                here!(),
+                &cat(&[b"The specified config file ", config, b" does not exist"]),
+            );
+        } else {
+            // Not categorizing as "Warning" because it's the default behavior
+            self.log(
+                Level::Info,
+                here!(),
+                &cat(&[b"Config file: ", config, b" (not found, skipping)"]),
+            );
+        }
+
+        // Log the config arguments to debug.log
+        for line in masked_log_args(&self.args) {
+            self.log(Level::Info, here!(), &line);
+        }
+
+        // Warn about relative -datadir path (core:src/init.cpp:1519).
+        let datadir = self.check(here!(), self.args.get_path_arg("-datadir", Path::new("")))?;
+        if self.args.is_arg_set("-datadir") && !datadir.is_absolute() {
+            let given = self.check(here!(), self.args.get_arg_or("-datadir", ""))?;
+            let current = std::env::current_dir().unwrap_or_default();
+            self.log(
+                Level::Warning,
+                here!(),
+                &cat(&[
+                    b"Relative datadir option '",
+                    &given,
+                    b"' specified, which will be interpreted relative to the current working directory '",
+                    bytes(&current),
+                    b"'. This is fragile, because if bitcoin is started in the future from a different location, it will be unable to locate the current data files. There could also be data loss if bitcoin is started while in a temporary directory.",
+                ]),
+            );
+        }
+        if !self.check(here!(), self.args.get_bool_arg_or("-logratelimit", true))? {
+            self.log(Level::Info, here!(), b"Log rate limiting disabled");
+        }
+
+        // Step 13: the seam.
+        let hooks = self.hooks;
+        let clock = || hooks.now();
+        let mut context = StartContext {
+            args: &self.args,
+            chain,
+            datadir_net,
+            findings,
+            logger: &mut self.logger,
+            console: &self.console,
+            clock: &clock,
+        };
+        match children.run(&mut context) {
+            Ok(()) => Ok(()),
+            Err(message) => self.init_error(here!(), &message),
+        }
+    }
+}
+
+/// Runs the launcher: the start sequence of this module's head, then `children`, then shutdown. `argv` is
+/// the command line with the program name first, as bytes, and `home` the value of `HOME`. Returns the
+/// exit status: 0 after help, version or a completed shutdown, 1 after an init error (LA-008). Never
+/// panics, whatever the arguments, the configuration files and `settings.json` hold.
+pub fn run<H: Hooks>(
+    argv: &[Vec<u8>],
+    home: Option<&OsStr>,
+    hooks: &H,
+    children: &mut dyn Children,
+) -> u8 {
+    // Step 1 (core:src/common/system.cpp:86; LA-103): before any file is created.
+    let _inherited = rustix::process::umask(Mode::from_raw_mode(0o077));
+    let mut launcher = Launcher {
+        hooks,
+        console: Console::default(),
+        logger: Logger::default(),
+        args: ArgsManager::new(),
+        categories: Categories::default(),
+    };
+    match launcher.start(argv, home, children) {
+        Ok(()) => 0,
+        Err(Exit(status)) => status,
+    }
+}
+
+/// `main` for a launcher binary: [`run`] on the process's own command line and `HOME`.
+pub fn launcher_main<H: Hooks>(hooks: &H, children: &mut dyn Children) -> ExitCode {
+    let argv: Vec<Vec<u8>> = std::env::args_os().map(OsStringExt::into_vec).collect();
+    let home = home_from_environment();
+    ExitCode::from(run(&argv, home.as_deref(), hooks, children))
+}

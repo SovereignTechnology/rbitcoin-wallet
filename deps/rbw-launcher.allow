@@ -1,0 +1,14 @@
+# The normal dependency tree of the `rbw-launcher` binary (spec/06 SE-061), checked by tools/check-deps.sh.
+# One crate per line, sorted. First-party crates are the workspace's own.
+#
+# bitflags        the flag types of rustix (file modes); pulled in by rustix
+# linux-raw-sys   the Linux system call numbers and structures rustix calls with; pulled in by rustix
+# rustix          safe system calls: the POSIX fcntl lock on Core's `.lock` files, umask
+bitflags
+linux-raw-sys
+rbw-args
+rbw-coreutil
+rbw-json
+rbw-launcher
+rbw-launcher-core
+rustix

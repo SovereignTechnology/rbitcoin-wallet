@@ -12,3 +12,6 @@ workspace = true
 
 [dependencies]
 rbw-launcher-core.workspace = true
+
+[dev-dependencies]
+rustix.workspace = true
