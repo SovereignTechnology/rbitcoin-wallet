@@ -65,14 +65,14 @@ These are the drafter's choices where the plan is silent. Each needs the owner's
 | `-daemon`, `-daemonwait` | Prints `CLIENT_NAME " starting"` on stdout, forks with `setsid`, keeps the working directory, closes stdio. Without `-daemonwait` the child reports success at once; with it, after init. On failure the parent prints `Error during initialization - check <log file name> for details` on stderr and exits 1 | `core:src/bitcoind.cpp:53-110`, `:210-237`, `:252-258` |
 | pid file | `-pid`, default `bitcoind.pid`, relative paths under the net datadir; content `<pid>\n`; `-nopid` skips it; error `Unable to create the PID file '%s': %s`; removed at the very end of shutdown, only if this process created it | `core:src/init.cpp:190`, `:197-228`, `:432` |
 | Directory locks | `.lock` in the net datadir and in the blocks directory; created by `fopen` append, opened read-write, POSIX `fcntl(F_SETLK, F_WRLCK)` on the whole file. Errors `Cannot write to directory '%s'; check permissions.` and `Cannot obtain a lock on directory %s. %s is probably already running.`; before the second, Core logs `Error while attempting to lock directory %s: %s`, the reason being the `strerror` text and the number in brackets. Core takes the locks late: it probes both as the last of its sanity checks, after every check of `AppInitParameterInteraction`, and takes them for good after the optional fork. So a second `bitcoind` on a held datadir that also has a bad option reports the option, and it has rewritten `settings.json` by then | `core:src/init.cpp:1230-1246` (the probe `:1264`, the held locks `:1272`); `core:src/bitcoind.cpp:194-207`, `:239`; `core:src/util/fs_helpers.cpp:53-79` (the log line `:71`); `core:src/util/fs.cpp:45-77`; `core:src/util/syserror.cpp:18-38` |
-| Signals | SIGTERM and SIGINT request shutdown; SIGHUP only reopens `debug.log`; SIGPIPE ignored | `core:src/init.cpp:443-453`, `:931-940` |
-| Shutdown | `Interrupt` first runs every `-shutdownnotify` command in its own thread and joins them all; `Shutdown` then stops RPC (the cookie is deleted), flushes, removes the pid file last. `Shutdown` logs `Shutdown in progress...` as its first line and `Shutdown done` as its last, after the pid file is gone; a pid file that cannot be removed is the logged warning `Unable to remove PID file (%s): %s`, with `File does not exist` when it is missing | `core:src/init.cpp:275-291`, `:309-435` (the two lines `:314`, `:434`; the pid file `:220-228`, `:432`); `core:src/rpc/request.cpp:169-179` |
+| Signals | SIGTERM and SIGINT request shutdown; SIGHUP only reopens `debug.log`; SIGPIPE ignored. The SIGHUP handler does nothing but set a flag. The logger acts on the flag when it next writes a line to the file: it opens the file anew by its name, for appending, keeps the old one if that fails, and logs nothing about it. So the new file appears with the next log line, not at the signal, and with `-nodebuglogfile` the signal has no effect | `core:src/init.cpp:443-453`, `:931-940`; `core:src/logging.cpp:505-514`; `core:src/logging.h:178` |
+| Shutdown | `Interrupt` first runs every `-shutdownnotify` command in its own thread and joins them all; `Shutdown` then stops RPC (the cookie is deleted), flushes, removes the pid file last. `Shutdown` logs `Shutdown in progress...` as its first line and `Shutdown done` as its last, after the pid file is gone; a pid file that cannot be removed is the logged warning `Unable to remove PID file (%s): %s`, with `File does not exist` when it is missing. Everything `Shutdown` stops, it stops between its two lines. A shutdown that is requested while `AppInitMain` still runs ends the start early with the line `Shutdown requested. Exiting.`, and the exit status stays 0. `Shutdown` renames its thread `shutoff`, which is what `-logthreadnames` shows from there on | `core:src/init.cpp:275-291`, `:309-435` (the two lines `:314`, `:434`; the pid file `:220-228`, `:432`; the thread `:321`; the early end `:1945-1947`); `core:src/bitcoind.cpp:286`; `core:src/rpc/request.cpp:169-179` |
 | `stop` RPC reply | `CLIENT_NAME " stopping"` | `core:src/rpc/server.cpp:156-158` |
 | Errors and warnings | `InitError` prints `Error: <msg>` and `InitWarning` prints `Warning: <msg>` on stderr, and both are logged, as `[error] <msg>` and `[warning] <msg>` | `core:src/noui.cpp:20-43`; `core:src/node/interface_ui.cpp:15-36`; `core:src/logging.cpp:352-376` |
 | Log lines before the log file is open | Kept in memory, at most 1 MB of them, and written when `StartLogging` opens the file, which is after the pid file is written. Nothing else ever writes them: the logger is never destroyed. So a start that fails before that point (a parse error, any `InitConfig` or parameter error, a held lock, a pid file that cannot be created) writes nothing to `debug.log` and does not create it; the `Error:` line on stderr is all there is. Once the file is open, the first lines are `Default data directory %s`, `Using data directory %s`, one `Config file:` line and the argument log (§2.1), preceded by `Startup time: %s` when `-logtimestamps=0` | `core:src/logging.cpp:28-43`, `:54-101`, `:444-461`; `core:src/logging.h:65`; `core:src/init.cpp:1507-1514`; `core:src/init/common.cpp:109-148` |
 | Console log | With `-printtoconsole` (default on unless `-daemon`) log lines go to stdout | `core:src/init/common.cpp:44`, `:52`; `core:src/logging.cpp:92` |
 | umask | 0077 | `core:src/common/system.cpp:86-87` |
-| Exit status | 1 on parse or init failure, 0 for help and version, otherwise the node's exit status | `core:src/bitcoind.cpp:263-293` |
+| Exit status | 1 on parse or init failure, 0 for help and version, otherwise the node's exit status, which is 0 also when shutdown was requested during the start ("Shutdown") | `core:src/bitcoind.cpp:263-293` |
 | Wrapper | `bitcoin node` runs `bitcoind` (or `bitcoin-node` with `-m`), looked up in `../libexec`, then beside the wrapper, then on `PATH` when the wrapper itself was found on `PATH` | `core:src/bitcoin.cpp:86-91`, `:193-238` |
 | Installed names | `bin/bitcoind`, `bin/bitcoin-cli`, `bin/bitcoin`; `libexec/bitcoin-node` | `core:doc/files.md:134-164` |
 
@@ -85,7 +85,8 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
 `printtoconsole=0`, `natpmp=0`, `shrinkdebugfile=0`, `unsafesqlitesync=1`, and usually `connect=0`
 (`core:test/functional/test_framework/util.py:520-557`). It waits until `getblockcount` succeeds, treating `-28` and `-342` as "still starting"
 (`core:test/functional/test_framework/test_node.py:351-420`), and on stop requires exit code 0 and an empty stderr unless a test says otherwise
-(`core:test/functional/test_framework/test_node.py:516-545`).
+(`core:test/functional/test_framework/test_node.py:516-545`), within 60 seconds
+(`core:test/functional/test_framework/test_node.py:46`, `:557-560`).
 
 ### 1.2 Requirements
 
@@ -145,15 +146,27 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
   `test/functional/feature_init.py`, `test/functional/feature_filelock.py`.
 - **LA-006** SIGTERM and SIGINT MUST start the shutdown of LA-010. SIGHUP MUST only reopen `debug.log`, and MUST
   NOT be forwarded to the node: the node treats SIGHUP, SIGUSR1 and SIGUSR2 as shutdown
-  (`rbitcoin:crates/rbitcoin-node/src/run.rs:170-229`). SIGPIPE is ignored. *Verified by:* `probe:core-sighup`,
-  `test/functional/feature_shutdown.py`.
+  (`rbitcoin:crates/rbitcoin-node/src/run.rs:170-229`). SIGPIPE is ignored. The reopening MUST be Core's (§1.1,
+  "Signals"): the signal only sets a flag, the next line that is logged opens the file anew by its name, and
+  nothing is logged for the signal itself. A file that was moved away is therefore let go with the next line,
+  not at the signal. The handlers MUST be in place before the pid file is written, as Core's are
+  (`core:src/init.cpp:931-940` runs before `AppInitMain`), so that a SIGTERM never leaves a pid file behind. A
+  second SIGTERM or SIGINT during shutdown MUST change nothing. *Verified by:* `probe:core-sighup`,
+  `test/functional/feature_shutdown.py`, the launcher's spawn tests.
 - **LA-007** Outside errors and Core's own warnings, the launcher MUST write nothing to stderr, and children's
   stderr MUST NOT reach the launcher's stderr: what a child writes there is log lines in the form of LA-214, for
   `debug.log`. Log lines go to stdout only under `-printtoconsole`. *Verified by:*
   every test in the inventory (the framework's stop check), `test/functional/feature_logging.py`.
 - **LA-008** The exit status MUST be 1 for a parse error, an init error, a refused option (§3) or an unexpected child exit;
-  0 for help, version and a requested shutdown that completed. *Verified by:*
-  `test/functional/feature_framework_startup_failures.py`, `probe:core-signal-shutdown`.
+  0 for help, version and a requested shutdown that completed. A shutdown that is requested while the start is
+  still under way (SIGTERM or SIGINT after the handlers of LA-006 are in place and before the node is up) is a
+  requested shutdown like any other: the launcher MUST log Core's line `Shutdown requested. Exiting.`, stop
+  whatever it has started by then (LA-010) and exit 0. Core does so when it is told to stop during its own
+  start (`core:src/init.cpp:1945-1947`, `core:src/bitcoind.cpp:286`), and its own test relies on it
+  (`core:test/functional/feature_init.py:36-44`). A requested shutdown has not completed, and the status is 1,
+  when the node's stop did not (LA-069). *Verified by:*
+  `test/functional/feature_framework_startup_failures.py`, `probe:core-signal-shutdown`, the launcher's spawn
+  tests.
 - **LA-009** The `stop` RPC MUST be answered by the edge with `<CLIENT_NAME> stopping` and start the launcher's
   shutdown. The node's own reply, `rbitcoin stopping`
   (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:717-721`), never reaches a client. *Verified by:*
@@ -161,9 +174,18 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
 - **LA-010** Shutdown MUST run in this order: (1) run every `-shutdownnotify` command concurrently and wait for all of them;
   (2) the edge stops accepting and finishes or fails requests in flight; (3) `rbw-walletd` flushes and closes
   every wallet; (4) managed mode only: the node is stopped per LA-069; (5) the launcher deletes the cookie file, if
-  it wrote one (LA-212); (6) the pid file is removed and the locks released. *Verified by:*
+  it wrote one (LA-212); (6) the pid file is removed and the locks released. The launcher MUST keep the shape
+  of Core's two shutdown lines (§1.1, "Shutdown"): step (1) comes before `Shutdown in progress...`, steps (2) to
+  (5) between the two lines, then the pid file is removed, then `Shutdown done` is logged. A socket directory
+  the launcher made (LA-063) is removed after step (5). In the code this is the seam's second method:
+  `Children::run` returns when shutdown is to begin, whether it was asked for or a child failed; the launcher
+  logs the first line and calls `Children::stop`, which stops whatever `run` started, in this order, and
+  returns when it is gone; the launcher then removes the pid file and logs the last line. An error that `stop`
+  returns is printed like an init error and makes the exit status 1 (LA-008). As built at step S10 of
+  `docs/m0-plan.md`, steps (4) and (6) and the socket directory exist; (1) to (3) and (5) come with their
+  parts. *Verified by:*
   `test/functional/feature_notifications.py`, `test/functional/feature_shutdown.py`,
-  `probe:core-signal-shutdown`.
+  `probe:core-signal-shutdown`, the launcher's spawn tests.
 - **LA-011** Init errors the launcher detects itself MUST use Core's texts where Core has one (§2, §3, §6), with
   the `Error: ` prefix on stderr. Errors relayed from the node are prefixed `Error: rbitcoin-node: `. *Verified
   by:* `test/functional/feature_config_args.py`, `test/functional/feature_init.py`.
@@ -250,6 +272,21 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
 | `-rbwcontrolfd=<n>` | both | an inherited descriptor from the GUI (§10) |
 | `-rbwforcejournal=<wallet>` | both | open this wallet although its `wallet.dat-journal` exists and is not ours, after the operator has confirmed no other program has it open (`05-wallet-file-format.md` WF-171). One wallet per use; never a default |
 | `-rbwallownetfs` | both | accept wallets on network and FUSE filesystems, where the lock test cannot see another host (`05-wallet-file-format.md` WF-174). Needed in Kata guests, whose shared directories are virtiofs |
+
+As built at step S10 of `docs/m0-plan.md`, two of these exist: `-rbwnodebin` and `-rbwnoderpcport`. Both are
+registered hidden, so that `-help` and `-help-debug` stay Core's texts until the help has its `-rbw` group
+(LA-002; §3.9), and both follow Core's precedence like any other option (LA-020). The others are not
+registered yet: on the command line they are `Invalid parameter`, in a configuration file an unknown key
+(LA-022).
+
+- `-rbwnodebin`: the default is `rbitcoin-node` in the directory of the launcher's own executable as
+  `/proc/self/exe` names it, with every link resolved: where the launcher is installed under a second name by
+  a symbolic link (LA-012), the node is looked for beside the file, not beside the link. A relative value is
+  taken against the current directory, as `-datadir` is. An empty or negated value is the init error
+  `-rbwnodebin must be the path of the rbitcoin-node binary`.
+- `-rbwnoderpcport`: a port from 1 to 65535, in digits only. Anything else is Core's text for a bad port,
+  `Invalid port specified in -rbwnoderpcport: '<value>'` (`core:src/common/messages.cpp:150`). A negated
+  option is the option left out. The address is test-bound before the node starts (LA-072).
 
 - **LA-028** Every launcher-only option MUST start with `-rbw` and none may equal a Core option name at the pin.
   None carries a secret value. *Verified by:* `probe:core-help-options`.
@@ -533,8 +570,8 @@ passes the effective values to `rbw-walletd` at start.
 
 ### 3.9 Not built yet: step S22 and later
 
-What the launcher of steps S6 and S9 (`docs/m0-plan.md`) does not do yet with the options above. Each row is a
-known difference from this section until the step named closes it.
+What the launcher of steps S6, S9 and S10 (`docs/m0-plan.md`) does not do yet with the options above. Each row
+is a known difference from this section until the step named closes it.
 
 | What | Today | Owed by |
 |---|---|---|
@@ -547,7 +584,9 @@ known difference from this section until the step named closes it.
 | Lines kept before the log file is open | Capped as in Core at 1,000,000, with Core's `Early logging buffer overflowed, %d log lines discarded.`, but a line counts as its message bytes plus 64 where Core counts the memory of the entry (`core:src/logging.cpp:378-383`, `:444-461`) | open |
 | The `libevent` category of `-debug` | Accepted, without Core's deprecation warning (§3.8) | open |
 | Mock time in log lines (`-mocktime`) | Core appends ` (mocktime: %s)` to the timestamp (`core:src/logging.cpp:322-324`); the launcher's clock is never mocked and its lines show none | open |
-| The help text of LA-002 | No `-rbw` group and no bracketed notes: the options of §2.4 are not registered yet (an `-rbw*` option is `Invalid parameter` today), and the help is Core's, byte for byte but for the two lines that name the client, its lines 1 and 3 (`core:src/bitcoind.cpp:141`, `:152`) | S10 (the options), S22 (the notes) |
+| The help text of LA-002 | No `-rbw` group and no bracketed notes. Since step S10 `-rbwnodebin` and `-rbwnoderpcport` are registered, hidden; the other options of §2.4 are not (an `-rbw*` option other than these two is `Invalid parameter`). The help is Core's, byte for byte but for the two lines that name the client, its lines 1 and 3 (`core:src/bitcoind.cpp:141`, `:152`). The group needs a category of our own in `rbw-args`, whose categories are Core's | open (the group and the other options), S22 (the notes) |
+| The node key of the `-test` mapping | `spec/07-options-overlay.toml` gives `-test` the node key `bip94`. The node has no such key: its key is `test`, and `bip94` is the one value it takes (`rbitcoin:crates/rbitcoin-node/src/config.rs:1869-1876`). The mapping is `later`, so nothing is written today. Of the node keys the overlay names it is the only one the pinned release lacks, and the test `the_mappings_not_built_yet_name_keys_of_the_node_with_one_known_exception` in `crates/rbw-launcher-core/src/node_keys.rs` holds it as that one exception until the overlay is corrected | S22 |
+| The thread name in log lines (`-logthreadnames`) | Core names its main thread `init` and renames it `shutoff` when `Shutdown` begins (`core:src/bitcoind.cpp:277`, `core:src/init.cpp:321`, `core:src/logging.cpp:420`). The launcher prints `[init]` on every line, the shutdown lines included | open |
 
 ## 4. The node side and managed mode
 
@@ -559,7 +598,7 @@ Paths below are under `rbitcoin:crates/rbitcoin-node/src/` unless given in full.
 |---|---|
 | A flag `--kebab-name` is the conf key `kebab_name`; keys are lower-cased and `-` becomes `_` | `rbitcoin:crates/rbitcoin-node/src/cli.rs:579-637`; `rbitcoin:crates/rbitcoin-node/src/config.rs:1478` |
 | The conf file is merged first, then command-line keys: the command line wins | `rbitcoin:crates/rbitcoin-node/src/cli.rs:30-52`, `:487` |
-| Conf syntax: `key=value`; `#` and `;` comments only at the start of a line; no sections; an unknown key is fatal (`conf {path}:{line}: unknown key`) | `rbitcoin:crates/rbitcoin-node/src/config.rs:1408-1472`, `:1462-1467` |
+| Conf syntax: `key=value`; `#` and `;` comments only at the start of a line; no sections; an unknown key is fatal (`conf {path}:{line}: unknown key`). The file is read as UTF-8 text, and each line and both sides of its first `=` are trimmed of white space | `rbitcoin:crates/rbitcoin-node/src/config.rs:1408-1472` (the reading and trimming `:1408-1419`), `:1462-1467` |
 | 116 distinct key strings in `apply_kv`'s top-level arms (113 arms), counting the aliases `trustpeer` and `net_permissions` and the refused `rpcuser`/`rpcpassword`; this matches the plan's count | `rbitcoin:crates/rbitcoin-node/src/config.rs:1477-2145` |
 | `--version` prints `rbitcoin-node <version>` | `rbitcoin:crates/rbitcoin-node/src/cli.rs:97-98` |
 | An unknown flag prints ``error: unknown argument `--k` `` and exits 2. A configuration error exits 2 (`error: ...`), or 1 for an init error (`Error: ...`). A failure while running exits 1: init and lock errors print `Error: ...` on stderr, others go to the log | `rbitcoin:crates/rbitcoin-node/src/cli.rs:181-188`, `:318-372`, `:640-660`; `rbitcoin:crates/rbitcoin-node/src/error.rs:15-16`, `:33` |
@@ -574,6 +613,9 @@ Paths below are under `rbitcoin:crates/rbitcoin-node/src/` unless given in full.
 | The token file `<datadir>/rpc.token` (or `rpc_token_file`) is read, or minted with mode 0600, whenever any RPC listener is on, the unix socket alone included; only the TCP listener asks for it | `rbitcoin:crates/rbitcoin-rpc/src/server.rs:320`, `:394`, `:450`; `rbitcoin:crates/rbitcoin-rpc/src/auth.rs:166-184`, `:221-266` |
 | The health listener is bound and its address published before the datadir lock is taken, so a second node started on a held datadir with a health port of 0 replaces `run/health.addr` and only then fails on the lock | `rbitcoin:crates/rbitcoin-node/src/run.rs:558-570`, `:364-366` |
 | Bound listeners are published in `<datadir>/run/<name>.addr`, with the kernel's port when port 0 was asked | `rbitcoin:crates/rbitcoin-node/src/run.rs:2700-2701`, `:2722-2736` |
+| A published address is written to `<name>.addr.tmp` and renamed into place, so each start's file is another inode. Nothing removes the file when the node stops: the one of the last run is there when the next begins | `rbitcoin:crates/rbitcoin-node/src/run.rs:2726-2744` |
+| The unix socket is bound at its path as given. A path too long for a unix socket fails the bind, which ends the start unless a TCP listener is up | `rbitcoin:crates/rbitcoin-rpc/src/server.rs:413-440` |
+| Init and lock errors are printed with `eprintln!`, which panics when standard error cannot be written. After a run that ended in order the exit status is 0 | `rbitcoin:crates/rbitcoin-node/src/cli.rs:640-646`, `:363-369` |
 | A configured listener that cannot bind ends the run with exit 1 when its turn comes, which can be after catch-up | `rbitcoin:docs/operator/operations.md:551-553` |
 | `startup_notify` runs `sh -c` and **waits** for it; `alert_notify` fires from inside an RPC that computes warnings, once per process, and does not sanitize the message | `rbitcoin:crates/rbitcoin-node/src/run.rs:1476-1485`; `rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:135-160` |
 | Environment knobs, among them `RBITCOIN_TEST_DROP_STORE`, `RBITCOIN_SH_FORCE_REBUILD`, `RBITCOIN_RPC_PACKAGE_DIALECT`, `RBITCOIN_RPC_WAIT_TIP_IDLE`; the log level falls back to `RBITCOIN_LOG` / `RUST_LOG`; `RBITCOIN_DEBUG_LOG` copies log lines to a file | `rbitcoin:crates/rbitcoin-node/src/config.rs:342-389`; `rbitcoin:crates/rbitcoin-node/src/cli.rs:267-373`, `:402`; `rbitcoin:crates/rbitcoin-log/src/lib.rs:4-8`, `:67`, `:198-205` |
@@ -587,27 +629,100 @@ Paths below are under `rbitcoin:crates/rbitcoin-node/src/` unless given in full.
 - **LA-060** The launcher MUST run `<node> --version` before anything else in managed mode, and refuse a version
   its versioned key table does not list: `Error: rbitcoin-node <v> is not a supported version`. The table, one
   file per supported release, gives each conf key its type, default, restart cost and one-way flag (plan, "GUI").
-  *Verified by:* `probe:node-version-line`, `differential`.
+  As built at step S10 of `docs/m0-plan.md`: the probe runs with the environment and the process group of
+  LA-062 and `/dev/null` as its standard input. It MUST print exactly one line, `rbitcoin-node <version>`, the
+  version of at most 32 letters, digits, `.`, `+` and `-`, and exit with status 0 within 10 seconds, a number
+  of ours. A probe that does not finish in that time is killed outright: it is not a running node with a store
+  to close, and LA-069's rule against SIGKILL is about that one. A binary that cannot be started, no answer in
+  time, a status other than 0 and any other output are init errors, each with a text of its own. The table is
+  data of this repository, because the node has no machine-readable list of its keys (upstream issue
+  rbitcoin#2234): `conformance/data/rbitcoin-<commit>/conf-keys.txt`, read from the top-level arms of
+  `apply_kv` by `conformance/tools/gen_node_keys.py`, and beside it the hand-kept `launcher-keys.txt` with the
+  type of each key the launcher writes. One release is supported, 0.9.99 at `0e2d21f19`. Upstream keeps one
+  version number over many commits, so the version says which table applies, not that the binary is that
+  commit. A key's default, restart cost and one-way flag are not in the table yet: they come with the
+  `-rbwnode-*` options (LA-184). *Verified by:* `probe:node-version-line`, `differential`, the launcher's spawn
+  tests.
 - **LA-061** The node MUST be started as `rbitcoin-node --conf <net datadir>/rbw-node.conf` (D6). The file is
   written after the lock, mode 0600, through a temporary file and rename, and holds only keys of the table:
   `datadir`, `network`, `rpc=1`, `health_listen`, the keys of §3, and the user's `-rbwnode-*` keys. A value
   holding CR, LF or NUL is refused. A key set both by an explicitly given Core option and by `-rbwnode-*` is
-  refused with both sources named. *Verified by:* `probe:no-secret-on-argv`, `differential`.
+  refused with both sources named. As built at step S10 of `docs/m0-plan.md`: the node reads the file as UTF-8
+  text and trims what it reads (§4.1), so a value is written only if the node will read back exactly what was
+  meant. Besides CR, LF and NUL the launcher MUST refuse a value that is not valid UTF-8, one that begins or
+  ends with white space, and one that does not fit the type its key has in the table (`0` or `1`, an integer,
+  an absolute path, an IP address with a port, a network name). The refusal is an init error before the node
+  is started, `Cannot write the configuration of rbitcoin-node <v>: the value of <option> for the key <key>
+  <what is wrong>`. It names the option and the key and MUST NOT show the value (LA-027). A key without a type
+  in the table cannot be written at all. A temporary file left by an earlier run is removed, never written
+  into, so that its mode cannot become the file's. The `-rbwnode-*` keys are not built yet (§2.4). *Verified
+  by:* `probe:no-secret-on-argv`, `differential`, the launcher's spawn tests.
 - **LA-062** The node MUST start with a cleared environment plus `PATH` and the allow-list of its version's table.
   `RBITCOIN_TEST_*`, `RBITCOIN_RPC_PACKAGE_DIALECT`, `RBITCOIN_RPC_WAIT_TIP_IDLE`, `RBITCOIN_LOG`, `RUST_LOG` and
-  `RBITCOIN_DEBUG_LOG` are never inherited (conformance: §8). *Verified by:* `probe:node-env-scrub`.
+  `RBITCOIN_DEBUG_LOG` are never inherited (conformance: §8). The `PATH` MUST be a constant of the launcher,
+  `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`, and not the launcher's own: the launcher reads
+  three variables of its environment and no other (LA-100), and what the caller's `PATH` holds must not decide
+  which program a command of the node's resolves to. The allow-list of the supported release is empty: the
+  node's own crates read `RBITCOIN_*` variables and `RUST_LOG` and no other variable (§4.1). Every process the
+  launcher starts, the version probe of LA-060 and the children of LA-209 included, MUST also be given a
+  process group of its own. A signal that is sent to the launcher's process group, as a terminal's Ctrl-C is to
+  the whole foreground group, then reaches the launcher alone, and the launcher decides when and how each child
+  is told to stop (LA-069, LA-213). One module of the launcher makes every command and applies both rules
+  there (`06` SE-012). *Verified by:* `probe:node-env-scrub`, the launcher's spawn tests.
 - **LA-063** The node's RPC is its unix socket only (D7). The socket's directory MUST be mode 0700. If
   `<net datadir>/rbitcoin/rpc.sock` is too long for a unix socket path, the launcher sets `rpc_socket` to a path
   in a fresh 0700 directory under `$XDG_RUNTIME_DIR`, knowing the node makes that socket 0660. With
-  `-rbwnoderpcport`, `rpc_listen=127.0.0.1:<port>` is added. *Verified by:* `probe:node-socket-path-limit`.
+  `-rbwnoderpcport`, `rpc_listen=127.0.0.1:<port>` is added. As built at step S10 of `docs/m0-plan.md`: "too
+  long" is more than 107 bytes. `sun_path` has 108 and holds the path with its final NUL (`unix(7)`), and the
+  node binds the path as it is given and fails on a longer one (§4.1). Up to 107 bytes the node's own default
+  socket is used and no `rpc_socket` is written; its directory is the node datadir, which the launcher creates
+  with mode 0700 and MUST refuse to start on when it exists with any access for group or others (`The node
+  data directory '<dir>' has mode <mode>: it must be a directory no other user can enter (0700)`), changing
+  nothing in it (LA-065). Beyond 107 bytes the directory is named `rbw-<launcher pid>-<8 hex digits>`, the
+  digits from the kernel's random source, so that another user cannot take the name first. It MUST be made
+  with `mkdir`, which neither follows a link nor takes over a name that exists, and with mode 0700, which is
+  checked afterwards. It is made under `$XDG_RUNTIME_DIR` when that is set to an absolute path and the socket's
+  path in it fits, and under `/tmp` otherwise, also when it cannot be made in `$XDG_RUNTIME_DIR`. At shutdown,
+  after the node is gone, the launcher removes the socket the node left there and then the directory, which
+  must be empty by then: it MUST NOT delete recursively. A launcher that is killed outright leaves the
+  directory and the socket in it behind. Nothing of ours removes them later; the next start makes a new
+  directory. *Verified by:* `probe:node-socket-path-limit`, the launcher's spawn tests.
 - **LA-064** The launcher MUST always set `health_listen` (plan, "GUI") on loopback with port 0 and read the bound
-  address from `run/health.addr`. *Verified by:* `probe:node-health-port0`.
+  address from `run/health.addr`. The node does not remove that file when it stops, so the one of the last run
+  is there when the next begins (§4.1). The launcher MUST take only a file that is new since it started the
+  node, which it tells by the file's inode and modification time: the node writes a temporary file and
+  renames it into place (`rbitcoin:crates/rbitcoin-node/src/run.rs:2726-2744`). It MUST NOT remove the old
+  file (LA-065). An address that is not loopback, or whose port is 0, is not taken: the launcher asked for a
+  loopback listener and connects nowhere else on the file's word. From the node's start to the first answer
+  of `/healthz` (LA-067) the launcher allows 60 seconds, a number of ours; the node binds this listener before
+  anything that can take long (§4.1). After that the start fails with an init error, `rbitcoin-node did not
+  publish its health address in time.` or `rbitcoin-node does not answer /healthz at <address>.`, each
+  followed by the path of the node's log, and the node is stopped per LA-069. *Verified by:*
+  `probe:node-health-port0`, the launcher's spawn tests (the file of an earlier run; the 60 seconds are not
+  tested).
 - **LA-065** The node datadir MUST be `<net datadir>/rbitcoin/` (D5). A `network` marker that does not match is
-  relayed as the node's error; the launcher MUST NOT edit or delete anything in that directory. *Verified by:*
-  `probe:node-network-marker`.
+  relayed as the node's error; the launcher MUST NOT edit or delete anything in that directory. Two things
+  there are the launcher's own, and they are all it does in it: it creates the directory, mode 0700, when it
+  is missing (LA-063), and it creates `node.log` there, cuts it down by the rule of LA-066 and opens it for
+  appending. Beyond that it only reads: `run/health.addr` (LA-064) and, when the node has exited, `node.log`
+  (LA-066). *Verified by:* `probe:node-network-marker`, the launcher's spawn tests.
 - **LA-066** The node's stdout and stderr MUST go to `<net datadir>/rbitcoin/node.log` (D17), shrunk by Core's
   `-shrinkdebugfile` rule. Lines starting `Error:` before the node is serving are also relayed per LA-011.
-  *Verified by:* `test/functional/feature_config_args.py`, `differential`.
+  The node MUST be given the file itself as its standard output and standard error, opened for appending with
+  mode 0600, and not a pipe that the launcher copies from. The node prints its init and lock errors with
+  `eprintln!`, which panics when standard error cannot be written
+  (`rbitcoin:crates/rbitcoin-node/src/cli.rs:640-646`): with a pipe, a node whose launcher was killed would
+  lose its log and could fail in the middle of the orderly stop that LA-070 exists for. The launcher therefore
+  writes nothing into `node.log`, and reads the lines to relay back from it. When the node has exited without
+  being told to, the launcher takes the lines that start with `Error:` out of what the node wrote in this run
+  and prints each as `Error: rbitcoin-node: <text>`, before the error of LA-068. It keeps the file's length
+  from the start of the run for that, searches at most the last 64 KiB and takes at most four lines, each cut
+  to 512 bytes and with control characters replaced, since they are another program's text. A line of the
+  node's that does not start with `Error:` is not relayed (its configuration errors start `error:` and end
+  with status 2, §4.1): the error of LA-068 names the status and the log's path. "Before the node is serving"
+  is known to the launcher only from step S14 of `docs/m0-plan.md` on, when the edge reports it (LA-067);
+  until then every unexpected exit relays. *Verified by:* `test/functional/feature_config_args.py`,
+  `differential`, the launcher's spawn tests.
 - **LA-067** Liveness MUST be judged by `/healthz` only. "Node serving" is judged by the edge, not by the
   launcher, which sends the node no RPC of its own: it is the first successful `getblockchaininfo` over the node
   link whose `chain` is the launcher's chain, and the edge reports it with `node_serving` (LA-211; `06` §3.1). A
@@ -617,19 +732,71 @@ Paths below are under `rbitcoin:crates/rbitcoin-node/src/` unless given in full.
   binds and publishes its health listener first, before it takes its datadir lock or opens its store
   (`rbitcoin:crates/rbitcoin-node/src/run.rs:558-570`, `:364-366`), so that wait does not depend on catch-up. A
   wallet process is handed both the same way (M1). Warmup and `-28` answers are then `01` TR-070 and TR-071 and
-  `04` §8. *Verified by:* `test/functional/interface_rpc.py`, `probe:node-rpc-late-bind`.
+  `04` §8. The launcher's own part as built at step S10 of `docs/m0-plan.md`: with the first 200 from
+  `/healthz` the node is up, and the launcher logs `rbitcoin-node is up: health listener <address>, RPC socket
+  <path>` and holds both for the edge. While the node runs the launcher asks `/healthz` every 10 seconds,
+  allowing 2 seconds for a request, and logs a change: a warning when the node stops answering, a line when
+  it answers again. It MUST NOT act on a node that does not answer: it neither starts it again (LA-068) nor
+  signals it (LA-069). It never asks `/readyz`. *Verified by:* `test/functional/interface_rpc.py`,
+  `probe:node-rpc-late-bind`, the launcher's spawn tests (the first answer; the polling's log lines are not
+  tested).
 - **LA-068** An unexpected node exit MUST start LA-010 and end with exit status 1. The launcher MUST NOT restart
-  the node itself. *Verified by:* `differential`.
+  the node itself. The error is `rbitcoin-node exited unexpectedly (<exit status N, or signal N>). Its log is
+  <path>.`, after the lines relayed per LA-066. A node that ends with status 0 without having been told to
+  stop is unexpected too. *Verified by:* `differential`, the launcher's spawn tests.
 - **LA-069** The node MUST be stopped with SIGTERM only, never SIGKILL, SIGHUP, SIGUSR1 or SIGUSR2, and the
   launcher MUST wait with no deadline, logging `/progress` every 10 s. A supervisor's own timeout is the supervisor's business.
-  The node's exit status after SIGTERM decides LA-008's "completed". *Verified by:*
-  `probe:node-stop-during-catchup`, `probe:node-sigterm-exit-code`.
+  The node's exit status after SIGTERM decides LA-008's "completed". The signal is sent once, to the node's
+  process and not to its group; a further request to shut down sends nothing more. Status 0 is a completed
+  stop. Any other status, and the end by any signal but the one of case (a), is the error `rbitcoin-node did
+  not stop cleanly (<exit status N, or signal N>). Its log is <path>.`, after the lines relayed per LA-066.
+  Two cases the exit status does not settle by itself. (a) A node that is ended by the launcher's SIGTERM
+  itself, because the signal found it, or the shim of LA-070 before it, without a handler yet: that MUST count
+  as a completed stop. The node went on request, and Core exits 0 when it is stopped during its own start
+  (LA-008). (b) A node that is found gone when the launcher comes to stop it, shutdown having been requested
+  already: a service manager that stops a whole unit signals every process in it (systemd's default
+  `KillMode=control-group`), the node included. Once shutdown is requested the launcher MUST therefore look
+  for that request before it looks for the node's exit, and MUST judge a node that has ended by its status
+  exactly as after its own SIGTERM, not as the unexpected exit of LA-068. *Verified by:*
+  `probe:node-stop-during-catchup`, `probe:node-sigterm-exit-code`, the launcher's spawn tests.
 - **LA-070** The node SHOULD get `PR_SET_PDEATHSIG = SIGTERM`, so that a launcher killed outright still leads to
-  an orderly node stop. *Verified by:* `probe:pdeathsig`.
-- **LA-071** The launcher MUST NOT set the node's `alert_notify` or `startup_notify` (D8). *Verified by:*
-  `probe:no-secret-on-argv` (conf content check).
+  an orderly node stop. As built at step S10 of `docs/m0-plan.md`, without `unsafe` (`06` SE-050): a process
+  can set that signal only for itself, so it has to be set between `fork` and `exec`, and the standard
+  library's hook for that point is `unsafe`. The launcher therefore starts ITSELF once more, as a shim that
+  sets the signal on itself, checks that its launcher is still there, and replaces itself with the node
+  through the safe `exec` call. The setting survives `exec` (`prctl(2)`); the node is the same process, the
+  child the launcher started. The shim MUST be entered when `argv[0]` is exactly `rbw-launcher/node-shim/` and
+  in no other way: no option, configuration file or `settings.json` entry reaches `argv[0]`, and the name ends
+  in `/`, which no path of an executable file does. The launcher starts it as `/proc/self/exe`, its own
+  executable whatever has happened to its name on disk. The shim MUST refuse to start the node unless four
+  checks pass: (1) its arguments are the launcher's process id in plain decimal and the program by an
+  absolute path; (2) setting the parent-death signal succeeded; (3) after that, its parent is the process its
+  arguments name, which is the race `prctl(2)` describes: a launcher that died before the call has sent no
+  signal, the shim then has another parent, and it exits instead of starting a node nobody watches; (4) that
+  parent runs the very executable file the shim is, the same device and inode behind `/proc/<pid>/exe` and
+  `/proc/self/exe`, so that a program which forges `argv[0]` gets nothing executed. A refusal is one `Error:`
+  line on the shim's standard error, which is `node.log`, and exit status 1; the launcher relays it like a
+  line of the node's (LA-066). The signal follows the THREAD that forked the child, not the process
+  (`prctl(2)`): the launcher MUST start the node from a thread that lives as long as the launcher does. Today
+  it has one thread. Check (4) depends on `/proc`, and on the launcher being dumpable: the executable of a
+  process that is not dumpable cannot be read through `/proc` by its own children. Step S16 of
+  `docs/m0-plan.md` (`06` §7) MUST keep the launcher dumpable or replace that check. *Verified by:*
+  `probe:pdeathsig`, the launcher's spawn tests (a launcher killed with SIGKILL; a shim started by another
+  program).
+- **LA-071** The launcher MUST NOT set the node's `alert_notify` or `startup_notify` (D8). As built at step S10
+  of `docs/m0-plan.md`: neither key has a type in the launcher's table (LA-060), a key without one cannot be
+  written (LA-061), and `conformance/tools/gen_node_keys.py --check` fails if either is ever listed there.
+  *Verified by:* `probe:no-secret-on-argv` (conf content check).
 - **LA-072** Before starting the node, the launcher SHOULD test-bind every TCP address the node will listen on,
-  so a busy port fails the start instead of ending the run after catch-up. *Verified by:* `differential`.
+  so a busy port fails the start instead of ending the run after catch-up. As built at step S10 of
+  `docs/m0-plan.md`: the launcher binds and releases every address with a port other than 0 that it writes
+  into the conf file, and fails with Core's texts, `Unable to bind to %s on this computer. %s is probably
+  already running.` or `Unable to bind to %s on this computer (bind returned error %s)`
+  (`core:src/net.cpp:3436`, `:3438`). Today that is `rpc_listen` alone (`-rbwnoderpcport`); the health listener
+  has port 0. The node's P2P listener is NOT covered yet: until step S22 maps `-listen`, `-bind` and `-port`
+  (§3.3) the launcher writes no `listen` key, the node binds its own default, loopback on the chain's port
+  (§4.1), and a busy port there still ends the run when its turn comes. *Verified by:* `differential`, the
+  launcher's spawn tests.
 
 ## 5. Sidecar mode
 
@@ -700,14 +867,14 @@ to the current directory, not to the datadir (`core:src/common/args.cpp:308`), a
   §2.1). An explicit datadir whose net directory holds `chainstate/` is accepted with a startup warning (D18).
   The warning is ours and goes to `debug.log` only (D9), after `Using data directory %s`: `Data directory %s
   holds a chainstate of Bitcoin Core; only the launcher's own files in it are used`, with the net datadir.
-  `XDG_DATA_HOME` is not honoured yet: the launcher reads one environment variable today, `HOME`, and its default
-  datadir is `$HOME/.local/share/rbitcoin-wallet`. Honouring it is owed by step S10 (`docs/m0-plan.md`), with
-  which the allow-list of environment variables the launcher reads becomes `HOME`, `XDG_DATA_HOME`, and
-  `XDG_RUNTIME_DIR` when the node socket needs it (LA-063). With `HOME` unset or empty and no `-datadir` the
-  start fails with a text of ours, `Cannot determine the default data directory: HOME is not set. Specify
-  -datadir.`; a default datadir that does not exist is created, as Core creates its own (§2.1). The log line
-  `Default data directory %s` (`core:src/init/common.cpp:126`) names ours.
-  *Verified by:* `test/functional/feature_config_args.py`, `differential`.
+  The launcher reads three variables of its environment and no other, in one place: `HOME`, `XDG_DATA_HOME`,
+  and `XDG_RUNTIME_DIR` for the node's socket (LA-063). An empty one counts as unset, and a relative
+  `XDG_DATA_HOME` or `XDG_RUNTIME_DIR` is ignored, as the XDG base directory specification has it. With neither
+  `XDG_DATA_HOME` nor `HOME` and no `-datadir` the start fails with a text of ours, `Cannot determine the
+  default data directory: HOME is not set. Specify -datadir.`; a default datadir that does not exist is
+  created, as Core creates its own (§2.1). The log line `Default data directory %s`
+  (`core:src/init/common.cpp:126`) names ours.
+  *Verified by:* `test/functional/feature_config_args.py`, `differential`, the launcher's spawn tests.
 - **LA-101** The launcher MUST lock `<net datadir>/.lock` and `<net datadir>/blocks/.lock` exactly as Core does
   (§1.1): created in append mode, opened read-write, a POSIX `fcntl` write lock on the whole file, a probe lock
   before `-daemon` forks and the held lock after it, Core's texts with our `CLIENT_NAME`. A BSD `flock` does not
@@ -1189,9 +1356,12 @@ Nothing below is used as a normative fact; each is a reason a requirement names 
 2. That closing any descriptor of a file drops the process's POSIX locks on it (the reason for LA-101's last
    sentence).
 3. The unix socket path limit on Linux (108 bytes) and what the node does beyond it
-   (`probe:node-socket-path-limit`).
+   (`probe:node-socket-path-limit`). LA-063's 107 bytes are what Rust's socket libraries accept, the path and
+   its final NUL in the 108 bytes of `sun_path`; what the node does beyond that is read from its source
+   (§4.1), not run.
 4. That `PR_SET_PDEATHSIG` fires when the launcher dies, given the thread that forked the node may exit first
-   (`probe:pdeathsig`).
+   (`probe:pdeathsig`). The launcher forks the node from its only thread, and its spawn tests see a stand-in
+   for the node get SIGTERM when the launcher is killed with SIGKILL; a real node is still unproven.
 5. The `QSettings` file location for Bitcoin-Qt on Linux; Core's documentation defers to Qt
    (`core:doc/files.md:101-103`).
 6. Whether the release `bitcoind` 32.1 binaries are built with ZMQ, the external signer and `HAVE_SYSTEM`.
@@ -1227,3 +1397,11 @@ Nothing below is used as a normative fact; each is a reason a requirement names 
     (`core:src/common/init.cpp:74`); and `lexically_normal` beyond the cases of Core's own tests
     (`core:src/common/args.cpp:287`; `core:src/test/getarg_tests.cpp:288-398`). Written from knowledge of the
     library, not from a compiler run; a differential against compiled Core settles them (`docs/m0-plan.md` §8).
+21. That the node reads no environment variable but those of §4.1. LA-062's empty allow-list rests on a search
+    of the node's own crates at the pin for `std::env::var`; its dependencies were not searched
+    (`probe:node-env-scrub` shows what it is given, not what it would read).
+22. What a real node does with a SIGTERM that arrives before its handler is installed, and whether its store
+    takes that as it takes any other kill. LA-069 (a) counts the node's end by that signal as a completed
+    stop; the launcher's tests show it with a stand-in that has no handler at all.
+23. Everything of §4.2 "as built" against a real `rbitcoin-node`: the launcher's spawn tests run against the
+    fake node of `rbw-testkit`, which follows the node's source by reading (`docs/m0-plan.md` §8).

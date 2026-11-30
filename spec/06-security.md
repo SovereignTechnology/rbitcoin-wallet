@@ -56,8 +56,8 @@ rbw-walletd   one process per loaded wallet. Holds that wallet's files, its engi
               that wallet's own folder. No network at all. Receives only authenticated requests from the edge
               and chain data from rbw-chain, over inherited socketpairs. Never listens. Never runs a command.
 rbw-launcher  parent of all. Reads configuration, resolves wallet names to paths, starts and stops children
-              (a wallet process per wallet), and is the only process that runs external commands (notify
-              hooks, the external signer).
+              (the node in managed mode, a wallet process per wallet), and is the only process that executes
+              a program (the node, our own processes, notify hooks, the external signer).
 ```
 
 - **SE-010** `rbw-edge` MUST NOT open any wallet file, and no wallet data (descriptor, address, key, label,
@@ -86,7 +86,24 @@ rbw-launcher  parent of all. Reads configuration, resolves wallet names to paths
   txids, block ranges) it MUST NOT log (`04` CS-007).
 - **SE-012** External commands (`-walletnotify`, `-blocknotify`, `-startupnotify`, `-shutdownnotify`,
   `-alertnotify`, `-signer`) run only in `rbw-launcher`, with the hardening of `07-launcher.md`. The wallet
-  process asks; the launcher runs.
+  process asks; the launcher runs. The launcher is also the only process that executes any program at all.
+  What it executes since step S10 of `docs/m0-plan.md`, managed mode: `rbitcoin-node --version` (`07` LA-060);
+  the node (`07` LA-061); and itself, as the shim that sets the node's parent-death signal and then becomes
+  the node (`07` LA-070). Our own processes follow with their steps, the external commands with step S23 and
+  the wallet. Every one of them MUST be started in one module of the launcher, so that what a child gets is
+  decided in one place and can be read there. A child MUST get: (a) a cleared environment, which holds a
+  `PATH` that is a constant of the launcher and beyond it only what the child's own requirement allows,
+  nothing of the launcher's own environment and no secret (SE-019; for the node `07` LA-062, whose allow-list
+  is empty for the supported release); (b) a process group of its own, so that a signal sent to the launcher's
+  process group, a terminal's Ctrl-C for one, reaches the launcher alone and the launcher decides when and how
+  each child is told to stop (`07` LA-062, LA-069, LA-213); (c) `/dev/null` as its standard input, unless that
+  is its control channel (SE-016). The node and our own processes are executed by an absolute path: `PATH` is
+  never searched for them. The shim cannot be selected by any input of `bitcoind` and refuses to run for
+  anything but its launcher (`07` LA-070). Not settled by this: `07` LA-126 gives a hook command the launcher's
+  environment, as Core's children get `bitcoind`'s, which rule (a) does not; the step that builds the hooks
+  decides which of the two gives way, and until then no hook is run. Verified by: the launcher's spawn tests
+  (the node's environment, its command line, its process group, a shim started by another program);
+  `probe:no-exec-outside-launcher`, `probe:node-env-scrub`.
 - **SE-013** The protocol between the edge and a wallet process is the Core JSON-RPC request itself plus the envelope,
   using the shared `rbw-rpc-model` types. There is no second, private wallet API to design, fuzz and keep in step.
 
@@ -242,6 +259,12 @@ Partial mitigations, applied where the platform supports them, and described to 
 The edge reads no configuration file and no cookie: its configuration comes over the control channel (§3.1), and
 the launcher writes the cookie (`07` LA-212). The node's unix socket is reached with `connect`; what that asks
 of the filesystem rules is settled with the sandbox (step S16 of `docs/m0-plan.md`).
+
+The launcher is not in this table: it is the parent that confines the others. One row binds it all the same.
+The node is started through a shim of the launcher that proves its parent is its launcher by reading the
+parent's executable through `/proc` (`07` LA-070), and a process that is not dumpable does not let its children
+read that. The launcher MUST therefore stay dumpable, or that check MUST be replaced, when the containment of
+step S16 is built.
 
 - **SE-050** First-party crates are `#![forbid(unsafe_code)]`. The containment calls come from vetted crates, or
   from one small first-party crate that is the only place `unsafe` is permitted, reviewed line by line.

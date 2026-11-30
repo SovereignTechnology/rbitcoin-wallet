@@ -38,7 +38,7 @@ Sources read for it: the spec, Bitcoin Core v32.1, rbitcoin's test adapter at up
 
 ```
 bitcoind = rbw-launcher        debug.log, locks, pid file, cookie file, settings.json, node conf, notify hooks
- ├─ rbitcoin-node --conf …     managed mode only; stock; cleared environment
+ ├─ rbitcoin-node --conf …     managed mode only; stock; cleared environment; own process group; parent-death signal
  ├─ rbw-chain                  node link; no listening socket, no exec
  ├─ rbw-util                   answers the stateless RPCs; no network, no files, no exec
  └─ rbw-edge                   listeners, auth, routing, node link; no exec; parses no key or descriptor
@@ -382,7 +382,7 @@ at the pin, and hyper 1.12.0 and axum 0.8.9 from its lockfile. Nothing was compa
   before any test runs, which is what makes this work under `-p <crate>` in a fresh checkout. The trap:
   `cargo test -p <crate> --test <name>` builds no examples, so add `--example <package>-fake-node`, and an
   example left from an older build is used without a word. Proved inside `rbw-testkit` with an example of its
-  own; not yet from a second crate.
+  own, and since S10 from a second crate: `crates/rbw-launcher/examples/rbw-launcher-fake-node.rs`.
 - The fake's `--version` says `0.0.0-fake` unless a test installs it with a version file
   (`install_fake_node(.., Some(PINNED_NODE_VERSION))`). The cargo target `rbitcoin-node` lands in
   `target/<profile>/`, beside the launcher, whose default node path is "beside the launcher": LA-060 then
@@ -403,15 +403,20 @@ at the pin, and hyper 1.12.0 and axum 0.8.9 from its lockfile. Nothing was compa
   unknown conf key, a held lock and another network's datadir; and, scripted with `NodeScript` (a file in the
   node datadir written before the start), a failure at start, a late RPC, a slow exit and an exit status. It
   stops on its `stop` RPC and when a file `fake-node.stop` appears.
-- What it cannot see until S10 registers a SIGTERM handler at the place marked in `fake_node_main`: SIGTERM
-  ends the fake at once by the signal's default action, and the scripted exit delay and exit status do not
-  apply. A test sees that and when the node was signalled, and that it was not SIGKILL; it does not see the
-  launcher wait on a slow stop, or use the node's exit status after SIGTERM (LA-069).
+- Since S10 the fake handles the node's five stop signals (SIGTERM, SIGINT, SIGHUP, SIGUSR1, SIGUSR2) through
+  `signal-hook`: each is an orderly stop with the scripted exit delay and exit status, the listeners up until
+  the end. It notes in `fake-node.stopped` why it stopped (`reason signal 15`, `reason stop file`, `reason rpc
+  stop`) and, after the delay, `exit <status>`; a fake that is killed notes nothing. So a test sees which
+  signal reached the node, that the launcher waited on a slow stop, and what it made of the exit status after
+  SIGTERM (LA-069). `rbw-testkit` stays out of every product binary: `deps/rbw-launcher.allow` has no line for
+  it.
 - Both crates came out about four times the estimate: 956 and 2,007 lines of code, against about 350 and 600.
 
-**S6 and S9: the option table and `rbw-launcher`** (in the gate: 17 spawn tests of the real binary and 24 tests
+**S6 and S9: the option table and `rbw-launcher`** (in the gate: 17 spawn tests of the start sequence and 24 tests
 of `rbw-launcher-core`; with Core's client name the rebuilt `-help` and `-help-debug` are the release binary's
-bytes. Not yet run under Core's test framework, which waits for an RPC answer.)
+bytes. Not yet run under Core's test framework, which waits for an RPC answer. Since S10 the product goes on
+to start a node, so the 17 run the example `start-only`, which is the product's `launcher_main` with
+`NoChildren`; the product binary itself is the S10 paragraph's.)
 - The table is `crates/rbw-launcher-core/src/options_gen.rs`, written with `spec/07-options.toml` by
   `conformance/tools/gen_options.py` from `conformance/data/core-32.1/options.json` (what Core registers), the
   release binary's recorded `-help-debug` and `-help` texts and the hand-kept `spec/07-options-overlay.toml`. The
@@ -430,7 +435,7 @@ bytes. Not yet run under Core's test framework, which waits for an RPC answer.)
   `mappings_without_a_function_are_refused_as_not_yet_supported` is that list. `evaluate(args, chain)` returns
   the findings (`Refused`, `Warning`, `NodeConf`, `Emulated`); "other than Core's default" is judged with Core's
   own getter for the option's type (`spec/07-launcher.md` LA-041).
-- The start sequence, `run(argv, home, hooks, children) -> u8` in `start.rs`:
+- The start sequence, `run(argv, environment, hooks, children) -> u8` in `start.rs`:
   1. umask 077.
   2. `parse_parameters`.
   3. `init_config_dirs`, with the signet challenge check where Core builds its chain parameters.
@@ -440,20 +445,29 @@ bytes. Not yet run under Core's test framework, which waits for an RPC answer.)
   7. The lock on `<net>/.lock`, earlier than Core takes it (LA-004).
   8. `init_settings` under the lock: the second reading is the one used, logged and written back.
   9. `-server` is soft-set.
-  10. The logging options are read and the version line is logged.
+  10. The logging options are read and the version line is logged. Since S10 the signal handlers go in here,
+      where Core registers its own: before the pid file, so that a SIGTERM never leaves one behind.
   11. Core's warnings for removed options, the section-only errors, the testnet3 line, the unknown sections;
       then the disposition engine (a refusal ends the start); `blocks/` and its lock; `-debug`,
       `-debugexclude`, `-loglevel`.
   12. The pid file, then `debug.log` is opened and the lines kept so far are written, then Core's first lines
       and the argument log.
   13. The seam, `Children::run(&mut StartContext) -> Result<(), Vec<u8>>`.
-  14. `Shutdown in progress...`, the pid file removed, `Shutdown done`; the locks go with the process.
+  14. `Shutdown in progress...`, then the seam's second method, `Children::stop(&mut StartContext)`, then the
+      pid file removed, then `Shutdown done`; the locks go with the process. Since S10 the children are
+      stopped between Core's two lines, as Core stops its own services between them.
 - The seam: `StartContext` gives `args`, `chain` (the one `init_config_dirs` selected), `datadir_net`, `findings`
-  (the node conf lines and the owners of the emulated options) and `log(level, bytes)`. `Ok(())` means shutdown
-  was asked for and the children are gone: exit 0. `Err(text)` is an init error: `Error: <text>` on stderr, exit
-  1. Either way the launcher removes the pid file itself. The product passes `NoChildren`, which logs one line.
-  S10 puts the node there and S14 the edge; the launcher's own standard input is used for nothing, since a
-  child's control channel is the child's standard input.
+  (the node conf lines and the owners of the emulated options) and `log(level, bytes)`; since S10 also
+  `client_name`, `runtime_dir` (`XDG_RUNTIME_DIR`), `shrink_logs` (`-shrinkdebugfile` as it applies), `signals`
+  (`stop_requested()`, `take_reopen()`), `init_error(bytes)` for an error printed before the one a method
+  returns, and `reopen_log()` for SIGHUP. `run` returns when shutdown is to begin: `Ok(())` when it was asked
+  for, `Err(text)` for an init error or a failure while running, printed as `Error: <text>` on stderr. What it
+  started may still run then: `stop` is called next, either way, and returns when everything is gone; its
+  `Err(text)` is printed the same way. The exit status is 0 only if both returned `Ok`. The launcher removes
+  the pid file itself. The product passes `ManagedNode` (the S10 paragraph); `NoChildren`, which logs one line
+  and has the default `stop` that does nothing, is what the tests of the start sequence run. S14 adds the
+  edge; the launcher's own standard input is used for nothing, since a child's control channel is the child's
+  standard input.
 - `Hooks` (D14) has `client_name()`, `version()`, `core_version()` and `now()`; `ProductHooks` is zero-sized. A
   binary is `launcher_main(&hooks, &mut children)`; a difference of the conformance build becomes a method.
 - `output.rs` is the only code that names `std::io::stdout` and `stderr`, with `write_all`, never `print!`, which
@@ -462,12 +476,14 @@ bytes. Not yet run under Core's test framework, which waits for an RPC answer.)
   stdout, stderr and the log file for the collected `SENSITIVE` values and writes `****` in their place. That
   last check has two limits: a value shorter than 8 bytes is not searched for, and neither is one that is part
   of an option name or is `bitcoind` (`rpcpassword=password` would turn every `rpcpassword` into `rpc****`). The
-  help and version texts are constants and are printed unsearched. The one environment variable read is `HOME`,
-  in `home_from_environment()`.
+  help and version texts are constants and are printed unsearched. Three environment variables are read,
+  `HOME`, `XDG_DATA_HOME` and `XDG_RUNTIME_DIR`, in one function, `Environment::from_process()`; `run` takes the
+  `Environment`, so a test can hand it another (`home_from_environment()` is gone).
 - Tests keep a launcher running with the example `crates/rbw-launcher/examples/hold.rs`: the real start sequence
   with a `Children` that waits until a file `rbw-hold-release` appears in the net datadir, or fails as a child
   would on `rbw-hold-fail`. Cargo builds a package's examples with its integration tests, and `tests/spawn.rs`
-  finds it beside the test binaries. From S10 on the fake node can stand there instead.
+  finds it beside the test binaries. Since S10 it also returns when a signal asks for shutdown, and the runs
+  that have to end by themselves use the example `start-only` (above).
 - Covered of Core's functional tests, as far as a launcher without children can be, each assertion quoted by
   file and line in `tests/spawn.rs`: `feature_help.py` whole; the init errors, section rules, early log lines and
   argument log of `feature_config_args.py`; the errors and the warning of `feature_includeconf.py`; the file
@@ -478,13 +494,14 @@ bytes. Not yet run under Core's test framework, which waits for an RPC answer.)
   build. `feature_uacomment.py` waits for S22, and the default-datadir case of `feature_config_args.py` expects
   `~/.bitcoin`.
 - `rustix` 1.1.6 (features `fs`, `process`) is the fcntl lock and umask. Into the binary link `rustix`,
-  `bitflags` and `linux-raw-sys`, which is `deps/rbw-launcher.allow`; `errno`, `libc`, `windows-sys` and
-  `windows-link` are in `Cargo.lock` for other targets only.
+  `bitflags` and `linux-raw-sys`, and since S10 `signal-hook`, `signal-hook-registry`, `libc` and `errno` (the
+  S10 paragraph), which is `deps/rbw-launcher.allow`; `windows-sys` and `windows-link` are in `Cargo.lock` for
+  other targets only.
 - Unproven: that the fcntl lock holds across guests, or between a guest and its host, when the datadir is on
   virtiofs. The spawn tests prove it between processes of one guest. `probe:lock-interop` against a real
   `bitcoind` is still owed.
 - Not built yet is listed in `spec/07-launcher.md` section 3.9: parameter interaction, `-daemon`, rate limiting
-  among them. `XDG_DATA_HOME` is not read yet (LA-100): S10 owes it.
+  among them. `XDG_DATA_HOME` is read since S10 (LA-100).
 
 **S11 `rbw-edge`: the server loop** (26 unit tests and 30 spawn tests in the gate: 18 on the real binary, 12 on
 the example `rbw-edge-test-handlers`, the same `main` with handlers registered through the hooks. Nothing was run
@@ -543,3 +560,119 @@ against Core itself, the real `interface_http.py` or stock `bitcoin-cli`.)
 - `rustix` 1.1.6 with `event` (`poll`) and `net` (socket, the options before bind, bind and listen as separate
   calls) is the edge's one direct third-party crate; `deps/rbw-edge.allow` is its budget. It came out at 1,500
   lines of code without comments and tests, 2,239 with the doc comments.
+
+**S10: the launcher and the node** (in the gate: 25 spawn tests of the product binary against the fake node,
+`crates/rbw-launcher/tests/node.rs`, and 26 unit tests in `rbw-launcher-core`. The fake follows the node by
+reading; nothing here has run against a real `rbitcoin-node` or under Core's test framework.)
+- The product's `Children` is `ManagedNode` (`managed.rs`; `spec/07-launcher.md` section 4.2). Its sequence:
+  1. The node binary: `-rbwnodebin`, else `rbitcoin-node` beside the launcher's own executable. `PATH` is never
+     searched.
+  2. `<node> --version`, 10 s at most, one line `rbitcoin-node <version>`; the version picks the key table
+     (LA-060). One release is supported: 0.9.99 at `0e2d21f19`.
+  3. `<net datadir>/rbitcoin/` is created 0700, or refused when it exists with access for others; the socket's
+     place; `rbw-node.conf` (LA-061, LA-063, LA-065).
+  4. A test-bind of the TCP addresses written into the conf (LA-072): today `rpc_listen` alone.
+  5. `rbitcoin/node.log` is cut down by `-shrinkdebugfile`'s rule and handed to the node as its standard output
+     and standard error; the node is started through the shim (LA-066, LA-062, LA-070).
+  6. The wait for a new `run/health.addr` and the first 200 from `/healthz`, 60 s at most (LA-064, LA-067):
+     the node is up, and `ManagedNode::link()` gives its socket and health address.
+  7. The watch, every 25 ms: SIGHUP reopens `debug.log` as Core does, at the next line; SIGTERM or SIGINT
+     ends the watch; the node's exit is an error (LA-068). Every 10 s `/healthz` is asked and a change logged.
+  8. `Children::stop`: one SIGTERM to the node and a wait with no deadline, logged every 10 s with the node's
+     `/progress` (LA-069); the cookie's place, empty until S14; the socket directory. Then the start
+     sequence removes the pid file.
+- No thread and no lock. Everything runs on the main thread; the handlers of `signal-hook` set flags that the
+  loops read. That thread is also the one the node's parent-death signal follows, which is the forking
+  THREAD's end, not the process's (`prctl(2)`): whoever adds a thread must keep the node's start on a thread
+  that lives as long as the launcher. The blocking calls are bounded: a health request 2 s, the version
+  probe 10 s.
+- Decided on the way, each a rule of `spec/07-launcher.md` now. The node gets `node.log` itself, not a pipe: it
+  prints errors with `eprintln!`, which panics on a broken pipe, and a pipe would break in the very case the
+  parent-death signal is for; its `Error:` lines are read back from the file when it has exited (LA-066). Once
+  shutdown is requested, how the node ends is `stop`'s to judge, not an unexpected exit: a service manager
+  signals every process of a unit at once (LA-069). A node that is ended by our SIGTERM itself, before it had
+  a handler, counts as stopped, and a stop that is asked for before the node is up is exit 0 with Core's
+  `Shutdown requested. Exiting.` (LA-008). The node's `PATH` is a constant, not the launcher's own (LA-062).
+  The version probe is the one thing that is ever killed with SIGKILL, when it does not finish.
+- The error texts are in the tests, one assertion each, not repeated here: the node binary and its version
+  (`a_node_binary_that_is_missing_or_not_the_supported_release_is_refused`,
+  `a_node_binary_that_hangs_on_version_is_given_up_on_and_killed`), the conf values
+  (`a_value_the_conf_file_cannot_hold_and_a_refused_option_never_start_the_node` and the unit tests of
+  `node_conf.rs`), the node datadir's mode, the TCP port, a node that fails at start, exits later, is killed, or
+  does not stop cleanly. Every one is `Error: <text>` on stderr, `[error] <text>` in `debug.log`, exit status 1.
+  A line of the node that starts with `Error:` is relayed first as `Error: rbitcoin-node: <text>`.
+- `rbw-node.conf` of a default regtest start: a comment line, then `datadir`, `network`, `rpc`, `health_listen`.
+  Added when they apply: `rpc_socket` (long path), `rpc_listen` (`-rbwnoderpcport`), then one line per data
+  mapping in the table's order. A value must be valid UTF-8 without CR, LF or NUL, must not begin or end with
+  white space and must fit its key's type, because the node reads the file as UTF-8 and trims; the error never
+  shows the value. Mode 0600, a new temporary file renamed into place. `alert_notify` and `startup_notify`
+  have no type in the table and so cannot be written.
+- The key table: `conformance/data/rbitcoin-0e2d21f19/conf-keys.txt` is generated by
+  `conformance/tools/gen_node_keys.py --node <rbitcoin checkout>` from the arms of `apply_kv` (116 keys);
+  `launcher-keys.txt` beside it is hand-kept, the 20 keys the launcher writes with their types. `--check`
+  without `--node` is in `tools/check.sh`; with `--node` it is the optional second argument of
+  `conformance/differential/run-all.sh`. Tests hold the fake node's key list and every key the launcher can
+  emit against the table. A pin bump regenerates the file and reviews the diff.
+- The socket: up to 107 bytes the node's default `<node datadir>/rpc.sock`. Beyond that, which Core's test
+  runner reaches, a directory `rbw-<launcher pid>-<8 hex digits>` made with `mkdir`, mode 0700, under
+  `XDG_RUNTIME_DIR` when that is absolute and the path fits, else under `/tmp`; `rpc_socket` points into it. It
+  is removed at shutdown, the socket first, never recursively. A launcher killed with SIGKILL leaves it.
+- The shim: `PR_SET_PDEATHSIG` has to be set in the child between `fork` and `exec`, and `pre_exec` is
+  `unsafe`. So the launcher starts itself (`/proc/self/exe`) with `argv[0]` `rbw-launcher/node-shim/`, a name
+  no option reaches and no file can have; the shim sets the signal with `rustix`, requires that its parent is
+  still the process named in its arguments (the race of `prctl(2)`) and that this parent runs the same
+  executable file (`/proc/<pid>/exe`), and then replaces itself with the node through the safe
+  `CommandExt::exec`. Anything else is refused with one `Error:` line in `node.log`.
+- `exec.rs` is the only module that makes a `Command`. Its one constructor gives every child a cleared
+  environment with a constant `PATH`, a process group of its own (a terminal's Ctrl-C reaches the launcher
+  alone) and `/dev/null` as standard input. S14's children go through it; the control socket replaces the
+  standard input.
+- What S14 builds on. `ManagedNode::start(&mut StartContext) -> Result<bool, _>` is steps 1 to 6 (`false`:
+  shutdown was asked for first); `link()` gives `NodeLink { rpc_socket, health }` for `edge_config`;
+  `watch(&mut StartContext) -> Result<bool, _>` is one look of step 7, to be called every `ManagedNode::POLL`;
+  `Children::stop` is step 8. S14 writes a `Children` of its own that owns a `ManagedNode`: start the node,
+  start the edge, loop on `watch` beside the edge's own polling, and in `stop` the edge first, then the node.
+  What it has to add or decide:
+  - how the launcher reads a child's control channel and stderr pipe with no thread today: threads (then see
+    the parent-death note above) or reads that do not block, in the same loop;
+  - a way to tell `ManagedNode` that the edge reported `node_serving`, so that the `Error:` relay stops there
+    (LA-066): today every unexpected exit relays;
+  - the node's extra environment for the conformance build (`RBITCOIN_RPC_WAIT_TIP_IDLE`,
+    `RBITCOIN_RPC_PACKAGE_DIALECT`): `CHILD_ENVIRONMENT` is a constant, `Hooks` has no method for it, and
+    `StartContext` carries `client_name` but not the hooks;
+  - the cookie: its place in `ManagedNode::stop` is a comment between the node's stop and the removal of the
+    socket directory;
+  - `-daemon`: the fork comes before the node, and the node's parent must be the process that stays;
+  - S16: a launcher that is not dumpable cannot be recognised by the shim (LA-070).
+- Dependencies: `signal-hook` `=0.4.6` (2026-10-31) without default features, for flags set by signals, in the
+  launcher and in `rbw-testkit`; with it `signal-hook-registry` 1.4.8, and `libc` 0.2.191 and `errno` 0.3.15,
+  which were in `Cargo.lock` already for other targets and now link. `rbw-http` links too, for the reply
+  parser of the health client. `rustix` needs no new feature; `rbw-launcher-core` and `rbw-launcher` name the
+  features `fs` and `process` themselves.
+- Options of our own: `-rbwnodebin` and `-rbwnoderpcport` are registered, hidden. The help's `-rbw` group and
+  the other options of `spec/07-launcher.md` section 2.4 are still owed (section 3.9).
+- Found on the way, for S22: the overlay gives `-test` the node key `bip94`, and the node's key is `test`
+  with the value `bip94` (`spec/07-launcher.md` section 3.9); a test holds it as the one known exception.
+- Not run: a real node; Core's framework; the 60 s start limit; the log lines of the periodic `/healthz`
+  polling; the bind error that is not "address in use"; the name's fallback when `/dev/urandom` cannot be
+  read. `gen_node_keys.py --node` was run against the rbitcoin checkout at the pin; the edit of `run-all.sh`
+  was only checked for syntax.
+- **What still stops Core's `test_node.py`.** The option mappings of step S22 must therefore come before the
+  first lab run of gate G-a, together with the conformance build's rows for them:
+  1. The framework's own options have `later` mappings, so the product ends the start with exit status 1 and
+     `Error: -<name>=<value> is not supported with rbitcoin-node: not yet supported ...`, which the framework
+     reports as `bitcoind exited with status 1 during initialization`
+     (`core:test/functional/test_framework/test_node.py:363-370`). They are `-bind`, added to every listening
+     node (`test_node.py:260-261`), and `-uacomment` (`:149`) on the command line, and `port`,
+     `listenonion=0`, `peertimeout` and `connect=0` in the `bitcoin.conf` it writes
+     (`core:test/functional/test_framework/util.py:533`, `:545`, `:550`, `:557`). The first in the table's
+     order is the one reported: `-bind`. `connect=0` stays refused in the product by decision (`spec/07` D21)
+     and is the conformance build's to map.
+  2. There is no RPC endpoint and no `.cookie`: `wait_for_rpc_connection` would look for credentials and call
+     `getblockcount` four times a second until its timeout (`test_node.py:351-420`). That is the edge and
+     step S14.
+  3. `stop_node` stops a node with the `stop` RPC (`test_node.py:496-510`). A SIGTERM already ends the
+     launcher as the framework wants a stop to end, exit status 0 and an empty stderr (`:516-545`).
+  4. The framework waits 60 s for the exit (`test_node.py:46`, `:557-560`). The launcher waits for the node
+     with no deadline, and a real node that is stopped in the middle of catch-up is said to take 40 to 125 s
+     (risk E6).

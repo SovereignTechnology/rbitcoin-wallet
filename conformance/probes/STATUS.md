@@ -79,7 +79,7 @@ Cited: 140. Answered: 23. Partly: 18. Not run: 99.
 | `max-conf-target` | 03b | not run |  |
 | `mixed-owner-batch` | 01 | not run |  |
 | `no-conformance-in-release` | 07 | not run |  |
-| `no-exec-outside-launcher` | 07 | not run |  |
+| `no-exec-outside-launcher` | 06, 07 | not run |  |
 | `no-forward` | 03a | not run |  |
 | `no-secret-on-argv` | 06, 07 | not run |  |
 | `no-silent-close` | 01 | not run |  |
@@ -91,7 +91,7 @@ Cited: 140. Answered: 23. Partly: 18. Not run: 99.
 | `node-conf-keys` | 08 | not run |  |
 | `node-down-28` | 01 | not run |  |
 | `node-dualstack-listen` | 07 | not run |  |
-| `node-env-scrub` | 07 | not run |  |
+| `node-env-scrub` | 06, 07 | not run |  |
 | `node-garbage` | 01 | not run |  |
 | `node-health-port0` | 07 | not run |  |
 | `node-link-credentials` | 01 | not run |  |
