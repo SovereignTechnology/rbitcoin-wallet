@@ -43,15 +43,19 @@ def fetch_release(pin, dest):
     target.mkdir(parents=True)
     prefix = pin["dir"] + "/"
     with tarfile.open(tarball) as tar:
+        skipped = 0
         for member in tar.getmembers():
             # Only plain files and directories below the one expected top directory.
-            if not member.name.startswith(prefix) or ".." in Path(member.name).parts:
+            name = member.name.rstrip("/")
+            if name == pin["dir"]:
+                continue
+            if not name.startswith(prefix) or ".." in Path(name).parts:
                 raise SystemExit(f"release tarball: unexpected member {member.name!r}")
             if not (member.isfile() or member.isdir()):
-                raise SystemExit(f"release tarball: {member.name!r} is neither a file nor a directory")
-            rel = member.name[len(prefix):]
-            if not rel:
+                # Links and special files are not needed and are never created.
+                skipped += 1
                 continue
+            rel = name[len(prefix):]
             path = target / rel
             if member.isdir():
                 path.mkdir(parents=True, exist_ok=True)
@@ -60,8 +64,11 @@ def fetch_release(pin, dest):
             with tar.extractfile(member) as src, open(path, "wb") as out:
                 shutil.copyfileobj(src, out)
             path.chmod(0o755 if member.mode & 0o100 else 0o644)
+    if not (target / "bin" / "bitcoind").is_file():
+        raise SystemExit("release tarball: no bin/bitcoind after unpacking")
     marker.write_text(pin["sha256"] + "\n")
-    print(f"release {pin['version']}: sha256 ok, unpacked to {target}")
+    print(f"release {pin['version']}: sha256 ok, unpacked to {target}"
+          + (f" ({skipped} links or special files left out)" if skipped else ""))
 
 
 def fetch_tree(name, pin, dest):
