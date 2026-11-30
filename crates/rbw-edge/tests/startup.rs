@@ -32,9 +32,9 @@ fn an_edge_starts_serves_and_stops_on_shutdown() {
     let (edge, addr) = Edge::start_one(Binary::Product, config());
     assert!(addr.ip().is_loopback() && addr.port() != 0, "{addr}");
 
-    // The product has no handler at this step: every path is Core's 404.
+    // A path nobody registered is Core's 404.
     let mut client = Http::connect(addr);
-    let reply = client.request(get("/"));
+    let reply = client.request(get("/none"));
     assert_reply(&reply, 404, b"");
     assert_eq!(header(&reply, "Cache-Control"), Some("no-store"));
 
@@ -74,7 +74,7 @@ fn the_default_binds_need_only_one_to_succeed() {
         edge.wait_log("all warning Binding RPC on address [::1]:0 failed: ");
     }
     for &addr in &addrs {
-        assert_reply(&Http::connect(addr).request(get("/")), 404, b"");
+        assert_reply(&Http::connect(addr).request(get("/none")), 404, b"");
     }
     let log = edge.shutdown();
     index_of(&log, "all info Binding RPC on address ::1 port 0");
@@ -137,7 +137,7 @@ fn a_second_edge_on_a_taken_port_is_refused() {
         ),
     );
 
-    assert_reply(&Http::connect(addr).request(get("/")), 404, b"");
+    assert_reply(&Http::connect(addr).request(get("/none")), 404, b"");
     first.shutdown();
 }
 
@@ -202,7 +202,7 @@ fn a_launcher_that_goes_away_stops_the_edge() {
 
     let (mut edge, addr) = Edge::start_one(Binary::Product, config());
     let mut client = Http::connect(addr);
-    assert_reply(&client.request(get("/")), 404, b"");
+    assert_reply(&client.request(get("/none")), 404, b"");
     edge.launcher_goes_away();
     let status = edge.wait_exit();
     assert!(status.success(), "{status:?}\n{}", edge.log_text());
@@ -255,14 +255,18 @@ fn a_peer_outside_the_allow_list_is_closed_unanswered() {
         "http debug Connection from {own}:{port} rejected: Client network is not allowed HTTP access"
     ));
     // The request may be refused by the system already; what matters is that nothing is answered.
-    let _ = std::io::Write::write_all(&mut stranger.stream, get("/").as_bytes());
+    let _ = std::io::Write::write_all(&mut stranger.stream, get("/none").as_bytes());
     assert!(matches!(
         stranger.try_reply(),
         Err(rbw_http::ReplyError::ClosedBeforeReply)
     ));
     assert_eq!(edge.count_log("HTTP Connection accepted from"), 0);
 
-    assert_reply(&Http::connect(from_loopback).request(get("/")), 404, b"");
+    assert_reply(
+        &Http::connect(from_loopback).request(get("/none")),
+        404,
+        b"",
+    );
     let log = edge.shutdown();
     // `core:src/httpserver.cpp:1370-1372`: the warning for a bind to every address.
     index_of(
@@ -282,7 +286,7 @@ fn a_peer_outside_the_allow_list_is_closed_unanswered() {
     open.allow = vec![subnet(own, if own.is_ipv4() { 32 } else { 128 })];
     let (edge, bound) = Edge::start_one(Binary::Product, open);
     let mut friend = Http::connect(SocketAddr::new(own, bound.port()));
-    assert_reply(&friend.request(get("/")), 404, b"");
+    assert_reply(&friend.request(get("/none")), 404, b"");
     let log = edge.shutdown();
     index_of(
         &log,
@@ -298,7 +302,7 @@ fn the_stop_drops_answered_clients_at_once() {
     let (edge, addr) = Edge::start_one(Binary::Product, config());
     let mut clients: Vec<Http> = (0..3).map(|_| Http::connect(addr)).collect();
     for client in &mut clients {
-        assert_reply(&client.request(get("/")), 404, b"");
+        assert_reply(&client.request(get("/none")), 404, b"");
     }
     let started = Instant::now();
     let log = edge.shutdown();

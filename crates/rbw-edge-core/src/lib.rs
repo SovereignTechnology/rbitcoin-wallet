@@ -1,11 +1,17 @@
-//! The edge's logic: listeners, connections and the work queue, as Bitcoin Core's HTTP server has them. Built
-//! from step S11 of `docs/m0-plan.md` on. The product binary and the conformance binary are thin `main`s over
-//! this library.
+//! The edge's logic: listeners, connections and the work queue, as Bitcoin Core's HTTP server has them, and
+//! behind them Core's JSON-RPC server. Built from step S11 of `docs/m0-plan.md` on. The product binary and the
+//! conformance binary are thin `main`s over this library.
 //!
 //! Step S11 is the socket half of Core v32.1's own HTTP server (`core:src/httpserver.cpp`: `HTTPServer`,
 //! `HTTPRemoteClient`, the dispatch to workers and the thread pool), ported function by function around the
-//! protocol half in `rbw-http`. Doc comments cite Core as `core:src/httpserver.cpp:1059`. Authentication,
-//! JSON-RPC and the node link are later steps and plug in as [`Handler`]s.
+//! protocol half in `rbw-http`. Doc comments cite Core as `core:src/httpserver.cpp:1059`.
+//!
+//! Step S12 is the handler behind it, a port of `core:src/httprpc.cpp` and of the request and reply halves
+//! of `core:src/rpc/request.cpp` and `core:src/rpc/server.cpp`: Basic authentication against the entries the
+//! launcher sends (`auth`), the JSON-RPC envelope (`envelope`), singletons, batches, the whitelist and the
+//! routing table (`rpc`), and the methods the edge answers itself (`local`). `rpc`'s module documentation
+//! walks a request from the handler to its reply. Methods the node answers go to the node link, which is
+//! the next step: until then they are answered as while the node is not serving, `-28`.
 //!
 //! # Start and stop
 //!
@@ -16,6 +22,11 @@
 //! text and the exit status is 1. Then the main thread waits on the channel: `shutdown`, or the end of the
 //! channel (the launcher is gone), runs `InterruptHTTPServer` and `StopHTTPServer` and ends the process with
 //! status 0. Nothing is read from argv, the environment or any file.
+//!
+//! The edge writes to the channel three times at most: `listeners_bound` or `init_error` at start, and
+//! `stop_requested`, once, after the reply to the first `stop` call is written
+//! (`spec/07-launcher.md` LA-009). The credentials of `edge_config` are taken into `auth::Credentials`
+//! before the server starts; the configuration is dropped right after and nothing else keeps them.
 //!
 //! # Threads and locks
 //!
@@ -42,8 +53,9 @@
 //! [`Handlers::register`] is Core's `RegisterHTTPHandler`; a [`Handler`] gets an [`HttpRequest`] on a worker
 //! thread and answers with [`HttpRequest::write_reply`]. The server itself answers 405 for an unknown
 //! method, 404 for an unregistered path, 503 for a full work queue or during shutdown, 400 and 413 for a
-//! request that cannot be read, and 500 for a handler that failed. With no handler registered, which is the
-//! product at step S11, every well-formed request is answered 404.
+//! request that cannot be read, and 500 for a handler that failed. The product registers the JSON-RPC
+//! handler for `/`, exactly, and for everything under `/wallet/`, as Core does
+//! (`core:src/httprpc.cpp:345-349`); every other well-formed request is answered 404.
 //!
 //! # The log lines on standard error
 //!
@@ -67,8 +79,11 @@
 //!   `core:src/logging.cpp:352-376`) and writes the message unchanged.
 //!
 //! A line whose message starts with `rbw-edge: ` reports a fault of the edge itself, for which Core has no
-//! text. Peer addresses and request-targets appear as in Core's lines; request bodies, header values and
-//! credentials never do.
+//! text. Peer addresses and request-targets appear as in Core's lines; request bodies, header values,
+//! passwords and parameters never do. Core's `rpc` lines name what Core names: the method, the `id` and
+//! the user name of an authorized request (`core:src/rpc/request.cpp:241-247`), and the user and method of
+//! a whitelist refusal (`core:src/httprpc.cpp:109`, `:117`). A failed login is logged with the peer only
+//! (`:216`).
 //!
 //! # Limits
 //!
@@ -80,6 +95,9 @@
 //! exist; further ones wait in the kernel. At most one request per connection is with the workers, and
 //! at most `-rpcworkqueue` wait for one.
 //!
+//! After authentication a worker holds its request's body and what `rpc`'s module documentation lists for
+//! one call at a time; a failed login holds its worker for 250 ms, as in Core.
+//!
 //! # Panics
 //!
 //! No input makes this crate panic. A handler's panic is caught on its worker and answered 500; the hook
@@ -87,11 +105,15 @@
 //! constant of the program.
 
 mod allow;
+mod auth;
 mod client;
 mod dispatch;
+mod envelope;
 mod listen;
+mod local;
 mod log;
 mod pool;
+mod rpc;
 mod sendbuf;
 mod server;
 
@@ -100,16 +122,20 @@ use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use std::panic;
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use rbw_ipc::{Hello, MAX_FRAME_LEN, Message, MessageReader, RecvError, Role, write_message};
+use rbw_ipc::{
+    Hello, MAX_FRAME_LEN, Message, MessageReader, RecvError, Role, SendError, write_message,
+};
 
 pub use dispatch::{Handler, HandlerError, Handlers, HttpRequest};
 pub use log::{Category, Log};
 pub use rbw_http::{RequestMethod, StatusCode};
 
 use crate::log::own_error;
+use crate::pool::lock;
+use crate::rpc::{NoNode, Rpc, start_http_rpc};
 use crate::server::Server;
 
 /// The build identity the edge puts in its `hello` and expects in the launcher's
@@ -169,6 +195,26 @@ impl Ctx {
     /// clock in whole seconds. The origin is the start of the process, where Core's is the system's.
     fn steady_seconds(&self) -> u64 {
         self.start.elapsed().as_secs()
+    }
+}
+
+/// The edge's end of the control channel for writing, shared by the threads that have something to
+/// tell the launcher: one message at a time, each written whole.
+#[derive(Clone)]
+pub(crate) struct Control {
+    channel: Arc<Mutex<UnixStream>>,
+}
+
+impl Control {
+    pub(crate) fn new(channel: UnixStream) -> Self {
+        Self {
+            channel: Arc::new(Mutex::new(channel)),
+        }
+    }
+
+    /// Sends one message to the launcher (`spec/06-security.md` section 3.1).
+    pub(crate) fn send(&self, message: &Message) -> Result<(), SendError> {
+        write_message(&lock(&self.channel), message)
     }
 }
 
@@ -237,21 +283,27 @@ fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
             .map_err(|e| fault("control channel", &e))?,
         other => return Err(unexpected(&other)),
     }
-    write_message(&channel, &Message::Hello(Hello::new(Role::Edge, build)))
+    let control = Control::new(channel);
+    control
+        .send(&Message::Hello(Hello::new(Role::Edge, build)))
         .map_err(|e| e.to_string())?;
     let config = match reader.read_message(None).map_err(|e| e.to_string())? {
         Message::EdgeConfig(config) => config,
         other => return Err(unexpected(&other)),
     };
     ctx.log.set_categories(&config.log);
+    // Core's `InitRPCAuthentication` (`core:src/httprpc.cpp:248-337`): from here on the credentials
+    // are in `rpc` only.
+    let rpc = Arc::new(Rpc::new(&config, Box::new(NoNode), control.clone()));
 
     // With `-server=0` the launcher names no address (`rbw_ipc::EdgeConfig::binds`), and Core starts
     // no HTTP server (`core:src/init.cpp:1633-1637`).
     let mut server = None;
     let mut addrs = Vec::new();
     if !config.binds.is_empty() {
-        let started =
-            Server::init(&config, ctx).and_then(|(mut server, bound)| match server.start() {
+        let register = |handlers: &mut Handlers| start_http_rpc(handlers, &rpc, &ctx.log);
+        let started = Server::init(&config, ctx, register).and_then(|(mut server, bound)| {
+            match server.start() {
                 Ok(()) => Some((server, bound)),
                 Err(error) => {
                     own_error(&fault("cannot start a thread", &error));
@@ -259,20 +311,24 @@ fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
                     server.stop(Duration::ZERO);
                     None
                 }
-            });
+            }
+        });
         let Some((started, bound)) = started else {
             let text = INIT_ERROR.to_owned();
-            let _ = write_message(&channel, &Message::InitError { text });
+            let _ = control.send(&Message::InitError { text });
             return Err(String::new());
         };
         server = Some(started);
         addrs = bound;
     }
-    // The credentials in the configuration are for the next step; nothing of them is kept.
     drop(config);
 
-    let mut outcome =
-        write_message(&channel, &Message::ListenersBound { addrs }).map_err(|e| e.to_string());
+    let mut outcome = control
+        .send(&Message::ListenersBound { addrs })
+        .map_err(|e| e.to_string());
+    // The edge loads nothing before it serves (`spec/01-transport.md` TR-070): its warmup is the
+    // time until its listeners are reported.
+    rpc.warmup_finished();
     if outcome.is_ok() {
         outcome = match reader.read_message(None) {
             // The end of the channel means the launcher is gone, and is handled as `shutdown`.
@@ -282,7 +338,10 @@ fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
         };
     }
     if let Some(server) = server {
+        // `Interrupt` and `Shutdown` of `core:src/init.cpp:294-296`, `:324-327`.
         server.interrupt();
+        rpc.interrupt(&ctx.log);
+        rpc.stop(&ctx.log);
         server.stop(ctx.hooks.graceful_shutdown());
     }
     outcome

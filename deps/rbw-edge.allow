@@ -5,6 +5,14 @@
 #   bitflags       rustix's flag types (PollFlags, SocketFlags)
 #   linux-raw-sys  the kernel's constants and structures for rustix, generated from its headers; rustix
 #                  makes the system calls itself on Linux and links no libc
+#   bitcoin_hashes              HMAC-SHA256: the check of an `-rpcauth` entry against the password of a
+#                               request (`core:src/httprpc.cpp:72-74`, `spec/01-transport.md` TR-022)
+#   bitcoin-internals           macros and helpers of the rust-bitcoin crates; pulled in by bitcoin_hashes
+#   bitcoin-consensus-encoding  the encoder traits bitcoin_hashes implements for its hash types; pulled
+#                               in by bitcoin_hashes, not called by the edge
+bitcoin-consensus-encoding
+bitcoin-internals
+bitcoin_hashes
 bitflags
 linux-raw-sys
 rbw-coreutil
@@ -13,4 +21,5 @@ rbw-edge-core
 rbw-http
 rbw-ipc
 rbw-json
+rbw-rpc-model
 rustix

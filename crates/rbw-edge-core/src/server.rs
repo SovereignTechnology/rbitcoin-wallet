@@ -372,10 +372,15 @@ pub(crate) struct Server {
 impl Server {
     /// Port of `InitHTTPServer` (`core:src/httpserver.cpp:1351-1395`), followed by the registration
     /// of the handlers, which Core does between it and `StartHTTPServer`
-    /// (`core:src/init.cpp:781-789`). `None` when no address could be bound; Core's error for it is
+    /// (`core:src/init.cpp:781-789`): `start_http_rpc` registers the JSON-RPC handler, then the
+    /// hooks register theirs. `None` when no address could be bound; Core's error for it is
     /// logged here. On success the second value is the addresses that are bound, with the kernel's
     /// port where 0 was asked.
-    pub(crate) fn init(config: &EdgeConfig, ctx: &Arc<Ctx>) -> Option<(Self, Vec<SocketAddr>)> {
+    pub(crate) fn init(
+        config: &EdgeConfig,
+        ctx: &Arc<Ctx>,
+        start_http_rpc: impl FnOnce(&mut Handlers),
+    ) -> Option<(Self, Vec<SocketAddr>)> {
         let log = &ctx.log;
         let allow = AllowList::new(&config.allow);
         log.debug(Category::Http, || {
@@ -403,6 +408,7 @@ impl Server {
         });
 
         let mut handlers = Handlers::default();
+        start_http_rpc(&mut handlers);
         ctx.hooks.register_handlers(&mut handlers);
         handlers.log_registrations(log);
 

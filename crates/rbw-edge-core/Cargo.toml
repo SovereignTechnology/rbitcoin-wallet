@@ -11,10 +11,14 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# HMAC-SHA256 for Core's `-rpcauth` check (`core:src/httprpc.cpp:72-74`), with no feature on: the
+# hash engines need neither `std` nor `alloc`.
+bitcoin_hashes.workspace = true
 rbw-coreutil.workspace = true
 rbw-http.workspace = true
 rbw-ipc.workspace = true
 rbw-json.workspace = true
+rbw-rpc-model.workspace = true
 # `event`: poll(2) for the socket thread. `net`: socket, the options Core sets before bind (IPV6_V6ONLY), bind and
 # listen as separate calls, which `std::net::TcpListener::bind` does in one with no way in between.
 rustix = { workspace = true, features = ["event", "net"] }

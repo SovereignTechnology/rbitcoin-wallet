@@ -13,12 +13,14 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use rbw_coreutil::encode_base64;
 use rbw_edge_core::BUILD_IDENTITY;
 use rbw_http::{ReceivedReply, ReplyError, ReplyParser, ReplyProgress};
 use rbw_ipc::{
-    CHILD_FRAME_LIMIT, Chain, EdgeConfig, Hello, Limits, LogCategory, LogLevel, Message,
-    MessageReader, NodeLink, RecvError, Role, Subnet, write_message,
+    AuthEntry, CHILD_FRAME_LIMIT, Chain, EdgeConfig, Hello, Limits, LogCategory, LogLevel, Message,
+    MessageReader, NodeLink, RecvError, Role, Secret, Subnet, write_message,
 };
+use rbw_json::Value;
 
 /// Long enough that a loaded machine does not trip it, short enough that a hang fails the test.
 pub const PATIENCE: Duration = Duration::from_secs(120);
@@ -29,7 +31,7 @@ pub const MAX_BODY_SIZE: usize = 32 * 1024 * 1024;
 /// Which program a test starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Binary {
-    /// The product: `rbw-edge`, which has no handler at this step.
+    /// The product: `rbw-edge`.
     Product,
     /// The example `rbw-edge-test-handlers`: the same `main` with a few handlers registered.
     TestHandlers,
@@ -448,4 +450,161 @@ pub fn assert_reply(reply: &ReceivedReply, status: u16, body: &[u8]) {
         (status, String::from_utf8_lossy(body)),
         "{reply:?}"
     );
+}
+
+/// The cookie's password in [`rpc_config`]: 64 hex characters, as Core's
+/// (`core:src/rpc/request.cpp:109-112`).
+pub const COOKIE: &str = "5ca1ab1e0ddba11c0ffee5eedf00dfacade0fbadc0de5a1ad0b0e5feed5c0de5";
+
+/// The `rpcauth` line of Core's own test and its password
+/// (`core:test/functional/rpc_users.py:42-43`): user `rt`.
+pub const RT: (&str, &str, &str, &str) = (
+    "rt",
+    "93648e835a54c573682c2eb19f882535",
+    "7681e9c5b74bdd85e78166031d2058e1069b3ed7ed967c93fc63abba06f31144",
+    "cA773lm788buwYe4g4WT+05pKyNruVKjQ25x3n0DQcM=",
+);
+
+/// An `-rpcauth` entry as the launcher sends it.
+pub fn auth_entry(user: &str, salt: &str, hash: &str) -> AuthEntry {
+    AuthEntry {
+        user: Secret::new(user),
+        salt: Secret::new(salt),
+        hash: Secret::new(hash),
+    }
+}
+
+/// [`config`] with credentials: the cookie [`COOKIE`] and the user [`RT`].
+pub fn rpc_config() -> EdgeConfig {
+    let mut config = config();
+    config.cookie = Some(Secret::new(COOKIE));
+    config.auth = vec![auth_entry(RT.0, RT.1, RT.2)];
+    config
+}
+
+/// The value of an `Authorization` header for a user and a password.
+pub fn basic(user: &str, password: &str) -> String {
+    format!(
+        "Basic {}",
+        encode_base64(format!("{user}:{password}").as_bytes())
+    )
+}
+
+/// [`basic`] for the cookie of [`rpc_config`].
+pub fn cookie_auth() -> String {
+    basic("__cookie__", COOKIE)
+}
+
+/// A POST as Python's `http.client` sends it for Core's tests and for the probe that recorded the
+/// 32.1 binary (`conformance/probes/core-32.1/probe.py`, `raw`): HTTP/1.1, no `Connection` header.
+pub fn post(path: &str, authorization: Option<&str>, body: impl AsRef<[u8]>) -> Vec<u8> {
+    request("POST", path, authorization, body)
+}
+
+/// [`post`] with another HTTP method.
+pub fn request(
+    method: &str,
+    path: &str,
+    authorization: Option<&str>,
+    body: impl AsRef<[u8]>,
+) -> Vec<u8> {
+    let body = body.as_ref();
+    let mut request = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept-Encoding: identity\r\n\
+         Content-Length: {}\r\nContent-Type: application/json\r\n",
+        body.len()
+    );
+    if let Some(authorization) = authorization {
+        request.push_str(&format!("Authorization: {authorization}\r\n"));
+    }
+    request.push_str("\r\n");
+    [request.as_bytes(), body].concat()
+}
+
+/// The JSON-RPC request the probe sent (`probe.py`, `req`): Python's `json.dumps` of the object.
+pub fn probe_req(method: &str, params: &str, id: Option<u32>, jsonrpc: Option<&str>) -> String {
+    let mut text = format!(r#"{{"method": "{method}", "params": {params}"#);
+    if let Some(id) = id {
+        text.push_str(&format!(r#", "id": {id}"#));
+    }
+    if let Some(jsonrpc) = jsonrpc {
+        text.push_str(&format!(r#", "jsonrpc": "{jsonrpc}""#));
+    }
+    text.push('}');
+    text
+}
+
+/// A reply's body as JSON.
+#[track_caller]
+pub fn json(reply: &ReceivedReply) -> Value {
+    Value::read(&reply.body)
+        .unwrap_or_else(|e| panic!("not JSON ({e}): {:?}", String::from_utf8_lossy(&reply.body)))
+}
+
+/// Asserts that a reply is the one the 32.1 release binary gave: the exchange `name` under `section`
+/// of `conformance/probes/core-32.1/results/results.json`. The status and the body must be equal,
+/// and the headers as a set: the recorder lowered their names and lost their order. `Date` is
+/// compared by presence. A body in which the recorder masked key-shaped text (`<KEY>`) is compared
+/// by what stands before and after the mask and by the recorded `Content-Length`.
+#[track_caller]
+pub fn assert_recorded(section: &str, name: &str, reply: &ReceivedReply) {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../conformance/probes/core-32.1/results/results.json"
+    );
+    let results = Value::read(std::fs::read(path).unwrap()).unwrap();
+    let recorded = results.find_value(section).find_value(name);
+    assert!(
+        recorded.is_object(),
+        "no recorded exchange {section}.{name}"
+    );
+    let got = format!("{name}: got {reply:?}");
+
+    assert_eq!(
+        i64::from(reply.status),
+        recorded.find_value("http").get_int::<i64>().unwrap(),
+        "{got}"
+    );
+    let headers = recorded.find_value("headers");
+    let mut want: Vec<(String, String)> = headers
+        .keys()
+        .iter()
+        .zip(headers.values())
+        .map(|(name, value)| {
+            let name = String::from_utf8(name.clone()).unwrap();
+            let value = if name == "date" {
+                ""
+            } else {
+                value.get_str().unwrap()
+            };
+            (name, value.to_owned())
+        })
+        .collect();
+    let mut have: Vec<(String, String)> = reply
+        .headers
+        .iter()
+        .map(|(name, value)| {
+            let name = String::from_utf8_lossy(name).to_ascii_lowercase();
+            let value = if name == "date" {
+                ""
+            } else {
+                std::str::from_utf8(value).unwrap()
+            };
+            (name, value.to_owned())
+        })
+        .collect();
+    want.sort();
+    have.sort();
+    assert_eq!(have, want, "{got}");
+
+    let body = recorded.find_value("body").get_str().unwrap();
+    let ours = String::from_utf8_lossy(&reply.body);
+    match body.split_once("<KEY>") {
+        None => assert_eq!(ours, body, "{got}"),
+        Some((before, after)) => {
+            assert!(ours.starts_with(before) && ours.ends_with(after), "{got}");
+            let length = headers.find_value("content-length").get_str().unwrap();
+            assert_eq!(ours.len().to_string(), length, "{got}");
+        }
+    }
 }

@@ -25,8 +25,8 @@ const A_WHILE: Duration = Duration::from_millis(400);
 
 /// `check_default_connection`, `check_keepalive_connection` and `check_close_connection`
 /// (`core:test/functional/interface_http.py:168-223`), and HTTP/1.0 (`spec/01-transport.md` TR-009,
-/// `core:src/httpserver.cpp:553-599`, `:1328-1337`). The replies are the 404 of a server without
-/// handlers; with a JSON-RPC answer in their place these are Core's checks.
+/// `core:src/httpserver.cpp:553-599`, `:1328-1337`). The replies are the 404 of a path nobody
+/// registered; `tests/rpc.rs` repeats the three checks with a JSON-RPC answer in their place.
 #[test]
 fn only_the_request_decides_whether_the_connection_stays_open() {
     let (edge, addr) = Edge::start_one(Binary::Product, config());
@@ -34,7 +34,7 @@ fn only_the_request_decides_whether_the_connection_stays_open() {
     // HTTP/1.1 without a `Connection` header, twice on one connection.
     let mut client = Http::connect(addr);
     for _ in 0..2 {
-        let reply = client.request(get("/"));
+        let reply = client.request(get("/none"));
         assert_reply(&reply, 404, b"");
         assert_eq!((reply.version.major, reply.version.minor), (1, 1));
         assert_eq!(header(&reply, "Connection"), None);
@@ -49,21 +49,21 @@ fn only_the_request_decides_whether_the_connection_stays_open() {
     // `Connection: keep-alive`, twice.
     let mut client = Http::connect(addr);
     for _ in 0..2 {
-        let reply = client.request("GET / HTTP/1.1\r\nConnection: keep-alive\r\n\r\n");
+        let reply = client.request("GET /none HTTP/1.1\r\nConnection: keep-alive\r\n\r\n");
         assert_reply(&reply, 404, b"");
         assert!(client.is_quiet_for(A_WHILE));
     }
 
     // `Connection: close`: the reply says so and the server closes once it is written.
     let mut client = Http::connect(addr);
-    let reply = client.request("GET / HTTP/1.1\r\nConnection: close\r\n\r\n");
+    let reply = client.request("GET /none HTTP/1.1\r\nConnection: close\r\n\r\n");
     assert_reply(&reply, 404, b"");
     assert_eq!(header(&reply, "Connection"), Some("close"));
     assert_eq!(client.end(), End::Closed);
 
     // HTTP/1.0: no `Date`, no `Content-Length`, and the end of the connection ends the body.
     let mut client = Http::connect(addr);
-    let reply = client.request("GET / HTTP/1.0\r\n\r\n");
+    let reply = client.request("GET /none HTTP/1.0\r\n\r\n");
     assert_reply(&reply, 404, b"");
     assert_eq!((reply.version.major, reply.version.minor), (1, 0));
     assert_eq!(reply.framing, BodyFraming::UntilClose);
@@ -73,7 +73,7 @@ fn only_the_request_decides_whether_the_connection_stays_open() {
     // HTTP/1.0 with `Connection: keep-alive` stays open and says so.
     let mut client = Http::connect(addr);
     for _ in 0..2 {
-        let reply = client.request("GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n");
+        let reply = client.request("GET /none HTTP/1.0\r\nConnection: keep-alive\r\n\r\n");
         assert_reply(&reply, 404, b"");
         assert_eq!(header(&reply, "Connection"), Some("keep-alive"));
         assert_eq!(header(&reply, "Content-Length"), Some("0"));
@@ -82,7 +82,7 @@ fn only_the_request_decides_whether_the_connection_stays_open() {
     }
 
     // The reply's version is the request's.
-    let reply = Http::connect(addr).request("GET / HTTP/1.7\r\n\r\n");
+    let reply = Http::connect(addr).request("GET /none HTTP/1.7\r\n\r\n");
     assert_eq!((reply.status, reply.version.minor), (404, 7));
     edge.shutdown();
 }
@@ -124,7 +124,7 @@ fn a_reply_is_byte_for_byte_cores() {
 /// (`core:test/functional/interface_http.py:512-540`), `spec/01-transport.md` TR-006 and TR-007: an
 /// unknown method is 405 before routing (`core:src/httpserver.cpp:138-144`), a path nobody registered
 /// is 404 (`:197-199`), and a registered path is matched exactly or as a prefix (`:152-161`). The last
-/// row of Core's method list, GET on `/`, is the RPC handler's 405 and waits for step S12.
+/// row of Core's method list, GET on `/`, is the RPC handler's 405: `tests/rpc.rs`.
 #[test]
 fn unknown_methods_are_405_and_unregistered_paths_404() {
     let (edge, addr) = Edge::start_one(Binary::TestHandlers, config());
@@ -158,7 +158,9 @@ fn unknown_methods_are_405_and_unregistered_paths_404() {
         "/..%2Fetc%2Fpasswd",
         "/.%2e/.%2e/etc/passwd",
         "/valid/../../../etc/passwd",
-        "/",
+        "//",
+        "/?x",
+        "/wallet",
         "/echo/",
         "/echo?x=1",
         "/ECHO",
@@ -498,7 +500,7 @@ fn clients_over_the_connection_cap_wait_unaccepted() {
 
     let mut clients: Vec<Http> = (0..3).map(|_| Http::connect(addr)).collect();
     for client in &mut clients {
-        assert_reply(&client.request(get("/")), 404, b"");
+        assert_reply(&client.request(get("/none")), 404, b"");
     }
     edge.wait_log_count(accepted, 3);
 
@@ -513,7 +515,7 @@ fn clients_over_the_connection_cap_wait_unaccepted() {
 
     // All original clients are still connected.
     for client in &mut clients {
-        assert_reply(&client.request(get("/")), 404, b"");
+        assert_reply(&client.request(get("/none")), 404, b"");
     }
     // One leaves; the waiting one is accepted and answered.
     drop(clients.pop());
@@ -810,7 +812,7 @@ fn the_log_lines_of_a_request_are_cores() {
     // error as Core prints it (`core:src/util/syserror.cpp:34`).
     let mut client = Http::connect(addr);
     let who = format!("127.0.0.1:{} (id=1)", client.port());
-    client.send(get("/"));
+    client.send(get("/none"));
     edge.wait_log(&format!("http debug HTTP Connection accepted from {who}"));
     edge.wait_log(&format!(" bytes to client {who}"));
     drop(client);
@@ -828,7 +830,7 @@ fn without_the_http_category_only_unconditional_lines_are_written() {
     let mut config = config();
     config.log = Vec::new();
     let (edge, addr) = Edge::start_one(Binary::Product, config);
-    assert_reply(&Http::connect(addr).request(get("/")), 404, b"");
+    assert_reply(&Http::connect(addr).request(get("/none")), 404, b"");
     let log = edge.shutdown();
     assert_eq!(
         log,
