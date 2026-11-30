@@ -5,8 +5,10 @@ members = [
     "crates/rbw-args",
     "crates/rbw-coreutil",
     "crates/rbw-http",
+    "crates/rbw-ipc",
     "crates/rbw-json",
     "crates/rbw-rpc-model",
+    "crates/rbw-testkit",
 ]
 exclude = ["gui", "fuzz"]
 
@@ -23,8 +25,10 @@ publish = false
 rbw-args = { path = "crates/rbw-args" }
 rbw-coreutil = { path = "crates/rbw-coreutil" }
 rbw-http = { path = "crates/rbw-http" }
+rbw-ipc = { path = "crates/rbw-ipc" }
 rbw-json = { path = "crates/rbw-json" }
 rbw-rpc-model = { path = "crates/rbw-rpc-model" }
+rbw-testkit = { path = "crates/rbw-testkit" }
 
 # SHA-256 for the hash oracles of Core's settings-merge tests (rbw-args, tests only); the launcher's rpcauth and cookie need it next.
 bitcoin_hashes = { version = "=1.2.0", default-features = false }

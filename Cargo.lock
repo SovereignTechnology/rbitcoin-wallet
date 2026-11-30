@@ -48,6 +48,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rbw-ipc"
+version = "0.0.1"
+dependencies = [
+ "rbw-json",
+]
+
+[[package]]
 name = "rbw-json"
 version = "0.0.1"
 
@@ -56,5 +63,14 @@ name = "rbw-rpc-model"
 version = "0.0.1"
 dependencies = [
  "rbw-coreutil",
+ "rbw-json",
+]
+
+[[package]]
+name = "rbw-testkit"
+version = "0.0.1"
+dependencies = [
+ "rbw-coreutil",
+ "rbw-http",
  "rbw-json",
 ]
