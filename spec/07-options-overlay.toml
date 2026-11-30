@@ -1,0 +1,1476 @@
+# What rbitcoin-wallet does with every option `bitcoind` 32.1 registers: the hand-kept half of the option table.
+#
+# The other half, what Core registers (name, placeholder, flags, category, source line), is
+# conformance/data/core-32.1/options.json, and the help texts are the release binary's own
+# (conformance/data/core-32.1/texts/bitcoind-help-debug.txt). conformance/tools/gen_options.py merges the three
+# into spec/07-options.toml and crates/rbw-launcher-core/src/options_gen.rs, and fails when an option of the
+# release build has no row here, when a row here names no such option, or when an owner or a disposition here
+# is not the one in the tables of spec/07-launcher.md section 3. Edit this file, never the two outputs.
+#
+# One table per option, in the order Core registers them. Keys:
+#
+#   owner          launcher | edge | node | walletd | gui, or two joined with "+": who gives the option its
+#                  meaning (spec/07 section 3, column Owner; "edge (later)" is edge, said in the note).
+#   disposition    mapped | emulated | refused | accepted-no-effect (spec/07 section 3.1). "warned" there is
+#                  accepted-no-effect; "mapped / refused" is mapped with `refused_when`.
+#   requirement    the requirement of spec/07 that governs the row: the one its cell or text names, else
+#                  LA-041 for refused, LA-043 for mapped, LA-040 (registered with Core's flags) for the rest.
+#   default        Core's default, with the type Core reads the option as: true/false (GetBoolArg), an integer
+#                  (GetIntArg), a string (GetArg). Left out: Core has no value by default, and any value counts
+#                  as set. Only refused, accepted-no-effect and mapped rows need it: an option at Core's
+#                  default is never refused (LA-041), warned about or mapped.
+#   default_varies true where Core's default cannot be compared here: it depends on the chain, the machine or
+#                  the build, or it is an amount (Core's ParseMoney is not ported yet). Any explicit value then
+#                  counts as other than the default.
+#   reason         refused rows: the text after "is not supported with rbitcoin-node: " (LA-041).
+#   silent         accepted-no-effect rows that get no warning (the GUI-only options, as in bitcoind).
+#   mapping        mapped rows: the mapping's id.
+#   conversion     mapped rows: how the value becomes the node's conf value.
+#                    bool   the boolean as 0 or 1 under `node_key`
+#                    not    the inverted boolean under `node_key`
+#                    int    the integer Core reads, in decimal, under `node_key`
+#                    str    each value as given under `node_key`, one line per value
+#                    chain  `network` = mainnet, testnet, testnet4, signet or regtest for the selected chain
+#                    later  a function that step S22 builds (Core's value check, or a conversion that is not
+#                           plain data). Until it exists an explicit value is refused as not yet supported.
+#   node_key       mapped rows: the rbitcoin-node conf key (spec/07 section 3, column "Mapping and notes").
+#   refused_when   "mapped / refused" rows: the values the table refuses, as written there. Text for S22.
+#   later          why a `later` conversion is not plain data, where `refused_when` does not already say it.
+#   warning        mapped rows whose table cell says "warned": the text logged beside the mapping.
+#   registered     false for the one row spec/07 lists although bitcoind does not register it (-ipcbind).
+#   note           the table's "Mapping and notes" cell, without the markdown.
+
+["-help"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-002"
+note = "LA-002"
+
+["-h"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-002"
+note = "LA-002"
+
+["-?"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-002"
+note = "LA-002"
+
+["-help-debug"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-002"
+note = "LA-002"
+
+["-dbcrashratio"]
+owner = "node"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+note = "core:src/init.cpp:496-497"
+
+["-forcecompactdb"]
+owner = "node"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+note = "core:src/init.cpp:496-497"
+
+["-choosedatadir"]
+owner = "gui"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+silent = true
+note = "no warning, as bitcoind"
+
+["-lang"]
+owner = "gui"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+silent = true
+note = "no warning, as bitcoind"
+
+["-min"]
+owner = "gui"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+silent = true
+note = "no warning, as bitcoind"
+
+["-resetguisettings"]
+owner = "gui"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+silent = true
+note = "no warning, as bitcoind"
+
+["-splash"]
+owner = "gui"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+silent = true
+note = "no warning, as bitcoind"
+
+["-uiplatform"]
+owner = "gui"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+silent = true
+note = "no warning, as bitcoind"
+
+["-version"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-002"
+note = "LA-002"
+
+["-alertnotify"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-124"
+note = "section 7; source: new strings in the node's warnings"
+
+["-assumevalid"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+default_varies = true
+mapping = "assumevalid"
+conversion = "later"
+node_key = "milestone"
+refused_when = "any hash other than 0: the node's explicit milestone is height-only"
+note = "0 -> milestone=0. Unset -> the node's anchored default milestone (rbitcoin:crates/rbitcoin-node/src/cli.rs:405-410). Any other hash refused: the node's explicit milestone is height-only"
+
+["-blocksdir"]
+owner = "launcher"
+disposition = "refused"
+requirement = "LA-041"
+reason = "the node keeps no block files, so there is no blocks directory to move"
+note = "the node has no block files. Conformance: existence check and lock only (section 8)"
+
+["-blocksxor"]
+owner = "node"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default = true
+note = "no blk*.dat"
+
+["-fastprune"]
+owner = "node"
+disposition = "refused"
+requirement = "LA-041"
+default = false
+reason = "the node has nothing that does this"
+
+["-blocknotify"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-124"
+note = "section 7"
+
+["-blockreconstructionextratxn"]
+owner = "node"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default = 100
+
+["-blocksonly"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+default = false
+mapping = "blocksonly"
+conversion = "bool"
+node_key = "blocks_only"
+note = "blocks_only (rbitcoin:crates/rbitcoin-node/src/config.rs:1926) after the section 2.1 soft-sets"
+
+["-coinstatsindex"]
+owner = "node"
+disposition = "refused"
+requirement = "LA-041"
+default = false
+reason = "the node keeps no UTXO set to index"
+note = "no UTXO set (00-overview.md N6)"
+
+["-conf"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-021"
+note = "section 2"
+
+["-datadir"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-100"
+note = "default differs (D15)"
+
+["-dbbatchsize"]
+owner = "node"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default = 33554432
+
+["-dbcache"]
+owner = "node"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default_varies = true
+
+["-includeconf"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-021"
+note = "section 2"
+
+["-allowignoredconf"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-025"
+note = "section 2"
+
+["-loadblock"]
+owner = "node"
+disposition = "refused"
+requirement = "LA-041"
+reason = "the node has nothing that does this"
+
+["-maxmempool"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+default = 300
+mapping = "maxmempool"
+conversion = "later"
+node_key = "mempool_size_mb"
+later = "Core's floor check comes first"
+note = "mempool_size_mb = n (rbitcoin:crates/rbitcoin-node/src/config.rs:2022-2032). The node's budget is n x 1,000,000 weight units and getmempoolinfo.maxmempool reports weight / 4 (rbitcoin:docs/rpc.md:177), so the reported number is a quarter of Core's. Conformance uses 4 x n as the node's adapter does (rbitcoin:scripts/core-functional/bitcoind:288-303). Core's floor (core:src/txmempool.cpp:166-173) checked first"
+
+["-mempoolexpiry"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+default = 336
+mapping = "mempoolexpiry"
+conversion = "int"
+node_key = "mempool_expiry"
+note = "mempool_expiry (minimum 1, rbitcoin:crates/rbitcoin-node/src/config.rs:1938)"
+
+["-minimumchainwork"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+default_varies = true
+mapping = "minimumchainwork"
+conversion = "later"
+node_key = "min_chain_work"
+later = "Core checks the hex number"
+note = "min_chain_work (rbitcoin:crates/rbitcoin-node/src/config.rs:1996)"
+
+["-par"]
+owner = "node"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default = 0
+
+["-prevoutfetchthreads"]
+owner = "node"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default = 8
+
+["-persistmempool"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+default = true
+mapping = "persistmempool"
+conversion = "bool"
+node_key = "persist_mempool"
+note = "persist_mempool (rbitcoin:crates/rbitcoin-node/src/config.rs:1894); what 0 does on the node: probe:node-persist-mempool-0"
+
+["-persistmempoolv1"]
+owner = "node"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default = false
+note = "no mempool.dat"
+
+["-pid"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-005"
+note = "LA-005"
+
+["-prune"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-042"
+default = 0
+mapping = "prune"
+conversion = "later"
+node_key = "prune_seqsigwit"
+refused_when = "1 (no pruneblockchain); 2 to 549 is Core's error; turning it off on a node datadir that had it"
+note = "1 refused (no pruneblockchain); 2-549 Core's error Prune configured below the minimum of %d MiB.  Please use a higher number. (core:src/node/blockmanager_args.cpp:32); >= 550 -> prune_seqsigwit=1 with a warning that the target size has no effect (D11). Turning it off on a node datadir that had it: refused until probe:node-prune-toggle"
+
+["-reindex"]
+owner = "node"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default = false
+note = "spec/07 says warned, which is accepted-no-effect (section 3.1). accepted and logged as a warning: the node has no reindex and rebuilds nothing, and the wallet's state is untouched. Was refused until 2026-11-30; Core's wallet_basic.py restarts every node with it (09 section 4)"
+
+["-reindex-chainstate"]
+owner = "node"
+disposition = "refused"
+requirement = "LA-041"
+default = false
+reason = "the node has nothing that does this"
+
+["-settings"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-023"
+note = "section 2"
+
+["-startupnotify"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-124"
+note = "section 7"
+
+["-shutdownnotify"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-010"
+note = "section 7, LA-010"
+
+["-txindex"]
+owner = "node"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default = false
+note = "the node answers getrawtransaction by txid with no flag and reports txindex in getindexinfo (plan, \"Tx\"; rbitcoin:docs/rpc.md:179, :199). 1 is therefore already true; the default 0 cannot be honoured and goes on D12's startup list"
+
+["-txospenderindex"]
+owner = "node"
+disposition = "refused"
+requirement = "LA-041"
+default = false
+reason = "the node is not yet shown to answer confirmed spends"
+note = "until probe:node-txospender-confirmed shows confirmed spends are answered"
+
+["-blockfilterindex"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+default = "0"
+mapping = "blockfilterindex"
+conversion = "later"
+node_key = "block_filter_index"
+later = "another type is Core's error"
+note = "1 or basic -> block_filter_index=1 (rbitcoin:crates/rbitcoin-node/src/config.rs:1642); another type is Core's error"
+
+["-addnode"]
+owner = "node"
+disposition = "refused"
+requirement = "LA-042"
+reason = "the node has no additive peer list; its connect list is exclusive"
+note = "additive peers have no node key; --connect is exclusive (rbitcoin:crates/rbitcoin-node/src/run.rs:1784-1790, :3692-3695). Conformance: connect"
+
+["-asmap"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+mapping = "asmap"
+conversion = "later"
+node_key = "asmap"
+refused_when = "the bare form (embedded map)"
+note = "a path -> asmap, made absolute (rbitcoin:crates/rbitcoin-node/src/config.rs:2045). The bare form (embedded map) refused"
+
+["-bantime"]
+owner = "node"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default = 86400
+note = "the node has no manual bans (plan, \"Absent\")"
+
+["-bind"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-042"
+mapping = "bind"
+conversion = "later"
+node_key = "listen"
+later = "Core checks host and port; =onion kept"
+note = "each -> listen (rbitcoin:crates/rbitcoin-node/src/config.rs:1505-1521), =onion kept"
+
+["-cjdnsreachable"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+default = false
+mapping = "cjdnsreachable"
+conversion = "bool"
+node_key = "cjdns_reachable"
+note = "cjdns_reachable"
+
+["-connect"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-042"
+mapping = "connect"
+conversion = "later"
+node_key = "connect"
+refused_when = "-noconnect and connect=0: the node still dials from its peers file"
+note = "each -> connect, exclusive as in Core. -noconnect / connect=0 refused: the node still dials from its peers file. Conformance: no_seeds=1"
+
+["-discover"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+default = true
+mapping = "discover"
+conversion = "not"
+node_key = "no_discover"
+note = "0 -> no_discover=1"
+
+["-dns"]
+owner = "node"
+disposition = "refused"
+requirement = "LA-042"
+default = true
+reason = "the node resolves the names it is given and has no switch for it"
+note = "the node resolves connect names"
+
+["-dnsseed"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+default = true
+mapping = "dnsseed"
+conversion = "not"
+node_key = "no_seeds"
+warning = "the node's no_seeds also turns its fixed seeds off"
+note = "0 -> no_seeds=1 (rbitcoin:crates/rbitcoin-node/src/config.rs:2119), which also turns fixed seeds off; warned"
+
+["-externalip"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+mapping = "externalip"
+conversion = "later"
+node_key = "external_ip"
+later = "Core resolves the address and fails on a bad one"
+note = "external_ip"
+
+["-fixedseeds"]
+owner = "node"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default = true
+note = "0 alone has no node key; with -dnsseed=0 it is covered by no_seeds"
+
+["-forcednsseed"]
+owner = "node"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default = false
+
+["-listen"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-042"
+default = true
+mapping = "listen"
+conversion = "later"
+node_key = "listen"
+later = "computed listen entries"
+note = "0 -> listen=0 (rbitcoin:crates/rbitcoin-node/src/config.rs:1505-1509, :2174-2179). 1 with no -bind/-whitebind: listen=[::]:<port> and listen=0.0.0.0:<port>, Core's bind-on-any (core:src/init.cpp:2260, core:src/net.cpp:3556-3565). The node's own default is loopback (rbitcoin:docs/operator/operations.md:70). Both binds together: probe:node-dualstack-listen"
+
+["-listenonion"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+default_varies = true
+mapping = "listenonion"
+conversion = "later"
+node_key = "listen_onion"
+later = "only an explicit 1 is mapped (D12)"
+note = "an explicit 1 -> listen_onion=1 plus tor_control. Core's default is not applied (D12)"
+
+["-maxconnections"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+default = 200
+mapping = "maxconnections"
+conversion = "later"
+node_key = "max_inbound"
+refused_when = "0"
+note = "max_inbound = max(0, n - 11), Core's own rule (8 + 2 + 1 outbound slots, core:src/init.cpp:578-581, core:src/net.h:69-75, :1128-1131; the adapter uses max(1, n - 11), rbitcoin:scripts/core-functional/bitcoind:244-246); outbound stays the node's. 0 refused"
+
+["-inboundrelaypercent"]
+owner = "node"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default = 50
+note = "the node keeps half (rbitcoin:crates/rbitcoin-node/src/cli.rs:413)"
+
+["-maxreceivebuffer"]
+owner = "node"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default = 5000
+
+["-maxsendbuffer"]
+owner = "node"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default = 1000
+
+["-maxuploadtarget"]
+owner = "node"
+disposition = "refused"
+requirement = "LA-041"
+default = 0
+reason = "the node cannot cap its upload"
+note = "the node cannot cap upload"
+
+["-onion"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-042"
+mapping = "onion"
+conversion = "later"
+node_key = "onion"
+refused_when = "unix: paths; -noonion while -proxy is set"
+note = "an IP literal -> onion (rbitcoin:crates/rbitcoin-node/src/config.rs:1568). unix: refused. -noonion while -proxy is set refused"
+
+["-i2psam"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-042"
+mapping = "i2psam"
+conversion = "later"
+node_key = "i2p_sam"
+later = "Core checks the address"
+note = "i2p_sam"
+
+["-i2pacceptincoming"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+default = true
+mapping = "i2pacceptincoming"
+conversion = "later"
+node_key = "i2p_accept_incoming"
+later = "acts only with -i2psam and listening"
+note = "with -i2psam and listening -> i2p_accept_incoming=1"
+
+["-onlynet"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-042"
+mapping = "onlynet"
+conversion = "later"
+node_key = "only_net"
+later = "Core's unknown-network error comes first"
+note = "each -> only_net; the node accepts ipv4 ipv6 onion i2p cjdns (rbitcoin:crates/rbitcoin-net/src/netaddr.rs:31-41). Core: unknown name Unknown network specified in -onlynet: '%s' (core:src/init.cpp:1610). The node also filters address learning (rbitcoin:docs/operator/operations.md:214-216)"
+
+["-v2transport"]
+owner = "node"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default = true
+note = "0 not honoured"
+
+["-peerbloomfilters"]
+owner = "node"
+disposition = "refused"
+requirement = "LA-041"
+default = false
+reason = "the node does not serve BIP37 bloom filters"
+note = "no BIP37"
+
+["-peerblockfilters"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+default = false
+mapping = "peerblockfilters"
+conversion = "later"
+later = "needs -blockfilterindex (Core's error); probe:node-peerblockfilters"
+note = "1 needs -blockfilterindex (Core's error); whether the node then serves BIP157: probe:node-peerblockfilters"
+
+["-txreconciliation"]
+owner = "node"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default = false
+
+["-port"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+default_varies = true
+mapping = "port"
+conversion = "later"
+node_key = "listen"
+later = "Core checks the port; it is the port of the computed listen entries"
+note = "the port of the computed listen entries"
+
+["-proxy"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-042"
+mapping = "proxy"
+conversion = "later"
+node_key = "proxy"
+refused_when = "=<network> suffixes other than =onion, unix: paths and host names"
+note = "an IP literal -> proxy (rbitcoin:crates/rbitcoin-node/src/config.rs:1565), port default 9050. =onion -> onion. Other =<network> suffixes, unix: and host names refused (the node parses a socket address, rbitcoin:crates/rbitcoin-node/src/config.rs:2165-2171)"
+
+["-proxyrandomize"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+default = true
+mapping = "proxyrandomize"
+conversion = "bool"
+node_key = "proxy_randomize"
+note = "proxy_randomize"
+
+["-seednode"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+mapping = "seednode"
+conversion = "str"
+node_key = "seed_node"
+note = "seed_node"
+
+["-networkactive"]
+owner = "node"
+disposition = "refused"
+requirement = "LA-041"
+default = true
+reason = "the node cannot start with its network switched off"
+note = "no setnetworkactive (plan, \"Absent\")"
+
+["-timeout"]
+owner = "node"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default = 5000
+
+["-peertimeout"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+default = 60
+mapping = "peertimeout"
+conversion = "later"
+node_key = "peer_timeout"
+later = "Core refuses a value that is not positive"
+note = "peer_timeout"
+
+["-torcontrol"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-042"
+mapping = "torcontrol"
+conversion = "later"
+node_key = "tor_control"
+later = "Core checks host and port; set also by -listenonion=1"
+note = "tor_control when set or when -listenonion=1"
+
+["-torpassword"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-027"
+mapping = "torpassword"
+conversion = "str"
+node_key = "tor_control_password"
+note = "tor_control_password, only in the generated conf (the node warns when it is on argv, rbitcoin:crates/rbitcoin-node/src/cli.rs:172-179)"
+
+["-natpmp"]
+owner = "node"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default = true
+note = "no port mapping; Core's default not applied (D12)"
+
+["-whitebind"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+mapping = "whitebind"
+conversion = "later"
+node_key = "net_permission_bind"
+later = "Core parses the permissions; probe:node-permission-names"
+note = "net_permission_bind; permission names: probe:node-permission-names"
+
+["-whitelist"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+mapping = "whitelist"
+conversion = "later"
+node_key = "net_permission"
+later = "Core parses the permissions"
+note = "net_permission"
+
+["-zmqpubhashblock"]
+owner = "edge"
+disposition = "refused"
+requirement = "LA-042"
+reason = "the ZMQ publisher is not built yet"
+note = "until the ZMQ publisher exists (plan, T5); owner: edge (later)"
+
+["-zmqpubhashtx"]
+owner = "edge"
+disposition = "refused"
+requirement = "LA-042"
+reason = "the ZMQ publisher is not built yet"
+note = "until the ZMQ publisher exists (plan, T5); owner: edge (later)"
+
+["-zmqpubrawblock"]
+owner = "edge"
+disposition = "refused"
+requirement = "LA-042"
+reason = "the ZMQ publisher is not built yet"
+note = "until the ZMQ publisher exists (plan, T5); owner: edge (later)"
+
+["-zmqpubrawtx"]
+owner = "edge"
+disposition = "refused"
+requirement = "LA-042"
+reason = "the ZMQ publisher is not built yet"
+note = "until the ZMQ publisher exists (plan, T5); owner: edge (later)"
+
+["-zmqpubsequence"]
+owner = "edge"
+disposition = "refused"
+requirement = "LA-042"
+reason = "the ZMQ publisher is not built yet"
+note = "until the ZMQ publisher exists (plan, T5); owner: edge (later)"
+
+["-zmqpubhashblockhwm"]
+owner = "edge"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default = 1000
+note = "owner: edge (later)"
+
+["-zmqpubhashtxhwm"]
+owner = "edge"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default = 1000
+note = "owner: edge (later)"
+
+["-zmqpubrawblockhwm"]
+owner = "edge"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default = 1000
+note = "owner: edge (later)"
+
+["-zmqpubrawtxhwm"]
+owner = "edge"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default = 1000
+note = "owner: edge (later)"
+
+["-zmqpubsequencehwm"]
+owner = "edge"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default = 1000
+note = "owner: edge (later)"
+
+["-checkblocks"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+default = 6
+mapping = "checkblocks"
+conversion = "int"
+node_key = "check_blocks"
+note = "check_blocks (rbitcoin:crates/rbitcoin-node/src/config.rs:2083)"
+
+["-checklevel"]
+owner = "node"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default = 3
+
+["-checkblockindex"]
+owner = "node"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default_varies = true
+
+["-checkaddrman"]
+owner = "node"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default = 0
+
+["-checkmempool"]
+owner = "node"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default_varies = true
+
+["-checkpoints"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-044"
+note = "Core's warning (core:src/init.cpp:958)"
+
+["-deprecatedrpc"]
+owner = "edge"
+disposition = "emulated"
+requirement = "LA-040"
+note = "response profiles, 01"
+
+["-stopafterblockimport"]
+owner = "node"
+disposition = "refused"
+requirement = "LA-041"
+default = false
+reason = "the node has nothing that does this"
+
+["-stopatheight"]
+owner = "node"
+disposition = "refused"
+requirement = "LA-041"
+default = 0
+reason = "the node has nothing that does this"
+
+["-limitancestorcount"]
+owner = "walletd"
+disposition = "emulated"
+requirement = "LA-040"
+note = "deprecated; Core 32 uses it only for wallet coin selection (its help text)"
+
+["-limitancestorsize"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-044"
+note = "Core's warning (core:src/init.cpp:960-961)"
+
+["-limitdescendantsize"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-044"
+note = "Core's warning (core:src/init.cpp:963-964)"
+
+["-limitdescendantcount"]
+owner = "walletd"
+disposition = "emulated"
+requirement = "LA-040"
+note = "as -limitancestorcount"
+
+["-test"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+mapping = "test"
+conversion = "later"
+node_key = "bip94"
+refused_when = "addrman and reindex_after_failure_noninteractive_yes"
+note = "bip94 -> bip94 (rbitcoin:crates/rbitcoin-node/src/config.rs:1870), regtest only as in Core; addrman, reindex_after_failure_noninteractive_yes (core:src/common/args.cpp:845-849) refused"
+
+["-limitclustercount"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+default = 64
+mapping = "limitclustercount"
+conversion = "later"
+node_key = "limit_cluster_count"
+later = "Core's limit check comes first"
+note = "limit_cluster_count"
+
+["-limitclustersize"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+default = 101
+mapping = "limitclustersize"
+conversion = "later"
+node_key = "limit_cluster_size"
+later = "unit: probe:node-cluster-size-units"
+note = "limit_cluster_size; unit: probe:node-cluster-size-units"
+
+["-capturemessages"]
+owner = "node"
+disposition = "refused"
+requirement = "LA-041"
+default = false
+reason = "the node has nothing that does this"
+
+["-mocktime"]
+owner = "node+walletd"
+disposition = "mapped"
+requirement = "LA-043"
+default = 0
+mapping = "mocktime"
+conversion = "later"
+node_key = "mock_time"
+later = "Core refuses a negative value; the wallet clock too"
+note = "mock_time (rbitcoin:crates/rbitcoin-node/src/config.rs:2074); the wallet clock too"
+
+["-maxsigcachesize"]
+owner = "node"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default = 32
+
+["-maxtipage"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+default = 86400
+mapping = "maxtipage"
+conversion = "int"
+node_key = "max_tip_age"
+note = "max_tip_age"
+
+["-printpriority"]
+owner = "node"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default = false
+
+["-uacomment"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+mapping = "uacomment"
+conversion = "later"
+node_key = "ua_comment"
+later = "Core checks for unsafe characters and the total length"
+note = "each -> ua_comment (repeatable, rbitcoin:crates/rbitcoin-node/src/config.rs:1862)"
+
+["-acceptnonstdtxn"]
+owner = "node"
+disposition = "refused"
+requirement = "LA-041"
+default = false
+reason = "the node has no such switch"
+note = "the node has no such switch. Conformance: accepted-no-effect, as the node's adapter does"
+
+["-incrementalrelayfee"]
+owner = "node"
+disposition = "refused"
+requirement = "LA-041"
+default_varies = true
+reason = "the node's incremental relay fee cannot be set"
+note = "the wallet follows 03 WE-030"
+
+["-dustrelayfee"]
+owner = "node"
+disposition = "refused"
+requirement = "LA-041"
+default_varies = true
+reason = "the node does not enforce a dust limit"
+note = "the node does not enforce dust; the wallet follows WE-030"
+
+["-acceptstalefeeestimates"]
+owner = "node"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default = false
+
+["-bytespersigop"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+default = 20
+mapping = "bytespersigop"
+conversion = "int"
+node_key = "bytes_per_sigop"
+note = "bytes_per_sigop (rbitcoin:crates/rbitcoin-node/src/config.rs:1956)"
+
+["-datacarrier"]
+owner = "node"
+disposition = "refused"
+requirement = "LA-041"
+default = true
+reason = "the node enforces no data-carrier limit"
+note = "the node enforces no data-carrier cap (rbitcoin:docs/rpc.md:177)"
+
+["-datacarriersize"]
+owner = "node"
+disposition = "refused"
+requirement = "LA-041"
+default = 100000
+reason = "the node enforces no data-carrier limit"
+note = "as above"
+
+["-permitbaremultisig"]
+owner = "node"
+disposition = "refused"
+requirement = "LA-041"
+default = true
+reason = "the node has no bare-multisig switch"
+note = "the node has no bare-multisig gate (rbitcoin:docs/rpc.md:177)"
+
+["-minrelaytxfee"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+default_varies = true
+mapping = "minrelaytxfee"
+conversion = "later"
+node_key = "min_relay_tx_fee"
+later = "Core parses and checks the amount"
+note = "min_relay_tx_fee, BTC/kvB (rbitcoin:crates/rbitcoin-node/src/config.rs:1928)"
+
+["-txsendrate"]
+owner = "node"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default = 14
+
+["-privatebroadcast"]
+owner = "node"
+disposition = "refused"
+requirement = "LA-042"
+default = false
+reason = "the node has no private broadcast"
+note = "a privacy feature the node lacks"
+
+["-whitelistforcerelay"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+default = false
+mapping = "whitelistforcerelay"
+conversion = "bool"
+node_key = "net_permission_force_relay"
+note = "net_permission_force_relay"
+
+["-whitelistrelay"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+default = true
+mapping = "whitelistrelay"
+conversion = "bool"
+node_key = "net_permission_relay"
+note = "net_permission_relay"
+
+["-blockmaxweight"]
+owner = "node"
+disposition = "refused"
+requirement = "LA-041"
+default = 4000000
+reason = "the node has nothing that does this"
+
+["-blockreservedweight"]
+owner = "node"
+disposition = "refused"
+requirement = "LA-041"
+default = 8000
+reason = "the node has nothing that does this"
+
+["-blockmintxfee"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+default_varies = true
+mapping = "blockmintxfee"
+conversion = "later"
+node_key = "block_min_tx_fee"
+later = "Core parses the amount"
+note = "block_min_tx_fee"
+
+["-blockversion"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+mapping = "blockversion"
+conversion = "later"
+node_key = "block_version"
+later = "Core applies it on regtest only"
+note = "block_version"
+
+["-rest"]
+owner = "edge"
+disposition = "refused"
+requirement = "LA-041"
+default = false
+reason = "the REST interface is not served yet"
+note = "not served at M0"
+
+["-rpcallowip"]
+owner = "edge"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-rpcauth"]
+owner = "edge"
+disposition = "emulated"
+requirement = "LA-027"
+
+["-rpcbind"]
+owner = "edge"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-rpcdoccheck"]
+owner = "edge"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
+default_varies = true
+
+["-rpccookiefile"]
+owner = "edge"
+disposition = "emulated"
+requirement = "LA-040"
+note = "core:src/rpc/request.cpp:86-101"
+
+["-rpccookieperms"]
+owner = "edge"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-rpcmaxconnections"]
+owner = "edge"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-rpcpassword"]
+owner = "edge"
+disposition = "emulated"
+requirement = "LA-027"
+
+["-rpcport"]
+owner = "edge"
+disposition = "emulated"
+requirement = "LA-040"
+note = "core:src/chainparamsbase.cpp:40-55"
+
+["-rpcservertimeout"]
+owner = "edge"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-rpcthreads"]
+owner = "edge"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-rpcuser"]
+owner = "edge"
+disposition = "emulated"
+requirement = "LA-027"
+
+["-rpcwhitelist"]
+owner = "edge"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-rpcwhitelistdefault"]
+owner = "edge"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-rpcworkqueue"]
+owner = "edge"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-server"]
+owner = "launcher+edge"
+disposition = "emulated"
+requirement = "LA-009"
+note = "0: no RPC listener, no cookie"
+
+["-daemon"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-003"
+note = "LA-003"
+
+["-daemonwait"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-003"
+note = "LA-003"
+
+["-debuglogfile"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-004"
+
+["-debug"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-040"
+note = "Core's category list and error Unsupported logging category %s=%s. (core:src/init/common.cpp:81-107, texts at :93, :100). 1/all also sets the node's log_level=debug"
+
+["-debugexclude"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-logips"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-loglevel"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-040"
+note = "a global trace with -debug sets the node's log_level=trace"
+
+["-logtimestamps"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-logthreadnames"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-logsourcelocations"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-logtimemicros"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-loglevelalways"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-logratelimit"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-printtoconsole"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-007"
+note = "stdout"
+
+["-shrinkdebugfile"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-040"
+note = "keep the last 10 MB once over 11 MB (core:src/logging.cpp:519-545)"
+
+["-chain"]
+owner = "launcher"
+disposition = "mapped"
+requirement = "LA-043"
+default = "main"
+mapping = "chain"
+conversion = "chain"
+node_key = "network"
+note = "network: main -> mainnet, test -> testnet, testnet4, signet, regtest (rbitcoin:crates/rbitcoin-primitives/src/lib.rs:249-261)"
+
+["-regtest"]
+owner = "launcher"
+disposition = "mapped"
+requirement = "LA-043"
+default = false
+mapping = "regtest"
+conversion = "chain"
+node_key = "network"
+note = "as -chain=regtest"
+
+["-testactivationheight"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+mapping = "testactivationheight"
+conversion = "later"
+node_key = "test_activation_height"
+later = "Core checks name and height"
+note = "test_activation_height (rbitcoin:crates/rbitcoin-node/src/config.rs:1863)"
+
+["-testnet"]
+owner = "launcher"
+disposition = "mapped"
+requirement = "LA-043"
+default = false
+mapping = "testnet"
+conversion = "chain"
+node_key = "network"
+note = "as -chain=test"
+
+["-testnet4"]
+owner = "launcher"
+disposition = "mapped"
+requirement = "LA-043"
+default = false
+mapping = "testnet4"
+conversion = "chain"
+node_key = "network"
+note = "as -chain=testnet4"
+
+["-vbparams"]
+owner = "node"
+disposition = "refused"
+requirement = "LA-041"
+reason = "the node has no key for it"
+note = "no node key"
+
+["-signet"]
+owner = "launcher"
+disposition = "mapped"
+requirement = "LA-043"
+default = false
+mapping = "signet"
+conversion = "chain"
+node_key = "network"
+note = "as -chain=signet"
+
+["-signetchallenge"]
+owner = "node"
+disposition = "mapped"
+requirement = "LA-043"
+mapping = "signetchallenge"
+conversion = "later"
+node_key = "signet_challenge"
+later = "read on signet only; one hex value (checked at start already)"
+note = "signet_challenge; more than one value is Core's error (core:src/chainparams.cpp:105-111)"
+
+["-signetseednode"]
+owner = "node"
+disposition = "refused"
+requirement = "LA-041"
+reason = "the node has no seed source of this kind; its seed_node is a different thing"
+note = "Core uses it as a seed source; the node's seed_node is not the same thing"
+
+["-addresstype"]
+owner = "walletd"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-avoidpartialspends"]
+owner = "walletd"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-changetype"]
+owner = "walletd"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-consolidatefeerate"]
+owner = "walletd"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-disablewallet"]
+owner = "launcher"
+disposition = "emulated"
+requirement = "LA-201"
+note = "rbw-walletd is not started; the edge answers wallet methods as Core does with no wallet component"
+
+["-discardfee"]
+owner = "walletd"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-fallbackfee"]
+owner = "walletd"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-keypool"]
+owner = "walletd"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-maxapsfee"]
+owner = "walletd"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-maxtxfee"]
+owner = "walletd"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-mintxfee"]
+owner = "walletd"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-signer"]
+owner = "launcher+walletd"
+disposition = "emulated"
+requirement = "LA-125"
+note = "runs only in the broker (section 7)"
+
+["-spendzeroconfchange"]
+owner = "walletd"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-txconfirmtarget"]
+owner = "walletd"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-wallet"]
+owner = "walletd"
+disposition = "emulated"
+requirement = "LA-201"
+note = "loaded at start (D16)"
+
+["-walletbroadcast"]
+owner = "walletd"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-walletdir"]
+owner = "walletd"
+disposition = "emulated"
+requirement = "LA-202"
+
+["-walletnotify"]
+owner = "launcher+walletd"
+disposition = "emulated"
+requirement = "LA-124"
+note = "section 7"
+
+["-walletrbf"]
+owner = "walletd"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-unsafesqlitesync"]
+owner = "walletd"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-walletrejectlongchains"]
+owner = "walletd"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-walletcrosschain"]
+owner = "walletd"
+disposition = "emulated"
+requirement = "LA-040"
+
+["-ipcbind"]
+registered = false
+requirement = "LA-040"
+note = "bitcoind does not register it (core:src/init.cpp:751-753): Invalid parameter"

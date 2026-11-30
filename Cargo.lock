@@ -69,6 +69,7 @@ dependencies = [
 name = "rbw-launcher-core"
 version = "0.0.1"
 dependencies = [
+ "bitcoin_hashes",
  "rbw-args",
  "rbw-coreutil",
  "rbw-json",
