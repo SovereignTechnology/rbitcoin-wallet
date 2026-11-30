@@ -78,13 +78,15 @@
 //! `flock`, the `network` marker, `rpc.token`, `rpc.sock`, `run/health.addr`, `run/rpc.addr`), refuses
 //! what the node refuses with the node's texts and exit statuses (an unknown conf key, a held lock,
 //! another network's datadir), and writes `fake-node.started` with its arguments and the names of its
-//! environment variables. It stops on its `stop` RPC and when the file `fake-node.stop` appears in its
-//! datadir; both honour the script's exit delay and exit status. It has no signal handler: SIGTERM
-//! ends it by the signal's default action, at once, with no delay, no exit status of its own and its
-//! listeners simply gone. A test can therefore see that and when the launcher signalled the node, and
-//! that it was not SIGKILL, but not what the launcher does while a node takes its time to stop after
-//! SIGTERM, nor what it does with the node's exit status after SIGTERM. [`fake_node_main`] says where
-//! the handler goes once the workspace has a crate for it.
+//! environment variables. It stops on its `stop` RPC, when the file `fake-node.stop` appears in its
+//! datadir, and on each of the five signals the node takes as a request to stop (SIGTERM, SIGINT,
+//! SIGHUP, SIGUSR1, SIGUSR2; `rbitcoin:crates/rbitcoin-node/src/run.rs:170-229`). Every one of these
+//! honours the script's exit delay and exit status, with the listeners up until the end, and is noted
+//! in `fake-node.stopped`: why it stopped (for a signal, which one) and, after the delay, the exit
+//! status. So a test can see that the launcher sent SIGTERM and no other signal, that it waited while
+//! the node took its time, and what it made of the node's exit status. A fake that is killed outright
+//! (SIGKILL) notes nothing. `signal-hook` registers the handlers: this crate is test support and is
+//! never linked into a product binary (`deps/*.allow` is the proof).
 
 mod fake_node;
 mod health;
@@ -100,7 +102,7 @@ pub use health::FakeHealth;
 pub use locate::{fake_node_example_name, install_fake_node, locate_fake_node};
 pub use node_main::{
     FAKE_NODE_DEFAULT_VERSION, PINNED_NODE_VERSION, STARTED_FILE_NAME, STOP_FILE_NAME,
-    fake_node_main,
+    STOPPED_FILE_NAME, fake_node_main,
 };
 pub use reply::ReplyStyle;
 pub use script::NodeScript;

@@ -1,14 +1,24 @@
 # The normal dependency tree of the `rbw-launcher` binary (spec/06 SE-061), checked by tools/check-deps.sh.
 # One crate per line, sorted. First-party crates are the workspace's own.
 #
-# bitflags        the flag types of rustix (file modes); pulled in by rustix
-# linux-raw-sys   the Linux system call numbers and structures rustix calls with; pulled in by rustix
-# rustix          safe system calls: the POSIX fcntl lock on Core's `.lock` files, umask
+# bitflags              the flag types of rustix (file modes); pulled in by rustix
+# errno                 reading and restoring `errno` around a signal handler; pulled in by signal-hook-registry
+# libc                  the C library's signal numbers and `sigaction`; pulled in by signal-hook and its registry
+# linux-raw-sys         the Linux system call numbers and structures rustix calls with; pulled in by rustix
+# rustix                safe system calls: the POSIX fcntl lock on Core's `.lock` files, umask, the node's
+#                       parent-death signal and SIGTERM, a pipe read without blocking
+# signal-hook           signal handlers that set a flag: SIGTERM, SIGINT and SIGHUP (spec/07 LA-006)
+# signal-hook-registry  the one process-wide table of signal actions behind signal-hook; pulled in by it
 bitflags
+errno
+libc
 linux-raw-sys
 rbw-args
 rbw-coreutil
+rbw-http
 rbw-json
 rbw-launcher
 rbw-launcher-core
 rustix
+signal-hook
+signal-hook-registry

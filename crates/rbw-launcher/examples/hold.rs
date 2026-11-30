@@ -1,9 +1,9 @@
 //! The launcher with a stand-in for its child processes, for this crate's spawn tests: where the product
-//! would start the node and the edge (`Children`, the seam of step S9 in `docs/m0-plan.md`) this one waits,
-//! holding the locks and the pid file, until a file named `rbw-hold-release` appears in the chain's data
-//! directory, or fails as a child would when one named `rbw-hold-fail` does. It is an example, not a
-//! binary of the package, so the product never carries it; it reads no input of its own, and the
-//! launcher's standard input stays free for whatever a later step needs it for.
+//! starts the node (`Children`, the seam of step S9 in `docs/m0-plan.md`) this one waits, holding the
+//! locks and the pid file, until a file named `rbw-hold-release` appears in the chain's data directory or
+//! a signal asks for shutdown, or fails as a child would when a file named `rbw-hold-fail` appears. It is
+//! an example, not a binary of the package, so the product never carries it; it reads no input of its
+//! own, and the launcher's standard input stays free for whatever a later step needs it for.
 
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -20,7 +20,7 @@ impl Children for HoldUntilReleased {
         // A test that dies must not leave this process behind for good.
         let deadline = Instant::now() + Duration::from_secs(300);
         while Instant::now() < deadline {
-            if release.exists() {
+            if release.exists() || context.signals.stop_requested() {
                 return Ok(());
             }
             if fail.exists() {

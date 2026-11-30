@@ -1,0 +1,656 @@
+//! Managed mode: `rbitcoin-node` as a child of the launcher (`spec/07-launcher.md` section 4.2, LA-060 to
+//! LA-072; step S10 of `docs/m0-plan.md`). [`ManagedNode`] is the [`Children`] of the product.
+//!
+//! # The sequence
+//!
+//! [`Children::run`], from the seam of the start sequence, is [`ManagedNode::start`] (steps 1 to 6) and
+//! then [`ManagedNode::watch`] in a loop (step 7); step S14 calls the two itself, with the edge between:
+//!
+//! 1. The node binary: `-rbwnodebin`, else `rbitcoin-node` beside the launcher's executable. `PATH` is
+//!    never searched (section 2.4).
+//! 2. `<node> --version`, and the key table of the release it names (LA-060).
+//! 3. The node's data directory `<net datadir>/rbitcoin/` (decision D5, LA-065), the place of its socket
+//!    (LA-063), and `rbw-node.conf` (LA-061).
+//! 4. A test-bind of the TCP addresses the node is told to listen on (LA-072).
+//! 5. `node.log` (decision D17, LA-066), then the node itself, through the shim of the module `exec`
+//!    (LA-062, LA-070).
+//! 6. The wait for `run/health.addr` and for the first answer of `/healthz` (LA-064, LA-067). With that
+//!    the node is up and [`ManagedNode::link`] says where it is; whether it is serving is the edge's to
+//!    judge (step S14).
+//! 7. The watch: until a signal asks for shutdown (LA-006) or the node exits, which it must not do by
+//!    itself (LA-068). The launcher never starts it again.
+//!
+//! [`Children::stop`], between Core's two shutdown lines, in the order of LA-010: the node gets SIGTERM
+//! and all the time it needs (LA-069); then the cookie's place (none is written before step S14); then
+//! the socket directory, if the launcher made one. The pid file is the start sequence's, after this.
+//!
+//! # Threads and locks
+//!
+//! There are none. Everything here runs on the launcher's main thread, which also is the thread whose
+//! end the node's parent-death signal follows. The signal handlers set flags; the loops below look at
+//! the flags and at the node every [`POLL`], and the only blocking calls are short and bounded: one
+//! health request (two seconds at most) and the version check (ten).
+
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom};
+use std::net::{SocketAddr, TcpListener};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ExitStatus};
+use std::time::{Duration, Instant};
+
+use rbw_args::ArgsManager;
+
+use crate::exec::{self, ProbeError};
+use crate::files::sys_error_string;
+use crate::health::{file_id, is_alive, progress, read_listener_addr};
+use crate::log::{Level, shrink_debug_file};
+use crate::node_conf::{
+    NODE_CONF_NAME, NODE_DATADIR_NAME, NodeEndpoints, SocketDir, conf_lines, ensure_node_datadir,
+    make_socket_dir, remove_socket_dir, render, socket_path_fits, tcp_listeners, write_private,
+};
+use crate::node_keys::{NodeKeyTable, parse_version_line};
+use crate::start::{Children, StartContext};
+
+/// How often the launcher looks at its signals and at the node.
+const POLL: Duration = Duration::from_millis(25);
+
+/// How long the node may take from its start to the first answer of its health listener. The node binds
+/// that listener before it takes its lock or opens its store
+/// (`rbitcoin:crates/rbitcoin-node/src/run.rs:558-570`), so this does not depend on catch-up.
+const START_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How often a running node is asked whether it is alive, and how often a node that takes its time to
+/// stop is reported (LA-069).
+const REPORT_INTERVAL: Duration = Duration::from_secs(10);
+
+/// The node's log in its data directory (decision D17).
+const NODE_LOG_NAME: &str = "node.log";
+
+/// How much of the end of the node's log is searched for `Error:` lines, and how many are relayed.
+const ERROR_TAIL: u64 = 64 * 1024;
+const ERROR_LINES: usize = 4;
+
+/// Where the managed node is: what the edge is handed to reach it (LA-067; step S14).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NodeLink {
+    /// The node's unix RPC socket: `<node datadir>/rpc.sock`, or the one in the private directory the
+    /// launcher made when that path is too long (LA-063).
+    pub rpc_socket: PathBuf,
+    /// The node's health listener, as it published it in `run/health.addr` (LA-064).
+    pub health: SocketAddr,
+}
+
+/// The node as the launcher's child: the [`Children`] of managed mode (LA-060 to LA-072). See the module
+/// documentation for the sequence.
+#[derive(Debug, Default)]
+pub struct ManagedNode {
+    /// The node, from its start until it has been waited for.
+    child: Option<Child>,
+    link: Option<NodeLink>,
+    /// The socket directory the launcher made and has to remove.
+    socket_dir: Option<SocketDir>,
+    log_path: PathBuf,
+    /// The length `node.log` had when this run opened it.
+    log_start: u64,
+    /// Whether the node answered `/healthz` when it was last asked, and when that was.
+    alive: bool,
+    asked: Option<Instant>,
+}
+
+/// What one look at the signals and the node found.
+enum Tick {
+    Continue,
+    /// SIGTERM or SIGINT arrived.
+    Stop,
+    /// The node is gone, with this status.
+    Exited(ExitStatus),
+}
+
+fn cat(parts: &[&[u8]]) -> Vec<u8> {
+    parts.concat()
+}
+
+fn bytes(path: &Path) -> &[u8] {
+    path.as_os_str().as_bytes()
+}
+
+/// An exit status in words: `exit status 1`, `signal 9`.
+fn describe(status: ExitStatus) -> String {
+    match (status.code(), status.signal()) {
+        (Some(code), _) => format!("exit status {code}"),
+        (None, Some(signal)) => format!("signal {signal}"),
+        (None, None) => "an unknown status".to_owned(),
+    }
+}
+
+/// The node binary (section 2.4): `-rbwnodebin`, made absolute against the current directory as
+/// `-datadir` is, else `rbitcoin-node` in the directory of the launcher's own executable.
+fn node_binary(args: &ArgsManager) -> Result<PathBuf, Vec<u8>> {
+    if args.is_arg_set("-rbwnodebin") {
+        let given = args
+            .get_path_arg("-rbwnodebin", Path::new(""))
+            .map_err(|error| error.as_bytes().to_vec())?;
+        return match std::path::absolute(&given) {
+            Ok(path) if !given.as_os_str().is_empty() => Ok(path),
+            _ => Err(b"-rbwnodebin must be the path of the rbitcoin-node binary".to_vec()),
+        };
+    }
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|own| Some(own.parent()?.join("rbitcoin-node")));
+    beside.ok_or_else(|| {
+        b"Cannot tell where the launcher's own executable is, to find rbitcoin-node beside it. Specify -rbwnodebin."
+            .to_vec()
+    })
+}
+
+/// Runs `<node> --version` and gives the key table of the release it names (LA-060).
+fn check_version(node: &Path) -> Result<NodeKeyTable, Vec<u8>> {
+    let named =
+        |before: &str, after: &str| cat(&[before.as_bytes(), bytes(node), after.as_bytes()]);
+    let output = match exec::node_version_output(node) {
+        Ok(output) => output,
+        Err(ProbeError::Start(error)) => {
+            let reason = format!("': {}", sys_error_string(&error));
+            return Err(named("Unable to start rbitcoin-node '", &reason));
+        }
+        Err(ProbeError::TimedOut) => {
+            return Err(named("'", "' did not answer --version in time"));
+        }
+        Err(ProbeError::Failed(status)) => {
+            let how = format!("' --version failed ({})", describe(status));
+            return Err(named("'", &how));
+        }
+    };
+    let Some(version) = parse_version_line(&output) else {
+        return Err(named(
+            "'",
+            "' is not rbitcoin-node: --version did not print one line 'rbitcoin-node <version>'",
+        ));
+    };
+    NodeKeyTable::for_version(version)
+        .ok_or_else(|| format!("rbitcoin-node {version} is not a supported version").into_bytes())
+}
+
+/// `-rbwnoderpcport` (section 2.4, LA-063): a port from 1 to 65535. The error has Core's text for a bad
+/// port (`core:src/common/messages.cpp:150`).
+fn node_rpc_port(args: &ArgsManager) -> Result<Option<u16>, Vec<u8>> {
+    const OPTION: &str = "-rbwnoderpcport";
+    if !args.is_arg_set(OPTION) || args.is_arg_negated(OPTION) {
+        return Ok(None);
+    }
+    let value = args
+        .get_arg_or(OPTION, "")
+        .map_err(|error| error.as_bytes().to_vec())?;
+    let port = std::str::from_utf8(&value)
+        .ok()
+        .and_then(rbw_coreutil::to_integral::<u16>)
+        .filter(|port| *port != 0);
+    match port {
+        Some(port) => Ok(Some(port)),
+        None => Err(cat(&[
+            b"Invalid port specified in -rbwnoderpcport: '",
+            &value,
+            b"'",
+        ])),
+    }
+}
+
+/// Binds and releases each address, so that a busy port fails the start now and not when the node gets
+/// to it, which can be after catch-up (LA-072). The errors have Core's texts
+/// (`core:src/net.cpp:3436`, `:3438`).
+fn test_bind(addresses: &[SocketAddr], client_name: &str) -> Result<(), Vec<u8>> {
+    for address in addresses {
+        if let Err(error) = TcpListener::bind(address) {
+            let text = if error.kind() == std::io::ErrorKind::AddrInUse {
+                format!(
+                    "Unable to bind to {address} on this computer. {client_name} is probably already running."
+                )
+            } else {
+                format!(
+                    "Unable to bind to {address} on this computer (bind returned error {})",
+                    sys_error_string(&error)
+                )
+            };
+            return Err(text.into_bytes());
+        }
+    }
+    Ok(())
+}
+
+/// The lines of the node's log that start with `Error:`, without that word, among what the node wrote
+/// from offset `from` on (LA-066). At most the last [`ERROR_TAIL`] bytes are searched and
+/// [`ERROR_LINES`] lines given, each cut to 512 bytes and with control characters replaced: it is
+/// another program's text.
+fn error_lines(log: &Path, from: u64) -> Vec<Vec<u8>> {
+    let Ok(mut file) = File::open(log) else {
+        return Vec::new();
+    };
+    let len = file.metadata().map_or(0, |metadata| metadata.len());
+    let start = from.max(len.saturating_sub(ERROR_TAIL));
+    if file.seek(SeekFrom::Start(start)).is_err() {
+        return Vec::new();
+    }
+    let mut tail = Vec::new();
+    let _ = file.take(ERROR_TAIL).read_to_end(&mut tail);
+    let mut lines = tail.split(|&byte| byte == b'\n');
+    if start > from {
+        // The search began inside a line.
+        lines.next();
+    }
+    lines
+        .filter_map(|line| line.strip_prefix(b"Error:"))
+        .map(|text| {
+            let text = text.trim_ascii();
+            let shown = text.get(..512).unwrap_or(text);
+            let printable = |&byte: &u8| {
+                if byte < 0x20 || byte == 0x7f {
+                    b'?'
+                } else {
+                    byte
+                }
+            };
+            shown.iter().map(printable).collect::<Vec<u8>>()
+        })
+        .filter(|text| !text.is_empty())
+        .take(ERROR_LINES)
+        .collect()
+}
+
+impl ManagedNode {
+    /// A node that is not started yet.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Where the node is, from the moment it is up until it is stopped (LA-067): what step S14 puts into
+    /// the edge's configuration.
+    pub fn link(&self) -> Option<&NodeLink> {
+        self.link.as_ref()
+    }
+
+    fn log_note(&self) -> Vec<u8> {
+        cat(&[b" Its log is ", bytes(&self.log_path), b"."])
+    }
+
+    /// One look at the signals and at the node. SIGHUP is acted on here and nowhere else: the log is
+    /// reopened, and nothing is passed on (LA-006). A request to shut down is looked for before the
+    /// node's exit: from then on how the node ends is for [`Self::stop_node`] to judge (LA-069), so that a
+    /// signal sent to the launcher and the node at once, as a service manager stops a whole unit, does
+    /// not make the node's orderly exit an unexpected one.
+    fn tick(&mut self, context: &mut StartContext<'_>) -> Result<Tick, Vec<u8>> {
+        if context.signals.take_reopen() {
+            context.reopen_log();
+        }
+        if context.signals.stop_requested() {
+            return Ok(Tick::Stop);
+        }
+        if let Some(child) = &mut self.child {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    self.child = None;
+                    return Ok(Tick::Exited(status));
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    let reason = sys_error_string(&error);
+                    return Err(format!("Cannot wait for rbitcoin-node: {reason}").into_bytes());
+                }
+            }
+        }
+        Ok(Tick::Continue)
+    }
+
+    /// Shutdown was asked for before the node was up. Core's line for a stop during its own start
+    /// (`core:src/init.cpp:1946`); the exit status is 0 there too (`:1947`, `core:src/bitcoind.cpp:286`).
+    fn interrupted(context: &mut StartContext<'_>) -> bool {
+        context.log(Level::Info, b"Shutdown requested. Exiting.");
+        false
+    }
+
+    /// Relays the `Error:` lines the node wrote in this run as init errors of the launcher, each with
+    /// the prefix that says whose it is (LA-011, LA-066).
+    fn relay_errors(&self, context: &mut StartContext<'_>) {
+        for line in error_lines(&self.log_path, self.log_start) {
+            context.init_error(&cat(&[b"rbitcoin-node: ", &line]));
+        }
+    }
+
+    /// The node ended although nobody told it to (LA-068). Its `Error:` lines are relayed as the
+    /// launcher's own init errors (LA-011, LA-066); what is returned is the last error's text, which
+    /// names how the node ended.
+    fn unexpected_exit(&self, context: &mut StartContext<'_>, status: ExitStatus) -> Vec<u8> {
+        self.relay_errors(context);
+        let how = format!("rbitcoin-node exited unexpectedly ({}).", describe(status));
+        cat(&[how.as_bytes(), &self.log_note()])
+    }
+
+    /// Step 3 of the module's sequence, in the chain's data directory `net` and the node's `datadir`.
+    /// Gives the conf file's path, the socket's path and the TCP addresses to test.
+    fn prepare(
+        &mut self,
+        context: &mut StartContext<'_>,
+        table: &NodeKeyTable,
+        net: &Path,
+        datadir: &Path,
+    ) -> Result<(PathBuf, PathBuf, Vec<SocketAddr>), Vec<u8>> {
+        ensure_node_datadir(datadir)?;
+        let default_socket = datadir.join("rpc.sock");
+        if !socket_path_fits(&default_socket) {
+            let place = make_socket_dir(context.runtime_dir).map_err(|error| {
+                let reason = sys_error_string(&error);
+                format!("Unable to make a directory for the socket of rbitcoin-node: {reason}")
+                    .into_bytes()
+            })?;
+            context.log(
+                Level::Info,
+                &cat(&[
+                    b"The node's socket is ",
+                    bytes(&place.socket),
+                    b": its data directory's path is too long for a unix socket",
+                ]),
+            );
+            self.socket_dir = Some(place);
+        }
+        let socket_override = self.socket_dir.as_ref().map(|place| place.socket.as_path());
+        let endpoints = NodeEndpoints {
+            datadir,
+            socket_override,
+            rpc_port: node_rpc_port(context.args)?,
+        };
+        let lines = conf_lines(&endpoints, context.chain, context.findings);
+        let content = render(table, &lines)?;
+        let conf = net.join(NODE_CONF_NAME);
+        write_private(&conf, &content).map_err(|error| {
+            let reason = sys_error_string(&error);
+            cat(&[b"Unable to write ", bytes(&conf), b": ", reason.as_bytes()])
+        })?;
+        let socket = socket_override.map_or(default_socket, Path::to_path_buf);
+        Ok((conf, socket, tcp_listeners(table, &lines)))
+    }
+
+    /// LA-069: SIGTERM, once, and then the wait, with no deadline. Every [`REPORT_INTERVAL`] the wait is
+    /// logged, with the node's `/progress` while its health listener still answers. The node's exit
+    /// status decides whether the shutdown completed: 0 does, and so does the end by SIGTERM itself of a
+    /// node that had no handler for it yet. A node that is found gone before it was signalled is judged
+    /// the same way: shutdown was asked for, and whoever asked may have told the node too.
+    fn stop_node(
+        &mut self,
+        context: &mut StartContext<'_>,
+        mut child: Child,
+    ) -> Result<(), Vec<u8>> {
+        let pid = child.id();
+        let mut signalled: Option<Instant> = None;
+        let mut reported = Instant::now();
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) => {}
+                Err(error) => {
+                    let reason = sys_error_string(&error);
+                    return Err(format!("Cannot wait for rbitcoin-node: {reason}").into_bytes());
+                }
+            }
+            if signalled.is_none() {
+                let line = match exec::terminate(&child) {
+                    Ok(()) => format!(
+                        "Stopping rbitcoin-node (pid {pid}): SIGTERM sent, waiting for it to exit"
+                    ),
+                    Err(error) => format!(
+                        "Unable to send SIGTERM to rbitcoin-node (pid {pid}): {}; waiting for it to exit",
+                        sys_error_string(&error)
+                    ),
+                };
+                context.log(Level::Info, line.as_bytes());
+                signalled = Some(Instant::now());
+                reported = Instant::now();
+            }
+            if context.signals.take_reopen() {
+                context.reopen_log();
+            }
+            if reported.elapsed() >= REPORT_INTERVAL {
+                reported = Instant::now();
+                let waited = signalled.map_or(0, |since| since.elapsed().as_secs());
+                let mut line =
+                    format!("Still waiting for rbitcoin-node to stop ({waited} s)").into_bytes();
+                if let Some(body) = self.link.as_ref().and_then(|link| progress(link.health)) {
+                    line.extend_from_slice(b": ");
+                    line.extend_from_slice(body.get(..512).unwrap_or(&body));
+                }
+                context.log(Level::Info, &line);
+            }
+            std::thread::sleep(POLL);
+        };
+        if status.success() {
+            let line: &[u8] = match signalled {
+                Some(_) => b"rbitcoin-node stopped",
+                None => b"rbitcoin-node had stopped already",
+            };
+            context.log(Level::Info, line);
+            Ok(())
+        } else if status.signal() == Some(signal_hook::consts::SIGTERM) {
+            // The signal found the node, or the shim before it, without a handler yet: it ended on
+            // request all the same, and Core's exit status for a stop during the start is 0.
+            context.log(
+                Level::Info,
+                b"rbitcoin-node was ended by SIGTERM before it handled the signal",
+            );
+            Ok(())
+        } else {
+            self.relay_errors(context);
+            let how = format!("rbitcoin-node did not stop cleanly ({}).", describe(status));
+            Err(cat(&[how.as_bytes(), &self.log_note()]))
+        }
+    }
+}
+
+impl ManagedNode {
+    /// How often [`Self::watch`] is to be called.
+    pub const POLL: Duration = POLL;
+
+    /// Steps 1 to 6 of the module's sequence: from the node binary to the node being up (LA-060 to
+    /// LA-067, LA-070, LA-072). `Ok(true)` when it is up, and [`Self::link`] then says where it is;
+    /// `Ok(false)` when shutdown was asked for before that, whether or not the node was started by
+    /// then; `Err` with the text of the init error. Whatever it returns, [`Children::stop`] has to
+    /// follow: the node may be running.
+    pub fn start(&mut self, context: &mut StartContext<'_>) -> Result<bool, Vec<u8>> {
+        if context.signals.stop_requested() {
+            return Ok(Self::interrupted(context));
+        }
+        // Steps 1 and 2 (LA-060).
+        let node = node_binary(context.args)?;
+        let table = check_version(&node)?;
+        let using = format!("Using rbitcoin-node {} at ", table.version());
+        context.log(Level::Info, &cat(&[using.as_bytes(), bytes(&node)]));
+
+        // Steps 3 and 4 (LA-061, LA-063, LA-065, LA-072).
+        // The node is told absolute paths: the chain's data directory is one but for a relative `HOME`.
+        let net = std::path::absolute(context.datadir_net)
+            .unwrap_or_else(|_| context.datadir_net.to_path_buf());
+        let datadir = net.join(NODE_DATADIR_NAME);
+        let (conf, socket, listeners) = self.prepare(context, &table, &net, &datadir)?;
+        test_bind(&listeners, context.client_name)?;
+
+        // Step 5 (LA-066, LA-062, LA-070).
+        self.log_path = datadir.join(NODE_LOG_NAME);
+        if context.shrink_logs
+            && let Some(warning) = shrink_debug_file(&self.log_path)
+        {
+            context.log(Level::Warning, warning.as_bytes());
+        }
+        let opened = OpenOptions::new()
+            .append(true)
+            .create(true)
+            .mode(0o600)
+            .open(&self.log_path)
+            .and_then(|file| Ok((file.metadata()?.len(), file)));
+        let (log_start, log) = opened.map_err(|error| {
+            let reason = sys_error_string(&error);
+            cat(&[
+                b"Could not open the node log file ",
+                bytes(&self.log_path),
+                b": ",
+                reason.as_bytes(),
+            ])
+        })?;
+        self.log_start = log_start;
+        // The node does not remove the file of its last run: only a new one counts.
+        let published = datadir.join("run").join("health.addr");
+        let stale = file_id(&published);
+        if context.signals.stop_requested() {
+            // Asked to stop while the node's version was read: it is not started at all.
+            return Ok(Self::interrupted(context));
+        }
+        let child = exec::spawn_node(&node, &conf, log).map_err(|error| {
+            let reason = sys_error_string(&error);
+            format!("Unable to start rbitcoin-node: {reason}").into_bytes()
+        })?;
+        let started = format!("Started rbitcoin-node (pid {}).", child.id());
+        self.child = Some(child);
+        context.log(Level::Info, &cat(&[started.as_bytes(), &self.log_note()]));
+
+        // Step 6 (LA-064, LA-067).
+        let begun = Instant::now();
+        let mut announced = None;
+        let health = loop {
+            match self.tick(context)? {
+                Tick::Stop => return Ok(Self::interrupted(context)),
+                Tick::Exited(status) => return Err(self.unexpected_exit(context, status)),
+                Tick::Continue => {}
+            }
+            if announced.is_none() && file_id(&published).is_some_and(|id| Some(id) != stale) {
+                announced = read_listener_addr(&published);
+            }
+            if let Some(address) = announced
+                && is_alive(address)
+            {
+                break address;
+            }
+            if begun.elapsed() >= START_TIMEOUT {
+                let what = match announced {
+                    None => "rbitcoin-node did not publish its health address in time.".to_owned(),
+                    Some(address) => {
+                        format!("rbitcoin-node does not answer /healthz at {address}.")
+                    }
+                };
+                return Err(cat(&[what.as_bytes(), &self.log_note()]));
+            }
+            std::thread::sleep(POLL);
+        };
+        let up = format!("rbitcoin-node is up: health listener {health}, RPC socket ");
+        context.log(Level::Info, &cat(&[up.as_bytes(), bytes(&socket)]));
+        self.link = Some(NodeLink {
+            rpc_socket: socket,
+            health,
+        });
+        (self.alive, self.asked) = (true, Some(Instant::now()));
+        Ok(true)
+    }
+
+    /// Step 7 of the module's sequence, one look: `Ok(true)` while the node runs and nothing asks for
+    /// shutdown, `Ok(false)` once SIGTERM or SIGINT has arrived (LA-006), `Err` with the error's text
+    /// when the node has exited by itself (LA-068). Every ten seconds the node is asked whether it is
+    /// alive (LA-067); a change is logged, and nothing else is done about it: the launcher neither
+    /// restarts nor kills a node. Call this every [`Self::POLL`].
+    pub fn watch(&mut self, context: &mut StartContext<'_>) -> Result<bool, Vec<u8>> {
+        match self.tick(context)? {
+            Tick::Stop => return Ok(false),
+            Tick::Exited(status) => return Err(self.unexpected_exit(context, status)),
+            Tick::Continue => {}
+        }
+        let due = self
+            .asked
+            .is_none_or(|asked| asked.elapsed() >= REPORT_INTERVAL);
+        if let Some(health) = self.link.as_ref().map(|link| link.health)
+            && due
+        {
+            self.asked = Some(Instant::now());
+            let answers = is_alive(health);
+            if answers != self.alive {
+                let (level, what) = if answers {
+                    (Level::Info, "answers /healthz again")
+                } else {
+                    (Level::Warning, "does not answer /healthz")
+                };
+                context.log(
+                    level,
+                    format!("rbitcoin-node {what} at {health}").as_bytes(),
+                );
+            }
+            self.alive = answers;
+        }
+        Ok(true)
+    }
+}
+
+impl Children for ManagedNode {
+    fn run(&mut self, context: &mut StartContext<'_>) -> Result<(), Vec<u8>> {
+        if !self.start(context)? {
+            return Ok(());
+        }
+        while self.watch(context)? {
+            std::thread::sleep(POLL);
+        }
+        Ok(())
+    }
+
+    fn stop(&mut self, context: &mut StartContext<'_>) -> Result<(), Vec<u8>> {
+        // LA-010 (4): the node. Steps (1) to (3), the notify hooks, the edge and the wallets, are later
+        // steps' parts and come before this.
+        let stopped = match self.child.take() {
+            Some(child) => self.stop_node(context, child),
+            None => Ok(()),
+        };
+        self.link = None;
+        // LA-010 (5): the cookie file would be deleted here; none is written yet (step S14).
+        if let Some(place) = self.socket_dir.take()
+            && let Err(error) = remove_socket_dir(&place)
+        {
+            let reason = sys_error_string(&error);
+            context.log(
+                Level::Warning,
+                &cat(&[
+                    b"Unable to remove the socket directory ",
+                    bytes(&place.dir),
+                    b": ",
+                    reason.as_bytes(),
+                ]),
+            );
+        }
+        stopped
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn an_exit_status_is_put_in_words() {
+        assert_eq!(describe(ExitStatus::from_raw(0)), "exit status 0");
+        assert_eq!(describe(ExitStatus::from_raw(3 << 8)), "exit status 3");
+        assert_eq!(describe(ExitStatus::from_raw(9)), "signal 9");
+        assert_eq!(describe(ExitStatus::from_raw(15)), "signal 15");
+    }
+
+    #[test]
+    fn a_busy_port_fails_the_test_bind_with_cores_text() {
+        // core:src/net.cpp:3436
+        let held = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = held.local_addr().unwrap();
+        assert_eq!(
+            String::from_utf8(test_bind(&[address], "rbitcoin-wallet").unwrap_err()).unwrap(),
+            format!(
+                "Unable to bind to {address} on this computer. rbitcoin-wallet is probably already running."
+            )
+        );
+        drop(held);
+        assert_eq!(test_bind(&[address], "rbitcoin-wallet"), Ok(()));
+        assert_eq!(test_bind(&[], "rbitcoin-wallet"), Ok(()));
+    }
+}

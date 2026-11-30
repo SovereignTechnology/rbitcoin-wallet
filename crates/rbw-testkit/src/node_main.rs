@@ -8,7 +8,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -35,6 +35,22 @@ pub const STOP_FILE_NAME: &str = "fake-node.stop";
 /// `arg <argument>` line per argument after the program name, and one `env <NAME>` line per
 /// environment variable (the name only).
 pub const STARTED_FILE_NAME: &str = "fake-node.started";
+
+/// The file in the datadir where the fake writes how it stopped: a line `reason signal <n>`,
+/// `reason stop file` or `reason rpc stop` when it notices that it is to stop, and a line `exit <status>`
+/// after the script's exit delay, just before the process ends with that status. A fake that is killed
+/// outright writes neither.
+pub const STOPPED_FILE_NAME: &str = "fake-node.stopped";
+
+/// The signals the node takes as a request to stop: SIGTERM, SIGINT, SIGHUP, SIGUSR1 and SIGUSR2
+/// (`rbitcoin:crates/rbitcoin-node/src/run.rs:170-229`).
+const STOP_SIGNALS: [i32; 5] = [
+    signal_hook::consts::SIGTERM,
+    signal_hook::consts::SIGINT,
+    signal_hook::consts::SIGHUP,
+    signal_hook::consts::SIGUSR1,
+    signal_hook::consts::SIGUSR2,
+];
 
 /// How often the fake looks for a reason to stop.
 const POLL: Duration = Duration::from_millis(20);
@@ -508,8 +524,20 @@ fn pause(wait: Duration, stop: &dyn Fn() -> bool) -> bool {
     }
 }
 
-/// Runs the node from its conf file to its exit status.
-fn run(args: &[OsString], terminate: &AtomicBool) -> Result<u8, Exit> {
+/// Appends a line to [`STOPPED_FILE_NAME`].
+fn note_stopped(datadir: &Path, line: &str) {
+    let file = OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(datadir.join(STOPPED_FILE_NAME));
+    if let Ok(mut file) = file {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
+/// Runs the node from its conf file to its exit status. `terminate` holds the number of the last signal
+/// of [`STOP_SIGNALS`] that arrived, 0 while none has.
+fn run(args: &[OsString], terminate: &AtomicUsize) -> Result<u8, Exit> {
     let Some(conf_path) = parse_args(args)? else {
         return Ok(0);
     };
@@ -521,6 +549,8 @@ fn run(args: &[OsString], terminate: &AtomicBool) -> Result<u8, Exit> {
         .map_err(|e| Exit::run(format!("datadir error at {}: {e}", datadir.display())))?;
     let script = NodeScript::read_from(&datadir).map_err(|e| Exit(format!("error: {e}"), 2))?;
     let _ = write_started(&datadir, args);
+    // What an earlier run on this datadir noted is not this run's.
+    let _ = fs::remove_file(datadir.join(STOPPED_FILE_NAME));
     say(
         false,
         &format!("fake rbitcoin-node: started datadir={}", datadir.display()),
@@ -552,7 +582,7 @@ fn run(args: &[OsString], terminate: &AtomicBool) -> Result<u8, Exit> {
     }
 
     let stop_file = datadir.join(STOP_FILE_NAME);
-    let asked_to_stop = || terminate.load(Ordering::SeqCst) || stop_file.exists();
+    let asked_to_stop = || terminate.load(Ordering::SeqCst) != 0 || stop_file.exists();
 
     let mut nodes: Vec<FakeNode> = Vec::new();
     if conf.rpc && !pause(script.rpc_delay, &asked_to_stop) {
@@ -600,22 +630,26 @@ fn run(args: &[OsString], terminate: &AtomicBool) -> Result<u8, Exit> {
     }
 
     let reason = loop {
-        if terminate.load(Ordering::SeqCst) {
-            break "signal";
+        let signal = terminate.load(Ordering::SeqCst);
+        if signal != 0 {
+            break format!("signal {signal}");
         }
         if stop_file.exists() {
-            break "stop file";
+            break "stop file".to_owned();
         }
         if nodes.iter().any(FakeNode::stop_requested) {
-            break "rpc stop";
+            break "rpc stop".to_owned();
         }
         thread::sleep(POLL);
     };
     say(false, &format!("fake rbitcoin-node: stopping ({reason})"));
-    // The listeners stay up while the node takes its time, as the real one's do while it flushes.
+    note_stopped(&datadir, &format!("reason {reason}"));
+    // The listeners stay up while the node takes its time, as the real one's do while it flushes. A
+    // further signal changes nothing: the handlers stay in place.
     thread::sleep(script.exit_delay);
     drop(nodes);
     drop(health);
+    note_stopped(&datadir, &format!("exit {}", script.exit_code));
     Ok(script.exit_code)
 }
 
@@ -623,11 +657,19 @@ fn run(args: &[OsString], terminate: &AtomicBool) -> Result<u8, Exit> {
 /// exit status. `src/bin/rbitcoin-node.rs` is this call and nothing else, and so is the example that
 /// another crate adds to have the binary built for its own tests (see the crate documentation).
 pub fn fake_node_main() -> ExitCode {
-    // Step S10: when `signal-hook` is in the workspace, register this flag for SIGTERM, SIGINT,
-    // SIGHUP, SIGUSR1 and SIGUSR2 here (`signal_hook::flag::register`), the five signals the node
-    // takes as a request to stop (`rbitcoin:crates/rbitcoin-node/src/run.rs:170-229`). Until then
-    // nothing sets it and a signal ends the process by its default action.
-    let terminate = Arc::new(AtomicBool::new(false));
+    // The five signals the node takes as a request to stop set this to their number
+    // (`rbitcoin:crates/rbitcoin-node/src/run.rs:170-229`). Before this line a signal ends the process
+    // by its default action, as it ends the real node before its handler is installed.
+    let terminate = Arc::new(AtomicUsize::new(0));
+    for signal in STOP_SIGNALS {
+        let number = usize::try_from(signal).unwrap_or(usize::MAX);
+        if let Err(error) =
+            signal_hook::flag::register_usize(signal, Arc::clone(&terminate), number)
+        {
+            say(false, &format!("error: signal {signal}: {error}"));
+            return ExitCode::from(2);
+        }
+    }
     let args: Vec<OsString> = std::env::args_os().collect();
     match run(&args, &terminate) {
         Ok(code) => ExitCode::from(code),
@@ -635,5 +677,24 @@ pub fn fake_node_main() -> ExitCode {
             say(false, &line);
             ExitCode::from(code)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CONF_KEYS;
+
+    /// The fake knows exactly the keys of the node at the pin: the list that
+    /// `conformance/tools/gen_node_keys.py` reads from the node's source, which is also the launcher's
+    /// key table (`spec/07-launcher.md` LA-060). A pin bump that changes one list fails here until the
+    /// other follows.
+    #[test]
+    fn the_conf_keys_are_the_generated_list_of_the_pin() {
+        let generated: Vec<&str> =
+            include_str!("../../../conformance/data/rbitcoin-0e2d21f19/conf-keys.txt")
+                .lines()
+                .filter(|line| !line.is_empty() && !line.starts_with('#'))
+                .collect();
+        assert_eq!(generated, CONF_KEYS);
     }
 }

@@ -14,6 +14,7 @@ workspace = true
 rbw-coreutil.workspace = true
 rbw-http.workspace = true
 rbw-json.workspace = true
+signal-hook.workspace = true
 
 # The fake node as a process. Its tests are the spawn tests in `tests/binary.rs`.
 [[bin]]

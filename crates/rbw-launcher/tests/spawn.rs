@@ -1,10 +1,12 @@
-//! Spawn tests of the launcher binary: everything it does before it would start a child process (step S9
-//! of `docs/m0-plan.md`; `spec/07-launcher.md` sections 1, 2, 3 and 6).
+//! Spawn tests of the launcher's start sequence: everything it does before it starts a child process
+//! (step S9 of `docs/m0-plan.md`; `spec/07-launcher.md` sections 1, 2, 3 and 6).
 //!
-//! Each test starts the real binary in a data directory of its own under the target directory. Where one
-//! of Bitcoin Core's functional tests asserts the same text, the comment names its file and line in the
-//! v32.1 tree. The tests hold for any user: they never rely on a permission being refused, which root, the
-//! user in the gate's VM, would not be refused.
+//! Each test starts the launcher in a data directory of its own under the target directory. Since step
+//! S10 the product goes on to start a node, so these tests run the example `start-only`: the product's
+//! own start sequence (`launcher_main` with `ProductHooks`) with no child after it. The product binary
+//! with its node is tested in `tests/node.rs`. Where one of Bitcoin Core's functional tests asserts the
+//! same text, the comment names its file and line in the v32.1 tree. The tests hold for any user: they
+//! never rely on a permission being refused, which root, the user in the gate's VM, would not be refused.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -16,26 +18,35 @@ use std::time::{Duration, Instant};
 
 use rustix::fs::{FlockOperation, fcntl_lock};
 
-const LAUNCHER: &str = env!("CARGO_BIN_EXE_rbw-launcher");
 const CLIENT: &str = "rbitcoin-wallet";
 const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 const HELP: &str = include_str!("../../../conformance/data/core-32.1/texts/bitcoind-help.txt");
 const HELP_DEBUG: &str =
     include_str!("../../../conformance/data/core-32.1/texts/bitcoind-help-debug.txt");
 
-/// The example `hold`: the launcher with a stand-in for its children that waits for a file. Cargo builds a
-/// package's examples together with its integration tests and puts them beside the test binaries.
-fn hold_binary() -> PathBuf {
+/// An example of this package. Cargo builds a package's examples together with its integration tests and
+/// puts them beside the test binaries.
+fn example(name: &str) -> PathBuf {
     let test = std::env::current_exe().unwrap();
     let examples = test.parent().unwrap().parent().unwrap().join("examples");
-    let hold = examples.join("hold");
+    let binary = examples.join(name);
     assert!(
-        hold.is_file(),
-        "the example `hold` is not at {}; that directory holds {:?}",
-        hold.display(),
+        binary.is_file(),
+        "the example `{name}` is not at {}; that directory holds {:?}",
+        binary.display(),
         fs::read_dir(&examples).map(|dir| dir.flatten().map(|e| e.file_name()).collect::<Vec<_>>())
     );
-    hold
+    binary
+}
+
+/// The example `hold`: the launcher with a stand-in for its children that waits for a file.
+fn hold_binary() -> PathBuf {
+    example("hold")
+}
+
+/// The example `start-only`: the launcher's start sequence with no child after it.
+fn start_only_binary() -> PathBuf {
+    example("start-only")
 }
 
 /// What a finished launcher left behind.
@@ -123,9 +134,9 @@ impl Sandbox {
         command
     }
 
-    /// Runs the product binary with exactly `args`.
+    /// Runs the start sequence with exactly `args`.
     fn run_raw(&self, args: &[&str]) -> Run {
-        let output = self.command(Path::new(LAUNCHER), args).output().unwrap();
+        let output = self.command(&start_only_binary(), args).output().unwrap();
         Run {
             status: output.status.code(),
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -133,7 +144,7 @@ impl Sandbox {
         }
     }
 
-    /// Runs the product binary on this sandbox's data directory, on regtest.
+    /// Runs the start sequence on this sandbox's data directory, on regtest.
     fn run(&self, args: &[&str]) -> Run {
         let datadir = format!("-datadir={}", self.data());
         let mut all = vec![datadir.as_str(), "-regtest"];
@@ -346,7 +357,7 @@ fn chain_selection_errors_are_cores() {
         ])
         .failed_with("Error: -signetchallenge cannot be multiple values.\n");
     // Without a HOME there is no default data directory (spec/07 decision D15).
-    let mut no_home = sandbox.command(Path::new(LAUNCHER), &["-regtest"]);
+    let mut no_home = sandbox.command(&start_only_binary(), &["-regtest"]);
     let output = no_home.env_remove("HOME").output().unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(
@@ -664,14 +675,18 @@ fn a_start_makes_cores_files_with_cores_modes() {
         messages,
         [
             format!("{CLIENT} version {VERSION} (release build)"),
-            "Log output may contain privacy-sensitive information. Be cautious when sharing logs.".to_owned(),
-            format!("Default data directory {}/home/.local/share/rbitcoin-wallet", sandbox.root.display()),
+            "Log output may contain privacy-sensitive information. Be cautious when sharing logs."
+                .to_owned(),
+            format!(
+                "Default data directory {}/home/.local/share/rbitcoin-wallet",
+                sandbox.root.display()
+            ),
             format!("Using data directory {data}/regtest"),
             format!("Config file: {data}/bitcoin.conf (not found, skipping)"),
             format!("Command-line arg: datadir=\"{data}\""),
             "Command-line arg: printtoconsole=\"0\"".to_owned(),
             "Command-line arg: regtest=\"\"".to_owned(),
-            "No child process is started in this build (the node and the RPC front are later steps); shutting down".to_owned(),
+            "No child process is started by this program; shutting down".to_owned(),
             "Shutdown in progress...".to_owned(),
             "Shutdown done".to_owned(),
         ]

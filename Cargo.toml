@@ -42,6 +42,8 @@ bitcoin_hashes = { version = "=1.2.0", default-features = false }
 # POSIX fcntl lock on Core's `.lock` files and umask (`fs`, `process`); the edge poll(2) and the listener's socket
 # options for its port of Core's HTTP server (`event`, `net`).
 rustix = { version = "=1.1.6", default-features = false, features = ["std"] }
+# Signal handlers without unsafe code of ours: SIGTERM, SIGINT and SIGHUP set flags the launcher's loop reads (LA-006); the fake node of the tests stops on them.
+signal-hook = { version = "=0.4.6", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

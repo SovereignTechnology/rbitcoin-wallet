@@ -21,9 +21,13 @@
 //!     disposition engine (LA-041); the blocks directory and its lock; `-debug` and `-loglevel`.
 //! 12. The pid file (`core:src/init.cpp:1507`), then the log is opened and the lines kept so far are
 //!     written (`init::StartLogging`, `core:src/init.cpp:1511`).
-//! 13. The seam: [`Children::run`] would start the node and the edge (steps S10 and S14 of
-//!     `docs/m0-plan.md`).
-//! 14. Shutdown: the pid file is removed and the locks are released (`core:src/init.cpp:309-435`).
+//! 13. The seam: [`Children::run`] starts the node (step S10 of `docs/m0-plan.md`; the edge is S14) and
+//!     returns when the launcher is to shut down.
+//! 14. Shutdown (`core:src/init.cpp:309-435`, LA-010): `Shutdown in progress...`, [`Children::stop`], the
+//!     pid file is removed, `Shutdown done`; the locks go with the process.
+//!
+//! Signals (`core:src/init.cpp:931-940`, LA-006) are taken from step 10 on, where Core registers its
+//! handlers: before the pid file exists, so that a SIGTERM never leaves one behind.
 
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -41,13 +45,15 @@ use crate::disposition::{Finding, Verdict, evaluate};
 use crate::files::{DirLock, LockError, PidFile, lock_directory};
 use crate::hooks::{Hooks, Timestamp};
 use crate::log::{Categories, Entry, Level, LogConfig, Logger, SourceLoc, here};
-use crate::options::register_options;
+use crate::options::{register_launcher_options, register_options};
 use crate::output::{Console, Secrets, mask_error, mask_log_line, masked_log_args};
+use crate::signals::Signals;
 
 /// The directory of the default data directory under `$HOME/.local/share` (decision D15).
 const DATA_DIR_NAME: &str = "rbitcoin-wallet";
 
 /// The process ends now with this exit status: 1 after an init error (LA-008), 0 after help or version.
+#[derive(Clone, Copy)]
 struct Exit(u8);
 
 type Step<T = ()> = Result<T, Exit>;
@@ -60,17 +66,59 @@ fn bytes(path: &Path) -> &[u8] {
     path.as_os_str().as_bytes()
 }
 
-/// `HOME`. This is the only place where the launcher reads its environment (`spec/06-security.md`: no
-/// setting and no secret comes from it).
-pub fn home_from_environment() -> Option<OsString> {
-    std::env::var_os("HOME").filter(|home| !home.is_empty())
+/// The three environment variables the launcher reads, and nothing else of its environment (LA-100,
+/// LA-063; `spec/06-security.md`: no setting and no secret comes from it). An unset variable and an empty
+/// one are the same.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Environment {
+    /// `HOME`: the default data directory is under it unless `XDG_DATA_HOME` says where (decision D15).
+    pub home: Option<OsString>,
+    /// `XDG_DATA_HOME`: the directory the default data directory is in (LA-100).
+    pub xdg_data_home: Option<OsString>,
+    /// `XDG_RUNTIME_DIR`: where the node's socket goes when the data directory's path is too long for
+    /// one (LA-063).
+    pub xdg_runtime_dir: Option<OsString>,
 }
 
-/// The default data directory: `$HOME/.local/share/rbitcoin-wallet`, never Core's `~/.bitcoin` (decision
-/// D15, LA-100). `None` without a `HOME`, which is a start error unless `-datadir` is given.
-pub fn default_data_dir(home: Option<&OsStr>) -> Option<PathBuf> {
-    let home = home.filter(|home| !home.is_empty())?;
-    Some(Path::new(home).join(".local/share").join(DATA_DIR_NAME))
+impl Environment {
+    /// Reads the three variables. This is the only place where the launcher reads its environment.
+    pub fn from_process() -> Self {
+        let read = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+        Environment {
+            home: read("HOME"),
+            xdg_data_home: read("XDG_DATA_HOME"),
+            xdg_runtime_dir: read("XDG_RUNTIME_DIR"),
+        }
+    }
+
+    /// `XDG_RUNTIME_DIR` when it is usable: the XDG base directory specification has a relative path
+    /// ignored.
+    pub fn runtime_dir(&self) -> Option<&Path> {
+        absolute(self.xdg_runtime_dir.as_deref())
+    }
+}
+
+/// `value` as a path if it is set, not empty and absolute.
+fn absolute(value: Option<&OsStr>) -> Option<&Path> {
+    let path = Path::new(value.filter(|value| !value.is_empty())?);
+    path.is_absolute().then_some(path)
+}
+
+/// The default data directory: `${XDG_DATA_HOME:-$HOME/.local/share}/rbitcoin-wallet`, never Core's
+/// `~/.bitcoin` (decision D15, LA-100). A relative `XDG_DATA_HOME` is ignored, as the XDG base directory
+/// specification has it. `None` with neither variable, which is a start error unless `-datadir` is given.
+pub fn default_data_dir(environment: &Environment) -> Option<PathBuf> {
+    let base = match absolute(environment.xdg_data_home.as_deref()) {
+        Some(data_home) => data_home.to_path_buf(),
+        None => {
+            let home = environment
+                .home
+                .as_deref()
+                .filter(|home| !home.is_empty())?;
+            Path::new(home).join(".local/share")
+        }
+    };
+    Some(base.join(DATA_DIR_NAME))
 }
 
 /// What `-help` and `-version` print: Core's text with our client name and version (LA-002, decisions
@@ -132,6 +180,15 @@ pub struct StartContext<'a> {
     pub datadir_net: &'a Path,
     /// What the options mean on this node: the node conf lines and the owners of the emulated options.
     pub findings: &'a [Finding],
+    /// Core's `CLIENT_NAME`, for Core's texts that name it ([`Hooks::client_name`]).
+    pub client_name: &'static str,
+    /// `XDG_RUNTIME_DIR` when it is set to an absolute path ([`Environment::runtime_dir`]; LA-063).
+    pub runtime_dir: Option<&'a Path>,
+    /// Whether a log file is cut down before it is opened: `-shrinkdebugfile`, by default on unless a
+    /// `-debug` category is enabled (`core:src/init/common.cpp:111`). The node's log follows it (LA-066).
+    pub shrink_logs: bool,
+    /// The signals that arrived (LA-006).
+    pub signals: &'a Signals,
     logger: &'a mut Logger,
     console: &'a Console,
     clock: &'a dyn Fn() -> Timestamp,
@@ -148,19 +205,47 @@ impl StartContext<'_> {
         };
         self.logger.log(self.console, entry);
     }
+
+    /// `InitError` (`core:src/node/interface_ui.cpp:15`, `core:src/noui.cpp:20`): logs `message` as an
+    /// error and prints `Error: <message>` on standard error (LA-011). For an error that is reported
+    /// before the one a [`Children`] method returns, such as a line relayed from the node.
+    pub fn init_error(&mut self, message: &[u8]) {
+        self.log(Level::Error, message);
+        self.console.stderr(&cat(&[b"Error: ", message, b"\n"]));
+    }
+
+    /// What Core does on SIGHUP (`core:src/init.cpp:450`, `core:src/logging.cpp:506`): the next line that
+    /// is logged opens `debug.log` anew, by its name, so that a file an operator has moved away is let go
+    /// (LA-006). Nothing is logged for it.
+    pub fn reopen_log(&mut self) {
+        self.logger.request_reopen();
+    }
 }
 
-/// The seam between this step and the next ones: what runs between the end of the start sequence and
-/// shutdown. Step S10 puts the node and its supervision here, step S14 the edge (`docs/m0-plan.md`).
+/// The seam between the start sequence and shutdown: the child processes. [`ManagedNode`] is the node
+/// (step S10 of `docs/m0-plan.md`); step S14 adds the edge.
+///
+/// [`ManagedNode`]: crate::ManagedNode
 pub trait Children {
-    /// Starts the child processes and returns when the launcher is to shut down. The data directory is
-    /// locked, the pid file written and `debug.log` open; on return the launcher removes the pid file,
-    /// releases its locks and exits, with status 0 for `Ok` and, after `Error: <text>` on standard error,
-    /// with status 1 for `Err` (LA-008, LA-011).
+    /// Starts the child processes and returns when the launcher is to shut down: `Ok` when shutdown was
+    /// asked for (LA-006, LA-009), `Err` with the text of an init error or of a failure while running,
+    /// which the launcher prints as `Error: <text>` on standard error (LA-008, LA-011). The data directory
+    /// is locked, the pid file written and `debug.log` open. Whatever was started may still run on
+    /// return: [`Children::stop`] is called next, either way.
     fn run(&mut self, context: &mut StartContext<'_>) -> Result<(), Vec<u8>>;
+
+    /// Stops what [`Children::run`] started, in the order of LA-010, and returns when it is gone. It is
+    /// called once, after `Shutdown in progress...` is logged and before the pid file is removed
+    /// (`core:src/init.cpp:314`, `:432`). `Err` is the text of a stop that did not complete (LA-069),
+    /// printed like an init error. The launcher exits with status 0 only if both methods returned `Ok`.
+    fn stop(&mut self, context: &mut StartContext<'_>) -> Result<(), Vec<u8>> {
+        let _ = context;
+        Ok(())
+    }
 }
 
-/// No child process: this step's product behaviour. It logs one line and lets the launcher shut down.
+/// No child process: the start sequence alone, as the launcher was before step S10. It logs one line and
+/// lets the launcher shut down. The tests of the start sequence use it.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NoChildren;
 
@@ -168,10 +253,21 @@ impl Children for NoChildren {
     fn run(&mut self, context: &mut StartContext<'_>) -> Result<(), Vec<u8>> {
         context.log(
             Level::Info,
-            b"No child process is started in this build (the node and the RPC front are later steps); shutting down",
+            b"No child process is started by this program; shutting down",
         );
         Ok(())
     }
+}
+
+/// What the start sequence hands to the children, as far as it is not the launcher's own state: the
+/// fields of the same names in [`StartContext`].
+struct Seam<'a> {
+    chain: ChainType,
+    datadir_net: &'a Path,
+    findings: &'a [Finding],
+    runtime_dir: Option<&'a Path>,
+    shrink_logs: bool,
+    signals: &'a Signals,
 }
 
 struct Launcher<'a, H: Hooks> {
@@ -268,14 +364,15 @@ impl<H: Hooks> Launcher<'_, H> {
     fn start(
         &mut self,
         argv: &[Vec<u8>],
-        home: Option<&OsStr>,
+        environment: &Environment,
         children: &mut dyn Children,
     ) -> Step {
-        let registered = register_options(&mut self.args);
+        let registered = register_options(&mut self.args)
+            .and_then(|()| register_launcher_options(&mut self.args));
         if let Err(error) = registered {
             return self.init_error(here!(), error.to_string().as_bytes());
         }
-        let default_datadir = default_data_dir(home);
+        let default_datadir = default_data_dir(environment);
         if let Some(dir) = &default_datadir {
             self.args.set_default_data_dir(dir);
         }
@@ -376,6 +473,19 @@ impl<H: Hooks> Launcher<'_, H> {
         );
         self.log(Level::Info, here!(), version.as_bytes());
 
+        // core:src/init.cpp:931-940 (LA-006): SIGTERM and SIGINT ask for shutdown, SIGHUP for the log to
+        // be opened anew. SIGPIPE is ignored already: the Rust runtime sets that before `main`.
+        let signals = match Signals::install() {
+            Ok(signals) => signals,
+            Err(error) => {
+                let reason = crate::files::sys_error_string(&error);
+                return self.init_error(
+                    here!(),
+                    format!("Unable to install the signal handlers: {reason}").as_bytes(),
+                );
+            }
+        };
+
         // Step 11 (core:src/init.cpp:957-996).
         for (option, text) in [
             (
@@ -467,6 +577,13 @@ impl<H: Hooks> Launcher<'_, H> {
             b"Log output may contain privacy-sensitive information. Be cautious when sharing logs.",
         );
         self.check(here!(), Categories::check_log_levels(&self.args))?;
+        // core:src/init/common.cpp:111-117, read here so that no option error comes after the pid file.
+        let shrink_default = self.categories.none_enabled();
+        let shrink_logs = self.check(
+            here!(),
+            self.args
+                .get_bool_arg_or("-shrinkdebugfile", shrink_default),
+        )?;
 
         // Step 12 (core:src/init.cpp:1507): the pid file, unless `-nopid`.
         let mut pid_file = None;
@@ -492,11 +609,29 @@ impl<H: Hooks> Launcher<'_, H> {
             }
         }
 
-        let context = (chain, datadir_net.as_path(), findings.as_slice());
-        let outcome = self.run_started(log_config, default_datadir.as_deref(), context, children);
+        let seam = Seam {
+            chain,
+            datadir_net: datadir_net.as_path(),
+            findings: findings.as_slice(),
+            runtime_dir: environment.runtime_dir(),
+            shrink_logs,
+            signals: &signals,
+        };
+        let logging = self.start_logging(log_config, default_datadir.as_deref(), &seam);
+        // Step 13: the seam.
+        let ran = match logging {
+            Ok(()) => self.with_children(&seam, |context| children.run(context)),
+            Err(exit) => Err(exit),
+        };
 
-        // Step 14 (core:src/init.cpp:314, :432, :434).
+        // Step 14 (core:src/init.cpp:314, :432, :434; LA-010). What was started is stopped between
+        // Core's two lines, as Core stops its own services between them.
         self.log(Level::Info, here!(), b"Shutdown in progress...");
+        let stopped = match logging {
+            Ok(()) => self.with_children(&seam, |context| children.stop(context)),
+            Err(_) => Ok(()),
+        };
+        let outcome = ran.and(stopped);
         if let Some(pid_file) = pid_file {
             let path = pid_file.path().to_path_buf();
             if let Err(reason) = pid_file.remove() {
@@ -513,22 +648,43 @@ impl<H: Hooks> Launcher<'_, H> {
         outcome
     }
 
-    /// The end of step 12 and step 13: `debug.log` is opened and Core's first lines are written
-    /// (`init::StartLogging`, `core:src/init/common.cpp:109`; `core:src/init.cpp:1519`, `:1556`), then the
-    /// children run.
-    fn run_started(
+    /// Hands `seam` to one method of the children, as a [`StartContext`], and makes what it returns the
+    /// launcher's: an error is logged and printed as an init error (LA-011), and the exit status is 1.
+    fn with_children(
+        &mut self,
+        seam: &Seam<'_>,
+        call: impl FnOnce(&mut StartContext<'_>) -> Result<(), Vec<u8>>,
+    ) -> Step {
+        let hooks = self.hooks;
+        let clock = || hooks.now();
+        let mut context = StartContext {
+            args: &self.args,
+            chain: seam.chain,
+            datadir_net: seam.datadir_net,
+            findings: seam.findings,
+            client_name: hooks.client_name(),
+            runtime_dir: seam.runtime_dir,
+            shrink_logs: seam.shrink_logs,
+            signals: seam.signals,
+            logger: &mut self.logger,
+            console: &self.console,
+            clock: &clock,
+        };
+        match call(&mut context) {
+            Ok(()) => Ok(()),
+            Err(message) => self.init_error(here!(), &message),
+        }
+    }
+
+    /// The end of step 12: `debug.log` is opened and Core's first lines are written
+    /// (`init::StartLogging`, `core:src/init/common.cpp:109`; `core:src/init.cpp:1519`, `:1556`).
+    fn start_logging(
         &mut self,
         log_config: LogConfig,
         default_datadir: Option<&Path>,
-        (chain, datadir_net, findings): (ChainType, &Path, &[Finding]),
-        children: &mut dyn Children,
+        seam: &Seam<'_>,
     ) -> Step {
-        let shrink_default = self.categories.none_enabled();
-        let shrink = self.check(
-            here!(),
-            self.args
-                .get_bool_arg_or("-shrinkdebugfile", shrink_default),
-        )?;
+        let (shrink, datadir_net) = (seam.shrink_logs, seam.datadir_net);
         let (timestamps, log_path) = (log_config.timestamps, log_config.file_path.clone());
         let now = self.hooks.now();
         if self
@@ -631,33 +787,18 @@ impl<H: Hooks> Launcher<'_, H> {
         if !self.check(here!(), self.args.get_bool_arg_or("-logratelimit", true))? {
             self.log(Level::Info, here!(), b"Log rate limiting disabled");
         }
-
-        // Step 13: the seam.
-        let hooks = self.hooks;
-        let clock = || hooks.now();
-        let mut context = StartContext {
-            args: &self.args,
-            chain,
-            datadir_net,
-            findings,
-            logger: &mut self.logger,
-            console: &self.console,
-            clock: &clock,
-        };
-        match children.run(&mut context) {
-            Ok(()) => Ok(()),
-            Err(message) => self.init_error(here!(), &message),
-        }
+        Ok(())
     }
 }
 
 /// Runs the launcher: the start sequence of this module's head, then `children`, then shutdown. `argv` is
-/// the command line with the program name first, as bytes, and `home` the value of `HOME`. Returns the
-/// exit status: 0 after help, version or a completed shutdown, 1 after an init error (LA-008). Never
-/// panics, whatever the arguments, the configuration files and `settings.json` hold.
+/// the command line with the program name first, as bytes, and `environment` what the launcher reads of
+/// its environment. Returns the exit status: 0 after help, version or a completed shutdown, 1 after an
+/// init error, an unexpected exit of a child or a stop that did not complete (LA-008). Never panics,
+/// whatever the arguments, the configuration files and `settings.json` hold.
 pub fn run<H: Hooks>(
     argv: &[Vec<u8>],
-    home: Option<&OsStr>,
+    environment: &Environment,
     hooks: &H,
     children: &mut dyn Children,
 ) -> u8 {
@@ -670,15 +811,20 @@ pub fn run<H: Hooks>(
         args: ArgsManager::new(),
         categories: Categories::default(),
     };
-    match launcher.start(argv, home, children) {
+    match launcher.start(argv, environment, children) {
         Ok(()) => 0,
         Err(Exit(status)) => status,
     }
 }
 
-/// `main` for a launcher binary: [`run`] on the process's own command line and `HOME`.
+/// `main` for a launcher binary: [`run`] on the process's own command line and environment. Started
+/// under the name of the node shim it is that shim and nothing else (LA-070; the module `exec`): no
+/// option, configuration file or `settings.json` entry can select it, because none of them reaches
+/// `argv[0]`.
 pub fn launcher_main<H: Hooks>(hooks: &H, children: &mut dyn Children) -> ExitCode {
     let argv: Vec<Vec<u8>> = std::env::args_os().map(OsStringExt::into_vec).collect();
-    let home = home_from_environment();
-    ExitCode::from(run(&argv, home.as_deref(), hooks, children))
+    if crate::exec::is_shim_invocation(&argv) {
+        return ExitCode::from(crate::exec::shim_main(&argv));
+    }
+    ExitCode::from(run(&argv, &Environment::from_process(), hooks, children))
 }

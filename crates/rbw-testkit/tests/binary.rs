@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 use rbw_http::{ReceivedReply, ReplyParser, ReplyProgress};
 use rbw_testkit::{
     Answer, FAKE_NODE_DEFAULT_VERSION, Fault, NodeScript, PINNED_NODE_VERSION, STARTED_FILE_NAME,
-    STOP_FILE_NAME, TempDir, fake_node_binary, fake_node_example_name, install_fake_node,
-    locate_fake_node,
+    STOP_FILE_NAME, STOPPED_FILE_NAME, TempDir, fake_node_binary, fake_node_example_name,
+    install_fake_node, locate_fake_node,
 };
 
 /// How long anything may take before the test gives up and says what it saw.
@@ -669,12 +669,25 @@ fn tcp_rpc_takes_the_token_and_a_custom_socket_path_is_group_writable() {
     assert_eq!(node.wait_exit().code(), Some(0), "{}", node.report());
 }
 
+/// Sends `signal` (a name as `kill` takes it) to the node.
+fn send_signal(node: &Node, signal: &str) {
+    let kill = Command::new("sh")
+        .args(["-c", &format!("kill -{signal} {}", node.child.id())])
+        .status()
+        .unwrap();
+    assert!(kill.success(), "kill -{signal}");
+}
+
+fn stopped_note(datadir: &Path) -> String {
+    fs::read_to_string(datadir.join(STOPPED_FILE_NAME)).unwrap_or_default()
+}
+
 #[test]
-fn rpc_opens_late_when_the_script_says_so_and_a_signal_ends_it_at_once() {
+fn rpc_opens_late_when_the_script_says_so_and_sigterm_is_an_orderly_stop() {
     let (dir, conf, datadir) = with_conf(&["regtest", "rpc=1", "health_listen=127.0.0.1:0"]);
     NodeScript {
         rpc_delay: Duration::from_millis(1500),
-        exit_delay: Duration::from_secs(3600),
+        exit_delay: Duration::from_secs(2),
         exit_code: 9,
         ..NodeScript::default()
     }
@@ -693,21 +706,93 @@ fn rpc_opens_late_when_the_script_says_so_and_a_signal_ends_it_at_once() {
     let bound = fs::symlink_metadata(&socket).unwrap().modified().unwrap();
     let gap = bound.duration_since(published).unwrap();
     assert!(gap >= Duration::from_secs(1), "{gap:?}");
+    assert_eq!(stopped_note(&datadir), "");
 
-    // SIGTERM: there is no handler yet, so the process ends by the signal, at once, whatever the
-    // script says about taking an hour and exiting with 9.
+    // SIGTERM is the node's orderly stop (rbitcoin:crates/rbitcoin-node/src/run.rs:170-229): the fake
+    // notes it, takes the script's time with its listeners up, and exits with the script's status.
     let asked = Instant::now();
-    let kill = Command::new("sh")
-        .args(["-c", &format!("kill -TERM {}", node.child.id())])
-        .status()
-        .unwrap();
-    assert!(kill.success());
+    send_signal(&node, "TERM");
+    node.wait_for("the note of the stop", || {
+        (stopped_note(&datadir) == "reason signal 15\n").then_some(())
+    });
+    assert_eq!(http_get(health, "/healthz").status, 200);
+    // A second signal, of any of the five, changes nothing.
+    send_signal(&node, "TERM");
+    send_signal(&node, "INT");
     let status = node.wait_exit();
-    assert_eq!(status.signal(), Some(15), "{status:?}\n{}", node.report());
-    assert_eq!(status.code(), None);
-    assert!(asked.elapsed() < Duration::from_secs(30));
-    // Nothing was tidied: the listeners are gone with the process, their files are not.
+    assert_eq!(status.code(), Some(9), "{status:?}\n{}", node.report());
+    assert!(
+        asked.elapsed() >= Duration::from_secs(2),
+        "{:?}",
+        asked.elapsed()
+    );
+    assert_eq!(stopped_note(&datadir), "reason signal 15\nexit 9\n");
+    assert!(
+        node.stderr()
+            .ends_with("fake rbitcoin-node: stopping (signal 15)\n"),
+        "{}",
+        node.stderr()
+    );
+    // The node leaves its socket file behind; nobody listens on it.
     assert!(socket.exists());
     assert!(UnixStream::connect(&socket).is_err());
+}
+
+#[test]
+fn each_of_the_nodes_five_stop_signals_stops_it_and_sigkill_notes_nothing() {
+    // rbitcoin:crates/rbitcoin-node/src/run.rs:170-229
+    for (name, number) in [
+        ("TERM", 15),
+        ("INT", 2),
+        ("HUP", 1),
+        ("USR1", 10),
+        ("USR2", 12),
+    ] {
+        let (dir, conf, datadir) = with_conf(&["regtest", "health_listen=127.0.0.1:0"]);
+        NodeScript {
+            exit_code: 4,
+            ..NodeScript::default()
+        }
+        .write_to(&datadir)
+        .unwrap();
+        let mut node = start_conf(&conf, &dir);
+        node.wait_addr(&datadir, "health");
+        // The marker is written after the lock: the node is past its start.
+        node.wait_for("the network marker", || {
+            datadir.join("network").exists().then_some(())
+        });
+        send_signal(&node, name);
+        let status = node.wait_exit();
+        assert_eq!(
+            status.code(),
+            Some(4),
+            "{name}: {status:?}\n{}",
+            node.report()
+        );
+        assert_eq!(
+            stopped_note(&datadir),
+            format!("reason signal {number}\nexit 4\n"),
+            "{name}"
+        );
+    }
+
+    // What a run noted is gone when the next one starts, and a kill leaves no note.
+    let (dir, conf, datadir) = with_conf(&["regtest", "health_listen=127.0.0.1:0"]);
+    fs::create_dir_all(&datadir).unwrap();
+    fs::write(
+        datadir.join(STOPPED_FILE_NAME),
+        "reason of an earlier run\n",
+    )
+    .unwrap();
+    let mut node = start_conf(&conf, &dir);
+    node.wait_addr(&datadir, "health");
+    node.wait_for("the network marker", || {
+        datadir.join("network").exists().then_some(())
+    });
+    assert_eq!(stopped_note(&datadir), "");
+    send_signal(&node, "KILL");
+    let status = node.wait_exit();
+    assert_eq!(status.signal(), Some(9), "{status:?}\n{}", node.report());
+    assert_eq!(stopped_note(&datadir), "");
     assert!(!node.stderr().contains("stopping"));
 }

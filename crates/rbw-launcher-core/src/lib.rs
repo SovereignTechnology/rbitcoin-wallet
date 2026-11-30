@@ -8,8 +8,11 @@
 //! * The disposition engine ([`evaluate`]): what the parsed arguments mean on this node, as pure functions.
 //! * The start sequence ([`run`]): everything `bitcoind` does before it would start a child process: the
 //!   command line, the configuration files, the data directory and its locks, `settings.json`, the pid
-//!   file, `debug.log`, `-help`, `-version` and Core's init errors, in Core's order. It ends at a seam,
-//!   [`Children`], where later steps start the node and the RPC front.
+//!   file, `debug.log`, `-help`, `-version` and Core's init errors, in Core's order; then the seam,
+//!   [`Children`], and Core's shutdown.
+//! * Managed mode ([`ManagedNode`], the product's [`Children`]): the node's version check against the
+//!   versioned key table ([`NodeKeyTable`]), its conf file, its start, its supervision, the signals and
+//!   the shutdown order (`spec/07-launcher.md` sections 1 and 4). Step S14 adds the RPC front.
 //! * [`Hooks`]: what differs between the product and the conformance build.
 //!
 //! Doc comments cite Bitcoin Core v32.1 as `core:<path>:<line>` and the specification by requirement id.
@@ -18,36 +21,54 @@
 //!
 //! Every byte it writes to standard output or standard error goes through the private module `output`,
 //! which also holds the last check that no value of a `SENSITIVE` option leaves the process
-//! (`spec/07-launcher.md` LA-027). It reads one environment variable, `HOME`, in
-//! [`home_from_environment`]. Nothing in the start sequence panics, whatever the command line, the
-//! configuration files and `settings.json` hold: an init error is always Core's `Error: ` line and exit
-//! status 1.
+//! (`spec/07-launcher.md` LA-027). It reads three environment variables, `HOME`, `XDG_DATA_HOME` and
+//! `XDG_RUNTIME_DIR`, in [`Environment::from_process`]. Every program it executes is started in the
+//! private module `exec`, with a cleared environment. Nothing panics, whatever the command line, the
+//! configuration files, `settings.json` and the node hold: an init error is always Core's `Error: ` line
+//! and exit status 1.
 
 mod disposition;
+mod exec;
 mod files;
+mod health;
 mod hooks;
 mod log;
+mod managed;
+mod node_conf;
+mod node_keys;
 mod options;
 // Generated: one option per block and one help text per line keep a regeneration's diff readable, and
 // rustfmt would rewrap it.
 #[rustfmt::skip]
 mod options_gen;
 mod output;
+mod signals;
 mod start;
 
 pub use disposition::{
     Finding, NodeConf, Verdict, evaluate, evaluate_option, node_network_name, pending_mappings,
 };
+pub use exec::CHILD_ENVIRONMENT;
 pub use files::{DirLock, LockError, PidFile, lock_directory, sys_error_string};
+pub use health::{FileId, HEALTH_TIMEOUT, file_id, is_alive, progress, read_listener_addr};
 pub use hooks::{Hooks, ProductHooks, Timestamp};
 pub use log::{
     Categories, Entry, LOG_CATEGORIES, Level, LogConfig, SourceLoc, format_entry, shrink_debug_file,
 };
-pub use options::{
-    Conversion, CoreDefault, Disposition, Mapping, OptionRow, Owner, find_option,
-    is_sensitive_name, option_table, option_table_inputs, register_options,
+pub use managed::{ManagedNode, NodeLink};
+pub use node_conf::{
+    ConfLine, LAUNCHER_KEYS, NODE_CONF_NAME, NODE_DATADIR_NAME, NodeEndpoints, SocketDir,
+    UNIX_SOCKET_PATH_MAX, conf_lines, ensure_node_datadir, make_socket_dir, remove_socket_dir,
+    render, socket_path_fits, tcp_listeners, write_private,
 };
+pub use node_keys::{KeyType, NodeKeyTable, parse_version_line};
+pub use options::{
+    Conversion, CoreDefault, Disposition, LAUNCHER_OPTIONS, Mapping, OptionRow, Owner, find_option,
+    is_sensitive_name, option_table, option_table_inputs, register_launcher_options,
+    register_options,
+};
+pub use signals::Signals;
 pub use start::{
-    Children, NoChildren, StartContext, default_data_dir, home_from_environment, launcher_main,
-    run, usage_text,
+    Children, Environment, NoChildren, StartContext, default_data_dir, launcher_main, run,
+    usage_text,
 };

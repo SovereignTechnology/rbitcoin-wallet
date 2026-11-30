@@ -1,0 +1,26 @@
+# The conf keys the launcher can write into rbw-node.conf, each with the type its value is checked against
+# before the file is written (spec/07-launcher.md LA-061). Hand-kept: one line `key type note`. The key must
+# be in conf-keys.txt (checked by conformance/tools/gen_node_keys.py --check); the launcher's tests prove that
+# every key it can emit has a line here. Types: bool (0 or 1), int (a decimal i64), text, secret (text that
+# is never shown), path (absolute), socketaddr (ip:port), network (the node's five network names).
+# `alert_notify` and `startup_notify` must never be listed (LA-071).
+datadir                     path        always: <net datadir>/rbitcoin (LA-065)
+network                     network     always: the selected chain; -chain, -regtest, -signet, -testnet and -testnet4 give the same value
+rpc                         bool        always 1: the node's unix socket (LA-063)
+rpc_socket                  path        only when <node datadir>/rpc.sock is too long for a unix socket path (LA-063)
+rpc_listen                  socketaddr  -rbwnoderpcport: 127.0.0.1 and that port (LA-063)
+health_listen               socketaddr  always 127.0.0.1:0 (LA-064)
+blocks_only                 bool        -blocksonly
+bytes_per_sigop             int         -bytespersigop
+check_blocks                int         -checkblocks
+cjdns_reachable             bool        -cjdnsreachable
+max_tip_age                 int         -maxtipage
+mempool_expiry              int         -mempoolexpiry
+net_permission_force_relay  bool        -whitelistforcerelay
+net_permission_relay        bool        -whitelistrelay
+no_discover                 bool        -discover, inverted
+no_seeds                    bool        -dnsseed, inverted
+persist_mempool             bool        -persistmempool
+proxy_randomize             bool        -proxyrandomize
+seed_node                   text        -seednode, one line per value
+tor_control_password        secret      -torpassword

@@ -4,7 +4,7 @@
 
 use rbw_args::ArgsManager;
 use rbw_launcher_core::{
-    Hooks, ProductHooks, Timestamp, default_data_dir, register_options, usage_text,
+    Environment, Hooks, ProductHooks, Timestamp, default_data_dir, register_options, usage_text,
 };
 
 const HELP_DEBUG: &str =
@@ -108,15 +108,49 @@ fn the_version_text_has_cores_first_line_shape() {
     assert!(ours.lines().all(|line| line.len() <= 79));
 }
 
-/// Decision D15: `$HOME/.local/share/rbitcoin-wallet`, and nothing without a `HOME`.
+/// Decision D15, LA-100: `${XDG_DATA_HOME:-$HOME/.local/share}/rbitcoin-wallet`, and nothing with neither.
 #[test]
 fn the_default_data_directory_is_never_cores() {
-    use std::ffi::OsStr;
+    use std::ffi::OsString;
     use std::path::Path;
+    let environment =
+        |home: Option<&str>, data_home: Option<&str>, runtime: Option<&str>| Environment {
+            home: home.map(OsString::from),
+            xdg_data_home: data_home.map(OsString::from),
+            xdg_runtime_dir: runtime.map(OsString::from),
+        };
+    let dir = |home, data_home| default_data_dir(&environment(home, data_home, None));
     assert_eq!(
-        default_data_dir(Some(OsStr::new("/home/u"))).as_deref(),
+        dir(Some("/home/u"), None).as_deref(),
         Some(Path::new("/home/u/.local/share/rbitcoin-wallet"))
     );
-    assert_eq!(default_data_dir(Some(OsStr::new(""))), None);
-    assert_eq!(default_data_dir(None), None);
+    assert_eq!(
+        dir(Some("/home/u"), Some("/data/u")).as_deref(),
+        Some(Path::new("/data/u/rbitcoin-wallet"))
+    );
+    // XDG_DATA_HOME alone is enough.
+    assert_eq!(
+        dir(None, Some("/data/u")).as_deref(),
+        Some(Path::new("/data/u/rbitcoin-wallet"))
+    );
+    // An empty or relative XDG_DATA_HOME is ignored, as the XDG base directory specification says.
+    for ignored in ["", "relative/data", "./data"] {
+        assert_eq!(
+            dir(Some("/home/u"), Some(ignored)).as_deref(),
+            Some(Path::new("/home/u/.local/share/rbitcoin-wallet")),
+            "{ignored:?}"
+        );
+        assert_eq!(dir(None, Some(ignored)), None, "{ignored:?}");
+    }
+    assert_eq!(dir(Some(""), None), None);
+    assert_eq!(dir(None, None), None);
+    // XDG_RUNTIME_DIR is taken only as an absolute path (LA-063).
+    let runtime = |value| environment(None, None, value);
+    assert_eq!(
+        runtime(Some("/run/user/1000")).runtime_dir(),
+        Some(Path::new("/run/user/1000"))
+    );
+    assert_eq!(runtime(Some("run")).runtime_dir(), None);
+    assert_eq!(runtime(Some("")).runtime_dir(), None);
+    assert_eq!(runtime(None).runtime_dir(), None);
 }

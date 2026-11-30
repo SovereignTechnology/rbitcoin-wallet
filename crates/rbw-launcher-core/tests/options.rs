@@ -7,8 +7,9 @@ use bitcoin_hashes::sha256;
 use rbw_args::{ArgsManager, OptionsCategory, help_message_opt};
 use rbw_coreutil::hex_str;
 use rbw_launcher_core::{
-    Conversion, CoreDefault, Disposition, Finding, OptionRow, Verdict, evaluate, find_option,
-    is_sensitive_name, option_table, option_table_inputs, pending_mappings, register_options,
+    Conversion, CoreDefault, Disposition, Finding, LAUNCHER_OPTIONS, OptionRow, Verdict, evaluate,
+    find_option, is_sensitive_name, option_table, option_table_inputs, pending_mappings,
+    register_launcher_options, register_options,
 };
 
 const OPTIONS_JSON: &[u8] = include_bytes!("../../../conformance/data/core-32.1/options.json");
@@ -474,4 +475,47 @@ fn no_text_holds_a_sensitive_value() {
         ));
         assert!(row.warning.is_empty());
     }
+}
+
+/// LA-028: every option of the launcher's own starts with `-rbw`, none is a Core option or carries a
+/// secret, and they register beside Core's table without a clash. They are hidden: both help texts stay
+/// Core's (LA-002).
+#[test]
+fn the_launchers_own_options_start_with_rbw_and_change_no_help_text() {
+    let mut args = registered();
+    register_launcher_options(&mut args).unwrap();
+    for name in LAUNCHER_OPTIONS {
+        assert!(name.starts_with("-rbw"), "{name}");
+        assert!(find_option(name).is_none(), "{name}");
+        assert!(!is_sensitive_name(&name.as_bytes()[1..]), "{name}");
+    }
+    for help in ["-help", "-help-debug"] {
+        let mut with = registered();
+        register_launcher_options(&mut with).unwrap();
+        with.parse_parameters(&["bitcoind", help]).unwrap();
+        assert_eq!(
+            with.get_help_message().unwrap(),
+            parsed(&[help]).get_help_message().unwrap(),
+            "{help}"
+        );
+    }
+    args.parse_parameters(&[
+        "bitcoind",
+        "-rbwnodebin=/opt/rbitcoin-node",
+        "-rbwnoderpcport=18443",
+    ])
+    .unwrap();
+    assert_eq!(
+        args.get_arg("-rbwnodebin").unwrap().as_deref(),
+        Some(&b"/opt/rbitcoin-node"[..])
+    );
+    assert_eq!(args.get_int_arg("-rbwnoderpcport").unwrap(), Some(18_443));
+    // Without the registration they are what any unknown option is.
+    let error = registered()
+        .parse_parameters(&["bitcoind", "-rbwnodebin=/opt/rbitcoin-node"])
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Invalid parameter -rbwnodebin=/opt/rbitcoin-node"
+    );
 }

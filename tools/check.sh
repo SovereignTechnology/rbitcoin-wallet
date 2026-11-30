@@ -28,6 +28,7 @@ ci)
     python3 conformance/tools/check_inventory.py
     python3 conformance/tools/check_core_options.py
     python3 conformance/tools/gen_options.py --check
+    python3 conformance/tools/gen_node_keys.py --check
     ;;
 quick)
     [[ $# -gt 0 ]] || { echo "usage: tools/check.sh quick <crate>..." >&2; exit 2; }

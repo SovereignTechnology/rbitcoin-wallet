@@ -183,3 +183,16 @@ pub fn register_options(args: &mut ArgsManager) -> Result<(), RegisterError> {
     }
     Ok(())
 }
+
+/// The launcher's own options, which `bitcoind` does not have (`spec/07-launcher.md` section 2.4,
+/// LA-028): each starts with `-rbw`, none is a Core option, none carries a secret. They are registered
+/// hidden, so that the help stays Core's until it gets its `-rbw` group (LA-002).
+///
+/// * `-rbwnodebin=<path>`: the node binary; by default `rbitcoin-node` beside the launcher (LA-060).
+/// * `-rbwnoderpcport=<port>`: also open the node's TCP RPC on `127.0.0.1:<port>` (LA-063).
+pub const LAUNCHER_OPTIONS: [&str; 2] = ["-rbwnodebin", "-rbwnoderpcport"];
+
+/// Registers [`LAUNCHER_OPTIONS`], after [`register_options`].
+pub fn register_launcher_options(args: &mut ArgsManager) -> Result<(), RegisterError> {
+    args.add_hidden_args(&LAUNCHER_OPTIONS)
+}

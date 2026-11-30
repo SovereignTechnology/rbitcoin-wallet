@@ -375,6 +375,8 @@ pub struct Logger {
     discarded: usize,
     file: Option<File>,
     started: bool,
+    /// `m_reopen_file` (`core:src/logging.h:178`): set on SIGHUP, acted on by the next line.
+    reopen: bool,
 }
 
 impl Logger {
@@ -423,8 +425,25 @@ impl Logger {
             console.stdout(&line);
         }
         if let Some(file) = &mut self.file {
+            // reopen the log file, if requested (core:src/logging.cpp:506): on a failure the old one stays
+            if self.reopen {
+                self.reopen = false;
+                let reopened = OpenOptions::new()
+                    .append(true)
+                    .create(true)
+                    .open(&config.file_path);
+                if let Ok(reopened) = reopened {
+                    *file = reopened;
+                }
+            }
             let _ = file.write_all(&console.secrets.scrub(&line));
         }
+    }
+
+    /// Asks for the log file to be opened anew, by its name, when the next line is written: what Core's
+    /// SIGHUP handler does (`HandleSIGHUP`, `core:src/init.cpp:450`; LA-006).
+    pub(crate) fn request_reopen(&mut self) {
+        self.reopen = true;
     }
 
     /// Opens the log with `config` and writes the lines kept so far. With `shrink` the file is cut down
