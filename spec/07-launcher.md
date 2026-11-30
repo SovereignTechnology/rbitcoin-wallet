@@ -33,7 +33,7 @@ These are the drafter's choices where the plan is silent. Each needs the owner's
 | D7 | The managed node opens no TCP RPC unless `-rbwnoderpcport` asks for it; the front talks to it over its unix socket. | The edge holds Core's `-rpcport`; node and Core share default ports (`rbitcoin:crates/rbitcoin-primitives/src/lib.rs:275-284`, `core:src/chainparamsbase.cpp:40-55`). |
 | D8 | The node's own `alert_notify` and `startup_notify` are never set. The launcher runs every hook. | The launcher must stay the only exec process; the node's hooks differ from Core's in timing (§4.1). |
 | D9 | Warnings for options accepted with no effect go to `debug.log`, not to stderr. | Core's framework fails a test whose node wrote anything unexpected to stderr (`core:test/functional/test_framework/test_node.py:516-545`). Core's own stderr warnings are still reproduced on stderr. |
-| D10 | The launcher takes the datadir lock before it writes anything, `settings.json` included. Core rewrites `settings.json` before it locks. On the `-help` and `-version` path, where Core takes no lock at all, the launcher reads `settings.json` and does not rewrite it (LA-002). | Two launchers racing on a file the GUI also changes. |
+| D10 | The launcher takes the datadir lock before it writes anything, `settings.json` included. Core rewrites `settings.json` before it locks. On the `-help` and `-version` path, where Core takes no lock at all, the launcher reads `settings.json` and does not rewrite it (LA-002). The file can itself ask for help or version (§2.1), so the launcher reads it once without the lock to learn which path it is on, and on the normal path again under the lock; that second reading is the one it uses, logs and writes back. | Two launchers racing on a file the GUI also changes. |
 | D11 | `-prune>=550` maps to the node's `prune_seqsigwit`, with a warning that the size target has no effect; `-prune=1` is refused. | Nearest node behaviour; both are one-way in practice (§3). |
 | D12 | Core defaults that need a node feature are applied when the node has it (`-listen=1` binds all interfaces, as Core does) and not applied when it does not or its failure mode is unproven (`-natpmp=1`, `-listenonion=1`). Each non-applied default is logged at startup. | Honest about every difference; no unproven start path. |
 | D13 | Conformance mode is a separate build (`rbw-launcher-conformance`), not a flag or variable in the shipped binary. | "Never in the product" (plan) is then checkable on the release binary. |
@@ -64,11 +64,12 @@ These are the drafter's choices where the plan is silent. Each needs the owner's
 | Init order | `ParseParameters` → `InitConfig` (checks `-datadir`, reads the configuration files, selects the chain, creates a missing datadir, reads and rewrites `settings.json`; §2.1) → loose-token check → `-help` and `-version` exit → `-server` soft-set → logging setup → parameter interaction → signal setup → option checks → sanity checks with a probe lock → optional fork → `LockDirectories` → `AppInitMain` (pid file, then log file, RPC warmup, wallets, warmup end, `-startupnotify`). So `bitcoind -help` and `bitcoind -version` fail on a `-datadir` that does not exist, a faulty `bitcoin.conf` or a loose word, and on a fresh datadir they create it and its `settings.json` before they print. No lock is held before `AppInit` | `core:src/bitcoind.cpp:114-135`, `:186`, `:188-244`, `:281-286`; `core:src/common/init.cpp:18-120`; `core:src/init.cpp:1248-1277`, `:1507`, `:1511`, `:2409`, `:2425` |
 | `-daemon`, `-daemonwait` | Prints `CLIENT_NAME " starting"` on stdout, forks with `setsid`, keeps the working directory, closes stdio. Without `-daemonwait` the child reports success at once; with it, after init. On failure the parent prints `Error during initialization - check <log file name> for details` on stderr and exits 1 | `core:src/bitcoind.cpp:53-110`, `:210-237`, `:252-258` |
 | pid file | `-pid`, default `bitcoind.pid`, relative paths under the net datadir; content `<pid>\n`; `-nopid` skips it; error `Unable to create the PID file '%s': %s`; removed at the very end of shutdown, only if this process created it | `core:src/init.cpp:190`, `:197-228`, `:432` |
-| Directory locks | `.lock` in the net datadir and in the blocks directory; created by `fopen` append, opened read-write, POSIX `fcntl(F_SETLK, F_WRLCK)` on the whole file. Errors `Cannot write to directory '%s'; check permissions.` and `Cannot obtain a lock on directory %s. %s is probably already running.` | `core:src/init.cpp:1230-1246`; `core:src/util/fs_helpers.cpp:53-79`; `core:src/util/fs.cpp:45-77` |
+| Directory locks | `.lock` in the net datadir and in the blocks directory; created by `fopen` append, opened read-write, POSIX `fcntl(F_SETLK, F_WRLCK)` on the whole file. Errors `Cannot write to directory '%s'; check permissions.` and `Cannot obtain a lock on directory %s. %s is probably already running.`; before the second, Core logs `Error while attempting to lock directory %s: %s`, the reason being the `strerror` text and the number in brackets. Core takes the locks late: it probes both as the last of its sanity checks, after every check of `AppInitParameterInteraction`, and takes them for good after the optional fork. So a second `bitcoind` on a held datadir that also has a bad option reports the option, and it has rewritten `settings.json` by then | `core:src/init.cpp:1230-1246` (the probe `:1264`, the held locks `:1272`); `core:src/bitcoind.cpp:194-207`, `:239`; `core:src/util/fs_helpers.cpp:53-79` (the log line `:71`); `core:src/util/fs.cpp:45-77`; `core:src/util/syserror.cpp:18-38` |
 | Signals | SIGTERM and SIGINT request shutdown; SIGHUP only reopens `debug.log`; SIGPIPE ignored | `core:src/init.cpp:443-453`, `:931-940` |
-| Shutdown | `Interrupt` first runs every `-shutdownnotify` command in its own thread and joins them all; `Shutdown` then stops RPC (the cookie is deleted), flushes, removes the pid file last | `core:src/init.cpp:275-291`, `:309-435`; `core:src/rpc/request.cpp:169-179` |
+| Shutdown | `Interrupt` first runs every `-shutdownnotify` command in its own thread and joins them all; `Shutdown` then stops RPC (the cookie is deleted), flushes, removes the pid file last. `Shutdown` logs `Shutdown in progress...` as its first line and `Shutdown done` as its last, after the pid file is gone; a pid file that cannot be removed is the logged warning `Unable to remove PID file (%s): %s`, with `File does not exist` when it is missing | `core:src/init.cpp:275-291`, `:309-435` (the two lines `:314`, `:434`; the pid file `:220-228`, `:432`); `core:src/rpc/request.cpp:169-179` |
 | `stop` RPC reply | `CLIENT_NAME " stopping"` | `core:src/rpc/server.cpp:156-158` |
-| Errors and warnings | `InitError` prints `Error: <msg>` and `InitWarning` prints `Warning: <msg>` on stderr, and both are logged | `core:src/noui.cpp:20-43`; `core:src/node/interface_ui.cpp:15-36` |
+| Errors and warnings | `InitError` prints `Error: <msg>` and `InitWarning` prints `Warning: <msg>` on stderr, and both are logged, as `[error] <msg>` and `[warning] <msg>` | `core:src/noui.cpp:20-43`; `core:src/node/interface_ui.cpp:15-36`; `core:src/logging.cpp:352-376` |
+| Log lines before the log file is open | Kept in memory, at most 1 MB of them, and written when `StartLogging` opens the file, which is after the pid file is written. Nothing else ever writes them: the logger is never destroyed. So a start that fails before that point (a parse error, any `InitConfig` or parameter error, a held lock, a pid file that cannot be created) writes nothing to `debug.log` and does not create it; the `Error:` line on stderr is all there is. Once the file is open, the first lines are `Default data directory %s`, `Using data directory %s`, one `Config file:` line and the argument log (§2.1), preceded by `Startup time: %s` when `-logtimestamps=0` | `core:src/logging.cpp:28-43`, `:54-101`, `:444-461`; `core:src/logging.h:65`; `core:src/init.cpp:1507-1514`; `core:src/init/common.cpp:109-148` |
 | Console log | With `-printtoconsole` (default on unless `-daemon`) log lines go to stdout | `core:src/init/common.cpp:44`, `:52`; `core:src/logging.cpp:92` |
 | umask | 0077 | `core:src/common/system.cpp:86-87` |
 | Exit status | 1 on parse or init failure, 0 for help and version, otherwise the node's exit status | `core:src/bitcoind.cpp:263-293` |
@@ -103,8 +104,20 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
   and in `core:src/bitcoind.cpp:114-135` and `:281-283` both the loose-token check and the help exit sit after
   `InitConfig`. On this path the launcher takes no lock, as Core has taken none yet (the help exit at
   `core:src/bitcoind.cpp:283` comes before `AppInit`, `:286`). By LA-004 it therefore only reads `settings.json`,
-  failing as Core does when the file cannot be read, and MUST NOT rewrite it (D10). The first line is
-  `<CLIENT_NAME> daemon version v<our version> bitcoind` (D1, D2); the last word is always `bitcoind`. The help text
+  failing as Core does when the file cannot be read, and MUST NOT rewrite it (D10). `settings.json` is a source
+  for every option, `help` and `version` included (§2.1: `{"version": true}` in it makes a plain start print the
+  version), so which path a start is on is known only once the file has been read. The launcher therefore MUST
+  read it once before any lock, to decide that, and on the normal path MUST read it again under the net-datadir
+  lock (LA-004) and use, log and write back that second reading alone: each `Ignoring unknown rw_settings value`
+  line appears once. The first line is
+  `<CLIENT_NAME> daemon version v<our version> bitcoind` (D1, D2); the last word is always `bitcoind`. After it
+  Core prints its licence text, wrapped at 79 columns (`FormatParagraph(LicenseInfo())`,
+  `core:src/bitcoind.cpp:149`; `core:src/common/license_info.cpp:26-43`), and no help text, whatever else asks
+  for help (`core:src/bitcoind.cpp:148-160`). The product prints in that place, wrapped the same way, a text of
+  its own (D2), which names the Core release whose `bitcoind` interface it implements and its own licences: the
+  paragraph `Implements the bitcoind interface of Bitcoin Core v32.1.0 in front of an rbitcoin node.`, an empty
+  line, the line `This is experimental software.`, and the paragraph `Distributed under the MIT software license
+  or the Apache License 2.0, see the accompanying files LICENSE-MIT and LICENSE-APACHE.` The help text
   lists Core's options in Core's groups and order (the order of `OptionsCategory`, by name within a group;
   `core:src/common/args.cpp:720-810`, `core:src/common/args.h:53-75`), adds an `-rbw` group, and
   SHOULD append a bracketed note to each refused or no-effect option. *Verified by:*
@@ -113,9 +126,19 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
 - **LA-003** `-daemon` and `-daemonwait` MUST behave as in §1.1: the `starting` line, `setsid`, closed stdio, the
   success token at once or at "initialization complete" (D16), the failure line and exit 1. The fork happens
   before any child process is started. *Verified by:* `probe:core-daemonwait`, `differential`.
-- **LA-004** The launcher MUST take the net-datadir and blocks-directory locks (LA-101) before it writes any file:
-  `settings.json`, pid file, `debug.log`, cookie, node conf. A second launcher on a held datadir MUST exit with
-  Core's lock message and leave every file of the first untouched (D10). *Verified by:*
+- **LA-004** The launcher MUST take the net-datadir lock (LA-101) before it writes any file: `settings.json`,
+  pid file, `debug.log`, cookie, node conf; and the blocks-directory lock before every one of these but
+  `settings.json`, which is written under the net-datadir lock alone. A second launcher on a held datadir MUST
+  exit with Core's lock message and leave every file of the first untouched (D10). This is earlier than Core,
+  which locks only after all its parameter checks, and after it has rewritten `settings.json` (§1.1, "Directory
+  locks"). The launcher MUST take the net-datadir lock right after the help and version exit (LA-002), before
+  `settings.json` is written and before any option is checked, and the blocks-directory lock once the option
+  checks of §3 have passed and before the pid file: a refused `-blocksdir` must not get a `blocks` directory
+  made in it. Before the first lock it writes nothing but the directories of LA-025. The visible consequence: a
+  second launcher on a held datadir that also has a bad or refused option reports the lock, where a second
+  `bitcoind` reports the option. As Core does, the launcher logs `Error while attempting to lock directory %s:
+  %s` before the lock error; like every line of a start that fails this early, it never reaches `debug.log`
+  (§1.1, "Log lines before the log file is open"). *Verified by:*
   `test/functional/feature_filelock.py`, `probe:core-settings-before-lock`.
 - **LA-005** The pid file MUST follow §1.1 exactly, holding the launcher's own pid, written after the lock and
   before logging starts, removed last and only if this process wrote it. *Verified by:*
@@ -249,7 +272,23 @@ The plan's fourth value, "warned", is **accepted-no-effect** here.
   -ipcbind=...`. *Verified by:* `probe:core-help-options`, `test/functional/tool_bitcoin.py`.
 - **LA-041** An option at Core's default value MUST NOT be refused. A refusal MUST happen before any child
   starts, as
-  `Error: -<name>=<value> is not supported with rbitcoin-node: <reason>`, exit 1. *Verified by:* `differential`.
+  `Error: -<name>=<value> is not supported with rbitcoin-node: <reason>`, exit 1. `<value>` MUST be the
+  option's value as Core's own getter for that option reads it out of the merged sources (§2.1), whatever
+  spelling set it: for an option Core reads with `GetBoolArg`, `1` or `0` (a bare `-coinstatsindex` is
+  `-coinstatsindex=1`, `-nodns` is `-dns=0`); for every other option the one value `GetArg` gives by the rules
+  of §2.1 (of several values on the command line the last, of several in the configuration file the first), and
+  `0` for a negation; for a `SENSITIVE` option always `****` (LA-027; no such option is refused today, and the
+  generator of LA-045 rejects a table in which one would be). "At Core's default" MUST be judged
+  with the same getter, so that `-par=0`, `-nopar` and no `-par` at all are one case, and with these three rules
+  for what a getter cannot settle: an option whose default depends on the chain, the machine or the build, or is
+  an amount (Appendix A; `ParseMoney` is not ported yet), counts as changed whenever it is set at all; a negated
+  option that has no value by default (`-noloadblock`) counts as not set; but a negation whose meaning a mapping
+  has yet to decide counts as set (`-noconnect` is not `-connect` left out, D21). Only the first refusal is
+  printed, in the order Core registers the options. The same `<value>` and the same test are used for the
+  warning of an accepted-no-effect option and for a mapping. That warning line is ours, Core has none:
+  `-<name>=<value> has no effect with rbitcoin-node`, logged as a warning, so that `debug.log` reads
+  `[warning] -dbcache=100 has no effect with rbitcoin-node` (D9); the hidden GUI-only options get none (§3.8).
+  *Verified by:* `differential`.
 - **LA-042** Privacy and network options (`-proxy`, `-onion`, `-onlynet`, `-listen`, `-bind`, `-connect`,
   `-addnode`, `-dns`, `-i2psam`, `-torcontrol`, `-privatebroadcast`), `-prune` and `-zmqpub*` are mapped or
   refused; they are never accepted-no-effect (plan, "Managed vs sidecar"). The node's own test adapter ignores
@@ -475,10 +514,10 @@ passes the effective values to `rbw-walletd` at start.
 | Option | Core default | Owner | Disposition | Notes | Line |
 |---|---|---|---|---|---|
 | `-debuglogfile=<file>` | `debug.log`, relative to the net datadir; `-nodebuglogfile` disables | launcher | emulated | | 31 |
-| `-debug=<category>` | off | launcher | emulated | Core's category list and error `Unsupported logging category %s=%s.` (`core:src/init/common.cpp:81-107`, texts at `:93`, `:100`). `1`/`all` also sets the node's `log_level=debug` | 32 |
-| `-debugexclude=<category>` | | launcher | emulated | | 35 |
+| `-debug=<category>` | off | launcher | emulated | Core's category list and error `Unsupported logging category %s=%s.` (`core:src/init/common.cpp:81-107`, texts at `:93`, `:100`). The values before the last `-debug=0` or `-debug=none` are dropped unchecked, an unknown name among them too (`:85-89`), and `-nodebug` drops what precedes it by the list rules of §2.1. The empty value, `1` and `all` mean every category; `libevent` is accepted, enables nothing and logs the warning ``The logging category `%s` is deprecated, does nothing, and will be removed in a future version`` (`core:src/logging.cpp:227-241`). The 30 names of the release build are those its help text lists (`core:src/logging.cpp:179-213`; there is no `lock` there). `1`/`all` also sets the node's `log_level=debug` | 32 |
+| `-debugexclude=<category>` | | launcher | emulated | applied after `-debug`, so it wins; the same names and the same error, with `-debugexclude` as its first `%s` (`core:src/init/common.cpp:97-102`) | 35 |
 | `-logips` | 0 | launcher | emulated | | 36 |
-| `-loglevel=<level>\|<cat>:<level>` (debug) | `debug` | launcher | emulated | a global `trace` with `-debug` sets the node's `log_level=trace` | 37 |
+| `-loglevel=<level>\|<cat>:<level>` (debug) | `debug` | launcher | emulated | Core lets a user set `info`, `debug` and `trace` only. A value with a `:` at its fourth byte or later is a category level, any other a global one; errors `Unsupported global logging level %s=%s. Valid values: %s.` and `Unsupported category-specific logging level %1$s=%2$s. Expected %1$s=<category>:<loglevel>. Valid categories: %3$s. Valid loglevels: %4$s.`, the first `%s` being `-loglevel` (`core:src/init/common.cpp:62-79`, the split at `:65`, texts at `:68`, `:74`; `core:src/logging.cpp:598-618`). A global `trace` with `-debug` sets the node's `log_level=trace` | 37 |
 | `-logtimestamps` | 1 | launcher | emulated | | 38 |
 | `-logthreadnames` | 0 | launcher | emulated | | 39 |
 | `-logsourcelocations` | 0 | launcher | emulated | | 40 |
@@ -486,10 +525,28 @@ passes the effective values to `rbw-walletd` at start.
 | `-loglevelalways` | 0 | launcher | emulated | | 42 |
 | `-logratelimit` | 1 | launcher | emulated | | 43 |
 | `-printtoconsole` | 1 unless `-daemon` | launcher | emulated | stdout | 44 |
-| `-shrinkdebugfile` | 1 unless `-debug` | launcher | emulated | keep the last 10 MB once over 11 MB (`core:src/logging.cpp:519-545`) | 45 |
+| `-shrinkdebugfile` | 1 unless `-debug` | launcher | emulated | keep the last 10 MB once over 11 MB (`core:src/logging.cpp:519-545`): 11,000,000 bytes exactly is not over. The default is on exactly when no category is enabled once `-debug` and `-debugexclude` are applied, so `-debug=net -debugexclude=net` shrinks (`core:src/logging.cpp:174-177`; `core:src/init/common.cpp:111-117`). It runs before the file is opened for appending, only when there is a log file | 45 |
 | `-dbcrashratio`, `-forcecompactdb` (hidden) | | node | accepted-no-effect | `core:src/init.cpp:496-497` | |
 | `-choosedatadir`, `-lang`, `-min`, `-resetguisettings`, `-splash`, `-uiplatform` (hidden) | | GUI only | accepted-no-effect | no warning, as `bitcoind` | `core:src/init.cpp:498-499` |
 | `-ipcbind` | not registered | | | LA-040 | `core:src/init.cpp:751-753` |
+
+### 3.9 Not built yet: step S22 and later
+
+What the launcher of steps S6 and S9 (`docs/m0-plan.md`) does not do yet with the options above. Each row is a
+known difference from this section until the step named closes it.
+
+| What | Today | Owed by |
+|---|---|---|
+| Mappings that need Core's value check or a conversion that is not plain data | 33 of the 52 mapped options: `conversion = "later"` in `spec/07-options-overlay.toml`, listed by the test `mappings_without_a_function_are_refused_as_not_yet_supported` in `crates/rbw-launcher-core/tests/options.rs`. A value other than Core's default is refused with a text of ours, `Error: -<name>=<value> is not supported with rbitcoin-node: not yet supported (the mapping "<id>" is not built yet)`; Core's default is accepted. The other 19 are plain data and are mapped | S22 |
+| Refusal reasons | The table gives no reason for `-fastprune`, `-loadblock`, `-reindex-chainstate`, `-stopafterblockimport`, `-stopatheight`, `-capturemessages`, `-blockmaxweight` and `-blockreservedweight`. They are refused with the generic `the node has nothing that does this`, which wants real wording per option | S22 |
+| The warning for `-txindex=1` | Logged as `[warning] -txindex=1 has no effect with rbitcoin-node`, although the node already does what `1` asks (§3.2). The row needs a default of its own, or no warning | S22 |
+| Parameter interaction (LA-026) | Not applied: no soft-set of §2.1 is made and no `parameter interaction:` line is logged. Every option is judged as it was given | S22 |
+| Daemon mode: `-daemon`, `-daemonwait` (LA-003) | Accepted and ignored: the launcher stays in the foreground and probes no lock. The one effect is Core's own, `-printtoconsole` then defaults to 0 | S14 |
+| Rate limiting (`-logratelimit`) | Nothing is rate-limited. `-logratelimit=0` logs Core's `Log rate limiting disabled` (`core:src/init.cpp:1550-1557`) | open |
+| Lines kept before the log file is open | Capped as in Core at 1,000,000, with Core's `Early logging buffer overflowed, %d log lines discarded.`, but a line counts as its message bytes plus 64 where Core counts the memory of the entry (`core:src/logging.cpp:378-383`, `:444-461`) | open |
+| The `libevent` category of `-debug` | Accepted, without Core's deprecation warning (§3.8) | open |
+| Mock time in log lines (`-mocktime`) | Core appends ` (mocktime: %s)` to the timestamp (`core:src/logging.cpp:322-324`); the launcher's clock is never mocked and its lines show none | open |
+| The help text of LA-002 | No `-rbw` group and no bracketed notes: the options of §2.4 are not registered yet (an `-rbw*` option is `Invalid parameter` today), and the help is Core's, byte for byte but for the two lines that name the client, its lines 1 and 3 (`core:src/bitcoind.cpp:141`, `:152`) | S10 (the options), S22 (the notes) |
 
 ## 4. The node side and managed mode
 
@@ -640,6 +697,15 @@ to the current directory, not to the datadir (`core:src/common/args.cpp:308`), a
 
 - **LA-100** The default datadir MUST be D15's, never `~/.bitcoin`. An explicit `-datadir` MUST exist (Core's text,
   §2.1). An explicit datadir whose net directory holds `chainstate/` is accepted with a startup warning (D18).
+  The warning is ours and goes to `debug.log` only (D9), after `Using data directory %s`: `Data directory %s
+  holds a chainstate of Bitcoin Core; only the launcher's own files in it are used`, with the net datadir.
+  `XDG_DATA_HOME` is not honoured yet: the launcher reads one environment variable today, `HOME`, and its default
+  datadir is `$HOME/.local/share/rbitcoin-wallet`. Honouring it is owed by step S10 (`docs/m0-plan.md`), with
+  which the allow-list of environment variables the launcher reads becomes `HOME`, `XDG_DATA_HOME`, and
+  `XDG_RUNTIME_DIR` when the node socket needs it (LA-063). With `HOME` unset or empty and no `-datadir` the
+  start fails with a text of ours, `Cannot determine the default data directory: HOME is not set. Specify
+  -datadir.`; a default datadir that does not exist is created, as Core creates its own (§2.1). The log line
+  `Default data directory %s` (`core:src/init/common.cpp:126`) names ours.
   *Verified by:* `test/functional/feature_config_args.py`, `differential`.
 - **LA-101** The launcher MUST lock `<net datadir>/.lock` and `<net datadir>/blocks/.lock` exactly as Core does
   (§1.1): created in append mode, opened read-write, a POSIX `fcntl` write lock on the whole file, a probe lock

@@ -403,3 +403,80 @@ at the pin, and hyper 1.12.0 and axum 0.8.9 from its lockfile. Nothing was compa
   apply. A test sees that and when the node was signalled, and that it was not SIGKILL; it does not see the
   launcher wait on a slow stop, or use the node's exit status after SIGTERM (LA-069).
 - Both crates came out about four times the estimate: 956 and 2,007 lines of code, against about 350 and 600.
+
+**S6 and S9: the option table and `rbw-launcher`** (in the gate: 17 spawn tests of the real binary and 24 tests
+of `rbw-launcher-core`; with Core's client name the rebuilt `-help` and `-help-debug` are the release binary's
+bytes. Not yet run under Core's test framework, which waits for an RPC answer.)
+- The table is `crates/rbw-launcher-core/src/options_gen.rs`, written with `spec/07-options.toml` by
+  `conformance/tools/gen_options.py` from `conformance/data/core-32.1/options.json` (what Core registers), the
+  release binary's recorded `-help-debug` and `-help` texts and the hand-kept `spec/07-options-overlay.toml`. The
+  generator stops on an option without a row, a row without an option, an owner or a disposition that is not the
+  cell of `spec/07-launcher.md` section 3, and unless both help texts come out of the table byte for byte through
+  a port of `FormatParagraph`.
+- What makes it stale: the Rust file records the sha256 of those four inputs and `tests/options.rs` hashes them
+  again, so an edit of the overlay, of `options.json` or of a recorded help text without a generator run fails
+  `cargo test`. `spec/07-launcher.md` is read and compared, not hashed: editing it never stales the table, and a
+  changed owner or disposition cell shows only at the next `gen_options.py --check`, which is not in
+  `tools/check.sh`. Both tools find a row of section 3 by a line that starts with a backticked option name, so no
+  other line of that section may start that way.
+- Counts: 197 options (184 visible, 13 hidden): 73 emulated, 52 mapped, 41 accepted-no-effect, 31 refused. Of the
+  mapped, 19 are plain data (`bool`, `not`, `int`, `str`, `chain`) and 33 are `later`: an explicit value is
+  refused as not yet supported until S22 gives the mapping a function. The test
+  `mappings_without_a_function_are_refused_as_not_yet_supported` is that list. `evaluate(args, chain)` returns
+  the findings (`Refused`, `Warning`, `NodeConf`, `Emulated`); "other than Core's default" is judged with Core's
+  own getter for the option's type (`spec/07-launcher.md` LA-041).
+- The start sequence, `run(argv, home, hooks, children) -> u8` in `start.rs`:
+  1. umask 077.
+  2. `parse_parameters`.
+  3. `init_config_dirs`, with the signet challenge check where Core builds its chain parameters.
+  4. `settings.json` is read without a lock, to learn whether it asks for help or version.
+  5. The loose-token check over the raw arguments.
+  6. Help and version print and exit 0: nothing is written and no lock is taken.
+  7. The lock on `<net>/.lock`, earlier than Core takes it (LA-004).
+  8. `init_settings` under the lock: the second reading is the one used, logged and written back.
+  9. `-server` is soft-set.
+  10. The logging options are read and the version line is logged.
+  11. Core's warnings for removed options, the section-only errors, the testnet3 line, the unknown sections;
+      then the disposition engine (a refusal ends the start); `blocks/` and its lock; `-debug`,
+      `-debugexclude`, `-loglevel`.
+  12. The pid file, then `debug.log` is opened and the lines kept so far are written, then Core's first lines
+      and the argument log.
+  13. The seam, `Children::run(&mut StartContext) -> Result<(), Vec<u8>>`.
+  14. `Shutdown in progress...`, the pid file removed, `Shutdown done`; the locks go with the process.
+- The seam: `StartContext` gives `args`, `chain` (the one `init_config_dirs` selected), `datadir_net`, `findings`
+  (the node conf lines and the owners of the emulated options) and `log(level, bytes)`. `Ok(())` means shutdown
+  was asked for and the children are gone: exit 0. `Err(text)` is an init error: `Error: <text>` on stderr, exit
+  1. Either way the launcher removes the pid file itself. The product passes `NoChildren`, which logs one line.
+  S10 puts the node there and S14 the edge; the launcher's own standard input is used for nothing, since a
+  child's control channel is the child's standard input.
+- `Hooks` (D14) has `client_name()`, `version()`, `core_version()` and `now()`; `ProductHooks` is zero-sized. A
+  binary is `launcher_main(&hooks, &mut children)`; a difference of the conformance build becomes a method.
+- `output.rs` is the only code that names `std::io::stdout` and `stderr`, with `write_all`, never `print!`, which
+  panics on a closed stream. It guarantees that a `SENSITIVE` value is masked in the three places where Core
+  prints it and in the two errors that quote a whole argument or line (LA-027), and it searches every byte for
+  stdout, stderr and the log file for the collected `SENSITIVE` values and writes `****` in their place. That
+  last check has two limits: a value shorter than 8 bytes is not searched for, and neither is one that is part
+  of an option name or is `bitcoind` (`rpcpassword=password` would turn every `rpcpassword` into `rpc****`). The
+  help and version texts are constants and are printed unsearched. The one environment variable read is `HOME`,
+  in `home_from_environment()`.
+- Tests keep a launcher running with the example `crates/rbw-launcher/examples/hold.rs`: the real start sequence
+  with a `Children` that waits until a file `rbw-hold-release` appears in the net datadir, or fails as a child
+  would on `rbw-hold-fail`. Cargo builds a package's examples with its integration tests, and `tests/spawn.rs`
+  finds it beside the test binaries. From S10 on the fake node can stand there instead.
+- Covered of Core's functional tests, as far as a launcher without children can be, each assertion quoted by
+  file and line in `tests/spawn.rs`: `feature_help.py` whole; the init errors, section rules, early log lines and
+  argument log of `feature_config_args.py`; the errors and the warning of `feature_includeconf.py`; the file
+  names and option errors of `feature_logging.py`; the datadir lock of `feature_filelock.py`;
+  `feature_settings.py` but its wallet part; `feature_posix_fs_permissions.py`. Waiting for S10 and S14: whatever
+  goes through RPC (`feature_shutdown.py`, the `logging` and `getnetworkinfo` calls), and every start under the
+  framework itself, whose `bitcoin.conf` has `connect=0`, refused by the product and mapped by the conformance
+  build. `feature_uacomment.py` waits for S22, and the default-datadir case of `feature_config_args.py` expects
+  `~/.bitcoin`.
+- `rustix` 1.1.6 (features `fs`, `process`) is the fcntl lock and umask. Into the binary link `rustix`,
+  `bitflags` and `linux-raw-sys`, which is `deps/rbw-launcher.allow`; `errno`, `libc`, `windows-sys` and
+  `windows-link` are in `Cargo.lock` for other targets only.
+- Unproven: that the fcntl lock holds across guests, or between a guest and its host, when the datadir is on
+  virtiofs. The spawn tests prove it between processes of one guest. `probe:lock-interop` against a real
+  `bitcoind` is still owed.
+- Not built yet is listed in `spec/07-launcher.md` section 3.9: parameter interaction, `-daemon`, rate limiting
+  among them. `XDG_DATA_HOME` is not read yet (LA-100): S10 owes it.
