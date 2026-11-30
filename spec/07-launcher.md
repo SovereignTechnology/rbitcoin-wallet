@@ -272,7 +272,7 @@ Defaults: constants and their locations are in Appendix A. "chain" means a per-c
 | `-persistmempoolv1` | 0 | node | accepted-no-effect | no `mempool.dat` | 535 |
 | `-pid=<file>` | `bitcoind.pid` | launcher | emulated | LA-005 | 540 |
 | `-prune=<n>` | 0 | node | mapped / refused | `1` refused (no `pruneblockchain`); 2-549 Core's error `Prune configured below the minimum of %d MiB.  Please use a higher number.` (`core:src/node/blockmanager_args.cpp:32`); >= 550 → `prune_seqsigwit=1` with a warning that the target size has no effect (D11). Turning it off on a node datadir that had it: refused until `probe:node-prune-toggle` | 541 |
-| `-reindex` | 0 | node | refused | the node has no reindex | 544 |
+| `-reindex` | 0 | node | warned | accepted and logged as a warning: the node has no reindex and rebuilds nothing, and the wallet's state is untouched. Was `refused` until 2026-11-30; Core's `wallet_basic.py` restarts every node with it (`09` §4) | 544 |
 | `-reindex-chainstate` | 0 | node | refused | | 545 |
 | `-settings=<file>` | `settings.json` | launcher | emulated | §2 | 546 |
 | `-startupnotify=<cmd>` | unset | launcher | emulated | §7 | 548 |

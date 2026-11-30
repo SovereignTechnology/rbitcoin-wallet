@@ -9,6 +9,7 @@ below reaches Core's tests early while keeping real funds out until the end.
 
 ```
 M0 transparency ──► M1 regtest/signet hot wallet ──► M2 mainnet watch-only ──► M3 mainnet keys ──► R release
+                                                                     M4 legacy wallets (after M2, beside M3)
 G0 node window (parallel with M0) ─────► G1 wallet views (after M1) ─────────► G2 Qt parity (after M3)
 ```
 
@@ -39,8 +40,10 @@ ships), with the versioned table of its conf keys.
 **Builds:** `rbw-chain` (the shared follower) and `rbw-walletd` (one confined process per loaded wallet, started
 and stopped by the launcher): Core wallet file reading and writing with the safety rails, the key model and
 keypool, the follower and the barrier, wallet transactions and balances, coin selection, fees, signing, labels,
-locked coins, multi-wallet lifecycle, backup and restore, `settings.json` load-on-startup. Unencrypted wallets
-only. The mainnet-keys gate (`06` SE-082) is compiled in.
+locked coins, multi-wallet lifecycle, backup and restore, `settings.json` load-on-startup, and wallet
+encryption byte-compatible with Core (`encryptwallet`, `walletpassphrase`, `walletlock`,
+`walletpassphrasechange`): ten of the first-tranche tests encrypt a wallet (`09` §4), so it cannot wait for M3.
+The mainnet-keys gate (`06` SE-082) is compiled in; keys, encrypted or not, exist only on regtest and signet.
 
 **Method set:** everything upstream's own test adapter already found necessary that exists at the pin
 (`createwallet`, `loadwallet`, `unloadwallet`, `listwallets`, `listwalletdir`, `getwalletinfo`,
@@ -54,7 +57,7 @@ plus `listdescriptors`, `rescanblockchain`, `abortrescan`, `listtransactions`, `
 
 **Exit gate:**
 - The first tranche of Core functional tests (`09` §4), also through the fault proxy with mild faults (CF-061).
-- Wallet-file oracles CF-040 to CF-046 for unencrypted wallets.
+- Wallet-file oracles CF-040 to CF-046, and the encryption oracle CF-047.
 - Deterministic differential runs (CF-030 to CF-032) for the send, fund and sign paths.
 - **JoinMarket, both implementations, on regtest (goal G8):** joinmarket-ng's own e2e on its `descriptor_wallet`
   backend, and `joinmarket-clientserver` 0.9.12 through its Bitcoin Core interface with a descriptor wallet:
@@ -80,8 +83,9 @@ remaining listing and label RPCs, the reorg journal for `listsinceblock`.
 - Scale lab measurements recorded and defaults set (CF-070, CF-071).
 - Core tests: `wallet_avoidreuse`, `wallet_importprunedfunds`, `wallet_exported_watchonly`,
   `wallet_transactiontime_rescan`, `wallet_timelock`, `wallet_orphanedreward`, `wallet_spend_unconfirmed`,
-  `wallet_groups`, `wallet_avoid_mixing_output_types`, `wallet_simulaterawtx`, `feature_notifications`,
-  `rpc_scantxoutset`.
+  `wallet_groups`, `wallet_avoid_mixing_output_types`, `wallet_simulaterawtx`, `wallet_reindex`,
+  `rpc_getdescriptoractivity`, `feature_notifications`, `rpc_scantxoutset`; and at the node's test pin
+  `wallet_listrawtransactions` (`09` CF-026).
 - **JoinMarket, both implementations, on signet and then on mainnet watch-only (goal G8):** the M1 scenarios
   on public signet, then each client's wallet synced on mainnet beside a Core wallet with the same descriptors,
   with identical balances, UTXO sets and transaction lists. JoinMarket keeps its own keys; the wallet here holds
@@ -93,26 +97,39 @@ remaining listing and label RPCs, the reorg journal for `listsinceblock`.
 
 ## M3 Mainnet keys
 
-**Builds:** wallet encryption byte-compatible with Core (`encryptwallet`, `walletpassphrase`, `walletlock`,
-`walletpassphrasechange`), `psbtbumpfee`, `sendall`, `gethdkeys`, `createwalletdescriptor`, taproot script-path
+**Builds:** `psbtbumpfee`, `sendall`, `gethdkeys`, `createwalletdescriptor`, taproot script-path
 and miniscript signing, MuSig2 as far as the pin has it, the external signer (HWI) and `rbw-signer` (the
-software signer behind the same protocol; decided 2026-11-26); then the ZMQ publisher. Late and optional: legacy-RPC emulation, BDB migration, an `rbw-cli` drop-in for
-`bitcoin-cli`.
+software signer behind the same protocol; decided 2026-11-26); then the ZMQ publisher. Late and optional: legacy-RPC emulation, an `rbw-cli` drop-in for `bitcoin-cli`.
 
 **Exit gate:**
-- Core tests: `wallet_encryption`, `wallet_bumpfee`, `wallet_send`, `wallet_sendall`, `wallet_hd`,
+- Core tests: `wallet_bumpfee`, `wallet_send`, `wallet_sendall`, `wallet_hd`,
   `wallet_gethdkeys`, `wallet_createwalletdescriptor`, `wallet_derivehdkey`, `wallet_taproot`,
   `wallet_miniscript`, `wallet_multisig_descriptor_psbt`,
   `wallet_miniscript_decaying_multisig_descriptor_psbt`, `wallet_musig`, `wallet_signer`, `rpc_signer`,
   `wallet_signmessagewithaddress`, `wallet_v3_txs`, `wallet_anchor`, `wallet_backup`, `wallet_crosschain`,
   `wallet_deprecated_rbf`, the wallet parts of `rpc_psbt`; `interface_zmq` when the publisher lands.
-- Encryption oracle CF-047; the full oracle-4 set for encrypted wallets.
+- The full oracle-4 set for encrypted wallets on mainnet-shaped data.
 - External-signer lab with device emulators.
 - Outside review of the wallet process, `rbw-signer`, the file format code and the signing path, with findings closed or accepted
   in writing by the owner.
 - A canary: a small mainnet hot wallet run for 30 days beside a Core wallet with the same keys.
 - Only then is the mainnet-keys gate lifted, by a recorded release decision.
 - Consumer labs: Eclair (with ZMQ), Jam, Fully Noded.
+
+## M4 Legacy wallets (after M2, beside M3)
+
+Added 2026-11-30 for goal G9: three of the node's `no-wallet` tests need it.
+
+**Builds:** a read-only parser for Berkeley DB wallet files (Core has one at the pin, without the BDB library:
+`core:src/wallet/migrate.cpp`), `migratewallet` with Core's rules for turning legacy keys and scripts into
+descriptors and for the watch-only and solvables wallets it splits off, and the conformance harness's support
+for Core's previous releases as extra nodes (`test/get_previous_releases.py`, hashes pinned).
+
+**Exit gate:**
+- Core tests: `wallet_migration` (legacy wallets made by Core 28.2), `wallet_ancient_migration` (Core 0.14.3),
+  `wallet_backwards_compatibility` (wallets exchanged with nine older releases down to 0.20.1).
+- A migrated wallet is record-for-record what Core 32.1 produces from the same BDB file (CF-040 conditions).
+- The BDB reader is fuzzed and never writes.
 
 ## G0 GUI: node window, stats, options (parallel with M0)
 
@@ -151,7 +168,7 @@ is later and separate.
 | Item | Why late |
 |---|---|
 | Legacy RPCs (`importmulti`, `importprivkey`, `dumpprivkey`, ...) | Not in Core 32.1. Only callers found: JoinMarket 0.9.12's legacy-wallet path and its test suite, a raspiblitz install script, chantools' generated scripts. |
-| `migratewallet` from BDB | Needs a BDB reader. Users can migrate with Core once and bring the result. |
+| `migratewallet` from BDB | Needs a BDB reader: M4. Until then users migrate with Core once and bring the result. |
 | ZMQ publisher | Node events, not wallet events; needed only by Eclair and Dojo among wallet clients. |
 | `rbw-cli` | Stock `bitcoin-cli` already works against the front (an M0 gate). |
 | Platforms other than Linux | `00` N7. |

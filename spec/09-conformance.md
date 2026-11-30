@@ -81,6 +81,21 @@ cookie authentication, and connects test peers over P2P. Our launcher is that `b
   `node-dialect` (asserts node behaviour the node deliberately differs in, with rbitcoin's citation), `harness`
   (framework self-tests), `gui`.
 
+- **CF-025** **The node's `no-wallet` list (goal G9).** rbitcoin's inventory skips 73 of Core's tests with the
+  one reason `no-wallet` (`rbitcoin:scripts/core-functional/inventory.toml`, read at upstream/master `46d5be660`).
+  Every one of them, plus the two wallet tests the node runs on its test-only wallet stand-in, has a row in
+  `conformance/wallet-tests.toml` naming the milestone whose gate turns the whole unmodified script green, or a
+  closed skip reason with what is missing. `conformance/tools/check_wallet_tests.py` reads rbitcoin's inventory
+  and fails when a `no-wallet` test has no row; it prints the count that is green. Today: 3 at M0, 34 at M1, 13
+  at M2, 21 at M3, 3 at M4, and one `node-gap`: `wallet_assumeutxo` needs `dumptxoutset` and `loadtxoutset`, and
+  the node keeps no UTXO set.
+- **CF-026** **Two test trees.** The milestone gates are Core's files at the dialect tag (v32.1). G9 is counted
+  at the node's own test pin, a later Core master commit (`e211dd01` today), because that is the tree the 73 are
+  counted in. A script that is byte-identical in both trees is run once (32 of the 75 rows on 2026-11-30). Where
+  the newer script asserts behaviour the 32.1 release does not have (`wallet_listrawtransactions.py` exists only
+  there), the behaviour is added behind the dialect profile and never changes what a 32.1 client sees. Whether
+  the gates should move to the node's tree altogether is `11` Q9.
+
 The tag has 67 `wallet_*.py` files and these wallet-adjacent ones, all in scope unless a closed reason applies:
 `rpc_psbt`, `rpc_createmultisig`, `rpc_rawtransaction`, `rpc_signrawtransactionwithkey`, `rpc_deriveaddresses`,
 `rpc_getdescriptorinfo`, `rpc_scantxoutset`, `rpc_txoutproof`, `rpc_signmessagewithprivkey`, `rpc_signer`,
@@ -97,14 +112,23 @@ and signing on a small surface: `wallet_basic`, `wallet_balance`, `wallet_create
 `wallet_txn_clone`, `wallet_txn_doublespend`, `wallet_abandonconflict`, `wallet_conflicts`,
 `wallet_reorgsrestore`, `wallet_fallbackfee`, `wallet_create_tx`, `wallet_sendmany`,
 `wallet_signrawtransactionwithwallet`, `wallet_fundrawtransaction`, `wallet_blank`, `wallet_disable`,
-`wallet_fast_rescan`, `wallet_rescan_unconfirmed`, `wallet_resendwallettransactions`; and from the adjacent set
+`wallet_fast_rescan`, `wallet_rescan_unconfirmed`, `wallet_resendwallettransactions`, `wallet_encryption`; and
+from the adjacent set
 `rpc_users`, `rpc_whitelist`, `interface_rpc`, `interface_http`, `interface_bitcoin_cli`, `rpc_help`,
 `rpc_named_arguments`, `rpc_createmultisig`, `rpc_deriveaddresses`, `rpc_getdescriptorinfo`,
 `rpc_signrawtransactionwithkey`, `rpc_rawtransaction`, `rpc_psbt`, `feature_filelock`, `feature_settings`.
 
-Later tranches by milestone are in `10-milestones.md`. Expected permanent skips, to be confirmed test by test:
-`wallet_migration` and `wallet_ancient_migration` (`legacy-wallet`), `wallet_assumeutxo` and `wallet_reindex`
-(`node-gap`), `wallet_backwards_compatibility` (`previous-releases`).
+Ten of these encrypt a wallet somewhere in the script (`wallet_createwallet`, `wallet_descriptor`,
+`wallet_keypool`, `wallet_listdescriptors`, `wallet_multiwallet`, `wallet_blank`, `wallet_importdescriptors`,
+`wallet_fundrawtransaction`, `wallet_signrawtransactionwithwallet`, `interface_bitcoin_cli`), so wallet
+encryption is built in M1 and not in M3 (`10`). `wallet_basic` ends by restarting every node with `-reindex`,
+which the launcher therefore accepts with a warning (`07`, option table).
+
+Later tranches by milestone are in `10-milestones.md`. Read against the scripts on 2026-11-30, the earlier list
+of expected permanent skips shrank to one: `wallet_assumeutxo` (`node-gap`, CF-025). `wallet_reindex` passes no
+`-reindex` at either pin and is an M2 test. `wallet_migration`, `wallet_ancient_migration` and
+`wallet_backwards_compatibility` need old Core binaries as extra nodes, which Core's own
+`test/get_previous_releases.py` fetches, and a reader for BDB wallets; they are M4's gate.
 
 ## 5. Oracle 3: deterministic differential runs
 

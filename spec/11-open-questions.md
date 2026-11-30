@@ -24,6 +24,7 @@ the documents named.
 | U1-U7 | Requests to rbitcoin | prepare and file all four groups | §2 |
 | | Feature parity with Go wallets or nodes | not wanted, as long as JoinMarket and joinmarket-ng use the wallet natively | `00` G8, N8 |
 | | Next step | plan M0, then build it | `10` M0 |
+| | 2026-11-30: the Core wallet tests rbitcoin skips as `no-wallet` (73) | "we need to implement those bitcoin core wallet tests for our wallet make sure it works" | `00` G9; `09` CF-025, CF-026; `10` M1 (encryption moved in), M4 (new); `conformance/wallet-tests.toml` |
 
 ## 1a. Still open
 
@@ -31,6 +32,8 @@ the documents named.
 |---|---|---|---|
 | Q7 | **Outside review** for M3: who, and with what budget. | decide at M2's end | lifting the mainnet-keys gate |
 | Q8 | Whether to offer rbitcoin a row for this project in its `docs/wallets.md` once it is public. | ask when M1 is done | nothing |
+| Q9 | **Which copy of Core's tests the wallet gates use.** The spec pins the wallet dialect and its tests at the v32.1 release. The 73 tests of G9 are counted in rbitcoin's tree, a later Core master commit, where 43 of the 75 wallet scripts differ from v32.1 (most by a few lines; `rpc_psbt`, `wallet_bumpfee`, `wallet_migration` and `wallet_sendall` by a lot) and one exists only there. | both: gates at v32.1, G9 counted at the node's pin, identical scripts run once (`09` CF-026). The alternative is one tree, the node's, with the 32.1 release kept only as the differential and wallet-file oracle: fewer runs, but the gates then follow unreleased Core | M1's gate definition |
+| Q10 | **`-reindex`.** Changed from refused to accepted-with-a-warning so that `wallet_basic` can pass whole (`07` option table). The node has nothing to reindex. | as changed | nothing |
 
 ## 2. Upstream asks (rbitcoin)
 
@@ -40,13 +43,13 @@ account. The status of each is kept in this table.
 
 | # | Ask | What it would buy | Cost of not having it | Status |
 |---|---|---|---|---|
-| U1 | `mempool_sequence` on `getmempoolinfo`, or a long-poll that returns when the mempool changes | a cheap "has anything changed" test at the barrier | third parties' unconfirmed payments are bounded-stale on large pools (`04` §6.3) | to prepare |
-| U2 | An "added" feed beside `/mempool/removed`, or a delta-since-sequence call | mempool tracking by delta | the wallet diffs whole txid lists | to prepare |
-| U3 | A current-tip argument on `waitfornewblock` (Core has one) | one long-poll that cannot miss a block | we use `waitforblockheight` plus a timer (`04` §4.1) | to prepare |
-| U4 | `setban`, `listbanned`, `clearbanned` | Bitcoin-Qt's peer ban actions | shown disabled in the GUI | to prepare |
-| U5 | `setnetworkactive` | Bitcoin-Qt's network on/off toggle | shown disabled | to prepare |
-| U6 | The scripthash index in `getindexinfo` | capability detection without probing Electrum or Esplora | a probe query at attach | to prepare |
-| U7 | A machine-readable description of the node's flags and conf keys (name, type, default) | the GUI's settings table generated instead of hand-kept per release | a hand-kept, versioned table (`07`, `08`) | to prepare |
+| U1 | `mempool_sequence` on `getmempoolinfo`, or a long-poll that returns when the mempool changes | a cheap "has anything changed" test at the barrier | third parties' unconfirmed payments are bounded-stale on large pools (`04` §6.3) | already asked upstream: rbitcoin-org/rbitcoin#1635 (open, 2026-11-14) proposes an ordered mempool event stream with a client-held cursor, which covers this. Nothing filed |
+| U2 | An "added" feed beside `/mempool/removed`, or a delta-since-sequence call | mempool tracking by delta | the wallet diffs whole txid lists | same issue, #1635. Nothing filed |
+| U3 | A current-tip argument on `waitfornewblock` (Core has one) | one long-poll that cannot miss a block | we use `waitforblockheight` plus a timer (`04` §4.1) | **filed 2026-11-30: rbitcoin-org/rbitcoin#2232.** Measured on `3ad81411a`: named `current_tip` answers `-8 Unknown named parameter current_tip`; the positional value is never read (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1533-1538`); a block that arrived before the call is returned only after the full timeout |
+| U4 | `setban`, `listbanned`, `clearbanned` | Bitcoin-Qt's peer ban actions | shown disabled in the GUI | already asked upstream: rbitcoin-org/rbitcoin#1707 (open, 2026-11-19). Nothing filed |
+| U5 | `setnetworkactive` | Bitcoin-Qt's network on/off toggle | shown disabled | already asked upstream: rbitcoin-org/rbitcoin#1710 (open, 2026-11-19), which also lists `getmemoryinfo`, `getaddednodeinfo` and merkle-proof RPCs. Nothing filed |
+| U6 | The scripthash index in `getindexinfo` | capability detection without probing Electrum or Esplora | a probe query at attach | **filed 2026-11-30: rbitcoin-org/rbitcoin#2233.** Measured on `3ad81411a` with `--sh-index --block-filter-index`: the answer lists `txindex` and `basic block filter index` only |
+| U7 | A machine-readable description of the node's flags and conf keys (name, type, default) | the GUI's settings table generated instead of hand-kept per release | a hand-kept, versioned table (`07`, `08`) | **filed 2026-11-30: rbitcoin-org/rbitcoin#2234** (feature request). Measured on `3ad81411a`: `--help` prints usage text only |
 
 Not asked for, by decision: a wallet, ZMQ, or anything the maintainers have called out of scope.
 
@@ -54,7 +57,7 @@ Not asked for, by decision: a wallet, ZMQ, or anything the maintainers have call
 
 | # | Observation | Evidence | Status |
 |---|---|---|---|
-| C1 | Bitcoin Core 32.1 drops its own lock on every loaded SQLite wallet when `listwalletdir` runs: it checks wallet files by opening and closing a second descriptor on them (`core:src/wallet/db.cpp:23-73`, `:126-142`), and POSIX releases the process's locks on a file when any descriptor on it is closed. Afterwards a second process, a second Bitcoin Core included, can open the same wallet for writing. | `probe:lock-drop` in `conformance/probes/core-32.1/results/results.json`: `database is locked` before, an exclusive lock obtained by a second process after | The maintainer, 2026-11-26: report it publicly and submit a fix together, after a duplicate search. In preparation. Our own design no longer relies on that lock (`06` SE-083) |
+| C1 | Bitcoin Core 32.1 drops its own lock on every loaded SQLite wallet when `listwalletdir` runs: it checks wallet files by opening and closing a second descriptor on them (`core:src/wallet/db.cpp:23-73`, `:126-142`), and POSIX releases the process's locks on a file when any descriptor on it is closed. Afterwards a second process, a second Bitcoin Core included, can open the same wallet for writing. | `probe:lock-drop` in `conformance/probes/core-32.1/results/results.json`: `database is locked` before, an exclusive lock obtained by a second process after | The maintainer, 2026-11-26: report it publicly and submit a fix together. **Bitcoin Core's AI policy (`core:doc/AI_POLICY.md` on master) forbids an agent opening or driving a pull request and requires issue and PR text in the human author's own words**, so the report and the pull request are the maintainer's to write and open. Prepared for him (2026-11-30): no duplicate found on bitcoin/bitcoin; the bug reproduced on Core master `dd96035` by two added lines in `wallet_multiwallet.py` (a second node starts on a wallet directory the first still has loaded); a candidate fix (a registry of open database files that `IsSQLiteFile` and `IsBDBFile` consult instead of opening the file) with which that test and 14 related wallet tests pass; notes with the facts, the limits and a manual reproduction in `~/Documents/notes/bitcoin-core-wallet-lock-drop-20261126.md`; the patch uncommitted in `~/Projects/bitcoin`. Nothing filed |
 
 ## 3. To settle by measurement (before M1 closes)
 
