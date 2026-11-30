@@ -26,6 +26,9 @@ rbw-http = { path = "crates/rbw-http" }
 rbw-json = { path = "crates/rbw-json" }
 rbw-rpc-model = { path = "crates/rbw-rpc-model" }
 
+# SHA-256 for the hash oracles of Core's settings-merge tests (rbw-args, tests only); the launcher's rpcauth and cookie need it next.
+bitcoin_hashes = { version = "=1.2.0", default-features = false }
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"

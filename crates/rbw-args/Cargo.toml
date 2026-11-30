@@ -13,3 +13,6 @@ workspace = true
 [dependencies]
 rbw-coreutil.workspace = true
 rbw-json.workspace = true
+
+[dev-dependencies]
+bitcoin_hashes.workspace = true
