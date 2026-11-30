@@ -1,0 +1,632 @@
+//! The messages, and their one JSON encoding.
+//!
+//! Adding a message is four mechanical edits here and one in the tests: a variant of [`Message`] with a
+//! doc comment (who sends it, when, what the receiver does), its tag in [`Message::TAGS`] and
+//! [`Message::tag`], an arm in `to_value`, an arm in `from_payload`, and a sample in
+//! `tests/codec.rs` (a test fails while a tag has no sample).
+
+use std::error::Error;
+use std::fmt;
+use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
+
+use rbw_json::Value;
+
+use crate::frame::{DecodeError, EncodeError, Problem, decode_one, encode_frame};
+use crate::secret::Secret;
+use crate::wire::{self, Fields, Obj, display_value, path_value};
+
+/// The version of this protocol: the frame, the set of messages and their fields. A change to any of
+/// them raises it. [`Message::Hello`] is the exception: its encoding never changes, so that two builds
+/// can always tell each other apart.
+pub const PROTOCOL_VERSION: u32 = 1;
+
+/// Which program a process is (`docs/m0-plan.md` section 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// `rbw-launcher`, the parent.
+    Launcher,
+    /// `rbw-edge`.
+    Edge,
+    /// `rbw-chain`.
+    Chain,
+    /// `rbw-util`.
+    Util,
+    /// `rbw-walletd`.
+    Wallet,
+}
+
+impl Role {
+    /// The name on the wire.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Launcher => "launcher",
+            Self::Edge => "edge",
+            Self::Chain => "chain",
+            Self::Util => "util",
+            Self::Wallet => "wallet",
+        }
+    }
+
+    fn parse(name: &str) -> Option<Self> {
+        [
+            Self::Launcher,
+            Self::Edge,
+            Self::Chain,
+            Self::Util,
+            Self::Wallet,
+        ]
+        .into_iter()
+        .find(|role| role.name() == name)
+    }
+}
+
+/// The chain, by the name Core's `-chain` takes and `getblockchaininfo` reports
+/// (`core:src/util/chaintype.cpp:12`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Chain {
+    /// `main`
+    Main,
+    /// `test` (testnet3)
+    Test,
+    /// `testnet4`
+    Testnet4,
+    /// `signet`
+    Signet,
+    /// `regtest`
+    Regtest,
+}
+
+impl Chain {
+    /// Core's name for the chain, which is also the name on the wire.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Main => "main",
+            Self::Test => "test",
+            Self::Testnet4 => "testnet4",
+            Self::Signet => "signet",
+            Self::Regtest => "regtest",
+        }
+    }
+
+    fn parse(name: &str) -> Option<Self> {
+        [
+            Self::Main,
+            Self::Test,
+            Self::Testnet4,
+            Self::Signet,
+            Self::Regtest,
+        ]
+        .into_iter()
+        .find(|chain| chain.name() == name)
+    }
+}
+
+/// The first message each side sends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hello {
+    /// The sender's [`PROTOCOL_VERSION`].
+    pub protocol: u32,
+    /// Which program the sender is.
+    pub role: Role,
+    /// The sender's build identity: an opaque string that two binaries share only if they were built
+    /// together. This crate cannot make one (it would be the same in every build of one version), so
+    /// the binaries pass their own.
+    pub build: String,
+}
+
+/// Why a peer's [`Hello`] is not acceptable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HelloMismatch {
+    /// The peer speaks another protocol version.
+    Protocol {
+        /// The peer's version.
+        theirs: u32,
+    },
+    /// The peer is another program than the one this descriptor was made for.
+    Role {
+        /// What the peer says it is.
+        theirs: Role,
+    },
+    /// The peer is from another build.
+    Build {
+        /// The peer's build identity.
+        theirs: String,
+    },
+}
+
+impl fmt::Display for HelloMismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Protocol { theirs } => write!(
+                f,
+                "peer speaks control protocol {theirs}, this build speaks {PROTOCOL_VERSION}"
+            ),
+            Self::Role { theirs } => {
+                write!(f, "peer is {}, not the expected program", theirs.name())
+            }
+            Self::Build { theirs } => write!(f, "peer is from another build ({theirs:?})"),
+        }
+    }
+}
+
+impl Error for HelloMismatch {}
+
+impl Hello {
+    /// This build's hello.
+    pub fn new(role: Role, build: impl Into<String>) -> Self {
+        Self {
+            protocol: PROTOCOL_VERSION,
+            role,
+            build: build.into(),
+        }
+    }
+
+    /// Checks the peer's hello: its protocol version is ours, it is the program `expected`, and its
+    /// build identity is `own_build`.
+    pub fn check(&self, expected: Role, own_build: &str) -> Result<(), HelloMismatch> {
+        if self.protocol != PROTOCOL_VERSION {
+            return Err(HelloMismatch::Protocol {
+                theirs: self.protocol,
+            });
+        }
+        if self.role != expected {
+            return Err(HelloMismatch::Role { theirs: self.role });
+        }
+        if self.build != own_build {
+            return Err(HelloMismatch::Build {
+                theirs: self.build.clone(),
+            });
+        }
+        Ok(())
+    }
+}
+
+/// A subnet of `-rpcallowip`, as the launcher resolved it (`spec/01-transport.md` TR-002).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Subnet {
+    /// The network address.
+    pub addr: IpAddr,
+    /// How many leading bits count: at most 32 for IPv4 and 128 for IPv6.
+    pub prefix: u8,
+}
+
+/// One credential the edge accepts: Core's `g_rpcauth` entry (`core:src/httprpc.cpp:62-81`,
+/// `spec/01-transport.md` TR-022). A request is authorized when its user equals `user` and the
+/// lowercase hex of HMAC-SHA256(key = `salt`, message = the given password) equals `hash`.
+///
+/// All three are [`Secret`]: `-rpcuser` and `-rpcauth` are `SENSITIVE` options, whose values are never
+/// logged (`spec/07-launcher.md` LA-027).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthEntry {
+    /// The user name.
+    pub user: Secret,
+    /// The salt, as the bytes of the string in `-rpcauth`.
+    pub salt: Secret,
+    /// The hash, as the bytes of the string in `-rpcauth`. Core compares strings, so a hash in upper
+    /// case never matches; it is passed on as given.
+    pub hash: Secret,
+}
+
+/// The methods one user may call (`spec/01-transport.md` TR-026).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WhitelistEntry {
+    /// The user name, bytes as in the option.
+    pub user: Vec<u8>,
+    /// The method names, bytes as in the option. Empty for an entry without a colon.
+    pub methods: Vec<Vec<u8>>,
+}
+
+/// The edge's limits, each already checked and clamped by the launcher as Core does it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// `-rpcthreads`: how many requests execute at once (`spec/01-transport.md` TR-013).
+    pub rpc_threads: u32,
+    /// `-rpcworkqueue`: how many requests may wait (TR-013).
+    pub rpc_work_queue: u32,
+    /// `-rpcservertimeout` in seconds; 0 disables the idle timeout (TR-011).
+    pub rpc_server_timeout: u32,
+    /// `-rpcmaxconnections` (TR-012).
+    pub rpc_max_connections: u32,
+}
+
+/// Where the node's RPC is (`spec/01-transport.md` TR-100).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NodeLink {
+    /// The node's unix socket. No credential exists (`spec/06-security.md` SE-040).
+    Unix {
+        /// The socket's path.
+        path: PathBuf,
+    },
+    /// TCP with a Bearer token. The edge reads the token from its file itself and reads it again
+    /// after a 401 (SE-041, TR-105); the token never travels on the control channel.
+    Tcp {
+        /// The node's RPC address.
+        addr: SocketAddr,
+        /// The file that holds the token.
+        token_file: PathBuf,
+    },
+}
+
+/// How much one logging category writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogLevel {
+    /// Lines of Core's `LogDebug`.
+    Debug,
+    /// Those and the lines of Core's `LogTrace`.
+    Trace,
+}
+
+impl LogLevel {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Debug => "debug",
+            Self::Trace => "trace",
+        }
+    }
+
+    fn parse(name: &str) -> Option<Self> {
+        [Self::Debug, Self::Trace]
+            .into_iter()
+            .find(|level| level.name() == name)
+    }
+}
+
+/// A logging category that is on, after the launcher applied `-debug`, `-debugexclude` and
+/// `-loglevel`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogCategory {
+    /// Core's name for the category (`http`, `rpc`, ...). The edge ignores names it has no lines for.
+    pub name: String,
+    /// How much of it is written.
+    pub level: LogLevel,
+}
+
+/// Everything `rbw-edge` is told at start. It reads no option, file or environment variable of its
+/// own for any of this.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EdgeConfig {
+    /// The chain the launcher runs. The node's `getblockchaininfo.chain` must equal its name before
+    /// the edge reports [`Message::NodeServing`] (`spec/07-launcher.md` LA-067).
+    pub chain: Chain,
+    /// `CLIENT_NAME`, for the texts Core builds from it: the `stop` reply `<name> stopping`
+    /// (LA-009), `Unable to bind to %s on this computer. %s is probably already running.`
+    pub client_name: String,
+    /// The addresses to listen on, in order: what Core's `HTTPBindAddresses` yields from `-rpcbind`,
+    /// `-rpcallowip` and `-rpcport` (`spec/01-transport.md` TR-001). Empty with `-server=0`.
+    pub binds: Vec<SocketAddr>,
+    /// The `-rpcallowip` subnets. Loopback peers are allowed without an entry (TR-002).
+    pub allow: Vec<Subnet>,
+    /// The credentials: every `-rpcauth` entry, and the `-rpcuser`/`-rpcpassword` pair already salted
+    /// and hashed by the launcher, so that its plain text never leaves the launcher (TR-022, TR-024,
+    /// TR-025).
+    pub auth: Vec<AuthEntry>,
+    /// The cookie's password, when a cookie is in use: 64 hex characters (TR-023). The edge salts it
+    /// into one more entry for the user `__cookie__` as Core does (`core:src/httprpc.cpp:284-295`);
+    /// the launcher writes the cookie file, after [`Message::ListenersBound`]
+    /// (`docs/m0-plan.md` D9).
+    pub cookie: Option<Secret>,
+    /// The `-rpcwhitelist` sets, one entry per user: the launcher has intersected repeated options
+    /// (TR-026).
+    pub whitelist: Vec<WhitelistEntry>,
+    /// `-rpcwhitelistdefault` as Core resolves it: true when unset and any whitelist is given.
+    pub whitelist_default: bool,
+    /// The limits.
+    pub limits: Limits,
+    /// Where the node's RPC is.
+    pub node: NodeLink,
+    /// The node's health listener, when there is one: `/progress` gives the text of the `-28` answer
+    /// (TR-071).
+    pub node_health: Option<SocketAddr>,
+    /// The logging categories that are on.
+    pub log: Vec<LogCategory>,
+}
+
+/// One message on the control channel between the launcher and a process it started.
+///
+/// The order on a new channel: the launcher sends [`Message::Hello`]; the child reads it, checks it
+/// with [`Hello::check`] and answers with its own; the launcher checks that one and only then sends
+/// configuration. A side that gets anything else first, or a hello that fails the check, closes the
+/// channel: the launcher reports an init error, the child exits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Message {
+    /// **Both directions**, first message of each side. The receiver checks it with [`Hello::check`]
+    /// and closes the channel on a mismatch, so that a launcher never configures a child of another
+    /// build and a child never takes configuration from another launcher.
+    Hello(Hello),
+    /// **Launcher to edge**, once, right after the hellos. The edge binds its listeners and answers
+    /// with [`Message::ListenersBound`] or [`Message::InitError`].
+    EdgeConfig(Box<EdgeConfig>),
+    /// **Launcher to any child**: stop. The edge stops accepting, answers new requests 503, finishes
+    /// the replies in progress and exits 0 (`spec/01-transport.md` TR-015); the launcher waits for the
+    /// exit. The end of the channel means the same to a child: its launcher is gone.
+    Shutdown,
+    /// **Edge to launcher**, once, when at least one listener is bound: the addresses actually bound,
+    /// with the kernel's port where 0 was asked. The launcher then writes the cookie file
+    /// (`docs/m0-plan.md` D9) and counts the endpoint as up.
+    ListenersBound {
+        /// The bound addresses, in the order of [`EdgeConfig::binds`]; a bind that failed is left out.
+        addrs: Vec<SocketAddr>,
+    },
+    /// **Child to launcher**: start-up failed. The text is Core's message without the `Error: `
+    /// prefix (for the edge: `Unable to bind any endpoint for RPC server`). The launcher prints
+    /// `Error: <text>` on stderr, logs it, shuts down and exits 1 (`spec/07-launcher.md` LA-008,
+    /// LA-011). The child exits after sending it.
+    InitError {
+        /// Core's message.
+        text: String,
+    },
+    /// **Edge to launcher**, each time the node starts to answer: a `getblockchaininfo` over the node
+    /// link succeeded and its `chain` is [`EdgeConfig::chain`] (LA-067). The launcher logs it; in
+    /// managed mode this is the moment the node counts as started.
+    NodeServing,
+    /// **Edge to launcher**: a client called `stop`, and the reply is written. The launcher starts
+    /// its shutdown (`spec/07-launcher.md` LA-009, LA-010) and will send [`Message::Shutdown`].
+    StopRequested,
+    /// **Child to launcher**: a warning. The launcher writes it to `debug.log` as a warning line;
+    /// nothing goes to its stderr (LA-007). Ordinary log lines do not travel here: they are the
+    /// child's stderr.
+    Warning {
+        /// The warning, one line.
+        text: String,
+    },
+}
+
+impl Message {
+    /// The `type` tag of every message, in the order of the variants.
+    pub const TAGS: [&'static str; 8] = [
+        "hello",
+        "edge_config",
+        "shutdown",
+        "listeners_bound",
+        "init_error",
+        "node_serving",
+        "stop_requested",
+        "warning",
+    ];
+
+    /// This message's `type` tag.
+    pub const fn tag(&self) -> &'static str {
+        match self {
+            Self::Hello(_) => "hello",
+            Self::EdgeConfig(_) => "edge_config",
+            Self::Shutdown => "shutdown",
+            Self::ListenersBound { .. } => "listeners_bound",
+            Self::InitError { .. } => "init_error",
+            Self::NodeServing => "node_serving",
+            Self::StopRequested => "stop_requested",
+            Self::Warning { .. } => "warning",
+        }
+    }
+
+    /// The message as one frame: the length prefix and the payload.
+    pub fn encode(&self) -> Result<Vec<u8>, EncodeError> {
+        encode_frame(&self.to_payload())
+    }
+
+    /// The message in `frame`, which must be exactly one frame. For a stream use
+    /// [`Decoder`](crate::Decoder).
+    pub fn decode(frame: &[u8]) -> Result<Self, DecodeError> {
+        decode_one(frame)
+    }
+
+    /// The payload: the JSON object, compact.
+    pub(crate) fn to_payload(&self) -> Vec<u8> {
+        self.to_value().write()
+    }
+
+    fn to_value(&self) -> Value {
+        let obj = Obj::new().text("type", self.tag());
+        match self {
+            Self::Hello(hello) => obj
+                .uint("protocol", hello.protocol)
+                .text("role", hello.role.name())
+                .text("build", &hello.build),
+            Self::EdgeConfig(config) => edge_config_fields(obj, config),
+            Self::Shutdown | Self::NodeServing | Self::StopRequested => obj,
+            Self::ListenersBound { addrs } => obj.list("addrs", addrs, display_value),
+            Self::InitError { text } | Self::Warning { text } => obj.text("text", text),
+        }
+        .done()
+    }
+
+    /// Reads a payload. Strict: an unknown tag, a missing, extra, repeated or mistyped member, or a
+    /// payload that is not byte for byte what [`Self::to_payload`] writes is an error.
+    pub(crate) fn from_payload(payload: &[u8]) -> Result<Self, DecodeError> {
+        let value = Value::read(payload).map_err(|e| DecodeError::NotJson { offset: e.offset })?;
+        if !value.is_object() {
+            return Err(DecodeError::NotAnObject);
+        }
+        let mut f = Fields::new(&value, "type")?;
+        let tag = f.text("type")?;
+        let message = match tag.as_str() {
+            "hello" => Self::Hello(Hello {
+                protocol: f.uint("protocol")?,
+                role: f.parsed("role", Role::parse)?,
+                build: f.text("build")?,
+            }),
+            "edge_config" => Self::EdgeConfig(Box::new(read_edge_config(&mut f)?)),
+            "shutdown" => Self::Shutdown,
+            "listeners_bound" => Self::ListenersBound {
+                addrs: f.list("addrs", socket_addr)?,
+            },
+            "init_error" => Self::InitError {
+                text: f.text("text")?,
+            },
+            "node_serving" => Self::NodeServing,
+            "stop_requested" => Self::StopRequested,
+            "warning" => Self::Warning {
+                text: f.text("text")?,
+            },
+            _ => return Err(DecodeError::UnknownType(wire::clip(tag.as_bytes()))),
+        };
+        f.finish()?;
+        if message.to_payload() != payload {
+            return Err(DecodeError::NotCanonical);
+        }
+        Ok(message)
+    }
+}
+
+fn socket_addr(value: &Value, field: &'static str) -> Result<SocketAddr, DecodeError> {
+    wire::parsed(value, field, |text| text.parse().ok())
+}
+
+fn secret_value(secret: &Secret) -> Value {
+    Value::str(wire::hex(secret.expose()))
+}
+
+fn edge_config_fields(obj: Obj, config: &EdgeConfig) -> Obj {
+    let limits = &config.limits;
+    let node = match &config.node {
+        NodeLink::Unix { path } => Obj::new()
+            .text("kind", "unix")
+            .put("path", path_value(path)),
+        NodeLink::Tcp { addr, token_file } => Obj::new()
+            .text("kind", "tcp")
+            .put("addr", display_value(addr))
+            .put("token_file", path_value(token_file)),
+    };
+    obj.text("chain", config.chain.name())
+        .text("client_name", &config.client_name)
+        .list("binds", &config.binds, display_value)
+        .list("allow", &config.allow, |subnet| {
+            Obj::new()
+                .put("addr", display_value(&subnet.addr))
+                .uint("prefix", subnet.prefix)
+                .done()
+        })
+        .list("auth", &config.auth, |entry| {
+            Obj::new()
+                .put("user", secret_value(&entry.user))
+                .put("salt", secret_value(&entry.salt))
+                .put("hash", secret_value(&entry.hash))
+                .done()
+        })
+        .put(
+            "cookie",
+            config.cookie.as_ref().map_or(Value::NULL, secret_value),
+        )
+        .list("whitelist", &config.whitelist, |entry| {
+            Obj::new()
+                .bytes("user", &entry.user)
+                .list("methods", &entry.methods, |method| {
+                    Value::str(wire::hex(method))
+                })
+                .done()
+        })
+        .flag("whitelist_default", config.whitelist_default)
+        .put(
+            "limits",
+            Obj::new()
+                .uint("rpc_threads", limits.rpc_threads)
+                .uint("rpc_work_queue", limits.rpc_work_queue)
+                .uint("rpc_server_timeout", limits.rpc_server_timeout)
+                .uint("rpc_max_connections", limits.rpc_max_connections)
+                .done(),
+        )
+        .put("node", node.done())
+        .put(
+            "node_health",
+            config
+                .node_health
+                .as_ref()
+                .map_or(Value::NULL, display_value),
+        )
+        .list("log", &config.log, |category| {
+            Obj::new()
+                .text("name", &category.name)
+                .text("level", category.level.name())
+                .done()
+        })
+}
+
+fn read_secret(value: &Value, field: &'static str) -> Result<Secret, DecodeError> {
+    wire::bytes(value, field).map(Secret::new)
+}
+
+fn read_edge_config(f: &mut Fields<'_>) -> Result<EdgeConfig, DecodeError> {
+    let chain = f.parsed("chain", Chain::parse)?;
+    let client_name = f.text("client_name")?;
+    let binds = f.list("binds", socket_addr)?;
+    let allow = f.list("allow", |value, field| {
+        let mut s = Fields::new(value, field)?;
+        let addr: IpAddr = s.parsed("addr", |text| text.parse().ok())?;
+        let prefix: u8 = s.uint("prefix")?;
+        s.finish()?;
+        let max = if addr.is_ipv4() { 32 } else { 128 };
+        if prefix > max {
+            return Err(DecodeError::field("prefix", Problem::BadValue));
+        }
+        Ok(Subnet { addr, prefix })
+    })?;
+    let auth = f.list("auth", |value, field| {
+        let mut a = Fields::new(value, field)?;
+        let entry = AuthEntry {
+            user: Secret::new(a.bytes("user")?),
+            salt: Secret::new(a.bytes("salt")?),
+            hash: Secret::new(a.bytes("hash")?),
+        };
+        a.finish()?;
+        Ok(entry)
+    })?;
+    let cookie = f.opt("cookie", read_secret)?;
+    let whitelist = f.list("whitelist", |value, field| {
+        let mut w = Fields::new(value, field)?;
+        let entry = WhitelistEntry {
+            user: w.bytes("user")?,
+            methods: w.list("methods", wire::bytes)?,
+        };
+        w.finish()?;
+        Ok(entry)
+    })?;
+    let whitelist_default = f.flag("whitelist_default")?;
+
+    let mut l = f.object("limits")?;
+    let limits = Limits {
+        rpc_threads: l.uint("rpc_threads")?,
+        rpc_work_queue: l.uint("rpc_work_queue")?,
+        rpc_server_timeout: l.uint("rpc_server_timeout")?,
+        rpc_max_connections: l.uint("rpc_max_connections")?,
+    };
+    l.finish()?;
+
+    let mut n = f.object("node")?;
+    let node = match n.text("kind")?.as_str() {
+        "unix" => NodeLink::Unix {
+            path: n.path("path")?,
+        },
+        "tcp" => NodeLink::Tcp {
+            addr: n.parsed("addr", |text| text.parse().ok())?,
+            token_file: n.path("token_file")?,
+        },
+        _ => return Err(DecodeError::field("kind", Problem::BadValue)),
+    };
+    n.finish()?;
+
+    let node_health = f.opt("node_health", socket_addr)?;
+    let log = f.list("log", |value, field| {
+        let mut c = Fields::new(value, field)?;
+        let category = LogCategory {
+            name: c.text("name")?,
+            level: c.parsed("level", LogLevel::parse)?,
+        };
+        c.finish()?;
+        Ok(category)
+    })?;
+
+    Ok(EdgeConfig {
+        chain,
+        client_name,
+        binds,
+        allow,
+        auth,
+        cookie,
+        whitelist,
+        whitelist_default,
+        limits,
+        node,
+        node_health,
+        log,
+    })
+}
