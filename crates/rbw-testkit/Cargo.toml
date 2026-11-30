@@ -14,3 +14,16 @@ workspace = true
 rbw-coreutil.workspace = true
 rbw-http.workspace = true
 rbw-json.workspace = true
+
+# The fake node as a process. Its tests are the spawn tests in `tests/binary.rs`.
+[[bin]]
+name = "rbitcoin-node"
+path = "src/bin/rbitcoin-node.rs"
+test = false
+doc = false
+
+# The same program, built the way another crate has it built for its own tests (see the crate docs).
+[[example]]
+name = "rbw-testkit-fake-node"
+path = "examples/rbw-testkit-fake-node.rs"
+test = false
