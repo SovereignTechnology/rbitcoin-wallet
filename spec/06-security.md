@@ -68,8 +68,12 @@ rbw-launcher  parent of all. Reads configuration, resolves wallet names to paths
   the wallet name and the load-on-startup flag so the launcher can start or stop the right process; the full
   request, passphrase included, still goes only to that wallet's process.
 - **SE-011** A wallet process MUST NOT create a socket of any kind, MUST NOT execute a program, and MUST NOT open
-  a path outside its own wallet folder. Its only channels are three descriptors inherited at start: to the
-  edge, to `rbw-chain`, and to the launcher's broker.
+  a path outside its own wallet folder. Its only channels are socket pairs the launcher sets up: to the edge, to
+  `rbw-chain`, and to the launcher. The one to the launcher is the control channel of §3.1 and is the process's
+  standard input (SE-016). Two things about the three are M1's to settle and are not settled here: whether the
+  broker's messages (`07` LA-121) travel on the control channel or on a pair of their own; and how the pairs to
+  the edge and to `rbw-chain` reach the process, because SE-016 leaves first-party code no inherited descriptor
+  to take over but its standard input (`07` §10b, "Not settled").
 - **SE-014** One wallet process serves exactly one wallet (decision of 2026-11-26). The launcher starts it for
   the folder Core's rules resolve the wallet name to (`05` §1.2), wherever on disk that is, and the process is
   confined to that folder before it reads a byte of it. Consequences: any path Core accepts works; a flaw
@@ -104,6 +108,75 @@ else. The process that talks to the node holds no wallet data.
   the same two Bitcoin Core's wallet uses. A third (libzmq) is avoided: the ZMQ publisher, when built, lives in
   the edge and its PUB socket is written in Rust.
 
+### 3.1 The control channel
+
+Each process the launcher starts, other than the node, has one private channel to it: one end of an `AF_UNIX`
+stream socket pair that the launcher makes before the child exists. Everything the child is told goes down it,
+and what the child reports comes back up it. The crate `rbw-ipc` implements it (step S8 of `docs/m0-plan.md`,
+decision D22 there). This section defines the channel; the launcher's side is `07-launcher.md` §10b.
+
+- **SE-016** **The descriptor.** The control channel MUST be the child's standard input, and first-party code
+  MUST NOT take over any other descriptor by its number. The reason is SE-050: Rust's standard library makes an
+  owned socket out of a descriptor number only through an `unsafe` call, and has a safe path (borrow, duplicate,
+  convert) for the three standard descriptors alone. With descriptor 3, the first design, every child would have
+  begun with first-party `unsafe`. The launcher hands the socket over with the standard library's process
+  builder, which sets a child's standard input from an owned descriptor without `unsafe` too. A child's standard
+  output MUST be closed or `/dev/null`; its standard error is the pipe into `debug.log` (`07` §3.8, LA-007).
+  Verified by: `probe:control-channel-stdin`.
+- **SE-017** **The frame.** A message is a four-byte big-endian length followed by that many bytes of payload.
+  The payload is one JSON object in compact form whose first member, `type`, names the message. A payload MUST
+  NOT be longer than 16 MiB, and the launcher MUST refuse a payload longer than 256 KiB from a child when it has
+  read the length, before it buffers any of the payload. The larger limit is what a child accepts, and is sized
+  for the edge's configuration: Core takes any number of `-rpcauth` and `-rpcwhitelist` values
+  (`core:src/httprpc.cpp:297-334`), and 16 MiB holds about two thousand users who each have a whitelist of every
+  method; a configuration beyond it fails in the launcher as an init error. The smaller limit is there because a
+  child is the less trusted end (the edge parses the network), what a child sends is small, and a JSON tree
+  costs many times its text in memory. Reading MUST be strict: an unknown `type`, a missing, extra, repeated or
+  mistyped member, and any payload that is not byte for byte the one encoding of its message are errors, never
+  defaults. The first error ends the channel, since after a bad frame nothing says where the next one starts.
+  No input may make the decoder panic, recurse on the input's depth, or allocate from a length it has not
+  checked (SE-030, SE-032).
+  Verified by: the codec tests of `rbw-ipc` (every kind of malformed frame, a stream cut at every byte, damaged
+  frames).
+- **SE-018** **Hello, and the end of the channel.** The first message in each direction MUST be `hello`: the
+  protocol version, the sender's role (`launcher`, `edge`, `chain`, `util`, `wallet`) and the sender's build
+  identity. The launcher speaks first. The child checks the launcher's `hello` and only then sends its own; the
+  launcher checks that one and only then sends anything else. A `hello` that is missing, or whose version, role
+  or build identity is not the expected one, MUST end the channel, so that the launcher never configures a child
+  of another build and a child never takes configuration from another launcher. The encoding of `hello` never
+  changes, so that two builds can always tell each other apart. To a child, the end of the channel means that
+  its launcher is gone and MUST be handled as `shutdown`. To the launcher, the end of a child's channel is that
+  child's exit (`07` LA-213). A channel that ends inside a frame is an error on either side.
+  Verified by: the channel tests of `rbw-ipc` (a peer that closes between frames and inside one); the
+  launcher's spawn tests (steps S9 and S10 of `docs/m0-plan.md`).
+- **SE-019** **Secrets.** A secret meant for a child (the value of a `SENSITIVE` option, `07` LA-027; the
+  cookie's password) MUST reach it over the control channel and no other way: not argv, not the environment,
+  not a file written for the child. In a message every credential is held in a type whose debug output is a
+  placeholder, so a message can be logged whole. That type redacts and does not wipe: with no `unsafe` and no
+  vetted crate for it yet (SE-050, SE-051), the bytes stay in freed memory, and in the frame buffer and the JSON
+  tree they passed through. Whatever is bytes and not text (paths, user names, salts, hashes, method names)
+  travels as lowercase hex, because the JSON writer copies bytes above 0x7f as they are and its reader refuses
+  what is not UTF-8, so that a path or a user name outside UTF-8 would otherwise be a frame the peer cannot
+  read.
+  Verified by: `probe:no-secret-on-argv`; the debug-output test of `rbw-ipc`.
+
+The messages at step S8. The set grows with the steps that need more, and any change to it, or to a field,
+raises the protocol version.
+
+| `type` | Direction | Meaning |
+|---|---|---|
+| `hello` | both, first | protocol version, role, build identity (SE-018) |
+| `edge_config` | launcher to edge, once, after the hellos | all the edge is told: the chain, `CLIENT_NAME`, the addresses to bind and the allowed subnets as the launcher resolved them, the credentials as (user, salt, hash) entries, the cookie's password, the whitelists, the four limits (`-rpcthreads`, `-rpcworkqueue`, `-rpcservertimeout`, `-rpcmaxconnections`), the node link (a unix socket path, or a TCP address and the path of the token file), the node's health address, the logging categories that are on |
+| `listeners_bound` | edge to launcher, once | the addresses actually bound, with the kernel's port where 0 was asked; the launcher then writes the cookie file (`07` LA-212) |
+| `init_error` | child to launcher | start-up failed; the text is Core's message without the `Error: ` prefix; the launcher prints it, shuts down and exits 1 (`07` LA-008, LA-011) |
+| `node_serving` | edge to launcher | the node answered `getblockchaininfo` on the node link and its `chain` is the launcher's (`07` LA-067) |
+| `stop_requested` | edge to launcher | a client called `stop` and its reply is written; the launcher starts its shutdown (`07` LA-009, LA-010) |
+| `warning` | child to launcher | one line for `debug.log` at warning level; nothing goes to the launcher's stderr (`07` LA-007) |
+| `shutdown` | launcher to child | stop: finish what is in flight and exit 0 |
+
+The channel carries no descriptors: `rbw-ipc` uses the standard library only, which has no stable call for
+passing one. What that leaves open is in `07` §10b.
+
 ## 4. Where real key isolation lives
 
 Core already defines a boundary across which keys never travel: the external-signer protocol (`03a`, external
@@ -136,9 +209,17 @@ separate program.
 ## 6. The node link
 
 - **SE-040** In managed mode and whenever co-located, `rbw-chain` and `rbw-edge` reach the node over the node's unix socket,
-  whose protection is its file mode (`rbitcoin:docs/rpc.md:56-57`). No node credential then exists to leak.
+  whose protection is its file mode (`rbitcoin:docs/rpc.md:56-57`). No node credential is used on that path:
+  the node asks for none on its socket (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:450`, `:629`). One exists
+  all the same. The node mints `<node datadir>/rpc.token`, mode 0600, whenever any RPC listener is on, the
+  socket alone included (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:320`;
+  `rbitcoin:crates/rbitcoin-rpc/src/auth.rs:166-184`, `:221-266`). It opens nothing while the node has no TCP
+  listener (`07` D7), and in that case our processes MUST NOT read it.
 - **SE-041** Over TCP the Bearer token is read from its file by the process that needs it, never passed in
-  argv or environment, and never logged.
+  argv or environment, and never logged. It does not travel on the control channel either: the edge is told the
+  file's path (`edge_config`, §3.1) and reads the file itself, at start and once more after the node answers 401
+  (`01` TR-105), so that a node restarted with a new token is picked up without the launcher. The edge's
+  confinement therefore leaves it that one file to read (§7).
 - **SE-042** The wallet trusts the node for validity and chain selection, as Core's wallet trusts its own node.
   It verifies what is cheap to verify and catches plain inconsistency: block parent linkage (`04` CS-021), the
   hash of a fetched block against the requested hash, a transaction's txid against the requested txid, the
@@ -152,11 +233,15 @@ Partial mitigations, applied where the platform supports them, and described to 
 
 | Mechanism | `rbw-edge` | `rbw-chain` | `rbw-walletd` (each) |
 |---|---|---|---|
-| Filesystem (landlock) | read: its config and cookie directory | read-write: its cache directory | read-write: its own wallet folder; nothing else |
+| Filesystem (landlock) | read: the node's token file, when the node link is TCP (SE-041); nothing else | read-write: its cache directory | read-write: its own wallet folder; nothing else |
 | System calls (seccomp) | no `execve` | no `execve`, no `listen`/`accept` | no `execve`, no `socket`, no `ptrace` |
 | Not dumpable, no core dumps | yes | yes | yes |
 | Locked memory for secrets | n/a | n/a | best effort (`mlock`), with zeroize on drop |
 | Network | listen addresses and the node link | the node link only | none |
+
+The edge reads no configuration file and no cookie: its configuration comes over the control channel (§3.1), and
+the launcher writes the cookie (`07` LA-212). The node's unix socket is reached with `connect`; what that asks
+of the filesystem rules is settled with the sandbox (step S16 of `docs/m0-plan.md`).
 
 - **SE-050** First-party crates are `#![forbid(unsafe_code)]`. The containment calls come from vetted crates, or
   from one small first-party crate that is the only place `unsafe` is permitted, reviewed line by line.

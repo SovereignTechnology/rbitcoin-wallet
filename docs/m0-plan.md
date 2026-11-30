@@ -45,8 +45,9 @@ bitcoind = rbw-launcher        debug.log, locks, pid file, cookie file, settings
 ```
 
 `rbw-util` is new (D1). It is M1's wallet process without a wallet: the same worker runtime, the same
-confinement, the same request envelope. Every child gets a control socketpair and a stderr pipe into
-`debug.log`; configuration, credentials included, travels over the socketpair, never argv or environment.
+confinement, the same request envelope. Every child of ours gets a control socketpair as its standard input
+(D22) and a stderr pipe into `debug.log`; its stdout is `/dev/null`. Configuration, credentials included,
+travels over the socketpair, never argv or environment.
 
 ## 3. Steps
 
@@ -169,6 +170,7 @@ approved earlier, or are his by nature; the rest are engineering choices recorde
 | D18 | Core's small vector files copied into crate test data, with provenance and a hash check | Yes; the unit tier must not need a Core checkout | |
 | D19 | Who watches tip and warnings for the notify hooks | `rbw-chain`, with typed events to the launcher | |
 | D21 | Which Core test tree the gates use (`spec/11` Q9) | Both through M0; the runner handles both and identical scripts run once | **owner** |
+| D22 | Which descriptor carries the control channel | The child's standard input: one end of a socket pair, handed over with `Command::stdin` and adopted in the child with safe `std` calls. `std` has no safe way to adopt descriptor 3, and first-party code forbids `unsafe`. Descriptor 3 is dropped from the design (`spec/06` SE-016, `spec/07` section 10b) | |
 
 ## 6. Risks and the experiment that settles each
 
@@ -195,10 +197,11 @@ approved earlier, or are his by nature; the rest are engineering choices recorde
   what `UniValue::read` rejects; `id` is re-serialized, not echoed; the work-queue depth counts waiting requests
   only; bare-LF line endings; Core's HTTP log lines; names for the node-link limits; a second listener and
   profile option; what a wallet method answers before M1 (`-32601`).
-- S14: `07-launcher.md` (the launcher writes the cookie; the conformance-mode rows; the edge's conformance binary).
+- S14: `07-launcher.md` (the conformance-mode rows; the edge's conformance binary). That the launcher writes the
+  cookie landed with S8 (LA-212).
 - S16 to S18: `00-overview.md` and `06-security.md` (`rbw-util` in the picture, the process table and the
-  confinement table; the edge's filesystem access becomes "none"); `03-wallet-engine.md` section 2 (the new
-  crates; `rbw-rpc-model` is no longer "serde only").
+  confinement table; the edge's filesystem access is already down to the node's token file, with S8);
+  `03-wallet-engine.md` section 2 (the new crates; `rbw-rpc-model` is no longer "serde only").
 - S21: `04-chain-sync.md` (block-scan strategy for `scantxoutset`; a minimal `rbw-chain` from M0b).
 - S23, S24: `07-launcher.md` (`-rest`, the signet magic line as product behaviour).
 - S15, S26: `09-conformance.md` (inventory fields `trees`, `config`, `gate`; the three tiers; expected-fail mode;
@@ -349,3 +352,54 @@ SHA-256. No differential against compiled Core yet.)
   wants 0.6, and two versions fail cargo-deny. A plain `cargo update` undoes that. cargo-deny does not check the
   licences of dev-dependencies, so `CC0-1.0` is not in `deny.toml` yet; the first binary that takes the crate as
   a normal dependency has to add it.
+
+**S8 `rbw-ipc` and `rbw-testkit`** (55 tests in the gate. The fake node follows the real one by reading: its source
+at the pin, and hyper 1.12.0 and axum 0.8.9 from its lockfile. Nothing was compared with a running node.)
+- The frame: a 4-byte big-endian length and one compact JSON object of at most 16 MiB whose first member is
+  `type`. The launcher reads its children with a limit of 256 KiB. Reading is strict and one message has one
+  encoding; bytes travel as hex (`spec/06-security.md` section 3.1, SE-016 to SE-019).
+- The messages: `hello` both ways, then `edge_config`, `shutdown`, `listeners_bound`, `init_error`,
+  `node_serving`, `stop_requested`, `warning` (the table in `spec/06` section 3.1; the launcher's side is
+  `spec/07` section 10b). A new one is an enum variant, a tag, two match arms and a test sample, and raises
+  `PROTOCOL_VERSION`.
+- The control channel is the child's standard input (D22). `rbw-ipc` is handed a `UnixStream` and adopts no
+  descriptor itself: S9 passes the pair with `Command::stdin`, a child takes it with
+  `stdin().as_fd().try_clone_to_owned()`. Both type-check under `forbid(unsafe_code)`; neither has run yet.
+- The build identity in `hello` is a string the binaries pass in. Nothing in the workspace gives one that
+  differs between two commits of one version, so S9 has to pick its source.
+- `rbw-ipc` passes no descriptors (`SCM_RIGHTS`): `std` has no stable call for it. Pairs between children
+  (M0b: the edge with `rbw-util`, `rbw-util` with `rbw-chain`; M1: each wallet process) cannot be inherited by
+  number under D22, so the step that first needs one (S17 or S18) brings descriptor passing through a vetted
+  crate, or one of the other ways listed in `spec/07` section 10b.
+- How another crate gets the fake node as a process: the dev-dependency `rbw-testkit` (which changes
+  `Cargo.lock`), and a file `examples/<package>-fake-node.rs` whose `main` is `rbw_testkit::fake_node_main()`.
+  Its tests call `fake_node_binary!()`, then `install_fake_node`. Cargo builds a tested package's examples
+  before any test runs, which is what makes this work under `-p <crate>` in a fresh checkout. The trap:
+  `cargo test -p <crate> --test <name>` builds no examples, so add `--example <package>-fake-node`, and an
+  example left from an older build is used without a word. Proved inside `rbw-testkit` with an example of its
+  own; not yet from a second crate.
+- The fake's `--version` says `0.0.0-fake` unless a test installs it with a version file
+  (`install_fake_node(.., Some(PINNED_NODE_VERSION))`). The cargo target `rbitcoin-node` lands in
+  `target/<profile>/`, beside the launcher, whose default node path is "beside the launcher": LA-060 then
+  refuses the stray fake.
+- What `FakeNode` reproduces of the node: header names in lower case and in hyper's order (the handler's, then
+  `content-length`, then `date`); both JSON-RPC envelopes with their HTTP statuses; 204 without a length for
+  notifications; the 503 `Work queue depth exceeded` (connection kept) and the 401 with `connection: close`;
+  404 off `/` and 405 with `allow: POST`; the token asked for on TCP only.
+- What it does not: the node re-serializes `id` and sorts result keys, the fake copies `id` and sends canned
+  bytes as given; the node's limits are not enforced, only their answers can be injected; no `/rest/`. Not read
+  from the source: how hyper splits a reply into writes, and what it does for HTTP/1.0 and `Connection: close`
+  requests (the fake closes without a header).
+- Two node facts found on the way, now in `spec/07` section 4.1: the node mints `rpc.token` whenever any RPC
+  listener is on, the socket alone included; and it publishes `run/health.addr` before it takes its datadir
+  lock, so a second node on a held datadir replaces that file before it fails.
+- What a launcher test can see with the fake binary: its argv, the names of its environment variables and its
+  pid (`fake-node.started`); the datadir entries the node creates; the node's texts and exit statuses for an
+  unknown conf key, a held lock and another network's datadir; and, scripted with `NodeScript` (a file in the
+  node datadir written before the start), a failure at start, a late RPC, a slow exit and an exit status. It
+  stops on its `stop` RPC and when a file `fake-node.stop` appears.
+- What it cannot see until S10 registers a SIGTERM handler at the place marked in `fake_node_main`: SIGTERM
+  ends the fake at once by the signal's default action, and the scripted exit delay and exit status do not
+  apply. A test sees that and when the node was signalled, and that it was not SIGKILL; it does not see the
+  launcher wait on a slow stop, or use the node's exit status after SIGTERM (LA-069).
+- Both crates came out about four times the estimate: 956 and 2,007 lines of code, against about 350 and 600.

@@ -9,8 +9,9 @@ another file.
 - reads Core's command line, `bitcoin.conf` and `settings.json` with Core's rules (§2);
 - gives every option `bitcoind` 32.1 registers one of four dispositions (§3);
 - starts `rbitcoin-node` (managed mode, §4) or attaches to one something else runs (sidecar mode, §5);
-- starts `rbw-edge`, `rbw-chain` and one `rbw-walletd` per loaded wallet, and is their parent (`00-overview.md` §9; §10a);
-- owns the datadir, its `.lock`, `bitcoind.pid`, `debug.log` and `settings.json` (§6);
+- starts `rbw-edge`, `rbw-chain` and one `rbw-walletd` per loaded wallet, is their parent (`00-overview.md` §9; §10a),
+  and tells each what it needs over a control channel (§10b);
+- owns the datadir, its `.lock`, `bitcoind.pid`, `debug.log`, `settings.json` and the cookie file (§6);
 - is the only process that runs external commands (§7, `06-security.md` SE-012);
 - in a separate build, carries the test-only differences Core's functional tests need (§8).
 
@@ -135,9 +136,10 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
   `test/functional/feature_shutdown.py`, `test/functional/interface_rpc.py`.
 - **LA-010** Shutdown MUST run in this order: (1) run every `-shutdownnotify` command concurrently and wait for all of them;
   (2) the edge stops accepting and finishes or fails requests in flight; (3) `rbw-walletd` flushes and closes
-  every wallet; (4) managed mode only: the node is stopped per LA-069; (5) the edge deletes the cookie; (6) the pid
-  file is removed and the locks released. *Verified by:* `test/functional/feature_notifications.py`,
-  `test/functional/feature_shutdown.py`, `probe:core-signal-shutdown`.
+  every wallet; (4) managed mode only: the node is stopped per LA-069; (5) the launcher deletes the cookie file, if
+  it wrote one (LA-212); (6) the pid file is removed and the locks released. *Verified by:*
+  `test/functional/feature_notifications.py`, `test/functional/feature_shutdown.py`,
+  `probe:core-signal-shutdown`.
 - **LA-011** Init errors the launcher detects itself MUST use Core's texts where Core has one (§2, §3, §6), with
   the `Error: ` prefix on stderr. Errors relayed from the node are prefixed `Error: rbitcoin-node: `. *Verified
   by:* `test/functional/feature_config_args.py`, `test/functional/feature_init.py`.
@@ -199,7 +201,7 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
 - **LA-026** Parameter interaction (§2.1) MUST be applied before any option is mapped (§3), and logged with Core's
   `parameter interaction:` lines. *Verified by:* `test/functional/feature_config_args.py`, `differential`.
 - **LA-027** Values of `SENSITIVE` options (`-rpcauth`, `-rpcpassword`, `-rpcuser`, `-torpassword`) MUST NOT be
-  logged or put on any child's argv or environment. This is stricter than Core, and a deliberate difference from
+  logged or put on any child's argv or environment. Those a child of ours needs reach it over its control channel and no other way (§10b; `06` SE-019). This is stricter than Core, and a deliberate difference from
   it: Core itself prints such a value in three places. `LogArgs` logs every `settings.json` entry unmasked
   (`core:src/common/args.cpp:1006-1008`). The double-negative warning quotes the value given to a negated
   option, so `norpcpassword=<v>` logs `<v>` (`core:src/common/args.cpp:112-116`). And the configuration file's
@@ -511,6 +513,8 @@ Paths below are under `rbitcoin:crates/rbitcoin-node/src/` unless given in full.
 | RPC: `rpc` opens the unix socket `<datadir>/rpc.sock`; `rpc_listen` adds TCP with the Bearer token `<datadir>/rpc.token`; neither is on by default | `rbitcoin:crates/rbitcoin-node/src/config.rs:1287-1318`, `:1816-1827`; `rbitcoin:crates/rbitcoin-node/src/run.rs:236-244` |
 | RPC (socket and TCP together) binds **before** a catch-up that may wait for peers, otherwise **after** catch-up | `rbitcoin:crates/rbitcoin-node/src/run.rs:1086-1110`, `:1435-1438`; `rbitcoin:docs/operator/operations.md:545-550` |
 | A socket at a custom `rpc_socket` path gets mode 0660, the default one 0600 | `rbitcoin:crates/rbitcoin-rpc/src/server.rs:415` |
+| The token file `<datadir>/rpc.token` (or `rpc_token_file`) is read, or minted with mode 0600, whenever any RPC listener is on, the unix socket alone included; only the TCP listener asks for it | `rbitcoin:crates/rbitcoin-rpc/src/server.rs:320`, `:394`, `:450`; `rbitcoin:crates/rbitcoin-rpc/src/auth.rs:166-184`, `:221-266` |
+| The health listener is bound and its address published before the datadir lock is taken, so a second node started on a held datadir with a health port of 0 replaces `run/health.addr` and only then fails on the lock | `rbitcoin:crates/rbitcoin-node/src/run.rs:558-570`, `:364-366` |
 | Bound listeners are published in `<datadir>/run/<name>.addr`, with the kernel's port when port 0 was asked | `rbitcoin:crates/rbitcoin-node/src/run.rs:2700-2701`, `:2722-2736` |
 | A configured listener that cannot bind ends the run with exit 1 when its turn comes, which can be after catch-up | `rbitcoin:docs/operator/operations.md:551-553` |
 | `startup_notify` runs `sh -c` and **waits** for it; `alert_notify` fires from inside an RPC that computes warnings, once per process, and does not sanitize the message | `rbitcoin:crates/rbitcoin-node/src/run.rs:1476-1485`; `rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:135-160` |
@@ -546,10 +550,16 @@ Paths below are under `rbitcoin:crates/rbitcoin-node/src/` unless given in full.
 - **LA-066** The node's stdout and stderr MUST go to `<net datadir>/rbitcoin/node.log` (D17), shrunk by Core's
   `-shrinkdebugfile` rule. Lines starting `Error:` before the node is serving are also relayed per LA-011.
   *Verified by:* `test/functional/feature_config_args.py`, `differential`.
-- **LA-067** Liveness MUST be judged by `/healthz` only. "Node serving" is the first successful
-  `getblockchaininfo` over the socket, whose `chain` MUST match the launcher's chain. The launcher MUST hand the edge and `rbw-walletd` the node link and
-  the health address before the node serves; warmup and `-28` answers are then `01` TR-070 and TR-071 and `04`
-  §8. *Verified by:* `test/functional/interface_rpc.py`, `probe:node-rpc-late-bind`.
+- **LA-067** Liveness MUST be judged by `/healthz` only. "Node serving" is judged by the edge, not by the
+  launcher, which sends the node no RPC of its own: it is the first successful `getblockchaininfo` over the node
+  link whose `chain` is the launcher's chain, and the edge reports it with `node_serving` (LA-211; `06` §3.1). A
+  node that answers for another chain MUST NOT be reported as serving. The launcher MUST hand the edge the node
+  link and the health address before the node serves, and does so by putting both in the edge's configuration.
+  In managed mode it therefore waits for `run/health.addr` (LA-064) before it sends `edge_config`: the node
+  binds and publishes its health listener first, before it takes its datadir lock or opens its store
+  (`rbitcoin:crates/rbitcoin-node/src/run.rs:558-570`, `:364-366`), so that wait does not depend on catch-up. A
+  wallet process is handed both the same way (M1). Warmup and `-28` answers are then `01` TR-070 and TR-071 and
+  `04` §8. *Verified by:* `test/functional/interface_rpc.py`, `probe:node-rpc-late-bind`.
 - **LA-068** An unexpected node exit MUST start LA-010 and end with exit status 1. The launcher MUST NOT restart
   the node itself. *Verified by:* `differential`.
 - **LA-069** The node MUST be stopped with SIGTERM only, never SIGKILL, SIGHUP, SIGUSR1 or SIGUSR2, and the
@@ -623,7 +633,7 @@ to the current directory, not to the datadir (`core:src/common/args.cpp:308`), a
 | `bitcoind.pid` | launcher | LA-005 |
 | `debug.log` | launcher | §3.8 |
 | `settings.json` | launcher | D14 |
-| `.cookie` | edge | `01` |
+| `.cookie` | launcher | format and place: `01` TR-023; written after the edge reports its listeners, deleted at shutdown (LA-212, LA-010) |
 | `wallets/` (base and net) | walletd | `05` |
 | `rbw-node.conf` | launcher | managed only, LA-061 |
 | `rbitcoin/` | the node | managed only, LA-065; `node.log` inside |
@@ -748,7 +758,7 @@ non-default datadir.
 |---|---|---|
 | Reads `bitcoin.conf` like `bitcoind`, ignoring unknown keys | `core:src/bitcoin-cli.cpp:204-255` (`ReadConfigFiles(error, true)` at `:243`) | our `-rbw*` keys must not disturb it (`probe:cli-unknown-conf-key`) |
 | Defaults `-rpcconnect=127.0.0.1`, `-rpcport` per chain, `-rpcclienttimeout=900`, `-rpcwaittimeout=0` | `core:src/bitcoin-cli.cpp:63-66`, `:168-180` | the edge on Core's port (§3.7) |
-| No `-rpcpassword`: reads `.cookie` from the net datadir or `-rpccookiefile` | `core:src/bitcoin-cli.cpp:1200-1235`; `core:src/rpc/request.cpp:86-101` | the edge's cookie in Core's place and format (`01`) |
+| No `-rpcpassword`: reads `.cookie` from the net datadir or `-rpccookiefile` | `core:src/bitcoin-cli.cpp:1200-1235`; `core:src/rpc/request.cpp:86-101` | the cookie in Core's place and format (`01` TR-023; LA-212) |
 | `-ipcconnect=auto` (the default) first tries `<net datadir>/node.sock` and falls back to HTTP | `core:src/bitcoin-cli.cpp:799-830`; `core:src/ipc/interfaces.cpp:97-109`; `core:src/ipc/process.cpp:81` | never a `node.sock` in our net datadir (LA-102) |
 | `-rpcwait` retries each second on a refused connection or `-28` | `core:src/bitcoin-cli.cpp:1286-1321` | `-28` during warmup and while the node is not serving (`01` TR-070, TR-071) |
 | `-rpcwallet=<name>` goes to `/wallet/<url-encoded name>` | `core:src/bitcoin-cli.cpp:1294` | `01` |
@@ -834,9 +844,11 @@ SE-014, SE-015; `04-chain-sync.md` §2a). The launcher is what makes that work.
   the launcher to start or stop the process. The request itself, with any passphrase, goes from the edge to the
   new wallet process and nowhere else; the launcher never sees it (`06-security.md` SE-010). *Verified by:*
   `probe:no-secret-on-argv`, `probe:launcher-sees-no-params` *(edge)*.
-- **LA-204** A wallet process is started with: three inherited descriptors (to the edge, to `rbw-chain`, to the
-  launcher's broker), its wallet folder as its only writable path, no network, an empty environment, and nothing
-  secret on its argv. Confinement is applied before the wallet file is read. *Verified by:*
+- **LA-204** A wallet process is started with: its control channel as its standard input (LA-209), channels to
+  the edge and to `rbw-chain`, its wallet folder as its only writable path, no network, an empty environment, and
+  nothing secret on its argv. Whether the broker's messages (LA-121) use the control channel or a pair of their
+  own, and how the channels other than standard input are handed to the process, is decided with M1 (`06`
+  SE-011; §10b, "Not settled"). Confinement is applied before the wallet file is read. *Verified by:*
   `probe:no-secret-on-argv`, `09-conformance.md` CF-048.
 - **LA-205** `backupwallet <destination>`: the wallet process writes the backup inside its own folder and the
   launcher moves it to the destination with Core's error behaviour for an unwritable or existing destination.
@@ -852,6 +864,62 @@ SE-014, SE-015; `04-chain-sync.md` §2a). The launcher is what makes that work.
 - **LA-208** The number of wallet processes is bounded by a launcher option with a default high enough for
   Core's own tests; reaching it fails `loadwallet` with a documented error. *Verified by:*
   `test/functional/wallet_multiwallet.py`.
+
+## 10b. The control channel
+
+The launcher's side of the channel that `06-security.md` §3.1 defines. There: the descriptor, the frame, `hello`
+and the table of messages. Here: what the launcher does with it, and in which order. It is decision D22 of
+`docs/m0-plan.md`, built in the crate `rbw-ipc` at step S8.
+
+- **LA-209** For every child of its own (`rbw-edge`, `rbw-chain`, `rbw-util`, each `rbw-walletd`; not the node,
+  LA-061) the launcher MUST make an `AF_UNIX` stream socket pair before it starts the child, give the child one
+  end as its standard input, and keep the other. The child's standard output MUST be closed or `/dev/null`, and
+  its standard error the pipe whose lines the launcher writes to `debug.log` (§3.8, LA-007). The child MUST inherit
+  no other descriptor, and its argv and environment MUST carry nothing it is configured with (LA-027): what a
+  child is told, it is told on the channel. *Verified by:* `probe:control-channel-stdin`,
+  `probe:no-secret-on-argv`.
+- **LA-210** The launcher MUST send its `hello` first, and MUST NOT send a child anything else before it has
+  read the child's `hello` and found in it the protocol version, the role of the program it started and its own
+  build identity (`06` SE-018). A `hello` that is wrong, or that does not come within a bounded time, is an init
+  error. The launcher MUST read a child with the 256 KiB limit of `06` SE-017, and MUST take a frame it cannot
+  decode as the failure of that child: the channel cannot be resynchronized. *Verified by:* the launcher's spawn
+  tests (steps S9 and S10 of `docs/m0-plan.md`).
+- **LA-211** The edge is brought up in this order: (1) the health address is known: in managed mode the node
+  has been started and its `run/health.addr` has appeared (LA-064, LA-067), in sidecar mode it is
+  `-rbwnodehealth` if that is given (§2.4); (2) the socket pair, the edge, the two hellos (LA-209, LA-210); (3)
+  `edge_config`; (4) the launcher waits for `listeners_bound` or `init_error`. On `listeners_bound` it writes
+  the cookie (LA-212). On `init_error` it prints `Error: <text>` on stderr, logs it, shuts down per LA-010 and
+  exits 1 (LA-008, LA-011); the edge's texts are Core's (`01` TR-001). Afterwards `node_serving` is logged
+  (LA-067), `stop_requested` starts LA-010 (LA-009), and `warning` becomes one `debug.log` line at warning level
+  with nothing on stderr (LA-007, D9). *Verified by:* `test/functional/interface_rpc.py`,
+  `test/functional/feature_shutdown.py`, the launcher's spawn tests.
+- **LA-212** The launcher, not the edge, MUST write and delete the cookie file (`docs/m0-plan.md` D9), so that
+  the network-facing process needs no write access to the datadir. With a cookie in use (`01` TR-023) the
+  launcher makes the password, sends it to the edge in `edge_config`, and writes the file as TR-023 has it
+  (content, `.tmp` and rename, permissions, place) only after `listeners_bound`. The edge salts the password
+  into a credential entry for the user `__cookie__`, as Core does with its own
+  (`core:src/httprpc.cpp:284-295`; `core:src/rpc/request.cpp:105-151`), and keeps no plain copy. At shutdown
+  the launcher deletes the file only if this run wrote it, which is Core's rule
+  (`core:src/rpc/request.cpp:103`, `:144`, `:169-179`; `core:src/rpc/server.cpp:667-677`). The other credentials
+  cross already salted: the launcher turns the `-rpcuser`/`-rpcpassword` pair into a (user, salt, hash) entry
+  itself (`01` TR-024), so that its plain text never leaves the launcher. Where `01` TR-023 says that the edge
+  writes the cookie, this requirement says who does. *Verified by:* `test/functional/rpc_users.py`,
+  `probe:core-signal-shutdown` (no `.cookie` is left).
+- **LA-213** The launcher stops a child by sending `shutdown` and waiting for its exit. The end of a child's
+  control channel MUST be handled as that child's exit: expected after `shutdown`, and otherwise an unexpected
+  child exit (LA-008; for a wallet process LA-206). A child takes the end of the channel as `shutdown` (`06`
+  SE-018), so a launcher that dies takes its children down without sending a signal. *Verified by:*
+  `test/functional/feature_shutdown.py`, the launcher's spawn tests.
+
+**Not settled.** A child may need socket pairs to other children: from M0b the edge with `rbw-util`, and
+`rbw-util` with `rbw-chain`; from M1 each wallet process with the edge and with `rbw-chain` (`06` SE-011,
+LA-204). `06` SE-016 rules out the plain way, inheriting them at agreed numbers, because first-party code can
+take over no inherited descriptor but a standard one. The candidates: pass them over the control channel
+(`SCM_RIGHTS`) through a vetted crate, since the standard library has no stable call for it; or adopt inherited
+descriptors in the one small reviewed crate in which `06` SE-050 allows `unsafe`, which would amend SE-016. For
+a wallet process started at run time a pair has to reach processes that already run, which is descriptor
+passing either way, unless a pool of pairs is made at start, up to LA-208's bound. The step that first needs
+such a pair decides (S17 or S18 of `docs/m0-plan.md`) and extends `rbw-ipc`.
 
 ## 11. Differences from the plan
 
@@ -987,6 +1055,7 @@ environment value: list environment variable names only.
 | `node-sigterm-exit-code` | SIGTERM at idle and during catch-up; `echo $?` | LA-008, LA-069 |
 | `pdeathsig` | launcher started under a shell; `kill -KILL <launcher pid>`; watch the node | LA-070 |
 | `no-secret-on-argv` | start the launcher with `-torpassword` and sidecar TCP credentials; `cat /proc/<each child>/cmdline`; `grep -c` the test secret's canary value in every child's argv, `debug.log` and `node.log` | LA-027, LA-061, LA-080 |
+| `control-channel-stdin` | start our launcher; for each child of ours `ls -l /proc/<pid>/fd`: 0 is a socket, 1 is `/dev/null` or closed, 2 is a pipe, and nothing else is there that the launcher had open | LA-209, `06` SE-016 |
 | `no-exec-outside-launcher` | trace `execve` of every process in the tree during the full functional run (`strace -f -e trace=execve`) | LA-120 |
 | `broker-fuzz` | fuzz the broker socket's message decoder | LA-121 |
 | `no-conformance-in-release` | `strings` and symbols of the release binary contain none of §8's markers; it accepts no conformance switch | LA-140 |
