@@ -7,6 +7,8 @@ members = [
     "crates/rbw-http",
     "crates/rbw-ipc",
     "crates/rbw-json",
+    "crates/rbw-launcher",
+    "crates/rbw-launcher-core",
     "crates/rbw-rpc-model",
     "crates/rbw-testkit",
 ]
@@ -27,6 +29,7 @@ rbw-coreutil = { path = "crates/rbw-coreutil" }
 rbw-http = { path = "crates/rbw-http" }
 rbw-ipc = { path = "crates/rbw-ipc" }
 rbw-json = { path = "crates/rbw-json" }
+rbw-launcher-core = { path = "crates/rbw-launcher-core" }
 rbw-rpc-model = { path = "crates/rbw-rpc-model" }
 rbw-testkit = { path = "crates/rbw-testkit" }
 

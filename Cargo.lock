@@ -59,6 +59,22 @@ name = "rbw-json"
 version = "0.0.1"
 
 [[package]]
+name = "rbw-launcher"
+version = "0.0.1"
+dependencies = [
+ "rbw-launcher-core",
+]
+
+[[package]]
+name = "rbw-launcher-core"
+version = "0.0.1"
+dependencies = [
+ "rbw-args",
+ "rbw-coreutil",
+ "rbw-json",
+]
+
+[[package]]
 name = "rbw-rpc-model"
 version = "0.0.1"
 dependencies = [
