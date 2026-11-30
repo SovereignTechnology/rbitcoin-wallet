@@ -9,8 +9,8 @@ use crate::table::{Arg, ArgKind, Method, Milestone, Owner};
 
 /// sha256 of each generator input inside the repository, by path from the repository root.
 pub(crate) const REPO_INPUTS: &[(&str, &str)] = &[
-    ("conformance/probes/core-32.1/results/help.json", "6a4bd6b4528f1e9324ca558afe6b93ab8bc1347bec048006ad13640960ee77bf"),
-    ("conformance/probes/core-32.1/results/openrpc.json", "ade6c0b815e85a34ccb88276a20e9b0ebd551da767e212193c33558dc68d74d4"),
+    ("conformance/probes/core-32.1/results/help.json", "fc85fda91517190f52424aaa3906c5f4addf61e5cfbdbcd85becc78923b2335a"),
+    ("conformance/probes/core-32.1/results/openrpc.json", "d68a9f1c970f71f27e95546a6f06aa180b8fa83ac5e94540f88ecf0526098c24"),
     ("spec/02-rpc-overlay.toml", "691472122b7ee01be9fa5fa57d37795de7c605621b459881472df5de0cbbef02"),
 ];
 
@@ -46,7 +46,7 @@ pub(crate) const CORE_INPUTS: &[(&str, &str)] = &[
 ];
 
 /// How many masked runs of the recorded help texts were restored from Core's source.
-pub(crate) const RESTORED_RUNS: usize = 125;
+pub(crate) const RESTORED_RUNS: usize = 0;
 
 /// Every method of Bitcoin Core 32.1, in the order of `CRPCTable::mapCommands` (bytewise by name).
 pub(crate) static METHODS: [Method; 176] = [

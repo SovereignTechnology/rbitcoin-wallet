@@ -5,6 +5,12 @@
 # status: "answered" = the recorded facts settle what the document asked;
 #         "partly"   = some of it; `open` says what is still missing.
 # A cited probe with no entry here has not been run. conformance/tools/check_probes.py writes the table.
+#
+# results/help.json and results/openrpc.json are NOT from that run any more. The run passed them through its
+# key-masking filter, which also rewrote ordinary words and Core's public examples (40 of the 176 help texts).
+# They were recorded again, unmasked and with Core's key order, by the oracle job of 2026-11-30
+# (conformance/harness/record_core_rpc.py, same release binary); masking the new files gives the old ones
+# exactly. Help text is a constant of the binary and holds no key of ours.
 
 [probe.desc-id]
 status = "answered"
@@ -223,3 +229,8 @@ status = "partly"
 keys = ["notify"]
 finding = "-walletnotify with `%s|%w|%b|%h` produced `<txid>|<wallet>|unconfirmed|-1` for a mempool transaction and `<txid>|<wallet>|<blockhash>|<height>` for a confirmed one; -blocknotify `%s` one block hash per line; -startupnotify ran once."
 open = "how the command is run (shell, escaping of the wallet name, blocking)"
+
+[probe.core-help-options]
+status = "answered"
+keys = []
+finding = "Recorded by the oracle job of 2026-11-30 as conformance/data/core-32.1/texts/bitcoind-help-debug.txt. The 184 option names it prints are exactly the visible options the source registers at the pin (conformance/data/core-32.1/options.json); with the 13 hidden ones they are the 197 rows of 07 section 3. conformance/tools/check_core_options.py repeats the comparison in every gate."

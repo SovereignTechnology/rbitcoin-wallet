@@ -227,7 +227,7 @@ args = [
 ]
 result_fields = ["address", "redeemScript", "descriptor", "warnings"]
 result_variants = 1
-help_sha256 = "784ccb49a92705f84ebdbb59089f402a1d1b63fc6610d7f8ab56a8a5fa9e9c9a"
+help_sha256 = "1f1138174992eb649da6742a4ac93714c2846be692043e589315d0e3f29a8615"
 
 [[rpc]]
 name = "createpsbt"
@@ -368,7 +368,7 @@ args = [
   { name = "range", type = "numeric or array", required = false },
 ]
 result_variants = 2
-help_sha256 = "9a25a0eb6b92821f9a9443ec0a31acc0501d378f889c5889d3ac52cb7e99057f"
+help_sha256 = "84320570cd91204dbb61b42897de10e899a2be9da1668462eace6eb12285fec5"
 
 [[rpc]]
 name = "derivehdkey"
@@ -641,7 +641,7 @@ named_args = [
 ]
 result_fields = ["hex", "fee", "changepos"]
 result_variants = 1
-help_sha256 = "7a7e3befac7fb87f436afc106f7637b704c1780d315dc950446c264c4ea983e4"
+help_sha256 = "1060ab4bc00e479ca3efcbc2c0035587b96708c96082f6e28860ba1cc5866d77"
 
 [[rpc]]
 name = "generate"
@@ -747,7 +747,7 @@ args = [
 ]
 result_fields = ["address", "scriptPubKey", "ismine", "iswatchonly", "solvable", "desc", "parent_desc", "isscript", "ischange", "iswitness", "witness_version", "witness_program", "script", "hex", "pubkeys", "sigsrequired", "pubkey", "embedded", "iscompressed", "timestamp", "hdkeypath", "hdseedid", "hdmasterfingerprint", "labels"]
 result_variants = 1
-help_sha256 = "757addf72d55576b399a8e3cc6f727a1c40f140a227d207e103bdd80c47434b8"
+help_sha256 = "e58b91a5aa0ebab053418baa19e8a536e381882888bdbd5958477004b3191697"
 
 [[rpc]]
 name = "getaddrmaninfo"
@@ -815,7 +815,7 @@ args = [
 ]
 result_fields = ["hash", "confirmations", "size", "strippedsize", "weight", "coinbase_tx", "height", "version", "versionHex", "merkleroot", "tx", "time", "mediantime", "nonce", "bits", "target", "difficulty", "chainwork", "nTx", "previousblockhash", "nextblockhash"]
 result_variants = 4
-help_sha256 = "2ffd005842e2cf01b9aa37351e3ab6dcd40e224830d27317c854b62a8fe2ea6b"
+help_sha256 = "53bbfa8df7f763fd0b77faa6677199c6b395665f64a47566e534e5d57efb530d"
 
 [[rpc]]
 name = "getblockchaininfo"
@@ -854,7 +854,7 @@ args = [
 ]
 result_fields = ["filter", "header"]
 result_variants = 1
-help_sha256 = "b888105d56e92284408b76536936931e2f2503de540c97a3f7aa1a4e0b51b41b"
+help_sha256 = "53985e770b584ab57cc3b54a88c281c10b5ba2abb9bf1a7b160af144f9119c7d"
 
 [[rpc]]
 name = "getblockfrompeer"
@@ -867,7 +867,7 @@ args = [
   { name = "peer_id", type = "numeric", required = true },
 ]
 result_variants = 1
-help_sha256 = "dd3cd5000b552904b7fbba05e5a1116eb1aac676dce768155987acbbff841d96"
+help_sha256 = "3ab1a2145910a31b43487d4225c85c1172e9386bc8ca22d3264b6b6021dce51c"
 
 [[rpc]]
 name = "getblockhash"
@@ -897,7 +897,7 @@ args = [
 ]
 result_fields = ["hash", "confirmations", "height", "version", "versionHex", "merkleroot", "time", "mediantime", "nonce", "bits", "target", "difficulty", "chainwork", "nTx", "previousblockhash", "nextblockhash"]
 result_variants = 2
-help_sha256 = "3f08625d3a71665b8e4ce14a88576f4a19a76aea16284755f30f29c8e37e1c0b"
+help_sha256 = "123bcb3c3c56b38b2a426f7a745a188aa24286eb73aad2822f7adf93dd2f9492"
 
 [[rpc]]
 name = "getblockstats"
@@ -913,7 +913,7 @@ args = [
 ]
 result_fields = ["avgfee", "avgfeerate", "avgtxsize", "blockhash", "feerate_percentiles", "height", "ins", "maxfee", "maxfeerate", "maxtxsize", "medianfee", "mediantime", "mediantxsize", "minfee", "minfeerate", "mintxsize", "outs", "subsidy", "swtotal_size", "swtotal_weight", "swtxs", "time", "total_out", "total_size", "total_weight", "totalfee", "txs", "utxo_increase", "utxo_size_inc", "utxo_increase_actual", "utxo_size_inc_actual"]
 result_variants = 1
-help_sha256 = "fa0bbbdaea31845ae17b23fe59c5e12f3e22dcdf638c6b596c7a205ac78339ad"
+help_sha256 = "a5927902423a69cf7a48e94a3214962a5a3353e5fa682d36ba5dbf16d307fef8"
 
 [[rpc]]
 name = "getblocktemplate"
@@ -928,7 +928,7 @@ args = [
 ]
 result_fields = ["version", "rules", "vbavailable", "capabilities", "vbrequired", "previousblockhash", "transactions", "coinbaseaux", "coinbasevalue", "longpollid", "target", "mintime", "mutable", "noncerange", "sigoplimit", "sizelimit", "weightlimit", "curtime", "bits", "height", "signet_challenge", "default_witness_commitment"]
 result_variants = 3
-help_sha256 = "5a2d6025c2245ff29afb1dd8bc3995e9cbf39845ceaee98f8488fe99329d0ef9"
+help_sha256 = "45ea257e823a5bb6e9b920d249eab98615b47018304bac9ba7c1aeebfdb9470f"
 
 [[rpc]]
 name = "getchainstates"
@@ -1006,7 +1006,7 @@ args = [
 ]
 result_fields = ["activity"]
 result_variants = 1
-help_sha256 = "79c6e07a26039e99e8189a9acd22ecdc15d1cd8060a53776c6f7cf7ff52ac151"
+help_sha256 = "60bd80276fd19b9b883c863ace18f6945b291bb0c68da2215b41dd08613f3b27"
 
 [[rpc]]
 name = "getdescriptorinfo"
@@ -1022,7 +1022,7 @@ args = [
 ]
 result_fields = ["descriptor", "multipath_expansion", "checksum", "isrange", "issolvable", "hasprivatekeys"]
 result_variants = 1
-help_sha256 = "98892d81c9611f61bb4685b54a8fc4f39505dcaf4a7797be2bc6b2a82ad91f4e"
+help_sha256 = "14b3deea53a3b1ba0daf200470a4792f4ef71d35dae2aff6ed4ed747633bf6b6"
 
 [[rpc]]
 name = "getdifficulty"
@@ -1295,10 +1295,10 @@ owner = "proxy"
 node = "present"
 milestone = "M0"
 spec = "01"
-usage = "<KEY>"
+usage = "getprioritisedtransactions"
 result_fields = ["<transactionid>"]
 result_variants = 1
-help_sha256 = "89b1d1ad16e78493e5d6ce8c5a6a6be7c01dfaaf09fc7059c45c855fb3648c98"
+help_sha256 = "e5be6635d4221ee67c05aba0446d5ce82f1d08675a7394f65083531baab39c2b"
 
 [[rpc]]
 name = "getprivatebroadcastinfo"
@@ -1383,7 +1383,7 @@ args = [
   { name = "include_immature_coinbase", type = "boolean", required = false, default = "false" },
 ]
 result_variants = 1
-help_sha256 = "4a6ab28a1d414e661efc44e1cfb58ca9a3c7e5f2a81dba3f6707efdb76281062"
+help_sha256 = "e7dcbce2d03f87b57b180fab17353f770727c055a8b9bf244e8d497c858c5dd2"
 
 [[rpc]]
 name = "getreceivedbylabel"
@@ -1477,7 +1477,7 @@ args = [
 ]
 result_fields = ["height", "bestblock", "txouts", "bogosize", "hash_serialized_3", "muhash", "transactions", "disk_size", "total_amount", "total_unspendable_amount", "block_info"]
 result_variants = 1
-help_sha256 = "891edbb1dc7e70b9024b0819ebbd150ac474827f1bc57c2aa94a03246a9a0c3a"
+help_sha256 = "cc996579077180c868b75f86848df5f959241e9980a2fc4c6fb0b9d0546d52aa"
 
 [[rpc]]
 name = "gettxspendingprevout"
@@ -1496,7 +1496,7 @@ named_args = [
   { name = "return_spending_tx", type = "boolean", required = false, default = "false" },
 ]
 result_variants = 1
-help_sha256 = "8bd4420e6982bd4c34dbe1078f2e3315901923ab4d4288bf3b73749762c31ba7"
+help_sha256 = "4853c6f369b3d1f9a1d50b59ae1d062eed41816355edeb56717c815afcc2b242"
 
 [[rpc]]
 name = "getwalletinfo"
@@ -1691,7 +1691,7 @@ spec = "03b"
 consumers = ["jmng"]
 usage = "listlockunspent"
 result_variants = 1
-help_sha256 = "19e2196324dbcf2289742ad5c5b02bf0375945881d87433cd5494219aecc9e1b"
+help_sha256 = "4ac11743d79e799b618b19372c5e227957b1e9f61833288f7b3513be9df76fae"
 
 [[rpc]]
 name = "listreceivedbyaddress"
@@ -1709,7 +1709,7 @@ args = [
   { name = "include_immature_coinbase", type = "boolean", required = false, default = "false" },
 ]
 result_variants = 1
-help_sha256 = "8dbca3142b925a99324d150afbbee0c1326f4ac2c6af9843131172ae5d743257"
+help_sha256 = "75bf0da9c2c57adb28d884e83b587b30dc99d4104573860c70be3fcda0fd17d7"
 
 [[rpc]]
 name = "listreceivedbylabel"
@@ -1747,7 +1747,7 @@ args = [
 ]
 result_fields = ["transactions", "removed", "lastblock"]
 result_variants = 1
-help_sha256 = "a46c3f50c946c8b8859c7e8d36017e5897eeba5b106333438510911232ce6e10"
+help_sha256 = "cd8b937fb0fe41ddd99d9342d87eb0e873350c668c904212f45d799223a7c86e"
 
 [[rpc]]
 name = "listtransactions"
@@ -1791,7 +1791,7 @@ named_args = [
   { name = "include_immature_coinbase", type = "boolean", required = false, default = "false" },
 ]
 result_variants = 1
-help_sha256 = "1a4c10483d918e00c43aa36b6c0f1e7affb70f01a0a77450a7b81a90ecfe0bd1"
+help_sha256 = "fd0502d8a5c6b5aa1b94b9b7d941a4e07808ad1cd6496ea2fada08ded12d9e79"
 
 [[rpc]]
 name = "listwalletdir"
@@ -1862,7 +1862,7 @@ args = [
   { name = "persistent", type = "boolean", required = false, default = "false" },
 ]
 result_variants = 1
-help_sha256 = "1b488a4cf02481ee1b7bcf3ab802d33b10ac086582daeac4460465f0bc8bf709"
+help_sha256 = "3ff11cc3da2f581de324618b156f7f70a7367cd9a8d026e308c503594ff7a429"
 
 [[rpc]]
 name = "logging"
@@ -2015,7 +2015,7 @@ args = [
   { name = "txid", type = "string", required = true },
 ]
 result_variants = 1
-help_sha256 = "36686dc18d88b5c97aef0eea4c33e10cc5ef3e423b71bbf6ed8308daa77a0b4d"
+help_sha256 = "a4f32277322a02bc218425b202a6c9cab9ccb57182119219120e9b4c85d1dfce"
 
 [[rpc]]
 name = "rescanblockchain"
@@ -2097,7 +2097,7 @@ named_args = [
 ]
 result_fields = ["from_height", "to_height", "relevant_blocks", "completed", "progress", "current_height"]
 result_variants = 4
-help_sha256 = "8cb2eb89e2c25fe6d9440d9cc8cfb6fcdbe94780d0fb135907cd250c16b2e010"
+help_sha256 = "042be9405f21a6071901e73356b6843b0f049331ef54604b2b58759e35c7eb68"
 
 [[rpc]]
 name = "scantxoutset"
@@ -2115,7 +2115,7 @@ args = [
 ]
 result_fields = ["success", "txouts", "height", "bestblock", "unspents", "total_amount", "progress"]
 result_variants = 4
-help_sha256 = "e5834c43402a7f50c670c8a73be76176dafc390359d0f35e4bcdb877d6bc2a31"
+help_sha256 = "d6dafa4f0138f390c9a6f23c160e3ec0cb185742dd7520dacc0be79c90ba8490"
 
 [[rpc]]
 name = "send"
@@ -2157,7 +2157,7 @@ named_args = [
 ]
 result_fields = ["complete", "txid", "hex", "psbt"]
 result_variants = 1
-help_sha256 = "661d29bdc5a289a29b41c5476acee79535bec1b8f830ade588b53c45689ea5bc"
+help_sha256 = "d643ff3362e49f55977bf5f590cf6886ab17d042578549f108ad9d8e1bc6476d"
 
 [[rpc]]
 name = "sendall"
@@ -2193,7 +2193,7 @@ named_args = [
 ]
 result_fields = ["complete", "txid", "hex", "psbt"]
 result_variants = 1
-help_sha256 = "4e61a510b4318884041e818bc6ffcd4f8fe36920f5ba67dd61e76f5dd6231a7c"
+help_sha256 = "edf1552f02e9a26d7f19df15e0bfef512fca5ae010395c03c37c424c1c54ee55"
 
 [[rpc]]
 name = "sendmany"
@@ -2217,7 +2217,7 @@ args = [
 ]
 result_fields = ["txid", "fee_reason"]
 result_variants = 2
-help_sha256 = "ace98d4e8f43e65e48935f408bbf554af11893277594d531e819f55fb18d264a"
+help_sha256 = "4ae92230cadf3b0a479139ad4d04452ca6af8004e6e46daf6be82c35d1250435"
 
 [[rpc]]
 name = "sendmsgtopeer"
@@ -2247,7 +2247,7 @@ args = [
   { name = "maxburnamount", type = "numeric or string", required = false, default = "\"0.00\"" },
 ]
 result_variants = 1
-help_sha256 = "2c80d64c70ba1da27e02b8f88e27b34b90c6a789ac5e5af55982f7b95406c403"
+help_sha256 = "21e823c971121dadbcf096b1da343413fda17394f238df96a992b26ee0ee54ea"
 
 [[rpc]]
 name = "sendtoaddress"
@@ -2273,7 +2273,7 @@ args = [
 ]
 result_fields = ["txid", "fee_reason"]
 result_variants = 2
-help_sha256 = "d4ff95e97895b71e8295f626515c21cf5df9171030d99bb9dfdf9d8756a75242"
+help_sha256 = "783be67f5f831d722e492dffb9758605e665afab0b873aa77b2405b5ae517b0e"
 
 [[rpc]]
 name = "setban"
@@ -2303,7 +2303,7 @@ args = [
   { name = "label", type = "string", required = true },
 ]
 result_variants = 1
-help_sha256 = "849f62804d0877e095bdb904029d09417a9d01021dfc3aba8c4d71a5e5463f0a"
+help_sha256 = "27392b5ae19deaccb35bd18ad32c1f26ec8f080f927ed59f513a3009fca64642"
 
 [[rpc]]
 name = "setmocktime"
@@ -2360,7 +2360,7 @@ args = [
   { name = "message", type = "string", required = true },
 ]
 result_variants = 1
-help_sha256 = "d5a8e4123b0e12b3ee8ede92651dafacdb55e4af5eb37eb9cafa624df39f1b89"
+help_sha256 = "223c353be77c85858d9bc9ef03db05125813c6c64c996358cfa802ec136d6e0e"
 
 [[rpc]]
 name = "signmessagewithprivkey"
@@ -2375,7 +2375,7 @@ args = [
   { name = "message", type = "string", required = true },
 ]
 result_variants = 1
-help_sha256 = "f93b0445408f0536d0e565dc7d2eab41197140613351b417ef162df8e45e81c3"
+help_sha256 = "e103973378d0a7d619b0aa61ca69f5aa57efec334b625f28e79fded6bad9436d"
 
 [[rpc]]
 name = "signrawtransactionwithkey"
@@ -2384,7 +2384,7 @@ owner = "gapfill"
 node = "absent"
 milestone = "M0"
 spec = "03a"
-usage = "<KEY> \"hexstring\" [\"privatekey\",...] ( [{\"txid\":\"hex\",\"vout\":n,\"scriptPubKey\":\"hex\",\"redeemScript\":\"hex\",\"witnessScript\":\"hex\",\"amount\":amount},...] \"sighashtype\" )"
+usage = "signrawtransactionwithkey \"hexstring\" [\"privatekey\",...] ( [{\"txid\":\"hex\",\"vout\":n,\"scriptPubKey\":\"hex\",\"redeemScript\":\"hex\",\"witnessScript\":\"hex\",\"amount\":amount},...] \"sighashtype\" )"
 args = [
   { name = "hexstring", type = "string", required = true },
   { name = "privkeys", type = "json array", required = true },
@@ -2393,7 +2393,7 @@ args = [
 ]
 result_fields = ["hex", "complete", "errors"]
 result_variants = 1
-help_sha256 = "32098baafc9d7442c1dc8cbbbca58a51f97aa3b55c874b45f29853ffa9dfc8c0"
+help_sha256 = "9c7127c66d9d12c2d610cf715da6cac2b745ab05f063747913eef23bc6e34502"
 
 [[rpc]]
 name = "signrawtransactionwithwallet"
@@ -2403,7 +2403,7 @@ node = "absent"
 milestone = "M1"
 spec = "03a"
 consumers = ["lndminer"]
-usage = "<KEY>llet \"hexstring\" ( [{\"txid\":\"hex\",\"vout\":n,\"scriptPubKey\":\"hex\",\"redeemScript\":\"hex\",\"witnessScript\":\"hex\",\"amount\":amount},...] \"sighashtype\" )"
+usage = "signrawtransactionwithwallet \"hexstring\" ( [{\"txid\":\"hex\",\"vout\":n,\"scriptPubKey\":\"hex\",\"redeemScript\":\"hex\",\"witnessScript\":\"hex\",\"amount\":amount},...] \"sighashtype\" )"
 args = [
   { name = "hexstring", type = "string", required = true },
   { name = "prevtxs", type = "json array", required = false },
@@ -2411,7 +2411,7 @@ args = [
 ]
 result_fields = ["hex", "complete", "errors"]
 result_variants = 1
-help_sha256 = "b3def4beaf57abd2a2b244b3566a4a2787e6ce8a169888ac82377ff20dbf7d15"
+help_sha256 = "bc0115b305679f824427dec7305ec96f7e66a4697a0b71158448683007435b8a"
 
 [[rpc]]
 name = "simulaterawtransaction"
@@ -2513,7 +2513,7 @@ args = [
   { name = "maxfeerate", type = "numeric or string", required = false, default = "\"0.10\"" },
 ]
 result_variants = 1
-help_sha256 = "d2b1101837e7285c108ca898d1ad948ed6cadbfbd00e0e5590079606a9c9c135"
+help_sha256 = "04fc00b640a2bc50f206cf274f7bddc35bdbc3e0789a7c6757fbdf6c5e7e9381"
 
 [[rpc]]
 name = "unloadwallet"
@@ -2571,7 +2571,7 @@ args = [
 ]
 result_fields = ["isvalid", "address", "scriptPubKey", "isscript", "iswitness", "witness_version", "witness_program", "error", "error_locations"]
 result_variants = 1
-help_sha256 = "b36018a86ee16b4e3d317f3b34386a6eda5b06910a1cba4e08083f7ba13cfaa8"
+help_sha256 = "f1f8263883faff0553a011b38bfbafd7f506c649a94f34eb485fabaab1ff8850"
 
 [[rpc]]
 name = "verifychain"
@@ -2600,7 +2600,7 @@ args = [
   { name = "message", type = "string", required = true },
 ]
 result_variants = 1
-help_sha256 = "37572811e1308c7e0fcf1d11763dd097c9b1daa63faffa01eff9483ecc494c8d"
+help_sha256 = "b68b7c2d9da7eee4988f17fadc220b0c094b0fd262014f091b9c3eedff405a6e"
 
 [[rpc]]
 name = "verifytxoutproof"
@@ -2631,7 +2631,7 @@ args = [
 ]
 result_fields = ["hash", "height"]
 result_variants = 1
-help_sha256 = "19d35fa3cc9de79d7706ff7cf5780ee29cce79acde88bb247360092cfd01f6f8"
+help_sha256 = "2016c521f39537aecf463971acca125b0965116eebd73076bd0836950695f0aa"
 
 [[rpc]]
 name = "waitforblockheight"
@@ -2704,7 +2704,7 @@ named_args = [
 ]
 result_fields = ["psbt", "fee", "changepos"]
 result_variants = 1
-help_sha256 = "f1b8d524aa393f60ccf9135fecbd15da6c6f53f65d906b9b42962c68847de9bd"
+help_sha256 = "ae009210b6f78f20557f3a69eec8dfe973e73b2fbbe44848ad8e0fcebaff2f68"
 
 [[rpc]]
 name = "walletdisplayaddress"
@@ -2730,7 +2730,7 @@ milestone = "M3"
 spec = "03a"
 usage = "walletlock"
 result_variants = 1
-help_sha256 = "60aa31dde80b039421a6b282a0da1275313095f9ac8d2845257a1af3a63a95b6"
+help_sha256 = "7ab8b5f64908c0c679018419d5e343a4fda76ace4fe746983592ee83dac8cbe2"
 
 [[rpc]]
 name = "walletpassphrase"
