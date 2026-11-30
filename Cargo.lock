@@ -69,6 +69,23 @@ name = "rbw-coreutil"
 version = "0.0.1"
 
 [[package]]
+name = "rbw-edge"
+version = "0.0.1"
+dependencies = [
+ "rbw-edge-core",
+]
+
+[[package]]
+name = "rbw-edge-core"
+version = "0.0.1"
+dependencies = [
+ "rbw-coreutil",
+ "rbw-http",
+ "rbw-ipc",
+ "rbw-json",
+]
+
+[[package]]
 name = "rbw-http"
 version = "0.0.1"
 dependencies = [

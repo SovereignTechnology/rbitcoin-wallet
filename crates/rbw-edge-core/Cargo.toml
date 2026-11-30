@@ -1,0 +1,17 @@
+[package]
+name = "rbw-edge-core"
+description = "The edge: the only process with listening sockets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rbw-coreutil.workspace = true
+rbw-http.workspace = true
+rbw-ipc.workspace = true
+rbw-json.workspace = true

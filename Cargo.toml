@@ -4,6 +4,8 @@ resolver = "3"
 members = [
     "crates/rbw-args",
     "crates/rbw-coreutil",
+    "crates/rbw-edge",
+    "crates/rbw-edge-core",
     "crates/rbw-http",
     "crates/rbw-ipc",
     "crates/rbw-json",
@@ -26,6 +28,7 @@ publish = false
 [workspace.dependencies]
 rbw-args = { path = "crates/rbw-args" }
 rbw-coreutil = { path = "crates/rbw-coreutil" }
+rbw-edge-core = { path = "crates/rbw-edge-core" }
 rbw-http = { path = "crates/rbw-http" }
 rbw-ipc = { path = "crates/rbw-ipc" }
 rbw-json = { path = "crates/rbw-json" }
