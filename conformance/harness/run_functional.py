@@ -2,8 +2,8 @@
 """Run Bitcoin Core's functional tests from one test tree against a set of binaries, per inventory row.
 
 Runs ONLY inside a throwaway VM (a lab guest or kata-run), never on a workstation. The Core tree is used
-read-only: an out-of-tree build directory with `test/functional` linked to the tree and a rendered
-`test/config.ini` is the layout Core's `test_runner.py` supports. Nothing of Core's is copied or edited
+read-only: an out-of-tree build directory whose `test/functional/` holds links to the tree's files, with a
+rendered `test/config.ini`, is the layout Core's own build makes and `test_runner.py` supports. Nothing of Core's is copied or edited
 (spec/09 CF-020).
 
     run_functional.py --tree v32_1 --tree-dir CORE --bindir BIN --gate G-b --client-name NAME --out OUT
@@ -98,13 +98,23 @@ def unmet_needs(spec, args, binaries):
 
 
 def prepare_build_dir(out, group, tree_dir, config_text):
+    """An out-of-tree build directory for one group, the layout Core's own build makes.
+
+    `test/functional/` is a real directory holding one link per entry of the tree's directory. It cannot be
+    one link to the whole directory: `test_runner.py` finds its configuration at `<its directory>/../config.ini`
+    (core:test/functional/test_runner.py:461), and `..` after a linked directory is the tree's `test/`, not ours.
+    """
     build = out / "build" / group
     test = build / "test"
-    test.mkdir(parents=True, exist_ok=True)
-    link = test / "functional"
-    if link.is_symlink() or link.exists():
-        link.unlink()
-    link.symlink_to(tree_dir / "test" / "functional")
+    functional = test / "functional"
+    if functional.is_symlink():
+        functional.unlink()
+    elif functional.exists():
+        shutil.rmtree(functional)
+    functional.mkdir(parents=True)
+    for entry in sorted((tree_dir / "test" / "functional").iterdir()):
+        if entry.name != "__pycache__":
+            (functional / entry.name).symlink_to(entry)
     (test / "config.ini").write_text(config_text, encoding="utf-8")
     # Later trees load a module that Core's build renders from a template beside it.
     template = tree_dir / "test" / "with_sanitizer_env.py.in"
@@ -139,6 +149,17 @@ def run_group(build, tokens, env, log_path, csv_path, args):
                 print("  " + plain.encode("ascii", "replace").decode(), flush=True)
         status = proc.wait()
     return status, round(time.monotonic() - started, 1)
+
+
+def print_log_tail(log_path, lines=60):
+    """Show why a runner call produced nothing: the end of its own output."""
+    try:
+        tail = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-lines:]
+    except OSError as exc:
+        tail = [f"(no runner log: {exc})"]
+    print(f"  -- last {len(tail)} lines of {log_path.name}:")
+    for line in tail:
+        print("  | " + line.encode("ascii", "replace").decode()[:300], flush=True)
 
 
 def read_results(csv_path):
@@ -265,6 +286,8 @@ def main():
     Path(args.tmpdirprefix).mkdir(parents=True, exist_ok=True)
 
     env = dict(os.environ)
+    # The scripts are imported from the tree itself; keep Python from writing its cache into it.
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
     for name, path in binaries.items():
         env[BINARIES[name]] = str(path)
     if args.previous_releases:
@@ -304,8 +327,12 @@ def main():
             tokens = [t for row in group_rows for t in inv.runner_tokens(row)]
             print(f"== {group}: {len(group_rows)} tests, jobs {args.jobs}", flush=True)
             csv_path = out / f"results-{group}.csv"
-            status, seconds = run_group(build, tokens, env, out / f"runner-{group}.log", csv_path, args)
+            log_path = out / f"runner-{group}.log"
+            status, seconds = run_group(build, tokens, env, log_path, csv_path, args)
             results = read_results(csv_path)
+            if not results:
+                print(f"  the runner exited {status} after {seconds} s without a result", flush=True)
+                print_log_tail(log_path)
         summary["groups"][group] = {"runner_exit": status, "seconds": seconds, "missing": missing}
         for row in group_rows:
             result, entries = row_result(row, results)

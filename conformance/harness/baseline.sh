@@ -26,6 +26,12 @@ python3 "${here}/record_core_rpc.py" --bindir "${work}/core-release/bin" --emit 
 
 common=(--bindir "${work}/core-release/bin" --wallet --force-profile core-release --scope required
         --jobs "${jobs}" --timeout-factor 3 --emit)
+# One quick test first: if the runner cannot run it on Core itself, the long runs would only repeat that.
+python3 "${here}/run_functional.py" --tree v32_1 --tree-dir "${work}/tree-v32_1" --out "${work}/out-smoke" \
+    --bindir "${work}/core-release/bin" --wallet --force-profile core-release --name rpc_uptime \
+    --name wallet_disable --jobs 2 --timeout-factor 3 --label smoke | tee "${work}/smoke.txt"
+grep -q '^== smoke: pass 2; regressions 0$' "${work}/smoke.txt" || { echo "baseline: the smoke run did not pass; stopping"; exit 1; }
+
 rc=0
 python3 "${here}/run_functional.py" --tree v32_1 --tree-dir "${work}/tree-v32_1" --out "${work}/out-v32_1" \
     --label core-32.1-on-v32_1 "${common[@]}" || rc=$?
