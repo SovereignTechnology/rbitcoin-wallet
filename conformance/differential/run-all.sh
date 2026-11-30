@@ -17,6 +17,8 @@ echo "== differential: vendored vectors"
 python3 "${here}/../tools/check_vendored.py" --core "${core}"
 echo "== differential: rpc model"
 python3 "${here}/../tools/gen_rpc_model.py" "${core}" --check
+echo "== differential: option list"
+python3 "${here}/../tools/gen_core_options.py" --core "${core}" --check
 for crate in coreutil univalue; do
     echo "== differential: ${crate}"
     bash "${here}/${crate}/run.sh" "${core}"

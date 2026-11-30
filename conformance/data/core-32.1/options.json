@@ -1,0 +1,2824 @@
+{
+ "core_commit": "f0de87f040621468b956f01f526a43a010310501",
+ "sources": [
+  "src/common/args.cpp",
+  "src/init.cpp",
+  "src/init/common.cpp",
+  "src/chainparamsbase.cpp",
+  "src/wallet/init.cpp"
+ ],
+ "release_defines": {
+  "WIN32": false,
+  "ENABLE_ZMQ": true,
+  "HAVE_SYSTEM": true,
+  "HAVE_SOCKADDR_UN": true,
+  "HAVE_DECL_FORK": true,
+  "ENABLE_EMBEDDED_ASMAP": true,
+  "ENABLE_EXTERNAL_SIGNER": true,
+  "USE_SYSCALL_SANDBOX": false,
+  "can_listen_ipc": false
+ },
+ "options": [
+  {
+   "name": "-help",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/common/args.cpp",
+   "line": 819,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-h",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "HIDDEN",
+   "hidden": true,
+   "file": "src/common/args.cpp",
+   "line": 820,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-?",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "HIDDEN",
+   "hidden": true,
+   "file": "src/common/args.cpp",
+   "line": 820,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-help-debug",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 480,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-dbcrashratio",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "HIDDEN",
+   "hidden": true,
+   "file": "src/init.cpp",
+   "line": 497,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-forcecompactdb",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "HIDDEN",
+   "hidden": true,
+   "file": "src/init.cpp",
+   "line": 497,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-choosedatadir",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "HIDDEN",
+   "hidden": true,
+   "file": "src/init.cpp",
+   "line": 499,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-lang",
+   "param": "=<lang>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "HIDDEN",
+   "hidden": true,
+   "file": "src/init.cpp",
+   "line": 499,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-min",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "HIDDEN",
+   "hidden": true,
+   "file": "src/init.cpp",
+   "line": 499,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-resetguisettings",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "HIDDEN",
+   "hidden": true,
+   "file": "src/init.cpp",
+   "line": 499,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-splash",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "HIDDEN",
+   "hidden": true,
+   "file": "src/init.cpp",
+   "line": 499,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-uiplatform",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "HIDDEN",
+   "hidden": true,
+   "file": "src/init.cpp",
+   "line": 499,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-version",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 501,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-alertnotify",
+   "param": "=<cmd>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 503,
+   "condition": "HAVE_SYSTEM",
+   "release": true
+  },
+  {
+   "name": "-assumevalid",
+   "param": "=<hex>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 505,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-blocksdir",
+   "param": "=<dir>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 506,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-blocksxor",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 507,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-fastprune",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 514,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-blocknotify",
+   "param": "=<cmd>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 516,
+   "condition": "HAVE_SYSTEM",
+   "release": true
+  },
+  {
+   "name": "-blockreconstructionextratxn",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 518,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-blocksonly",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 519,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-coinstatsindex",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 520,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-conf",
+   "param": "=<file>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 521,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-datadir",
+   "param": "=<dir>",
+   "flags": [
+    "ALLOW_ANY",
+    "DISALLOW_NEGATION"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 522,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-dbbatchsize",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 523,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-dbcache",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 524,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-includeconf",
+   "param": "=<file>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 525,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-allowignoredconf",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 526,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-loadblock",
+   "param": "=<file>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 527,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-maxmempool",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 528,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-mempoolexpiry",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 529,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-minimumchainwork",
+   "param": "=<hex>",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 530,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-par",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 531,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-prevoutfetchthreads",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 533,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-persistmempool",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 534,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-persistmempoolv1",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 535,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-pid",
+   "param": "=<file>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 540,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-prune",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 541,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-reindex",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 544,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-reindex-chainstate",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 545,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-settings",
+   "param": "=<file>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 546,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-startupnotify",
+   "param": "=<cmd>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 548,
+   "condition": "HAVE_SYSTEM",
+   "release": true
+  },
+  {
+   "name": "-shutdownnotify",
+   "param": "=<cmd>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 549,
+   "condition": "HAVE_SYSTEM",
+   "release": true
+  },
+  {
+   "name": "-txindex",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 551,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-txospenderindex",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 552,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-blockfilterindex",
+   "param": "=<type>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 553,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-addnode",
+   "param": "=<ip>",
+   "flags": [
+    "ALLOW_ANY",
+    "NETWORK_ONLY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 558,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-asmap",
+   "param": "=<file>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 559,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-bantime",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 566,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-bind",
+   "param": "=<addr>[:<port>][=onion]",
+   "flags": [
+    "ALLOW_ANY",
+    "NETWORK_ONLY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 567,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-cjdnsreachable",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 568,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-connect",
+   "param": "=<ip>",
+   "flags": [
+    "ALLOW_ANY",
+    "NETWORK_ONLY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 569,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-discover",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 570,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-dns",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 571,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-dnsseed",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 572,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-externalip",
+   "param": "=<ip>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 573,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-fixedseeds",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 574,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-forcednsseed",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 575,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-listen",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 576,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-listenonion",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 577,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-maxconnections",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 578,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-inboundrelaypercent",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 583,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-maxreceivebuffer",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 584,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-maxsendbuffer",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 585,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-maxuploadtarget",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 586,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-onion",
+   "param": "=<ip:port|path>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 588,
+   "condition": "HAVE_SOCKADDR_UN",
+   "release": true
+  },
+  {
+   "name": "-onion",
+   "param": "=<ip:port>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 590,
+   "condition": "!HAVE_SOCKADDR_UN",
+   "release": false
+  },
+  {
+   "name": "-i2psam",
+   "param": "=<ip:port>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 592,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-i2pacceptincoming",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 593,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-onlynet",
+   "param": "=<net>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 594,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-v2transport",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 595,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-peerbloomfilters",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 596,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-peerblockfilters",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 597,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-txreconciliation",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 598,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-port",
+   "param": "=<port>",
+   "flags": [
+    "ALLOW_ANY",
+    "NETWORK_ONLY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 599,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-proxy",
+   "param": null,
+   "flags": [
+    "ALLOW_ANY",
+    "DISALLOW_ELISION"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 612,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-proxyrandomize",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 620,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-seednode",
+   "param": "=<ip>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 621,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-networkactive",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 622,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-timeout",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 623,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-peertimeout",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 624,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-torcontrol",
+   "param": "=<ip>:<port>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 625,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-torpassword",
+   "param": "=<pass>",
+   "flags": [
+    "ALLOW_ANY",
+    "SENSITIVE"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 626,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-natpmp",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 627,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-whitebind",
+   "param": "=<[permissions@]addr>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 628,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-whitelist",
+   "param": "=<[permissions@]IP address or network>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CONNECTION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 632,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-zmqpubhashblock",
+   "param": "=<address>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "ZMQ",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 641,
+   "condition": "ENABLE_ZMQ",
+   "release": true
+  },
+  {
+   "name": "-zmqpubhashtx",
+   "param": "=<address>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "ZMQ",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 642,
+   "condition": "ENABLE_ZMQ",
+   "release": true
+  },
+  {
+   "name": "-zmqpubrawblock",
+   "param": "=<address>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "ZMQ",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 643,
+   "condition": "ENABLE_ZMQ",
+   "release": true
+  },
+  {
+   "name": "-zmqpubrawtx",
+   "param": "=<address>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "ZMQ",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 644,
+   "condition": "ENABLE_ZMQ",
+   "release": true
+  },
+  {
+   "name": "-zmqpubsequence",
+   "param": "=<address>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "ZMQ",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 645,
+   "condition": "ENABLE_ZMQ",
+   "release": true
+  },
+  {
+   "name": "-zmqpubhashblockhwm",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "ZMQ",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 646,
+   "condition": "ENABLE_ZMQ",
+   "release": true
+  },
+  {
+   "name": "-zmqpubhashtxhwm",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "ZMQ",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 647,
+   "condition": "ENABLE_ZMQ",
+   "release": true
+  },
+  {
+   "name": "-zmqpubrawblockhwm",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "ZMQ",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 648,
+   "condition": "ENABLE_ZMQ",
+   "release": true
+  },
+  {
+   "name": "-zmqpubrawtxhwm",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "ZMQ",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 649,
+   "condition": "ENABLE_ZMQ",
+   "release": true
+  },
+  {
+   "name": "-zmqpubsequencehwm",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "ZMQ",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 650,
+   "condition": "ENABLE_ZMQ",
+   "release": true
+  },
+  {
+   "name": "-zmqpubhashblock",
+   "param": "=<address>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "HIDDEN",
+   "hidden": true,
+   "file": "src/init.cpp",
+   "line": 652,
+   "condition": "!ENABLE_ZMQ",
+   "release": false
+  },
+  {
+   "name": "-zmqpubhashtx",
+   "param": "=<address>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "HIDDEN",
+   "hidden": true,
+   "file": "src/init.cpp",
+   "line": 653,
+   "condition": "!ENABLE_ZMQ",
+   "release": false
+  },
+  {
+   "name": "-zmqpubrawblock",
+   "param": "=<address>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "HIDDEN",
+   "hidden": true,
+   "file": "src/init.cpp",
+   "line": 654,
+   "condition": "!ENABLE_ZMQ",
+   "release": false
+  },
+  {
+   "name": "-zmqpubrawtx",
+   "param": "=<address>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "HIDDEN",
+   "hidden": true,
+   "file": "src/init.cpp",
+   "line": 655,
+   "condition": "!ENABLE_ZMQ",
+   "release": false
+  },
+  {
+   "name": "-zmqpubsequence",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "HIDDEN",
+   "hidden": true,
+   "file": "src/init.cpp",
+   "line": 656,
+   "condition": "!ENABLE_ZMQ",
+   "release": false
+  },
+  {
+   "name": "-zmqpubhashblockhwm",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "HIDDEN",
+   "hidden": true,
+   "file": "src/init.cpp",
+   "line": 657,
+   "condition": "!ENABLE_ZMQ",
+   "release": false
+  },
+  {
+   "name": "-zmqpubhashtxhwm",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "HIDDEN",
+   "hidden": true,
+   "file": "src/init.cpp",
+   "line": 658,
+   "condition": "!ENABLE_ZMQ",
+   "release": false
+  },
+  {
+   "name": "-zmqpubrawblockhwm",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "HIDDEN",
+   "hidden": true,
+   "file": "src/init.cpp",
+   "line": 659,
+   "condition": "!ENABLE_ZMQ",
+   "release": false
+  },
+  {
+   "name": "-zmqpubrawtxhwm",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "HIDDEN",
+   "hidden": true,
+   "file": "src/init.cpp",
+   "line": 660,
+   "condition": "!ENABLE_ZMQ",
+   "release": false
+  },
+  {
+   "name": "-zmqpubsequencehwm",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "HIDDEN",
+   "hidden": true,
+   "file": "src/init.cpp",
+   "line": 661,
+   "condition": "!ENABLE_ZMQ",
+   "release": false
+  },
+  {
+   "name": "-checkblocks",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 664,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-checklevel",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 665,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-checkblockindex",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 666,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-checkaddrman",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 667,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-checkmempool",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 668,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-checkpoints",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "HIDDEN",
+   "hidden": true,
+   "file": "src/init.cpp",
+   "line": 670,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-deprecatedrpc",
+   "param": "=<method>",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 671,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-stopafterblockimport",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 672,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-stopatheight",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 673,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-limitancestorcount",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 674,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-limitancestorsize",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "HIDDEN",
+   "hidden": true,
+   "file": "src/init.cpp",
+   "line": 678,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-limitdescendantsize",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "HIDDEN",
+   "hidden": true,
+   "file": "src/init.cpp",
+   "line": 679,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-limitdescendantcount",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 680,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-test",
+   "param": "=<option>",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 681,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-limitclustercount",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 682,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-limitclustersize",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 683,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-capturemessages",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 684,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-mocktime",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 685,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-maxsigcachesize",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 686,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-maxtipage",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 687,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-printpriority",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 691,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-uacomment",
+   "param": "=<cmt>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 692,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-acceptnonstdtxn",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "NODE_RELAY",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 696,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-incrementalrelayfee",
+   "param": "=<amt>",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "NODE_RELAY",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 697,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-dustrelayfee",
+   "param": "=<amt>",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "NODE_RELAY",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 698,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-acceptstalefeeestimates",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 699,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-bytespersigop",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "NODE_RELAY",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 700,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-datacarrier",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "NODE_RELAY",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 701,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-datacarriersize",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "NODE_RELAY",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 702,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-permitbaremultisig",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "NODE_RELAY",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 707,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-minrelaytxfee",
+   "param": "=<amt>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "NODE_RELAY",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 709,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-txsendrate",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "NODE_RELAY",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 711,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-privatebroadcast",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "NODE_RELAY",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 715,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-whitelistforcerelay",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "NODE_RELAY",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 725,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-whitelistrelay",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "NODE_RELAY",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 726,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-blockmaxweight",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "BLOCK_CREATION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 729,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-blockreservedweight",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "BLOCK_CREATION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 730,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-blockmintxfee",
+   "param": "=<amt>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "BLOCK_CREATION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 731,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-blockversion",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "BLOCK_CREATION",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 732,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-rest",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "RPC",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 734,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-rpcallowip",
+   "param": "=<ip>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "RPC",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 735,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-rpcauth",
+   "param": "=<userpw>",
+   "flags": [
+    "ALLOW_ANY",
+    "SENSITIVE"
+   ],
+   "category": "RPC",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 736,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-rpcbind",
+   "param": "=<addr>[:port]",
+   "flags": [
+    "ALLOW_ANY",
+    "NETWORK_ONLY"
+   ],
+   "category": "RPC",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 737,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-rpcdoccheck",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "RPC",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 738,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-rpccookiefile",
+   "param": "=<loc>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "RPC",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 739,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-rpccookieperms",
+   "param": "=<readable-by>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "RPC",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 740,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-rpcmaxconnections",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "RPC",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 741,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-rpcpassword",
+   "param": "=<pw>",
+   "flags": [
+    "ALLOW_ANY",
+    "SENSITIVE"
+   ],
+   "category": "RPC",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 742,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-rpcport",
+   "param": "=<port>",
+   "flags": [
+    "ALLOW_ANY",
+    "NETWORK_ONLY"
+   ],
+   "category": "RPC",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 743,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-rpcservertimeout",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "RPC",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 744,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-rpcthreads",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "RPC",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 745,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-rpcuser",
+   "param": "=<user>",
+   "flags": [
+    "ALLOW_ANY",
+    "SENSITIVE"
+   ],
+   "category": "RPC",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 746,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-rpcwhitelist",
+   "param": "=<whitelist>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "RPC",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 747,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-rpcwhitelistdefault",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "RPC",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 748,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-rpcworkqueue",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "RPC",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 749,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-server",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "RPC",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 750,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-ipcbind",
+   "param": "=<address>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "IPC",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 752,
+   "condition": "can_listen_ipc",
+   "release": false
+  },
+  {
+   "name": "-daemon",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 756,
+   "condition": "HAVE_DECL_FORK",
+   "release": true
+  },
+  {
+   "name": "-daemonwait",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init.cpp",
+   "line": 757,
+   "condition": "HAVE_DECL_FORK",
+   "release": true
+  },
+  {
+   "name": "-daemon",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "HIDDEN",
+   "hidden": true,
+   "file": "src/init.cpp",
+   "line": 759,
+   "condition": "!HAVE_DECL_FORK",
+   "release": false
+  },
+  {
+   "name": "-daemonwait",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "HIDDEN",
+   "hidden": true,
+   "file": "src/init.cpp",
+   "line": 760,
+   "condition": "!HAVE_DECL_FORK",
+   "release": false
+  },
+  {
+   "name": "-debuglogfile",
+   "param": "=<file>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "OPTIONS",
+   "hidden": false,
+   "file": "src/init/common.cpp",
+   "line": 31,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-debug",
+   "param": "=<category>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init/common.cpp",
+   "line": 32,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-debugexclude",
+   "param": "=<category>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init/common.cpp",
+   "line": 35,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-logips",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init/common.cpp",
+   "line": 36,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-loglevel",
+   "param": "=<level>|<category>:<level>",
+   "flags": [
+    "DISALLOW_NEGATION",
+    "DISALLOW_ELISION",
+    "DEBUG_ONLY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init/common.cpp",
+   "line": 37,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-logtimestamps",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init/common.cpp",
+   "line": 38,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-logthreadnames",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init/common.cpp",
+   "line": 39,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-logsourcelocations",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init/common.cpp",
+   "line": 40,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-logtimemicros",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init/common.cpp",
+   "line": 41,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-loglevelalways",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init/common.cpp",
+   "line": 42,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-logratelimit",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init/common.cpp",
+   "line": 43,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-printtoconsole",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init/common.cpp",
+   "line": 44,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-shrinkdebugfile",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/init/common.cpp",
+   "line": 45,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-chain",
+   "param": "=<chain>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CHAINPARAMS",
+   "hidden": false,
+   "file": "src/chainparamsbase.cpp",
+   "line": 16,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-regtest",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "CHAINPARAMS",
+   "hidden": false,
+   "file": "src/chainparamsbase.cpp",
+   "line": 17,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-testactivationheight",
+   "param": "=name@height.",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/chainparamsbase.cpp",
+   "line": 19,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-testnet",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CHAINPARAMS",
+   "hidden": false,
+   "file": "src/chainparamsbase.cpp",
+   "line": 20,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-testnet4",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CHAINPARAMS",
+   "hidden": false,
+   "file": "src/chainparamsbase.cpp",
+   "line": 21,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-vbparams",
+   "param": "=deployment:start:end[:min_activation_height]",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "CHAINPARAMS",
+   "hidden": false,
+   "file": "src/chainparamsbase.cpp",
+   "line": 22,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-signet",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "CHAINPARAMS",
+   "hidden": false,
+   "file": "src/chainparamsbase.cpp",
+   "line": 23,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-signetchallenge",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY",
+    "DISALLOW_NEGATION"
+   ],
+   "category": "CHAINPARAMS",
+   "hidden": false,
+   "file": "src/chainparamsbase.cpp",
+   "line": 24,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-signetseednode",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY",
+    "DISALLOW_NEGATION"
+   ],
+   "category": "CHAINPARAMS",
+   "hidden": false,
+   "file": "src/chainparamsbase.cpp",
+   "line": 25,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-addresstype",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "WALLET",
+   "hidden": false,
+   "file": "src/wallet/init.cpp",
+   "line": 46,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-avoidpartialspends",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "WALLET",
+   "hidden": false,
+   "file": "src/wallet/init.cpp",
+   "line": 47,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-changetype",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "WALLET",
+   "hidden": false,
+   "file": "src/wallet/init.cpp",
+   "line": 48,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-consolidatefeerate",
+   "param": "=<amt>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "WALLET",
+   "hidden": false,
+   "file": "src/wallet/init.cpp",
+   "line": 52,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-disablewallet",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "WALLET",
+   "hidden": false,
+   "file": "src/wallet/init.cpp",
+   "line": 53,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-discardfee",
+   "param": "=<amt>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "WALLET",
+   "hidden": false,
+   "file": "src/wallet/init.cpp",
+   "line": 54,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-fallbackfee",
+   "param": "=<amt>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "WALLET",
+   "hidden": false,
+   "file": "src/wallet/init.cpp",
+   "line": 58,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-keypool",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "WALLET",
+   "hidden": false,
+   "file": "src/wallet/init.cpp",
+   "line": 60,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-maxapsfee",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "WALLET",
+   "hidden": false,
+   "file": "src/wallet/init.cpp",
+   "line": 61,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-maxtxfee",
+   "param": "=<amt>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "DEBUG_TEST",
+   "hidden": false,
+   "file": "src/wallet/init.cpp",
+   "line": 62,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-mintxfee",
+   "param": "=<amt>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "WALLET",
+   "hidden": false,
+   "file": "src/wallet/init.cpp",
+   "line": 64,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-signer",
+   "param": "=<cmd>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "WALLET",
+   "hidden": false,
+   "file": "src/wallet/init.cpp",
+   "line": 67,
+   "condition": "ENABLE_EXTERNAL_SIGNER",
+   "release": true
+  },
+  {
+   "name": "-spendzeroconfchange",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "WALLET",
+   "hidden": false,
+   "file": "src/wallet/init.cpp",
+   "line": 69,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-txconfirmtarget",
+   "param": "=<n>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "WALLET",
+   "hidden": false,
+   "file": "src/wallet/init.cpp",
+   "line": 70,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-wallet",
+   "param": "=<path>",
+   "flags": [
+    "ALLOW_ANY",
+    "NETWORK_ONLY"
+   ],
+   "category": "WALLET",
+   "hidden": false,
+   "file": "src/wallet/init.cpp",
+   "line": 71,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-walletbroadcast",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "WALLET",
+   "hidden": false,
+   "file": "src/wallet/init.cpp",
+   "line": 72,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-walletdir",
+   "param": "=<dir>",
+   "flags": [
+    "ALLOW_ANY",
+    "NETWORK_ONLY"
+   ],
+   "category": "WALLET",
+   "hidden": false,
+   "file": "src/wallet/init.cpp",
+   "line": 73,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-walletnotify",
+   "param": "=<cmd>",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "WALLET",
+   "hidden": false,
+   "file": "src/wallet/init.cpp",
+   "line": 75,
+   "condition": "HAVE_SYSTEM",
+   "release": true
+  },
+  {
+   "name": "-walletrbf",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY"
+   ],
+   "category": "WALLET",
+   "hidden": false,
+   "file": "src/wallet/init.cpp",
+   "line": 77,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-unsafesqlitesync",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "WALLET_DEBUG_TEST",
+   "hidden": false,
+   "file": "src/wallet/init.cpp",
+   "line": 79,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-walletrejectlongchains",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "WALLET_DEBUG_TEST",
+   "hidden": false,
+   "file": "src/wallet/init.cpp",
+   "line": 81,
+   "condition": null,
+   "release": true
+  },
+  {
+   "name": "-walletcrosschain",
+   "param": "",
+   "flags": [
+    "ALLOW_ANY",
+    "DEBUG_ONLY"
+   ],
+   "category": "WALLET_DEBUG_TEST",
+   "hidden": false,
+   "file": "src/wallet/init.cpp",
+   "line": 82,
+   "condition": null,
+   "release": true
+  }
+ ]
+}
