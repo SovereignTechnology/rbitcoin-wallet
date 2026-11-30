@@ -163,6 +163,31 @@ def print_log_tail(log_path, lines=60):
         print("  | " + line.encode("ascii", "replace").decode()[:300], flush=True)
 
 
+def prebuild_cache(build, tree_dir, env, out, args):
+    """Run build_cache.py once; returns the cache directory, or None when it failed (the log tail is printed)."""
+    cache = out / "cache"
+    log_path = out / "build-cache.log"
+    cmd = [
+        sys.executable,
+        str(Path(__file__).resolve().parent / "build_cache.py"),
+        f"--tree-dir={tree_dir}",
+        f"--cachedir={cache}",
+        f"--configfile={build / 'test' / 'config.ini'}",
+        f"--tmpdir={args.tmpdirprefix}/cachebuild",
+        f"--timeout-factor={args.timeout_factor}",
+    ]
+    started = time.monotonic()
+    with open(log_path, "w", encoding="utf-8", errors="replace") as log:
+        status = subprocess.run(cmd, env=env, stdout=log, stderr=subprocess.STDOUT, cwd=str(build)).returncode
+    seconds = round(time.monotonic() - started, 1)
+    if status != 0 or not (cache / "node0").is_dir():
+        print(f"== chain cache: NOT built (exit {status}, {seconds} s)", flush=True)
+        print_log_tail(log_path, 80)
+        return None
+    print(f"== chain cache: built in {seconds} s", flush=True)
+    return cache
+
+
 def read_results(csv_path):
     """Runner entry -> (status, seconds), from the runner's own results file."""
     results = {}
@@ -274,6 +299,9 @@ def main():
     ap.add_argument("--tmpdirprefix", default="/tmp/f")
     ap.add_argument("--combinedlogslen", type=int, default=0)
     ap.add_argument("--pass-arg", action="append", default=[], help="passed through to test_runner.py")
+    ap.add_argument("--prebuild-cache", action="store_true",
+                    help="build the 199-block chain cache through the binaries first (build_cache.py); needed for "
+                         "ours, whose datadir layout Core's own cache clean-up cannot handle")
     ap.add_argument("--label", default="")
     ap.add_argument("--emit", action="store_true", help="print the summary between marker lines")
     ap.add_argument("--emit-logs", type=int, default=0, metavar="N",
@@ -356,6 +384,7 @@ def main():
     }
     regressions = 0
     failure_logs = {}
+    cache_tried = False
     for profile, group_rows in sorted(groups.items()):
         group = f"{args.tree}-{profile}-{'wallet' if args.wallet else 'nowallet'}"
         spec = profiles["profile"][profile]
@@ -367,6 +396,13 @@ def main():
             config = render_config(profiles, profile, wallet=args.wallet, client_name=args.client_name,
                                    tree_dir=tree_dir, build_dir=out / "build" / group)
             build = prepare_build_dir(out, group, tree_dir, config)
+            if args.prebuild_cache and not cache_tried:
+                cache_tried = True
+                cache = prebuild_cache(build, tree_dir, env, out, args)
+                summary["chain_cache"] = "built" if cache else "failed"
+                if cache:
+                    # test_runner.py puts its own temporary --cachedir first; the last one given wins.
+                    args.pass_arg.append(f"--cachedir={cache}")
             tokens = [t for row in group_rows for t in inv.runner_tokens(row)]
             print(f"== {group}: {len(group_rows)} tests, jobs {args.jobs}", flush=True)
             csv_path = out / f"results-{group}.csv"
