@@ -1,0 +1,1028 @@
+{
+ "binaries": {
+  "bitcoin-cli": "83dad233fb62b1b2931efd446f7c66fe02585055143e0f0087c742732c75b52d",
+  "bitcoin-tx": "35f333ce05ed71ef82e3a13af68cbc684f007161f4897ba041f3ed5eef4f84e1",
+  "bitcoin-util": "244cf7ae15a1a4aa6e20a6259e1c088684c7e926a9b1a95bbd64458cc84cd544",
+  "bitcoin-wallet": "054bd658b92f0dcc623a198fa4b48451482161528c791a98a3f862a62579d3b2",
+  "bitcoind": "580ac61190154da31aac3f82d13c4254ef453d70e1bf2c39d338dac5129c92ac"
+ },
+ "client_name": "Bitcoin Core",
+ "groups": {
+  "nodepin-core-release-wallet": {
+   "missing": [],
+   "runner_exit": 1,
+   "seconds": 193.0
+  }
+ },
+ "jobs": 8,
+ "label": "core-32.1-on-nodepin",
+ "python": "3.11.2",
+ "regressions": 0,
+ "schema": 1,
+ "started": "2026-11-30T16:25:32Z",
+ "tests": [
+  {
+   "entries": {
+    "feature_cltv.py": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "feature_cltv.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "feature_csv_activation.py": {
+     "seconds": "8",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "feature_csv_activation.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "feature_dersig.py": {
+     "seconds": "3",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "feature_dersig.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "feature_minchainwork.py": {
+     "seconds": "191",
+     "status": "Failed"
+    }
+   },
+   "gate": "G-b",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "feature_minchainwork.py",
+   "outcome": "xfail",
+   "result": "fail",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "feature_notifications.py": {
+     "seconds": "5",
+     "status": "Passed"
+    }
+   },
+   "gate": "M2",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "feature_notifications.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "rpc-missing"
+  },
+  {
+   "entries": {
+    "feature_port.py": {
+     "seconds": "5",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "feature_port.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "interface_bitcoin_cli.py": {
+     "seconds": "13",
+     "status": "Failed"
+    }
+   },
+   "gate": "G-a",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "interface_bitcoin_cli.py",
+   "outcome": "xfail",
+   "result": "fail",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "interface_http.py": {
+     "seconds": "51",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "interface_http.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "rpc-missing"
+  },
+  {
+   "entries": {
+    "interface_rpc.py": {
+     "seconds": "0",
+     "status": "Failed"
+    }
+   },
+   "gate": "G-a",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "interface_rpc.py",
+   "outcome": "xfail",
+   "result": "fail",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "interface_zmq.py": {
+     "seconds": "0",
+     "status": "Skipped"
+    }
+   },
+   "gate": "M3",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "interface_zmq.py",
+   "outcome": "xfail",
+   "result": "skipped",
+   "upstream": "no-zmq"
+  },
+  {
+   "entries": {
+    "mempool_accept_wtxid.py": {
+     "seconds": "1",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "mempool_accept_wtxid.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "mempool_limit.py": {
+     "seconds": "13",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "mempool_limit.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "mempool_packages.py": {
+     "seconds": "3",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "mempool_packages.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "mempool_reorg.py": {
+     "seconds": "3",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "mempool_reorg.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_block_times.py": {
+     "seconds": "1",
+     "status": "Failed"
+    }
+   },
+   "gate": "G-b",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_block_times.py",
+   "outcome": "xfail",
+   "result": "fail",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_blocksonly.py": {
+     "seconds": "12",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_blocksonly.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_compactblocks.py": {
+     "seconds": "95",
+     "status": "Failed"
+    }
+   },
+   "gate": "G-b",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_compactblocks.py",
+   "outcome": "xfail",
+   "result": "fail",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_feefilter.py": {
+     "seconds": "3",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_feefilter.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_initial_headers_sync.py": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_initial_headers_sync.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_invalid_block.py --v2transport": {
+     "seconds": "1",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_invalid_block.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_leak.py": {
+     "seconds": "6",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_leak.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_orphan_handling.py": {
+     "seconds": "21",
+     "status": "Failed"
+    }
+   },
+   "gate": "G-b",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_orphan_handling.py",
+   "outcome": "xfail",
+   "result": "fail",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_sendheaders.py": {
+     "seconds": "5",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_sendheaders.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "rpc_deprecated.py": {
+     "seconds": "1",
+     "status": "Failed"
+    }
+   },
+   "gate": "M1",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_deprecated.py",
+   "outcome": "xfail",
+   "result": "fail",
+   "upstream": "core-internal"
+  },
+  {
+   "entries": {
+    "rpc_getblockfilter.py": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_getblockfilter.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "rpc_packages.py": {
+     "seconds": "8",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_packages.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "rpc_psbt.py": {
+     "seconds": "1",
+     "status": "Failed"
+    }
+   },
+   "gate": "M3",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_psbt.py",
+   "outcome": "xfail",
+   "result": "fail",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "rpc_rawtransaction.py": {
+     "seconds": "2",
+     "status": "Failed"
+    }
+   },
+   "gate": "G-c",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_rawtransaction.py",
+   "outcome": "xfail",
+   "result": "fail",
+   "upstream": "rpc-dialect"
+  },
+  {
+   "entries": {
+    "rpc_txoutproof.py": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_txoutproof.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-utxo-set"
+  },
+  {
+   "entries": {
+    "rpc_users.py": {
+     "seconds": "13",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-a",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_users.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "core-log"
+  },
+  {
+   "entries": {
+    "rpc_whitelist.py": {
+     "seconds": "1",
+     "status": "Failed"
+    }
+   },
+   "gate": "G-a",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_whitelist.py",
+   "outcome": "xfail",
+   "result": "fail",
+   "upstream": "core-net-policy"
+  },
+  {
+   "entries": {
+    "tool_wallet.py": {
+     "seconds": "4",
+     "status": "Failed"
+    }
+   },
+   "gate": "M3",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "tool_wallet.py",
+   "outcome": "xfail",
+   "result": "fail",
+   "upstream": "no-tool"
+  },
+  {
+   "entries": {
+    "wallet_abandonconflict.py": {
+     "seconds": "6",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_abandonconflict.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_address_types.py": {
+     "seconds": "11",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_address_types.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_avoid_mixing_output_types.py": {
+     "seconds": "3",
+     "status": "Passed"
+    }
+   },
+   "gate": "M2",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_avoid_mixing_output_types.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_avoidreuse.py": {
+     "seconds": "18",
+     "status": "Passed"
+    }
+   },
+   "gate": "M2",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_avoidreuse.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_backup.py": {
+     "seconds": "14",
+     "status": "Passed"
+    }
+   },
+   "gate": "M3",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_backup.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_balance.py": {
+     "seconds": "3",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_balance.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_basic.py": {
+     "seconds": "5",
+     "status": "Failed"
+    }
+   },
+   "gate": "M1",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_basic.py",
+   "outcome": "xfail",
+   "result": "fail",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_bumpfee.py": {
+     "seconds": "4",
+     "status": "Failed"
+    }
+   },
+   "gate": "M3",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_bumpfee.py",
+   "outcome": "xfail",
+   "result": "fail",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_change_address.py": {
+     "seconds": "4",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_change_address.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_conflicts.py": {
+     "seconds": "5",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_conflicts.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_create_tx.py": {
+     "seconds": "6",
+     "status": "Failed"
+    }
+   },
+   "gate": "M1",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_create_tx.py",
+   "outcome": "xfail",
+   "result": "fail",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_createwallet.py": {
+     "seconds": "3",
+     "status": "Failed"
+    },
+    "wallet_createwallet.py --usecli": {
+     "seconds": "5",
+     "status": "Failed"
+    }
+   },
+   "gate": "M1",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_createwallet.py",
+   "outcome": "xfail",
+   "result": "fail",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_encryption.py": {
+     "seconds": "5",
+     "status": "Failed"
+    }
+   },
+   "gate": "M1",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_encryption.py",
+   "outcome": "xfail",
+   "result": "fail",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_exported_watchonly.py": {
+     "seconds": "6",
+     "status": "Passed"
+    }
+   },
+   "gate": "M2",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_exported_watchonly.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_fast_rescan.py": {
+     "seconds": "20",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_fast_rescan.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_fundrawtransaction.py": {
+     "seconds": "22",
+     "status": "Failed"
+    }
+   },
+   "gate": "M1",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_fundrawtransaction.py",
+   "outcome": "xfail",
+   "result": "fail",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_groups.py": {
+     "seconds": "19",
+     "status": "Passed"
+    }
+   },
+   "gate": "M2",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_groups.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_hd.py": {
+     "seconds": "6",
+     "status": "Passed"
+    }
+   },
+   "gate": "M3",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_hd.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_importdescriptors.py": {
+     "seconds": "2",
+     "status": "Failed"
+    }
+   },
+   "gate": "M1",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_importdescriptors.py",
+   "outcome": "xfail",
+   "result": "fail",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_importprunedfunds.py": {
+     "seconds": "2",
+     "status": "Failed"
+    }
+   },
+   "gate": "M2",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_importprunedfunds.py",
+   "outcome": "xfail",
+   "result": "fail",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_keypool.py": {
+     "seconds": "4",
+     "status": "Failed"
+    }
+   },
+   "gate": "M1",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_keypool.py",
+   "outcome": "xfail",
+   "result": "fail",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_listdescriptors.py": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_listdescriptors.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_listrawtransactions.py": {
+     "seconds": "1",
+     "status": "Failed"
+    }
+   },
+   "gate": "M2",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_listrawtransactions.py",
+   "outcome": "xfail",
+   "result": "fail",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_listreceivedby.py": {
+     "seconds": "4",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_listreceivedby.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_listsinceblock.py": {
+     "seconds": "6",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_listsinceblock.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_listtransactions.py": {
+     "seconds": "5",
+     "status": "Failed"
+    }
+   },
+   "gate": "M1",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_listtransactions.py",
+   "outcome": "xfail",
+   "result": "fail",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_migration.py": {
+     "seconds": "0",
+     "status": "Skipped"
+    }
+   },
+   "gate": "M4",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_migration.py",
+   "outcome": "xfail",
+   "result": "skipped",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_musig.py": {
+     "seconds": "14",
+     "status": "Failed"
+    }
+   },
+   "gate": "M3",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_musig.py",
+   "outcome": "xfail",
+   "result": "fail",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_orphanedreward.py": {
+     "seconds": "13",
+     "status": "Passed"
+    }
+   },
+   "gate": "M2",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_orphanedreward.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_send.py": {
+     "seconds": "17",
+     "status": "Failed"
+    }
+   },
+   "gate": "M3",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_send.py",
+   "outcome": "xfail",
+   "result": "fail",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_sendall.py": {
+     "seconds": "2",
+     "status": "Failed"
+    }
+   },
+   "gate": "M3",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_sendall.py",
+   "outcome": "xfail",
+   "result": "fail",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_signer.py": {
+     "seconds": "7",
+     "status": "Passed"
+    }
+   },
+   "gate": "M3",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_signer.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_startup.py": {
+     "seconds": "4",
+     "status": "Failed"
+    }
+   },
+   "gate": "M1",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_startup.py",
+   "outcome": "xfail",
+   "result": "fail",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_taproot.py": {
+     "seconds": "36",
+     "status": "Passed"
+    }
+   },
+   "gate": "M3",
+   "group": "nodepin-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_taproot.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  }
+ ],
+ "timeout_factor": 3,
+ "totals": {
+  "fail": 26,
+  "pass": 38,
+  "skipped": 2
+ },
+ "tree": "nodepin",
+ "tree_commit": "e211dd0186e9646167d063a16f0da88e5f72e05f",
+ "wallet": true
+}

@@ -93,7 +93,10 @@ cookie authentication, and connects test peers over P2P. Our launcher is that `b
   (`conformance/harness/baseline.sh`), is recorded in `conformance/baseline/` for both trees. A test that fails
   there fails because of the guest or the harness, or, in the node-pin tree, because the script asserts
   behaviour the 32.1 release does not have (CF-026); a later failure of ours on a test that passes there is
-  ours. The run is repeated when a pin moves.
+  ours. The run is repeated when a pin moves. Recorded on 2026-11-30: in the v32.1 tree Core 32.1 passes all
+  157 in-scope scripts that the guest can run (four skip themselves: three need old Core releases, one the
+  Python ZMQ module); in the node-pin tree it passes 38 of the 66 that differ and fails 26.
+  `conformance/tools/check_inventory.py` fails when a row and the recorded run disagree.
 - **CF-022** **Ratchet.** A test moves from `skip` to `run` only when the unmodified script is green three times
   in a row. A test never moves from `run` to `skip` without a recorded reason reviewed by the owner. CI fails if
   a `run` test fails.
@@ -122,9 +125,15 @@ cookie authentication, and connects test peers over P2P. Our launcher is that `b
   at the node's own test pin, a later Core master commit (`e211dd01` today), because that is the tree the 73 are
   counted in. A script that is byte-identical in both trees is run once (172 of the 284 scripts both trees
   have, and 39 of goal G9's 75 rows, on 2026-11-30). Where the newer script asserts behaviour the 32.1 release
-  does not have (`wallet_listrawtransactions.py` exists only there), the behaviour is added behind the dialect
-  profile and never changes what a 32.1 client sees. Whether the gates should move to the node's tree
-  altogether is `11` Q9.
+  does not have, the behaviour is added behind the dialect profile and never changes what a 32.1 client sees.
+  How much that is has been measured (CF-029): of the 66 in-scope scripts that differ, Core 32.1's own
+  binaries fail 26, and 17 of those are among G9's 75. They need a start option added after 32.1
+  (`-maxfeerate`), named parameters 32.1 does not know (`lock_unspents`, `subtract_fee_from_outputs`,
+  `minimum_amount`, `change_position`), one new RPC (`listrawtransactions`), reworded error texts, escaped
+  names in `debug.log`, and a few changed rules; each row of `conformance/inventory.toml` says which in
+  `nodepin_needs`. Several of these contradict 32.1 (one error can have only one wording), so they cannot be
+  added without a switch. Whether the gates should move to the node's tree altogether, or G9 be counted in
+  the 32.1 tree instead, is `11` Q9.
 
 The tag has 67 `wallet_*.py` files and these wallet-adjacent ones, all in scope unless a closed reason applies:
 `rpc_psbt`, `rpc_createmultisig`, `rpc_rawtransaction`, `rpc_signrawtransactionwithkey`, `rpc_deriveaddresses`,

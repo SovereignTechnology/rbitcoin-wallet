@@ -17,7 +17,8 @@ are the reminder to move the pin.
 Against a Core tree: the checkout is at the pinned commit, the rows' `trees` equal the files that exist, and
 `same` is true exactly when the two trees hold the same blob.
 
-Prints the counts and "goal G9: N of M green". Read-only. Standard library only.
+When conformance/baseline/ holds the recorded oracle runs it also checks the rows against them (see
+check_baseline). Prints the counts and "goal G9: N of M green". Read-only. Standard library only.
 """
 
 import argparse
@@ -108,6 +109,40 @@ def check_trees(rows, checkouts, pins, errors):
         print(f"both trees: {same} scripts identical")
 
 
+def check_baseline(rows, errors):
+    """The oracle runs against the inventory: what Core's own 32.1 binaries do with each in-scope script.
+
+    A script of the v32.1 tree that Core itself does not pass under our runner must say why (`needs` or `note`).
+    A node-pin script that Core 32.1 fails asserts behaviour newer than 32.1: its row must carry `nodepin_needs`,
+    and a row may carry `nodepin_needs` only if the oracle run shows that failure.
+    """
+    import json
+    by_name = {r["name"]: r for r in rows}
+    results = {}
+    for tree in inv.TREES:
+        path = inv.BASELINE / f"core-32.1-on-{tree}.json"
+        if not path.exists():
+            return
+        results[tree] = {t["name"]: t["result"] for t in json.loads(path.read_text(encoding="utf-8"))["tests"]}
+    for name, result in sorted(results["v32_1"].items()):
+        row = by_name.get(name)
+        if row is not None and result != "pass" and not (row.get("needs") or row.get("note")):
+            errors.append(f"{name}: Core 32.1 does not pass it in the oracle run ({result}); the row must say why")
+    failed = {n for n, r in results["nodepin"].items() if r == "fail"}
+    marked = {r["name"] for r in rows if "nodepin_needs" in r}
+    for name in sorted(failed - marked):
+        errors.append(f"{name}: Core 32.1 fails the node-pin script in the oracle run; the row needs `nodepin_needs`")
+    for name in sorted(marked - failed):
+        errors.append(f"{name}: has `nodepin_needs`, but the oracle run does not show Core 32.1 failing it")
+    for tree in inv.TREES:
+        counts = Counter(results[tree].values())
+        print(f"oracle run, tree {tree}: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
+    g9 = [r for r in rows if r["upstream"] in ("no-wallet", "run-on-stand-in")]
+    newer = sorted(r["name"] for r in g9 if r["name"] in failed)
+    print(f"goal G9 at the node pin: {len(newer)} of {len(g9)} scripts fail on Core 32.1's own binaries"
+          f" (they need behaviour newer than 32.1)")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--upstream", help="path to a copy of rbitcoin's inventory.toml")
@@ -152,6 +187,7 @@ def main():
         checkouts[name] = Path(path)
     if checkouts:
         check_trees(rows, checkouts, pins, errors)
+    check_baseline(rows, errors)
 
     for n in notes:
         print(f"note: {n}")

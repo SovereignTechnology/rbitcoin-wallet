@@ -1,0 +1,2492 @@
+{
+ "binaries": {
+  "bitcoin-cli": "83dad233fb62b1b2931efd446f7c66fe02585055143e0f0087c742732c75b52d",
+  "bitcoin-tx": "35f333ce05ed71ef82e3a13af68cbc684f007161f4897ba041f3ed5eef4f84e1",
+  "bitcoin-util": "244cf7ae15a1a4aa6e20a6259e1c088684c7e926a9b1a95bbd64458cc84cd544",
+  "bitcoin-wallet": "054bd658b92f0dcc623a198fa4b48451482161528c791a98a3f862a62579d3b2",
+  "bitcoind": "580ac61190154da31aac3f82d13c4254ef453d70e1bf2c39d338dac5129c92ac"
+ },
+ "client_name": "Bitcoin Core",
+ "groups": {
+  "v32_1-core-release-wallet": {
+   "missing": [],
+   "runner_exit": 0,
+   "seconds": 246.6
+  }
+ },
+ "jobs": 8,
+ "label": "core-32.1-on-v32_1",
+ "python": "3.11.2",
+ "regressions": 0,
+ "schema": 1,
+ "started": "2026-11-30T16:21:25Z",
+ "tests": [
+  {
+   "entries": {
+    "feature_bip68_sequence.py": {
+     "seconds": "22",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "feature_bip68_sequence.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "feature_chain_tiebreaks.py": {
+     "seconds": "3",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "feature_chain_tiebreaks.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "feature_cltv.py": {
+     "seconds": "3",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "feature_cltv.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "feature_csv_activation.py": {
+     "seconds": "24",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "feature_csv_activation.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "feature_dersig.py": {
+     "seconds": "3",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "feature_dersig.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "feature_filelock.py": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "feature_filelock.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "harness"
+  },
+  {
+   "entries": {
+    "feature_framework_miniwallet.py": {
+     "seconds": "9",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "feature_framework_miniwallet.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "feature_help.py": {
+     "seconds": "0",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-a",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "feature_help.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "harness"
+  },
+  {
+   "entries": {
+    "feature_includeconf.py": {
+     "seconds": "3",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-a",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "feature_includeconf.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "core-internal"
+  },
+  {
+   "entries": {
+    "feature_logging.py": {
+     "seconds": "8",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "feature_logging.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "core-internal"
+  },
+  {
+   "entries": {
+    "feature_maxtipage.py": {
+     "seconds": "28",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "feature_maxtipage.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "feature_minchainwork.py": {
+     "seconds": "12",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "feature_minchainwork.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "feature_notifications.py": {
+     "seconds": "11",
+     "status": "Passed"
+    }
+   },
+   "gate": "M2",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "feature_notifications.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "rpc-missing"
+  },
+  {
+   "entries": {
+    "feature_nulldummy.py": {
+     "seconds": "1",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "feature_nulldummy.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "feature_port.py": {
+     "seconds": "4",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "feature_port.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "feature_settings.py": {
+     "seconds": "6",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "feature_settings.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "core-internal"
+  },
+  {
+   "entries": {
+    "feature_shutdown.py": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-a",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "feature_shutdown.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "feature_signet.py": {
+     "seconds": "4",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "feature_signet.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "feature_startupnotify.py": {
+     "seconds": "1",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "feature_startupnotify.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "feature_uacomment.py": {
+     "seconds": "3",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-a",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "feature_uacomment.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "feature_versionbits_warning.py": {
+     "seconds": "6",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "feature_versionbits_warning.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "interface_bitcoin_cli.py": {
+     "seconds": "15",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-a",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "interface_bitcoin_cli.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "interface_http.py": {
+     "seconds": "51",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "interface_http.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "rpc-missing"
+  },
+  {
+   "entries": {
+    "interface_rpc.py": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-a",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "interface_rpc.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "interface_zmq.py": {
+     "seconds": "0",
+     "status": "Skipped"
+    }
+   },
+   "gate": "M3",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "interface_zmq.py",
+   "outcome": "xfail",
+   "result": "skipped",
+   "upstream": "no-zmq"
+  },
+  {
+   "entries": {
+    "mempool_accept_wtxid.py": {
+     "seconds": "8",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "mempool_accept_wtxid.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "mempool_cluster.py": {
+     "seconds": "29",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "mempool_cluster.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "mempool_expiry.py": {
+     "seconds": "1",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "mempool_expiry.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "mempool_limit.py": {
+     "seconds": "14",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "mempool_limit.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "mempool_package_limits.py": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "mempool_package_limits.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "mempool_packages.py": {
+     "seconds": "8",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "mempool_packages.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "mempool_reorg.py": {
+     "seconds": "11",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "mempool_reorg.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "mempool_resurrect.py": {
+     "seconds": "1",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "mempool_resurrect.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "mempool_spend_coinbase.py": {
+     "seconds": "1",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "mempool_spend_coinbase.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "mempool_unbroadcast.py": {
+     "seconds": "9",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "mempool_unbroadcast.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "mining_getblocktemplate_longpoll.py": {
+     "seconds": "69",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "mining_getblocktemplate_longpoll.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "mining_prioritisetransaction.py": {
+     "seconds": "4",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "mining_prioritisetransaction.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "mining_template_verification.py": {
+     "seconds": "3",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "mining_template_verification.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_addr_selfannouncement.py": {
+     "seconds": "3",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_addr_selfannouncement.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_addrfetch.py": {
+     "seconds": "1",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_addrfetch.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_addrv2_relay.py": {
+     "seconds": "1",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_addrv2_relay.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_block_sync.py --v1transport": {
+     "seconds": "2",
+     "status": "Passed"
+    },
+    "p2p_block_sync.py --v2transport": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_block_sync.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_blocksonly.py": {
+     "seconds": "17",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_blocksonly.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_compactblocks.py": {
+     "seconds": "13",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_compactblocks.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_compactblocks_blocksonly.py": {
+     "seconds": "4",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_compactblocks_blocksonly.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_compactblocks_hb.py --v1transport": {
+     "seconds": "19",
+     "status": "Passed"
+    },
+    "p2p_compactblocks_hb.py --v2transport": {
+     "seconds": "17",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_compactblocks_hb.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_feefilter.py": {
+     "seconds": "5",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_feefilter.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_fingerprint.py": {
+     "seconds": "1",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_fingerprint.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_getaddr_caching.py": {
+     "seconds": "10",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_getaddr_caching.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_getdata.py": {
+     "seconds": "1",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_getdata.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_handshake.py": {
+     "seconds": "4",
+     "status": "Passed"
+    },
+    "p2p_handshake.py --v2transport": {
+     "seconds": "5",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_handshake.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_ibd_txrelay.py": {
+     "seconds": "3",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_ibd_txrelay.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_initial_headers_sync.py": {
+     "seconds": "3",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_initial_headers_sync.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_invalid_block.py --v2transport": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_invalid_block.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_invalid_locator.py": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_invalid_locator.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_leak.py": {
+     "seconds": "7",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_leak.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_leak_tx.py --v2transport": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_leak_tx.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_mutated_blocks.py": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_mutated_blocks.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_nobloomfilter_messages.py": {
+     "seconds": "1",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_nobloomfilter_messages.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_orphan_handling.py": {
+     "seconds": "33",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_orphan_handling.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_permissions.py": {
+     "seconds": "18",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_permissions.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_ping.py": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_ping.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_seednode.py": {
+     "seconds": "3",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_seednode.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_sendheaders.py": {
+     "seconds": "36",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_sendheaders.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_timeouts.py --v2transport": {
+     "seconds": "1",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_timeouts.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_tx_privacy.py": {
+     "seconds": "18",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_tx_privacy.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "p2p_v2_misbehaving.py": {
+     "seconds": "1",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "p2p_v2_misbehaving.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "rpc_bind.py --ipv4": {
+     "seconds": "2",
+     "status": "Passed"
+    },
+    "rpc_bind.py --ipv6": {
+     "seconds": "5",
+     "status": "Passed"
+    },
+    "rpc_bind.py --nonloopback": {
+     "seconds": "1",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_bind.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "core-net-policy"
+  },
+  {
+   "entries": {
+    "rpc_createmultisig.py": {
+     "seconds": "19",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_createmultisig.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "rpc_deprecated.py": {
+     "seconds": "1",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_deprecated.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "core-internal"
+  },
+  {
+   "entries": {
+    "rpc_deriveaddresses.py": {
+     "seconds": "1",
+     "status": "Passed"
+    },
+    "rpc_deriveaddresses.py --usecli": {
+     "seconds": "1",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-c",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_deriveaddresses.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "rpc_estimatefee.py": {
+     "seconds": "1",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_estimatefee.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "rpc_generate.py": {
+     "seconds": "4",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_generate.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "rpc_getblockfilter.py": {
+     "seconds": "3",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_getblockfilter.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "rpc_getchaintips.py": {
+     "seconds": "5",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_getchaintips.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "rpc_getdescriptoractivity.py": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "M2",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_getdescriptoractivity.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "rpc_getdescriptorinfo.py": {
+     "seconds": "1",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-c",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_getdescriptorinfo.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "rpc_help.py": {
+     "seconds": "1",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-a",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_help.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "rpc-dialect"
+  },
+  {
+   "entries": {
+    "rpc_invalidateblock.py": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_invalidateblock.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "rpc_named_arguments.py": {
+     "seconds": "1",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-a",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_named_arguments.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "rpc_orphans.py": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_orphans.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "rpc_packages.py": {
+     "seconds": "9",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_packages.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "rpc_preciousblock.py": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_preciousblock.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "rpc_psbt.py": {
+     "seconds": "44",
+     "status": "Passed"
+    }
+   },
+   "gate": "M3",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_psbt.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "rpc_rawtransaction.py": {
+     "seconds": "9",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-c",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_rawtransaction.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "rpc-dialect"
+  },
+  {
+   "entries": {
+    "rpc_scantxoutset.py": {
+     "seconds": "5",
+     "status": "Passed"
+    }
+   },
+   "gate": "M2",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_scantxoutset.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-utxo-set"
+  },
+  {
+   "entries": {
+    "rpc_signer.py": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "M3",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_signer.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "rpc_signmessagewithprivkey.py": {
+     "seconds": "0",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-c",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_signmessagewithprivkey.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "rpc_signrawtransactionwithkey.py": {
+     "seconds": "1",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-c",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_signrawtransactionwithkey.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-utxo-set"
+  },
+  {
+   "entries": {
+    "rpc_txoutproof.py": {
+     "seconds": "3",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_txoutproof.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-utxo-set"
+  },
+  {
+   "entries": {
+    "rpc_uptime.py": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-a",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_uptime.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run"
+  },
+  {
+   "entries": {
+    "rpc_users.py": {
+     "seconds": "13",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-a",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_users.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "core-log"
+  },
+  {
+   "entries": {
+    "rpc_whitelist.py": {
+     "seconds": "3",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-a",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "rpc_whitelist.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "core-net-policy"
+  },
+  {
+   "entries": {
+    "tool_rpcauth.py": {
+     "seconds": "0",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-a",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "tool_rpcauth.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-tool"
+  },
+  {
+   "entries": {
+    "tool_wallet.py": {
+     "seconds": "18",
+     "status": "Passed"
+    }
+   },
+   "gate": "M3",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "tool_wallet.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-tool"
+  },
+  {
+   "entries": {
+    "wallet_abandonconflict.py": {
+     "seconds": "11",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_abandonconflict.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_address_types.py": {
+     "seconds": "21",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_address_types.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_anchor.py": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "M3",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_anchor.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_ancient_migration.py": {
+     "seconds": "0",
+     "status": "Skipped"
+    }
+   },
+   "gate": "M4",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_ancient_migration.py",
+   "outcome": "xfail",
+   "result": "skipped",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_avoid_mixing_output_types.py": {
+     "seconds": "6",
+     "status": "Passed"
+    }
+   },
+   "gate": "M2",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_avoid_mixing_output_types.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_avoidreuse.py": {
+     "seconds": "19",
+     "status": "Passed"
+    }
+   },
+   "gate": "M2",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_avoidreuse.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_backup.py": {
+     "seconds": "27",
+     "status": "Passed"
+    }
+   },
+   "gate": "M3",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_backup.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_backwards_compatibility.py": {
+     "seconds": "0",
+     "status": "Skipped"
+    }
+   },
+   "gate": "M4",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_backwards_compatibility.py",
+   "outcome": "xfail",
+   "result": "skipped",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_balance.py": {
+     "seconds": "10",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_balance.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_basic.py": {
+     "seconds": "34",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_basic.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_blank.py": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_blank.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_bumpfee.py": {
+     "seconds": "34",
+     "status": "Passed"
+    }
+   },
+   "gate": "M3",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_bumpfee.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_change_address.py": {
+     "seconds": "23",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_change_address.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_coinbase_category.py": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_coinbase_category.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_conflicts.py": {
+     "seconds": "69",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_conflicts.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_create_tx.py": {
+     "seconds": "7",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_create_tx.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_createwallet.py": {
+     "seconds": "4",
+     "status": "Passed"
+    },
+    "wallet_createwallet.py --usecli": {
+     "seconds": "5",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_createwallet.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_createwalletdescriptor.py": {
+     "seconds": "1",
+     "status": "Passed"
+    }
+   },
+   "gate": "M3",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_createwalletdescriptor.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_crosschain.py": {
+     "seconds": "1",
+     "status": "Passed"
+    }
+   },
+   "gate": "M3",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_crosschain.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_deprecated_rbf.py": {
+     "seconds": "4",
+     "status": "Passed"
+    }
+   },
+   "gate": "M3",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_deprecated_rbf.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_derivehdkey.py": {
+     "seconds": "3",
+     "status": "Passed"
+    }
+   },
+   "gate": "M3",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_derivehdkey.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_descriptor.py": {
+     "seconds": "15",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_descriptor.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_disable.py": {
+     "seconds": "1",
+     "status": "Passed"
+    }
+   },
+   "gate": "G-b",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_disable.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_encryption.py": {
+     "seconds": "6",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_encryption.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_exported_watchonly.py": {
+     "seconds": "10",
+     "status": "Passed"
+    }
+   },
+   "gate": "M2",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_exported_watchonly.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_fallbackfee.py": {
+     "seconds": "4",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_fallbackfee.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_fast_rescan.py": {
+     "seconds": "20",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_fast_rescan.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_fundrawtransaction.py": {
+     "seconds": "51",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_fundrawtransaction.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_gethdkeys.py": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "M3",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_gethdkeys.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_groups.py": {
+     "seconds": "22",
+     "status": "Passed"
+    }
+   },
+   "gate": "M2",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_groups.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_hd.py": {
+     "seconds": "9",
+     "status": "Passed"
+    }
+   },
+   "gate": "M3",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_hd.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_importdescriptors.py": {
+     "seconds": "85",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_importdescriptors.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_importprunedfunds.py": {
+     "seconds": "4",
+     "status": "Passed"
+    }
+   },
+   "gate": "M2",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_importprunedfunds.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_keypool.py": {
+     "seconds": "4",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_keypool.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_keypool_topup.py": {
+     "seconds": "16",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_keypool_topup.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_labels.py": {
+     "seconds": "6",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_labels.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_listdescriptors.py": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_listdescriptors.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_listreceivedby.py": {
+     "seconds": "9",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_listreceivedby.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_listsinceblock.py": {
+     "seconds": "15",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_listsinceblock.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_listtransactions.py": {
+     "seconds": "13",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_listtransactions.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_migration.py": {
+     "seconds": "0",
+     "status": "Skipped"
+    }
+   },
+   "gate": "M4",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_migration.py",
+   "outcome": "xfail",
+   "result": "skipped",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_miniscript.py": {
+     "seconds": "24",
+     "status": "Passed"
+    }
+   },
+   "gate": "M3",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_miniscript.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_miniscript_decaying_multisig_descriptor_psbt.py": {
+     "seconds": "3",
+     "status": "Passed"
+    }
+   },
+   "gate": "M3",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_miniscript_decaying_multisig_descriptor_psbt.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_multisig_descriptor_psbt.py": {
+     "seconds": "3",
+     "status": "Passed"
+    }
+   },
+   "gate": "M3",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_multisig_descriptor_psbt.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_multiwallet.py": {
+     "seconds": "15",
+     "status": "Passed"
+    },
+    "wallet_multiwallet.py --usecli": {
+     "seconds": "22",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_multiwallet.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_musig.py": {
+     "seconds": "20",
+     "status": "Passed"
+    }
+   },
+   "gate": "M3",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_musig.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_orphanedreward.py": {
+     "seconds": "24",
+     "status": "Passed"
+    }
+   },
+   "gate": "M2",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_orphanedreward.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_reindex.py": {
+     "seconds": "4",
+     "status": "Passed"
+    }
+   },
+   "gate": "M2",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_reindex.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_reorgsrestore.py": {
+     "seconds": "14",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_reorgsrestore.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_rescan_unconfirmed.py": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_rescan_unconfirmed.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_resendwallettransactions.py": {
+     "seconds": "8",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_resendwallettransactions.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_send.py": {
+     "seconds": "29",
+     "status": "Passed"
+    }
+   },
+   "gate": "M3",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_send.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_sendall.py": {
+     "seconds": "25",
+     "status": "Passed"
+    }
+   },
+   "gate": "M3",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_sendall.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_sendmany.py": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_sendmany.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_signer.py": {
+     "seconds": "14",
+     "status": "Passed"
+    }
+   },
+   "gate": "M3",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_signer.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_signmessagewithaddress.py": {
+     "seconds": "1",
+     "status": "Passed"
+    }
+   },
+   "gate": "M3",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_signmessagewithaddress.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_signrawtransactionwithwallet.py": {
+     "seconds": "5",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_signrawtransactionwithwallet.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_simulaterawtx.py": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "M2",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_simulaterawtx.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_spend_unconfirmed.py": {
+     "seconds": "6",
+     "status": "Passed"
+    }
+   },
+   "gate": "M2",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_spend_unconfirmed.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_startup.py": {
+     "seconds": "6",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_startup.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_taproot.py": {
+     "seconds": "44",
+     "status": "Passed"
+    }
+   },
+   "gate": "M3",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_taproot.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_timelock.py": {
+     "seconds": "2",
+     "status": "Passed"
+    }
+   },
+   "gate": "M2",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_timelock.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_transactiontime_rescan.py": {
+     "seconds": "13",
+     "status": "Passed"
+    }
+   },
+   "gate": "M2",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_transactiontime_rescan.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  },
+  {
+   "entries": {
+    "wallet_txn_clone.py": {
+     "seconds": "8",
+     "status": "Passed"
+    },
+    "wallet_txn_clone.py --mineblock": {
+     "seconds": "9",
+     "status": "Passed"
+    },
+    "wallet_txn_clone.py --segwit": {
+     "seconds": "3",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_txn_clone.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run-on-stand-in"
+  },
+  {
+   "entries": {
+    "wallet_txn_doublespend.py": {
+     "seconds": "4",
+     "status": "Passed"
+    },
+    "wallet_txn_doublespend.py --mineblock": {
+     "seconds": "5",
+     "status": "Passed"
+    }
+   },
+   "gate": "M1",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_txn_doublespend.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "run-on-stand-in"
+  },
+  {
+   "entries": {
+    "wallet_v3_txs.py": {
+     "seconds": "9",
+     "status": "Passed"
+    }
+   },
+   "gate": "M3",
+   "group": "v32_1-core-release-wallet",
+   "inventory": "not-yet",
+   "name": "wallet_v3_txs.py",
+   "outcome": "xpass",
+   "result": "pass",
+   "upstream": "no-wallet"
+  }
+ ],
+ "timeout_factor": 3,
+ "totals": {
+  "pass": 157,
+  "skipped": 4
+ },
+ "tree": "v32_1",
+ "tree_commit": "f0de87f040621468b956f01f526a43a010310501",
+ "wallet": true
+}

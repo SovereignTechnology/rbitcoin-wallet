@@ -15,6 +15,8 @@
 #            into the test configuration, M1 and later with one
 # milestone  only where it differs from the gate: the milestone at which the WHOLE script is green with a wallet
 # tree_skip  a closed reason that applies in one tree only, e.g. { nodepin = "pin-skew" }
+# nodepin_needs  what the node-pin copy of the script needs beyond the 32.1 dialect: Core 32.1's own binaries
+#            fail it in the oracle run (conformance/baseline/). Kept in step with that run by the checker
 # needs      what the script needs beyond the gate's ordinary scope
 # note       why; a note starting "upstream skip:" is rbitcoin's classification carried over, not yet re-read
 #            against the script by us. Each such row is re-read when its area is built (S26)
@@ -410,6 +412,7 @@ same = false
 status = "skip"
 reason = "not-yet"
 gate = "G-b"
+nodepin_needs = "a test peer that the newer script expects to stay connected is not connected on 32.1 (its wait on `is_connected` times out)"
 
 [[test]]
 name = "feature_notifications.py"
@@ -662,6 +665,7 @@ status = "skip"
 reason = "not-yet"
 gate = "G-a"
 milestone = "M1"
+nodepin_needs = "`test_empty_response_body` expects an error text of the newer `bitcoin-cli`; the 32.1 client reports a timeout instead"
 needs = "gate G-a runs it with no wallet compiled in and the stock client; whole at M1: wallet encryption"
 
 [[test]]
@@ -735,6 +739,7 @@ same = false
 status = "skip"
 reason = "not-yet"
 gate = "G-a"
+nodepin_needs = "an invalid element of a JSON-RPC 2.0 batch: newer Core answers it with `id: null` and no `jsonrpc` member, 32.1 repeats the previous element's id and version (`01` TR-035)"
 
 [[test]]
 name = "interface_usdt_coinselection.py"
@@ -1098,6 +1103,7 @@ trees = ["nodepin"]
 status = "skip"
 reason = "not-yet"
 gate = "G-b"
+nodepin_needs = "`getpeerinfo` field `last_block_announcement`, added after 32.1"
 
 [[test]]
 name = "p2p_blockfilters.py"
@@ -1125,6 +1131,7 @@ same = false
 status = "skip"
 reason = "not-yet"
 gate = "G-b"
+nodepin_needs = "a test peer that the newer script expects to stay connected is not connected on 32.1 (its wait on `is_connected` times out)"
 
 [[test]]
 name = "p2p_compactblocks_blocksonly.py"
@@ -1408,6 +1415,7 @@ same = false
 status = "skip"
 reason = "not-yet"
 gate = "G-b"
+nodepin_needs = "orphan handling changed after 32.1 (`test_orphan_in_mempool` finds the child still in the orphanage)"
 
 [[test]]
 name = "p2p_outbound_eviction.py"
@@ -1635,6 +1643,7 @@ same = false
 status = "skip"
 reason = "not-yet"
 gate = "M1"
+nodepin_needs = "asserts the `-deprecatedrpc=confTarget` hint, a deprecation made after 32.1"
 note = "no gate names it yet"
 
 [[test]]
@@ -1846,6 +1855,7 @@ same = false
 status = "skip"
 reason = "not-yet"
 gate = "M3"
+nodepin_needs = "starts its nodes with `-maxfeerate`, an option added after 32.1 (`Invalid parameter` on 32.1)"
 needs = "non-wallet parts are an M0 gate; the whole script needs wallet PSBT signing and encryption"
 
 [[test]]
@@ -1856,6 +1866,7 @@ same = false
 status = "skip"
 reason = "not-yet"
 gate = "G-c"
+nodepin_needs = "error text `Block not available (not fully downloaded)`; 32.1 says `Block not available`"
 note = "in gate G-c only if green (docs/m0-plan.md D12): the node serves `getrawtransaction` without `-txindex`, which the script may assert against"
 
 [[test]]
@@ -1962,6 +1973,7 @@ same = false
 status = "skip"
 reason = "not-yet"
 gate = "G-a"
+nodepin_needs = "asserts a `debug.log` line in which a newline inside a name is escaped: log hardening made after 32.1"
 note = "the front's own `-rpcwhitelist`"
 
 [[test]]
@@ -2046,6 +2058,7 @@ profile = "wallet-tool"
 status = "skip"
 reason = "not-yet"
 gate = "M3"
+nodepin_needs = "`bitcoin-wallet create` on an existing wallet must fail with `Database already exists.`; the 32.1 tool exits 0"
 note = "needs a `bitcoin-wallet` tool of ours (`info`, `dump`, `createfromdump`); no step plans one yet"
 
 [[test]]
@@ -2152,6 +2165,7 @@ same = false
 status = "skip"
 reason = "not-yet"
 gate = "M1"
+nodepin_needs = "calls `fundrawtransaction` with the named parameter `lock_unspents`, which 32.1 does not know"
 needs = "its last section restarts every node with `-reindex`: the launcher must accept it and the wallet must rescan (07, option table)"
 
 [[test]]
@@ -2172,6 +2186,7 @@ same = false
 status = "skip"
 reason = "not-yet"
 gate = "M3"
+nodepin_needs = "error text names `-maxfeerate` (`New fee rate ... cannot be higher than -maxfeerate`); 32.1 words it with `-maxtxfee`"
 
 [[test]]
 name = "wallet_change_address.py"
@@ -2208,6 +2223,7 @@ same = false
 status = "skip"
 reason = "not-yet"
 gate = "M1"
+nodepin_needs = "error text `Fee exceeds maximum configured by user (maxtxfee)`; 32.1 says `(e.g. -maxtxfee, maxfeerate)`"
 
 [[test]]
 name = "wallet_createwallet.py"
@@ -2217,6 +2233,7 @@ same = false
 status = "skip"
 reason = "not-yet"
 gate = "M1"
+nodepin_needs = "asserts a `debug.log` line in which a newline inside a wallet name is escaped: log hardening made after 32.1"
 needs = "wallet encryption"
 
 [[test]]
@@ -2284,6 +2301,7 @@ same = false
 status = "skip"
 reason = "not-yet"
 gate = "M1"
+nodepin_needs = "wrong-passphrase error text reworded after 32.1 (`The wallet passphrase entered is incorrect. It contains a null character`)"
 
 [[test]]
 name = "wallet_exported_watchonly.py"
@@ -2320,6 +2338,7 @@ same = false
 status = "skip"
 reason = "not-yet"
 gate = "M1"
+nodepin_needs = "starts its nodes with `-maxfeerate`, an option added after 32.1 (`Invalid parameter` on 32.1)"
 needs = "wallet encryption"
 
 [[test]]
@@ -2357,6 +2376,7 @@ same = false
 status = "skip"
 reason = "not-yet"
 gate = "M1"
+nodepin_needs = "one import whose `success` the newer script expects to differ from what 32.1 answers"
 needs = "wallet encryption"
 
 [[test]]
@@ -2367,6 +2387,7 @@ same = false
 status = "skip"
 reason = "not-yet"
 gate = "M2"
+nodepin_needs = "`importprunedfunds` of a transaction that only spends from the wallet: newer Core accepts it, 32.1 answers -5"
 
 [[test]]
 name = "wallet_keypool.py"
@@ -2376,6 +2397,7 @@ same = false
 status = "skip"
 reason = "not-yet"
 gate = "M1"
+nodepin_needs = "calls `walletcreatefundedpsbt` with the named parameter `subtract_fee_from_outputs`, which 32.1 does not know"
 needs = "wallet encryption"
 
 [[test]]
@@ -2413,6 +2435,7 @@ trees = ["nodepin"]
 status = "skip"
 reason = "not-yet"
 gate = "M2"
+nodepin_needs = "the RPC `listrawtransactions`, which 32.1 does not have"
 needs = "`listrawtransactions` exists only after 32.1; node-pin tree only"
 
 [[test]]
@@ -2441,6 +2464,7 @@ same = false
 status = "skip"
 reason = "not-yet"
 gate = "M1"
+nodepin_needs = "calls `listunspent` with the named parameter `minimum_amount`, which 32.1 does not know"
 
 [[test]]
 name = "wallet_migration.py"
@@ -2498,6 +2522,7 @@ same = false
 status = "skip"
 reason = "not-yet"
 gate = "M3"
+nodepin_needs = "calls `walletcreatefundedpsbt` with the named parameter `change_position`, which 32.1 does not know"
 
 [[test]]
 name = "wallet_orphanedreward.py"
@@ -2553,6 +2578,7 @@ same = false
 status = "skip"
 reason = "not-yet"
 gate = "M3"
+nodepin_needs = "starts its nodes with `-maxfeerate`, an option added after 32.1 (`Invalid parameter` on 32.1)"
 
 [[test]]
 name = "wallet_sendall.py"
@@ -2562,6 +2588,7 @@ same = false
 status = "skip"
 reason = "not-yet"
 gate = "M3"
+nodepin_needs = "a `sendall` the newer script expects to succeed is refused by 32.1 as below the dust threshold"
 
 [[test]]
 name = "wallet_sendmany.py"
@@ -2628,6 +2655,7 @@ same = false
 status = "skip"
 reason = "not-yet"
 gate = "M1"
+nodepin_needs = "asserts a `debug.log` line in which a newline inside a wallet name is escaped: log hardening made after 32.1"
 
 [[test]]
 name = "wallet_taproot.py"

@@ -11,6 +11,8 @@ CONFORMANCE = Path(__file__).resolve().parent.parent
 INVENTORY = CONFORMANCE / "inventory.toml"
 PINS = CONFORMANCE / "pins.toml"
 PROFILES = CONFORMANCE / "harness" / "profiles.toml"
+# The recorded oracle runs: Core's own release binaries under our runner (spec/09 CF-029).
+BASELINE = CONFORMANCE / "baseline"
 
 TREES = ("v32_1", "nodepin")
 # In the order they are reached. A gate runs its own rows and those of every earlier gate.
@@ -39,6 +41,7 @@ FIELDS = {
     "gate",
     "milestone",
     "tree_skip",
+    "nodepin_needs",
     "needs",
     "note",
 }
@@ -176,6 +179,11 @@ def validate(rows, profiles=None):
                 err(f"tree_skip reason {why!r} is not in the closed list")
             if not row.get("note"):
                 err("a tree_skip needs a note")
+        if "nodepin_needs" in row:
+            if "nodepin" not in trees or row.get("same") is True:
+                err("`nodepin_needs` is for a script whose node-pin copy differs from the v32.1 one")
+            if not required(row):
+                err("`nodepin_needs` only makes sense on a row that is in scope")
         if profiles is not None and row.get("profile", "default") not in profiles:
             err(f"profile {row.get('profile')!r} is not in profiles.toml")
         variants = row.get("variants")
