@@ -1462,6 +1462,11 @@ fn header_block_limits() {
     assert_eq!(req.headers().len(), 819);
     assert_eq!(req.header(b"k"), Some(&b"23456789"[..]));
 
+    let under = block("k:2345678\n");
+    assert_eq!(under.len(), 8191);
+    let req = complete(outcome_of(&[b"GET / HTTP/1.1\n", &under[..]].concat()));
+    assert_eq!(req.headers().len(), 819);
+
     let over = block("k:234567890\n");
     assert_eq!(over.len(), 8193);
     assert_eq!(
@@ -2210,6 +2215,32 @@ fn connection_states() {
     assert_eq!(try_read(&mut conn), ReadOutcome::Incomplete);
     assert_eq!(Request::default(), Request::new());
     assert_eq!(conn.request(), Some(&Request::new()));
+}
+
+/// The send-backlog threshold (`core:src/httpserver.cpp:1134`): a complete request is held back only
+/// while MORE than `MAX_BODY_SIZE` bytes of replies wait to be sent.
+#[test]
+fn send_backlog_threshold() {
+    for (backlog, held) in [
+        (0, false),
+        (max_body() - 1, false),
+        (max_body(), false),
+        (max_body() + 1, true),
+        (usize::MAX, true),
+    ] {
+        let mut conn = Connection::new();
+        conn.receive(b"GET / HTTP/1.1\r\n\r\n");
+        let outcome = conn.try_read_request(backlog, NOW);
+        if held {
+            assert_eq!(outcome, ReadOutcome::Held, "{backlog}");
+            assert_eq!(state(&conn), RequestState::Complete);
+            assert!(!conn.request_busy());
+        } else {
+            assert_eq!(complete(outcome).uri(), b"/", "{backlog}");
+            assert!(conn.request().is_none());
+            assert!(conn.request_busy());
+        }
+    }
 }
 
 /// The replies Core writes for a request it cannot read (`core:src/httpserver.cpp:1099-1122`): built from
