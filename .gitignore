@@ -10,3 +10,5 @@ wallet.dat
 rpc.token
 *.env
 /.cargo-home/
+/conformance/differential/*/rust/target/
+/conformance/differential/*/rust/Cargo.lock
