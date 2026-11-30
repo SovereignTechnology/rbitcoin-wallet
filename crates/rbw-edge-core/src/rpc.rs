@@ -454,7 +454,7 @@ impl Rpc {
     }
 
     /// Port of `SetRPCWarmupFinished` (`core:src/rpc/server.cpp:701-706`). The edge has nothing to
-    /// load before M1, so its warmup ends when its listeners are reported (TR-070).
+    /// load before M1, so its warmup ends just before its listeners are reported (TR-070).
     pub(crate) fn warmup_finished(&self) {
         self.warmup.finish();
     }

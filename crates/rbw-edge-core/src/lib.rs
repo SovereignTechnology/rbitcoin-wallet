@@ -347,12 +347,13 @@ fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
     }
     drop(config);
 
+    // The edge loads nothing before it serves (`spec/01-transport.md` TR-070), so its warmup ends
+    // here, before its listeners are reported: a launcher that has read `listeners_bound` never
+    // meets the edge's own `-28`.
+    rpc.warmup_finished();
     let mut outcome = control
         .send(&Message::ListenersBound { addrs })
         .map_err(|e| e.to_string());
-    // The edge loads nothing before it serves (`spec/01-transport.md` TR-070): its warmup is the
-    // time until its listeners are reported.
-    rpc.warmup_finished();
     // The probe that tells the launcher when the node serves (`spec/07-launcher.md` LA-067),
     // whether or not this edge listens. It starts here, so that `node_serving` never comes before
     // `listeners_bound`.
