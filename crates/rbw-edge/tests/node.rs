@@ -409,7 +409,12 @@ fn batches_across_owners_and_large_replies() {
 
     let reply = rpc(addr, v1("getrawmempool", "[]"));
     assert_eq!(reply.status, 200);
-    assert_eq!(reply.body.len(), big.len() + 33, "the 20 MiB result");
+    // `{"result":` and `,"error":null,"id":1}` and the newline around it.
+    assert_eq!(
+        reply.body.len(),
+        big.len() + 10 + 21 + 1,
+        "the 20 MiB result"
+    );
     assert!(reply.body.starts_with(b"{\"result\":\"bbbb"));
     assert!(reply.body.ends_with(b"bbbb\",\"error\":null,\"id\":1}\n"));
     edge.shutdown();
