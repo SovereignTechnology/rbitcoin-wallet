@@ -29,8 +29,8 @@ mod timing;
 mod url;
 
 pub use ascii::{
-    SafeChars, capitalize, replace_all, sanitize_bytes, sanitize_string, split, split_any,
-    to_lower, to_upper, trim_bytes, trim_bytes_with, trim_string, trim_string_with,
+    SafeChars, capitalize, format_paragraph, replace_all, sanitize_bytes, sanitize_string, split,
+    split_any, to_lower, to_upper, trim_bytes, trim_bytes_with, trim_string, trim_string_with,
 };
 pub use base64::{decode_base64, encode_base64};
 pub use hex::{hex_str, is_hex, try_parse_hex};

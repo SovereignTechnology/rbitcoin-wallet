@@ -172,6 +172,76 @@ pub fn sanitize_bytes(s: &[u8], rule: SafeChars) -> String {
         .collect()
 }
 
+/// Wraps text at spaces to lines of at most `width` characters, continuation lines indented by `indent`.
+///
+/// Port of `FormatParagraph` (`core:src/util/strencodings.cpp:201`), which Core's help text goes through
+/// (`HelpMessageOpt`, `core:src/common/args.cpp:827`). Its rules, kept as they are:
+///
+/// - a line breaks at the last space at or before column `width`, the indent counted in; that space is
+///   dropped and no other;
+/// - a word longer than the room left is not split: it gets a line to itself;
+/// - a newline in the input ends a line and the next line is not indented;
+/// - the first line is never indented: the caller writes that indent itself.
+///
+/// Columns are bytes, as in Core. Core asserts `width >= indent`; here a smaller `width` behaves like room
+/// for nothing, so every word gets its own line.
+pub fn format_paragraph(input: &str, width: usize, indent: usize) -> String {
+    let text = input.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(text.len());
+    let mut ptr = 0usize;
+    let mut indented = 0usize;
+    while ptr < text.len() {
+        let rest = text.get(ptr..).unwrap_or_default();
+        let lineend = rest
+            .iter()
+            .position(|&c| c == b'\n')
+            .map_or(text.len(), |i| ptr.saturating_add(i));
+        let linelen = lineend.saturating_sub(ptr);
+        let rem_width = width.saturating_sub(indented);
+        if linelen <= rem_width {
+            // `in.substr(ptr, linelen + 1)`: the line with its newline, if it has one.
+            let end = lineend.saturating_add(1).min(text.len());
+            out.extend_from_slice(text.get(ptr..end).unwrap_or_default());
+            ptr = lineend.saturating_add(1);
+            indented = 0;
+        } else {
+            // `in.find_last_of(" \n", ptr + rem_width)`: the last break at or before that column.
+            let limit = ptr
+                .saturating_add(rem_width)
+                .min(text.len().saturating_sub(1));
+            let mut finalspace = text
+                .get(..=limit)
+                .unwrap_or_default()
+                .iter()
+                .rposition(|&c| c == b' ' || c == b'\n')
+                .filter(|&at| at >= ptr);
+            if finalspace.is_none() {
+                // No place to break; just include the entire word and move on
+                finalspace = rest
+                    .iter()
+                    .position(|&c| c == b'\n' || c == b' ')
+                    .map(|i| ptr.saturating_add(i));
+            }
+            let Some(finalspace) = finalspace else {
+                // End of the string, just add it and break
+                out.extend_from_slice(rest);
+                break;
+            };
+            out.extend_from_slice(text.get(ptr..finalspace).unwrap_or_default());
+            out.push(b'\n');
+            if text.get(finalspace) == Some(&b'\n') {
+                indented = 0;
+            } else if indent > 0 {
+                out.resize(out.len().saturating_add(indent), b' ');
+                indented = indent;
+            }
+            ptr = finalspace.saturating_add(1);
+        }
+    }
+    // Every cut is at an ASCII space or newline, so the pieces are whole characters.
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{WHITESPACE, is_digit, is_space};

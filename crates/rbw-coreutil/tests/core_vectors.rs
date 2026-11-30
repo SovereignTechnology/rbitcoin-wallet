@@ -2185,3 +2185,135 @@ fn iso8601_beyond_the_16_bit_year() {
         "-19798-01-21T00:00:00Z"
     );
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// Part 3: helpers added after the first port, Core's cases and then edge cases
+// ---------------------------------------------------------------------------------------------------------
+
+/// `core:src/test/util_tests.cpp:901`. Core's `width` defaults to 79 and its `indent` to 0
+/// (`core:src/util/strencodings.h:147`).
+#[test]
+fn test_format_paragraph() {
+    use rbw_coreutil::format_paragraph;
+
+    assert_eq!(format_paragraph("", 79, 0), "");
+    assert_eq!(format_paragraph("test", 79, 0), "test");
+    assert_eq!(format_paragraph(" test", 79, 0), " test");
+    assert_eq!(format_paragraph("test test", 79, 0), "test test");
+    assert_eq!(format_paragraph("test test", 4, 0), "test\ntest");
+    assert_eq!(format_paragraph("testerde test", 4, 0), "testerde\ntest");
+    assert_eq!(format_paragraph("test test", 4, 4), "test\n    test");
+
+    // Make sure we don't indent a fully-new line following a too-long line ending
+    assert_eq!(
+        format_paragraph("test test\nabc", 4, 4),
+        "test\n    test\nabc"
+    );
+
+    assert_eq!(
+        format_paragraph(
+            "This_is_a_very_long_test_string_without_any_spaces_so_it_should_just_get_returned_as_is_despite_the_length until it gets here",
+            79,
+            0
+        ),
+        "This_is_a_very_long_test_string_without_any_spaces_so_it_should_just_get_returned_as_is_despite_the_length\nuntil it gets here"
+    );
+
+    // Test wrap length is exact
+    assert_eq!(
+        format_paragraph(
+            "a b c d e f g h i j k l m n o p q r s t u v w x y z 1 2 3 4 5 6 7 8 9 a b c de f g h i j k l m n o p",
+            79,
+            0
+        ),
+        "a b c d e f g h i j k l m n o p q r s t u v w x y z 1 2 3 4 5 6 7 8 9 a b c de\nf g h i j k l m n o p"
+    );
+    assert_eq!(
+        format_paragraph(
+            "x\na b c d e f g h i j k l m n o p q r s t u v w x y z 1 2 3 4 5 6 7 8 9 a b c de f g h i j k l m n o p",
+            79,
+            0
+        ),
+        "x\na b c d e f g h i j k l m n o p q r s t u v w x y z 1 2 3 4 5 6 7 8 9 a b c de\nf g h i j k l m n o p"
+    );
+    // Indent should be included in length of lines
+    assert_eq!(
+        format_paragraph(
+            "x\na b c d e f g h i j k l m n o p q r s t u v w x y z 1 2 3 4 5 6 7 8 9 a b c de f g h i j k l m n o p q r s t u v w x y z 0 1 2 3 4 5 6 7 8 9 a b c d e fg h i j k",
+            79,
+            4
+        ),
+        "x\na b c d e f g h i j k l m n o p q r s t u v w x y z 1 2 3 4 5 6 7 8 9 a b c de\n    f g h i j k l m n o p q r s t u v w x y z 0 1 2 3 4 5 6 7 8 9 a b c d e fg\n    h i j k"
+    );
+
+    assert_eq!(
+        format_paragraph(
+            "This is a very long test string. This is a second sentence in the very long test string.",
+            79,
+            0
+        ),
+        "This is a very long test string. This is a second sentence in the very long\ntest string."
+    );
+    assert_eq!(
+        format_paragraph(
+            "This is a very long test string.\nThis is a second sentence in the very long test string. This is a third sentence in the very long test string.",
+            79,
+            0
+        ),
+        "This is a very long test string.\nThis is a second sentence in the very long test string. This is a third\nsentence in the very long test string."
+    );
+    assert_eq!(
+        format_paragraph(
+            "This is a very long test string.\n\nThis is a second sentence in the very long test string. This is a third sentence in the very long test string.",
+            79,
+            0
+        ),
+        "This is a very long test string.\n\nThis is a second sentence in the very long test string. This is a third\nsentence in the very long test string."
+    );
+    assert_eq!(
+        format_paragraph(
+            "Testing that normal newlines do not get indented.\nLike here.",
+            79,
+            0
+        ),
+        "Testing that normal newlines do not get indented.\nLike here."
+    );
+}
+
+/// What Core's cases leave out: trailing newlines and spaces, a width below the indent, and multi-byte text.
+#[test]
+fn format_paragraph_edges() {
+    use rbw_coreutil::format_paragraph;
+
+    // A trailing newline is kept; a lone newline too.
+    assert_eq!(format_paragraph("a\n", 79, 0), "a\n");
+    assert_eq!(format_paragraph("\n", 79, 0), "\n");
+    assert_eq!(format_paragraph("\n\n", 0, 0), "\n\n");
+    // The break consumes exactly one space; a second one starts the next line.
+    assert_eq!(format_paragraph("ab  cd", 2, 0), "ab\n\ncd");
+    assert_eq!(format_paragraph("ab cd ", 2, 0), "ab\ncd\n");
+    // Width 0: every word on its own line, nothing lost.
+    assert_eq!(format_paragraph("a b c", 0, 0), "a\nb\nc");
+    // Core asserts `width >= indent`. Here the room is zero and each word still gets its line.
+    assert_eq!(format_paragraph("aa bb cc", 1, 3), "aa\n   bb\n   cc");
+    // Columns are bytes: "é" counts two, so "éé é" is seven wide.
+    assert_eq!(format_paragraph("éé é", 7, 0), "éé é");
+    assert_eq!(format_paragraph("éé é", 6, 0), "éé\né");
+    // No input makes it panic, and no character is cut in half.
+    for width in [0usize, 1, 2, 79, usize::MAX] {
+        for indent in [0usize, 1, 7, 64] {
+            for text in [
+                "",
+                " ",
+                "\n",
+                "a",
+                "a b",
+                " a  b \n c ",
+                "ünïcödé text hére",
+            ] {
+                let wrapped = format_paragraph(text, width, indent);
+                assert!(!wrapped.contains('\u{fffd}'), "{text:?} {width} {indent}");
+            }
+        }
+    }
+}
