@@ -8,8 +8,10 @@
 #
 #   bash conformance/harness/baseline.sh [work dir]
 #
-# Runs ONLY in a throwaway VM with network (kata-run --net). Prints each summary between marker lines;
-# conformance/tools/extract_summary.py takes them out of the job log.
+# It also records what the release binaries print for -help, -help-debug and -version.
+#
+# Runs ONLY in a throwaway VM with network (kata-run --net). Prints each summary and the texts between marker
+# lines; conformance/tools/extract_summary.py takes them out of the job log.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 work="${1:-/tmp/rbw-lab}"
@@ -19,6 +21,7 @@ jobs="$(nproc)"
 python3 --version
 python3 "${here}/fetch.py" --dest "${work}" --release --tree v32_1 --tree nodepin
 python3 "${here}/../tools/check_inventory.py" --tree "v32_1=${work}/tree-v32_1" --tree "nodepin=${work}/tree-nodepin"
+python3 "${here}/record_core_texts.py" --bindir "${work}/core-release/bin" --emit || echo "texts: NOT recorded"
 
 common=(--bindir "${work}/core-release/bin" --wallet --force-profile core-release --scope required
         --jobs "${jobs}" --timeout-factor 3 --emit)

@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Take the run summaries out of a job log (conformance/harness/run_functional.py --emit).
+"""Take what a lab job printed between marker lines out of its log.
 
-    extract_summary.py LOG --out DIR
+    extract_summary.py LOG --out DIR [--texts DIR]
 
-Each summary sits between marker lines as gzip + base64. A kata-run log prefixes every line with a timestamp
-and a stream tag; anything before the base64 text on a line is dropped. Writes DIR/<label>.json and prints
-one line per summary. Reads only its input.
+Two kinds of block, each gzip + base64:
+  RBW-SUMMARY   a run summary of conformance/harness/run_functional.py --emit   -> DIR/<label>.json
+  RBW-TEXTS     the texts of conformance/harness/record_core_texts.py --emit    -> <texts DIR>/<name>
+
+A kata-run log prefixes every line with a timestamp and a stream tag; anything before the base64 text on a
+line is dropped. Prints one line per item written. Reads only its input.
 """
 
 import argparse
@@ -16,37 +19,56 @@ import re
 import sys
 from pathlib import Path
 
-BEGIN, END = "=== RBW-SUMMARY-BEGIN ===", "=== RBW-SUMMARY-END ==="
+KINDS = ("SUMMARY", "TEXTS")
 B64 = re.compile(r"([A-Za-z0-9+/]+={0,2})\s*$")
+SAFE_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+
+
+def blocks(log_text):
+    """(kind, decoded object) for every complete block in the log."""
+    kind, current = None, None
+    for line in log_text.splitlines():
+        started = next((k for k in KINDS if f"=== RBW-{k}-BEGIN ===" in line), None)
+        if started:
+            kind, current = started, []
+        elif kind and f"=== RBW-{kind}-END ===" in line:
+            yield kind, json.loads(gzip.decompress(base64.b64decode("".join(current))))
+            kind, current = None, None
+        elif kind:
+            match = B64.search(line)
+            if match:
+                current.append(match.group(1))
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("log", type=Path)
-    ap.add_argument("--out", required=True, type=Path)
+    ap.add_argument("--out", required=True, type=Path, help="directory for run summaries")
+    ap.add_argument("--texts", type=Path, help="directory for recorded texts")
     args = ap.parse_args()
-    chunks, current = [], None
-    for line in args.log.read_text(encoding="utf-8", errors="replace").splitlines():
-        if BEGIN in line:
-            current = []
-        elif END in line and current is not None:
-            chunks.append("".join(current))
-            current = None
-        elif current is not None:
-            match = B64.search(line)
-            if match:
-                current.append(match.group(1))
-    if not chunks:
-        print("no summary found in the log", file=sys.stderr)
+    found = 0
+    for i, (kind, obj) in enumerate(blocks(args.log.read_text(encoding="utf-8", errors="replace"))):
+        found += 1
+        if kind == "SUMMARY":
+            args.out.mkdir(parents=True, exist_ok=True)
+            label = re.sub(r"[^A-Za-z0-9._-]", "_", obj.get("label") or f"summary-{i}")
+            path = args.out / f"{label}.json"
+            path.write_text(json.dumps(obj, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+            totals = ", ".join(f"{k} {v}" for k, v in sorted(obj["totals"].items()))
+            print(f"{path}: tree {obj['tree']}, {len(obj['tests'])} tests: {totals}")
+        elif args.texts is None:
+            print("a TEXTS block is in the log; give --texts DIR to write it", file=sys.stderr)
+        else:
+            args.texts.mkdir(parents=True, exist_ok=True)
+            for name, text in sorted(obj.items()):
+                if not SAFE_NAME.match(name):
+                    print(f"skipping a text with an unexpected name: {name!r}", file=sys.stderr)
+                    continue
+                (args.texts / name).write_text(text, encoding="utf-8")
+                print(f"{args.texts / name}: {len(text.encode())} bytes")
+    if not found:
+        print("no block found in the log", file=sys.stderr)
         return 1
-    args.out.mkdir(parents=True, exist_ok=True)
-    for i, chunk in enumerate(chunks):
-        summary = json.loads(gzip.decompress(base64.b64decode(chunk)))
-        label = re.sub(r"[^A-Za-z0-9._-]", "_", summary.get("label") or f"summary-{i}")
-        path = args.out / f"{label}.json"
-        path.write_text(json.dumps(summary, indent=1, sort_keys=True) + "\n", encoding="utf-8")
-        totals = ", ".join(f"{k} {v}" for k, v in sorted(summary["totals"].items()))
-        print(f"{path}: tree {summary['tree']}, {len(summary['tests'])} tests: {totals}")
     return 0
 
 
