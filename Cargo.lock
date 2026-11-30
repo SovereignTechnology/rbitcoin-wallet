@@ -3,8 +3,23 @@
 version = 4
 
 [[package]]
+name = "rbw-args"
+version = "0.0.1"
+dependencies = [
+ "rbw-coreutil",
+ "rbw-json",
+]
+
+[[package]]
 name = "rbw-coreutil"
 version = "0.0.1"
+
+[[package]]
+name = "rbw-http"
+version = "0.0.1"
+dependencies = [
+ "rbw-coreutil",
+]
 
 [[package]]
 name = "rbw-json"

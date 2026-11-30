@@ -2,7 +2,9 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/rbw-args",
     "crates/rbw-coreutil",
+    "crates/rbw-http",
     "crates/rbw-json",
 ]
 exclude = ["gui", "fuzz"]
@@ -17,7 +19,9 @@ publish = false
 # Rule for every external crate added here: the newest release that is at least 7 days old, an exact `=` pin for
 # anything that touches keys, hashes or the network, and one comment line saying why it is here.
 [workspace.dependencies]
+rbw-args = { path = "crates/rbw-args" }
 rbw-coreutil = { path = "crates/rbw-coreutil" }
+rbw-http = { path = "crates/rbw-http" }
 rbw-json = { path = "crates/rbw-json" }
 
 [workspace.lints.rust]
