@@ -14,7 +14,7 @@ workspace = true
 rbw-args.workspace = true
 rbw-coreutil.workspace = true
 rbw-json.workspace = true
-rustix.workspace = true
+rustix = { workspace = true, features = ["fs", "process"] }
 
 [dev-dependencies]
 bitcoin_hashes.workspace = true

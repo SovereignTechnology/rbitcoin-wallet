@@ -73,6 +73,8 @@ name = "rbw-edge"
 version = "0.0.1"
 dependencies = [
  "rbw-edge-core",
+ "rbw-http",
+ "rbw-ipc",
 ]
 
 [[package]]
@@ -83,6 +85,7 @@ dependencies = [
  "rbw-http",
  "rbw-ipc",
  "rbw-json",
+ "rustix",
 ]
 
 [[package]]

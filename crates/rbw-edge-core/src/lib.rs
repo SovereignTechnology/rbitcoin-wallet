@@ -1,3 +1,289 @@
 //! The edge's logic: listeners, connections and the work queue, as Bitcoin Core's HTTP server has them. Built
 //! from step S11 of `docs/m0-plan.md` on. The product binary and the conformance binary are thin `main`s over
 //! this library.
+//!
+//! Step S11 is the socket half of Core v32.1's own HTTP server (`core:src/httpserver.cpp`: `HTTPServer`,
+//! `HTTPRemoteClient`, the dispatch to workers and the thread pool), ported function by function around the
+//! protocol half in `rbw-http`. Doc comments cite Core as `core:src/httpserver.cpp:1059`. Authentication,
+//! JSON-RPC and the node link are later steps and plug in as [`Handler`]s.
+//!
+//! # Start and stop
+//!
+//! [`run`] is the whole process. Its standard input is the control channel (`spec/06-security.md` section
+//! 3.1): the launcher's `hello` is checked and answered, `edge_config` is read, every address in it is bound
+//! (`InitHTTPServer`), the workers and the socket thread are started (`StartHTTPServer`), and
+//! `listeners_bound` reports the addresses. If none could be bound the answer is `init_error` with Core's
+//! text and the exit status is 1. Then the main thread waits on the channel: `shutdown`, or the end of the
+//! channel (the launcher is gone), runs `InterruptHTTPServer` and `StopHTTPServer` and ends the process with
+//! status 0. Nothing is read from argv, the environment or any file.
+//!
+//! # Threads and locks
+//!
+//! Core's shape, with no runtime under it:
+//!
+//! * **The socket thread** (`ThreadSocketHandler`) owns the listeners and the list of clients. Each turn it
+//!   waits with `poll` for at most 50 ms (Core's `SELECT_TIMEOUT`), then for every client writes queued
+//!   reply bytes, reads at most 64 KiB, and tries once to take a request out of what was read; then it
+//!   accepts, then it drops the clients that are finished, failed or idle.
+//! * **`-rpcthreads` workers** run the handlers. A reply is put in the client's send buffer by the thread
+//!   that made it and, if nothing was waiting there, written at once by that same thread (Core's
+//!   "optimistic send"). Core has no way to wake its socket thread: what a reply leaves to it (the rest
+//!   of a large reply, the next pipelined request, closing the connection) it finds at its next turn, at
+//!   most 50 ms later. This port keeps that.
+//! * **The main thread** reads the control channel and runs the stop sequence.
+//!
+//! Locks: per client `conn` (the receive side) and `send` (the send buffer and its flag); the pool's queue
+//! lock; and the server's `rejecting` (Core's dispatcher mutex), which the socket thread holds while it
+//! dispatches one request. The order is `rejecting` first, then any one of the other three: no two of
+//! those three are ever held together, and none is held while `rejecting` is taken.
+//!
+//! # Handlers
+//!
+//! [`Handlers::register`] is Core's `RegisterHTTPHandler`; a [`Handler`] gets an [`HttpRequest`] on a worker
+//! thread and answers with [`HttpRequest::write_reply`]. The server itself answers 405 for an unknown
+//! method, 404 for an unregistered path, 503 for a full work queue or during shutdown, 400 and 413 for a
+//! request that cannot be read, and 500 for a handler that failed. With no handler registered, which is the
+//! product at step S11, every well-formed request is answered 404.
+//!
+//! # The log lines on standard error
+//!
+//! The edge has no log file. It writes one line per message to its standard error, which the launcher
+//! copies into `debug.log` (`spec/07-launcher.md` LA-007). This is the whole contract, and nothing else is
+//! ever written there (a panic's report included, see below):
+//!
+//! ```text
+//! <category> SP <level> SP <message> LF
+//! ```
+//!
+//! * `category`: Core's name for the logging category, `http` or `rpc` ([`Category::name`]), or `all` for
+//!   a line Core writes whatever `-debug` says.
+//! * `level`: Core's level name, `debug`, `info`, `warning` or `error`
+//!   (`core:src/logging.cpp:243-258`). A category's `debug` lines are written only when the launcher named
+//!   the category in `EdgeConfig::log`.
+//! * `message`: the rest of the line, Core's text for the event, already passed through Core's
+//!   `LogEscapeMessage` (`core:src/logging.cpp:338-349`: a byte below 32 or equal to 127 is `\xNN`) with
+//!   the line feed escaped as well. It is bytes, not UTF-8: a request-target is logged as received. The
+//!   launcher adds its timestamp and Core's prefix (`[http] `, `[warning] `, ...,
+//!   `core:src/logging.cpp:352-376`) and writes the message unchanged.
+//!
+//! A line whose message starts with `rbw-edge: ` reports a fault of the edge itself, for which Core has no
+//! text. Peer addresses and request-targets appear as in Core's lines; request bodies, header values and
+//! credentials never do.
+//!
+//! # Limits
+//!
+//! Before authentication a connection can hold: a receive buffer of about 72 KiB (one read of 64 KiB on
+//! top of an unfinished line), a request body of up to 32 MiB, and a send buffer that stops taking new
+//! replies once more than 32 MiB wait in it. One case goes beyond the 72 KiB, as in Core: a peer that
+//! reset its connection while its request was with a worker is read from until the kernel has nothing
+//! left for it, which is at most the socket's receive buffer. At most `-rpcmaxconnections` connections
+//! exist; further ones wait in the kernel. At most one request per connection is with the workers, and
+//! at most `-rpcworkqueue` wait for one.
+//!
+//! # Panics
+//!
+//! No input makes this crate panic. A handler's panic is caught on its worker and answered 500; the hook
+//! [`run`] installs reports any panic as one log line, without the panic's message unless it is a
+//! constant of the program.
+
+mod allow;
+mod client;
+mod dispatch;
+mod listen;
+mod log;
+mod pool;
+mod sendbuf;
+mod server;
+
+use std::io;
+use std::os::fd::AsFd;
+use std::os::unix::net::UnixStream;
+use std::panic;
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use rbw_ipc::{Hello, MAX_FRAME_LEN, Message, MessageReader, RecvError, Role, write_message};
+
+pub use dispatch::{Handler, HandlerError, Handlers, HttpRequest};
+pub use log::{Category, Log};
+pub use rbw_http::{RequestMethod, StatusCode};
+
+use crate::log::own_error;
+use crate::server::Server;
+
+/// The build identity the edge puts in its `hello` and expects in the launcher's
+/// (`spec/06-security.md` SE-018). Today it is the workspace version, which two builds of one version
+/// share; the launcher's step picks a source that differs between commits, and both binaries take it
+/// from one place.
+pub const BUILD_IDENTITY: &str = env!("CARGO_PKG_VERSION");
+
+/// What Core tells the user when `InitHTTPServer` fails (`core:src/init.cpp:1635-1636`): the text of
+/// the edge's `init_error`. The reason is in the log (`core:src/httpserver.cpp:1385`).
+const INIT_ERROR: &str = "Unable to start HTTP server. See debug log for details.";
+
+/// What differs between the product and the conformance or test builds of the edge
+/// (`docs/m0-plan.md` D14). The product's implementation is [`ProductHooks`], which changes nothing.
+pub trait Hooks: Send + Sync + 'static {
+    /// The time for the `Date` header of a reply, in unix seconds: Core's `NodeClock`, which its tests
+    /// mock (`core:src/httpserver.cpp:572`, `core:src/test/httpserver_tests.cpp:784`).
+    fn unix_time(&self) -> i64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|since| i64::try_from(since.as_secs()).ok())
+            .unwrap_or(0)
+    }
+
+    /// Registers handlers before the server starts: Core's `RegisterHTTPHandler` calls between
+    /// `InitHTTPServer` and `StartHTTPServer` (`core:src/init.cpp:781-789`). The product registers
+    /// its own in the library; this is where a test build adds more.
+    fn register_handlers(&self, _handlers: &mut Handlers) {}
+
+    /// How long the stop waits for clients that still have a reply coming: Core's 30 s
+    /// (`core:src/httpserver.cpp:1432`).
+    fn graceful_shutdown(&self) -> Duration {
+        Duration::from_secs(30)
+    }
+}
+
+/// The product's hooks: none.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ProductHooks;
+
+impl Hooks for ProductHooks {}
+
+/// What every part of the server shares: the log, the hooks and the steady clock's origin.
+pub(crate) struct Ctx {
+    pub(crate) log: Log,
+    pub(crate) hooks: Box<dyn Hooks>,
+    start: Instant,
+}
+
+impl Ctx {
+    fn unix_time(&self) -> i64 {
+        self.hooks.unix_time()
+    }
+
+    /// Core's `Now<SteadySeconds>()` (`core:src/httpserver.cpp:959`, `:1152`, `:1345`): the steady
+    /// clock in whole seconds. The origin is the start of the process, where Core's is the system's.
+    fn steady_seconds(&self) -> u64 {
+        self.start.elapsed().as_secs()
+    }
+}
+
+/// Runs the edge: the control channel on standard input, Core's HTTP server on the addresses the
+/// launcher names, until the launcher says `shutdown` or goes away. Returns the process's exit status:
+/// success after an orderly stop, failure when start-up failed or the control channel broke.
+///
+/// `build` is this build's identity for the `hello` exchange ([`BUILD_IDENTITY`]).
+pub fn run(hooks: impl Hooks, build: &str) -> ExitCode {
+    install_panic_hook();
+    let ctx = Arc::new(Ctx {
+        log: Log::new(),
+        hooks: Box::new(hooks),
+        start: Instant::now(),
+    });
+    match serve(&ctx, build) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            if !message.is_empty() {
+                own_error(&message);
+            }
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Reports a panic as one line of the log contract, in place of the standard library's report. The
+/// panic's message is printed only when it is a string constant: a formatted one could hold bytes of
+/// a request.
+fn install_panic_hook() {
+    panic::set_hook(Box::new(|info| {
+        let place = info.location().map_or_else(
+            || "an unknown place".to_owned(),
+            |location| format!("{}:{}", location.file(), location.line()),
+        );
+        let what = info
+            .payload()
+            .downcast_ref::<&'static str>()
+            .copied()
+            .unwrap_or("message withheld");
+        own_error(&format!("panic at {place}: {what}"));
+    }));
+}
+
+/// The control channel: standard input as a socket (`docs/m0-plan.md` D22, `spec/06-security.md`
+/// SE-016), duplicated with safe standard-library calls.
+fn control_channel() -> io::Result<UnixStream> {
+    Ok(UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?))
+}
+
+/// The steps of [`run`]. An error is the text of an `rbw-edge: ` log line, or empty when the failure
+/// was reported already.
+fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
+    let fault = |what: &str, error: &dyn std::fmt::Display| format!("{what}: {error}");
+    let channel = control_channel().map_err(|e| fault("control channel", &e))?;
+    let reading = channel
+        .try_clone()
+        .map_err(|e| fault("control channel", &e))?;
+    let mut reader = MessageReader::new(reading, MAX_FRAME_LEN);
+    let unexpected = |message: &Message| format!("control channel: unexpected {}", message.tag());
+
+    // The launcher speaks first (SE-018); its hello is checked before anything is sent.
+    match reader.read_message(None).map_err(|e| e.to_string())? {
+        Message::Hello(hello) => hello
+            .check(Role::Launcher, build)
+            .map_err(|e| fault("control channel", &e))?,
+        other => return Err(unexpected(&other)),
+    }
+    write_message(&channel, &Message::Hello(Hello::new(Role::Edge, build)))
+        .map_err(|e| e.to_string())?;
+    let config = match reader.read_message(None).map_err(|e| e.to_string())? {
+        Message::EdgeConfig(config) => config,
+        other => return Err(unexpected(&other)),
+    };
+    ctx.log.set_categories(&config.log);
+
+    // With `-server=0` the launcher names no address (`rbw_ipc::EdgeConfig::binds`), and Core starts
+    // no HTTP server (`core:src/init.cpp:1633-1637`).
+    let mut server = None;
+    let mut addrs = Vec::new();
+    if !config.binds.is_empty() {
+        let started =
+            Server::init(&config, ctx).and_then(|(mut server, bound)| match server.start() {
+                Ok(()) => Some((server, bound)),
+                Err(error) => {
+                    own_error(&fault("cannot start a thread", &error));
+                    server.interrupt();
+                    server.stop(Duration::ZERO);
+                    None
+                }
+            });
+        let Some((started, bound)) = started else {
+            let text = INIT_ERROR.to_owned();
+            let _ = write_message(&channel, &Message::InitError { text });
+            return Err(String::new());
+        };
+        server = Some(started);
+        addrs = bound;
+    }
+    // The credentials in the configuration are for the next step; nothing of them is kept.
+    drop(config);
+
+    let mut outcome =
+        write_message(&channel, &Message::ListenersBound { addrs }).map_err(|e| e.to_string());
+    if outcome.is_ok() {
+        outcome = match reader.read_message(None) {
+            // The end of the channel means the launcher is gone, and is handled as `shutdown`.
+            Ok(Message::Shutdown) | Err(RecvError::Closed) => Ok(()),
+            Ok(other) => Err(unexpected(&other)),
+            Err(error) => Err(error.to_string()),
+        };
+    }
+    if let Some(server) = server {
+        server.interrupt();
+        server.stop(ctx.hooks.graceful_shutdown());
+    }
+    outcome
+}

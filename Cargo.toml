@@ -38,8 +38,10 @@ rbw-testkit = { path = "crates/rbw-testkit" }
 
 # SHA-256 for the hash oracles of Core's settings-merge tests (rbw-args, tests only); the launcher's rpcauth and cookie need it next.
 bitcoin_hashes = { version = "=1.2.0", default-features = false }
-# Safe system calls for the launcher: the POSIX fcntl lock on Core's `.lock` files and umask (no unsafe code here).
-rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs", "process"] }
+# Safe system calls std lacks, with no unsafe code of ours. Each crate selects its own features: the launcher the
+# POSIX fcntl lock on Core's `.lock` files and umask (`fs`, `process`); the edge poll(2) and the listener's socket
+# options for its port of Core's HTTP server (`event`, `net`).
+rustix = { version = "=1.1.6", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

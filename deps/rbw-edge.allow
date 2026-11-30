@@ -1,0 +1,16 @@
+# The crates the `rbw-edge` binary links (spec/06 SE-061), checked by tools/check-deps.sh against
+# `cargo tree -e normal -p rbw-edge`. The third-party ones:
+#   rustix         safe system calls std lacks: poll(2) for the socket thread, and socket, bind and listen
+#                  as separate calls so that Core's options (IPV6_V6ONLY) are set before bind
+#   bitflags       rustix's flag types (PollFlags, SocketFlags)
+#   linux-raw-sys  the kernel's constants and structures for rustix, generated from its headers; rustix
+#                  makes the system calls itself on Linux and links no libc
+bitflags
+linux-raw-sys
+rbw-coreutil
+rbw-edge
+rbw-edge-core
+rbw-http
+rbw-ipc
+rbw-json
+rustix

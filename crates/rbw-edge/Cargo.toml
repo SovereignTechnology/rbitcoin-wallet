@@ -12,3 +12,14 @@ workspace = true
 
 [dependencies]
 rbw-edge-core.workspace = true
+
+[dev-dependencies]
+rbw-http.workspace = true
+rbw-ipc.workspace = true
+
+# The edge with test handlers registered through the hooks seam (`rbw_edge_core::Hooks`), for the spawn tests in
+# `tests/`. Cargo builds a tested package's examples before its tests run. Never installed, never released.
+[[example]]
+name = "rbw-edge-test-handlers"
+path = "examples/rbw-edge-test-handlers.rs"
+test = false

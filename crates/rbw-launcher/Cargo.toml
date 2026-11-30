@@ -14,4 +14,4 @@ workspace = true
 rbw-launcher-core.workspace = true
 
 [dev-dependencies]
-rustix.workspace = true
+rustix = { workspace = true, features = ["fs"] }
