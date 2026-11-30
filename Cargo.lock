@@ -24,3 +24,11 @@ dependencies = [
 [[package]]
 name = "rbw-json"
 version = "0.0.1"
+
+[[package]]
+name = "rbw-rpc-model"
+version = "0.0.1"
+dependencies = [
+ "rbw-coreutil",
+ "rbw-json",
+]

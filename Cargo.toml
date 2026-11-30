@@ -6,6 +6,7 @@ members = [
     "crates/rbw-coreutil",
     "crates/rbw-http",
     "crates/rbw-json",
+    "crates/rbw-rpc-model",
 ]
 exclude = ["gui", "fuzz"]
 
@@ -23,6 +24,7 @@ rbw-args = { path = "crates/rbw-args" }
 rbw-coreutil = { path = "crates/rbw-coreutil" }
 rbw-http = { path = "crates/rbw-http" }
 rbw-json = { path = "crates/rbw-json" }
+rbw-rpc-model = { path = "crates/rbw-rpc-model" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
