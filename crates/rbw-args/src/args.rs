@@ -4,7 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
+use crate::chain::BaseChainParams;
 use crate::error::{ArgsError, LogLine, cat};
 use crate::interpret::{
     ArgInt, interpret_key, interpret_value, setting_name, setting_to_bool, setting_to_int,
@@ -118,6 +120,15 @@ pub(crate) struct Arg {
     pub(crate) flags: u32,
 }
 
+/// The cached directory paths (`m_cached_blocks_path`, `m_cached_datadir_path` and
+/// `m_cached_network_datadir_path`, `core:src/common/args.h:153`). An unset cell is Core's empty path.
+#[derive(Debug, Default)]
+pub(crate) struct PathCache {
+    pub(crate) blocks: OnceLock<PathBuf>,
+    pub(crate) datadir: OnceLock<PathBuf>,
+    pub(crate) network_datadir: OnceLock<PathBuf>,
+}
+
 /// Core's `ArgsManager` (`core:src/common/args.h:106`): the registered options, the settings from every
 /// source, and the merged view of them.
 ///
@@ -134,6 +145,10 @@ pub struct ArgsManager {
     pub(crate) command_args: BTreeMap<String, BTreeSet<String>>,
     pub(crate) accept_any_command: bool,
     pub(crate) config_sections: Vec<SectionInfo>,
+    pub(crate) config_path: Option<PathBuf>,
+    pub(crate) path_cache: PathCache,
+    pub(crate) base_params: Option<BaseChainParams>,
+    pub(crate) default_datadir: Option<PathBuf>,
     pub(crate) log: Vec<LogLine>,
 }
 
@@ -162,6 +177,9 @@ impl ArgsManager {
     pub const COMMAND: u32 = 0x800;
 
     /// An `ArgsManager` with nothing registered and nothing set, accepting any command.
+    ///
+    /// Core's default constructor (`core:src/common/args.cpp:129`) and the member initializers of the
+    /// class (`core:src/common/args.h:143` to `:155`).
     pub fn new() -> Self {
         ArgsManager {
             settings: Settings::default(),
@@ -173,14 +191,19 @@ impl ArgsManager {
             command_args: BTreeMap::new(),
             accept_any_command: true,
             config_sections: Vec::new(),
+            config_path: None,
+            path_cache: PathCache::default(),
+            base_params: None,
+            default_datadir: None,
             log: Vec::new(),
         }
     }
 
     /// The lines Core would have logged or printed since the last call, in Core's order, and forgets them.
     ///
-    /// They come from [`ArgsManager::parse_parameters`] and the configuration file readers. The getters
-    /// log nothing.
+    /// They come from [`ArgsManager::parse_parameters`], the configuration file readers,
+    /// [`ArgsManager::read_settings_file`], [`ArgsManager::update_rw_setting`] and [`crate::init_config`].
+    /// The getters log nothing, and [`ArgsManager::log_args`] returns its lines directly.
     pub fn take_log(&mut self) -> Vec<LogLine> {
         std::mem::take(&mut self.log)
     }
@@ -308,7 +331,8 @@ impl ArgsManager {
     /// Forgets every registered option and command and every setting.
     ///
     /// Port of `ClearArgs` (`core:src/common/args.cpp:693`). As in Core it leaves the parsed command, the
-    /// selected network, the default flags and the "only registered commands" latch.
+    /// selected network, the default flags, the "only registered commands" latch, the configuration file
+    /// path and the path cache.
     pub fn clear_args(&mut self) {
         self.settings = Settings::default();
         self.available_args.clear();

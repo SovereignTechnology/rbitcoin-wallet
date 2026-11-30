@@ -3,11 +3,38 @@
 
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// `fs::PathFromString` (`core:src/util/fs.h:183`): on POSIX a path is its bytes.
 pub(crate) fn path_from_bytes(bytes: &[u8]) -> PathBuf {
     PathBuf::from(OsStr::from_bytes(bytes))
+}
+
+/// `fs::PathToString` (`core:src/util/fs.h:160`).
+pub(crate) fn path_bytes(path: &Path) -> &[u8] {
+    path.as_os_str().as_bytes()
+}
+
+/// `path + suffix` (`fs::path::operator+=`): the path's bytes with `suffix` appended, no separator added.
+pub(crate) fn path_with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut bytes = path_bytes(path).to_vec();
+    bytes.extend_from_slice(suffix.as_bytes());
+    path_from_bytes(&bytes)
+}
+
+/// `fs::quoted` (`core:src/util/fs.h:104`), which is `std::quoted(s, '"', '&')`: the string between double
+/// quotes, with `&` put before every `"` and `&` inside it.
+pub(crate) fn quoted(s: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(s.len().saturating_add(2));
+    out.push(b'"');
+    for &c in s {
+        if c == b'"' || c == b'&' {
+            out.push(b'&');
+        }
+        out.push(c);
+    }
+    out.push(b'"');
+    out
 }
 
 /// `std::filesystem::path::lexically_normal` for a POSIX path, the algorithm of C++17 [fs.path.generic]/6:
@@ -135,6 +162,26 @@ mod tests {
     }
 
     #[test]
+    fn quoted_escapes_with_ampersand() {
+        assert_eq!(quoted(b""), b"\"\"");
+        assert_eq!(quoted(b"/a b"), b"\"/a b\"");
+        assert_eq!(quoted(b"a\"b&c"), b"\"a&\"b&&c\"");
+    }
+
+    #[test]
+    fn suffix_is_appended_to_the_bytes() {
+        let path = path_from_bytes(b"/d/settings.json");
+        assert_eq!(
+            path_bytes(&path_with_suffix(&path, ".tmp")),
+            b"/d/settings.json.tmp"
+        );
+        assert_eq!(
+            path_bytes(&path_with_suffix(Path::new("a/"), ".bak")),
+            b"a/.bak"
+        );
+    }
+
+    #[test]
     fn normalized_path_arg_drops_one_trailing_separator() {
         for (input, want) in [
             ("/", "/"),
@@ -147,7 +194,7 @@ mod tests {
             ("/a/", "/a"),
         ] {
             assert_eq!(
-                normalized_path_arg(input.as_bytes()).as_os_str().as_bytes(),
+                path_bytes(&normalized_path_arg(input.as_bytes())),
                 want.as_bytes(),
                 "input {input:?}"
             );

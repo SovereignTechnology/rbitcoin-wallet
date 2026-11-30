@@ -1,4 +1,5 @@
-//! Chain selection: a port of `core:src/util/chaintype.{h,cpp}` and of `ArgsManager::GetChainArg`.
+//! Chain selection: a port of `core:src/util/chaintype.{h,cpp}`, of `ArgsManager::GetChainArg` and of the
+//! base chain parameters (`core:src/chainparamsbase.{h,cpp}`).
 
 use crate::args::ArgsManager;
 use crate::error::ArgsError;
@@ -24,7 +25,7 @@ impl ChainType {
     /// The chain's name: `main`, `test`, `testnet4`, `signet` or `regtest`. It is the `-chain=` value, the
     /// configuration file section and the `chain` field of `getblockchaininfo`.
     ///
-    /// Port of `ChainTypeToString` (`core:src/util/chaintype.cpp:11`).
+    /// Port of `ChainTypeToString` (`core:src/util/chaintype.cpp:12`).
     pub fn as_str(self) -> &'static str {
         match self {
             ChainType::Main => "main",
@@ -37,7 +38,7 @@ impl ChainType {
 
     /// The chain a name stands for; `None` for anything but the five names, which are case sensitive.
     ///
-    /// Port of `ChainTypeFromString` (`core:src/util/chaintype.cpp:28`).
+    /// Port of `ChainTypeFromString` (`core:src/util/chaintype.cpp:29`).
     pub fn from_name(chain: &[u8]) -> Option<ChainType> {
         match chain {
             b"main" => Some(ChainType::Main),
@@ -50,6 +51,43 @@ impl ChainType {
     }
 }
 
+/// `CBaseChainParams` (`core:src/chainparamsbase.h:20`): what `bitcoind` and `bitcoin-cli` both need to know
+/// of a chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BaseChainParams {
+    data_dir: &'static str,
+    rpc_port: u16,
+}
+
+impl BaseChainParams {
+    /// `DataDir()`: the chain's directory under the data directory; empty for main.
+    pub fn data_dir(&self) -> &'static str {
+        self.data_dir
+    }
+
+    /// `RPCPort()`: the default RPC port.
+    pub fn rpc_port(&self) -> u16 {
+        self.rpc_port
+    }
+}
+
+impl ChainType {
+    /// The chain's base parameters: main has no directory and port 8332, testnet3 `testnet3` and 18332,
+    /// testnet4 `testnet4` and 48332, signet `signet` and 38332, regtest `regtest` and 18443.
+    ///
+    /// Port of `CreateBaseChainParams` (`core:src/chainparamsbase.cpp:40`).
+    pub fn base_params(self) -> BaseChainParams {
+        let (data_dir, rpc_port) = match self {
+            ChainType::Main => ("", 8332),
+            ChainType::Testnet => ("testnet3", 18332),
+            ChainType::Testnet4 => ("testnet4", 48332),
+            ChainType::Signet => ("signet", 38332),
+            ChainType::Regtest => ("regtest", 18443),
+        };
+        BaseChainParams { data_dir, rpc_port }
+    }
+}
+
 /// `std::variant<ChainType, std::string>`, the result of `GetChainArg`.
 enum ChainArg {
     Known(ChainType),
@@ -57,6 +95,23 @@ enum ChainArg {
 }
 
 impl ArgsManager {
+    /// Selects the chain: its base parameters, which name the net data directory, and its configuration
+    /// file section.
+    ///
+    /// Port of `SelectBaseParams` (`core:src/chainparamsbase.cpp:57`), whose global becomes a field. As in
+    /// Core the path cache is not cleared.
+    pub fn select_base_params(&mut self, chain: ChainType) {
+        self.base_params = Some(chain.base_params());
+        self.select_config_network(chain.as_str());
+    }
+
+    /// The selected chain's base parameters; `None` until [`ArgsManager::select_base_params`] is called.
+    ///
+    /// Core's `BaseParams()` (`core:src/chainparamsbase.cpp:30`), which asserts that a chain is selected.
+    pub fn base_params(&self) -> Option<BaseChainParams> {
+        self.base_params
+    }
+
     /// The `-regtest`, `-signet`, `-testnet`, `-testnet4` or `-chain=` setting as a chain, or as the string
     /// given if `-chain` names none.
     ///

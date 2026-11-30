@@ -1,13 +1,67 @@
 //! Bitcoin Core v32.1's `argsman_tests.cpp`, one Rust test per Core test case under Core's name in snake
 //! case, with Core's inputs and expected values in Core's order.
 //!
-//! `util_ArgsMerge` and `util_ChainMerge` are in `merge_oracles.rs`; `util_datadir` and
-//! `util_ReadWriteSettings` need the datadir and `settings.json` and come with them. Where a Core assertion
-//! has no counterpart here, a comment at its place says why.
+//! `util_ArgsMerge` and `util_ChainMerge` are in `merge_oracles.rs`. Where a Core assertion has no
+//! counterpart here, a comment at its place says why.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use rbw_args::{ArgsManager, OptionsCategory, SettingsValue};
+use std::fs;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+
+use rbw_args::{ArgsManager, ChainType, OptionsCategory, SettingsFileError, SettingsValue};
+
+/// A directory of this test's own under the target directory, removed when the test ends. It stands for
+/// `m_path_root` of Core's `BasicTestingSetup`.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> Self {
+        let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("rbw-args-core-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap();
+        // The canonical spelling, so that the path is the same before and after Core's normalization.
+        TempDir(fs::canonicalize(&path).unwrap())
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// `core:src/test/argsman_tests.cpp:27`. Paths are compared as their bytes, as `fs::path` compares them:
+/// `a/` is not `a`.
+#[test]
+fn util_datadir() {
+    let root = TempDir::new("util_datadir");
+    // Use local args variable instead of m_args to avoid making assumptions about test setup
+    let mut args = ArgsManager::new();
+    args.force_set_arg("-datadir", root.path().as_os_str().as_bytes());
+
+    let dd_norm = args.get_data_dir_base().unwrap();
+    assert_eq!(dd_norm.as_os_str(), root.path().as_os_str());
+    assert!(dd_norm.is_absolute());
+
+    for suffix in ["/", "/.", "/./", "/.//"] {
+        let mut datadir = dd_norm.as_os_str().as_bytes().to_vec();
+        datadir.extend_from_slice(suffix.as_bytes());
+        args.force_set_arg("-datadir", datadir);
+        args.clear_path_cache();
+        assert_eq!(
+            dd_norm.as_os_str(),
+            args.get_data_dir_base().unwrap().as_os_str(),
+            "suffix {suffix}"
+        );
+    }
+}
 
 /// `TestArgsManager::SetupArgs` (`core:src/test/argsman_tests.cpp:58`).
 fn setup_args(args: &mut ArgsManager, list: &[(&str, u32)]) {
@@ -966,4 +1020,54 @@ fn util_get_chain_type_string() {
     test_args.parse_parameters(&argv_both).unwrap();
     read_config_string(&mut test_args, testnetconf);
     assert!(test_args.get_chain_type_string().is_err());
+}
+
+/// `core:src/test/argsman_tests.cpp:1104`. Core's fixture has selected the main chain globally; here each
+/// manager selects it. Where Core asserts that the debug log holds `Failed renaming settings file`, the
+/// error comes back as a value.
+#[test]
+fn util_read_write_settings() {
+    let root = TempDir::new("util_read_write_settings");
+    let datadir = root.path().as_os_str().as_bytes();
+
+    // Test writing setting.
+    let mut args1 = ArgsManager::new();
+    args1.select_base_params(ChainType::Main);
+    args1.force_set_arg("-datadir", datadir);
+    args1
+        .settings_mut()
+        .rw_settings
+        .insert("name".into(), SettingsValue::str("value"));
+    args1.write_settings_file("Test Client", false).unwrap();
+
+    // Test reading setting.
+    let mut args2 = ArgsManager::new();
+    args2.select_base_params(ChainType::Main);
+    args2.force_set_arg("-datadir", datadir);
+    args2.read_settings_file().unwrap();
+    assert_eq!(
+        args2.settings().rw_settings[key("name")].get_str().unwrap(),
+        "value"
+    );
+
+    // Test error logging, and remove previously written setting.
+    {
+        let settings = args1.get_data_dir_base().unwrap().join("settings.json");
+        fs::remove_file(&settings).unwrap();
+        fs::create_dir(&settings).unwrap();
+        let error = args2.write_settings_file("Test Client", false).unwrap_err();
+        let errors = match error {
+            SettingsFileError::Failed(errors) => errors,
+            other @ SettingsFileError::Exception(_) => panic!("{other:?}"),
+        };
+        assert_eq!(errors.len(), 1);
+        assert_eq!(
+            errors[0].to_string(),
+            format!(
+                "Failed renaming settings file {0}.tmp to {0}\n",
+                settings.display()
+            )
+        );
+        fs::remove_dir(&settings).unwrap();
+    }
 }

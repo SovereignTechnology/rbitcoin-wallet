@@ -470,3 +470,39 @@ fn boolargno() {
     assert!(get_bool(&local_args, true));
     assert!(get_bool(&local_args, false));
 }
+
+/// `core:src/test/getarg_tests.cpp:443`. Core hooks a callback into its logger and calls `LogArgs`; here
+/// `log_args` returns the lines.
+#[test]
+fn logargs() {
+    let mut local_args = ArgsManager::new();
+
+    setup_args(
+        &mut local_args,
+        &[
+            ("-okaylog-bool", ANY),
+            ("-okaylog-negbool", ANY),
+            ("-okaylog", ANY),
+            ("-dontlog", ANY | ArgsManager::SENSITIVE),
+        ],
+    );
+    reset_args(
+        &mut local_args,
+        "-okaylog-bool -nookaylog-negbool -okaylog=public -dontlog=private42",
+    );
+
+    // Everything logged to debug.log will also append to str
+    let mut str = String::new();
+    // Log the arguments
+    for line in local_args.log_args() {
+        str += &String::from_utf8(line.text).unwrap();
+        str += "\n";
+    }
+
+    // Check that what should appear does, and what shouldn't doesn't.
+    assert!(str.contains("Command-line arg: okaylog-bool=\"\""));
+    assert!(str.contains("Command-line arg: okaylog-negbool=false"));
+    assert!(str.contains("Command-line arg: okaylog=\"public\""));
+    assert!(str.contains("dontlog=****"));
+    assert!(!str.contains("private42"));
+}

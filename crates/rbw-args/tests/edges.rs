@@ -8,10 +8,10 @@
 use std::collections::BTreeSet;
 
 use rbw_args::{
-    ArgsError, ArgsManager, ChainType, Command, IncludeError, KeyInfo, LogKind, OptionsCategory,
-    RegisterError, SectionInfo, SettingsValue, has_test_option, help_message_group,
-    help_message_opt, help_requested, interpret_bool, interpret_key, setting_to_int,
-    setup_help_options,
+    ArgsError, ArgsManager, ChainType, Command, ConfigFileError, IncludeError, KeyInfo, LogKind,
+    OptionsCategory, RegisterError, SectionInfo, SettingsValue, has_test_option,
+    help_message_group, help_message_opt, help_requested, interpret_bool, interpret_key,
+    setting_to_int, setup_help_options,
 };
 
 const ANY: u32 = ArgsManager::ALLOW_ANY;
@@ -708,7 +708,7 @@ fn read_with_includes(
     args: &mut ArgsManager,
     main: &str,
     files: &[(&str, &str)],
-) -> (Result<(), ArgsError>, Vec<String>) {
+) -> (Result<(), ConfigFileError>, Vec<String>) {
     let mut fetched = Vec::new();
     let result = args.read_config_with_includes(
         main.as_bytes(),
@@ -727,6 +727,15 @@ fn read_with_includes(
         },
     );
     (result, fetched)
+}
+
+/// How a configuration file failure reads: whether Core reports it (`bitcoind` then prints it after
+/// `Error reading configuration file: `) or throws it, and its text.
+fn failure(result: Result<(), ConfigFileError>) -> (&'static str, String) {
+    match result.unwrap_err() {
+        ConfigFileError::Failed(error) => ("reported", error.to_string()),
+        ConfigFileError::Exception(error) => ("thrown", error.to_string()),
+    }
 }
 
 fn include_manager() -> ArgsManager {
@@ -851,37 +860,67 @@ fn includeconf_error_texts() {
     let mut args = include_manager();
     let (result, _) = read_with_includes(&mut args, "includeconf=dir\n", &[]);
     assert_eq!(
-        err(result),
-        "Included config file \"/abs/dir\" is a directory."
+        failure(result),
+        (
+            "reported",
+            "Included config file \"/abs/dir\" is a directory.".to_owned()
+        )
     );
 
     let mut args = include_manager();
     let (result, _) = read_with_includes(&mut args, "includeconf=nope\n", &[]);
-    assert_eq!(err(result), "Failed to include configuration file nope");
+    assert_eq!(
+        failure(result),
+        (
+            "reported",
+            "Failed to include configuration file nope".to_owned()
+        )
+    );
 
     let mut args = include_manager();
     let (result, fetched) = read_with_includes(&mut args, "includeconf=\n", &[]);
-    assert_eq!(err(result), "Failed to include configuration file ");
+    assert_eq!(
+        failure(result),
+        (
+            "reported",
+            "Failed to include configuration file ".to_owned()
+        )
+    );
     assert_eq!(fetched, [""]);
 
     let mut args = include_manager();
     let (result, fetched) = read_with_includes(&mut args, "noincludeconf=0\n", &[]);
     assert_eq!(
-        err(result),
-        "JSON value of type bool is not of expected type string"
+        failure(result),
+        (
+            "thrown",
+            "JSON value of type bool is not of expected type string".to_owned()
+        )
     );
     assert!(fetched.is_empty());
+
+    // A parse error in the main file is reported, not thrown.
+    let mut args = include_manager();
+    let (result, _) = read_with_includes(&mut args, "junk\n", &[]);
+    assert_eq!(
+        failure(result),
+        ("reported", "parse error on line 1: junk".to_owned())
+    );
 
     // An error inside an included file is that file's error, and the first file was read.
     let mut args = include_manager();
     let files = [("ok", "foo=1\n"), ("bad", "foo=2\njunk\n")];
     let (result, fetched) =
         read_with_includes(&mut args, "includeconf=ok\nincludeconf=bad\n", &files);
-    assert_eq!(err(result), "parse error on line 2: junk");
+    assert_eq!(
+        failure(result),
+        ("reported", "parse error on line 2: junk".to_owned())
+    );
     assert_eq!(fetched, ["ok", "bad"]);
     assert_eq!(list(&args, "-foo"), ["1"]);
 
-    // A reader's own error passes through, and the reader sees the manager with the main file read.
+    // A reader's own error passes through as thrown, and the reader sees the manager with the main file
+    // read.
     let mut args = include_manager();
     let result = args.read_config_with_includes(
         b"foo=seen\nincludeconf=x\n",
@@ -894,7 +933,10 @@ fn includeconf_error_texts() {
             )))
         },
     );
-    assert_eq!(err(result), "reader failed for x with foo=seen");
+    assert_eq!(
+        failure(result),
+        ("thrown", "reader failed for x with foo=seen".to_owned())
+    );
 }
 
 /// An included file that selects another chain: that chain's `includeconf` lines in the main file are
@@ -928,8 +970,12 @@ fn includeconf_and_the_chain() {
     args.parse_parameters(&["x", "-regtest"]).unwrap();
     let (result, fetched) = read_with_includes(&mut args, "testnet4=1\nincludeconf=a\n", &[]);
     assert_eq!(
-        err(result),
-        "Invalid combination of -regtest, -signet, -testnet, -testnet4 and -chain. Can use at most one."
+        failure(result),
+        (
+            "thrown",
+            "Invalid combination of -regtest, -signet, -testnet, -testnet4 and -chain. Can use at most one."
+                .to_owned()
+        )
     );
     assert!(fetched.is_empty());
 }

@@ -3,7 +3,100 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use rbw_args::{Settings, SettingsValue, get_setting, get_settings_list};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+
+use rbw_args::{
+    Settings, SettingsFileError, SettingsValue, get_setting, get_settings_list, read_settings,
+};
+
+/// The messages of a failed read, which Core hands back in `errors`.
+fn read_errors(path: &std::path::Path) -> Vec<String> {
+    match read_settings(path).unwrap_err() {
+        SettingsFileError::Failed(errors) => errors.iter().map(ToString::to_string).collect(),
+        SettingsFileError::Exception(error) => panic!("{error:?}"),
+    }
+}
+
+/// `core:src/test/settings_tests.cpp:54`. The file is in a directory of this test's own under the target
+/// directory, where Core uses its fixture's data directory. Core also checks that `values` comes back
+/// empty from a failed read; here a failed read returns no values at all.
+#[test]
+fn read_write() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "rbw-args-settings-read_write-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("settings.json");
+    let shown = path.display();
+
+    fs::write(
+        &path,
+        r#"{
+        "string": "string",
+        "num": 5,
+        "bool": true,
+        "null": null
+    }"#,
+    )
+    .unwrap();
+
+    let expected: BTreeMap<Vec<u8>, SettingsValue> = BTreeMap::from([
+        ("string".into(), SettingsValue::str("string")),
+        ("num".into(), SettingsValue::int(5)),
+        ("bool".into(), SettingsValue::bool(true)),
+        ("null".into(), SettingsValue::NULL),
+    ]);
+
+    // Check file read.
+    let values = read_settings(&path).unwrap();
+    // Core compares the values by their JSON text.
+    let texts = |map: &BTreeMap<Vec<u8>, SettingsValue>| -> Vec<(Vec<u8>, Vec<u8>)> {
+        map.iter().map(|(k, v)| (k.clone(), v.write())).collect()
+    };
+    assert_eq!(texts(&values), texts(&expected));
+
+    // Check no errors if file doesn't exist.
+    fs::remove_file(&path).unwrap();
+    assert!(read_settings(&path).unwrap().is_empty());
+
+    // Check duplicate keys not allowed and that values returns empty if a duplicate is found.
+    fs::write(
+        &path,
+        r#"{
+        "dupe": "string",
+        "dupe": "dupe"
+    }"#,
+    )
+    .unwrap();
+    assert_eq!(
+        read_errors(&path),
+        [format!("Found duplicate key dupe in settings file {shown}")]
+    );
+
+    // Check non-kv json files not allowed
+    fs::write(&path, r#""non-kv""#).unwrap();
+    assert_eq!(
+        read_errors(&path),
+        [format!(
+            "Found non-object value \"non-kv\" in settings file {shown}"
+        )]
+    );
+
+    // Check invalid json not allowed
+    fs::write(&path, "invalid json").unwrap();
+    assert_eq!(
+        read_errors(&path),
+        [format!(
+            "Settings file {shown} does not contain valid JSON. This may be caused by a crash, power loss, full disk, or storage error, and can be fixed by removing the file, which will reset settings to default values."
+        )]
+    );
+
+    fs::remove_dir_all(&dir).unwrap();
+}
 
 /// The JSON text of a value, for comparing with Core's expected strings.
 fn written(value: &SettingsValue) -> String {

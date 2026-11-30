@@ -110,6 +110,32 @@ fn get_config_options(
     Ok(())
 }
 
+/// Why reading the configuration files failed, in the two ways Core fails there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConfigFileError {
+    /// Core returns `false` with this text in `error`. `bitcoind` prints it after
+    /// `Error reading configuration file: ` (`core:src/common/init.cpp:39`).
+    Failed(ArgsError),
+    /// Core throws: a chain conflict found while looking for `includeconf` lines, a value of the wrong
+    /// type, a `std::filesystem` error. `bitcoind` prints the text alone (`core:src/common/init.cpp:116`).
+    Exception(ArgsError),
+}
+
+impl ConfigFileError {
+    /// The message, whichever way it came.
+    pub fn error(&self) -> &ArgsError {
+        match self {
+            ConfigFileError::Failed(error) | ConfigFileError::Exception(error) => error,
+        }
+    }
+}
+
+impl From<ArgsError> for ConfigFileError {
+    fn from(e: ArgsError) -> Self {
+        ConfigFileError::Exception(e)
+    }
+}
+
 /// Why an included configuration file could not be had. See [`ArgsManager::read_config_with_includes`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IncludeError {
@@ -241,15 +267,16 @@ impl ArgsManager {
     ///   the stderr line `warning: -includeconf cannot be used from included files; ignoring
     ///   -includeconf=%s`.
     ///
-    /// The config layer is not cleared first; [`ArgsManager::read_config_string`] does that.
+    /// The config layer is not cleared first; [`ArgsManager::read_config_files`] does that.
     pub fn read_config_with_includes(
         &mut self,
         content: &[u8],
         filepath: &[u8],
         ignore_invalid_keys: bool,
         read_include: &mut IncludeReader<'_>,
-    ) -> Result<(), ArgsError> {
-        self.read_config_stream(content, filepath, ignore_invalid_keys)?;
+    ) -> Result<(), ConfigFileError> {
+        self.read_config_stream(content, filepath, ignore_invalid_keys)
+            .map_err(ConfigFileError::Failed)?;
         // `-includeconf` cannot be included in the command line arguments except as `-noincludeconf`
         // (which indicates that no included conf file should be used).
         if self
@@ -271,21 +298,22 @@ impl ArgsManager {
             let included = match read_include(self, conf_file_name) {
                 Ok(included) => included,
                 Err(IncludeError::IsDirectory(path)) => {
-                    return Err(ArgsError::cat(&[
+                    return Err(ConfigFileError::Failed(ArgsError::cat(&[
                         b"Included config file \"",
                         &path,
                         b"\" is a directory.",
-                    ]));
+                    ])));
                 }
                 Err(IncludeError::NotReadable) => {
-                    return Err(ArgsError::cat(&[
+                    return Err(ConfigFileError::Failed(ArgsError::cat(&[
                         b"Failed to include configuration file ",
                         conf_file_name,
-                    ]));
+                    ])));
                 }
-                Err(IncludeError::Other(error)) => return Err(error),
+                Err(IncludeError::Other(error)) => return Err(ConfigFileError::Exception(error)),
             };
-            self.read_config_stream(&included, conf_file_name, ignore_invalid_keys)?;
+            self.read_config_stream(&included, conf_file_name, ignore_invalid_keys)
+                .map_err(ConfigFileError::Failed)?;
             self.log.push(LogLine::info(&[
                 b"Included configuration file ",
                 conf_file_name,
