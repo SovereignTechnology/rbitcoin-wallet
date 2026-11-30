@@ -25,3 +25,8 @@ commit = "e211dd0186e9646167d063a16f0da88e5f72e05f"
 repo = "https://github.com/rbitcoin-org/rbitcoin"
 inventory_commit = "46d5be660eacbf143390f5c95c8609276997a56e"
 inventory_path = "scripts/core-functional/inventory.toml"
+# The node the lab builds and runs: the commit every `rbitcoin:` citation of spec/ is pinned at, and the one
+# whose configuration keys the launcher's key table covers (conformance/data/rbitcoin-0e2d21f19/). Built from
+# source in the guest by conformance/harness/build_node.sh; it reports itself as `node_version`.
+node_commit = "0e2d21f191983b5c195d7aa3d8152b913fc65b7c"
+node_version = "0.9.99"

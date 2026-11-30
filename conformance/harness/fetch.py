@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Fetch what a functional-test run needs, each item checked against conformance/pins.toml.
 
-    fetch.py --dest DIR [--release] [--tree v32_1] [--tree nodepin]
+    fetch.py --dest DIR [--release] [--tree v32_1] [--tree nodepin] [--node]
 
 --release   the Bitcoin Core release tarball, sha256-checked before it is unpacked, into DIR/core-release
 --tree T    Core's source at that tree's pinned commit, into DIR/tree-T (a depth-1 fetch of the commit)
+--node      rbitcoin's source at the pinned node commit, into DIR/rbitcoin (built by build_node.sh)
 
 This step downloads and unpacks; it executes nothing it fetched. Runs only inside a throwaway VM.
 Standard library and git only.
@@ -71,8 +72,8 @@ def fetch_release(pin, dest):
           + (f" ({skipped} links or special files left out)" if skipped else ""))
 
 
-def fetch_tree(name, pin, dest):
-    target = dest / f"tree-{name}"
+def fetch_commit(label, repo, commit, target):
+    """A depth-1 checkout of exactly `commit` in `target`."""
 
     def git(*args):
         return subprocess.run(["git", "-C", str(target), *args], check=True, capture_output=True, text=True).stdout
@@ -81,13 +82,17 @@ def fetch_tree(name, pin, dest):
         target.mkdir(parents=True, exist_ok=True)
         git("init", "-q")
     if subprocess.run(["git", "-C", str(target), "rev-parse", "-q", "--verify", "HEAD"],
-                      capture_output=True, text=True).stdout.strip() != pin["commit"]:
-        git("fetch", "-q", "--depth", "1", pin["repo"], pin["commit"])
+                      capture_output=True, text=True).stdout.strip() != commit:
+        git("fetch", "-q", "--depth", "1", repo, commit)
         git("checkout", "-q", "--detach", "FETCH_HEAD")
     head = git("rev-parse", "HEAD").strip()
-    if head != pin["commit"]:
-        raise SystemExit(f"tree {name}: fetched {head}, the pin is {pin['commit']}")
-    print(f"tree {name}: at {head[:12]} in {target}")
+    if head != commit:
+        raise SystemExit(f"{label}: fetched {head}, the pin is {commit}")
+    print(f"{label}: at {head[:12]} in {target}")
+
+
+def fetch_tree(name, pin, dest):
+    fetch_commit(f"tree {name}", pin["repo"], pin["commit"], dest / f"tree-{name}")
 
 
 def main():
@@ -95,6 +100,7 @@ def main():
     ap.add_argument("--dest", required=True, type=Path)
     ap.add_argument("--release", action="store_true")
     ap.add_argument("--tree", action="append", default=[], choices=inv.TREES)
+    ap.add_argument("--node", action="store_true", help="rbitcoin's source at the pinned node commit, into DIR/rbitcoin")
     args = ap.parse_args()
     pins = inv.load_toml(inv.PINS)
     dest = args.dest.resolve()
@@ -103,6 +109,8 @@ def main():
         fetch_release(pins["core_release"], dest)
     for name in args.tree:
         fetch_tree(name, pins["tree"][name], dest)
+    if args.node:
+        fetch_commit("node", pins["rbitcoin"]["repo"], pins["rbitcoin"]["node_commit"], dest / "rbitcoin")
     return 0
 
 
