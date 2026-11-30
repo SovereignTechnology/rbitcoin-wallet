@@ -22,6 +22,7 @@ python3 --version
 python3 "${here}/fetch.py" --dest "${work}" --release --tree v32_1 --tree nodepin
 python3 "${here}/../tools/check_inventory.py" --tree "v32_1=${work}/tree-v32_1" --tree "nodepin=${work}/tree-nodepin"
 python3 "${here}/record_core_texts.py" --bindir "${work}/core-release/bin" --emit || echo "texts: NOT recorded"
+python3 "${here}/record_core_rpc.py" --bindir "${work}/core-release/bin" --emit || echo "rpc help: NOT recorded"
 
 common=(--bindir "${work}/core-release/bin" --wallet --force-profile core-release --scope required
         --jobs "${jobs}" --timeout-factor 3 --emit)
