@@ -100,7 +100,7 @@ pub fn usage_text<H: Hooks>(hooks: &H, args: &ArgsManager) -> Result<String, Arg
 /// What Core checks of the chain's parameters where it builds them: on signet, `-signetchallenge` is one
 /// hex string.
 ///
-/// Port of `ReadSigNetArgs` (`core:src/chainparams.cpp:101`); the deployment options of the other chains
+/// Port of `ReadSigNetArgs` (`core:src/chainparams.cpp:99`); the deployment options of the other chains
 /// are step S22.
 fn check_chain_params(args: &ArgsManager, chain: ChainType) -> Result<(), ArgsError> {
     if chain != ChainType::Signet {

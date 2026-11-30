@@ -113,7 +113,7 @@ def read(rel):
 
 # ------------------------------------------------------------------------------------- Core's help format
 def format_paragraph(text, width, indent):
-    """Port of FormatParagraph (core:src/util/strencodings.cpp:155)."""
+    """Port of FormatParagraph (core:src/util/strencodings.cpp:201)."""
     out = []
     ptr = 0
     indented = 0

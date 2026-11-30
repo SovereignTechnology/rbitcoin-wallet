@@ -22,7 +22,7 @@ pub fn sys_error_string(error: &io::Error) -> String {
     }
 }
 
-/// Why a directory could not be locked (`util::LockResult`, `core:src/util/fs_helpers.h:59`).
+/// Why a directory could not be locked (`util::LockResult`, `core:src/util/fs_helpers.h:99`).
 #[derive(Debug)]
 pub enum LockError {
     /// `ErrorWrite`: the lock file could not be created or opened for appending. Core's text is

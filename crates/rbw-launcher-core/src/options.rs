@@ -152,7 +152,7 @@ impl OptionRow {
 }
 
 /// Every option `bitcoind` 32.1 registers in the Linux release build, in the order Core registers them
-/// (`SetupServerArgs`, `core:src/init.cpp:473`; LA-040).
+/// (`SetupServerArgs`, `core:src/init.cpp:477`; LA-040).
 pub fn option_table() -> &'static [OptionRow] {
     &OPTIONS
 }
@@ -175,7 +175,7 @@ pub fn is_sensitive_name(name: &[u8]) -> bool {
         .any(|row| row.is_sensitive() && row.name.as_bytes().get(1..) == Some(name))
 }
 
-/// Registers the whole table, as `SetupServerArgs` does for `bitcoind` (`core:src/init.cpp:473`; LA-040).
+/// Registers the whole table, as `SetupServerArgs` does for `bitcoind` (`core:src/init.cpp:477`; LA-040).
 /// The error is one Core would assert on, and a test proves the table has none.
 pub fn register_options(args: &mut ArgsManager) -> Result<(), RegisterError> {
     for row in &OPTIONS {

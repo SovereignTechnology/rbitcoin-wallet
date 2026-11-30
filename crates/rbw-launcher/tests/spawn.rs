@@ -142,7 +142,7 @@ impl Sandbox {
     }
 
     /// Runs quietly: the log goes to `debug.log` only, as under Core's test framework
-    /// (`core:test/functional/test_framework/util.py:549`).
+    /// (`core:test/functional/test_framework/util.py:551`).
     fn run_quiet(&self, args: &[&str]) -> Run {
         let mut all = vec!["-printtoconsole=0"];
         all.extend_from_slice(args);
@@ -322,7 +322,7 @@ fn command_line_errors_have_cores_texts_and_order() {
 fn chain_selection_errors_are_cores() {
     let sandbox = Sandbox::new("chain");
     const COMBINATION: &str = "Error: Invalid combination of -regtest, -signet, -testnet, -testnet4 and -chain. Can use at most one.\n";
-    // core:src/common/args.cpp:936; thrown, so printed without a prefix (core:src/common/init.cpp:116).
+    // core:src/common/args.cpp:942; thrown, so printed without a prefix (core:src/common/init.cpp:116).
     sandbox.run(&["-signet"]).failed_with(COMBINATION);
     sandbox.run(&["-chain=regtest"]).failed_with(COMBINATION);
     let datadir = format!("-datadir={}", sandbox.data());
@@ -869,7 +869,7 @@ fn log_lines_follow_the_logging_options() {
     let banner = format!("{CLIENT} version {VERSION} (release build)");
     // -logtimestamps is on by default (core:src/logging.h:32).
     assert_eq!(after_stamp(&first_line(&[]), false), Some(banner.as_str()));
-    // core:test/functional/test_framework/test_node.py:146 passes -logtimemicros to every node.
+    // core:test/functional/test_framework/test_node.py:145 passes -logtimemicros to every node.
     assert_eq!(
         after_stamp(&first_line(&["-logtimemicros"]), true),
         Some(banner.as_str())
@@ -938,7 +938,7 @@ fn the_log_goes_where_the_options_send_it() {
     let run = sandbox.run(&["-nologtimestamps"]);
     run.succeeded();
     assert_eq!(format!("\n\n\n\n\n{}", run.stdout), sandbox.log());
-    // core:test/functional/feature_logging.py:68-72: -nodebuglogfile writes no file.
+    // core:test/functional/feature_logging.py:63-68: -nodebuglogfile writes no file.
     fs::remove_file(sandbox.net("debug.log")).unwrap();
     let run = sandbox.run(&["-nodebuglogfile", "-logtimestamps=0"]);
     run.succeeded();
@@ -971,7 +971,7 @@ fn the_log_goes_where_the_options_send_it() {
         .run_quiet(&["-debuglogfile=foo/foo.log"])
         .succeeded();
     assert!(sandbox.net("foo/foo.log").is_file());
-    // core:test/functional/feature_logging.py:74: "just sanity check no crash here"
+    // core:test/functional/feature_logging.py:70-71: "just sanity check no crash here"
     sandbox.run_quiet(&["-debuglogfile=/dev/null"]).succeeded();
     // core:test/functional/feature_logging.py:76-101
     for (option, error) in [
@@ -998,7 +998,7 @@ fn the_log_goes_where_the_options_send_it() {
     );
     // core:test/functional/feature_logging.py:103-115: a later -debug=0, -debug=none or -nodebug clears
     // what came before it, an unknown category included. The framework's own arguments are fine too
-    // (core:test/functional/test_framework/test_node.py:147-149).
+    // (core:test/functional/test_framework/test_node.py:146-148).
     sandbox
         .run_quiet(&[
             "-debug=http",

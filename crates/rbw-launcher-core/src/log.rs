@@ -53,7 +53,7 @@ pub const LOG_CATEGORIES: [&str; 30] = [
     "zmq",
 ];
 
-/// `BCLog::Level` as far as the launcher logs (`core:src/logging.h:99`).
+/// `BCLog::Level` as far as the launcher logs (`core:src/util/log.h:52`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
     /// `LogInfo`.
@@ -244,7 +244,7 @@ pub fn shrink_debug_file(path: &Path) -> Option<&'static str> {
 /// the processes that do.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Categories {
-    /// One bit per entry of [`LOG_CATEGORIES`]: `m_categories` (`core:src/logging.h:222`).
+    /// One bit per entry of [`LOG_CATEGORIES`]: `m_categories` (`core:src/logging.h:153`).
     enabled: u64,
 }
 
@@ -363,7 +363,7 @@ impl Categories {
     }
 }
 
-/// `DEFAULT_MAX_LOG_BUFFER` (`core:src/logging.h:37`): how much is kept before the log is opened.
+/// `DEFAULT_MAX_LOG_BUFFER` (`core:src/logging.h:65`): how much is kept before the log is opened.
 const MAX_BUFFERED_BYTES: usize = 1_000_000;
 
 /// The launcher's logger: a buffer until [`Logger::start`], then `debug.log` and the console.
