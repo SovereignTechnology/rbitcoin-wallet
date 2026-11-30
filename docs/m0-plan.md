@@ -216,9 +216,9 @@ approved earlier, or are his by nature; the rest are engineering choices recorde
 - `to_integral` is `std::from_chars`, not `str::parse`: no `+`, no whitespace, `-` for signed types only.
   `CoreInt` has no `usize` (Core's REST code parses `size_t`: use `u64`).
 - Dates outside years -32768 to 32767 print what Core built with GCC prints (libstdc++'s wrap), not a calendar.
-- Not ported yet, wanted by later steps: `FormatParagraph` (help text, S6 and S9), `ParseByteUnits`,
-  `FormatISO8601Date`, `ParseISO8601DateTime`, `UrlEncode`, `ParseMoney`, `FormatMoney`, base32,
-  `CaseInsensitiveEqual` (it is `<[u8]>::eq_ignore_ascii_case`).
+- Not ported yet, wanted by later steps: `ParseByteUnits`, `FormatISO8601Date`, `ParseISO8601DateTime`,
+  `UrlEncode`, `ParseMoney`, `FormatMoney`, base32, `CaseInsensitiveEqual` (it is
+  `<[u8]>::eq_ignore_ascii_case`). `FormatParagraph` came with S4, as `format_paragraph`.
 
 **S2 `rbw-json`** (differential against Core's compiled UniValue: 466,720 records, no difference).
 - Strings and object keys are bytes (`Vec<u8>`), not `String`: Core's reader accepts overlong UTF-8 and code
@@ -299,5 +299,53 @@ of 157 and Core's client conversion table; not yet against a running binary).
   methods the node lacks (`dumptxoutset`). Either that dump is not filtered like the `help` listing, or the test
   stays expected-fail; `dump_arg_map(served)` takes the predicate either way.
 - The first probe run masked its help recordings (40 of 176 texts); the generator restored those runs from
-  Core's source. The oracle job records them unmasked (`conformance/harness/record_core_rpc.py`); once they
-  replace the probe's files the generator must report zero restored runs.
+  Core's source. The oracle job of 2026-11-30 recorded them unmasked (`conformance/harness/record_core_rpc.py`)
+  and they replaced the probe's files: the generator now restores nothing and wrote the same help texts, so
+  the binary confirms all of them.
+
+**S4 and S5 `rbw-args`** (Core's three settings-merge oracles pass with Core's own constants: `util_ArgsMerge`
+47,488 description lines, `util_ChainMerge` 1,369, `settings_tests` `Merge` 1,484; Core's hash there is double
+SHA-256. No differential against compiled Core yet.)
+- A value the caller owns: no global, no lock, nothing printed, no environment variable read. Values, keys read
+  from input, error texts (`ArgsError`) and log lines are bytes; a configuration file need not be UTF-8. The
+  getters return `Result`, because Core's throw when `settings.json` holds a value of a type they cannot convert.
+  What Core logs on the way comes out of `take_log()` in Core's order, each line `Info`, `Warning` or `Stderr`.
+- S6: register with `add_arg("-name=<param>", help, flags, category)`. It returns an error where Core asserts, so
+  one test should register the whole table. Only a `HIDDEN` registration may share a name with another. No name
+  may begin with `-no`: Core strips `no` from any key (`core:src/common/args.cpp:84`). `get_help_message()` is
+  Core's option list (groups in `OptionsCategory` order, by name within a group); the usage text around it is the
+  launcher's.
+- S9: Core's order is `parse_parameters`, `init_config_dirs`, (our lock), `init_settings`, the loose-token check
+  over the raw arguments, and only then `-help` and `-version` (`core:src/bitcoind.cpp:114-135`, `:281-283`).
+  Call `set_default_data_dir` first; `CLIENT_NAME` is a parameter. A `ConfigError` is printed as `Error: ` plus
+  `full_message()`. `chain_check` is the place where Core builds its full chain parameters and throws for a bad
+  `-signetchallenge`. After init come `get_unsuitable_section_only_args()` (an init error for each) and
+  `get_unrecognized_sections()` (a warning).
+- S9: `ConfigFileError` says whether Core reports a configuration file failure, which `bitcoind` prints after
+  `Error reading configuration file: `, or throws it, which it prints alone. A chain conflict found while
+  looking for `includeconf` lines is of the second kind.
+- S9: `log_args()` and the double-negative warning follow Core, which prints `settings.json` values and that
+  warning's value unmasked even for `SENSITIVE` options; parse errors quote whole lines. The launcher masks them
+  (`spec/07-launcher.md` LA-027).
+- S9: every file system access is in `crates/rbw-args/src/fsx.rs`. `get_data_dir_*` and `check_data_dir_option`
+  stat, `get_blocks_dir_path` creates, relative `-datadir` and `-blocksdir` are resolved against the current
+  directory. The data directory is cached until `clear_path_cache`, as in Core, and a relative `includeconf` is
+  under the data directory looked up before the file was read.
+- S9 and S10: `settings.json` feeds every option, the chain switches included, so `get_chain_type()` can answer
+  differently after `init_settings`. Keep the chain that `init_config_dirs` selected (it is handed to
+  `chain_check`); `base_params()` gives its directory name and default RPC port.
+- S10: a value is bytes. One from a configuration file can hold CR or NUL, one from the command line LF, one from
+  `settings.json` anything: check before writing `rbw-node.conf`.
+- Taken from knowledge of the C++ library, not from Core's tree or a compiler: the wording of a
+  `std::filesystem` error (`filesystem error: <what>: <strerror> [<path>]`), `fs::absolute("")` failing,
+  `fs::equivalent` with a missing file, an `ifstream` that opens a directory and reads nothing, `std::quoted`,
+  and `lexically_normal` beyond Core's `patharg` and `util_datadir` cases. A differential under
+  `conformance/differential/args/` is owed for these and for the parser as a whole.
+- One deliberate deviation: with an unusable data directory and no `-blocksdir`, Core's `GetBlocksDirPath` goes
+  on to create `<chain>/blocks` under the current directory (`core:src/common/args.cpp:314-319`);
+  `get_blocks_dir_path` returns the empty path instead.
+- `bitcoin_hashes` 1.2.0 is a dev-dependency (SHA-256 for the oracles). `Cargo.lock` holds
+  `bitcoin-consensus-encoding` at 1.2.0 on purpose: 1.3.0 wants `bitcoin-internals` 0.7 where `bitcoin_hashes`
+  wants 0.6, and two versions fail cargo-deny. A plain `cargo update` undoes that. cargo-deny does not check the
+  licences of dev-dependencies, so `CC0-1.0` is not in `deny.toml` yet; the first binary that takes the crate as
+  a normal dependency has to add it.

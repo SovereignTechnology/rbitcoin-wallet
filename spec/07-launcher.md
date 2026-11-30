@@ -32,12 +32,12 @@ These are the drafter's choices where the plan is silent. Each needs the owner's
 | D7 | The managed node opens no TCP RPC unless `-rbwnoderpcport` asks for it; the front talks to it over its unix socket. | The edge holds Core's `-rpcport`; node and Core share default ports (`rbitcoin:crates/rbitcoin-primitives/src/lib.rs:275-284`, `core:src/chainparamsbase.cpp:40-55`). |
 | D8 | The node's own `alert_notify` and `startup_notify` are never set. The launcher runs every hook. | The launcher must stay the only exec process; the node's hooks differ from Core's in timing (§4.1). |
 | D9 | Warnings for options accepted with no effect go to `debug.log`, not to stderr. | Core's framework fails a test whose node wrote anything unexpected to stderr (`core:test/functional/test_framework/test_node.py:516-545`). Core's own stderr warnings are still reproduced on stderr. |
-| D10 | The launcher takes the datadir lock before it writes anything, `settings.json` included. Core rewrites `settings.json` before it locks. | Two launchers racing on a file the GUI also changes. |
+| D10 | The launcher takes the datadir lock before it writes anything, `settings.json` included. Core rewrites `settings.json` before it locks. On the `-help` and `-version` path, where Core takes no lock at all, the launcher reads `settings.json` and does not rewrite it (LA-002). | Two launchers racing on a file the GUI also changes. |
 | D11 | `-prune>=550` maps to the node's `prune_seqsigwit`, with a warning that the size target has no effect; `-prune=1` is refused. | Nearest node behaviour; both are one-way in practice (§3). |
 | D12 | Core defaults that need a node feature are applied when the node has it (`-listen=1` binds all interfaces, as Core does) and not applied when it does not or its failure mode is unproven (`-natpmp=1`, `-listenonion=1`). Each non-applied default is logged at startup. | Honest about every difference; no unproven start path. |
 | D13 | Conformance mode is a separate build (`rbw-launcher-conformance`), not a flag or variable in the shipped binary. | "Never in the product" (plan) is then checkable on the release binary. |
 | D14 | The launcher is the only writer of `settings.json`. The GUI sends changes over an inherited control descriptor; `rbw-walletd` sends load-on-startup changes over its broker socket. | Core writes the file from one process (`core:src/common/args.cpp:485-503`); we have three. |
-| D15 | Default datadir: `${XDG_DATA_HOME:-$HOME/.local/share}/<product>`. An unset `HOME` is a start error, not Core's `/`. | Plan: never default to `~/.bitcoin`. |
+| D15 | Default datadir: `${XDG_DATA_HOME:-$HOME/.local/share}/<product>`. An unset `HOME` is a start error, not Core's `/.bitcoin`. | Plan: never default to `~/.bitcoin`. |
 | D16 | "Initialization complete" (the `-daemonwait` token, `-startupnotify`) is the moment the edge's warmup ends (`01-transport.md` TR-070): edge bound, startup wallets loaded and, when the node is serving, attached. A node still catching up does not delay it; calls that need the node answer `-28` per TR-071. | Core's moment is the end of `AppInitMain`, after wallets load and warmup ends (`core:src/init.cpp:2409`, `:2425`); Core does not wait for sync either. |
 | D17 | The node's log goes to `<net datadir>/rbitcoin/node.log`, not into `debug.log`, outside conformance mode. | Its lines are its own dialect (`rbitcoin:docs/core-functional.md:286-296`); mixing them misleads greps. |
 | D18 | An explicit `-datadir` that holds a real Core's chain data is accepted with a warning; it is never the default. | The plan forbids the default only; wallets there are governed by `05`. |
@@ -54,13 +54,13 @@ These are the drafter's choices where the plan is silent. Each needs the owner's
 | Aspect | Core behaviour | Source |
 |---|---|---|
 | Executable name in text | Constant `bitcoind`, not `argv[0]` | `core:src/init/bitcoind.cpp:22`, `:40` |
-| Argument parsing | `-name` or `--name`; `-noname` negates; flags `DISALLOW_NEGATION`, `DISALLOW_ELISION`, `NETWORK_ONLY`, `SENSITIVE`, `DEBUG_ONLY`; an unknown or dotted name is `Invalid parameter %s`; `-includeconf` on the command line is an error | `core:src/common/args.cpp:75-124`, `:175-254` |
-| Parse failure | stderr `Error parsing command line arguments: %s`, exit 1; a loose word gives `Command line contains unexpected token '%s', see bitcoind -h for a list of options.` | `core:src/bitcoind.cpp:114-135`, `:263-293` |
-| `-help`, `-h`, `-?`, `-help-debug` | Usage on stdout, exit 0 | `core:src/common/args.cpp:812-821`; `core:src/bitcoind.cpp:137-167` |
-| `-version` | First line `CLIENT_NAME " daemon version " + FormatFullVersion() + " " + exe_name`, then the license paragraph; exit 0. The man page shows `Bitcoin Core daemon version v32.1.0 bitcoind` | `core:src/bitcoind.cpp:141-148`; `core:doc/man/bitcoind.1:9` |
+| Argument parsing | `-name` or `--name`; `-noname` negates; flags `DISALLOW_NEGATION`, `DISALLOW_ELISION`, `NETWORK_ONLY`, `SENSITIVE`, `DEBUG_ONLY`; an unknown or dotted name is `Invalid parameter %s`, quoting the whole argument; `-includeconf` on the command line is an error. `-noname=<v>` with a `<v>` that reads as zero (`0`, `false`, any word) is a double negative: it SETS the option and logs a warning that quotes `<v>`. The first argument without a dash ends option parsing: it and everything after it are kept as a "command" and its arguments, and no option after it is applied | `core:src/common/args.cpp:75-124`, `:175-254` (double negative `:112-116`, command `:204-219`) |
+| Parse failure | stderr `Error parsing command line arguments: %s`, exit 1. A loose word (any argument that does not start with `-`) gives `Command line contains unexpected token '%s', see bitcoind -h for a list of options.`, but only once `InitConfig` has run without an error: the check is a loop over the raw arguments that comes after it | `core:src/bitcoind.cpp:114-135` (the loop `:128-133`), `:263-293` |
+| `-help`, `-h`, `-?`, `-help-debug` | Usage on stdout, exit 0, **after** `ParseArgs` has returned: the command line is parsed, `InitConfig` has run and the loose-token check has passed (see "Init order"). Any of the four counts when it is set at all, `-help=0` and `-nohelp` included. The option list has one group per `OptionsCategory` in the order of that enum (Options, Connection, Wallet, Wallet debugging/testing, ZeroMQ, Debugging/Testing, Chain selection, Node relay, Block creation, RPC server), the options of a group sorted by name, `DEBUG_ONLY` ones only with `-help-debug` | `core:src/common/args.cpp:720-821`; `core:src/common/args.h:53-75`, `:147`; `core:src/bitcoind.cpp:137-167`, `:281-283` |
+| `-version` | First line `CLIENT_NAME " daemon version " + FormatFullVersion() + " " + exe_name`, then the license paragraph; exit 0; handled at the same point as `-help`. The man page shows `Bitcoin Core daemon version v32.1.0 bitcoind` | `core:src/bitcoind.cpp:137-148`, `:281-283`; `core:doc/man/bitcoind.1:9` |
 | Version string | 32.1.0, release build; `BUILD_DESC` is the git tag or `"v" + CLIENT_VERSION_STRING` | `core:CMakeLists.txt:29-35`; `core:src/clientversion.cpp:36-39`, `:56-58` |
 | `-server` | Soft-set to 1 by `bitcoind` | `core:src/bitcoind.cpp:186` |
-| Init order | `InitConfig` (reads and rewrites `settings.json`) → logging setup → parameter interaction → signal setup → option checks → sanity checks with a probe lock → optional fork → `LockDirectories` → `AppInitMain` (pid file, then log file, RPC warmup, wallets, warmup end, `-startupnotify`) | `core:src/bitcoind.cpp:124`, `:188-244`; `core:src/init.cpp:1248-1277`, `:1507`, `:1511`, `:2409`, `:2425` |
+| Init order | `ParseParameters` → `InitConfig` (checks `-datadir`, reads the configuration files, selects the chain, creates a missing datadir, reads and rewrites `settings.json`; §2.1) → loose-token check → `-help` and `-version` exit → `-server` soft-set → logging setup → parameter interaction → signal setup → option checks → sanity checks with a probe lock → optional fork → `LockDirectories` → `AppInitMain` (pid file, then log file, RPC warmup, wallets, warmup end, `-startupnotify`). So `bitcoind -help` and `bitcoind -version` fail on a `-datadir` that does not exist, a faulty `bitcoin.conf` or a loose word, and on a fresh datadir they create it and its `settings.json` before they print. No lock is held before `AppInit` | `core:src/bitcoind.cpp:114-135`, `:186`, `:188-244`, `:281-286`; `core:src/common/init.cpp:18-120`; `core:src/init.cpp:1248-1277`, `:1507`, `:1511`, `:2409`, `:2425` |
 | `-daemon`, `-daemonwait` | Prints `CLIENT_NAME " starting"` on stdout, forks with `setsid`, keeps the working directory, closes stdio. Without `-daemonwait` the child reports success at once; with it, after init. On failure the parent prints `Error during initialization - check <log file name> for details` on stderr and exits 1 | `core:src/bitcoind.cpp:53-110`, `:210-237`, `:252-258` |
 | pid file | `-pid`, default `bitcoind.pid`, relative paths under the net datadir; content `<pid>\n`; `-nopid` skips it; error `Unable to create the PID file '%s': %s`; removed at the very end of shutdown, only if this process created it | `core:src/init.cpp:190`, `:197-228`, `:432` |
 | Directory locks | `.lock` in the net datadir and in the blocks directory; created by `fopen` append, opened read-write, POSIX `fcntl(F_SETLK, F_WRLCK)` on the whole file. Errors `Cannot write to directory '%s'; check permissions.` and `Cannot obtain a lock on directory %s. %s is probably already running.` | `core:src/init.cpp:1230-1246`; `core:src/util/fs_helpers.cpp:53-79`; `core:src/util/fs.cpp:45-77` |
@@ -88,13 +88,27 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
 ### 1.2 Requirements
 
 - **LA-001** The launcher MUST parse its command line with Core's `ArgsManager` rules and fail with Core's texts
-  and exit status 1, including the loose-token message. *Verified by:* `test/functional/feature_config_args.py`,
-  `test/functional/feature_help.py`, `probe:core-parse-errors`.
-- **LA-002** `-version` and `-help` MUST print to stdout and exit 0 before reading any datadir. The first line is
+  and exit status 1, including the loose-token message. Failures MUST come in Core's order (§1.1): a command
+  line parse error first, then any failure of the `InitConfig` steps (LA-025), then the loose token. A `-datadir`
+  that does not exist followed by a loose word gives the datadir error. Options that come AFTER a loose word are
+  not applied at all before that error (§1.1, "Argument parsing"), and the launcher MUST NOT apply them either.
+  *Verified by:* `test/functional/feature_config_args.py`, `test/functional/feature_help.py`,
+  `probe:core-parse-errors`.
+- **LA-002** `-version` and `-help` (with `-h`, `-?` and `-help-debug`) MUST print to stdout and exit 0 at the
+  point where Core handles them (§1.1): after the command line is parsed, the `InitConfig` steps have run
+  (LA-025: `-datadir` checked, the configuration files read, the chain selected, a missing datadir created) and
+  the loose-token check has passed. A failure in any of these MUST win over the help text, with Core's error and
+  exit status 1. This replaces the earlier "before reading any datadir": the contract is `bitcoind`'s behaviour,
+  and in `core:src/bitcoind.cpp:114-135` and `:281-283` both the loose-token check and the help exit sit after
+  `InitConfig`. On this path the launcher takes no lock, as Core has taken none yet (the help exit at
+  `core:src/bitcoind.cpp:283` comes before `AppInit`, `:286`). By LA-004 it therefore only reads `settings.json`,
+  failing as Core does when the file cannot be read, and MUST NOT rewrite it (D10). The first line is
   `<CLIENT_NAME> daemon version v<our version> bitcoind` (D1, D2); the last word is always `bitcoind`. The help text
-  lists Core's options in Core's groups and order (`core:src/common/args.cpp:720-810`), adds an `-rbw` group, and
+  lists Core's options in Core's groups and order (the order of `OptionsCategory`, by name within a group;
+  `core:src/common/args.cpp:720-810`, `core:src/common/args.h:53-75`), adds an `-rbw` group, and
   SHOULD append a bracketed note to each refused or no-effect option. *Verified by:*
-  `test/functional/feature_help.py`, `test/functional/tool_bitcoin.py`, `probe:core-version-text`.
+  `test/functional/feature_help.py`, `test/functional/tool_bitcoin.py`, `probe:core-version-text`,
+  `probe:core-parse-errors`.
 - **LA-003** `-daemon` and `-daemonwait` MUST behave as in §1.1: the `starting` line, `setsid`, closed stdio, the
   success token at once or at "initialization complete" (D16), the failure line and exit 1. The fork happens
   before any child process is started. *Verified by:* `probe:core-daemonwait`, `differential`.
@@ -138,18 +152,22 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
 |---|---|
 | Sources, highest first: forced values, command line, `settings.json`, the config file's section for the chain, the config file's default section | `core:src/common/settings.cpp:23-68` |
 | A config-file source yields its **first** value for a single-value option; the command line and `settings.json` yield the **last**. Negation and list rules differ per source | `core:src/common/settings.cpp:153-208`, `:210-253` |
-| `NETWORK_ONLY` options in the default section are ignored on any chain but main; for some of them that is an error, `Config setting for %s only applied on %s network when in [%s] section.` | `core:src/common/args.cpp:132-150`, `:956-980`; `core:src/init.cpp:949-1228` |
-| Sections are `[main] [test] [testnet4] [signet] [regtest]`, or a `regtest.` key prefix; an unknown section is a warning | `core:src/common/args.cpp:152-167`; `core:doc/bitcoin-conf.md:41-49` |
-| Chain choice: at most one of `-regtest -signet -testnet -testnet4 -chain`, else `Invalid combination of -regtest, -signet, -testnet, -testnet4 and -chain. Can use at most one.` | `core:src/common/args.cpp:924-954` |
-| Config parser: `#` starts a comment anywhere on a line; a leading `-` is an error; `#` inside an `rpcpassword` line is an error; a line without `=` is an error with a negation hint; `conf=` in a file is an error; `reindex=1` in a file is only a warning | `core:src/common/config.cpp:32-89` (texts at `:51`, `:57`, `:65-67`, `:79`, `:85`) |
-| Unknown key in a file: `bitcoind` reads with `ignore_invalid_keys`, so it logs `Ignoring unknown configuration value %s` and continues | `core:src/common/config.cpp:91-118`; `core:src/common/init.cpp:38` (`ReadConfigFiles(error, true)`) |
-| `-conf` is relative to the base datadir and only allowed on the command line; `includeconf` is followed for the chain section and the default section, one level only (`warning: -includeconf cannot be used from included files; ignoring -includeconf=%s` on stderr) | `core:src/common/config.cpp:132-235`, `:223` |
-| A missing `-datadir`: `Specified data directory "%s" does not exist.` | `core:src/common/init.cpp:22`; `core:src/common/config.cpp:231` |
-| `InitConfig` creates a missing base datadir together with `wallets/` in it, and a missing net datadir together with `wallets/` in it (an existing directory gets no `wallets/`); refuses a `bitcoin.conf` in the datadir that `-conf` makes it ignore, unless `-allowignoredconf`; reads `settings.json`, then rewrites it | `core:src/common/init.cpp:18-120` |
-| `settings.json`: path `-settings`, default `settings.json` in the net datadir, `-nosettings` disables it; read errors for invalid JSON, a non-object, a duplicate key; unknown keys logged `Ignoring unknown rw_settings value %s`; written to `.tmp` then renamed; `_warning_` key `This file is automatically generated and updated by %s. Please do not edit this file while the node is running, as any changes might be ignored or overwritten.`, indent 4; reset writes a `.bak` | `core:src/common/args.cpp:35-36`, `:436-503`; `core:src/common/settings.cpp:71-151` |
+| A `NETWORK_ONLY` option's values in the default section are ignored on any chain but main. A negation there (`noname=1` as the section's last value for it) is applied even so. For **every** such option whose only value is in the default section (nothing forced, on the command line, in `settings.json` or in the chain's section; a negated value does not count) init fails with `Config setting for %s only applied on %s network when in [%s] section.`, one line per option. An option is treated as `NETWORK_ONLY` only when it is asked for with its dash | `core:src/common/args.cpp:132-150`, `:956-980`; `core:src/common/settings.cpp:163-191`, `:255-268`; `core:src/init.cpp:974-981` |
+| Sections are `[main] [test] [testnet4] [signet] [regtest]`, or a `regtest.` key prefix; an unknown section is the warning `%s:%i Section [%s] is not recognized.`, with the file and line first. `[]` is a section with an empty name: its keys land in the default section, and it is warned about | `core:src/common/args.cpp:152-167`; `core:src/common/config.cpp:46-49`, `:61-63`; `core:src/init.cpp:988-996`; `core:doc/bitcoin-conf.md:41-49` |
+| Chain choice: at most one of `-regtest -signet -testnet -testnet4 -chain`, else `Invalid combination of -regtest, -signet, -testnet, -testnet4 and -chain. Can use at most one.`; a `-chain` value that names no chain is `Unknown chain %s.` The four switches are read without any section, a file's LAST value counts for them, and a negated one (`-noregtest`) is skipped, not applied: it does not undo `regtest=1` in the file | `core:src/common/args.cpp:910-954`; `core:src/common/settings.cpp:169-197` |
+| Config parser: `#` starts a comment anywhere on a line; what is left is trimmed of space, tab, CR and LF, and so are the key and the value around the first `=`; a value is bytes, with no quoting. A leading `-` is an error; a line without `=` is an error, with a negation hint when it starts with `no`. A `#` on a line whose key, section prefix included, contains `rpcpassword` is an error, wherever on the line the `#` stands. `conf` as a key is an error, in a section and negated too. A key named `reindex` logs a warning whatever its value: `reindex=0` and `noreindex=1` get it as `reindex=1` does | `core:src/common/config.cpp:32-89` (texts at `:51`, `:57`, `:65-67`, `:79`, `:85`; trimming `:43-55`; the `rpcpassword` test `:56`; the two key tests `:78`, `:82`) |
+| Unknown key in a file: `bitcoind` reads with `ignore_invalid_keys`, so it logs `Ignoring unknown configuration value %s`, the key as written with its section prefix, and continues | `core:src/common/config.cpp:91-118`; `core:src/common/init.cpp:38` (`ReadConfigFiles(error, true)`) |
+| `-conf` is relative to the base datadir and only allowed on the command line. A directory there is `Config file "%s" is a directory.` A file that cannot be opened is an error only when `-conf` is set: `specified config file "%s" could not be opened.` `-conf=` with an empty value means the default file and still counts as set. `-noconf` reads no file | `core:src/common/config.cpp:132-160` (`:138`, `:145-154`) |
+| `includeconf` is followed for the chain's section, then for the default section, one level only (`warning: -includeconf cannot be used from included files; ignoring -includeconf=%s` on stderr). `noincludeconf=1` in the file drops the `includeconf` lines before it; `-noincludeconf` on the command line drops them all. A relative name is under the base datadir as `bitcoind` looked it up BEFORE it read the file, so the file's own `datadir=` does not move it. Failures: `Included config file "%s" is a directory.`, `Failed to include configuration file %s` | `core:src/common/config.cpp:161-225` (`:166-170`, `:181`, `:196-209`, `:223`); `core:src/common/init.cpp:34`; `core:src/common/args.cpp:336-339` |
+| What `ReadConfigFiles` reports through its error string is printed as `Error reading configuration file: %s`. What it throws is printed alone, without that prefix: the chain conflict above when it is met while looking for `includeconf` lines, and `JSON value of type bool is not of expected type string` for `noincludeconf=0`, which stores `true` | `core:src/common/init.cpp:37-40`, `:116-118`; `core:src/common/config.cpp:173`, `:182`; `core:src/common/args.cpp:112-116`; `core:src/univalue/lib/univalue.cpp:209-215` |
+| A `-datadir` that is not a directory: `Specified data directory "%s" does not exist.`, quoting the option as it was given. When the configuration file set it, the text is `specified data directory "%s" does not exist.` behind the configuration file prefix. A relative `-datadir` is relative to the current directory. The default datadir is not checked: a missing one is created | `core:src/common/init.cpp:21-23`; `core:src/common/config.cpp:228-233`; `core:src/common/args.cpp:341-350`, `:891-895` |
+| `InitConfig` creates a missing base datadir together with `wallets/` in it, and a missing net datadir together with `wallets/` in it (an existing directory gets no `wallets/`); refuses a `bitcoin.conf` in the datadir that is not the file it read, which happens when `-conf` or the read file's own `datadir=` point elsewhere, unless `-allowignoredconf` (then the same text is a logged warning); with `-noconf` such a file is only logged: `Data directory %s contains a %s file which is explicitly ignored using -noconf.`; reads `settings.json`, then rewrites it | `core:src/common/init.cpp:18-120` (`:46-63`, `:67-97`, `:100-114`) |
+| `settings.json`: path `-settings`, default `settings.json` in the net datadir, `-nosettings` disables it; read errors for invalid JSON, a non-object, a duplicate key; unknown keys logged `Ignoring unknown rw_settings value %s` and kept; written to `.tmp` then renamed; `_warning_` key `This file is automatically generated and updated by %s. Please do not edit this file while the node is running, as any changes might be ignored or overwritten.`, indent 4; reset writes a `.bak` first | `core:src/common/args.cpp:35-36`, `:436-503`; `core:src/common/settings.cpp:71-151`; the reset is `core:src/node/interfaces.cpp:196-203` |
+| A settings file failure is `Settings file could not be read` or `Settings file could not be written`, with the single reasons as details. An error that has details is printed as `<message>:\n- <detail>`, with `\n- <detail>` again for each further one | `core:src/common/init.cpp:100-114`; `core:src/node/interface_ui.cpp:21-31`; `core:src/util/string.h:230-233` |
+| A `settings.json` value may be of any JSON type, and the file is a source for EVERY option, the chain switches, `-datadir` and `-settings` included. `GetBoolArg` throws for a JSON number, `GetIntArg` for a number that is not an integer, and all the getters for an array or an object | `core:src/common/settings.cpp:50-53`; `core:src/common/args.cpp:528-587` |
 | A soft-set (`SoftSetArg`) takes effect only when no source sets the option, and then lands in the forced layer | `core:src/common/args.cpp:611-631` |
 | Parameter interaction soft-sets, in order: `-bind`/`-whitebind` → `listen=1`; `-connect`, `-noconnect` or `-maxconnections<=0` → `dnsseed=0`, `listen=0`; `-proxy` → `listen=0`, `natpmp=0`, `discover=0`; `listen=0` → `natpmp=0`, `discover=0`, `listenonion=0`, `i2pacceptincoming=0`; `-externalip` → `discover=0`; `-blocksonly` → `whitelistrelay=0`, `maxmempool=5`; `-whitelistforcerelay` → `whitelistrelay=1`; `-onlynet` without a clearnet network → `dnsseed=0`; wallet: `-blocksonly` → `walletbroadcast=0` | `core:src/init.cpp:794-875`; `core:src/wallet/init.cpp:85-100`; `core:src/kernel/mempool_options.h:21` |
-| Sensitive values print as `****` in the logged arguments | `core:src/common/args.cpp:982-1010` |
+| `LogArgs` prints the value of a `SENSITIVE` option as `****` for the configuration file and for the command line. It prints every `settings.json` entry as it is, whatever the option's flags | `core:src/common/args.cpp:982-1010` (the mask `:991-995`, `settings.json` `:1006-1008`) |
 | Core's own document says the GUI's settings rank below the config file (`core:doc/bitcoin-conf.md:5`) but also that `settings.json` overrides it (`:13`); the code is the second | as cited |
 
 ### 2.2 Our sources
@@ -181,8 +199,16 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
 - **LA-026** Parameter interaction (§2.1) MUST be applied before any option is mapped (§3), and logged with Core's
   `parameter interaction:` lines. *Verified by:* `test/functional/feature_config_args.py`, `differential`.
 - **LA-027** Values of `SENSITIVE` options (`-rpcauth`, `-rpcpassword`, `-rpcuser`, `-torpassword`) MUST NOT be
-  logged or put on any child's argv or environment. *Verified by:* `test/functional/feature_config_args.py`,
-  `probe:no-secret-on-argv`.
+  logged or put on any child's argv or environment. This is stricter than Core, and a deliberate difference from
+  it: Core itself prints such a value in three places. `LogArgs` logs every `settings.json` entry unmasked
+  (`core:src/common/args.cpp:1006-1008`). The double-negative warning quotes the value given to a negated
+  option, so `norpcpassword=<v>` logs `<v>` (`core:src/common/args.cpp:112-116`). And the configuration file's
+  parse errors quote the whole offending line (`core:src/common/config.cpp:51`, `:65-67`). A fourth place is of
+  the same kind as the third: `Invalid parameter %s` quotes a whole command line argument
+  (`core:src/common/args.cpp:234`). The launcher MUST mask all of them: it prints `****` for the value in the
+  first two, and in the other two it prints `****` in place of the quoted line or argument when that names a
+  `SENSITIVE` option. Everywhere else the text stays Core's. *Verified by:*
+  `test/functional/feature_config_args.py`, `probe:no-secret-on-argv`.
 
 ### 2.4 Options of our own
 
@@ -574,14 +600,18 @@ over TCP, not over `rpc.sock`.
 
 ### 6.1 Core's layout
 
-Default `$HOME/.bitcoin`, `/` when `HOME` is empty (`core:src/common/args.cpp:859-889`); net datadirs `testnet3`,
+Default `$HOME/.bitcoin`, `/.bitcoin` when `HOME` is unset or empty (`core:src/common/args.cpp:859-889`); net datadirs `testnet3`,
 `testnet4`, `signet`, `regtest`, none for main (`core:src/chainparamsbase.cpp:40-55`). At 32.1 a custom signet
 challenge still uses `signet/`; the `signet_<message start>` names of rbitcoin's adapter
 (`rbitcoin:scripts/core-functional/signet_datadir.py:55-62`) follow a later Core. Files in the net datadir:
 `bitcoind.pid`, `debug.log`, `settings.json`, `.cookie`, `.lock`, `wallets/`, `blocks/`, `chainstate/`,
 `indexes/`, `peers.dat`, `banlist.json`, `fee_estimates.dat`, `mempool.dat`, `anchors.dat`,
 `guisettings.ini.bak`; `bitcoin.conf` in the base datadir (`core:doc/files.md:27-76`). The blocks directory is
-`<-blocksdir or datadir>/<net>/blocks` (`core:src/common/args.cpp:298-321`).
+`<-blocksdir or datadir>/<net>/blocks` (`core:src/common/args.cpp:298-321`). A relative `-blocksdir` is relative
+to the current directory, not to the datadir (`core:src/common/args.cpp:308`), as a relative `-datadir` is
+(`core:src/common/args.cpp:343`). Asking for the blocks directory creates it (`core:src/common/args.cpp:319`); a
+`-blocksdir` that is not a directory is `Specified blocks directory "%s" does not exist.`
+(`core:src/init.cpp:998-1000`).
 
 ### 6.2 Ours
 
@@ -926,7 +956,7 @@ environment value: list environment variable names only.
 |---|---|---|
 | `core-version-text` | `bitcoind -version \| head -1`; same through the `bitcoin` wrapper (`bitcoin node -version`) | LA-002 first line, the last word |
 | `core-help-options` | `bitcoind -help-debug`; extract `^  -[a-z0-9-]+`; diff against §3's generated list (hidden options are compared with the `AddArg` calls instead) | LA-040, LA-045 |
-| `core-parse-errors` | `bitcoind -foo`; `bitcoind foo`; `bitcoind -datadir=$D/missing`; conf files holding `-x=1`, `rpcpassword=a#b`, `noprune`, `conf=x`, `reindex=1`, `bogus=1`, `[bogus]` | LA-001, LA-021, LA-022 texts and exit codes |
+| `core-parse-errors` | `bitcoind -foo`; `bitcoind foo`; `bitcoind -datadir=$D/missing`; `bitcoind -datadir=$D/missing foo`; `bitcoind -help -datadir=$D/missing`; `bitcoind -datadir=$D -help foo`; `bitcoind -help -datadir=$E` on an empty `$E`, then `ls -A $E`; conf files holding `-x=1`, `rpcpassword=a#b`, `noprune`, `conf=x`, `reindex=1`, `bogus=1`, `[bogus]` | LA-001, LA-002, LA-021, LA-022 texts, exit codes, the order of the failures, and what `-help` leaves in a fresh datadir |
 | `core-daemonwait` | `bitcoind -daemonwait`, then `bitcoin-cli stop`; again with `-pid=$D/none/x.pid` (fails inside init, after the fork) | LA-003 stdout, stderr, exit status |
 | `core-settings-before-lock` | start node A on `$D`; `sha256sum $D/regtest/settings.json`; start node B on `$D`; hash again | whether Core rewrites `settings.json` before the lock fails (D10) |
 | `core-lock-kind` | while A runs: `grep -F "$(stat -c %i $D/regtest/.lock)" /proc/locks` | POSIX vs FLOCK lock type on `.lock` and `blocks/.lock` |
@@ -999,3 +1029,12 @@ Nothing below is used as a normative fact; each is a reason a requirement names 
 19. Which of the fields LA-083 would check the node reports (`getnetworkinfo.networks[].proxy` and `reachable`,
     `localrelay`, `getblockchaininfo.pruned`, `getindexinfo`), and that Core's `localrelay` is false under
     `-blocksonly`.
+20. What Core's C++ library does where `InitConfig` leans on it, none of which is in Core's own source: the
+    text of a `std::filesystem` exception that `InitConfig` lets through as an error
+    (`core:src/common/init.cpp:116-118`), which `rbw-args` words as libstdc++ is known to
+    (`filesystem error: <what>: <strerror> [<path>]`); that a directory in the place of `settings.json` opens and
+    reads as an empty file, so that Core reports invalid JSON (`core:src/common/settings.cpp:79-92`); what
+    `fs::equivalent` answers in the ignored-`bitcoin.conf` check when one of the two files is missing
+    (`core:src/common/init.cpp:74`); and `lexically_normal` beyond the cases of Core's own tests
+    (`core:src/common/args.cpp:287`; `core:src/test/getarg_tests.cpp:288-398`). Written from knowledge of the
+    library, not from a compiler run; a differential against compiled Core settles them (`docs/m0-plan.md` §8).
