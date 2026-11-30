@@ -1,0 +1,61 @@
+# Test configurations: what the runner writes into Core's test/config.ini for a group of tests.
+#
+# Core's framework reads the [components] flags to decide which parts of a script run and which scripts skip
+# themselves. A script that skips itself has proved nothing, so the runner counts "Skipped" as not green.
+#
+# The wallet switch is not here: it belongs to the gate. M0's gates (G-a, G-b, G-c) run with ENABLE_WALLET=false,
+# M1 and later with true (conformance/inventory.toml, `gate`). A profile only adds what single tests need.
+#
+# client   "ours": CLIENT_NAME is the product's own name, which the launcher prints in -version and logs.
+#          "core": CLIENT_NAME is "Bitcoin Core", for scripts that compare it with the stock bitcoin-cli's own
+#          name (docs/m0-plan.md D8).
+# set      [components] flags that differ from the base below.
+# needs    what must be present in the guest; the runner refuses the profile without it.
+
+[base]
+ENABLE_BITCOIND = true
+ENABLE_CLI = true
+ENABLE_WALLET = false
+ENABLE_WALLET_TOOL = false
+BUILD_BITCOIN_TX = false
+ENABLE_BITCOIN_TX = false   # the same switch under its name in later trees
+ENABLE_BITCOIN_UTIL = false
+ENABLE_BITCOIN_CHAINSTATE = false
+BUILD_BENCH = false
+ENABLE_FUZZ_BINARY = false
+ENABLE_ZMQ = false
+ENABLE_EMBEDDED_ASMAP = false
+ENABLE_EXTERNAL_SIGNER = false
+ENABLE_USDT_TRACEPOINTS = false
+ENABLE_IPC = false
+BUILD_GUI = false
+
+[profile.default]
+client = "ours"
+
+[profile.corecli]
+client = "core"
+
+[profile.signer]
+client = "ours"
+set = { ENABLE_EXTERNAL_SIGNER = true }
+
+[profile.zmq]
+client = "ours"
+set = { ENABLE_ZMQ = true }
+needs = ["python-zmq"]
+
+[profile.previous-releases]
+client = "ours"
+needs = ["previous-releases"]
+
+[profile.wallet-tool]
+client = "ours"
+set = { ENABLE_WALLET_TOOL = true }
+needs = ["bitcoin-wallet"]
+
+# Not a product profile: the oracle run. Bitcoin Core's own release binaries under the same runner, so that a
+# later failure of ours can be told from a failure of the harness or the guest (conformance/baseline/).
+[profile.core-release]
+client = "core"
+set = { ENABLE_WALLET_TOOL = true, BUILD_BITCOIN_TX = true, ENABLE_BITCOIN_TX = true, ENABLE_BITCOIN_UTIL = true, ENABLE_EXTERNAL_SIGNER = true }

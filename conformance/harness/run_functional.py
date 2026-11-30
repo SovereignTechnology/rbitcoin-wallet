@@ -1,0 +1,356 @@
+#!/usr/bin/env python3
+"""Run Bitcoin Core's functional tests from one test tree against a set of binaries, per inventory row.
+
+Runs ONLY inside a throwaway VM (a lab guest or kata-run), never on a workstation. The Core tree is used
+read-only: an out-of-tree build directory with `test/functional` linked to the tree and a rendered
+`test/config.ini` is the layout Core's `test_runner.py` supports. Nothing of Core's is copied or edited
+(spec/09 CF-020).
+
+    run_functional.py --tree v32_1 --tree-dir CORE --bindir BIN --gate G-b --client-name NAME --out OUT
+    run_functional.py --tree v32_1 --tree-dir CORE --bindir BIN --name wallet_basic --wallet --out OUT
+
+Selection is the inventory's (conformance/tools/inventory.py). Rows are grouped by profile
+(conformance/harness/profiles.toml) and each group is one `test_runner.py` call.
+
+Result per row: `pass` only if every runner entry of the script passed. A script that skipped itself is
+`skipped`, which is not green. Against the inventory: a `run` row that is not `pass` is a REGRESSION and makes
+the exit status 1; a `skip` row is recorded as `xpass` or `xfail` (expected-fail mode: any test can be tried
+before its milestone, and three `xpass` in a row is the ratchet signal of CF-022).
+
+Writes OUT/summary.json, OUT/runner-<group>.log and OUT/results-<group>.csv. `--emit` also prints the summary,
+gzip and base64, between marker lines: the only way out of a guest whose sole output is its log.
+"""
+
+import argparse
+import base64
+import csv
+import gzip
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+import inventory as inv  # noqa: E402
+
+# Environment variables Core's framework reads for each binary (core:test/functional/test_framework/util.py:332).
+BINARIES = {
+    "bitcoind": "BITCOIND",
+    "bitcoin-cli": "BITCOINCLI",
+    "bitcoin-tx": "BITCOINTX",
+    "bitcoin-util": "BITCOINUTIL",
+    "bitcoin-wallet": "BITCOINWALLET",
+}
+BEGIN, END = "=== RBW-SUMMARY-BEGIN ===", "=== RBW-SUMMARY-END ==="
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def render_config(profiles, profile, *, wallet, client_name, tree_dir, build_dir):
+    """The text of test/config.ini for one profile (core:test/config.ini.in)."""
+    spec = profiles["profile"][profile]
+    components = dict(profiles["base"])
+    components["ENABLE_WALLET"] = wallet
+    components.update(spec.get("set", {}))
+    name = "Bitcoin Core" if spec["client"] == "core" else client_name
+    lines = [
+        "# Written by conformance/harness/run_functional.py. Not a product of Core's build.",
+        "[environment]",
+        f"CLIENT_NAME={name}",
+        "CLIENT_BUGREPORT=https://example.invalid/issues",
+        f"SRCDIR={tree_dir}",
+        f"BUILDDIR={build_dir}",
+        "EXEEXT=",
+        f"RPCAUTH={tree_dir}/share/rpcauth/rpcauth.py",
+        "",
+        "[components]",
+    ]
+    lines += [f"{key}={'true' if value else 'false'}" for key, value in components.items()]
+    return "\n".join(lines) + "\n"
+
+
+def unmet_needs(spec, args, binaries):
+    """Which of a profile's `needs` the guest lacks."""
+    missing = []
+    for need in spec.get("needs", []):
+        if need == "python-zmq":
+            try:
+                __import__("zmq")
+            except ImportError:
+                missing.append(need)
+        elif need == "previous-releases":
+            if not (args.previous_releases and Path(args.previous_releases).is_dir()):
+                missing.append(need)
+        elif need not in binaries:
+            missing.append(need)
+    return missing
+
+
+def prepare_build_dir(out, group, tree_dir, config_text):
+    build = out / "build" / group
+    test = build / "test"
+    test.mkdir(parents=True, exist_ok=True)
+    link = test / "functional"
+    if link.is_symlink() or link.exists():
+        link.unlink()
+    link.symlink_to(tree_dir / "test" / "functional")
+    (test / "config.ini").write_text(config_text, encoding="utf-8")
+    # Later trees load a module that Core's build renders from a template beside it.
+    template = tree_dir / "test" / "with_sanitizer_env.py.in"
+    if template.exists():
+        text = template.read_text(encoding="utf-8").replace("@PROJECT_SOURCE_DIR@", str(tree_dir))
+        (test / "with_sanitizer_env.py").write_text(text, encoding="utf-8")
+    return build
+
+
+def run_group(build, tokens, env, log_path, csv_path, args):
+    """One test_runner.py call. Returns its exit status and the wall time in seconds."""
+    cmd = [
+        sys.executable,
+        str(build / "test" / "functional" / "test_runner.py"),
+        f"--jobs={args.jobs}",
+        f"--timeout-factor={args.timeout_factor}",
+        f"--tmpdirprefix={args.tmpdirprefix}",
+        f"--resultsfile={csv_path}",
+        f"--combinedlogslen={args.combinedlogslen}",
+        *args.pass_arg,
+        *tokens,
+    ]
+    started = time.monotonic()
+    with open(log_path, "w", encoding="utf-8", errors="replace") as log:
+        proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, errors="replace", cwd=str(build))
+        for line in proc.stdout:
+            log.write(line)
+            # The runner prints one such line per finished test; the rest stays in the log file.
+            if ", Duration:" in line or line.startswith(("ALL ", "Runtime:", "WARNING")):
+                plain = re.sub(r"\x1b\[[0-9;]*m", "", line.rstrip())
+                print("  " + plain.encode("ascii", "replace").decode(), flush=True)
+        status = proc.wait()
+    return status, round(time.monotonic() - started, 1)
+
+
+def read_results(csv_path):
+    """Runner entry -> (status, seconds), from the runner's own results file."""
+    results = {}
+    if not csv_path.exists():
+        return results
+    with open(csv_path, newline="", encoding="utf-8") as f:
+        for row in csv.reader(f):
+            if len(row) >= 3 and row[0] not in ("test", "ALL"):
+                results[row[0]] = (row[1], row[2])
+    return results
+
+
+def row_result(row, results):
+    """`pass`, `fail`, `skipped` or `not-run` for one inventory row, and its runner entries."""
+    entries = {k: v for k, v in results.items() if k.split(" ")[0] == row["name"]}
+    if "variants" in row:
+        wanted = set(inv.runner_tokens(row))
+        entries = {k: v for k, v in entries.items() if k in wanted}
+    statuses = {status for status, _ in entries.values()}
+    if not entries:
+        result = "not-run"
+    elif "Failed" in statuses:
+        result = "fail"
+    elif "Skipped" in statuses:
+        result = "skipped"
+    elif statuses == {"Passed"}:
+        result = "pass"
+    else:
+        result = "fail"
+    return result, entries
+
+
+def keep_failure_logs(tmp_prefix, out, limit_lines):
+    """Core's framework leaves the directory of a failed test behind. Keep the tail of its own log."""
+    kept = {}
+    for log in sorted(Path(tmp_prefix).glob("test_runner_*/*/test_framework.log")):
+        test_dir = log.parent.name
+        if test_dir == "cache":
+            continue
+        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()[-limit_lines:]
+        dest = out / "failed" / test_dir
+        dest.mkdir(parents=True, exist_ok=True)
+        (dest / "test_framework.log.tail").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        kept[test_dir] = lines
+    return kept
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--tree", required=True, choices=inv.TREES)
+    ap.add_argument("--tree-dir", required=True, type=Path, help="Core checkout at the tree's pinned commit")
+    ap.add_argument("--bindir", type=Path, help="directory with bitcoind, bitcoin-cli and the other tools")
+    ap.add_argument("--bin", action="append", default=[], metavar="NAME=PATH", help="one binary, overrides --bindir")
+    ap.add_argument("--gate", choices=inv.GATES)
+    ap.add_argument("--name", action="append", default=[])
+    ap.add_argument("--scope", choices=("required", "run", "all"), default="required")
+    ap.add_argument("--skip-same", action="store_true")
+    wallet = ap.add_mutually_exclusive_group()
+    wallet.add_argument("--wallet", dest="wallet", action="store_true", default=None)
+    wallet.add_argument("--no-wallet", dest="wallet", action="store_false")
+    ap.add_argument("--client-name", default="Bitcoin Core", help="CLIENT_NAME for profiles with client = ours")
+    ap.add_argument("--force-profile", help="one profile for every row (the oracle run uses core-release)")
+    ap.add_argument("--previous-releases", help="directory of old Core releases (PREVIOUS_RELEASES_DIR)")
+    ap.add_argument("--out", required=True, type=Path)
+    ap.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1))
+    ap.add_argument("--timeout-factor", type=int, default=1)
+    # Short on purpose: unix socket paths under the test directories are limited to 108 bytes.
+    ap.add_argument("--tmpdirprefix", default="/tmp/f")
+    ap.add_argument("--combinedlogslen", type=int, default=0)
+    ap.add_argument("--pass-arg", action="append", default=[], help="passed through to test_runner.py")
+    ap.add_argument("--label", default="")
+    ap.add_argument("--emit", action="store_true", help="print the summary between marker lines")
+    ap.add_argument("--emit-logs", type=int, default=0, metavar="N",
+                    help="include the last N lines of each failed test's own log in the summary")
+    args = ap.parse_args()
+
+    pins = inv.load_toml(inv.PINS)
+    profiles = inv.load_toml(inv.PROFILES)
+    rows = inv.load_rows()
+    errors = inv.validate(rows, profiles["profile"])
+    if errors:
+        print("the inventory has errors; run conformance/tools/check_inventory.py", file=sys.stderr)
+        return 2
+    if args.wallet is None:
+        if args.gate is None:
+            ap.error("--wallet or --no-wallet is needed without --gate")
+        args.wallet = inv.gate_uses_wallet(args.gate)
+
+    tree_dir = args.tree_dir.resolve()
+    want = pins["tree"][args.tree]["commit"]
+    head = subprocess.run(["git", "-C", str(tree_dir), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    if head != want:
+        print(f"{tree_dir} is at {head or 'no commit'}, the pin of tree {args.tree} is {want}", file=sys.stderr)
+        return 2
+
+    binaries = {}
+    if args.bindir:
+        for name in BINARIES:
+            path = args.bindir.resolve() / name
+            if path.is_file():
+                binaries[name] = path
+    for item in args.bin:
+        name, _, path = item.partition("=")
+        if name not in BINARIES or not Path(path).is_file():
+            ap.error(f"--bin takes NAME=PATH with NAME one of {sorted(BINARIES)} and PATH a file")
+        binaries[name] = Path(path).resolve()
+    if "bitcoind" not in binaries:
+        ap.error("no bitcoind: give --bindir or --bin bitcoind=PATH")
+
+    try:
+        chosen = inv.select(rows, tree=args.tree, gate=args.gate, names=args.name,
+                            skip_same=args.skip_same, scope=args.scope)
+    except KeyError as exc:
+        print(f"no such test in the inventory: {exc.args[0]}", file=sys.stderr)
+        return 2
+    if not chosen:
+        print("nothing selected")
+        return 0
+
+    out = args.out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    Path(args.tmpdirprefix).mkdir(parents=True, exist_ok=True)
+
+    env = dict(os.environ)
+    for name, path in binaries.items():
+        env[BINARIES[name]] = str(path)
+    if args.previous_releases:
+        env["PREVIOUS_RELEASES_DIR"] = str(Path(args.previous_releases).resolve())
+
+    groups = {}
+    for row in chosen:
+        groups.setdefault(args.force_profile or row.get("profile", "default"), []).append(row)
+
+    summary = {
+        "schema": 1,
+        "label": args.label,
+        "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "tree": args.tree,
+        "tree_commit": want,
+        "wallet": args.wallet,
+        "client_name": args.client_name,
+        "jobs": args.jobs,
+        "timeout_factor": args.timeout_factor,
+        "binaries": {name: sha256_file(path) for name, path in sorted(binaries.items())},
+        "python": sys.version.split()[0],
+        "groups": {},
+        "tests": [],
+    }
+    regressions = 0
+    for profile, group_rows in sorted(groups.items()):
+        group = f"{args.tree}-{profile}-{'wallet' if args.wallet else 'nowallet'}"
+        spec = profiles["profile"][profile]
+        missing = unmet_needs(spec, args, binaries)
+        results, status, seconds = {}, None, 0.0
+        if missing:
+            print(f"== {group}: {len(group_rows)} tests NOT RUN, the guest lacks {', '.join(missing)}", flush=True)
+        else:
+            config = render_config(profiles, profile, wallet=args.wallet, client_name=args.client_name,
+                                   tree_dir=tree_dir, build_dir=out / "build" / group)
+            build = prepare_build_dir(out, group, tree_dir, config)
+            tokens = [t for row in group_rows for t in inv.runner_tokens(row)]
+            print(f"== {group}: {len(group_rows)} tests, jobs {args.jobs}", flush=True)
+            csv_path = out / f"results-{group}.csv"
+            status, seconds = run_group(build, tokens, env, out / f"runner-{group}.log", csv_path, args)
+            results = read_results(csv_path)
+        summary["groups"][group] = {"runner_exit": status, "seconds": seconds, "missing": missing}
+        for row in group_rows:
+            result, entries = row_result(row, results)
+            if missing:
+                result = "not-run"
+            if row["status"] == "run":
+                outcome = "ok" if result == "pass" else "REGRESSION"
+                regressions += outcome == "REGRESSION"
+            else:
+                outcome = "xpass" if result == "pass" else "xfail"
+            summary["tests"].append({
+                "name": row["name"],
+                "group": group,
+                "inventory": "run" if row["status"] == "run" else row["reason"],
+                "gate": row.get("gate"),
+                "upstream": row["upstream"],
+                "result": result,
+                "outcome": outcome,
+                "entries": {k: {"status": s, "seconds": t} for k, (s, t) in sorted(entries.items())},
+            })
+
+    kept = keep_failure_logs(args.tmpdirprefix, out, max(args.emit_logs, 400))
+    if args.emit_logs:
+        summary["failure_logs"] = {name: lines[-args.emit_logs:] for name, lines in kept.items()}
+
+    totals = {}
+    for t in summary["tests"]:
+        totals[t["result"]] = totals.get(t["result"], 0) + 1
+    summary["totals"] = totals
+    summary["regressions"] = regressions
+    (out / "summary.json").write_text(json.dumps(summary, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+
+    print(f"== {args.label or 'run'}: " + ", ".join(f"{k} {v}" for k, v in sorted(totals.items()))
+          + f"; regressions {regressions}")
+    for t in summary["tests"]:
+        if t["result"] != "pass":
+            print(f"   {t['result']:8} {t['name']}  ({t['inventory']}, {t['outcome']})")
+    if args.emit:
+        blob = base64.encodebytes(gzip.compress(json.dumps(summary, sort_keys=True).encode(), mtime=0)).decode()
+        print(BEGIN)
+        print(blob, end="")
+        print(END, flush=True)
+    shutil.rmtree(out / "build", ignore_errors=True)
+    return 1 if regressions else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

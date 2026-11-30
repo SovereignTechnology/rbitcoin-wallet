@@ -25,6 +25,7 @@ ci)
     bash tools/check-deps.sh
     step "spec tools"
     python3 conformance/tools/check_probes.py
+    python3 conformance/tools/check_inventory.py
     ;;
 quick)
     [[ $# -gt 0 ]] || { echo "usage: tools/check.sh quick <crate>..." >&2; exit 2; }

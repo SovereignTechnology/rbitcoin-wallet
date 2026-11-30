@@ -1,0 +1,2684 @@
+# One row per Bitcoin Core functional test script, in either of the two test trees (spec/09 CF-021, CF-026).
+# Hand-kept. Checked by conformance/tools/check_inventory.py; read by select_tests.py and the runner.
+#
+# name       the script, as Core's test_runner.py names it
+# upstream   rbitcoin's own classification at pins.toml [rbitcoin] inventory_commit: "run", its skip reason, or
+#            "run-on-stand-in" for the two wallet tests it runs on a test-only wallet; "absent" if not in its tree
+# trees      which tree has the script: "v32_1" (the gates) and "nodepin" (goal G9's count)
+# same       the script is byte-identical in both trees, so one run covers both
+# profile    extra test configuration, see conformance/harness/profiles.toml (default: none)
+# status     "run": must be green, the ratchet of CF-022 applies. "skip": not required
+# reason     for a skip, from the closed list of CF-024: not-yet, node-gap, node-dialect, pin-skew, core-tool,
+#            previous-releases, legacy-wallet, harness, gui
+# gate       for run and not-yet: the first gate that requires a pass (G-a, G-b, G-c = M0's three; M1 to M4).
+#            A gate runs every row of its own and of all earlier gates. G-a to G-c run with no wallet compiled
+#            into the test configuration, M1 and later with one
+# milestone  only where it differs from the gate: the milestone at which the WHOLE script is green with a wallet
+# tree_skip  a closed reason that applies in one tree only, e.g. { nodepin = "pin-skew" }
+# needs      what the script needs beyond the gate's ordinary scope
+# note       why; a note starting "upstream skip:" is rbitcoin's classification carried over, not yet re-read
+#            against the script by us. Each such row is re-read when its area is built (S26)
+
+schema = 1
+
+[[test]]
+name = "combine_logs.py"
+upstream = "harness"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "harness"
+note = "upstream skip: harness"
+
+[[test]]
+name = "create_cache.py"
+upstream = "harness"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "harness"
+note = "upstream skip: harness"
+
+[[test]]
+name = "example_test.py"
+upstream = "harness"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "harness"
+note = "upstream skip: harness"
+
+[[test]]
+name = "feature_abortnode.py"
+upstream = "core-log"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-log: DisconnectTip warn (shipped)"
+
+[[test]]
+name = "feature_addrman.py"
+upstream = "core-net-policy"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-net-policy"
+
+[[test]]
+name = "feature_anchors.py"
+upstream = "core-net-policy"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-net-policy"
+
+[[test]]
+name = "feature_asmap.py"
+upstream = "core-net-policy"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-net-policy"
+
+[[test]]
+name = "feature_assumeutxo.py"
+upstream = "no-utxo-set"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: no-utxo-set: none (no UTXO snapshot)"
+
+[[test]]
+name = "feature_assumevalid.py"
+upstream = "core-log"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-log: core_analogs::analog_milestone_and_mempool_persist"
+
+[[test]]
+name = "feature_bind_extra.py"
+upstream = "core-net-policy"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-net-policy"
+
+[[test]]
+name = "feature_bind_port_discover.py"
+upstream = "core-net-policy"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-net-policy"
+
+[[test]]
+name = "feature_bind_port_externalip.py"
+upstream = "core-net-policy"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-net-policy"
+
+[[test]]
+name = "feature_bip68_sequence.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "feature_block.py"
+upstream = "rpc-missing"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: rpc-missing: follow-up: large P2P block / RPC surface"
+
+[[test]]
+name = "feature_blocksdir.py"
+upstream = "no-prune"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: no-prune: none (no blk*.dat / -blocksdir product)"
+
+[[test]]
+name = "feature_blocksxor.py"
+upstream = "no-prune"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: no-prune: none"
+
+[[test]]
+name = "feature_chain_tiebreaks.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "feature_cltv.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "feature_coinstatsindex.py"
+upstream = "no-utxo-set"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: no-utxo-set: none"
+
+[[test]]
+name = "feature_coinstatsindex_compatibility.py"
+upstream = "no-utxo-set"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: no-utxo-set: none"
+
+[[test]]
+name = "feature_config_args.py"
+upstream = "core-log"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "asserts Core-internal log lines (`SetNetworkActive:`, seed-thread messages) and `-networkactive`; it cannot pass whole. Its option rules are covered by `rbw-args`' ported oracles"
+
+[[test]]
+name = "feature_csv_activation.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "feature_dbcrash.py"
+upstream = "core-internal"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-internal: crash-recovery / HWM publish tests"
+
+[[test]]
+name = "feature_dersig.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "feature_dirsymlinks.py"
+upstream = "core-internal"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-internal: none (store/ is not Core blocks+chainstate)"
+
+[[test]]
+name = "feature_discover.py"
+upstream = "core-net-policy"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-net-policy"
+
+[[test]]
+name = "feature_fastprune.py"
+upstream = "no-prune"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: no-prune: historical getblock/reconstruct always available"
+
+[[test]]
+name = "feature_fee_estimation.py"
+upstream = "core-log"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-log"
+
+[[test]]
+name = "feature_filelock.py"
+upstream = "harness"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+note = "the launcher's datadir lock and the wallet directory lock"
+
+[[test]]
+name = "feature_framework_miniwallet.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "feature_framework_startup_failures.py"
+upstream = "harness"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "harness"
+note = "upstream skip: harness"
+
+[[test]]
+name = "feature_framework_testshell.py"
+upstream = "harness"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "harness"
+note = "upstream skip: harness"
+
+[[test]]
+name = "feature_framework_unit_tests.py"
+upstream = "harness"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "harness"
+note = "upstream skip: harness"
+
+[[test]]
+name = "feature_help.py"
+upstream = "harness"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-a"
+note = "the launcher's `-help` and `-version`"
+
+[[test]]
+name = "feature_includeconf.py"
+upstream = "core-internal"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-a"
+note = "the launcher's configuration reader (`rbw-args`)"
+
+[[test]]
+name = "feature_index_prune.py"
+upstream = "no-prune"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: no-prune: historical getblock/reconstruct always available"
+
+[[test]]
+name = "feature_init.py"
+upstream = "core-internal"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-internal: SIGTERM flush / mid-confirm crash"
+
+[[test]]
+name = "feature_io_errors.py"
+upstream = "core-internal"
+trees = ["nodepin"]
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-internal: none (renames blk00000.dat and asserts txindex read errors)"
+
+[[test]]
+name = "feature_loadblock.py"
+upstream = "core-internal"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-internal: none (bootstrap.dat)"
+
+[[test]]
+name = "feature_logging.py"
+upstream = "core-internal"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+note = "no gate names it yet; asserts `debug.log` options the launcher owns and Core's category names"
+
+[[test]]
+name = "feature_maxtipage.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "feature_maxuploadtarget.py"
+upstream = "core-net-policy"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-net-policy: no BIP37 bloom; script restarts with -peerbloomfilters (upload-target later)"
+
+[[test]]
+name = "feature_minchainwork.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "feature_notifications.py"
+upstream = "rpc-missing"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M2"
+note = "`-walletnotify`, `-blocknotify`, `-alertnotify`, `-shutdownnotify`"
+
+[[test]]
+name = "feature_nulldummy.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "feature_port.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+note = "kept on the node's own \"listening on\" line (docs/m0-plan.md D6)"
+
+[[test]]
+name = "feature_posix_fs_permissions.py"
+upstream = "core-internal"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-internal: none"
+
+[[test]]
+name = "feature_presegwit_node_upgrade.py"
+upstream = "core-internal"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-internal: none"
+
+[[test]]
+name = "feature_proxy.py"
+upstream = "core-net-policy"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-net-policy"
+
+[[test]]
+name = "feature_prune_stale_fork.py"
+upstream = "no-prune"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: no-prune: none"
+
+[[test]]
+name = "feature_pruning.py"
+upstream = "no-prune"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: no-prune: historical getblock/reconstruct always available"
+
+[[test]]
+name = "feature_rbf.py"
+upstream = "policy-libre"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: policy-libre"
+
+[[test]]
+name = "feature_reindex.py"
+upstream = "core-internal"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-internal: core_analogs::analog_reconstruct_after_lost_head"
+
+[[test]]
+name = "feature_reindex_init.py"
+upstream = "core-internal"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-internal: core_analogs::analog_reconstruct_after_lost_head"
+
+[[test]]
+name = "feature_reindex_readonly.py"
+upstream = "core-internal"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-internal: core_analogs::analog_reconstruct_after_lost_head"
+
+[[test]]
+name = "feature_remove_pruned_files_on_startup.py"
+upstream = "no-prune"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: no-prune: none"
+
+[[test]]
+name = "feature_segwit.py"
+upstream = "rpc-missing"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: rpc-missing: follow-up: large segwit activation"
+
+[[test]]
+name = "feature_settings.py"
+upstream = "core-internal"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+note = "the launcher's `settings.json`"
+
+[[test]]
+name = "feature_shutdown.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-a"
+
+[[test]]
+name = "feature_signet.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+tree_skip = { nodepin = "pin-skew" }
+note = "the v32.1 script asserts only the signet magic log line (docs/m0-plan.md D6); the node-pin script asserts `signet_<message start>` datadirs and a client hint that 32.1 does not have"
+
+[[test]]
+name = "feature_startupnotify.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+note = "needs the launcher's `-startupnotify` (S23)"
+
+[[test]]
+name = "feature_taproot.py"
+upstream = "rpc-missing"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: rpc-missing: follow-up: taproot activation + generate"
+
+[[test]]
+name = "feature_torcontrol.py"
+upstream = "core-net-policy"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-net-policy"
+
+[[test]]
+name = "feature_txindex_compatibility.py"
+upstream = "prev-release"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "previous-releases"
+note = "upstream skip: prev-release"
+
+[[test]]
+name = "feature_uacomment.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-a"
+
+[[test]]
+name = "feature_unsupported_utxo_db.py"
+upstream = "no-utxo-set"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: no-utxo-set: schema refuse / seqsigwit.reloc mismatch"
+
+[[test]]
+name = "feature_utxo_abort_on_error.py"
+upstream = "no-utxo-set"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: no-utxo-set: none"
+
+[[test]]
+name = "feature_utxo_set_hash.py"
+upstream = "no-utxo-set"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: no-utxo-set: none"
+
+[[test]]
+name = "feature_versionbits_warning.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+note = "needs the launcher's `-alertnotify` (S23)"
+
+[[test]]
+name = "interface_bitcoin_cli.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+profile = "corecli"
+status = "skip"
+reason = "not-yet"
+gate = "G-a"
+milestone = "M1"
+needs = "gate G-a runs it with no wallet compiled in and the stock client; whole at M1: wallet encryption"
+
+[[test]]
+name = "interface_gui.py"
+upstream = "no-qt"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "gui"
+note = "upstream skip: no-qt"
+
+[[test]]
+name = "interface_http.py"
+upstream = "rpc-missing"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+note = "asserts Core's own HTTP server (docs/m0-plan.md D2) and needs `-rest` forwarded (D11)"
+
+[[test]]
+name = "interface_ipc.py"
+upstream = "no-ipc"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: no-ipc"
+
+[[test]]
+name = "interface_ipc_cli.py"
+upstream = "no-ipc"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: no-ipc"
+
+[[test]]
+name = "interface_ipc_init.py"
+upstream = "no-ipc"
+trees = ["nodepin"]
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: no-ipc"
+
+[[test]]
+name = "interface_ipc_mining.py"
+upstream = "no-ipc"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: no-ipc"
+
+[[test]]
+name = "interface_rest.py"
+upstream = "no-core-rest"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: no-core-rest"
+
+[[test]]
+name = "interface_rpc.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "G-a"
+
+[[test]]
+name = "interface_usdt_coinselection.py"
+upstream = "core-internal"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-internal: none"
+
+[[test]]
+name = "interface_usdt_mempool.py"
+upstream = "core-internal"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-internal: none"
+
+[[test]]
+name = "interface_usdt_net.py"
+upstream = "core-internal"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-internal: none"
+
+[[test]]
+name = "interface_usdt_utxocache.py"
+upstream = "core-internal"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-internal: none"
+
+[[test]]
+name = "interface_usdt_validation.py"
+upstream = "core-internal"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-internal: none"
+
+[[test]]
+name = "interface_zmq.py"
+upstream = "no-zmq"
+trees = ["v32_1", "nodepin"]
+same = false
+profile = "zmq"
+status = "skip"
+reason = "not-yet"
+gate = "M3"
+note = "with the ZMQ publisher (`10`, M3)"
+
+[[test]]
+name = "mempool_accept.py"
+upstream = "rpc-dialect"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: rpc-dialect: official: after incrementalrelayfee, testmempoolaccept(rawtxs='ff00baar') is -32602 'rawtxs array required' not -3 'JSON value of type string is not of expected type array' (mempool_accept.py:98); array junk hex ['ff00baar'] is -22 TX decode failed. Core type-check / reject-reason zoo later. -permitbaremultisig is shim-ignored (Libre has no Core IsStandard bare-multisig gate)."
+
+[[test]]
+name = "mempool_accept_wtxid.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "mempool_cluster.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "mempool_compatibility.py"
+upstream = "rpc-missing"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: rpc-missing: none (Core mempool.dat bytes)"
+
+[[test]]
+name = "mempool_datacarrier.py"
+upstream = "policy-libre"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: policy-libre"
+
+[[test]]
+name = "mempool_dust.py"
+upstream = "policy-libre"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: policy-libre"
+
+[[test]]
+name = "mempool_ephemeral_dust.py"
+upstream = "rpc-dialect"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: rpc-dialect: ephemeral dust shipped (#1407); multi-tx testmempoolaccept calls the child of a failed parent missing-inputs, so the harness blanks the parent row; reject text lacks Core details (dust, missing-ephemeral-spends, unspent-dust); a reorg does not put a 0-fee dust parent back"
+
+[[test]]
+name = "mempool_expiry.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "mempool_limit.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "mempool_package_limits.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+note = "upstream passes through its adapter's `testmempoolaccept` reply rewrites; expected `node-dialect` unless experiment E1 shows otherwise"
+
+[[test]]
+name = "mempool_package_rbf.py"
+upstream = "rpc-missing"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: rpc-missing: follow-up: package RBF"
+
+[[test]]
+name = "mempool_packages.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "mempool_persist.py"
+upstream = "rpc-dialect"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: rpc-dialect: core_analogs::analog_milestone_and_mempool_persist"
+
+[[test]]
+name = "mempool_reorg.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "mempool_resurrect.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "mempool_sigoplimit.py"
+upstream = "rpc-missing"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: rpc-missing: follow-up: sigops"
+
+[[test]]
+name = "mempool_spend_coinbase.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "mempool_truc.py"
+upstream = "rpc-dialect"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: rpc-dialect: TRUC and sibling eviction shipped; no Core package-level TRUC check (package_msg, package-error), reject text lacks Core details, reorg re-add still checks TRUC"
+
+[[test]]
+name = "mempool_unbroadcast.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "mempool_updatefromblock.py"
+upstream = "rpc-missing"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: rpc-missing: follow-up: reorg package"
+
+[[test]]
+name = "mining_basic.py"
+upstream = "rpc-dialect"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: rpc-dialect: official: test_block_max_weight getrawmempool() is 1 not 0 (mining_basic.py:296); submitheader/sigops/blockmintxfee shipped; -blockmaxweight/-blockreservedweight/prune not this wave"
+
+[[test]]
+name = "mining_getblocktemplate_longpoll.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "mining_mainnet.py"
+upstream = "no-mining-product"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: no-mining-product"
+
+[[test]]
+name = "mining_prioritisetransaction.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "mining_template_verification.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+note = "may depend on the adapter's reply rewrites; experiment E1 decides"
+
+[[test]]
+name = "p2p_1p1c_network.py"
+upstream = "rpc-missing"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: rpc-missing: follow-up: 1p1c + generate + addconnection"
+
+[[test]]
+name = "p2p_add_connections.py"
+upstream = "v1-only"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: v1-only: inbound/outbound/feeler v2 green; last VersionSender is advertise_v2=false"
+
+[[test]]
+name = "p2p_addr_relay.py"
+upstream = "core-log"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-log"
+
+[[test]]
+name = "p2p_addr_selfannouncement.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "p2p_addrfetch.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "p2p_addrv2_relay.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "p2p_bip434_feature.py"
+upstream = "core-net-policy"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-net-policy: no BIP434 FEATURE negotiation"
+
+[[test]]
+name = "p2p_block_sync.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "p2p_block_times.py"
+upstream = "run"
+trees = ["nodepin"]
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "p2p_blockfilters.py"
+upstream = "core-log"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-log"
+
+[[test]]
+name = "p2p_blocksonly.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "p2p_compactblocks.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "p2p_compactblocks_blocksonly.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "p2p_compactblocks_hb.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "p2p_connection_limits.py"
+upstream = "core-net-policy"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-net-policy: fills the two inbound slots using BIP37 filterload peers"
+
+[[test]]
+name = "p2p_disconnect_ban.py"
+upstream = "core-net-policy"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-net-policy"
+
+[[test]]
+name = "p2p_dns_seeds.py"
+upstream = "core-net-policy"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-net-policy"
+
+[[test]]
+name = "p2p_eviction.py"
+upstream = "core-net-policy"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-net-policy: Core SelectNodeToEvict protects and selects as in eviction::each_fixed_protect_keeps_its_cohort and half_the_rest_is_kept_by_uptime. The skip predates that port and the script has not been run against it."
+
+[[test]]
+name = "p2p_feefilter.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "p2p_filter.py"
+upstream = "core-net-policy"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-net-policy: no BIP37 bloom (filter*/mempool disconnect only; Core -peerbloomfilters=1 not offered)"
+
+[[test]]
+name = "p2p_fingerprint.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "p2p_getaddr_caching.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "p2p_getdata.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "p2p_handshake.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "p2p_headers_sync_with_minchainwork.py"
+upstream = "core-log"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-log: official: after ignore/sync height=14 + node3 headers-only + 15-block node1 sync, generatetoaddress of ~2032 blocks timed out at 120s (p2p_headers_sync_with_minchainwork.py:112); 4110-block reorg + presynced_headers later"
+
+[[test]]
+name = "p2p_i2p_ports.py"
+upstream = "core-net-policy"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-net-policy"
+
+[[test]]
+name = "p2p_i2p_sessions.py"
+upstream = "core-net-policy"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-net-policy"
+
+[[test]]
+name = "p2p_ibd_stalling.py"
+upstream = "core-log"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-log"
+
+[[test]]
+name = "p2p_ibd_txrelay.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "p2p_initial_headers_sync.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "p2p_invalid_block.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = false
+variants = ["--v2transport"]
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+note = "the node speaks BIP324 v2 only; as upstream does, only the runner's `--v2transport` entry is run, not its `--v1transport` twin"
+
+[[test]]
+name = "p2p_invalid_locator.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "p2p_invalid_messages.py"
+upstream = "core-net-policy"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-net-policy: official: test_addrv2_empty missing 'received: addrv2 (0 bytes)' / ProcessMessages Exception / 'end of data'; then addrv2 zoo + oversized inv/headers; resource_exhaustion is v1-only"
+
+[[test]]
+name = "p2p_invalid_tx.py"
+upstream = "core-log"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-log"
+
+[[test]]
+name = "p2p_leak.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "p2p_leak_tx.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+variants = ["--v2transport"]
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+note = "the node speaks BIP324 v2 only; as upstream does, only the runner's `--v2transport` entry is run, not its `--v1transport` twin"
+
+[[test]]
+name = "p2p_message_capture.py"
+upstream = "core-internal"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-internal: none"
+
+[[test]]
+name = "p2p_mutated_blocks.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "p2p_net_deadlock.py"
+upstream = "rpc-missing"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: rpc-missing: follow-up: net deadlock harness"
+
+[[test]]
+name = "p2p_nobloomfilter_messages.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "p2p_node_network_limited.py"
+upstream = "no-prune"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: no-prune: historical reconstruct serve (no prune)"
+
+[[test]]
+name = "p2p_opportunistic_1p1c.py"
+upstream = "core-net-policy"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-net-policy: peer 1p1c is for anchor parents only (#1407); no reconsiderable-reject filter on a re-announced low-fee parent"
+
+[[test]]
+name = "p2p_orphan_handling.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "p2p_outbound_eviction.py"
+upstream = "rpc-missing"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: rpc-missing: follow-up: outbound eviction"
+
+[[test]]
+name = "p2p_permissions.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "p2p_ping.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "p2p_ping_ibd.py"
+upstream = "core-net-policy"
+trees = ["nodepin"]
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-net-policy: no -maxsendbuffer; the script starts the node with -maxsendbuffer=1"
+
+[[test]]
+name = "p2p_private_broadcast.py"
+upstream = "core-log"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-log"
+
+[[test]]
+name = "p2p_private_broadcast_cap.py"
+upstream = "core-net-policy"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-net-policy: no -privatebroadcast queue"
+
+[[test]]
+name = "p2p_private_broadcast_completion.py"
+upstream = "core-net-policy"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-net-policy: no -privatebroadcast"
+
+[[test]]
+name = "p2p_private_broadcast_retry_v1.py"
+upstream = "v1-only"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: v1-only"
+
+[[test]]
+name = "p2p_seednode.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "p2p_segwit.py"
+upstream = "core-log"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-log"
+
+[[test]]
+name = "p2p_sendheaders.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "p2p_sendtxrcncl.py"
+upstream = "core-net-policy"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-net-policy: no BIP37 bloom; script uses -peerbloomfilters with txreconciliation"
+
+[[test]]
+name = "p2p_timeouts.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+variants = ["--v2transport"]
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+note = "the node speaks BIP324 v2 only; as upstream does, only the runner's `--v2transport` entry is run, not its `--v1transport` twin"
+
+[[test]]
+name = "p2p_tx_download.py"
+upstream = "rpc-missing"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: rpc-missing: follow-up: tx download"
+
+[[test]]
+name = "p2p_tx_privacy.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "p2p_tx_relay_rate_limit.py"
+upstream = "rpc-missing"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: rpc-missing: no -txsendrate and no getnetworkinfo.inv_buckets"
+
+[[test]]
+name = "p2p_unrequested_blocks.py"
+upstream = "core-log"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-log: official: after reorg-to-290, wait_for_disconnect on immature-coinbase block_291 (p2p_unrequested_blocks.py:275); then invalid-chain header + node1 sync"
+
+[[test]]
+name = "p2p_v2_encrypted.py"
+upstream = "rpc-missing"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: rpc-missing: follow-up: v2 encrypted (we force v2)"
+
+[[test]]
+name = "p2p_v2_misbehaving.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "p2p_v2_transport.py"
+upstream = "core-log"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-log"
+
+[[test]]
+name = "rpc_bind.py"
+upstream = "core-net-policy"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+note = "no gate names it yet; `-rpcbind` and `-rpcallowip` are edge work (S11). Needs a non-loopback interface in the guest"
+
+[[test]]
+name = "rpc_blockchain.py"
+upstream = "rpc-dialect"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: rpc-dialect: official: getblockchaininfo missing 'time' (rpc_blockchain.py:157); time+mediantime now shipped; prune keys / muhash / getchaintxstats still later"
+
+[[test]]
+name = "rpc_createmultisig.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "rpc_decodescript.py"
+upstream = "rpc-dialect"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: rpc-dialect: node decodescript/decoderawtransaction; segwit.desc infers no miniscript beyond multi"
+
+[[test]]
+name = "rpc_deprecated.py"
+upstream = "core-internal"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+note = "no gate names it yet"
+
+[[test]]
+name = "rpc_deriveaddresses.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-c"
+
+[[test]]
+name = "rpc_dumptxoutset.py"
+upstream = "no-utxo-set"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: no-utxo-set: none"
+
+[[test]]
+name = "rpc_echo_payload.py"
+upstream = "rpc-dialect"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: rpc-dialect: echo is shipped; the script requires Core -rpcworkqueue 503 text"
+
+[[test]]
+name = "rpc_estimatefee.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "rpc_generate.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+note = "upstream passes through its adapter's `generateblock` reply rewrite; expected `node-dialect` unless experiment E1 shows otherwise"
+
+[[test]]
+name = "rpc_getblockfilter.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "rpc_getblockfrompeer.py"
+upstream = "rpc-missing"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: rpc-missing: official: Method not found: getblockfrompeer (rpc_getblockfrompeer.py:69); headers-only competing tip shipped; prune fetch later"
+
+[[test]]
+name = "rpc_getblockstats.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-dialect"
+note = "the script moves `blocks/blk00000.dat`, a Core storage file the node does not have; upstream passes because its adapter creates a dummy file (docs/m0-plan.md D6)"
+
+[[test]]
+name = "rpc_getchaintips.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "rpc_getdescriptoractivity.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M2"
+
+[[test]]
+name = "rpc_getdescriptorinfo.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-c"
+
+[[test]]
+name = "rpc_gettxspendingprevout.py"
+upstream = "rpc-dialect"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: rpc-dialect: gettxspendingprevout shipped; Core field/error zoo"
+
+[[test]]
+name = "rpc_help.py"
+upstream = "rpc-dialect"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-a"
+note = "the front's own `help`; needs `ENABLE_ZMQ=true` in the test configuration for the Zmq category"
+
+[[test]]
+name = "rpc_invalid_address_message.py"
+upstream = "rpc-dialect"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: rpc-dialect: node validateaddress subset (isvalid only; no error / error_locations)"
+
+[[test]]
+name = "rpc_invalidateblock.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "rpc_misc.py"
+upstream = "core-internal"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-internal: will not add echo crash switch, locked-page getmemoryinfo, or logging() qt toggle"
+
+[[test]]
+name = "rpc_named_arguments.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-a"
+
+[[test]]
+name = "rpc_net.py"
+upstream = "core-net-policy"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-net-policy: official: dual-connect getconnectioncount + last_block/last_transaction/minfeefilter/manual/help shipped; getpeerinfo before version: v1 magic mismatch (rpc_net.py:138 add_p2p_connection send_version=False); v2 wait_for_new_peer (pre-version session); addrman/setnetworkactive later"
+
+[[test]]
+name = "rpc_openrpc.py"
+upstream = "rpc-missing"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: rpc-missing: no getopenrpcinfo"
+
+[[test]]
+name = "rpc_orphans.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "rpc_packages.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+note = "upstream passes through its adapter's `testmempoolaccept` reply rewrites; expected `node-dialect` unless experiment E1 shows otherwise"
+
+[[test]]
+name = "rpc_preciousblock.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+
+[[test]]
+name = "rpc_psbt.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M3"
+needs = "non-wallet parts are an M0 gate; the whole script needs wallet PSBT signing and encryption"
+
+[[test]]
+name = "rpc_rawtransaction.py"
+upstream = "rpc-dialect"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "G-c"
+note = "in gate G-c only if green (docs/m0-plan.md D12): the node serves `getrawtransaction` without `-txindex`, which the script may assert against"
+
+[[test]]
+name = "rpc_scanblocks.py"
+upstream = "no-utxo-set"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-gap"
+note = "upstream skip: no-utxo-set: none"
+
+[[test]]
+name = "rpc_scantxoutset.py"
+upstream = "no-utxo-set"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M2"
+note = "the whole of `scantxoutset`, descriptors included (M0 answers the forms Core's test wallet uses)"
+
+[[test]]
+name = "rpc_setban.py"
+upstream = "core-net-policy"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: core-net-policy"
+
+[[test]]
+name = "rpc_signer.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+profile = "signer"
+status = "skip"
+reason = "not-yet"
+gate = "M3"
+needs = "external signer"
+
+[[test]]
+name = "rpc_signmessagewithprivkey.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-c"
+
+[[test]]
+name = "rpc_signrawtransactionwithkey.py"
+upstream = "no-utxo-set"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-c"
+note = "`signrawtransactionwithkey` and `scantxoutset` with a `sh(wsh(multi()))` descriptor"
+
+[[test]]
+name = "rpc_txoutproof.py"
+upstream = "no-utxo-set"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+note = "`gettxoutproof` and `verifytxoutproof` (S21)"
+
+[[test]]
+name = "rpc_uptime.py"
+upstream = "run"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-a"
+
+[[test]]
+name = "rpc_users.py"
+upstream = "core-log"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "G-a"
+note = "the front's own authentication; asserts Core's log lines for failed logins"
+
+[[test]]
+name = "rpc_validateaddress.py"
+upstream = "rpc-dialect"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "node-dialect"
+note = "upstream skip: rpc-dialect: node happy-path subset (isvalid only; no error / error_locations)"
+
+[[test]]
+name = "rpc_whitelist.py"
+upstream = "core-net-policy"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "G-a"
+note = "the front's own `-rpcwhitelist`"
+
+[[test]]
+name = "test_runner.py"
+upstream = "harness"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "harness"
+note = "upstream skip: harness"
+
+[[test]]
+name = "tool_bench_sanity_check.py"
+upstream = "no-tool"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "core-tool"
+note = "upstream skip: no-tool"
+
+[[test]]
+name = "tool_bitcoin.py"
+upstream = "no-tool"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "core-tool"
+note = "upstream skip: no-tool"
+
+[[test]]
+name = "tool_bitcoin_chainstate.py"
+upstream = "no-tool"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "core-tool"
+note = "upstream skip: no-tool"
+
+[[test]]
+name = "tool_rpcauth.py"
+upstream = "no-tool"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-a"
+note = "starts no daemon: it tests Core's `share/rpcauth/rpcauth.py`; green as soon as the runner exists"
+
+[[test]]
+name = "tool_signet_miner.py"
+upstream = "no-tool"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "core-tool"
+note = "upstream skip: no-tool"
+
+[[test]]
+name = "tool_utils.py"
+upstream = "no-tool"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "core-tool"
+note = "upstream skip: no-tool"
+
+[[test]]
+name = "tool_utxo_to_sqlite.py"
+upstream = "no-tool"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "core-tool"
+note = "upstream skip: no-tool"
+
+[[test]]
+name = "tool_wallet.py"
+upstream = "no-tool"
+trees = ["v32_1", "nodepin"]
+same = false
+profile = "wallet-tool"
+status = "skip"
+reason = "not-yet"
+gate = "M3"
+note = "needs a `bitcoin-wallet` tool of ours (`info`, `dump`, `createfromdump`); no step plans one yet"
+
+[[test]]
+name = "wallet_abandonconflict.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+
+[[test]]
+name = "wallet_address_types.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+
+[[test]]
+name = "wallet_anchor.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M3"
+
+[[test]]
+name = "wallet_ancient_migration.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+profile = "previous-releases"
+status = "skip"
+reason = "not-yet"
+gate = "M4"
+needs = "Core 0.14.3 binary from previous releases; BDB reader; `migratewallet`"
+
+[[test]]
+name = "wallet_assumeutxo.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "node-gap"
+note = "needs `dumptxoutset` and `loadtxoutset`; rbitcoin keeps no UTXO set and has no snapshot load (its own inventory skips `feature_assumeutxo.py` as `no-utxo-set`)"
+
+[[test]]
+name = "wallet_avoid_mixing_output_types.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M2"
+needs = "`-txindex` accepted"
+
+[[test]]
+name = "wallet_avoidreuse.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M2"
+
+[[test]]
+name = "wallet_backup.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M3"
+needs = "asserts Core's pruned-wallet load error text"
+
+[[test]]
+name = "wallet_backwards_compatibility.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+profile = "previous-releases"
+status = "skip"
+reason = "not-yet"
+gate = "M4"
+needs = "nine previous releases as peer nodes; `migratewallet`"
+
+[[test]]
+name = "wallet_balance.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+
+[[test]]
+name = "wallet_basic.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+needs = "its last section restarts every node with `-reindex`: the launcher must accept it and the wallet must rescan (07, option table)"
+
+[[test]]
+name = "wallet_blank.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+needs = "wallet encryption"
+
+[[test]]
+name = "wallet_bumpfee.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M3"
+
+[[test]]
+name = "wallet_change_address.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+
+[[test]]
+name = "wallet_coinbase_category.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+
+[[test]]
+name = "wallet_conflicts.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+
+[[test]]
+name = "wallet_create_tx.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+
+[[test]]
+name = "wallet_createwallet.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+needs = "wallet encryption"
+
+[[test]]
+name = "wallet_createwalletdescriptor.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M3"
+
+[[test]]
+name = "wallet_crosschain.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M3"
+needs = "`-prune=550` mapped (decided 2026-11-26)"
+
+[[test]]
+name = "wallet_deprecated_rbf.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M3"
+
+[[test]]
+name = "wallet_derivehdkey.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M3"
+
+[[test]]
+name = "wallet_descriptor.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+needs = "wallet encryption"
+
+[[test]]
+name = "wallet_disable.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "G-b"
+needs = "no wallet code: `-disablewallet`, `-32601` for `getwalletinfo`, `validateaddress` (gate G-b)"
+
+[[test]]
+name = "wallet_encryption.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+
+[[test]]
+name = "wallet_exported_watchonly.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M2"
+
+[[test]]
+name = "wallet_fallbackfee.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+
+[[test]]
+name = "wallet_fast_rescan.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+
+[[test]]
+name = "wallet_fundrawtransaction.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+needs = "wallet encryption"
+
+[[test]]
+name = "wallet_gethdkeys.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M3"
+
+[[test]]
+name = "wallet_groups.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M2"
+
+[[test]]
+name = "wallet_hd.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M3"
+
+[[test]]
+name = "wallet_importdescriptors.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+needs = "wallet encryption"
+
+[[test]]
+name = "wallet_importprunedfunds.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M2"
+
+[[test]]
+name = "wallet_keypool.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+needs = "wallet encryption"
+
+[[test]]
+name = "wallet_keypool_topup.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+
+[[test]]
+name = "wallet_labels.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+
+[[test]]
+name = "wallet_listdescriptors.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+needs = "wallet encryption"
+
+[[test]]
+name = "wallet_listrawtransactions.py"
+upstream = "no-wallet"
+trees = ["nodepin"]
+status = "skip"
+reason = "not-yet"
+gate = "M2"
+needs = "`listrawtransactions` exists only after 32.1; node-pin tree only"
+
+[[test]]
+name = "wallet_listreceivedby.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+
+[[test]]
+name = "wallet_listsinceblock.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+
+[[test]]
+name = "wallet_listtransactions.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+
+[[test]]
+name = "wallet_migration.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+profile = "previous-releases"
+status = "skip"
+reason = "not-yet"
+gate = "M4"
+needs = "Core 28.2 binary from previous releases; BDB reader; `migratewallet`"
+
+[[test]]
+name = "wallet_miniscript.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M3"
+
+[[test]]
+name = "wallet_miniscript_decaying_multisig_descriptor_psbt.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M3"
+
+[[test]]
+name = "wallet_multisig_descriptor_psbt.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M3"
+
+[[test]]
+name = "wallet_multiwallet.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+needs = "wallet encryption"
+
+[[test]]
+name = "wallet_musig.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M3"
+
+[[test]]
+name = "wallet_orphanedreward.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M2"
+
+[[test]]
+name = "wallet_reindex.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M2"
+needs = "passes no `-reindex` at either pin; needs birth time and `rescanblockchain`"
+
+[[test]]
+name = "wallet_reorgsrestore.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+
+[[test]]
+name = "wallet_rescan_unconfirmed.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+
+[[test]]
+name = "wallet_resendwallettransactions.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+
+[[test]]
+name = "wallet_send.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M3"
+
+[[test]]
+name = "wallet_sendall.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M3"
+
+[[test]]
+name = "wallet_sendmany.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+
+[[test]]
+name = "wallet_signer.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+profile = "signer"
+status = "skip"
+reason = "not-yet"
+gate = "M3"
+needs = "external signer"
+
+[[test]]
+name = "wallet_signmessagewithaddress.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M3"
+
+[[test]]
+name = "wallet_signrawtransactionwithwallet.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+needs = "wallet encryption"
+
+[[test]]
+name = "wallet_simulaterawtx.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M2"
+
+[[test]]
+name = "wallet_spend_unconfirmed.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M2"
+
+[[test]]
+name = "wallet_startup.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+
+[[test]]
+name = "wallet_taproot.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = false
+status = "skip"
+reason = "not-yet"
+gate = "M3"
+
+[[test]]
+name = "wallet_timelock.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M2"
+
+[[test]]
+name = "wallet_transactiontime_rescan.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M2"
+
+[[test]]
+name = "wallet_txn_clone.py"
+upstream = "run-on-stand-in"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+
+[[test]]
+name = "wallet_txn_doublespend.py"
+upstream = "run-on-stand-in"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M1"
+
+[[test]]
+name = "wallet_v3_txs.py"
+upstream = "no-wallet"
+trees = ["v32_1", "nodepin"]
+same = true
+status = "skip"
+reason = "not-yet"
+gate = "M3"

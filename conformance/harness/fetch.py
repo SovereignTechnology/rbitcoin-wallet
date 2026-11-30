@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Fetch what a functional-test run needs, each item checked against conformance/pins.toml.
+
+    fetch.py --dest DIR [--release] [--tree v32_1] [--tree nodepin]
+
+--release   the Bitcoin Core release tarball, sha256-checked before it is unpacked, into DIR/core-release
+--tree T    Core's source at that tree's pinned commit, into DIR/tree-T (a depth-1 fetch of the commit)
+
+This step downloads and unpacks; it executes nothing it fetched. Runs only inside a throwaway VM.
+Standard library and git only.
+"""
+
+import argparse
+import hashlib
+import shutil
+import subprocess
+import sys
+import tarfile
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+import inventory as inv  # noqa: E402
+
+
+def fetch_release(pin, dest):
+    target = dest / "core-release"
+    marker = target / ".sha256"
+    if marker.exists() and marker.read_text().strip() == pin["sha256"]:
+        print(f"release {pin['version']}: already unpacked")
+        return
+    dl = dest / "dl"
+    dl.mkdir(parents=True, exist_ok=True)
+    tarball = dl / pin["url"].rsplit("/", 1)[1]
+    request = urllib.request.Request(pin["url"], headers={"User-Agent": "conformance-fetch"})
+    with urllib.request.urlopen(request, timeout=120) as response, open(tarball, "wb") as f:
+        shutil.copyfileobj(response, f)
+    digest = hashlib.sha256(tarball.read_bytes()).hexdigest()
+    if digest != pin["sha256"]:
+        raise SystemExit(f"release tarball: sha256 is {digest}, the pin is {pin['sha256']}")
+    if target.exists():
+        shutil.rmtree(target)
+    target.mkdir(parents=True)
+    prefix = pin["dir"] + "/"
+    with tarfile.open(tarball) as tar:
+        for member in tar.getmembers():
+            # Only plain files and directories below the one expected top directory.
+            if not member.name.startswith(prefix) or ".." in Path(member.name).parts:
+                raise SystemExit(f"release tarball: unexpected member {member.name!r}")
+            if not (member.isfile() or member.isdir()):
+                raise SystemExit(f"release tarball: {member.name!r} is neither a file nor a directory")
+            rel = member.name[len(prefix):]
+            if not rel:
+                continue
+            path = target / rel
+            if member.isdir():
+                path.mkdir(parents=True, exist_ok=True)
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with tar.extractfile(member) as src, open(path, "wb") as out:
+                shutil.copyfileobj(src, out)
+            path.chmod(0o755 if member.mode & 0o100 else 0o644)
+    marker.write_text(pin["sha256"] + "\n")
+    print(f"release {pin['version']}: sha256 ok, unpacked to {target}")
+
+
+def fetch_tree(name, pin, dest):
+    target = dest / f"tree-{name}"
+
+    def git(*args):
+        return subprocess.run(["git", "-C", str(target), *args], check=True, capture_output=True, text=True).stdout
+
+    if not (target / ".git").exists():
+        target.mkdir(parents=True, exist_ok=True)
+        git("init", "-q")
+    if subprocess.run(["git", "-C", str(target), "rev-parse", "-q", "--verify", "HEAD"],
+                      capture_output=True, text=True).stdout.strip() != pin["commit"]:
+        git("fetch", "-q", "--depth", "1", pin["repo"], pin["commit"])
+        git("checkout", "-q", "--detach", "FETCH_HEAD")
+    head = git("rev-parse", "HEAD").strip()
+    if head != pin["commit"]:
+        raise SystemExit(f"tree {name}: fetched {head}, the pin is {pin['commit']}")
+    print(f"tree {name}: at {head[:12]} in {target}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--dest", required=True, type=Path)
+    ap.add_argument("--release", action="store_true")
+    ap.add_argument("--tree", action="append", default=[], choices=inv.TREES)
+    args = ap.parse_args()
+    pins = inv.load_toml(inv.PINS)
+    dest = args.dest.resolve()
+    dest.mkdir(parents=True, exist_ok=True)
+    if args.release:
+        fetch_release(pins["core_release"], dest)
+    for name in args.tree:
+        fetch_tree(name, pins["tree"][name], dest)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

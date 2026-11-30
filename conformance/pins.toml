@@ -1,0 +1,27 @@
+# Everything the conformance tiers fetch from outside, pinned by content. Tools read this file; nothing else
+# in the repository repeats these values except the citations in spec/.
+
+# The oracle binary, and the stock `bitcoin-cli` the functional tests drive us with.
+# Same pin as rbitcoin's scripts/core-functional/inventory.toml, [[release.linux]] x86_64.
+[core_release]
+version = "32.1"
+url = "https://bitcoincore.org/bin/bitcoin-core-32.1/bitcoin-32.1-x86_64-linux-gnu.tar.gz"
+sha256 = "61545c17c3120fb7412f896d248b11993af04ec8817aad3649c55b2afb044963"
+dir = "bitcoin-32.1"
+
+# The two trees of Core's functional tests (spec/09 CF-026). Fetched by commit, never edited (CF-020).
+[tree.v32_1]
+about = "the dialect tag v32.1: the milestone gates run these files"
+repo = "https://github.com/bitcoin/bitcoin"
+commit = "f0de87f040621468b956f01f526a43a010310501"
+
+[tree.nodepin]
+about = "rbitcoin's own Core test pin: goal G9 is counted in this tree"
+repo = "https://github.com/bitcoin/bitcoin"
+commit = "e211dd0186e9646167d063a16f0da88e5f72e05f"
+
+# Where the `upstream` column of inventory.toml was read.
+[rbitcoin]
+repo = "https://github.com/rbitcoin-org/rbitcoin"
+inventory_commit = "46d5be660eacbf143390f5c95c8609276997a56e"
+inventory_path = "scripts/core-functional/inventory.toml"
