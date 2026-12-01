@@ -191,9 +191,9 @@ When `Process::is_broken` says so it has to end: memory is ahead of the file, wh
 and nothing is asked with it held. The chain is asked with `cs_wallet` held, as in Core, but for
 `wait_for_notifications_if_tip_changed`, which runs the calls above.
 
-**Not built.** Spending, coin control, fees, bumping, PSBT (W7), and with them `listunspent`, whose body is `AvailableCoins`. Pruned
-funds, `restorewallet`, `migratewallet`, `addhdkey`, `derivehdkey`, `exportwatchonlywallet`, `walletdisplayaddress`, external signers.
-`chainStateFlushed` is in section 3, and Core 32.1's `CWallet` has none: the best block is written by `blockConnected`
+**Not built here.** Spending, coin control, fees, bumping, PSBT, and with them `listunspent`, whose body is `AvailableCoins`:
+W7a. Pruned funds, `restorewallet`, `addhdkey`, `derivehdkey`, `exportwatchonlywallet`: section 6. External signers: section 8.
+`migratewallet` is not built at all. `chainStateFlushed` is in section 3, and Core 32.1's `CWallet` has none: the best block is written by `blockConnected`
 when a transaction of the wallet changed and every 144 blocks, by `blockDisconnected`, rescans, `backupwallet` and the unload.
 
 **Where it differs from Core.**
@@ -276,7 +276,7 @@ the part of `rpc_psbt.py` that is `walletprocesspsbt` and needs nothing that spe
 the edge, and through a launcher with its stand-in for the engine; a blank wallet of the main chain; that the wallet that
 exports still hears of the chain, and that its file holds no key record.
 
-**Not built.** `migratewallet`, `enumeratesigners`, `walletdisplayaddress`. The edge and launcher tests of `restorewallet` end at a
+**Not built.** `migratewallet`. The edge and launcher tests of `restorewallet` end at a
 stand-in: the whole path, from a client to a file, is for the conformance runs of W8.
 
 ## 8. The external signer

@@ -11,7 +11,7 @@ source tools/sqlite-flags.sh
 mode="${1:-ci}"
 shift || true
 step() { printf '\n== check: %s\n' "$*"; }
-# A test that hangs ends with its binary, not with the job: the longest binary takes a minute.
+# A test that hangs ends with its binary, not with the job: the longest binaries take a minute or two.
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="timeout --kill-after=10 600"
 
 case "${mode}" in
