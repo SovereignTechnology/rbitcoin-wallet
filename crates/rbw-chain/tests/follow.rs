@@ -285,6 +285,23 @@ fn a_walk_that_never_fits_together() {
     check(&follower, &node.chain);
 }
 
+/// The same on a first look, which comes to no block that is known already.
+#[test]
+fn a_first_walk_with_heights_that_do_not_go_up_by_one() {
+    let node = Node::with_blocks(3);
+    let chain = node.chain.clone();
+    node.fake.on_call("getblockheader", move |call| {
+        let hash = String::from_utf8(call.params[2..66].to_vec()).unwrap();
+        let block = chain.block(&hash);
+        let height = format!("\"height\":{}", block.height);
+        let doubled = format!("\"height\":{}", block.height * 2);
+        Answer::result(block.verbose_header(1).replace(&height, &doubled))
+    });
+    let mut follower = Follower::new(node.connect(), RECENT);
+    assert_eq!(follower.sync(bulk()).unwrap_err(), ChainError::Unsettled);
+    assert_eq!(follower.tip(), None);
+}
+
 /// A chain deeper than is remembered: the new recent chain, and no word on what left.
 #[test]
 fn a_reorg_past_the_recent_chain() {

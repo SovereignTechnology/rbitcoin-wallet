@@ -348,6 +348,27 @@ fn a_kept_connection_that_the_node_closed() {
     assert_eq!((node.received(), node.fake.connections()), (5, 4));
 }
 
+/// A kept connection that ends after the request and before a reply byte may have been closed while it was idle, so
+/// it does not count as the one loss a call may have.
+#[test]
+fn a_kept_connection_that_ends_before_a_reply_byte() {
+    let node = Node::start();
+    node.fake.on("ok", Answer::result("1"));
+    let link = node.link();
+    assert_eq!(link.call(&get("ok"), Urgency::bulk()).unwrap(), b"1");
+    // The kept one, then a new one, then one more: the second is the loss.
+    node.fake.inject(Fault::CloseBeforeReply, 2);
+    assert_eq!(link.call(&get("ok"), Urgency::bulk()).unwrap(), b"1");
+    assert_eq!((node.received(), node.fake.connections()), (4, 3));
+    // A loss more is too many.
+    node.fake.inject(Fault::CloseBeforeReply, 3);
+    assert_eq!(
+        link.call(&get("ok"), Urgency::bulk()).unwrap_err(),
+        LinkError::Lost
+    );
+    assert_eq!((node.received(), node.fake.connections()), (7, 5));
+}
+
 #[test]
 fn an_idle_connection_is_not_used_for_ever() {
     let node = Node::start();
