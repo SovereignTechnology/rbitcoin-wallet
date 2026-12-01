@@ -18,6 +18,8 @@ members = [
     "crates/rbw-nodelink",
     "crates/rbw-rpc-model",
     "crates/rbw-testkit",
+    "crates/rbw-util",
+    "crates/rbw-worker",
 ]
 exclude = ["gui", "fuzz"]
 
@@ -43,6 +45,8 @@ rbw-launcher-core = { path = "crates/rbw-launcher-core" }
 rbw-nodelink = { path = "crates/rbw-nodelink" }
 rbw-rpc-model = { path = "crates/rbw-rpc-model" }
 rbw-testkit = { path = "crates/rbw-testkit" }
+rbw-util = { path = "crates/rbw-util" }
+rbw-worker = { path = "crates/rbw-worker" }
 
 # SHA-256 for the hash oracles of Core's settings-merge tests (rbw-args and rbw-launcher-core, tests only),
 # HMAC-SHA256 for the edge's check of `-rpcauth` entries (rbw-edge-core, the first normal dependency on it) and

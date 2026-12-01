@@ -184,7 +184,9 @@ dependencies = [
  "rbw-http",
  "rbw-ipc",
  "rbw-json",
+ "rbw-rpc-model",
  "rbw-testkit",
+ "rbw-worker",
 ]
 
 [[package]]
@@ -204,6 +206,7 @@ dependencies = [
  "rbw-ipc",
  "rbw-json",
  "rbw-rpc-model",
+ "rbw-worker",
  "rustix",
 ]
 
@@ -219,6 +222,7 @@ name = "rbw-ipc"
 version = "0.0.1"
 dependencies = [
  "rbw-json",
+ "rustix",
 ]
 
 [[package]]
@@ -247,6 +251,7 @@ dependencies = [
  "rbw-ipc",
  "rbw-launcher-core",
  "rbw-testkit",
+ "rbw-util",
  "rustix",
 ]
 
@@ -262,6 +267,7 @@ dependencies = [
  "rbw-ipc",
  "rbw-launcher-core",
  "rbw-testkit",
+ "rbw-util",
  "rustix",
 ]
 
@@ -306,6 +312,26 @@ dependencies = [
  "rbw-http",
  "rbw-json",
  "signal-hook",
+]
+
+[[package]]
+name = "rbw-util"
+version = "0.0.1"
+dependencies = [
+ "rbw-coreutil",
+ "rbw-ipc",
+ "rbw-json",
+ "rbw-keys",
+ "rbw-rpc-model",
+ "rbw-worker",
+ "rustix",
+]
+
+[[package]]
+name = "rbw-worker"
+version = "0.0.1"
+dependencies = [
+ "rbw-rpc-model",
 ]
 
 [[package]]

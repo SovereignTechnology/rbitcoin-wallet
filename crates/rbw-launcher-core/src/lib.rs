@@ -54,6 +54,7 @@ mod options;
 #[rustfmt::skip]
 mod options_gen;
 mod output;
+mod own_child;
 mod signals;
 mod start;
 

@@ -1,5 +1,5 @@
-//! Blocking helpers over a `UnixStream`, for the launcher's threads and for tests. The edge drives
-//! [`Decoder`] from its own event loop instead.
+//! Blocking helpers over a `UnixStream`. The reader that also takes descriptors is
+//! [`LinkReader`](crate::LinkReader).
 
 use std::error::Error;
 use std::fmt;
@@ -24,6 +24,9 @@ pub enum RecvError {
     /// The peer sent something that is not a message of this build, or closed inside a frame
     /// ([`DecodeError::Truncated`]). The channel is dead.
     Decode(DecodeError),
+    /// A message came without the descriptor it needs, or a descriptor came with no message that has
+    /// one ([`LinkReader`](crate::LinkReader)). The channel is dead.
+    Descriptor,
     /// The read failed.
     Io(io::Error),
 }
@@ -34,6 +37,7 @@ impl fmt::Display for RecvError {
             Self::Closed => f.write_str("control channel closed"),
             Self::TimedOut => f.write_str("timed out waiting for a control message"),
             Self::Decode(error) => error.fmt(f),
+            Self::Descriptor => f.write_str("a control message and its descriptor do not match"),
             Self::Io(error) => write!(f, "control channel read: {error}"),
         }
     }
@@ -71,6 +75,52 @@ pub fn write_message(mut stream: &UnixStream, message: &Message) -> Result<(), S
     stream.write_all(&frame).map_err(SendError::Io)
 }
 
+/// One message from `stream` and what `decoder` already holds, by `read`, which reads once. The body of
+/// [`MessageReader::read_message`] and of [`LinkReader::read_message`](crate::LinkReader::read_message).
+pub(crate) fn next_message(
+    stream: &UnixStream,
+    decoder: &mut Decoder,
+    timeout: Option<Duration>,
+    mut read: impl FnMut(&UnixStream, &mut [u8]) -> Result<usize, RecvError>,
+) -> Result<Message, RecvError> {
+    // An instant too far away to represent is no deadline.
+    let deadline = timeout.and_then(|timeout| Instant::now().checked_add(timeout));
+    let mut chunk = [0u8; READ_CHUNK];
+    loop {
+        if let Some(message) = decoder.next_message().map_err(RecvError::Decode)? {
+            return Ok(message);
+        }
+        let wait = match deadline {
+            None => None,
+            Some(deadline) => {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Err(RecvError::TimedOut);
+                }
+                Some(left)
+            }
+        };
+        stream.set_read_timeout(wait).map_err(RecvError::Io)?;
+        match read(stream, &mut chunk) {
+            Ok(0) => {
+                return Err(match decoder.end_of_stream() {
+                    Ok(()) => RecvError::Closed,
+                    Err(error) => RecvError::Decode(error),
+                });
+            }
+            Ok(n) => decoder.feed(chunk.get(..n).unwrap_or_default()),
+            // The socket's timeout ran out (either kind, depending on the platform) or a signal
+            // came: the deadline is checked at the top of the loop.
+            Err(RecvError::Io(error))
+                if matches!(
+                    error.kind(),
+                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                ) => {}
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 /// Reads messages from one end of a channel. It owns the receive state: bytes of a later frame that
 /// arrived with an earlier one stay here between calls, so one channel has one reader.
 #[derive(Debug)]
@@ -95,41 +145,11 @@ impl MessageReader {
     ///
     /// The timeout is set on the socket (`SO_RCVTIMEO`), which clones of the stream share.
     pub fn read_message(&mut self, timeout: Option<Duration>) -> Result<Message, RecvError> {
-        // An instant too far away to represent is no deadline.
-        let deadline = timeout.and_then(|timeout| Instant::now().checked_add(timeout));
-        let mut chunk = [0u8; READ_CHUNK];
-        loop {
-            if let Some(message) = self.decoder.next_message().map_err(RecvError::Decode)? {
-                return Ok(message);
-            }
-            let wait = match deadline {
-                None => None,
-                Some(deadline) => {
-                    let left = deadline.saturating_duration_since(Instant::now());
-                    if left.is_zero() {
-                        return Err(RecvError::TimedOut);
-                    }
-                    Some(left)
-                }
-            };
-            self.stream.set_read_timeout(wait).map_err(RecvError::Io)?;
-            match self.stream.read(&mut chunk) {
-                Ok(0) => {
-                    return Err(match self.decoder.end_of_stream() {
-                        Ok(()) => RecvError::Closed,
-                        Err(error) => RecvError::Decode(error),
-                    });
-                }
-                Ok(n) => self.decoder.feed(chunk.get(..n).unwrap_or_default()),
-                // The socket's timeout ran out (either kind, depending on the platform) or a signal
-                // came: the deadline is checked at the top of the loop.
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
-                    ) => {}
-                Err(error) => return Err(RecvError::Io(error)),
-            }
-        }
+        next_message(
+            &self.stream,
+            &mut self.decoder,
+            timeout,
+            |mut stream, chunk| stream.read(chunk).map_err(RecvError::Io),
+        )
     }
 }

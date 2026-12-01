@@ -18,8 +18,11 @@ rbw-coreutil.workspace = true
 rbw-http.workspace = true
 rbw-ipc.workspace = true
 rbw-json.workspace = true
+rbw-rpc-model.workspace = true
 # The fake node, in the test's own process (`rbw_testkit::FakeNode`).
 rbw-testkit.workspace = true
+# The other end of the link to `rbw-util`, in the test's own process.
+rbw-worker.workspace = true
 
 # The edge with test handlers registered through the hooks seam (`rbw_edge_core::Hooks`), for the spawn tests in
 # `tests/`. Cargo builds a tested package's examples before its tests run. Never installed, never released.

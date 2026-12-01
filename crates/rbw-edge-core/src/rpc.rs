@@ -29,12 +29,15 @@
 //! and version (TR-082, TR-084). Only the `code` of a node's error is read, for the status of a
 //! version 1 reply. What the link cannot deliver is answered as section 6.3 says ([`LinkFault`]).
 //!
+//! A call for `rbw-util` goes to it as the client wrote it: its parameters can be private keys, and nothing
+//! here reads them (TR-080, `spec/06-security.md` SE-013). That process applies the rules for arguments.
+//!
 //! # What a request can cost
 //!
 //! The body is at most 32 MiB (`rbw_http::MAX_BODY_SIZE`) and nests at most 512 deep
 //! (`rbw_json::MAX_JSON_DEPTH`). The scan of its top level keeps a span per member or element. Of
 //! one request the `id`, and for a method the edge answers or forwards the `params`, are read into
-//! a tree as Core reads the whole body. One item is in progress at a time, and what it held is
+//! a tree as Core reads the whole body; for `rbw-util` the `params` are copied. One item is in progress at a time, and what it held is
 //! dropped before the next. A batch's reply is cut at [`BATCH_REPLY_MAX`].
 
 use std::borrow::Cow;
@@ -48,6 +51,7 @@ use rbw_http::{RequestMethod, StatusCode};
 use rbw_ipc::{EdgeConfig, Message};
 use rbw_json::{Member, Span, Top, VType, Value, scan_members, scan_top};
 use rbw_rpc_model::{Method, Owner, RpcError, RpcErrorCode, Slot, plan_named_arguments};
+use rbw_worker::{Call, CallError, Client, Reply, UTIL_METHODS};
 
 use crate::Control;
 use crate::auth::{Credentials, Whitelist};
@@ -219,17 +223,19 @@ pub(crate) enum Route {
     Local(Local),
     /// The node: owner `proxy` or `proxy-observed`. Nothing observes yet (no wallet exists).
     Forward,
+    /// `rbw-util`, with the parameters unread.
+    Util,
     /// A wallet process, of which none exists before M1.
     Wallet,
-    /// Nobody: the node lacks it, or the process that will answer it is not built
-    /// (`rbw-util` for the other `gapfill` methods and for `validateaddress`).
+    /// Nobody: the node lacks it, or what will answer it is not built (the other `gapfill` methods,
+    /// `rbw-util`'s or `rbw-chain`'s).
     NotFound,
 }
 
 /// The routing table: the owner column of `spec/02-rpc-overlay.toml`, and by name the methods the
-/// edge answers from its own state. Those are the overlay's `local` methods but `validateaddress`,
-/// which needs address decoding the edge does not do, and the four `gapfill` methods that need
-/// nothing but the edge.
+/// edge answers from its own state and those of `rbw-util` ([`UTIL_METHODS`]). The first are the
+/// overlay's `local` methods but `validateaddress`, which needs address decoding the edge does not do,
+/// and the four `gapfill` methods that need nothing but the edge.
 pub(crate) fn route(method: &Method) -> Route {
     match method.name {
         "help" => Route::Local(Local::Help),
@@ -243,6 +249,7 @@ pub(crate) fn route(method: &Method) -> Route {
         // can log every call with its parameters. Until the front turns the descriptor into its
         // script (`spec/04-chain-sync.md` CS-084), nobody answers it.
         "generatetodescriptor" => Route::NotFound,
+        name if UTIL_METHODS.contains(&name) => Route::Util,
         _ => match method.owner {
             Owner::Proxy | Owner::ProxyObserved => Route::Forward,
             Owner::Wallet => Route::Wallet,
@@ -253,9 +260,13 @@ pub(crate) fn route(method: &Method) -> Route {
 }
 
 /// Whether this listener answers a method with anything but `Method not found`: the set `help`
-/// lists and knows (TR-073) and the OpenRPC document holds (TR-075).
-pub(crate) fn served(method: &Method) -> bool {
-    matches!(route(method), Route::Local(_) | Route::Forward)
+/// lists and knows (TR-073) and the OpenRPC document holds (TR-075). `util`: whether `rbw-util` runs.
+pub(crate) fn served(method: &Method, util: bool) -> bool {
+    match route(method) {
+        Route::Local(_) | Route::Forward => true,
+        Route::Util => util,
+        Route::Wallet | Route::NotFound => false,
+    }
 }
 
 /// `JSONRPCError(RPC_METHOD_NOT_FOUND, "Method not found")` (`core:src/rpc/server.cpp:876`).
@@ -298,6 +309,38 @@ struct Run {
     ran: bool,
     /// The node did not admit a call in time (TR-102): nothing more of this request runs.
     overloaded: bool,
+}
+
+/// The JSON text of a call's parameters, as the client wrote it; an empty array for none.
+fn params_bytes(body: &[u8], params: Params) -> Vec<u8> {
+    match params {
+        Params::Empty => b"[]".to_vec(),
+        Params::Array(span) | Params::Object(span) => span.get(body).unwrap_or(b"[]").to_vec(),
+    }
+}
+
+/// A call to `rbw-util` and its outcome. The result is put into the client's reply as it is: that process
+/// writes it with the writer the edge would use.
+fn call_util(util: &Client, method: &Method, params: Vec<u8>, caller: &Caller<'_>) -> Outcome {
+    let call = Call {
+        method: method.name.into(),
+        user: caller.user.to_vec(),
+        peer: caller.peer.map(Into::into),
+        wallet: caller.wallet.map(Into::into),
+        params,
+    };
+    match util.call(&call) {
+        Ok(Reply::Result(json)) => Outcome::Result(json),
+        Ok(Reply::Error { code, message }) => Outcome::Error(ErrorObject::new(code, message)),
+        // The edge's own texts. A body is never too long for a call; a process that is gone is the end of
+        // the launcher too (`spec/07-launcher.md` LA-008).
+        Err(CallError::TooLong) => {
+            RpcError::new(RpcErrorCode::MiscError, "The parameters are too long").into()
+        }
+        Err(CallError::Gone) => {
+            RpcError::new(RpcErrorCode::MiscError, "rbw-util has stopped").into()
+        }
+    }
 }
 
 /// The value at a span of the body, which the scanner found valid; an empty array for no span.
@@ -427,6 +470,8 @@ pub(crate) struct Rpc {
     /// [`BATCH_REPLY_MAX`]; a field so that a test can reach it with a small batch.
     batch_reply_max: usize,
     link: Box<dyn NodeLink>,
+    /// The link to `rbw-util`; `None` when the launcher runs none.
+    util: Option<Client>,
     control: Control,
     /// Whether `stop_requested` went to the launcher: it is sent once.
     stop_sent: AtomicBool,
@@ -436,7 +481,12 @@ impl Rpc {
     /// Takes what the JSON-RPC server needs out of the configuration: Core's
     /// `InitRPCAuthentication` (`core:src/httprpc.cpp:248-337`) as far as the launcher left it to
     /// the edge. After this nothing of the credentials is anywhere but in [`Credentials`].
-    pub(crate) fn new(config: &EdgeConfig, link: Box<dyn NodeLink>, control: Control) -> Self {
+    pub(crate) fn new(
+        config: &EdgeConfig,
+        link: Box<dyn NodeLink>,
+        util: Option<Client>,
+        control: Control,
+    ) -> Self {
         Self {
             credentials: Credentials::new(&config.auth, config.cookie.as_ref()),
             whitelist: Whitelist::new(&config.whitelist, config.whitelist_default),
@@ -448,6 +498,7 @@ impl Rpc {
             openrpc: OnceLock::new(),
             batch_reply_max: BATCH_REPLY_MAX,
             link,
+            util,
             control,
             stop_sent: AtomicBool::new(false),
         }
@@ -773,6 +824,14 @@ impl Rpc {
         let which = match route(method) {
             Route::NotFound => return method_not_found().into(),
             Route::Wallet => return wallet_not_built(caller.wallet).into(),
+            Route::Util => {
+                let Some(util) = &self.util else {
+                    return method_not_found().into();
+                };
+                let _execution = self.active.enter(method.name);
+                run.ran = true;
+                return call_util(util, method, params_bytes(body, jreq.params), caller);
+            }
             Route::Local(which) => Some(which),
             Route::Forward => None,
         };
@@ -793,7 +852,8 @@ impl Rpc {
                     openrpc: &self.openrpc,
                 };
                 run.ran = true;
-                match local::run(which, &positional, &context, served) {
+                let util = self.util.is_some();
+                match local::run(which, &positional, &context, |m| served(m, util)) {
                     Ok((result, stopping)) => {
                         run.stop |= stopping;
                         Outcome::Result(result)

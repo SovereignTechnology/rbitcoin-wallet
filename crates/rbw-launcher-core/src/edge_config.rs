@@ -544,6 +544,7 @@ pub fn rpc_options(
                 path: PathBuf::new(),
             },
             node_health: None,
+            util: false,
             log: log_categories(args)?,
             // What Core reports as `getrpcinfo.logpath` (`core:src/rpc/server.cpp:240`): the option
             // made absolute, whether or not the file is written.

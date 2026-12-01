@@ -3,6 +3,7 @@
 //! file and line; `results.json` is `conformance/probes/core-32.1/results/results.json`, the
 //! answers of the 32.1 release binary.
 
+use std::num::NonZeroUsize;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -89,6 +90,7 @@ fn config(whitelist: &[(&str, &[&str])], whitelist_default: bool) -> EdgeConfig 
             path: PathBuf::from("/nonexistent/rpc.sock"),
         },
         node_health: None,
+        util: false,
         log: Vec::new(),
         log_path: PathBuf::from("/data/regtest/debug.log"),
         log_ips: false,
@@ -97,6 +99,25 @@ fn config(whitelist: &[(&str, &[&str])], whitelist_default: bool) -> EdgeConfig 
 
 impl Fixture {
     fn with(whitelist: &[(&str, &[&str])], whitelist_default: bool, serving: bool) -> Self {
+        Self::build(whitelist, whitelist_default, serving, None)
+    }
+
+    /// An edge with a process that answers `rbw-util`'s methods by `handler`.
+    fn with_util<F>(handler: F) -> Self
+    where
+        F: Fn(&Call) -> Result<Vec<u8>, RpcError> + Send + Sync + 'static,
+    {
+        let (edge_end, util_end) = UnixStream::pair().unwrap();
+        thread::spawn(move || rbw_worker::serve(&util_end, NonZeroUsize::MIN, &handler));
+        Self::build(&[], false, true, Some(Client::new(edge_end).unwrap()))
+    }
+
+    fn build(
+        whitelist: &[(&str, &[&str])],
+        whitelist_default: bool,
+        serving: bool,
+        util: Option<Client>,
+    ) -> Self {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let flags = Arc::new(Mutex::new(Vec::new()));
         let fault = Arc::new(Mutex::new((!serving).then_some(LinkFault::NotServing)));
@@ -109,6 +130,7 @@ impl Fixture {
         let rpc = Rpc::new(
             &config(whitelist, whitelist_default),
             Box::new(link),
+            util,
             Control::new(edge_end),
         );
         rpc.warmup_finished();
@@ -206,12 +228,12 @@ fn the_routing_table() {
         assert!(forwarded.contains(&name), "{name}");
     }
     assert_eq!(by_route(|r| r == Route::Wallet).len(), 60);
-    // Not answered: the node lacks them, or `rbw-util` is not built.
+    assert_eq!(by_route(|r| r == Route::Util), UTIL_METHODS);
+    // Not answered: the node lacks them, or what will answer them is not built.
     let nobody = by_route(|r| r == Route::NotFound);
-    assert_eq!(nobody.len(), 176 - 7 - 64 - 60);
+    assert_eq!(nobody.len(), 176 - 7 - 64 - 60 - UTIL_METHODS.len());
     for name in [
         "generatetodescriptor",
-        "validateaddress",
         "createmultisig",
         "scantxoutset",
         "gettxoutsetinfo",
@@ -219,12 +241,22 @@ fn the_routing_table() {
         assert!(nobody.contains(&name), "{name}");
     }
     for m in rbw_rpc_model::methods() {
-        assert_eq!(
-            served(m),
-            matches!(route(m), Route::Local(_) | Route::Forward),
-            "{}",
-            m.name
-        );
+        for util in [false, true] {
+            assert_eq!(
+                served(m, util),
+                matches!(route(m), Route::Local(_) | Route::Forward)
+                    || (util && route(m) == Route::Util),
+                "{}",
+                m.name
+            );
+        }
+        if route(m) == Route::Util {
+            assert!(
+                matches!(m.owner, Owner::Local | Owner::Gapfill),
+                "{}",
+                m.name
+            );
+        }
         if let Route::Local(_) = route(m) {
             assert!(
                 matches!(m.owner, Owner::Local | Owner::Gapfill),
@@ -919,6 +951,7 @@ fn warmup_comes_before_the_method() {
     let rpc = Rpc::new(
         &config(&[("carol", &["help"])], false),
         Box::new(link),
+        None,
         Control::new(edge_end),
     );
     let log = Log::new();
@@ -1010,6 +1043,136 @@ fn what_nobody_answers_is_method_not_found() {
         404
     );
     assert!(f.calls().is_empty());
+}
+
+/// TR-080, SE-013: a call for `rbw-util` gets there as the client wrote it, with who asked, and its outcome
+/// comes back as it is.
+#[test]
+fn a_call_for_rbw_util_is_handed_over_unread() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let f = Fixture::with_util({
+        let seen = Arc::clone(&seen);
+        move |call: &Call| {
+            lock(&seen).push(call.clone());
+            match call.params.as_slice() {
+                b"[\"error\"]" => Err(RpcError::new(
+                    RpcErrorCode::InvalidAddressOrKey,
+                    "Invalid \"address\"",
+                )),
+                _ => Ok(b"{\"isvalid\":1.10}".to_vec()),
+            }
+        }
+    });
+    let result = "{\"result\":{\"isvalid\":1.10},\"error\":null,\"id\":1}\n";
+    // What is not for the edge to check is not checked: the parameters' names, types and number.
+    for params in [
+        r#"[]"#,
+        r#"[ "\u0061" , 1.10 ]"#,
+        r#"{"address" :"x","bogus":1,"bogus":2}"#,
+    ] {
+        let body = format!(r#"{{"method":"validateaddress","params":{params},"id":1}}"#);
+        assert_eq!(f.post(&body), (200, result.to_owned()), "{params}");
+        assert_eq!(lock(&seen).last().unwrap().params, params.as_bytes());
+    }
+    // No parameters are an empty array.
+    for body in [
+        r#"{"method":"validateaddress","id":1}"#,
+        r#"{"method":"validateaddress","params":null,"id":1}"#,
+    ] {
+        assert_eq!(f.post(body), (200, result.to_owned()));
+        assert_eq!(lock(&seen).last().unwrap().params, b"[]");
+    }
+    // An error, in both versions.
+    assert_eq!(
+        f.post(r#"{"method":"verifymessage","params":["error"],"id":1}"#),
+        (
+            500,
+            error_body_v1(-5, "Invalid \\\"address\\\"", ",\"id\":1")
+        )
+    );
+    assert_eq!(
+        f.post(r#"{"jsonrpc":"2.0","method":"verifymessage","params":["error"],"id":1}"#),
+        (
+            200,
+            "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-5,\"message\":\"Invalid \\\"address\\\"\"},\"id\":1}\n"
+                .to_owned()
+        )
+    );
+    // The envelope.
+    let caller = Caller {
+        log: &f.log,
+        user: b"some\xffone",
+        peer: Some("127.0.0.1:5"),
+        wallet: Some(b"w/1"),
+    };
+    let body = br#"{"method":"signmessagewithprivkey","params":["k","m"],"id":1}"#;
+    f.rpc.execute_http_rpc(body, &caller);
+    let calls = lock(&seen);
+    let last = calls.last().unwrap();
+    assert_eq!(last.method, b"signmessagewithprivkey");
+    assert_eq!(last.user, b"some\xffone");
+    assert_eq!(last.peer.as_deref(), Some(b"127.0.0.1:5".as_slice()));
+    assert_eq!(last.wallet.as_deref(), Some(b"w/1".as_slice()));
+    // Nothing of it went to the node.
+    assert!(f.calls().is_empty());
+}
+
+/// With `rbw-util` its methods are served: `help` lists them, and a batch holds them among the others.
+#[test]
+fn the_methods_of_rbw_util_are_served_with_it() {
+    let f = Fixture::with_util(|call: &Call| Ok(call.params.clone()));
+    let value = |body: &str| Value::read(f.post(body).1).unwrap();
+    let help = value(r#"{"method":"help","id":1}"#);
+    let listing = help.find_value("result").get_str().unwrap();
+    let text = value(r#"{"method":"help","params":["verifymessage"],"id":1}"#);
+    assert!(
+        text.find_value("result")
+            .get_str()
+            .unwrap()
+            .starts_with("verifymessage")
+    );
+    let document = value(r#"{"method":"getopenrpcinfo","id":1}"#);
+    let methods = document.find_value("result").find_value("methods");
+    for name in UTIL_METHODS {
+        assert!(
+            listing
+                .lines()
+                .any(|line| line.split(' ').next() == Some(*name)),
+            "{name}"
+        );
+        assert!(
+            methods
+                .values()
+                .iter()
+                .any(|entry| entry.find_value("name").get_str() == Ok(*name)),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        f.post(
+            r#"[{"method":"uptime","id":1},{"method":"verifymessage","params":[7],"id":2},{"method":"nosuchmethod","id":3}]"#
+        ),
+        (
+            200,
+            "[{\"result\":[],\"error\":null,\"id\":1},{\"result\":[7],\"error\":null,\"id\":2},{\"result\":null,\"error\":{\"code\":-32601,\"message\":\"Method not found\"},\"id\":3}]\n"
+                .to_owned()
+        )
+    );
+}
+
+/// A process that is gone is an error of the call, and the edge goes on.
+#[test]
+fn a_call_for_an_rbw_util_that_is_gone_is_an_error() {
+    let (edge_end, util_end) = UnixStream::pair().unwrap();
+    drop(util_end);
+    let f = Fixture::build(&[], false, true, Some(Client::new(edge_end).unwrap()));
+    for _ in 0..2 {
+        assert_eq!(
+            f.post(r#"{"method":"validateaddress","params":["x"],"id":1}"#),
+            (500, error_body_v1(-1, "rbw-util has stopped", ",\"id\":1"))
+        );
+    }
+    assert_eq!(f.post(r#"{"method":"uptime","id":1}"#).0, 200);
 }
 
 /// TR-040 to TR-042 for the methods the edge checks: `results.json` `transport.named_unknown_key`,
@@ -1581,7 +1744,10 @@ fn the_local_methods() {
             continue;
         }
         let name = line.split(' ').next().unwrap();
-        assert!(rbw_rpc_model::method(name).is_some_and(served), "{name}");
+        assert!(
+            rbw_rpc_model::method(name).is_some_and(|m| served(m, false)),
+            "{name}"
+        );
         let text = result(&format!(
             r#"{{"method":"help","params":["{name}"],"id":1}}"#
         ));
@@ -1597,7 +1763,10 @@ fn the_local_methods() {
     assert!(dump.len() > 50, "{}", dump.len());
     for row in dump.values() {
         let name = row.at(0).get_str().unwrap();
-        assert!(rbw_rpc_model::method(name).is_some_and(served), "{name}");
+        assert!(
+            rbw_rpc_model::method(name).is_some_and(|m| served(m, false)),
+            "{name}"
+        );
     }
 
     assert_eq!(
@@ -1612,7 +1781,10 @@ fn the_local_methods() {
     );
     for entry in doc.find_value("methods").values() {
         let name = entry.find_value("name").get_str().unwrap();
-        assert!(rbw_rpc_model::method(name).is_some_and(served), "{name}");
+        assert!(
+            rbw_rpc_model::method(name).is_some_and(|m| served(m, false)),
+            "{name}"
+        );
     }
     assert!(f.calls().len() == 1, "only getblockhash went to the node");
 }

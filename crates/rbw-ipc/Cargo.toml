@@ -12,3 +12,5 @@ workspace = true
 
 [dependencies]
 rbw-json.workspace = true
+# sendmsg(2) and recvmsg(2) with a descriptor (`SCM_RIGHTS`), which std has no stable call for.
+rustix = { workspace = true, features = ["net"] }

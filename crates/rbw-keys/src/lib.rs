@@ -9,6 +9,7 @@
 //! | [`params`] | the prefixes of the five chains (`core:src/kernel/chainparams.cpp`) |
 //! | [`script`], [`solver`], [`destination`] | `CScript`, `Solver`, `CTxDestination` |
 //! | [`transaction`] | `CMutableTransaction`, `DecodeHexTx` |
+//! | [`signmessage`] | `MessageSign`, `MessageVerify` (`core:src/common/signmessage.cpp`) |
 //! | [`sighash`], [`taproot`] | `SignatureHash`, `SignatureHashSchnorr`, `ComputeTaprootMerkleRoot` |
 //! | [`ecdsa_der`] | `ecdsa_signature_parse_der_lax`, `IsValidSignatureEncoding` |
 //! | [`amount`], [`hash`], [`serialize`] | what those are built on |
@@ -60,6 +61,7 @@ pub mod script;
 mod secret;
 pub mod serialize;
 pub mod sighash;
+pub mod signmessage;
 pub mod solver;
 pub mod taproot;
 pub mod transaction;

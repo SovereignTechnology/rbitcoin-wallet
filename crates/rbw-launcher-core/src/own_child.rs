@@ -1,0 +1,391 @@
+//! A process of our own that the launcher starts and talks to over a control channel (`spec/07-launcher.md`
+//! section 10b, LA-209 to LA-216): the edge and `rbw-util`. How a child is started, watched and stopped is
+//! here; what is said to it in between is the module [`edge`](crate::edge)'s.
+
+use std::io::{self, BufRead, BufReader, Read};
+use std::net::Shutdown;
+use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStderr, ExitStatus};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use rbw_args::ArgsManager;
+use rbw_ipc::{
+    CHILD_FRAME_LIMIT, HelloMismatch, Message, MessageReader, RecvError, Role, SendError,
+    write_message, write_worker_link,
+};
+
+use crate::exec;
+use crate::files::sys_error_string;
+use crate::log::Level;
+use crate::managed::{ManagedNode, describe};
+use crate::start::StartContext;
+
+/// How long a child whose control channel has ended may take to exit before it is killed.
+const EXIT_AFTER_CLOSE: Duration = Duration::from_secs(10);
+
+/// How often a stop that takes its time is logged (as LA-069 has it for the node).
+const REPORT_INTERVAL: Duration = Duration::from_secs(10);
+
+/// The longest line of a child's standard error that is logged as one: a longer one is cut there,
+/// and the rest is logged as lines of their own.
+const MAX_LINE: u64 = 64 * 1024;
+
+fn cat(parts: &[&[u8]]) -> Vec<u8> {
+    parts.concat()
+}
+
+fn bytes(path: &Path) -> &[u8] {
+    path.as_os_str().as_bytes()
+}
+
+/// Whether a failed read or write of the control channel means that the child closed its end: `EPIPE`,
+/// or `ECONNRESET` when it closed with bytes of the launcher's unread.
+fn peer_gone(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
+    )
+}
+
+/// The binary of a child (`spec/07-launcher.md` section 2.4): `option`, made absolute against the current
+/// directory as `-rbwnodebin` is, else `name` in the directory of the launcher's own executable, every
+/// link resolved. `PATH` is never searched.
+pub(crate) fn own_binary(args: &ArgsManager, option: &str, name: &str) -> Result<PathBuf, Vec<u8>> {
+    if args.is_arg_set(option) {
+        let given = args
+            .get_path_arg(option, Path::new(""))
+            .map_err(|error| error.as_bytes().to_vec())?;
+        return match std::path::absolute(&given) {
+            Ok(path) if !given.as_os_str().is_empty() => Ok(path),
+            _ => Err(format!("{option} must be the path of the {name} binary").into_bytes()),
+        };
+    }
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|own| Some(own.parent()?.join(name)));
+    beside.ok_or_else(|| {
+        format!("Cannot tell where the launcher's own executable is, to find {name} beside it. Specify {option}.")
+            .into_bytes()
+    })
+}
+
+/// The thread `<name>-stderr`: every line of the child's standard error, without its line feed, to
+/// `lines`, until the pipe ends (LA-214). It never waits for the main thread.
+fn read_lines(stderr: ChildStderr, lines: &Sender<Vec<u8>>) {
+    let mut reader = BufReader::new(stderr);
+    loop {
+        let mut line = Vec::new();
+        match (&mut reader).take(MAX_LINE).read_until(b'\n', &mut line) {
+            Ok(0) => return,
+            Ok(_) => {
+                if line.last() == Some(&b'\n') {
+                    line.pop();
+                }
+                // A receiver that is gone (the launcher is stopping) still has the pipe read empty.
+                let _ = lines.send(line);
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => return,
+        }
+    }
+}
+
+/// A child process and its control channel.
+#[derive(Debug)]
+pub(crate) struct OwnChild {
+    /// Its name in the launcher's lines and in `debug.log` (LA-214).
+    name: &'static str,
+    program: PathBuf,
+    child: Child,
+    /// The exit status, once the child has been waited for.
+    exited: Option<ExitStatus>,
+    /// The launcher's end of the channel, for writing; [`OwnChild::reader`] reads a clone.
+    channel: UnixStream,
+    reader: MessageReader,
+    /// Whether the channel can still be read: not after its end or a broken frame.
+    readable: bool,
+    /// Whether its configuration was sent: from then on `shutdown` is how the child is stopped.
+    pub(crate) configured: bool,
+    /// Whether a failure of the child has been reported: its end is then not judged again.
+    pub(crate) failed: bool,
+    lines: Receiver<Vec<u8>>,
+    stderr: Option<JoinHandle<()>>,
+}
+
+impl OwnChild {
+    /// LA-209: the socket pair, the child with its end as its standard input, the reader of its standard
+    /// error. The child is `program`; `name` is what it is called.
+    pub(crate) fn start(name: &'static str, program: PathBuf) -> Result<OwnChild, Vec<u8>> {
+        let failed = |what: &str, error: &io::Error| {
+            let reason = sys_error_string(error);
+            cat(&[
+                b"Unable to start ",
+                name.as_bytes(),
+                b" '",
+                bytes(&program),
+                b"': ",
+                what.as_bytes(),
+                reason.as_bytes(),
+            ])
+        };
+        let (channel, theirs) =
+            UnixStream::pair().map_err(|error| failed("socket pair: ", &error))?;
+        let reading = channel
+            .try_clone()
+            .map_err(|error| failed("socket pair: ", &error))?;
+        let mut child = exec::spawn_child(&program, OwnedFd::from(theirs))
+            .map_err(|error| failed("", &error))?;
+        let (sender, lines) = mpsc::channel();
+        let thread = child.stderr.take().map(|stderr| {
+            std::thread::Builder::new()
+                .name(format!("{name}-stderr"))
+                .spawn(move || read_lines(stderr, &sender))
+        });
+        let stderr = match thread {
+            Some(Ok(handle)) => Some(handle),
+            Some(Err(error)) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(failed("cannot start a thread: ", &error));
+            }
+            None => None,
+        };
+        Ok(OwnChild {
+            name,
+            program,
+            child,
+            exited: None,
+            channel,
+            reader: MessageReader::new(reading, CHILD_FRAME_LIMIT),
+            readable: true,
+            configured: false,
+            failed: false,
+            lines,
+            stderr,
+        })
+    }
+
+    /// The child's process id, for the line that says it was started.
+    pub(crate) fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// The text for a child whose `hello` is not the one that is expected (LA-210, LA-217).
+    pub(crate) fn mismatch(&mut self, mismatch: &HelloMismatch) -> Vec<u8> {
+        self.failed = true;
+        cat(&[
+            b"Cannot use ",
+            self.name.as_bytes(),
+            b" '",
+            bytes(&self.program),
+            format!("': {mismatch}").as_bytes(),
+        ])
+    }
+
+    /// The text for a child that did not send `what` by the deadline (LA-210).
+    pub(crate) fn late(&mut self, what: &str) -> Vec<u8> {
+        self.failed = true;
+        format!("{} did not send {what} in time.", self.name).into_bytes()
+    }
+
+    /// Writes what the child wrote to its standard error into `debug.log` (LA-214).
+    pub(crate) fn log_lines(&self, context: &mut StartContext<'_>) {
+        while let Ok(line) = self.lines.try_recv() {
+            context.log_child(self.name, &line);
+        }
+    }
+
+    /// Sends a message in the bring-up. A write that finds the child gone is the child's end, reported with
+    /// its exit status as a read would report it (LA-213).
+    pub(crate) fn deliver(
+        &mut self,
+        context: &mut StartContext<'_>,
+        message: &Message,
+    ) -> Result<(), Vec<u8>> {
+        let sent = write_message(&self.channel, message);
+        self.delivered(context, sent)
+    }
+
+    /// [`OwnChild::deliver`] of a `worker_link`: the child's end of its pair to `peer` (`06` SE-023).
+    pub(crate) fn deliver_link(
+        &mut self,
+        context: &mut StartContext<'_>,
+        peer: Role,
+        link: UnixStream,
+    ) -> Result<(), Vec<u8>> {
+        let sent = write_worker_link(&self.channel, peer, link);
+        self.delivered(context, sent)
+    }
+
+    fn delivered(
+        &mut self,
+        context: &mut StartContext<'_>,
+        sent: Result<(), SendError>,
+    ) -> Result<(), Vec<u8>> {
+        match sent {
+            Ok(()) => Ok(()),
+            Err(SendError::Io(error)) if peer_gone(&error) => Err(self.unexpected_end(context)),
+            Err(error) => {
+                self.failed = true;
+                let name = self.name;
+                let text = format!("Cannot write to the control channel of {name}: {error}");
+                Err(text.into_bytes())
+            }
+        }
+    }
+
+    /// The child's exit status, if it has exited.
+    pub(crate) fn try_exit(&mut self) -> Result<Option<ExitStatus>, Vec<u8>> {
+        if self.exited.is_none() {
+            self.exited = self.child.try_wait().map_err(|error| {
+                let reason = sys_error_string(&error);
+                format!("Cannot wait for {}: {reason}", self.name).into_bytes()
+            })?;
+        }
+        Ok(self.exited)
+    }
+
+    /// Kills the child, if it still runs, and waits for it. Only a child whose channel is gone, or that
+    /// failed to start, is killed.
+    fn kill(&mut self) {
+        if self.exited.is_none() {
+            let _ = self.child.kill();
+            self.exited = self.child.wait().ok();
+        }
+    }
+
+    /// Reads one message for at most `timeout`; `None` when none came. A channel that cannot be read
+    /// any more is waited on for `timeout` all the same, so that this paces a loop.
+    pub(crate) fn read(&mut self, timeout: Duration) -> Result<Option<Message>, RecvError> {
+        if !self.readable {
+            std::thread::sleep(timeout);
+            return Ok(None);
+        }
+        match self.reader.read_message(Some(timeout)) {
+            Ok(message) => Ok(Some(message)),
+            Err(RecvError::TimedOut) => Ok(None),
+            // A peer that exits with the launcher's bytes unread resets the socket: that is its end too.
+            Err(RecvError::Io(error)) if peer_gone(&error) => {
+                self.readable = false;
+                Err(RecvError::Closed)
+            }
+            Err(error) => {
+                self.readable = false;
+                Err(error)
+            }
+        }
+    }
+
+    /// Once the child is gone: its last lines, the reader thread joined.
+    fn finish(&mut self, context: &mut StartContext<'_>) {
+        if let Some(handle) = self.stderr.take() {
+            // The thread ends at the end of the pipe, which the child's exit closes.
+            let _ = handle.join();
+        }
+        self.log_lines(context);
+    }
+
+    /// The child ended, or ended its channel, while it was not asked to (LA-008, LA-213, LA-216). A
+    /// child that is still running after its channel ended is killed. Gives the text of the error.
+    pub(crate) fn unexpected_end(&mut self, context: &mut StartContext<'_>) -> Vec<u8> {
+        self.failed = true;
+        let deadline = Instant::now() + EXIT_AFTER_CLOSE;
+        let status = loop {
+            match self.try_exit() {
+                Ok(Some(status)) => break Some(status),
+                Ok(None) if Instant::now() < deadline => std::thread::sleep(ManagedNode::POLL),
+                Ok(None) | Err(_) => break None,
+            }
+        };
+        let text = match status {
+            Some(status) => format!("{} exited unexpectedly ({}).", self.name, describe(status)),
+            None => {
+                self.kill();
+                let name = self.name;
+                format!("{name} ended its control channel and did not exit; it was killed.")
+            }
+        };
+        self.finish(context);
+        text.into_bytes()
+    }
+
+    /// A failure of the channel itself (LA-210): its text. The child is ended with the channel.
+    pub(crate) fn broken(&mut self, error: &RecvError) -> Vec<u8> {
+        self.failed = true;
+        let _ = self.channel.shutdown(Shutdown::Both);
+        format!("{} broke its control channel: {error}", self.name).into_bytes()
+    }
+
+    /// A message that is not in its place: its text. The child is ended with the channel.
+    pub(crate) fn unexpected(&mut self, message: &Message) -> Vec<u8> {
+        self.failed = true;
+        let _ = self.channel.shutdown(Shutdown::Both);
+        format!(
+            "{} sent the control message {} where it has no place",
+            self.name,
+            message.tag()
+        )
+        .into_bytes()
+    }
+
+    /// LA-010, LA-213, LA-216: `shutdown` to a child that has its configuration, and the wait
+    /// for its exit without a deadline. A child that has no configuration yet, or whose failure has
+    /// been reported, gets the end of its channel instead, which it takes as `shutdown` (`06` SE-018),
+    /// and [`EXIT_AFTER_CLOSE`] before it is killed. `Err` when a child that was told `shutdown` did
+    /// not exit with status 0.
+    pub(crate) fn stop(&mut self, context: &mut StartContext<'_>) -> Result<(), Vec<u8>> {
+        let mut judged = false;
+        if self.try_exit().ok().flatten().is_none() {
+            judged = self.configured
+                && !self.failed
+                && write_message(&self.channel, &Message::Shutdown).is_ok();
+            if !judged {
+                let _ = self.channel.shutdown(Shutdown::Both);
+            }
+            let begun = Instant::now();
+            let mut reported = Instant::now();
+            loop {
+                self.log_lines(context);
+                match self.try_exit() {
+                    Ok(Some(_)) => break,
+                    Ok(None) if !judged && begun.elapsed() >= EXIT_AFTER_CLOSE => {
+                        self.kill();
+                        break;
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        self.kill();
+                        self.finish(context);
+                        return Err(error);
+                    }
+                }
+                if context.signals.take_reopen() {
+                    context.reopen_log();
+                }
+                if reported.elapsed() >= REPORT_INTERVAL {
+                    reported = Instant::now();
+                    let waited = begun.elapsed().as_secs();
+                    let line = format!("Still waiting for {} to stop ({waited} s)", self.name);
+                    context.log(Level::Info, line.as_bytes());
+                }
+                // What the child says while it stops: a warning is logged, the rest is moot now.
+                if let Ok(Some(Message::Warning { text })) = self.read(ManagedNode::POLL) {
+                    context.log(Level::Warning, text.as_bytes());
+                }
+            }
+        }
+        self.finish(context);
+        match self.exited {
+            Some(status) if judged && !status.success() => {
+                let how = describe(status);
+                Err(format!("{} did not stop cleanly ({how}).", self.name).into_bytes())
+            }
+            _ => Ok(()),
+        }
+    }
+}

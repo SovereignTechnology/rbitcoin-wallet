@@ -1,0 +1,96 @@
+//! The life of the process: hello, configuration, the link to the edge, and the calls until it is told to stop.
+
+use std::fmt::Display;
+use std::net::Shutdown;
+use std::num::NonZeroUsize;
+use std::process::ExitCode;
+use std::thread;
+
+use rbw_ipc::child::{control_channel, install_panic_hook, own_error};
+use rbw_ipc::{Hello, LinkReader, MAX_FRAME_LEN, Message, RecvError, Role, write_message};
+use rbw_keys::AddressParams;
+use rbw_worker::serve;
+
+use crate::rpc::Util;
+
+/// The name this process's own log lines carry.
+const PROGRAM: &str = "rbw-util";
+
+/// Runs the process with standard input as its control channel, and gives its exit status: success after
+/// `shutdown` or the end of the channel, failure otherwise.
+///
+/// `build` is this build's identity for the `hello` exchange (`rbw_ipc::BUILD_IDENTITY`).
+pub fn run(build: &str) -> ExitCode {
+    install_panic_hook(PROGRAM);
+    match run_until_told(build) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            own_error(PROGRAM, &message);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn channel_fault(error: &dyn Display) -> String {
+    format!("control channel: {error}")
+}
+
+fn unexpected(message: &Message) -> String {
+    channel_fault(&format_args!("unexpected {}", message.tag()))
+}
+
+/// The end of the control channel means that the launcher is gone, and is handled as `shutdown` (SE-018).
+fn told_to_stop(read: Result<Message, RecvError>) -> Result<(), String> {
+    match read {
+        Ok(Message::Shutdown) | Err(RecvError::Closed) => Ok(()),
+        Ok(other) => Err(unexpected(&other)),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn run_until_told(build: &str) -> Result<(), String> {
+    let channel = control_channel().map_err(|e| channel_fault(&e))?;
+    let reading = channel.try_clone().map_err(|e| channel_fault(&e))?;
+    let mut reader = LinkReader::new(reading, MAX_FRAME_LEN);
+    let mut next = || reader.read_message(None);
+
+    // The launcher speaks first (SE-018); its hello is checked before anything is sent.
+    match next().map_err(|e| e.to_string())?.0 {
+        Message::Hello(hello) => hello
+            .check(Role::Launcher, build)
+            .map_err(|e| channel_fault(&e))?,
+        other => return Err(unexpected(&other)),
+    }
+    write_message(&channel, &Message::Hello(Hello::new(Role::Util, build)))
+        .map_err(|e| e.to_string())?;
+    let config = match next() {
+        Ok((Message::UtilConfig(config), _)) => config,
+        other => return told_to_stop(other.map(|(message, _)| message)),
+    };
+    let params = AddressParams::by_chain_name(config.chain.name())
+        .ok_or_else(|| channel_fault(&"a chain without address parameters"))?;
+    let link = match next() {
+        Ok((Message::WorkerLink { peer: Role::Edge }, Some(link))) => link,
+        other => return told_to_stop(other.map(|(message, _)| message)),
+    };
+
+    let threads = usize::try_from(config.threads)
+        .ok()
+        .and_then(NonZeroUsize::new)
+        .unwrap_or(NonZeroUsize::MIN);
+    let ending = link.try_clone().map_err(|e| e.to_string())?;
+    let control = thread::Builder::new()
+        .name("rbw-util-control".into())
+        .spawn(move || {
+            let told = told_to_stop(reader.read_message(None).map(|(message, _)| message));
+            // No more calls are read; those that run are finished and answered.
+            let _ = ending.shutdown(Shutdown::Read);
+            told
+        })
+        .map_err(|e| format!("cannot start a thread: {e}"))?;
+    serve(&link, threads, &Util::new(params)).map_err(|e| format!("link to the edge: {e}"))?;
+    // The edge is gone, which is the launcher's affair: it stops this process next, or has.
+    control
+        .join()
+        .unwrap_or_else(|_| Err("the control thread failed".into()))
+}

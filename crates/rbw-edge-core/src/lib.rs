@@ -127,17 +127,16 @@ mod rpc;
 mod sendbuf;
 mod server;
 
-use std::io;
-use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
-use std::panic;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use rbw_ipc::child::{control_channel, install_panic_hook};
 use rbw_ipc::{
-    Hello, MAX_FRAME_LEN, Message, MessageReader, RecvError, Role, SendError, write_message,
+    Hello, LinkReader, MAX_FRAME_LEN, Message, RecvError, Role, SendError, write_message,
 };
+use rbw_worker::Client;
 
 pub use dispatch::{Handler, HandlerError, Handlers, HttpRequest};
 pub use link::LinkLimits;
@@ -145,7 +144,7 @@ pub use log::{Category, Log};
 pub use rbw_http::{RequestMethod, StatusCode};
 
 use crate::link::Link;
-use crate::log::own_error;
+use crate::log::{PROGRAM, own_error};
 use crate::pool::lock;
 use crate::rpc::{Rpc, start_http_rpc};
 use crate::server::Server;
@@ -241,7 +240,7 @@ impl Control {
 ///
 /// `build` is this build's identity for the `hello` exchange ([`BUILD_IDENTITY`]).
 pub fn run(hooks: impl Hooks, build: &str) -> ExitCode {
-    install_panic_hook();
+    install_panic_hook(PROGRAM);
     let ctx = Arc::new(Ctx {
         log: Log::new(),
         hooks: Box::new(hooks),
@@ -258,30 +257,6 @@ pub fn run(hooks: impl Hooks, build: &str) -> ExitCode {
     }
 }
 
-/// Reports a panic as one line of the log contract, in place of the standard library's report. The
-/// panic's message is printed only when it is a string constant: a formatted one could hold bytes of
-/// a request.
-fn install_panic_hook() {
-    panic::set_hook(Box::new(|info| {
-        let place = info.location().map_or_else(
-            || "an unknown place".to_owned(),
-            |location| format!("{}:{}", location.file(), location.line()),
-        );
-        let what = info
-            .payload()
-            .downcast_ref::<&'static str>()
-            .copied()
-            .unwrap_or("message withheld");
-        own_error(&format!("panic at {place}: {what}"));
-    }));
-}
-
-/// The control channel: standard input as a socket (`docs/m0-plan.md` D22, `spec/06-security.md`
-/// SE-016), duplicated with safe standard-library calls.
-fn control_channel() -> io::Result<UnixStream> {
-    Ok(UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?))
-}
-
 /// The steps of [`run`]. An error is the text of an `rbw-edge: ` log line, or empty when the failure
 /// was reported already.
 fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
@@ -290,11 +265,11 @@ fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
     let reading = channel
         .try_clone()
         .map_err(|e| fault("control channel", &e))?;
-    let mut reader = MessageReader::new(reading, MAX_FRAME_LEN);
+    let mut reader = LinkReader::new(reading, MAX_FRAME_LEN);
     let unexpected = |message: &Message| format!("control channel: unexpected {}", message.tag());
 
     // The launcher speaks first (SE-018); its hello is checked before anything is sent.
-    match reader.read_message(None).map_err(|e| e.to_string())? {
+    match reader.read_message(None).map_err(|e| e.to_string())?.0 {
         Message::Hello(hello) => hello
             .check(Role::Launcher, build)
             .map_err(|e| fault("control channel", &e))?,
@@ -304,10 +279,19 @@ fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
     control
         .send(&Message::Hello(Hello::new(Role::Edge, build)))
         .map_err(|e| e.to_string())?;
-    let config = match reader.read_message(None).map_err(|e| e.to_string())? {
+    let config = match reader.read_message(None).map_err(|e| e.to_string())?.0 {
         Message::EdgeConfig(config) => config,
         other => return Err(unexpected(&other)),
     };
+    // The socket to `rbw-util` (SE-023), before anything is bound.
+    let mut util = None;
+    if config.util {
+        let stream = match reader.read_message(None).map_err(|e| e.to_string())? {
+            (Message::WorkerLink { peer: Role::Util }, Some(stream)) => stream,
+            (other, _) => return Err(unexpected(&other)),
+        };
+        util = Some(Client::new(stream).map_err(|e| fault("link to rbw-util", &e))?);
+    }
     ctx.log.set_categories(&config.log);
     let link = Link::new(
         &config,
@@ -317,7 +301,12 @@ fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
     );
     // Core's `InitRPCAuthentication` (`core:src/httprpc.cpp:248-337`): from here on the credentials
     // are in `rpc` only.
-    let rpc = Arc::new(Rpc::new(&config, Box::new(link.clone()), control.clone()));
+    let rpc = Arc::new(Rpc::new(
+        &config,
+        Box::new(link.clone()),
+        util,
+        control.clone(),
+    ));
 
     // With `-server=0` the launcher names no address (`rbw_ipc::EdgeConfig::binds`), and Core starts
     // no HTTP server (`core:src/init.cpp:1633-1637`).
@@ -362,7 +351,7 @@ fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
             .map_err(|e| fault("cannot start a thread", &e));
     }
     if outcome.is_ok() {
-        outcome = match reader.read_message(None) {
+        outcome = match reader.read_message(None).map(|(message, _)| message) {
             // The end of the channel means the launcher is gone, and is handled as `shutdown`.
             Ok(Message::Shutdown) | Err(RecvError::Closed) => Ok(()),
             Ok(other) => Err(unexpected(&other)),

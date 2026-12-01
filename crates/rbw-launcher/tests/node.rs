@@ -58,29 +58,27 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
         .any(|window| window == needle)
 }
 
-/// The edge, built in this package as the example `rbw-launcher-edge` (S14). These tests are about the
-/// node: they run the edge with `-server=0`, so that it listens nowhere and writes no cookie
-/// (`tests/edge.rs` has the RPC front).
-fn edge_bin() -> PathBuf {
+/// An example of this package, beside the test binaries.
+fn example(name: &str) -> PathBuf {
     let test = std::env::current_exe().unwrap();
-    let edge = test
+    let binary = test
         .parent()
         .and_then(Path::parent)
         .unwrap()
-        .join("examples/rbw-launcher-edge");
-    assert!(
-        edge.is_file(),
-        "the edge is not built at {}",
-        edge.display()
-    );
-    edge
+        .join("examples")
+        .join(name);
+    assert!(binary.is_file(), "{name} is not built");
+    binary
 }
 
-/// The edge's arguments for a test that names its arguments itself.
-fn edge_args() -> [String; 2] {
+/// The arguments for the edge and `rbw-util`, built in this package as examples (S14, S18), for a test that names
+/// its arguments itself. These tests are about the node: they run the edge with `-server=0`, so that it listens
+/// nowhere and writes no cookie (`tests/edge.rs` has the RPC front).
+fn edge_args() -> [String; 3] {
     [
         "-server=0".to_owned(),
-        format!("-rbwedgebin={}", edge_bin().display()),
+        format!("-rbwedgebin={}", example("rbw-launcher-edge").display()),
+        format!("-rbwutilbin={}", example("rbw-launcher-util").display()),
     ]
 }
 

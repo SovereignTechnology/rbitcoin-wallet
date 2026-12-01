@@ -18,7 +18,7 @@ use rbw_edge_core::BUILD_IDENTITY;
 use rbw_http::{ReceivedReply, ReplyError, ReplyParser, ReplyProgress};
 use rbw_ipc::{
     AuthEntry, CHILD_FRAME_LIMIT, Chain, EdgeConfig, Hello, Limits, LogCategory, LogLevel, Message,
-    MessageReader, NodeLink, RecvError, Role, Secret, Subnet, write_message,
+    MessageReader, NodeLink, RecvError, Role, Secret, Subnet, write_message, write_worker_link,
 };
 use rbw_json::Value;
 use rbw_testkit::{Answer, FakeNode, TempDir};
@@ -84,6 +84,7 @@ pub fn config() -> EdgeConfig {
             path: PathBuf::from("/nonexistent/rpc.sock"),
         },
         node_health: None,
+        util: false,
         log: ["http", "rpc"]
             .into_iter()
             .map(|name| LogCategory {
@@ -202,6 +203,11 @@ impl Edge {
     /// Sends a control message as the launcher.
     pub fn send(&self, message: &Message) {
         write_message(self.launcher.as_ref().unwrap(), message).unwrap();
+    }
+
+    /// Hands the edge its end of a socket pair to `peer`, as the launcher.
+    pub fn send_link(&self, peer: Role, link: UnixStream) {
+        write_worker_link(self.launcher.as_ref().unwrap(), peer, link).unwrap();
     }
 
     /// Reads the edge's next control message.

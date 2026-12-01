@@ -1,0 +1,51 @@
+//! Calls from the edge to a process that answers them (`rbw-util`; each wallet process from M1), over the
+//! socket pair the launcher made for the two (`spec/06-security.md` SE-013, SE-023). Built in step S18 of
+//! `docs/m0-plan.md`.
+//!
+//! A [`Call`] is a method, its `params` as the JSON bytes the client sent, and the envelope: which user, from
+//! where, for which wallet. The edge reads nothing in `params`. A [`Reply`] is the JSON text of the result, or
+//! an error's code and message.
+//!
+//! # The frame
+//!
+//! ```text
+//! +----------------------+---------------------------+
+//! | length: u32, big end | payload: `length` bytes   |
+//! +----------------------+---------------------------+
+//! ```
+//!
+//! | Payload | Fields, in order |
+//! |---|---|
+//! | call, at most [`MAX_CALL_LEN`] bytes | id: u64; method: bytes; user: bytes; peer: option; wallet: option; params: the rest |
+//! | reply, at most [`MAX_REPLY_LEN`] bytes | id: u64; `0`, then the result: the rest; or `1`, the code: i32, then the message: the rest |
+//!
+//! Integers are big-endian. `bytes` is a u32 length and that many bytes. `option` is `0`, or `1` and `bytes`.
+//! The parameters and the result are not put into JSON again, so that a number keeps its text and 32 MiB of
+//! parameters are copied and not parsed on their way.
+//!
+//! Replies come in any order: the id says which call a reply is for. An id is used once.
+//!
+//! # The two ends
+//!
+//! [`Client`] is the edge's: any thread calls, and waits for its own reply. [`serve`] is the process's: a
+//! thread reads the calls and a fixed number of threads run them; when all are busy, calls wait in the socket
+//! and then in the edge. A handler that panics is answered `Internal error`, and the next call is served.
+//!
+//! # Untrusted input
+//!
+//! The edge parses the network, so the process must bear any bytes from it; and the edge serves other users
+//! when this process misbehaves. Neither end panics on what the other sends, and neither allocates from a
+//! length it was told: memory is taken as bytes arrive, up to the limit. The first malformed frame ends the
+//! connection, for nothing says where the next one starts.
+
+/// The methods `rbw-util` answers, in the order of the method table: what the edge sends it, and what it has a
+/// handler for.
+pub const UTIL_METHODS: &[&str] = &["signmessagewithprivkey", "validateaddress", "verifymessage"];
+
+mod client;
+mod frame;
+mod server;
+
+pub use client::{CallError, Client};
+pub use frame::{Call, FrameError, MAX_CALL_LEN, MAX_REPLY_LEN, Reply};
+pub use server::{Handler, ServeError, serve};

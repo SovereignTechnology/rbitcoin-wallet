@@ -6,7 +6,8 @@
 //!
 //! The edge is an example of the testing package, the `main` of `rbw-edge` or of
 //! `rbw-edge-conformance` built there, so that `cargo test -p <package>` has it in a fresh checkout;
-//! the tests name it with `-rbwedgebin`, but for the one that installs it beside the launcher. What
+//! the tests name it with `-rbwedgebin`, but for the one that installs it beside the launcher. `rbw-util` is
+//! built and named in the same way, as an example and with `-rbwutilbin` (step S18). What
 //! the build under test does differently is in `crate::build`, one constant per row of
 //! `conformance/conformance-mode.toml` that a start can show: the cases check each row's effect in the
 //! conformance build and that the product shows none (LA-140, LA-141). Every test runs in directories
@@ -38,7 +39,7 @@ use rustix::process::{Pid, Signal, kill_process};
 
 use crate::build::{
     BAD_PROFILE, BANNER, CONNECT_0_REFUSED, EDGE_EXAMPLE, EDGE_NAME, LAUNCHER, MAINNET_REFUSED,
-    NODE_CONF_EXTRA, NODE_ENVIRONMENT, PROFILE,
+    NODE_CONF_EXTRA, NODE_ENVIRONMENT, PROFILE, UTIL_EXAMPLE,
 };
 
 const CLIENT: &str = "rbitcoin-wallet";
@@ -66,6 +67,24 @@ fn example(name: &str) -> PathBuf {
 
 fn edge_bin() -> PathBuf {
     example(EDGE_EXAMPLE)
+}
+
+fn util_bin() -> PathBuf {
+    example(UTIL_EXAMPLE)
+}
+
+/// The pid of `rbw-util` in the log of a start.
+fn util_pid(log: &str) -> i32 {
+    log.split("Started rbw-util (pid ")
+        .nth(1)
+        .and_then(|rest| rest.split(')').next())
+        .and_then(|pid| pid.parse().ok())
+        .unwrap_or_else(|| panic!("no pid of rbw-util in\n{log}"))
+}
+
+/// Whether `pid` is still the `rbw-util` that was started with this command line, its program alone.
+fn is_util(pid: i32) -> bool {
+    is_process_of(pid, format!("/{UTIL_EXAMPLE}\0").as_bytes())
 }
 
 fn read(path: &Path) -> String {
@@ -496,6 +515,7 @@ impl Sandbox {
             "-printtoconsole=0".to_owned(),
             format!("-rbwnodebin={}", self.node_bin().display()),
             format!("-rbwedgebin={}", edge_bin().display()),
+            format!("-rbwutilbin={}", util_bin().display()),
             format!("-rpcport={port}"),
         ];
         all.extend(more.iter().map(|arg| (*arg).to_owned()));
@@ -614,8 +634,18 @@ fn a_start_serves_rpc_with_the_cookie_and_stop_ends_everything_in_order() {
     let perms = at("Permissions used for cookie: rw-------");
     let using = at("Using random cookie authentication.");
     let done = at("init message: Done loading");
-    // LA-211: the node is up before the edge starts; Core's lines in Core's order after it.
-    assert!(up < started && started < generated, "{log}");
+    let util_started = lines
+        .iter()
+        .position(|l| l.starts_with("Started rbw-util (pid "))
+        .unwrap();
+    // LA-211: the node is up before rbw-util starts, and that before the edge; Core's lines in Core's order
+    // after it.
+    assert!(up < util_started && util_started < started, "{log}");
+    assert!(started < generated, "{log}");
+    let util = util_pid(&log);
+    assert!(is_util(util));
+    // LA-062, SE-019: rbw-util has no argument (is_util) and no environment but the launcher's constant PATH.
+    assert_eq!(environment_names(util), ["PATH"]);
     assert!(generated < perms && perms < using && using < done, "{log}");
     // Section 8 (LA-140, LA-141): this build's rows of conformance/conformance-mode.toml that a start
     // shows, and none in the product. The banner, before the node is started.
@@ -671,6 +701,31 @@ fn a_start_serves_rpc_with_the_cookie_and_stop_ends_everything_in_order() {
         body.contains("getblockcount") && body.contains("stop"),
         "{body}"
     );
+    // rpc_invalid_address_message.py:50-61: answered by rbw-util, for the chain the launcher runs.
+    let (status, body) = post(
+        port,
+        Some(auth),
+        r#"{"method":"validateaddress","params":["mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn"],"id":1}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body.starts_with(
+            r#"{"result":{"isvalid":true,"address":"mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn","#
+        ),
+        "{body}"
+    );
+    let (status, body) = post(
+        port,
+        Some(auth),
+        r#"{"jsonrpc":"2.0","method":"signmessagewithprivkey","params":{"message":"m","privkey":"no"},"id":1}"#,
+    );
+    assert_eq!(
+        (status, body.as_str()),
+        (
+            200,
+            "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-5,\"message\":\"Invalid private key\"},\"id\":1}\n"
+        )
+    );
     // interface_rpc.py:96-105: getrpcinfo's log path is the chain's debug.log.
     let (status, body) = call(port, auth, "getrpcinfo");
     assert_eq!(status, 200, "{body}");
@@ -705,7 +760,7 @@ fn a_start_serves_rpc_with_the_cookie_and_stop_ends_everything_in_order() {
 
     // LA-067: node_serving is logged; from then on the node counts as serving.
     launcher.wait_serving();
-    assert!(launcher.edge_alive() && launcher.node_alive());
+    assert!(launcher.edge_alive() && launcher.node_alive() && is_util(util));
 
     // LA-009: stop is answered with the client name, then the launcher shuts down (feature_shutdown.py).
     let (status, body) = call(port, auth, "stop");
@@ -717,6 +772,7 @@ fn a_start_serves_rpc_with_the_cookie_and_stop_ends_everything_in_order() {
         )
     );
     launcher.wait_exit().stopped_cleanly();
+    assert!(!is_util(util));
     // LA-010: the edge, the node, the cookie, the pid file, and Core's two lines around them.
     assert!(!path.exists(), "the cookie is deleted");
     assert!(!net.join("bitcoind.pid").exists());
@@ -1173,6 +1229,43 @@ fn an_edge_that_cannot_be_started_fails_the_start_and_stops_the_node() {
     );
 }
 
+/// The same for `rbw-util`, which is started first: no edge is.
+#[test]
+fn an_rbw_util_that_cannot_be_started_fails_the_start_and_stops_the_node() {
+    let sandbox = Sandbox::new("utilbin");
+    for bad in ["-rbwutilbin=", "-norbwutilbin"] {
+        let (run, _) = sandbox.run(&[bad]);
+        run.failed_with("Error: -rbwutilbin must be the path of the rbw-util binary\n");
+    }
+    let missing = sandbox.exec.join("nowhere/rbw-util");
+    let (run, log) = sandbox.run(&[&format!("-rbwutilbin={}", missing.display())]);
+    run.failed_with(&format!(
+        "Error: Unable to start rbw-util '{}': No such file or directory (2)\n",
+        missing.display()
+    ));
+    assert!(!log.contains("Started rbw-edge"), "{log}");
+    assert_eq!(
+        read(&sandbox.node_dir().join(STOPPED_FILE_NAME)),
+        NODE_STOPPED
+    );
+    let quits = sandbox.script("quits", "head -c 1 >/dev/null\nexit 3");
+    let (run, log) = sandbox.run(&[&format!("-rbwutilbin={}", quits.display())]);
+    run.failed_with("Error: rbw-util exited unexpectedly (exit status 3).\n");
+    assert!(!log.contains("Started rbw-edge"), "{log}");
+    // The edge is a process of ours and of this build, and not rbw-util.
+    let edge = edge_bin();
+    let (run, _) = sandbox.run(&[&format!("-rbwutilbin={}", edge.display())]);
+    run.failed_with(&format!(
+        "Error: Cannot use rbw-util '{}': {}\n",
+        edge.display(),
+        HelloMismatch::Role { theirs: Role::Edge }
+    ));
+    assert_eq!(
+        read(&sandbox.node_dir().join(STOPPED_FILE_NAME)),
+        NODE_STOPPED
+    );
+}
+
 /// A program in the edge's place that is not the edge: one that ends after reading the launcher's
 /// hello is an unexpected child exit, and what it wrote to stderr that is not a log line is logged
 /// whole as a warning (LA-008, LA-210, LA-214); one that sends what is no frame breaks the channel.
@@ -1303,6 +1396,42 @@ fn an_edge_that_dies_while_running_ends_the_launcher_with_status_1() {
     assert!(!sandbox.net().join(".cookie").exists());
 }
 
+/// `rbw-util` ends while the edge serves: an unexpected child exit; the edge and the node are stopped in order.
+#[test]
+fn an_rbw_util_that_dies_while_running_ends_the_launcher_with_status_1() {
+    let sandbox = Sandbox::new("util-dies");
+    let mut launcher = sandbox.start(&[]);
+    launcher.wait_ready();
+    let util = util_pid(&launcher.log());
+    assert!(is_util(util));
+    kill_process(Pid::from_raw(util).unwrap(), Signal::KILL).unwrap();
+    launcher
+        .wait_exit()
+        .failed_with("Error: rbw-util exited unexpectedly (signal 9).\n");
+    assert_eq!(
+        read(&sandbox.node_dir().join(STOPPED_FILE_NAME)),
+        NODE_STOPPED
+    );
+    assert!(!sandbox.net().join(".cookie").exists());
+    let log = launcher.log();
+    assert!(log.contains("Stopped HTTP server"), "{log}");
+}
+
+/// A launcher that is killed takes `rbw-util` with it: the end of the channel is the launcher's end (SE-018).
+#[test]
+fn an_rbw_util_whose_launcher_is_killed_ends() {
+    let sandbox = Sandbox::new("util-orphan");
+    let mut launcher = sandbox.start(&[]);
+    launcher.wait_ready();
+    let util = util_pid(&launcher.log());
+    launcher.signal(Signal::KILL);
+    let begun = Instant::now();
+    while is_util(util) {
+        assert!(begun.elapsed() < PATIENCE, "rbw-util outlived its launcher");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// The node ends while the edge serves: LA-068's error, without the node's `Error:` lines once it
 /// served (LA-066), and the edge is stopped first, cleanly.
 #[test]
@@ -1372,7 +1501,8 @@ fn stop_as_soon_as_the_edge_listens_is_a_clean_shutdown() {
 // ------------------------------------------------------------- the installation (LA-209, LA-012, section 8)
 
 /// The edge is looked for beside the launcher's executable under this build's name for it, never the
-/// other build's (section 2.4, LA-209, decision D14), as a lab job installs them: hard links into one
+/// other build's (section 2.4, LA-209, decision D14), and `rbw-util` beside it under the one name it has, as a
+/// lab job installs them: hard links into one
 /// directory, the launcher under the name `bitcoind` (LA-012). The client name comes from the profile
 /// file beside the conformance launcher (decision D8), which the product never reads.
 #[test]
@@ -1385,9 +1515,16 @@ fn the_edge_is_looked_for_beside_the_launcher_by_default() {
     let args: Vec<String> = sandbox
         .arguments(port, &[])
         .into_iter()
-        .filter(|arg| !arg.starts_with("-rbwedgebin="))
+        .filter(|arg| !arg.starts_with("-rbwedgebin=") && !arg.starts_with("-rbwutilbin="))
         .collect();
     let run = || sandbox.spawn(&bitcoind, &args, port).wait_exit();
+    run().failed_with(&format!(
+        "Error: Unable to start rbw-util '{}': No such file or directory (2)\n",
+        bin.join("rbw-util").display()
+    ));
+    fs::hard_link(util_bin(), bin.join("rbw-util")).unwrap();
+    // The earlier node's file would give the new start that node's pid, and show a start where none was.
+    fs::remove_file(sandbox.node_dir().join(STARTED_FILE_NAME)).unwrap();
 
     // The other build's edge alone is no edge for this one.
     let other = if EDGE_NAME == "rbw-edge" {
@@ -1454,6 +1591,7 @@ fn mainnet_is_refused_by_the_conformance_build_only() {
         "-printtoconsole=0".to_owned(),
         format!("-rbwnodebin={}", sandbox.node_bin().display()),
         format!("-rbwedgebin={}", edge_bin().display()),
+        format!("-rbwutilbin={}", util_bin().display()),
         "-rpcport=0".to_owned(),
     ];
     let run = sandbox.spawn(Path::new(LAUNCHER), &args, 0).wait_exit();

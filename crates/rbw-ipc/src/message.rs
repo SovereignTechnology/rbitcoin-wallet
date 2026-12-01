@@ -19,7 +19,7 @@ use crate::wire::{self, Fields, Obj, display_value, path_value};
 /// The version of this protocol: the frame, the set of messages and their fields. A change to any of
 /// them raises it. [`Message::Hello`] is the exception: its encoding never changes, so that two builds
 /// can always tell each other apart.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// Which program a process is (`docs/m0-plan.md` section 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -318,6 +318,9 @@ pub struct EdgeConfig {
     /// The node's health listener, when there is one: `/progress` gives the text of the `-28` answer
     /// (TR-071).
     pub node_health: Option<SocketAddr>,
+    /// Whether `rbw-util` runs: the next message is then the [`Message::WorkerLink`] to it, and the
+    /// methods it answers are served. False in tests alone.
+    pub util: bool,
     /// The logging categories that are on.
     pub log: Vec<LogCategory>,
     /// The path of the launcher's `debug.log` as Core reports it in `getrpcinfo.logpath`
@@ -328,6 +331,16 @@ pub struct EdgeConfig {
     /// `-logips`: whether the edge's `ThreadRPCServer method=...` line names the peer
     /// (`core:src/rpc/request.cpp:242-247`).
     pub log_ips: bool,
+}
+
+/// Everything `rbw-util` is told at start. It reads no option, file or environment variable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UtilConfig {
+    /// The chain the launcher runs: whose addresses and private keys are read and written.
+    pub chain: Chain,
+    /// How many calls run at once: the edge's [`Limits::rpc_threads`], which is as many as it can
+    /// have waiting.
+    pub threads: u32,
 }
 
 /// One message on the control channel between the launcher and a process it started.
@@ -345,6 +358,19 @@ pub enum Message {
     /// **Launcher to edge**, once, right after the hellos. The edge binds its listeners and answers
     /// with [`Message::ListenersBound`] or [`Message::InitError`].
     EdgeConfig(Box<EdgeConfig>),
+    /// **Launcher to util**, once, right after the hellos. The util process serves the calls that
+    /// come on its [`Message::WorkerLink`]; it has nothing to answer here.
+    UtilConfig(UtilConfig),
+    /// **Launcher to a child**, with a descriptor: the child's end of a socket pair whose other end
+    /// the launcher hands to `peer` in the same way. Sent with
+    /// [`write_worker_link`](crate::write_worker_link) and read with
+    /// [`LinkReader`](crate::LinkReader), never without its descriptor. The edge gets the one to
+    /// util right after [`Message::EdgeConfig`] and binds nothing before it has it; util gets the one
+    /// to the edge right after [`Message::UtilConfig`].
+    WorkerLink {
+        /// The program at the other end.
+        peer: Role,
+    },
     /// **Launcher to any child**: stop. The edge stops accepting, answers new requests 503, finishes
     /// the replies in progress and exits 0 (`spec/01-transport.md` TR-015); the launcher waits for the
     /// exit. The end of the channel means the same to a child: its launcher is gone.
@@ -384,9 +410,11 @@ pub enum Message {
 
 impl Message {
     /// The `type` tag of every message, in the order of the variants.
-    pub const TAGS: [&'static str; 8] = [
+    pub const TAGS: [&'static str; 10] = [
         "hello",
         "edge_config",
+        "util_config",
+        "worker_link",
         "shutdown",
         "listeners_bound",
         "init_error",
@@ -400,6 +428,8 @@ impl Message {
         match self {
             Self::Hello(_) => "hello",
             Self::EdgeConfig(_) => "edge_config",
+            Self::UtilConfig(_) => "util_config",
+            Self::WorkerLink { .. } => "worker_link",
             Self::Shutdown => "shutdown",
             Self::ListenersBound { .. } => "listeners_bound",
             Self::InitError { .. } => "init_error",
@@ -433,6 +463,10 @@ impl Message {
                 .text("role", hello.role.name())
                 .text("build", &hello.build),
             Self::EdgeConfig(config) => edge_config_fields(obj, config),
+            Self::UtilConfig(config) => obj
+                .text("chain", config.chain.name())
+                .uint("threads", config.threads),
+            Self::WorkerLink { peer } => obj.text("peer", peer.name()),
             Self::Shutdown | Self::NodeServing | Self::StopRequested => obj,
             Self::ListenersBound { addrs } => obj.list("addrs", addrs, display_value),
             Self::InitError { text } | Self::Warning { text } => obj.text("text", text),
@@ -456,6 +490,13 @@ impl Message {
                 build: f.text("build")?,
             }),
             "edge_config" => Self::EdgeConfig(Box::new(read_edge_config(&mut f)?)),
+            "util_config" => Self::UtilConfig(UtilConfig {
+                chain: f.parsed("chain", Chain::parse)?,
+                threads: f.uint("threads")?,
+            }),
+            "worker_link" => Self::WorkerLink {
+                peer: f.parsed("peer", Role::parse)?,
+            },
             "shutdown" => Self::Shutdown,
             "listeners_bound" => Self::ListenersBound {
                 addrs: f.list("addrs", socket_addr)?,
@@ -480,6 +521,23 @@ impl Message {
 
 fn socket_addr(value: &Value, field: &'static str) -> Result<SocketAddr, DecodeError> {
     wire::parsed(value, field, |text| text.parse().ok())
+}
+
+fn log_category_value(category: &LogCategory) -> Value {
+    Obj::new()
+        .text("name", &category.name)
+        .text("level", category.level.name())
+        .done()
+}
+
+fn read_log_category(value: &Value, field: &'static str) -> Result<LogCategory, DecodeError> {
+    let mut c = Fields::new(value, field)?;
+    let category = LogCategory {
+        name: c.text("name")?,
+        level: c.parsed("level", LogLevel::parse)?,
+    };
+    c.finish()?;
+    Ok(category)
 }
 
 fn secret_value(secret: &Secret) -> Value {
@@ -543,12 +601,8 @@ fn edge_config_fields(obj: Obj, config: &EdgeConfig) -> Obj {
                 .as_ref()
                 .map_or(Value::NULL, display_value),
         )
-        .list("log", &config.log, |category| {
-            Obj::new()
-                .text("name", &category.name)
-                .text("level", category.level.name())
-                .done()
-        })
+        .flag("util", config.util)
+        .list("log", &config.log, log_category_value)
         .put("log_path", path_value(&config.log_path))
         .flag("log_ips", config.log_ips)
 }
@@ -617,15 +671,8 @@ fn read_edge_config(f: &mut Fields<'_>) -> Result<EdgeConfig, DecodeError> {
     n.finish()?;
 
     let node_health = f.opt("node_health", socket_addr)?;
-    let log = f.list("log", |value, field| {
-        let mut c = Fields::new(value, field)?;
-        let category = LogCategory {
-            name: c.text("name")?,
-            level: c.parsed("level", LogLevel::parse)?,
-        };
-        c.finish()?;
-        Ok(category)
-    })?;
+    let util = f.flag("util")?;
+    let log = f.list("log", read_log_category)?;
     let log_path = f.path("log_path")?;
     let log_ips = f.flag("log_ips")?;
 
@@ -641,6 +688,7 @@ fn read_edge_config(f: &mut Fields<'_>) -> Result<EdgeConfig, DecodeError> {
         limits,
         node,
         node_health,
+        util,
         log,
         log_path,
         log_ips,

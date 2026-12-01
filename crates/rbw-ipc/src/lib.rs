@@ -24,9 +24,10 @@
 //! # The parts
 //!
 //! * [`Message`] and the types it carries; [`Message::encode`], [`Message::decode`].
-//! * [`Decoder`]: bytes in, messages out, no I/O. `rbw-edge` drives it from its event loop.
-//! * [`MessageReader`] and [`write_message`]: blocking, over `std::os::unix::net::UnixStream`, for the
-//!   launcher's threads.
+//! * [`Decoder`]: bytes in, messages out, no I/O.
+//! * [`MessageReader`] and [`write_message`]: blocking, over `std::os::unix::net::UnixStream`.
+//! * [`LinkReader`] and [`write_worker_link`]: the same for a child that is handed sockets (below).
+//! * [`child`]: how a child finds its channel and writes its log.
 //! * [`Secret`]: bytes whose `Debug` is a placeholder. Every credential in a message is one, so a
 //!   message can be logged with `{:?}`.
 //!
@@ -38,14 +39,29 @@
 //! ([`MAX_FRAME_LEN`]; [`CHILD_FRAME_LIMIT`] on the launcher's side), and `rbw-json` reads without
 //! recursion to a depth of 512.
 //!
+//! # The one descriptor
+//!
+//! One message comes with a descriptor: [`Message::WorkerLink`], by which the launcher hands a child its
+//! end of a socket pair to another child (`spec/06-security.md` SE-023). The descriptor travels as
+//! ancillary data of the frame (`SCM_RIGHTS`, through `rustix`, whose calls are safe). It goes one way,
+//! from the launcher to a child: the launcher reads with [`MessageReader`], whose plain reads make the
+//! kernel close any descriptor a child would attach.
+//!
+//! The order of descriptors is the order of their messages, and a descriptor is there once the first
+//! byte of its frame is: it is attached to the write that begins with that byte, and `unix(7)` ends a
+//! read after the bytes it came with. So [`LinkReader`] keeps descriptors in a queue and takes one for
+//! each [`Message::WorkerLink`]. A message without its descriptor and a descriptor without its message
+//! are errors that end the channel.
+//!
 //! # What is not here
 //!
-//! Descriptors are not passed over the channel (`SCM_RIGHTS`): the standard library has no stable
-//! call for it and this workspace forbids `unsafe`. Nor does this crate turn an inherited descriptor
-//! number into a `UnixStream`, for the same reason: the callers hand it a stream.
+//! This crate does not turn an inherited descriptor number into a `UnixStream`: the standard library has
+//! no safe call for it and this workspace forbids `unsafe`. The callers hand it a stream.
 
 mod channel;
+pub mod child;
 mod frame;
+mod link;
 mod message;
 mod secret;
 mod wire;
@@ -54,9 +70,10 @@ pub use channel::{MessageReader, RecvError, SendError, write_message};
 pub use frame::{
     CHILD_FRAME_LIMIT, DecodeError, Decoder, EncodeError, HEADER_LEN, MAX_FRAME_LEN, Problem,
 };
+pub use link::{LinkReader, write_worker_link};
 pub use message::{
     AuthEntry, Chain, EdgeConfig, Hello, HelloMismatch, Limits, LogCategory, LogLevel, Message,
-    NodeLink, PROTOCOL_VERSION, Role, Subnet, WhitelistEntry,
+    NodeLink, PROTOCOL_VERSION, Role, Subnet, UtilConfig, WhitelistEntry,
 };
 pub use secret::Secret;
 

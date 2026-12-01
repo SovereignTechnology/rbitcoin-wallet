@@ -201,7 +201,13 @@ pub fn register_options(args: &mut ArgsManager) -> Result<(), RegisterError> {
 /// * `-rbwnodebin=<path>`: the node binary; by default `rbitcoin-node` beside the launcher (LA-060).
 /// * `-rbwnoderpcport=<port>`: also open the node's TCP RPC on `127.0.0.1:<port>` (LA-063).
 /// * `-rbwedgebin=<path>`: the edge binary; by default `rbw-edge` beside the launcher (LA-209).
-pub const LAUNCHER_OPTIONS: [&str; 3] = ["-rbwnodebin", "-rbwnoderpcport", "-rbwedgebin"];
+/// * `-rbwutilbin=<path>`: the `rbw-util` binary; by default `rbw-util` beside the launcher (LA-209).
+pub const LAUNCHER_OPTIONS: [&str; 4] = [
+    "-rbwnodebin",
+    "-rbwnoderpcport",
+    "-rbwedgebin",
+    "-rbwutilbin",
+];
 
 /// Registers [`LAUNCHER_OPTIONS`], after [`register_options`].
 pub fn register_launcher_options(args: &mut ArgsManager) -> Result<(), RegisterError> {

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use rbw_ipc::{
     AuthEntry, CHILD_FRAME_LIMIT, Chain, DecodeError, Decoder, EdgeConfig, EncodeError, HEADER_LEN,
     Hello, HelloMismatch, Limits, LogCategory, LogLevel, MAX_FRAME_LEN, Message, NodeLink,
-    PROTOCOL_VERSION, Problem, Role, Secret, Subnet, WhitelistEntry,
+    PROTOCOL_VERSION, Problem, Role, Secret, Subnet, UtilConfig, WhitelistEntry,
 };
 
 /// Texts that stand for secrets in the samples. None of them, plain or as hex, may show in `{:?}`.
@@ -68,6 +68,7 @@ fn full_config() -> EdgeConfig {
             )),
         },
         node_health: Some(addr("127.0.0.1:40001")),
+        util: true,
         log: vec![
             LogCategory {
                 name: "http".into(),
@@ -105,6 +106,7 @@ fn bare_config() -> EdgeConfig {
             token_file: PathBuf::from("/node/rpc.token"),
         },
         node_health: None,
+        util: false,
         log: Vec::new(),
         log_path: PathBuf::from("/d/debug.log"),
         log_ips: false,
@@ -112,11 +114,25 @@ fn bare_config() -> EdgeConfig {
 }
 
 /// At least one message of every type.
+fn full_util_config() -> UtilConfig {
+    UtilConfig {
+        chain: Chain::Signet,
+        threads: 16,
+    }
+}
+
 fn samples() -> Vec<Message> {
     let mut all = vec![
         Message::Hello(Hello::new(Role::Launcher, "0.0.1+abc")),
         Message::EdgeConfig(Box::new(full_config())),
         Message::EdgeConfig(Box::new(bare_config())),
+        Message::UtilConfig(full_util_config()),
+        Message::UtilConfig(UtilConfig {
+            chain: Chain::Regtest,
+            threads: 0,
+        }),
+        Message::WorkerLink { peer: Role::Util },
+        Message::WorkerLink { peer: Role::Edge },
         Message::Shutdown,
         Message::ListenersBound {
             addrs: vec![addr("127.0.0.1:8332"), addr("[::1]:8332")],
@@ -213,7 +229,15 @@ fn the_bytes_are_the_documented_ones() {
     let hello = Message::Hello(Hello::new(Role::Edge, "b1"));
     assert_eq!(
         hello.encode().unwrap(),
-        frame(br#"{"type":"hello","protocol":2,"role":"edge","build":"b1"}"#)
+        frame(br#"{"type":"hello","protocol":3,"role":"edge","build":"b1"}"#)
+    );
+    assert_eq!(
+        Message::UtilConfig(full_util_config()).encode().unwrap(),
+        frame(br#"{"type":"util_config","chain":"signet","threads":16}"#)
+    );
+    assert_eq!(
+        Message::WorkerLink { peer: Role::Util }.encode().unwrap(),
+        frame(br#"{"type":"worker_link","peer":"util"}"#)
     );
     assert_eq!(
         Message::Shutdown.encode().unwrap(),
@@ -236,7 +260,7 @@ fn the_bytes_are_the_documented_ones() {
             r#""limits":{"rpc_threads":1,"rpc_work_queue":1,"rpc_server_timeout":0,"#,
             r#""rpc_max_connections":1},"#,
             r#""node":{"kind":"tcp","addr":"127.0.0.1:8332","token_file":"2f6e6f64652f7270632e746f6b656e"},"#,
-            r#""node_health":null,"log":[],"log_path":"2f642f64656275672e6c6f67","log_ips":false}"#
+            r#""node_health":null,"util":false,"log":[],"log_path":"2f642f64656275672e6c6f67","log_ips":false}"#
         )
     );
 }
@@ -445,6 +469,23 @@ fn a_missing_field_is_refused() {
         error_of(r#"{"type":"warning"}"#),
         field("text", Problem::Missing)
     );
+    assert_eq!(
+        error_of(r#"{"type":"worker_link"}"#),
+        field("peer", Problem::Missing)
+    );
+    for (payload, name) in [
+        (r#"{"type":"util_config","threads":1,"log":[]}"#, "chain"),
+        (
+            r#"{"type":"util_config","chain":"main","log":[]}"#,
+            "threads",
+        ),
+        (
+            r#"{"type":"util_config","chain":"main","threads":1}"#,
+            "log",
+        ),
+    ] {
+        assert_eq!(error_of(payload), field(name, Problem::Missing));
+    }
 
     // Each member of the configuration in turn, at every level.
     let config = String::from_utf8(
@@ -466,6 +507,7 @@ fn a_missing_field_is_refused() {
         "limits",
         "node",
         "node_health",
+        "util",
         "log",
         "log_path",
         "log_ips",
@@ -530,6 +572,12 @@ fn a_mistyped_field_is_refused() {
         (r#"{"type":"listeners_bound","addrs":[null]}"#, "addrs"),
         (r#"{"type":"init_error","text":1}"#, "text"),
         (r#"{"type":"warning","text":{"text":"x"}}"#, "text"),
+        (r#"{"type":"worker_link","peer":4}"#, "peer"),
+        (r#"{"type":"util_config","chain":1,"threads":1}"#, "chain"),
+        (
+            r#"{"type":"util_config","chain":"main","threads":"1"}"#,
+            "threads",
+        ),
     ];
     for (payload, name) in wrong {
         assert_eq!(
@@ -568,6 +616,7 @@ fn a_mistyped_field_is_refused() {
             r#""node_health":40001"#,
             "node_health",
         ),
+        (r#""util":true"#, r#""util":1"#, "util"),
         (r#""level":"debug""#, r#""level":0"#, "level"),
         (r#""log_ips":true"#, r#""log_ips":"true""#, "log_ips"),
         (r#""log_path":""#, r#""log_path":7,"y":""#, "log_path"),

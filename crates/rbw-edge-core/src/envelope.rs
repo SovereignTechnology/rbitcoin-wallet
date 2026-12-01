@@ -47,12 +47,23 @@ pub(crate) struct ErrorObject {
     pub(crate) code: i32,
 }
 
+impl ErrorObject {
+    /// The object of `JSONRPCError` (`core:src/rpc/request.cpp:75-81`) for any code.
+    pub(crate) fn new(code: i32, message: impl Into<Vec<u8>>) -> Self {
+        let mut error = Value::object();
+        // `error` is an object, the only thing `push_kv` checks.
+        let _ = error.push_kv("code", Value::int(code.into()));
+        let _ = error.push_kv("message", Value::str(message));
+        Self {
+            json: error.write(),
+            code,
+        }
+    }
+}
+
 impl From<RpcError> for ErrorObject {
     fn from(error: RpcError) -> Self {
-        Self {
-            json: error.to_value().write(),
-            code: error.code.code(),
-        }
+        Self::new(error.code.code(), error.message)
     }
 }
 

@@ -16,4 +16,5 @@ rbw-http
 rbw-ipc
 rbw-json
 rbw-rpc-model
+rbw-worker
 rustix

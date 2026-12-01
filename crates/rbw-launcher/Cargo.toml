@@ -23,4 +23,6 @@ rbw-http.workspace = true
 # Frames of the control protocol for the tests' stand-ins of a misbehaving edge.
 rbw-ipc.workspace = true
 rbw-testkit.workspace = true
+# `rbw-util`'s `main`, built here as the example `rbw-launcher-util`, for the same reason as the edge's.
+rbw-util.workspace = true
 rustix = { workspace = true, features = ["fs", "process"] }
