@@ -5,6 +5,7 @@ mod backup;
 mod coins;
 mod encrypt;
 mod signmessage;
+mod spend;
 mod transactions;
 mod util;
 mod wallet;
@@ -111,6 +112,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("createwallet", wallet::create_wallet),
     ("createwalletdescriptor", wallet::create_wallet_descriptor),
     ("encryptwallet", encrypt::encrypt_wallet),
+    ("fundrawtransaction", spend::fund_raw_transaction),
     ("getaddressesbylabel", addresses::get_addresses_by_label),
     ("getaddressinfo", addresses::get_address_info),
     ("getbalance", coins::get_balance),
@@ -135,13 +137,19 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("listreceivedbylabel", transactions::list_received_by_label),
     ("listsinceblock", transactions::list_since_block),
     ("listtransactions", transactions::list_transactions),
+    ("listunspent", coins::list_unspent),
     ("loadwallet", wallet::load_wallet),
     ("lockunspent", coins::lock_unspent),
     ("rescanblockchain", transactions::rescan_blockchain),
+    ("send", spend::send),
+    ("sendall", spend::send_all),
+    ("sendmany", spend::send_many),
+    ("sendtoaddress", spend::send_to_address),
     ("setlabel", addresses::set_label),
     ("setwalletflag", wallet::set_wallet_flag),
     ("signmessage", signmessage::sign_message),
     ("unloadwallet", wallet::unload_wallet),
+    ("walletcreatefundedpsbt", spend::wallet_create_funded_psbt),
     ("walletlock", encrypt::wallet_lock),
     ("walletpassphrase", encrypt::wallet_passphrase),
     ("walletpassphrasechange", encrypt::wallet_passphrase_change),

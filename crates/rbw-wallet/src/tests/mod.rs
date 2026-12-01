@@ -1,8 +1,10 @@
 //! Tests of a whole wallet on a chain that is played.
 
 mod core_tests;
+mod mini_miner;
 mod process;
 mod rpc;
+mod spend_rpc;
 mod sync;
 
 use std::path::{Path, PathBuf};

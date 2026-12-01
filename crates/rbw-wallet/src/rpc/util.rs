@@ -3,6 +3,7 @@
 use rbw_descriptor::{FlatSigningProvider, OutputType};
 use rbw_json::{JsonInt, VType, Value};
 use rbw_keys::{Destination, Script, SecretBytes, key_io};
+use rbw_psbt::PsbtError;
 use rbw_rpc_model::RpcErrorCode;
 use rbw_rpc_util::put;
 use rbw_walletdb::flags::WalletFlags;
@@ -252,4 +253,28 @@ pub(super) fn output_type(value: &Value) -> Result<OutputType, Fail> {
 pub(super) fn destination(st: &Storage, value: &Value, message: &str) -> Result<Destination, Fail> {
     key_io::decode_destination(value.get_str_bytes()?, st.params)
         .map_err(|_| error(RpcErrorCode::InvalidAddressOrKey, message))
+}
+
+/// `JSONRPCPSBTError` (`core:src/rpc/util.cpp:384-394`, `:410-413`).
+pub(super) fn psbt_error(failed: PsbtError) -> Fail {
+    let code = match failed {
+        PsbtError::Unsupported => RpcErrorCode::InvalidParameter,
+        PsbtError::SighashMismatch => RpcErrorCode::DeserializationError,
+        _ => RpcErrorCode::TRANSACTION_ERROR,
+    };
+    error(code, failed.to_string())
+}
+
+/// `ParseConfirmTarget` (`core:src/rpc/util.cpp:374-382`).
+pub(super) fn confirm_target(value: &Value, most: u32) -> Result<u32, Fail> {
+    let target = value.get_int::<i32>()?;
+    u32::try_from(target)
+        .ok()
+        .filter(|target| (1..=most).contains(target))
+        .ok_or_else(|| {
+            error(
+                RpcErrorCode::InvalidParameter,
+                format!("Invalid conf_target, must be between 1 and {most}"),
+            )
+        })
 }
