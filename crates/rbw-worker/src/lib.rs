@@ -119,11 +119,13 @@ pub const WALLET_METHODS: &[&str] = &[
     "setlabel",
     "setwalletflag",
     "signmessage",
+    "signrawtransactionwithwallet",
     "unloadwallet",
     "walletcreatefundedpsbt",
     "walletlock",
     "walletpassphrase",
     "walletpassphrasechange",
+    "walletprocesspsbt",
 ];
 
 mod client;

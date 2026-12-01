@@ -219,6 +219,16 @@ pub(super) fn handle_wallet_error(failure: Failure) -> Fail {
     error(code, text)
 }
 
+/// `JSONRPCPSBTError` (`core:src/rpc/util.cpp:384-394`, `:410-413`).
+pub(super) fn psbt_error(failure: PsbtError) -> Fail {
+    let code = match failure {
+        PsbtError::Unsupported => RpcErrorCode::InvalidParameter,
+        PsbtError::SighashMismatch => RpcErrorCode::DeserializationError,
+        _ => RpcErrorCode::TRANSACTION_ERROR,
+    };
+    error(code, failure.to_string())
+}
+
 /// `AppendLastProcessedBlock` (`core:src/wallet/rpc/util.cpp:156-163`).
 pub(super) fn append_last_processed_block(entry: &mut Value, state: &State) {
     let mut block = Value::object();

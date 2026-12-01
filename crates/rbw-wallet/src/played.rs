@@ -683,9 +683,19 @@ impl Chain for PlayedChain {
             })
             .chain(inner.mempool.iter().map(|tx| (tx, i32::MAX)))
             .collect::<Vec<_>>();
+        // What the mempool spends is still there.
+        let spent: BTreeSet<OutPoint> = in_chain
+            .iter()
+            .filter(|(_, height)| *height != i32::MAX)
+            .flat_map(|(tx, _)| &tx.inputs)
+            .map(|input| input.prevout)
+            .collect();
         Ok(outputs
             .iter()
             .map(|point| {
+                if spent.contains(point) {
+                    return None;
+                }
                 let (tx, height) = in_chain.iter().find(|(tx, _)| tx.txid() == point.txid)?;
                 let out = tx.outputs.get(usize::try_from(point.index).ok()?)?;
                 Some(Coin {

@@ -4,6 +4,7 @@ mod addresses;
 mod backup;
 mod coins;
 mod encrypt;
+mod sign;
 mod signmessage;
 mod spend;
 mod transactions;
@@ -150,11 +151,16 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("setlabel", addresses::set_label),
     ("setwalletflag", wallet::set_wallet_flag),
     ("signmessage", signmessage::sign_message),
+    (
+        "signrawtransactionwithwallet",
+        sign::sign_raw_transaction_with_wallet,
+    ),
     ("unloadwallet", wallet::unload_wallet),
     ("walletcreatefundedpsbt", spend::wallet_create_funded_psbt),
     ("walletlock", encrypt::wallet_lock),
     ("walletpassphrase", encrypt::wallet_passphrase),
     ("walletpassphrasechange", encrypt::wallet_passphrase_change),
+    ("walletprocesspsbt", sign::wallet_process_psbt),
 ];
 
 /// The methods that are answered here, sorted.

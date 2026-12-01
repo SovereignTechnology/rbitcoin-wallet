@@ -4,6 +4,7 @@ mod core_tests;
 mod mini_miner;
 mod process;
 mod rpc;
+mod sign;
 mod spend_rpc;
 mod spend_tests;
 mod sync;
