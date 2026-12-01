@@ -14,9 +14,13 @@ workspace = true
 rbw-coreutil.workspace = true
 # Keys, addresses, scripts and hashes. Every curve operation is made there.
 rbw-keys.workspace = true
+# The language of the scripts in `wsh()` and `tr()`.
+rbw-miniscript.workspace = true
 # Wiping the buffers a descriptor with private keys passes through when they are dropped.
 zeroize.workspace = true
 
 [dev-dependencies]
 # Core's JSON test vectors.
 rbw-json.workspace = true
+# Running the scripts of miniscript descriptors.
+rbw-script.workspace = true

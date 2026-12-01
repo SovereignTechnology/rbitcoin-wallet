@@ -1,11 +1,7 @@
 //! `core:src/test/descriptor_tests.cpp`. The cases are in `descriptor_vectors`.
 //!
-//! Not ported:
-//!
-//! * What needs miniscript: the cases listed in `SKIPPED`, which here only have to answer that it is not built; and
-//!   `descriptor_older_warnings` (`core:src/test/descriptor_tests.cpp:1321-1365`).
-//! * Signing the scripts (`core:src/test/descriptor_tests.cpp:450-468`), which needs `ProduceSignature`. So the flags
-//!   `SIGNABLE` and `SIGNABLE_FAILS` are not here.
+//! Not ported: signing the scripts (`core:src/test/descriptor_tests.cpp:450-468`), which needs `ProduceSignature`. So the flags
+//! `SIGNABLE` and `SIGNABLE_FAILS` are not here.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,8 +16,8 @@ use rbw_keys::{Key, KeyId, KeyOriginInfo, PubKey, Script};
 
 use crate::descriptor_vectors::{
     CHECKS, DERIVE_HARDENED, HARDENED, INFER, MISSING_PRIVKEYS, MIXED_MUSIG, MIXED_PUBKEYS,
-    MULTIPATH, MUSIG, MUSIG_DERIVATION, RANGE, SKIPPED, UNIQUE_XPUBS, UNPARSABLE, UNSOLVABLE,
-    UNUSED, XONLY_KEYS,
+    MULTIPATH, MUSIG, MUSIG_DERIVATION, RANGE, UNIQUE_XPUBS, UNPARSABLE, UNSOLVABLE, UNUSED,
+    XONLY_KEYS,
 };
 
 fn parse_main(text: &str, out: &mut FlatSigningProvider) -> Result<Vec<Descriptor>, ParseError> {
@@ -447,14 +443,14 @@ fn check_expansion(
 
     for (made, expected) in scripts.iter().zip(expected) {
         assert_eq!(&hex_str(made.as_bytes()), expected, "{what}");
-        let inferred = infer_descriptor(made, &provider, &MAIN).expect(what);
+        let inferred = infer_descriptor(made, &provider, &MAIN);
         assert_eq!(inferred.is_solvable(), !has(UNSOLVABLE), "{what}");
         let mut provider_inferred = FlatSigningProvider::new();
         let again = inferred
             .expand(0, &FlatSigningProvider::new(), &mut provider_inferred, None)
             .expect(what);
         assert!(again == [made.clone()], "{what}");
-        let twice = infer_descriptor(made, &provider_inferred, &MAIN).expect(what);
+        let twice = infer_descriptor(made, &provider_inferred, &MAIN);
         assert_eq!(twice.is_solvable(), !has(UNSOLVABLE), "{what}");
         assert!(
             key_origin_data(&provider_inferred, flags) == key_origin_data(&provider, flags),
@@ -550,7 +546,6 @@ fn check_unparsable() {
         for text in [vector.prv, vector.public] {
             match parse_main(text, &mut FlatSigningProvider::new()) {
                 Ok(_) => panic!("line {}: parsed", vector.line),
-                Err(ParseError::Miniscript) => panic!("line {}: miniscript", vector.line),
                 Err(ParseError::Invalid(text)) => {
                     if !text.expose().is_empty() {
                         text.expose().clone_into(&mut error);
@@ -559,19 +554,6 @@ fn check_unparsable() {
             }
         }
         assert_eq!(error, vector.error, "line {}", vector.line);
-    }
-}
-
-/// When one of these gives something else, miniscript is being built, and the case belongs into the list it is from.
-#[test]
-fn skipped_need_miniscript() {
-    assert_eq!(SKIPPED.len(), 37);
-    for (line, text) in SKIPPED {
-        assert_eq!(
-            parse_main(text, &mut FlatSigningProvider::new()).err(),
-            Some(ParseError::Miniscript),
-            "line {line}"
-        );
     }
 }
 
@@ -604,7 +586,7 @@ fn check_infer() {
             };
             provider.origins.insert(key.id(), (key, origin));
         }
-        let inferred = infer_descriptor(&script(vector.script), &provider, &MAIN).unwrap();
+        let inferred = infer_descriptor(&script(vector.script), &provider, &MAIN);
         assert_eq!(
             inferred.to_string().expose(),
             format!(
@@ -632,7 +614,7 @@ fn nonminimal_multisig_is_raw() {
     };
     let provider = FlatSigningProvider::new();
     let infer = |script: &Script| {
-        let inferred = infer_descriptor(script, &provider, &MAIN).unwrap();
+        let inferred = infer_descriptor(script, &provider, &MAIN);
         inferred.to_string().expose().to_owned()
     };
     let end = Script::new().int(4).op(OP_CHECKMULTISIG);
@@ -656,6 +638,30 @@ fn descriptor_literal_null_byte() {
     assert_eq!(parse_main(text, &mut provider).unwrap().len(), 1);
     let error = parse_main(&format!("{text}\0"), &mut provider).unwrap_err();
     assert_eq!(error.message(), "Invalid characters in payload");
+}
+
+/// `descriptor_older_warnings` (`core:src/test/descriptor_tests.cpp:1321-1365`).
+#[test]
+fn older_warnings() {
+    let warnings = |condition: &str| {
+        let key = "0379e45b3cf75f9c5f9befd8e9506fb962f6a9d185ac87001ec44a8d3df8d4a9e3";
+        let text = format!("wsh(and_v(v:pk({key}),{condition}))");
+        let list = parse_main(&text, &mut FlatSigningProvider::new()).unwrap();
+        list[0].warnings()
+    };
+    assert!(warnings("older(65535)").is_empty());
+    assert_eq!(
+        warnings("older(65536)"),
+        ["height-based relative locktime: older(65536) > 65535 blocks is unsafe"]
+    );
+    let time = 65536 | (1 << 22);
+    assert_eq!(
+        warnings(&format!("older({time})")),
+        [format!(
+            "time-based relative locktime: older({time}) > (65535 * 512) seconds is unsafe"
+        )]
+    );
+    assert!(warnings("after(1000000)").is_empty());
 }
 
 /// `CheckUnused` (`core:src/test/descriptor_tests.cpp:1376-1410`).

@@ -12,19 +12,19 @@ use crate::material::{
 fn error(text: &str) -> String {
     match parse_all(text).0 {
         Ok(_) => panic!("{text} is a descriptor"),
-        Err(ParseError::Miniscript) => panic!("{text} is for miniscript"),
         Err(ParseError::Invalid(error)) => error.expose().to_owned(),
     }
 }
 
-/// The text of a letter: `K` a public key, `U` one that is not compressed, `X` an x-only one, `W` a WIF key, `P` an extended
-/// public key, `S` an extended private key.
+/// The text of a letter: `K` a public key, `U` one that is not compressed, `X` an x-only one, `W` a WIF key, `V` its public
+/// key, `P` an extended public key, `S` an extended private key.
 fn letter(c: char) -> Option<String> {
     Some(match c {
         'K' => pub_hex(1),
         'U' => rbw_coreutil::hex_str(uncompressed(1).pub_key().as_bytes()),
         'X' => x_only_hex(1),
         'W' => wif(2),
+        'V' => pub_hex(2),
         'P' => xpub(3),
         'S' => xprv(4),
         _ => return None,
@@ -469,20 +469,201 @@ fn keys_are_of_one_chain() {
     assert_eq!(out.keys.len(), 1);
 }
 
+/// The branch for miniscript (`core:src/script/descriptor.cpp:2714-2796`).
 #[test]
-fn miniscript_is_said_to_be_missing() {
-    for text in [
-        "wsh(and_v(v:pk(K),older(1)))",
-        "tr(K,pkh(K))",
-        "tr(K,{pk(X),and_v(v:pk(K),older(1))})",
-        "sh(and_v(v:pk(K),older(1)))",
-        "older(1)",
-        "pk_k(K)",
-        "wsh(1)",
-        "wsh(pk_h(K))",
+fn miniscript() {
+    const ONLY: &str = "Miniscript expressions can only be used in wsh or tr.";
+    const NEEDED: &str = "A function is needed within P2WSH";
+    for (text, expected) in [
+        // What is in an expression is read wherever it is.
+        ("older(1)", ONLY),
+        ("pk_k(K)", ONLY),
+        ("1", ONLY),
+        ("sh(and_v(v:pk(K),older(1)))", ONLY),
+        ("sh(and_v(v:pk(X),older(1)))", ONLY),
+        ("sh(and_v(pk(K),pk(K)))", ONLY),
+        (
+            "and_v(v:pk(U),older(1))",
+            "Uncompressed keys are not allowed",
+        ),
+        (
+            "sh(and_v(v:pk(U),older(1)))",
+            "Uncompressed keys are not allowed",
+        ),
+        (
+            "wsh(and_v(v:pk(U),older(1)))",
+            "Uncompressed keys are not allowed",
+        ),
+        (
+            "tr(K,and_v(v:pk(U),older(1)))",
+            "Uncompressed keys are not allowed",
+        ),
+        ("wsh(and_v(v:pk(X),older(1)))", "Pubkey '$X' is invalid"),
+        ("wsh(and_v(v:pk(aa),older(1)))", "Pubkey 'aa' is invalid"),
+        (
+            "wsh(and_v(v:multi(1,K,aa),older(1)))",
+            "Pubkey 'aa' is invalid",
+        ),
+        ("wsh(thresh(1,pk(K),s:pkh(K/1)))", "key '$K' is not valid"),
+        // The text is read from the left.
+        ("wsh(and_v(v:pk(aa),nothing))", "Pubkey 'aa' is invalid"),
+        ("wsh(and_v(nothing,pk(aa)))", NEEDED),
+        // No miniscript.
+        ("wsh(and_v(v:pk(K),nothing))", NEEDED),
+        ("wsh(and_v(v:pk(K),older(0)))", NEEDED),
+        ("wsh(and_v(v:pk(K),older(2147483648)))", NEEDED),
+        ("wsh(and_v(v:multi(3,K,W),older(1)))", NEEDED),
+        ("wsh(and_v(v:multi_a(1,K),older(1)))", NEEDED),
+        ("wsh(and_v(v:sortedmulti(1,K),older(1)))", NEEDED),
+        ("wsh(q:pk(K))", NEEDED),
+        ("sh(nothing)", "A function is needed within P2SH"),
+        ("nothing", "'nothing' is not a valid descriptor function"),
+        (
+            "tr(X,and_v(v:multi(1,K),older(1)))",
+            "'and_v(v:multi(1,$K),older(1))' is not a valid descriptor function",
+        ),
+        // Of no type, or too much for its type.
+        ("wsh(and_v(pk(K),pk(W)))", "and_v(pk($K),pk($V)) is invalid"),
+        (
+            "wsh(and_v(v:pk(K),and_b(pk(P),pk(P))))",
+            "and_b(pk($P),pk($P)) is invalid",
+        ),
+        // Not for the top.
+        ("wsh(pk_k(K))", "pk_k($K) is not sane"),
+        ("wsh(pk_h(K))", "pk_h($K) is not sane"),
+        ("tr(K,pk_h(X))", "pk_h($X) is not sane"),
+        ("wsh(v:pk(K))", "v:pk($K) is not sane"),
+        // No signature.
+        ("wsh(1)", "1 is not sane: witnesses without signature exist"),
+        (
+            "wsh(older(1))",
+            "older(1) is not sane: witnesses without signature exist",
+        ),
+        (
+            "tr(X,{pk(X),older(1)})",
+            "older(1) is not sane: witnesses without signature exist",
+        ),
+        (
+            "wsh(or_d(pk(K),older(1)))",
+            "or_d(pk($K),older(1)) is not sane: witnesses without signature exist",
+        ),
+        // Malleable, which is said first.
+        (
+            "wsh(and_v(v:pk(K),or_i(older(1),after(1))))",
+            "or_i(older(1),after(1)) is not sane: malleable witnesses exist",
+        ),
+        (
+            "wsh(or_i(older(1),after(1)))",
+            "or_i(older(1),after(1)) is not sane: malleable witnesses exist",
+        ),
+        // Blocks and seconds.
+        (
+            "wsh(and_v(v:pk(K),and_v(v:older(1),older(4194305))))",
+            "and_v(v:older(1),older(4194305)) is not sane: contains mixes of timelocks expressed in blocks and seconds",
+        ),
+        (
+            "wsh(and_v(v:after(1),and_v(v:pk(K),after(500000000))))",
+            "and_v(v:after(1),and_v(v:pk($K),after(500000000))) is not sane: contains mixes of timelocks expressed in blocks and seconds",
+        ),
+        // The same key twice, of which the public text is printed.
+        (
+            "wsh(and_v(v:pk(W),pk(W)))",
+            "and_v(v:pk($V),pk($V)) is not sane: contains duplicate public keys",
+        ),
+        (
+            "wsh(and_v(v:pk(W),pk([01234567/1h]W)))",
+            "and_v(v:pk($V),pk([01234567/1h]$V)) is not sane: contains duplicate public keys",
+        ),
+        (
+            "tr(X,and_v(v:pk(02X),pk(X)))",
+            "and_v(v:pk(02$X),pk($X)) is not sane: contains duplicate public keys",
+        ),
+        // Of multipath keys the first ones, and before their number is looked at.
+        (
+            "wsh(and_v(v:pk(P/<0;1>),pk(P/<0;1;2>)))",
+            "and_v(v:pk($P/0),pk($P/0)) is not sane: contains duplicate public keys",
+        ),
+        (
+            "wsh(and_v(v:pk(P/<0;1>),pk(S/<0;1;2>)))",
+            "Miniscript: Multipath derivation paths have mismatched lengths",
+        ),
+        // Never satisfied.
+        ("wsh(0)", "0 is not satisfiable"),
+        ("tr(X,0)", "0 is not satisfiable"),
+        (
+            "wsh(and_v(v:pk(K),0))",
+            "and_v(v:pk($K),0) is not satisfiable",
+        ),
     ] {
-        let error = parse_all(&fill(text)).0.unwrap_err();
-        assert_eq!(error, ParseError::Miniscript, "{text}");
-        assert_eq!(error.message(), "Miniscript is not supported by this build");
+        assert_eq!(error(&fill(text)), fill_error(expected), "{text}");
     }
+    for (text, count) in [
+        ("wsh(and_v(v:pk(K),older(1)))", 1),
+        ("wsh(c:pk_k(K))", 1),
+        ("tr(K,pkh(K))", 1),
+        ("tr(K,{pk(X),and_v(v:pk(K),older(1))})", 1),
+        ("wsh(and_v(v:pk(P/<0;1>),pk(S/<2;3>)))", 2),
+        ("wsh(and_v(v:pk(P/<0;1;2>),pk(W)))", 3),
+        // Compared with the first byte, which a tapscript does not have.
+        ("tr(X,and_v(v:pk(03X),pk(X)))", 1),
+        // Only the first paths are compared.
+        ("wsh(and_v(v:pk(P/<0;1>),pk(P/<2;1>)))", 2),
+    ] {
+        let (parsed, _) = parse_all(&fill(text));
+        assert_eq!(parsed.map(|list| list.len()).ok(), Some(count), "{text}");
+    }
+}
+
+/// Keys that cannot be derived are compared by their texts, and those that can by the key
+/// (`core:src/script/descriptor.cpp:2287-2302`).
+#[test]
+fn duplicates_of_hardened_keys() {
+    let text = |a: &str, b: &str| format!("wsh(and_v(v:pk({a}),pk({b})))");
+    let good = |a: &str, b: &str| parse_all(&fill(&text(a, b))).0.is_ok();
+    assert!(!good("P/1h", "P/1h"));
+    assert!(good("P/1h", "P/2h"));
+    // The same key, with another text.
+    assert!(good("P/1h", "P/1'"));
+    assert!(!good("P/1", "P/1"));
+    assert!(!good("P/1/*", "P/1/0"));
+    assert!(good("P/1/*", "P/1/1"));
+    // Derivable with a private key in the text, which may come after it.
+    let (public, private) = (xpub(4), xprv(4));
+    for (a, b) in [
+        (&private, &private),
+        (&private, &public),
+        (&public, &private),
+    ] {
+        assert_eq!(
+            error(&text(&format!("{a}/1h"), &format!("{b}/1'"))),
+            format!(
+                "and_v(v:pk({public}/1h),pk({public}/1')) is not sane: contains duplicate public keys"
+            )
+        );
+    }
+}
+
+/// Scripts at the limits of their context (`core:src/script/miniscript.h:249-292`).
+#[test]
+fn miniscript_resources() {
+    // Each `n` is an opcode, and the signature check is one.
+    let wrapped = |count: usize| format!("wsh({}:pk({}))", "n".repeat(count), pub_hex(1));
+    assert!(parse_all(&wrapped(200)).0.is_ok());
+    for count in [201, 300] {
+        // The smallest expression with too many is named.
+        assert_eq!(
+            error(&wrapped(count)),
+            format!(
+                "{}:pk({}) is not sane: needs witnesses that may exceed resource limits",
+                "n".repeat(201),
+                pub_hex(1)
+            )
+        );
+    }
+    // A witness script of 3600 bytes.
+    assert!(error(&wrapped(3565)).ends_with("exceed resource limits"));
+    assert_eq!(error(&wrapped(3566)), "A function is needed within P2WSH");
+    // There is no limit of opcodes in a tapscript.
+    let leaf = format!("tr({0},{1}:pk({0}))", x_only_hex(1), "n".repeat(5_000));
+    assert!(parse_all(&leaf).0.is_ok());
 }

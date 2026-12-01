@@ -10,28 +10,22 @@ use rbw_keys::{
 
 use crate::descriptor::{Descriptor, Kind, Node};
 use crate::key_expr::{ConstKey, KeyExpr, OriginKey};
-use crate::miniscript::{self, MiniscriptNotBuilt};
+use crate::miniscript;
 use crate::parse::Context;
 use crate::signing_provider::{ScriptId, SigningProvider};
 use crate::taproot::infer_taproot_tree;
 
 /// `InferDescriptor` (`core:src/script/descriptor.cpp:3020-3023`): a descriptor of exactly this script, with what the provider
 /// knows about it. An `addr()` when it knows too little, and a `raw()` for a script without an address.
-///
-/// The branch of miniscript is not built. Where Core would come to it, which is for a script in `wsh()` or `tr()` that the
-/// provider has and that is none of the known ones, there is no answer: Core might give a miniscript, and might give up
-/// the `wsh()` or `tr()`.
 pub fn infer_descriptor(
     script: &Script,
     provider: &dyn SigningProvider,
     params: &'static AddressParams,
-) -> Result<Descriptor, MiniscriptNotBuilt> {
-    let node = match infer_script(script, Context::Top, provider)? {
-        Some(node) => node,
-        // Not reached: at the top every script has an answer.
-        None => Node::of_nothing(Kind::Raw(script.clone())),
-    };
-    Ok(Descriptor::new(params, node))
+) -> Descriptor {
+    // At the top every script has an answer.
+    let node = infer_script(script, Context::Top, provider)
+        .unwrap_or_else(|| Node::of_nothing(Kind::Raw(script.clone())));
+    Descriptor::new(params, node)
 }
 
 /// A key with the origin the provider has for it.
@@ -49,7 +43,7 @@ fn with_origin(key: ConstKey, origin: Option<rbw_keys::KeyOriginInfo>) -> KeyExp
 }
 
 /// `InferPubkey` (`core:src/script/descriptor.cpp:2235-2251`).
-fn infer_pub_key(
+pub(crate) fn infer_pub_key(
     pub_key: PubKey,
     context: Context,
     provider: &dyn SigningProvider,
@@ -69,7 +63,7 @@ fn infer_pub_key(
 }
 
 /// `InferXOnlyPubkey` (`core:src/script/descriptor.cpp:2253-2262`). The key may be no point.
-fn infer_x_only_pub_key(key: &XOnlyPubKey, provider: &dyn SigningProvider) -> KeyExpr {
+pub(crate) fn infer_x_only_pub_key(key: &XOnlyPubKey, provider: &dyn SigningProvider) -> KeyExpr {
     let fixed = ConstKey {
         expr_index: 0,
         pub_key: key.even_pub_key(),
@@ -79,7 +73,7 @@ fn infer_x_only_pub_key(key: &XOnlyPubKey, provider: &dyn SigningProvider) -> Ke
 }
 
 /// The key with an identifier, if the provider has one that is good in this context.
-fn infer_key_hash(
+pub(crate) fn infer_key_hash(
     hash: &[u8],
     context: Context,
     provider: &dyn SigningProvider,
@@ -104,51 +98,41 @@ fn infer_multi_a(script: &Script, provider: &dyn SigningProvider) -> Option<Node
 
 /// The `tr()` of an output, if the provider knows its tree and each leaf has a descriptor
 /// (`core:src/script/descriptor.cpp:2890-2918`).
-fn infer_tr(
-    output: &XOnlyPubKey,
-    provider: &dyn SigningProvider,
-) -> Result<Option<Node>, MiniscriptNotBuilt> {
-    let Some(spend_data) = provider.get_taproot_spend_data(output) else {
-        return Ok(None);
-    };
-    let Some(tree) = infer_taproot_tree(&spend_data, output) else {
-        return Ok(None);
-    };
+fn infer_tr(output: &XOnlyPubKey, provider: &dyn SigningProvider) -> Option<Node> {
+    let spend_data = provider.get_taproot_spend_data(output)?;
+    let tree = infer_taproot_tree(&spend_data, output)?;
     let mut subs = Vec::new();
     let mut depths = Vec::new();
     for leaf in &tree {
         if leaf.leaf_version != LEAF_TAPSCRIPT {
-            return Ok(None);
+            return None;
         }
-        match infer_script(&Script::from(leaf.script), Context::P2tr, provider)? {
-            Some(sub) => subs.push(sub),
-            None => return Ok(None),
-        }
+        subs.push(infer_script(
+            &Script::from(leaf.script),
+            Context::P2tr,
+            provider,
+        )?);
         depths.push(leaf.depth);
     }
-    Ok(Some(Node {
+    Some(Node {
         kind: Kind::Tr { depths },
         keys: vec![infer_x_only_pub_key(&spend_data.internal_key, provider)],
         subs,
-    }))
+    })
 }
 
 /// `InferScript` (`core:src/script/descriptor.cpp:2813-2955`). It calls itself as the parser does: for what is in `sh()`, in
 /// `wsh()`, and in a leaf.
-fn infer_script(
-    script: &Script,
-    context: Context,
-    provider: &dyn SigningProvider,
-) -> Result<Option<Node>, MiniscriptNotBuilt> {
+fn infer_script(script: &Script, context: Context, provider: &dyn SigningProvider) -> Option<Node> {
     if context == Context::P2tr {
         if let [32, key @ .., OP_CHECKSIG] = script.as_bytes()
             && let Ok(key) = <[u8; 32]>::try_from(key)
         {
             let key = infer_x_only_pub_key(&XOnlyPubKey(key), provider);
-            return Ok(Some(Node::of_key(Kind::Pk { x_only: true }, key)));
+            return Some(Node::of_key(Kind::Pk { x_only: true }, key));
         }
         if let Some(node) = infer_multi_a(script, provider) {
-            return Ok(Some(node));
+            return Some(node);
         }
     }
 
@@ -160,17 +144,17 @@ fn infer_script(
     match kind {
         TxoutType::PubKey if not_tr => {
             if let Some(key) = infer_pub_key(PubKey::from_slice(first), context, provider) {
-                return Ok(Some(Node::of_key(Kind::Pk { x_only: false }, key)));
+                return Some(Node::of_key(Kind::Pk { x_only: false }, key));
             }
         }
         TxoutType::PubKeyHash if not_tr => {
             if let Some(key) = infer_key_hash(first, context, provider) {
-                return Ok(Some(Node::of_key(Kind::Pkh, key)));
+                return Some(Node::of_key(Kind::Pkh, key));
             }
         }
         TxoutType::WitnessV0KeyHash if top_or_sh => {
             if let Some(key) = infer_key_hash(first, Context::P2wpkh, provider) {
-                return Ok(Some(Node::of_key(Kind::Wpkh, key)));
+                return Some(Node::of_key(Kind::Wpkh, key));
             }
         }
         TxoutType::Multisig if not_tr => {
@@ -185,33 +169,33 @@ fn infer_script(
                     threshold: i32::from(threshold),
                     sorted: false,
                 };
-                return Ok(Some(Node::of_keys(kind, keys)));
+                return Some(Node::of_keys(kind, keys));
             }
         }
         TxoutType::ScriptHash if top => {
             if let Ok(id) = <[u8; 20]>::try_from(first)
                 && let Some(inner) = provider.get_cscript(&ScriptId(id))
-                && let Some(sub) = infer_script(&inner, Context::P2sh, provider)?
+                && let Some(sub) = infer_script(&inner, Context::P2sh, provider)
             {
-                return Ok(Some(Node::of_sub(Kind::Sh, sub)));
+                return Some(Node::of_sub(Kind::Sh, sub));
             }
         }
         TxoutType::WitnessV0ScriptHash if top_or_sh => {
             if let Some(inner) = provider.get_cscript(&ScriptId(ripemd160(first)))
-                && let Some(sub) = infer_script(&inner, Context::P2wsh, provider)?
+                && let Some(sub) = infer_script(&inner, Context::P2wsh, provider)
             {
-                return Ok(Some(Node::of_sub(Kind::Wsh, sub)));
+                return Some(Node::of_sub(Kind::Wsh, sub));
             }
         }
         TxoutType::WitnessV1Taproot if top => {
             if let Ok(output) = <[u8; 32]>::try_from(first).map(XOnlyPubKey) {
-                if let Some(node) = infer_tr(&output, provider)? {
-                    return Ok(Some(node));
+                if let Some(node) = infer_tr(&output, provider) {
+                    return Some(node);
                 }
                 // Only the output key is known.
                 if output.is_fully_valid() {
                     let key = infer_x_only_pub_key(&output, provider);
-                    return Ok(Some(Node::of_key(Kind::RawTr, key)));
+                    return Some(Node::of_key(Kind::RawTr, key));
                 }
             }
         }
@@ -219,16 +203,16 @@ fn infer_script(
     }
 
     if matches!(context, Context::P2wsh | Context::P2tr)
-        && let Some(node) = miniscript::infer(script, context)?
+        && let Some(node) = miniscript::infer(script, context, provider)
     {
-        return Ok(Some(node));
+        return Some(node);
     }
     if !top {
-        return Ok(None);
+        return None;
     }
     let (has_address, destination) = extract_destination(script);
     if has_address && script_for_destination(&destination) == *script {
-        return Ok(Some(Node::of_nothing(Kind::Address(destination))));
+        return Some(Node::of_nothing(Kind::Address(destination)));
     }
-    Ok(Some(Node::of_nothing(Kind::Raw(script.clone()))))
+    Some(Node::of_nothing(Kind::Raw(script.clone())))
 }

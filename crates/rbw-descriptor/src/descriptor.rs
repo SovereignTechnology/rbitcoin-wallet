@@ -18,6 +18,7 @@ use rbw_keys::{
 use crate::cache::DescriptorCache;
 use crate::checksum::checksum;
 use crate::key_expr::{Caches, KeyExpr, KeyTextType};
+use crate::miniscript::{self, Miniscript};
 use crate::output_type::OutputType;
 use crate::redacted_debug;
 use crate::signing_provider::{
@@ -31,7 +32,7 @@ const WITNESS_SCALE_FACTOR: i64 = 4;
 
 /// `DescriptorImpl::StringType` (`core:src/script/descriptor.cpp:891-898`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TextType {
+pub(crate) enum TextType {
     Public,
     Private,
     Normalized,
@@ -40,9 +41,6 @@ enum TextType {
 }
 
 /// The classes derived from `DescriptorImpl`, with what they hold besides keys and subdescriptors.
-///
-/// `MiniscriptDescriptor` (`core:src/script/descriptor.cpp:1708-1788`) is not built. It is the only one with warnings, with
-/// a text of its own, and with a size that Core asks a parsed miniscript for.
 #[derive(Clone)]
 pub(crate) enum Kind {
     /// `AddressDescriptor` (`core:src/script/descriptor.cpp:1163-1186`).
@@ -67,6 +65,8 @@ pub(crate) enum Kind {
     Wsh,
     /// `TRDescriptor` (`core:src/script/descriptor.cpp:1532-1616`): the depths of the subdescriptors in the tree.
     Tr { depths: Vec<usize> },
+    /// `MiniscriptDescriptor` (`core:src/script/descriptor.cpp:1708-1788`).
+    Miniscript(Box<Miniscript>),
     /// `RawTRDescriptor` (`core:src/script/descriptor.cpp:1790-1823`).
     RawTr,
     /// `UnusedDescriptor` (`core:src/script/descriptor.cpp:1825-1839`).
@@ -161,6 +161,8 @@ impl Node {
             Kind::Sh => "sh",
             Kind::Wsh => "wsh",
             Kind::Tr { .. } => "tr",
+            // Not printed.
+            Kind::Miniscript(_) => "?",
             Kind::RawTr => "rawtr",
             Kind::Unused => "unused",
         }
@@ -246,6 +248,9 @@ impl Node {
     /// `ToStringHelper` (`core:src/script/descriptor.cpp:957-996`). `None` where Core answers false for a text without
     /// private keys; for one with them the flag says whether there was one.
     fn text(&self, print: &Print<'_>) -> Option<(Text, bool)> {
+        if let Kind::Miniscript(node) = &self.kind {
+            return miniscript::text(node, &self.keys, print);
+        }
         let extra = self.extra_text(print.params);
         let mut has_arguments = !extra.is_empty();
         let mut any_success = print.kind != TextType::Private;
@@ -361,6 +366,7 @@ impl Node {
                 out.tr_trees.insert(output, builder);
                 script_for_destination(&Destination::WitnessV1Taproot(output))
             }
+            Kind::Miniscript(node) => miniscript::make_script(node, keys, out)?,
             Kind::RawTr => {
                 let output = XOnlyPubKey::from_pub_key(keys.first()?)?;
                 if !output.is_fully_valid() {
@@ -427,6 +433,7 @@ impl Node {
             | Kind::Combo
             | Kind::Multisig { .. }
             | Kind::MultiA { .. }
+            | Kind::Miniscript(_)
             | Kind::Unused => None,
         }
     }
@@ -458,6 +465,7 @@ impl Node {
             }
             Kind::Sh => Some(1 + 1 + 20 + 1),
             Kind::Wsh | Kind::Tr { .. } | Kind::RawTr => Some(1 + 1 + 32),
+            Kind::Miniscript(node) => Some(int(node.script_size())),
             Kind::Combo | Kind::Unused => None,
         }
     }
@@ -481,6 +489,8 @@ impl Node {
                 let script = sub.script_size()?;
                 Some(compact_size_len(script) + script + satisfaction)
             }
+            // Core always takes a signature with a high R here.
+            Kind::Miniscript(node) => node.witness_size().map(i64::from),
             Kind::Address(_)
             | Kind::Raw(_)
             | Kind::Combo
@@ -511,9 +521,12 @@ impl Node {
             }
             // Core assumes that the key path is spent (`core:src/script/descriptor.cpp:1600`, `:1810`).
             Kind::Tr { .. } | Kind::RawTr => Some(1 + 65),
-            Kind::Address(_) | Kind::Raw(_) | Kind::Combo | Kind::MultiA { .. } | Kind::Unused => {
-                None
-            }
+            Kind::Address(_)
+            | Kind::Raw(_)
+            | Kind::Combo
+            | Kind::MultiA { .. }
+            | Kind::Miniscript(_)
+            | Kind::Unused => None,
         }
     }
 
@@ -525,6 +538,7 @@ impl Node {
             Kind::Multisig { threshold, .. } => Some(1 + i64::from(*threshold)),
             Kind::MultiA { .. } => Some(int(self.keys.len())),
             Kind::Sh | Kind::Wsh => Some(1 + only(&self.subs)?.max_satisfaction_elems()?),
+            Kind::Miniscript(node) => node.stack_size().map(i64::from),
             Kind::Address(_) | Kind::Raw(_) | Kind::Combo | Kind::Unused => None,
         }
     }
@@ -540,6 +554,16 @@ impl Node {
         for sub in &self.subs {
             sub.root_keys(pub_keys, ext_pub_keys);
         }
+    }
+
+    /// `Warnings` (`core:src/script/descriptor.cpp:1107-1114`).
+    fn warnings(&self) -> Vec<String> {
+        let mut all = match &self.kind {
+            Kind::Miniscript(node) => miniscript::warnings(node),
+            _ => Vec::new(),
+        };
+        all.extend(self.subs.iter().flat_map(Node::warnings));
+        all
     }
 
     /// `GetMaxKeyExpr` (`core:src/script/descriptor.cpp:1116-1131`).
@@ -583,11 +607,11 @@ fn combo_scripts(key: &PubKey, out: &mut FlatSigningProvider) -> Vec<Script> {
 }
 
 /// The arguments of `ToStringHelper` that stay the same for the whole text.
-struct Print<'a> {
-    params: &'a AddressParams,
-    arg: &'a dyn SigningProvider,
-    kind: TextType,
-    cache: Option<&'a DescriptorCache>,
+pub(crate) struct Print<'a> {
+    pub(crate) params: &'a AddressParams,
+    pub(crate) arg: &'a dyn SigningProvider,
+    pub(crate) kind: TextType,
+    pub(crate) cache: Option<&'a DescriptorCache>,
 }
 
 /// `AddChecksum` (`core:src/script/descriptor.cpp:171`).
@@ -829,9 +853,9 @@ impl Descriptor {
         !matches!(self.node.kind, Kind::Unused)
     }
 
-    /// `Warnings`. Core has some only about miniscript, which is not built, so there are none.
+    /// `Warnings`: what is unsafe about its miniscripts. There is no secret in it but the number of an `older()`.
     pub fn warnings(&self) -> Vec<String> {
-        Vec::new()
+        self.node.warnings()
     }
 
     /// `GetMaxKeyExpr`: the greatest number of a key expression. Core uses it in tests.

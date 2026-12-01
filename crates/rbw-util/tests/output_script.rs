@@ -5,10 +5,12 @@
 mod common;
 
 use common::List;
+use rbw_coreutil::{hex_str, try_parse_hex};
 use rbw_descriptor::descriptor_checksum;
 use rbw_json::Value;
-use rbw_keys::AddressParams;
+use rbw_keys::key_io::encode_destination;
 use rbw_keys::params::{MAIN, REGTEST};
+use rbw_keys::{AddressParams, Destination, Script, extract_destination, script_for_destination};
 use rbw_rpc_model::{RpcError, RpcErrorCode};
 use rbw_util::Util;
 use rbw_worker::{Call, Handler};
@@ -281,18 +283,53 @@ fn a_private_key_is_said_and_not_shown() {
     );
 }
 
-/// Core would look whether it is miniscript, and this build says that it cannot.
+/// The output script of `wsh(and_v(v:pk(K),older(144)))`, with the first key.
+fn miniscript_output() -> Script {
+    let inner = format!("21{}ad029000b2", G[0]);
+    let inner = Script::from(try_parse_hex(&inner).unwrap());
+    script_for_destination(&Destination::witness_v0_script_hash(&inner))
+}
+
 #[test]
-fn miniscript_is_said_not_to_be_built() {
-    let info = regtest(
-        "getdescriptorinfo",
-        &format!("[\"wsh(and_v(v:pk({}),older(144)))\"]", G[0]),
+fn miniscript() {
+    let info =
+        |descriptor: &str| written(regtest("getdescriptorinfo", &format!("[\"{descriptor}\"]")));
+    let descriptor = format!("wsh(and_v(v:pk({}),older(144)))", G[0]);
+    let checked = with_checksum(&descriptor);
+    assert_eq!(
+        info(&descriptor),
+        Ok(format!(
+            r#"{{"descriptor":"{checked}","checksum":"{}","isrange":false,"issolvable":true,"hasprivatekeys":false}}"#,
+            descriptor_checksum(&descriptor)
+        ))
     );
-    let not_built = refused(-5, "Miniscript is not supported by this build");
-    assert_eq!(written(info), not_built);
-    let descriptor = with_checksum(&format!("wsh(and_v(v:pk({}),older(144)))", G[0]));
-    let addresses = regtest("deriveaddresses", &format!("[\"{descriptor}\"]"));
-    assert_eq!(written(addresses), not_built);
+    let (_, destination) = extract_destination(&miniscript_output());
+    assert_eq!(
+        written(regtest("deriveaddresses", &format!("[\"{checked}\"]"))),
+        Ok(quoted(&[&encode_destination(&destination, &REGTEST)]))
+    );
+    // The private keys are said and not shown, in an error text as well.
+    let private = format!("tr({},and_v(v:pk({TPRV}/0/*),older(144)))", G[0]);
+    let public = with_checksum(&private.replace(TPRV, TPUB));
+    assert_eq!(
+        info(&private),
+        Ok(format!(
+            r#"{{"descriptor":"{public}","checksum":"{}","isrange":true,"issolvable":true,"hasprivatekeys":true}}"#,
+            descriptor_checksum(&private)
+        ))
+    );
+    assert_eq!(
+        info(&format!("wsh(and_v(v:pk({TPRV}),pk({TPRV})))")),
+        refused(
+            -5,
+            &format!("and_v(v:pk({TPUB}),pk({TPUB})) is not sane: contains duplicate public keys")
+        )
+    );
+    assert_eq!(info("wsh(0)"), refused(-5, "0 is not satisfiable"));
+    assert_eq!(
+        info("wsh(and_v(0))"),
+        refused(-5, "A function is needed within P2WSH")
+    );
 }
 
 #[test]
@@ -534,12 +571,17 @@ fn a_descriptor_to_mine_to_becomes_its_script() {
     };
     let segwit = script_of("bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080");
     let legacy = script_of("mkc9STceoCcjoXEXe6cm66iJbmjM6zR9B2");
+    let miniscript = hex_str(miniscript_output().as_bytes());
     for (descriptor, script) in [
         ("raw(51)".to_owned(), "51"),
         (with_checksum("raw(51)"), "51"),
         (format!("combo({})", G[0]), &segwit),
         (format!("combo({LONG})"), &legacy),
         (format!("wpkh({})", G[0]), &segwit),
+        (
+            format!("wsh(and_v(v:pk({}),older(144)))", G[0]),
+            &miniscript,
+        ),
         (
             "addr(bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080)".to_owned(),
             &segwit,
@@ -594,7 +636,6 @@ fn what_cannot_be_mined_to_is_refused_as_core_refuses_it() {
     let ranged = format!("pkh({TPUB}/0/*)");
     let hardened = format!("pkh({TPUB}/0')");
     let multipath = format!("pkh({TPUB}/<0;1>)");
-    let miniscript = format!("wsh(and_v(v:pk({}),older(144)))", G[0]);
     for (descriptor, code, message) in [
         (
             ranged.as_str(),
@@ -607,11 +648,6 @@ fn what_cannot_be_mined_to_is_refused_as_core_refuses_it() {
             "Cannot derive script without private keys",
         ),
         (multipath.as_str(), -8, "Multipath descriptor not accepted"),
-        (
-            miniscript.as_str(),
-            -5,
-            "Miniscript is not supported by this build",
-        ),
     ] {
         assert_eq!(
             converted("generatetodescriptor", &format!("[1,\"{descriptor}\"]")),

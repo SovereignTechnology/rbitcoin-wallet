@@ -3,8 +3,8 @@
 use rbw_chainlink::ChainSource;
 use rbw_coreutil::hex_str;
 use rbw_descriptor::{
-    Descriptor, FlatSigningProvider, MiniscriptNotBuilt, OutputType, SigningProvider,
-    descriptor_checksum, infer_descriptor, parse,
+    Descriptor, FlatSigningProvider, OutputType, SigningProvider, descriptor_checksum,
+    infer_descriptor, parse,
 };
 use rbw_json::Value;
 use rbw_keys::destination::{extract_destination, script_for_destination};
@@ -86,11 +86,7 @@ impl<C: ChainSource> Util<C> {
             &script_for_destination(&destination),
             &keystore,
             self.params(),
-        )
-        // Not reached: the keystore has every script there is, and the innermost one is a multisig.
-        .map_err(|error: MiniscriptNotBuilt| {
-            RpcError::new(RpcErrorCode::InternalError, error.to_string())
-        })?;
+        );
         let mut result = Value::object();
         let address = encode_destination(&destination, self.params());
         put(&mut result, "address", Value::str(address));

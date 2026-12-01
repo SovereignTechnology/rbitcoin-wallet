@@ -1,10 +1,9 @@
-//! Random descriptors of every form but miniscript: printing and parsing again, the cache, normalizing and inferring.
+//! Random descriptors of every form: printing and parsing again, the cache, normalizing and inferring.
 
 use std::collections::BTreeSet;
 
 use rbw_descriptor::{
-    Descriptor, DescriptorCache, ExtPubKeySet, FlatSigningProvider, ParseError, infer_descriptor,
-    parse,
+    Descriptor, DescriptorCache, ExtPubKeySet, FlatSigningProvider, infer_descriptor, parse,
 };
 use rbw_keys::params::{MAIN, REGTEST, TESTNET};
 use rbw_keys::{AddressParams, Script, SecretString};
@@ -63,6 +62,11 @@ fn key_text(rng: &mut Rng, place: Place) -> KeyText {
         return musig_text(rng);
     }
     let number = u8::try_from(1 + rng.below(6)).unwrap();
+    single_key_text(rng, place, number)
+}
+
+/// A key expression that is no `musig()`, with a key of a number.
+fn single_key_text(rng: &mut Rng, place: Place, number: u8) -> KeyText {
     let origin = if rng.one_in(3) {
         format!("[0123{:04x}{}]", rng.below(0x1_0000), path(rng, true))
     } else {
@@ -347,7 +351,7 @@ fn check_expansion(
 
         // Inferring gives back the scripts.
         for script in &scripts {
-            let inferred = infer_descriptor(script, &out, &MAIN).expect(what);
+            let inferred = infer_descriptor(script, &out, &MAIN);
             assert!(inferred.is_solvable(), "{what}");
             let (again, _, _) = expand(&inferred, 0, &none).expect(what);
             assert!(again == [script.clone()], "{what}");
@@ -413,6 +417,139 @@ fn random_descriptors() {
     );
 }
 
+fn pair(form: impl Fn(&str, &str) -> String, a: &KeyText, b: &KeyText) -> KeyText {
+    KeyText {
+        private: form(&a.private, &b.private),
+        public: form(&a.public, &b.public),
+    }
+}
+
+/// What the keys of a descriptor are numbered with, so that no two are one.
+struct Numbers {
+    next: u8,
+    musig: bool,
+}
+
+impl Numbers {
+    fn new(place: Place) -> Self {
+        Self {
+            next: 10,
+            musig: place == Place::Taproot,
+        }
+    }
+
+    fn single(&mut self, rng: &mut Rng, place: Place) -> KeyText {
+        self.next += 1;
+        single_key_text(rng, place, self.next)
+    }
+
+    fn key(&mut self, rng: &mut Rng, place: Place) -> KeyText {
+        if self.musig && rng.one_in(5) {
+            self.musig = false;
+            return musig_text(rng);
+        }
+        self.single(rng, place)
+    }
+}
+
+/// A sane miniscript.
+fn miniscript(rng: &mut Rng, numbers: &mut Numbers, place: Place, depth: usize) -> KeyText {
+    let single = *rng.pick(&["pk", "pkh"]);
+    let time = 1 + rng.below(70_000);
+    let kind = rng.below(if depth < 2 { 11 } else { 6 });
+    if kind == 5 {
+        // Without a `musig()`, whose comma is one too many.
+        let name = if place == Place::Taproot {
+            "multi_a"
+        } else {
+            "multi"
+        };
+        let count = 1 + rng.below(3);
+        let threshold = 1 + rng.below(count);
+        let keys: Vec<KeyText> = (0..count).map(|_| numbers.single(rng, place)).collect();
+        return KeyText {
+            private: format!("{name}({threshold},{})", join(&keys, |key| &key.private)),
+            public: format!("{name}({threshold},{})", join(&keys, |key| &key.public)),
+        };
+    }
+    let first = match kind {
+        9 => miniscript(rng, numbers, place, depth + 1),
+        _ => numbers.key(rng, place),
+    };
+    let second = match kind {
+        4 => numbers.key(rng, place),
+        6..=9 => miniscript(rng, numbers, place, depth + 1),
+        10 => {
+            let (a, b) = (
+                miniscript(rng, numbers, place, depth + 1),
+                miniscript(rng, numbers, place, depth + 1),
+            );
+            pair(|a, b| format!("{a},{b}"), &a, &b)
+        }
+        _ => pair(|_, _| String::new(), &first, &first),
+    };
+    let hash = "5a".repeat(20);
+    let form = |a: &str, b: &str| match kind {
+        0 => format!("{single}({a})"),
+        1 => format!("and_v(v:{single}({a}),older({time}))"),
+        2 => format!("and_v(v:{single}({a}),after({time}))"),
+        3 => format!("and_v(v:{single}({a}),hash160({hash}))"),
+        4 => format!("thresh(2,pk({a}),s:pk({b}),sln:older({time}))"),
+        6 => format!("and_v(v:{single}({a}),{b})"),
+        7 => format!("and_b(pk({a}),a:{b})"),
+        8 => format!("or_d({single}({a}),{b})"),
+        9 => format!("or_i({a},{b})"),
+        _ => format!("andor(pk({a}),{b})"),
+    };
+    pair(form, &first, &second)
+}
+
+/// A descriptor with miniscript. Its hardened steps have `h`: the compatible text of a miniscript does not change the marks.
+fn miniscript_descriptor(rng: &mut Rng) -> KeyText {
+    let mut text = if rng.one_in(2) {
+        let mut numbers = Numbers::new(Place::Witness);
+        let inner = miniscript(rng, &mut numbers, Place::Witness, 0);
+        let inner = around("wsh", inner);
+        if rng.one_in(4) {
+            around("sh", inner)
+        } else {
+            inner
+        }
+    } else {
+        let key = key_text(rng, Place::Taproot);
+        let mut sub = |depth| {
+            let mut numbers = Numbers::new(Place::Taproot);
+            miniscript(rng, &mut numbers, Place::Taproot, depth)
+        };
+        let (one, two) = (sub(0), sub(1));
+        let three = leaf(rng);
+        let tree = pair(|a, b| format!("{{{a},{b}}}"), &two, &three);
+        let tree = pair(|a, b| format!("{{{a},{b}}}"), &one, &tree);
+        pair(|a, b| format!("tr({a},{b})"), &key, &tree)
+    };
+    text.private = text.private.replace('\'', "h");
+    text.public = text.public.replace('\'', "h");
+    text
+}
+
+#[test]
+fn random_miniscripts() {
+    let mut rng = Rng::new(0x3151);
+    let mut seen = BTreeSet::new();
+    for _ in 0..250 {
+        let text = miniscript_descriptor(&mut rng);
+        check(&text);
+        for name in [
+            "and_v(", "and_b(", "or_d(", "or_i(", "andor(", "thresh(", "multi(",
+        ] {
+            if text.public.contains(name) {
+                seen.insert(name);
+            }
+        }
+    }
+    assert_eq!(seen.len(), 7);
+}
+
 /// A multipath text is its branches.
 #[test]
 fn multipath_is_its_branches() {
@@ -427,6 +564,8 @@ fn multipath_is_its_branches() {
         format!("tr({b}/@/*,pk({x}))"),
         format!("tr(musig({a}/@/*,{b}/*))"),
         format!("rawtr(musig({a},{b})/5/@/*)"),
+        format!("wsh(or_d(pk({a}/@/*),and_v(v:pkh({b}/@),older(9))))"),
+        format!("tr({x},{{pk({a}/@),and_v(v:pk({b}/@/*),after(9))}})"),
         format!("unused({a}/@)"),
     ] {
         for values in [&["0", "1"][..], &["7", "3h", "2147483647'", "0"]] {
@@ -527,6 +666,51 @@ fn address_text(script: &str, params: &AddressParams) -> String {
 }
 
 /// Random changes of good texts: no panic, and what parses is printed and parsed again.
+fn mangled(
+    rng: &mut Rng,
+    pieces: &[&str],
+    rounds: usize,
+    good_text: impl Fn(&mut Rng) -> KeyText,
+) -> usize {
+    let mut good = 0;
+    for _ in 0..rounds {
+        let KeyText { private, public } = good_text(rng);
+        let mut text = if rng.one_in(2) { private } else { public };
+        for _ in 0..1 + rng.below(3) {
+            let at = rng.below(text.len() + 1);
+            if !text.is_char_boundary(at) {
+                continue;
+            }
+            match rng.below(8) {
+                0..4 => text.insert_str(at, rng.pick(pieces)),
+                4 => text.truncate(at),
+                _ => {
+                    let end = (at + rng.below(8)).min(text.len());
+                    if text.is_char_boundary(end) {
+                        text.replace_range(at..end, "");
+                    }
+                }
+            }
+        }
+        let (parsed, keys) = parse_all(&text);
+        match parsed {
+            Ok(list) => {
+                good += 1;
+                for descriptor in &list {
+                    let printed = descriptor.to_string();
+                    assert!(reparsed(&printed).0.to_string() == printed, "{text}");
+                    expand(descriptor, 1, &keys);
+                }
+            }
+            Err(error) => {
+                // Core leaves the text empty only for what follows a whole expression.
+                let _ = error.message();
+            }
+        }
+    }
+    good
+}
+
 #[test]
 fn no_input_panics() {
     let mut rng = Rng::new(0xf022);
@@ -563,42 +747,59 @@ fn no_input_panics() {
         " ",
         "\0",
     ];
-    let mut good = 0;
-    for _ in 0..1500 {
-        let KeyText { private, public } = descriptor_text(&mut rng);
-        let mut text = if rng.one_in(2) { private } else { public };
-        for _ in 0..1 + rng.below(3) {
-            let at = rng.below(text.len() + 1);
-            if !text.is_char_boundary(at) {
-                continue;
-            }
-            match rng.below(8) {
-                0..4 => text.insert_str(at, rng.pick(&pieces)),
-                4 => text.truncate(at),
-                _ => {
-                    let end = (at + rng.below(8)).min(text.len());
-                    if text.is_char_boundary(end) {
-                        text.replace_range(at..end, "");
-                    }
-                }
-            }
-        }
-        let (parsed, keys) = parse_all(&text);
-        match parsed {
-            Ok(list) => {
-                good += 1;
-                for descriptor in &list {
-                    let printed = descriptor.to_string();
-                    assert!(reparsed(&printed).0.to_string() == printed, "{text}");
-                    expand(descriptor, 1, &keys);
-                }
-            }
-            Err(ParseError::Miniscript) => {}
-            Err(error) => {
-                // Core leaves the text empty only for what follows a whole expression.
-                let _ = error.message();
-            }
-        }
-    }
+    let good = mangled(&mut rng, &pieces, 1500, descriptor_text);
+    assert!(good > 20, "{good}");
+}
+
+#[test]
+fn no_miniscript_panics() {
+    let mut rng = Rng::new(0xf023);
+    let pieces = [
+        "(",
+        ")",
+        "{",
+        "}",
+        ",",
+        ":",
+        "/",
+        "0",
+        "1",
+        "0,",
+        "1,",
+        "2147483648",
+        "n:",
+        "v:",
+        "a:",
+        "s:",
+        "j:",
+        "d:",
+        "l:",
+        "u:",
+        "t:",
+        "c:",
+        "n",
+        "v",
+        "j",
+        "u",
+        "pk(",
+        "pk_k(",
+        "pk_h(",
+        "pkh(",
+        "older(",
+        "after(",
+        "thresh(",
+        "multi(",
+        "multi_a(",
+        "and_v(",
+        "and_n(",
+        "andor(",
+        "or_c(",
+        "or_i(",
+        "musig(",
+        "<0;1>",
+        "\u{e9}",
+        "\0",
+    ];
+    let good = mangled(&mut rng, &pieces, 1500, miniscript_descriptor);
     assert!(good > 20, "{good}");
 }

@@ -19,6 +19,7 @@ rbw-descriptor
 rbw-ipc
 rbw-json
 rbw-keys
+rbw-miniscript
 rbw-rpc-model
 rbw-rpc-util
 rbw-util

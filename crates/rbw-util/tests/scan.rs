@@ -523,6 +523,23 @@ fn call_script(descriptor: &str) -> Vec<u8> {
     [&[0, 20][..], &hash].concat()
 }
 
+/// A miniscript is found, and said with what the scan object knows of its keys.
+#[test]
+fn a_miniscript() {
+    const KEY: &str = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+    let inner = try_parse_hex(&format!("21{KEY}ad029000b2")).unwrap();
+    let script = [&[0, 32][..], &rbw_keys::hash::sha256(&inner)].concat();
+    let mut chain = Chain::new();
+    chain.mine(&script, &[]);
+    let util = Util::new(&REGTEST, chain, false);
+    let descriptor = format!("\"wsh(and_v(v:pk({KEY}),older(144)))\"");
+    let unspents = start(&util, &descriptor, "unspents");
+    assert_eq!(unspents.len(), 1);
+    let found = text(unspents.at(0).find_value("desc"));
+    let expected = format!("\"wsh(and_v(v:pk([751e76e8]{KEY}),older(144)))#");
+    assert!(found.starts_with(&expected), "{found}");
+}
+
 #[test]
 fn a_chain_with_its_first_block_alone() {
     let chain = Chain::new();

@@ -97,9 +97,7 @@ impl<C: ChainSource> Util<C> {
         let output = text(params, 0)?;
         let script = match script_from_descriptor(output, self.params())? {
             Ok(script) => script,
-            // It may be a descriptor; it is no address.
-            Err(error @ ParseError::Miniscript) => return Err(descriptor_error(&error)),
-            Err(ParseError::Invalid(_)) => {
+            Err(_) => {
                 let destination = decode_destination(output, self.params())
                     .map_err(|_| invalid_address_or_key("Error: Invalid address or descriptor"))?;
                 script_for_destination(&destination)

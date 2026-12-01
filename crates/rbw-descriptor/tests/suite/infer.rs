@@ -1,9 +1,11 @@
 //! `InferDescriptor` (`core:src/script/descriptor.cpp:2798-2955`) beyond Core's own cases.
 
 use rbw_coreutil::hex_str;
-use rbw_descriptor::{FlatSigningProvider, MiniscriptNotBuilt, ScriptId, infer_descriptor};
+use rbw_descriptor::{FlatSigningProvider, ScriptId, infer_descriptor};
 use rbw_keys::key_io::encode_destination;
-use rbw_keys::opcode::OP_CHECKSIG;
+use rbw_keys::opcode::{
+    OP_CHECKSEQUENCEVERIFY, OP_CHECKSIG, OP_CHECKSIGVERIFY, OP_DUP, OP_EQUALVERIFY, OP_HASH160,
+};
 use rbw_keys::params::MAIN;
 use rbw_keys::solver::script_for_multisig;
 use rbw_keys::taproot::LEAF_TAPSCRIPT;
@@ -12,7 +14,7 @@ use rbw_keys::{Destination, KeyOriginInfo, Script, XOnlyPubKey, script_for_desti
 use crate::material::{body, parse_one, pub_hex, pub_key, uncompressed, x_only, x_only_hex};
 
 fn infer(script: &Script, provider: &FlatSigningProvider) -> String {
-    let inferred = infer_descriptor(script, provider, &MAIN).unwrap();
+    let inferred = infer_descriptor(script, provider, &MAIN);
     body(inferred.to_string().expose()).to_owned()
 }
 
@@ -52,7 +54,7 @@ fn round_trips() {
             panic!("{text}");
         };
         // The fingerprint of a key without an origin is its own.
-        let inferred = infer_descriptor(script, &provider, &MAIN).unwrap();
+        let inferred = infer_descriptor(script, &provider, &MAIN);
         let mut again = FlatSigningProvider::new();
         let empty = FlatSigningProvider::new();
         assert!(
@@ -136,42 +138,103 @@ fn keys_that_are_not_allowed() {
     );
 }
 
-#[test]
-fn without_miniscript() {
-    // A witness script that is none of the known ones has no answer, as Core would read it as miniscript.
-    let inner = Script::new().data(pub_key(1).as_bytes());
-    let witness = script_for_destination(&Destination::witness_v0_script_hash(&inner));
+/// The output of a witness script, and a provider that knows the script and some keys.
+fn witness_of(inner: &Script, keys: &[rbw_keys::PubKey]) -> (Script, FlatSigningProvider) {
     let mut provider = FlatSigningProvider::new();
-    assert!(infer(&witness, &provider).starts_with("addr("));
-    provider.scripts.insert(ScriptId::of(&inner), inner.clone());
-    assert_eq!(
-        infer_descriptor(&witness, &provider, &MAIN).err(),
-        Some(MiniscriptNotBuilt)
-    );
-    assert_eq!(
-        MiniscriptNotBuilt.to_string(),
-        "Miniscript is not supported by this build"
-    );
-    // In sh() there is no miniscript: an address.
+    provider.scripts.insert(ScriptId::of(inner), inner.clone());
+    for key in keys {
+        provider.pub_keys.insert(key.id(), *key);
+    }
+    let output = Destination::witness_v0_script_hash(inner);
+    (script_for_destination(&output), provider)
+}
+
+/// The branch for miniscript (`core:src/script/descriptor.cpp:2928-2941`).
+#[test]
+fn miniscript_in_wsh() {
+    let (one, two) = (pub_key(1), pub_key(2));
+    let hex = pub_hex(1);
+    let pk = Script::new().data(one.as_bytes());
+    let verified = || pk.clone().op(OP_CHECKSIGVERIFY);
+    let hashed = Script::new()
+        .op(OP_DUP)
+        .op(OP_HASH160)
+        .data(&two.id().0)
+        .op(OP_EQUALVERIFY)
+        .op(OP_CHECKSIGVERIFY)
+        .int(1);
+    for (inner, expected) in [
+        (
+            verified().int(144).op(OP_CHECKSEQUENCEVERIFY),
+            format!("and_v(v:pk({hex}),older(144))"),
+        ),
+        (hashed.clone(), format!("tv:pkh({})", pub_hex(2))),
+        // Never satisfied, but sane: a text that does not parse.
+        (Script::new().int(0), "0".to_owned()),
+    ] {
+        let (script, mut provider) = witness_of(&inner, &[two]);
+        assert_eq!(infer(&script, &provider), format!("wsh({expected})"));
+        provider
+            .scripts
+            .insert(ScriptId::of(&script), script.clone());
+        let nested = script_for_destination(&Destination::script_hash(&script));
+        assert_eq!(infer(&nested, &provider), format!("sh(wsh({expected}))"));
+        // Not known.
+        provider.scripts.remove(&ScriptId::of(&inner));
+        assert!(infer(&script, &provider).starts_with("addr("));
+    }
+    // The key of a hash that is not known.
+    let (script, provider) = witness_of(&hashed, &[]);
+    assert!(infer(&script, &provider).starts_with("addr("));
+    // Not for the top, without a signature, with the same key twice, and no miniscript.
+    for inner in [
+        pk.clone(),
+        Script::new().int(144).op(OP_CHECKSEQUENCEVERIFY),
+        verified().data(one.as_bytes()).op(OP_CHECKSIG),
+        verified().op(OP_CHECKSEQUENCEVERIFY),
+        Script::new(),
+    ] {
+        let (script, provider) = witness_of(&inner, &[one]);
+        assert!(infer(&script, &provider).starts_with("addr("));
+    }
+    // There is no miniscript in sh().
+    let inner = verified().int(144).op(OP_CHECKSEQUENCEVERIFY);
+    let (_, provider) = witness_of(&inner, &[]);
     let legacy = Destination::script_hash(&inner);
     assert_eq!(
         infer(&script_for_destination(&legacy), &provider),
         address(&legacy)
     );
+}
 
-    // A leaf that is none of the known ones, and one of another version, which Core does not read.
-    let x = x_only(2);
-    for (version, expected) in [(LEAF_TAPSCRIPT, None), (0xc2, Some("rawtr("))] {
+#[test]
+fn miniscript_in_tr() {
+    let (x, y) = (x_only(1), x_only(2));
+    let inner = Script::new()
+        .data(&y.0)
+        .op(OP_CHECKSIGVERIFY)
+        .int(144)
+        .op(OP_CHECKSEQUENCEVERIFY);
+    let expected = format!(
+        "tr({},and_v(v:pk({}),older(144)))",
+        x_only_hex(1),
+        x_only_hex(2)
+    );
+    let only_key = Script::new().data(&y.0);
+    for (leaf, version, expected) in [
+        (&inner, LEAF_TAPSCRIPT, expected.as_str()),
+        // Another version, whose scripts are not read.
+        (&inner, 0xc2, "rawtr("),
+        // Not for the top.
+        (&only_key, LEAF_TAPSCRIPT, "rawtr("),
+    ] {
         let mut builder = rbw_descriptor::TaprootBuilder::new();
-        builder.add(0, inner.as_bytes(), version, true);
+        builder.add(0, leaf.as_bytes(), version, true);
         let output = builder.finalize(&x).unwrap();
         let mut provider = FlatSigningProvider::new();
         provider.tr_trees.insert(output, builder);
         let script = script_for_destination(&Destination::WitnessV1Taproot(output));
-        match expected {
-            None => assert!(infer_descriptor(&script, &provider, &MAIN).is_err()),
-            Some(start) => assert!(infer(&script, &provider).starts_with(start)),
-        }
+        assert!(infer(&script, &provider).starts_with(expected));
     }
 }
 
@@ -190,7 +253,7 @@ fn origins_are_printed_with_h() {
         infer(&script, &provider),
         format!("wpkh([deadbeef/84h/0h/7]{})", pub_hex(4))
     );
-    let inferred = infer_descriptor(&script, &provider, &MAIN).unwrap();
+    let inferred = infer_descriptor(&script, &provider, &MAIN);
     assert!(inferred.to_compat_string().expose().contains("/84'/0'/7]"));
     // Inferred keys have no numbers of their own (`core:src/script/descriptor.cpp:2245`).
     assert_eq!(inferred.max_key_expr(), 0);

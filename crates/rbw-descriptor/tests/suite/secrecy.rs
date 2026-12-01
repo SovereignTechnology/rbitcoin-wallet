@@ -8,8 +8,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use rbw_coreutil::hex_str;
 use rbw_descriptor::{
     CacheMismatch, ControlBlock, Descriptor, DescriptorCache, DummySigningProvider, ExtPubKeySet,
-    FlatSigningProvider, HidingSigningProvider, MiniscriptNotBuilt, MultiSigningProvider,
-    OutputType, ParseError, TaprootBuilder, infer_descriptor, infer_taproot_tree, parse,
+    FlatSigningProvider, HidingSigningProvider, MultiSigningProvider, OutputType, TaprootBuilder,
+    infer_descriptor, infer_taproot_tree, parse,
 };
 use rbw_keys::Key;
 use rbw_keys::key_io::{decode_ext_key, decode_ext_pub_key, encode_ext_key, encode_secret};
@@ -146,7 +146,7 @@ fn debug_output() {
     let data = out.tr_trees.values().next().unwrap().spend_data().unwrap();
     let output = out.tr_trees.keys().next().unwrap();
     needles.hidden_by(&infer_taproot_tree(&data, output), "TaprootLeaf");
-    let inferred = infer_descriptor(&scripts[0], &out, &MAIN).unwrap();
+    let inferred = infer_descriptor(&scripts[0], &out, &MAIN);
     needles.hidden_by(&inferred, "an inferred Descriptor");
     needles.hidden_by(
         &HidingSigningProvider::new(&out, false, false),
@@ -172,6 +172,27 @@ fn debug_output() {
 }
 
 #[test]
+fn debug_output_of_miniscript() {
+    let needles = needles();
+    let (descriptor, keys) = parse_one(&format!(
+        "wsh(andor(pk({}),older(5),thresh(1,pk({}),a:pkh({}/1h/*))))",
+        wif(1),
+        pub_hex(2),
+        xprv(3),
+    ));
+    needles.hidden_by(&descriptor, "Descriptor");
+    needles.hidden_by(&descriptor.to_private_string(&keys), "PrivateString");
+    let mut out = FlatSigningProvider::new();
+    let scripts = descriptor.expand(3, &keys, &mut out, None).unwrap();
+    let needles = needles.bytes(scripts[0].as_bytes());
+    let inferred = infer_descriptor(&scripts[0], &out, &MAIN);
+    assert!(inferred.to_string().expose().starts_with("wsh(andor("));
+    needles.hidden_by(&inferred, "an inferred Descriptor");
+    needles.hidden_by(&out, "FlatSigningProvider");
+    assert_eq!(format!("{descriptor:?}"), "Descriptor(<redacted>)");
+}
+
+#[test]
 fn parse_errors() {
     let needles = needles();
     let good = descriptor_text();
@@ -187,7 +208,9 @@ fn parse_errors() {
         format!("pk({}/{})", xpub(1), wif(2)),
         format!("raw({})", wif(1)),
         format!("addr({})", xprv(1)),
-        format!("wsh(and_v(v:pk({}),older(1)))", wif(1)),
+        format!("wsh(and_v(v:pk({}),older(0)))", wif(1)),
+        format!("wsh(and_v(v:pk({}x),older(1)))", wif(1)),
+        format!("wsh(and_v(v:pk({0}),pk({0})))", wif(1)),
     ] {
         let mut keys = FlatSigningProvider::new();
         let error = parse(&text, &MAIN, &mut keys, false).unwrap_err();
@@ -199,8 +222,6 @@ fn parse_errors() {
     let error = parse(&text, &MAIN, &mut FlatSigningProvider::new(), false).unwrap_err();
     assert!(error.message().contains(&wif(1)));
     assert_eq!(format!("{error:?}"), "Invalid(<redacted>)");
-    assert_eq!(format!("{:?}", ParseError::Miniscript), "Miniscript");
-    needles.absent_from(ParseError::Miniscript.message(), "the text for miniscript");
 
     for error in [
         CacheMismatch::Parent,
@@ -210,7 +231,6 @@ fn parse_errors() {
         needles.absent_from(&error.to_string(), "CacheMismatch");
         needles.hidden_by(&error, "CacheMismatch");
     }
-    needles.absent_from(&MiniscriptNotBuilt.to_string(), "MiniscriptNotBuilt");
     for output_type in OutputType::ALL {
         needles.absent_from(output_type.name(), "OutputType");
     }

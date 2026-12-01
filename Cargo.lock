@@ -231,6 +231,8 @@ dependencies = [
  "rbw-coreutil",
  "rbw-json",
  "rbw-keys",
+ "rbw-miniscript",
+ "rbw-script",
  "zeroize",
 ]
 
@@ -353,6 +355,15 @@ dependencies = [
  "rbw-walletdir",
  "rustix",
  "signal-hook",
+]
+
+[[package]]
+name = "rbw-miniscript"
+version = "0.0.1"
+dependencies = [
+ "rbw-coreutil",
+ "rbw-keys",
+ "rbw-script",
 ]
 
 [[package]]

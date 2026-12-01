@@ -1,5 +1,6 @@
 //! The sizes coin selection asks for. The expected numbers are Core's formulas
-//! (`core:src/script/descriptor.cpp:1216-1530`, `:1597-1607`, `:1807-1817`) worked out by hand.
+//! (`core:src/script/descriptor.cpp:1216-1530`, `:1597-1607`, `:1764-1777`, `:1807-1817`; `core:src/script/miniscript.h:1057-1244`)
+//! worked out by hand.
 
 use rbw_keys::params::MAIN;
 use rbw_keys::{Destination, key_io::encode_destination};
@@ -65,6 +66,32 @@ fn known_sizes() {
         (
             format!("wsh(pk({hex}))"),
             all(34, 1 + 35 + 73, 1 + 35 + 72, 2),
+        ),
+        // Miniscript counts on 72 byte signatures in both columns.
+        (
+            format!("wsh(and_v(v:pk({hex}),older(144)))"),
+            all(34, 1 + 39 + 73, 1 + 39 + 73, 2),
+        ),
+        (
+            format!("sh(wsh(and_v(v:pk({hex}),older(144))))"),
+            all(23, 35 * 4 + 113, 35 * 4 + 113, 3),
+        ),
+        (
+            format!("wsh(and_v(v:multi(2,{hex},{two}),older(16)))"),
+            all(34, 1 + 73 + 147, 1 + 73 + 147, 4),
+        ),
+        (
+            format!("wsh(and_v(v:pk({hex}),sha256({})))", "5a".repeat(32)),
+            all(34, 1 + 74 + 106, 1 + 74 + 106, 3),
+        ),
+        // The longest witness is that of the first two keys, the one with most elements that of the last.
+        (
+            format!("wsh(andor(pk({hex}),pk({two}),pkh({three})))"),
+            all(34, 1 + 98 + 146, 1 + 98 + 146, 4),
+        ),
+        (
+            format!("tr({x},and_v(v:pk({}),older(144)))", x_only_hex(2)),
+            all(34, 66, 66, 1),
         ),
         (format!("tr({x})"), all(34, 66, 66, 1)),
         (format!("tr({x},pk({}))", x_only_hex(2)), all(34, 66, 66, 1)),

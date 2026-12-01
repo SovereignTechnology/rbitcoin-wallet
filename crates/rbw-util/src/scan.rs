@@ -172,10 +172,7 @@ impl<C: ChainSource> Util<C> {
         for object in objects.values() {
             let (scripts, provider) = eval_descriptor_string_or_object(object, self.params())?;
             for script in scripts {
-                let inferred =
-                    infer_descriptor(&script, &provider, self.params()).map_err(|not_built| {
-                        error(RpcErrorCode::InvalidAddressOrKey, not_built.to_string())
-                    })?;
+                let inferred = infer_descriptor(&script, &provider, self.params());
                 needles
                     .entry(script)
                     .or_insert_with(|| inferred.to_string());

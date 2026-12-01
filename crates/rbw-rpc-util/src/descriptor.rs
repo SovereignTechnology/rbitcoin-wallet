@@ -370,7 +370,7 @@ mod tests {
         let (scripts, known) =
             eval_descriptor_string_or_object(&Value::str(format!("sh(wpkh({XPUB}/0))")), &REGTEST)
                 .unwrap();
-        let inferred = rbw_descriptor::infer_descriptor(&scripts[0], &known, &REGTEST).unwrap();
+        let inferred = rbw_descriptor::infer_descriptor(&scripts[0], &known, &REGTEST);
         assert!(inferred.is_solvable());
     }
 }

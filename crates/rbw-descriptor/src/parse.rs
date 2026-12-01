@@ -11,13 +11,14 @@ use rbw_keys::script::{
 };
 use rbw_keys::taproot::CONTROL_MAX_NODE_COUNT;
 use rbw_keys::{AddressParams, PubKey, Script, SecretString, XOnlyPubKey, is_valid_destination};
+use rbw_miniscript::parsing::{constant, expr, func};
 use zeroize::Zeroizing;
 
 use crate::checksum::check_checksum;
 use crate::descriptor::{Descriptor, Kind, Node};
 use crate::key_expr::{Bip32Key, ConstKey, DeriveType, KeyExpr, MuSigKey, OriginKey};
 use crate::miniscript;
-use crate::parsing::{constant, expr, first_char, func, is_space, split_with_separator};
+use crate::parsing::{first_char, is_space, split_with_separator};
 use crate::signing_provider::FlatSigningProvider;
 
 /// An error text of Core's. It can quote a private key, so it is wiped.
@@ -28,8 +29,6 @@ pub(crate) type Message = Zeroizing<String>;
 pub enum ParseError {
     /// Core's `error`, byte for byte. It can be empty, and it can quote the text that was parsed, keys included.
     Invalid(SecretString),
-    /// The text has an expression that Core would hand to miniscript, which is not built. It may be a valid one or not.
-    Miniscript,
 }
 
 impl ParseError {
@@ -38,17 +37,15 @@ impl ParseError {
     pub fn message(&self) -> &str {
         match self {
             Self::Invalid(message) => message.expose(),
-            Self::Miniscript => miniscript::NOT_BUILT,
         }
     }
 }
 
 impl std::fmt::Debug for ParseError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Invalid(_) => "Invalid(<redacted>)",
-            Self::Miniscript => "Miniscript",
-        })
+        match self {
+            Self::Invalid(_) => f.write_str("Invalid(<redacted>)"),
+        }
     }
 }
 
@@ -118,9 +115,9 @@ pub fn parse(
 }
 
 /// What the functions of Core's parser pass on.
-struct Parser<'a> {
-    params: &'static AddressParams,
-    out: &'a mut FlatSigningProvider,
+pub(crate) struct Parser<'a> {
+    pub(crate) params: &'static AddressParams,
+    pub(crate) out: &'a mut FlatSigningProvider,
     /// `key_exp_index`: the number of the next key expression.
     key_index: u32,
 }
@@ -226,7 +223,7 @@ fn derive_type(split: &mut Vec<&str>, apostrophe: &mut bool) -> DeriveType {
 
 /// Turns lists, one for each argument with one entry or with `count`, into `count` lists of one entry for each argument. An
 /// only entry is in all of them. `None` when a list has another length.
-fn branches<T: Clone>(arguments: Vec<Vec<T>>, count: usize) -> Option<Vec<Vec<T>>> {
+pub(crate) fn branches<T: Clone>(arguments: Vec<Vec<T>>, count: usize) -> Option<Vec<Vec<T>>> {
     let mut out: Vec<Vec<T>> = Vec::new();
     out.resize_with(count, || Vec::with_capacity(arguments.len()));
     for argument in arguments {
@@ -326,7 +323,11 @@ impl Parser<'_> {
 
     /// `ParsePubkey` (`core:src/script/descriptor.cpp:2044-2233`): a key expression. The list is never empty, and has more than
     /// one entry for a multipath one.
-    fn pub_key(&mut self, text: &str, context: Context) -> Result<Vec<KeyExpr>, Message> {
+    pub(crate) fn pub_key(
+        &mut self,
+        text: &str,
+        context: Context,
+    ) -> Result<Vec<KeyExpr>, Message> {
         if text.starts_with("musig(") {
             return self.musig(text, context);
         }
@@ -607,7 +608,7 @@ impl Parser<'_> {
                 _ => Err("Raw script is not hex".into()),
             };
         }
-        if let Some(nodes) = miniscript::parse(inside, context)? {
+        if let Some(nodes) = miniscript::parse(self, inside, context)? {
             return Ok(nodes);
         }
         match context {

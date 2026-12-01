@@ -8,6 +8,7 @@
 //! | [`DescriptorCache`] | `DescriptorCache` |
 //! | [`signing_provider`] | `SigningProvider`, `FlatSigningProvider`, `HidingSigningProvider`, `MultiSigningProvider` |
 //! | [`taproot`] | `TaprootBuilder`, `TaprootSpendData`, `InferTaprootTree` |
+//! | `miniscript` | `KeyParser`, `MiniscriptDescriptor`; the language itself is in `rbw-miniscript` |
 //! | [`OutputType`] | `core:src/outputtype.cpp` |
 //! | [`descriptor_checksum`] | `GetDescriptorChecksum` |
 //!
@@ -29,8 +30,6 @@
 //!
 //! # What is not built
 //!
-//! * Miniscript. Where Core hands an expression or a script to it, this crate answers [`ParseError::Miniscript`] or
-//!   [`MiniscriptNotBuilt`], and never something else in its place. The module `miniscript` is where it goes.
 //! * The MuSig2 secret nonces of a signing provider (`core:src/script/signingprovider.h:181-183`) and
 //!   `FillableSigningProvider` (`core:src/script/signingprovider.h:261-331`). They belong to signing and to legacy wallets.
 //!
@@ -49,7 +48,7 @@
 //! * Nothing is logged, and no function panics. Where Core asserts, the function answers `None` or an error.
 //!
 //! Recursion is bounded by the contexts of the language: a script is in at most two others, and a key in at most one
-//! `musig()`. The nesting of a `tr()` is a loop with Core's limit of 128.
+//! `musig()`. The nesting of a `tr()` is a loop with Core's limit of 128, and a miniscript is never recursed into.
 
 mod cache;
 mod checksum;
@@ -68,7 +67,6 @@ pub use cache::{CacheMismatch, DescriptorCache, ExtPubKeyMap};
 pub use checksum::descriptor_checksum;
 pub use descriptor::{Descriptor, ExtPubKeySet, PrivateString};
 pub use infer::infer_descriptor;
-pub use miniscript::MiniscriptNotBuilt;
 pub use output_type::OutputType;
 pub use parse::{ParseError, parse};
 pub use signing_provider::{

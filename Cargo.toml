@@ -18,6 +18,7 @@ members = [
     "crates/rbw-launcher",
     "crates/rbw-launcher-conformance",
     "crates/rbw-launcher-core",
+    "crates/rbw-miniscript",
     "crates/rbw-nodelink",
     "crates/rbw-psbt",
     "crates/rbw-rpc-model",
@@ -57,6 +58,7 @@ rbw-ipc = { path = "crates/rbw-ipc" }
 rbw-json = { path = "crates/rbw-json" }
 rbw-keys = { path = "crates/rbw-keys" }
 rbw-launcher-core = { path = "crates/rbw-launcher-core" }
+rbw-miniscript = { path = "crates/rbw-miniscript" }
 rbw-nodelink = { path = "crates/rbw-nodelink" }
 rbw-psbt = { path = "crates/rbw-psbt" }
 rbw-rpc-model = { path = "crates/rbw-rpc-model" }
