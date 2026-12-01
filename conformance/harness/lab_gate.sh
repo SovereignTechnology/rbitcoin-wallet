@@ -5,7 +5,7 @@
 #
 # <gate> is one of the inventory's gates (G-a, G-b, G-c, M1, ...): every in-scope row of that gate and of the
 # earlier ones is run from the v32.1 tree, in expected-fail mode until rows are marked `run` (spec/09 CF-022,
-# CF-028). With test names, only those are run. The pieces:
+# CF-028). With test names, only those are run, with wallets if the gate is M1 or later. The pieces:
 #   - Bitcoin Core's release (for the stock bitcoin-cli) and its test tree, fetched by pin;
 #   - the stock node, built from source at the pinned commit (build_node.sh);
 #   - our conformance binaries, built here in release mode: the launcher is installed as `bitcoind`, with the
@@ -47,6 +47,8 @@ done
 # profiles with client = "core" the runner writes the file beside the launcher that makes it print that name.
 name="$("${bin}/bitcoind" -version | head -1 | sed 's/ daemon version .*//')"
 echo "client name: ${name}"
+# spec/05 WF-174: wallets are refused on network and FUSE filesystems.
+echo "filesystem of ${work}: $(stat -f -c %T "${work}")"
 ( cd "${bin}" && sha256sum bitcoind rbw-edge-conformance rbw-util rbw-chain rbw-walletd rbitcoin-node bitcoin-cli | cut -c1-80 )
 
 select=(--gate "${gate}")
@@ -54,7 +56,8 @@ label="ours-${gate}-on-v32_1"
 if [[ $# -gt 0 ]]; then
     select=()
     for test in "$@"; do select+=(--name "${test}"); done
-    select+=(--no-wallet)
+    # The gates from M1 on are with wallets.
+    case "${gate}" in M*) select+=(--wallet) ;; *) select+=(--no-wallet) ;; esac
     label="ours-named-on-v32_1"
 fi
 python3 "${here}/run_functional.py" --tree v32_1 --tree-dir "${work}/tree-v32_1" --bindir "${bin}" \
