@@ -100,6 +100,8 @@ pub struct ManagedNode {
     /// Whether the node answered `/healthz` when it was last asked, and when that was.
     alive: bool,
     asked: Option<Instant>,
+    /// Whether the edge has reported that the node serves ([`ManagedNode::node_serving`]; LA-067).
+    serving: bool,
 }
 
 /// What one look at the signals and the node found.
@@ -120,7 +122,7 @@ fn bytes(path: &Path) -> &[u8] {
 }
 
 /// An exit status in words: `exit status 1`, `signal 9`.
-fn describe(status: ExitStatus) -> String {
+pub(crate) fn describe(status: ExitStatus) -> String {
     match (status.code(), status.signal()) {
         (Some(code), _) => format!("exit status {code}"),
         (None, Some(signal)) => format!("signal {signal}"),
@@ -199,6 +201,33 @@ fn node_rpc_port(args: &ArgsManager) -> Result<Option<u16>, Vec<u8>> {
             b"'",
         ])),
     }
+}
+
+/// Adds to the conf file's content the lines this build's hooks ask for
+/// ([`Hooks::node_conf_extra`](crate::Hooks::node_conf_extra)): none in the product. A key must be one
+/// the node's release knows and the launcher never writes itself, and neither of the node's notify
+/// keys (LA-071); a value is printable ASCII without white space, so that the node reads back what was
+/// meant (LA-061). The error is the text of the init error.
+fn add_hook_lines(
+    table: &NodeKeyTable,
+    mut content: Vec<u8>,
+    extra: &[(&str, &str)],
+) -> Result<Vec<u8>, Vec<u8>> {
+    for (key, value) in extra {
+        let known = table.keys().iter().any(|known| known == key)
+            && table.written_type(key).is_none()
+            && !matches!(*key, "alert_notify" | "startup_notify");
+        let plain = !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_graphic());
+        if !known || !plain {
+            let text = format!(
+                "Cannot write the configuration of rbitcoin-node {}: this build's own line for the key {key} has no place in it",
+                table.version()
+            );
+            return Err(text.into_bytes());
+        }
+        content.extend_from_slice(format!("{key}={value}\n").as_bytes());
+    }
+    Ok(content)
 }
 
 /// The init error for an address the node could not bind, in Core's texts (`core:src/net.cpp:3436`,
@@ -342,6 +371,12 @@ impl ManagedNode {
         self.link.as_ref()
     }
 
+    /// The edge has reported that the node serves (`node_serving`; LA-067). From here on a node that
+    /// ends is not one that failed to start, and its `Error:` lines are no longer relayed (LA-066).
+    pub fn node_serving(&mut self) {
+        self.serving = true;
+    }
+
     fn log_note(&self) -> Vec<u8> {
         cat(&[b" Its log is ", bytes(&self.log_path), b"."])
     }
@@ -382,8 +417,12 @@ impl ManagedNode {
     }
 
     /// Relays the `Error:` lines the node wrote in this run as init errors of the launcher, each with
-    /// the prefix that says whose it is (LA-011, LA-066).
+    /// the prefix that says whose it is (LA-011, LA-066): while the node has not been serving, which
+    /// the edge reports.
     fn relay_errors(&self, context: &mut StartContext<'_>) {
+        if self.serving {
+            return;
+        }
         for line in error_lines(&self.log_path, self.log_start) {
             context.init_error(&cat(&[b"rbitcoin-node: ", &line]));
         }
@@ -438,6 +477,7 @@ impl ManagedNode {
             context.log(Level::Info, note.as_bytes());
         }
         let content = render(table, &lines)?;
+        let content = add_hook_lines(table, content, context.hooks.node_conf_extra())?;
         let conf = net.join(NODE_CONF_NAME);
         write_private(&conf, &content).map_err(|error| {
             let reason = sys_error_string(&error);
@@ -660,26 +700,22 @@ impl ManagedNode {
     }
 }
 
-impl Children for ManagedNode {
-    fn run(&mut self, context: &mut StartContext<'_>) -> Result<(), Vec<u8>> {
-        if !self.start(context)? {
-            return Ok(());
-        }
-        while self.watch(context)? {
-            std::thread::sleep(POLL);
-        }
-        Ok(())
-    }
-
-    fn stop(&mut self, context: &mut StartContext<'_>) -> Result<(), Vec<u8>> {
-        // LA-010 (4): the node. Steps (1) to (3), the notify hooks, the edge and the wallets, are later
-        // steps' parts and come before this.
+impl ManagedNode {
+    /// Step 8 of the module's sequence, [`Children::stop`] for the node: LA-010 (4), the node is stopped
+    /// (LA-069); then `after_node` runs, which is where the caller deletes its cookie file, LA-010 (5);
+    /// then the socket directory is removed, if the launcher made one (LA-063). Steps (1) to (3), the
+    /// notify hooks, the edge and the wallets, are the caller's and come before this.
+    pub fn stop_with(
+        &mut self,
+        context: &mut StartContext<'_>,
+        after_node: impl FnOnce(&mut StartContext<'_>),
+    ) -> Result<(), Vec<u8>> {
         let stopped = match self.child.take() {
             Some(child) => self.stop_node(context, child),
             None => Ok(()),
         };
         self.link = None;
-        // LA-010 (5): the cookie file would be deleted here; none is written yet (step S14).
+        after_node(context);
         if let Some(place) = self.socket_dir.take()
             && let Err(error) = remove_socket_dir(&place)
         {
@@ -695,6 +731,22 @@ impl Children for ManagedNode {
             );
         }
         stopped
+    }
+}
+
+impl Children for ManagedNode {
+    fn run(&mut self, context: &mut StartContext<'_>) -> Result<(), Vec<u8>> {
+        if !self.start(context)? {
+            return Ok(());
+        }
+        while self.watch(context)? {
+            std::thread::sleep(POLL);
+        }
+        Ok(())
+    }
+
+    fn stop(&mut self, context: &mut StartContext<'_>) -> Result<(), Vec<u8>> {
+        self.stop_with(context, |_| {})
     }
 }
 
@@ -803,5 +855,40 @@ mod tests {
         let error = rehearse(&mut lines).unwrap_err();
         assert!(error.starts_with("Unable to bind to "), "{error}");
         drop(held);
+    }
+
+    /// `Hooks::node_conf_extra`: only a key of the node that the launcher does not write itself, never
+    /// a notify key (LA-071), and a value the node reads back as it is.
+    #[test]
+    fn a_builds_own_conf_lines_are_checked_before_they_are_written() {
+        let table = NodeKeyTable::for_version("0.9.99").unwrap();
+        let add = |extra: &[(&str, &str)]| {
+            add_hook_lines(&table, b"rpc=1\n".to_vec(), extra)
+                .map(|content| String::from_utf8(content).unwrap())
+                .map_err(|error| String::from_utf8(error).unwrap())
+        };
+        assert_eq!(add(&[]), Ok("rpc=1\n".to_owned()));
+        assert_eq!(
+            add(&[("rpc_client_version", "320100")]),
+            Ok("rpc=1\nrpc_client_version=320100\n".to_owned())
+        );
+        for (key, value) in [
+            ("no_such_key", "1"),
+            ("datadir", "/elsewhere"),
+            ("rpc", "0"),
+            ("startup_notify", "touch"),
+            ("alert_notify", "touch"),
+            ("rpc_client_version", ""),
+            ("rpc_client_version", "1 2"),
+            ("rpc_client_version", "1\nrpc=0"),
+        ] {
+            assert_eq!(
+                add(&[(key, value)]),
+                Err(format!(
+                    "Cannot write the configuration of rbitcoin-node 0.9.99: this build's own line for the key {key} has no place in it"
+                )),
+                "{key}={value:?}"
+            );
+        }
     }
 }

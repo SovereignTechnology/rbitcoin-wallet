@@ -1,14 +1,22 @@
 # The normal dependency tree of the `rbw-launcher` binary (spec/06 SE-061), checked by tools/check-deps.sh.
 # One crate per line, sorted. First-party crates are the workspace's own.
 #
+# bitcoin-consensus-encoding  pulled in by bitcoin_hashes 1.2.0 (its encoding traits); nothing of it is called
+# bitcoin-internals     pulled in by bitcoin_hashes and bitcoin-consensus-encoding (shared helpers)
+# bitcoin_hashes        HMAC-SHA256 for the salted -rpcuser/-rpcpassword entry the edge is given (spec/07 LA-212)
 # bitflags              the flag types of rustix (file modes); pulled in by rustix
 # errno                 reading and restoring `errno` around a signal handler; pulled in by signal-hook-registry
 # libc                  the C library's signal numbers and `sigaction`; pulled in by signal-hook and its registry
 # linux-raw-sys         the Linux system call numbers and structures rustix calls with; pulled in by rustix
+# rbw-ipc               the control channel to the edge: frames, hello, edge_config (spec/07 section 10b)
 # rustix                safe system calls: the POSIX fcntl lock on Core's `.lock` files, umask, the node's
-#                       parent-death signal and SIGTERM, a pipe read without blocking
+#                       parent-death signal and SIGTERM, a pipe read without blocking, getrandom(2) for the
+#                       cookie's password and the salt
 # signal-hook           signal handlers that set a flag: SIGTERM, SIGINT and SIGHUP (spec/07 LA-006)
 # signal-hook-registry  the one process-wide table of signal actions behind signal-hook; pulled in by it
+bitcoin-consensus-encoding
+bitcoin-internals
+bitcoin_hashes
 bitflags
 errno
 libc
@@ -16,6 +24,7 @@ linux-raw-sys
 rbw-args
 rbw-coreutil
 rbw-http
+rbw-ipc
 rbw-json
 rbw-launcher
 rbw-launcher-core

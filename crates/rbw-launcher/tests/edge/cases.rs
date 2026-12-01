@@ -1,0 +1,1395 @@
+//! The spawn tests of the launcher with its RPC front, shared by the product's tests
+//! (`crates/rbw-launcher/tests/edge.rs`) and the conformance build's
+//! (`crates/rbw-launcher-conformance/tests/edge.rs`): the build's real launcher, its edge and the fake
+//! `rbitcoin-node` of `rbw-testkit` (step S14 of `docs/m0-plan.md`; `spec/07-launcher.md` section 3.7,
+//! section 8, section 10b, LA-008 to LA-011, LA-067, LA-209 to LA-217).
+//!
+//! The edge is an example of the testing package, the `main` of `rbw-edge` or of
+//! `rbw-edge-conformance` built there, so that `cargo test -p <package>` has it in a fresh checkout;
+//! the tests name it with `-rbwedgebin`, but for the one that installs it beside the launcher. What
+//! the build under test does differently is in `crate::build`, one constant per row of
+//! `conformance/conformance-mode.toml` that a start can show: the cases check each row's effect in the
+//! conformance build and that the product shows none (LA-140, LA-141). Every test runs in directories
+//! of its own, on a port the kernel just handed out, and kills every launcher, edge and node it
+//! started, by the pid it recorded, however it ends. Where a test mirrors what Bitcoin Core's
+//! functional tests assert, the comment names the file and line in the v32.1 tree. The tests hold for
+//! root, the user in the gate's VM. A test that fails prints the launcher's stderr, `debug.log`, the
+//! node's files and which processes are still alive.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::cell::Cell;
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use rbw_coreutil::encode_base64;
+use rbw_http::{ReplyParser, ReplyProgress};
+use rbw_ipc::{BUILD_IDENTITY, Hello, HelloMismatch, Message, Role};
+use rbw_testkit::{
+    Answer, NodeScript, PINNED_NODE_VERSION, STARTED_FILE_NAME, STOPPED_FILE_NAME, TempDir,
+    fake_node_binary, install_fake_node,
+};
+use rustix::process::{Pid, Signal, kill_process};
+
+use crate::build::{
+    BAD_PROFILE, BANNER, EDGE_EXAMPLE, EDGE_NAME, LAUNCHER, MAINNET_REFUSED, NODE_CONF_EXTRA,
+    NODE_ENVIRONMENT, PROFILE,
+};
+
+const CLIENT: &str = "rbitcoin-wallet";
+const PATIENCE: Duration = Duration::from_secs(120);
+const HTTP_SERVER_ERROR: &str = "Error: Unable to start HTTP server. See debug log for details.\n";
+/// The node's orderly stop on the launcher's SIGTERM, as the fake notes it (LA-069).
+const NODE_STOPPED: &str = "reason signal 15\nexit 0\n";
+/// `core:test/functional/rpc_users.py:42-43`: an `-rpcauth` line made by `share/rpcauth/rpcauth.py`.
+const RT_PASSWORD: &str = "cA773lm788buwYe4g4WT+05pKyNruVKjQ25x3n0DQcM=";
+const RT_SALT: &str = "93648e835a54c573682c2eb19f882535";
+const RT_HASH: &str = "7681e9c5b74bdd85e78166031d2058e1069b3ed7ed967c93fc63abba06f31144";
+
+/// An example of this package, beside the test binaries.
+fn example(name: &str) -> PathBuf {
+    let test = std::env::current_exe().unwrap();
+    let examples = test.parent().unwrap().parent().unwrap().join("examples");
+    let binary = examples.join(name);
+    assert!(
+        binary.is_file(),
+        "the example `{name}` is not at {}; build it with `--example {name}`",
+        binary.display()
+    );
+    binary
+}
+
+fn edge_bin() -> PathBuf {
+    example(EDGE_EXAMPLE)
+}
+
+fn read(path: &Path) -> String {
+    String::from_utf8_lossy(&fs::read(path).unwrap_or_default()).into_owned()
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
+}
+
+/// A port nobody listens on now: the kernel's pick, released at once.
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+/// Whether `pid` is still the process whose command line holds `marker`.
+fn is_process_of(pid: i32, marker: &[u8]) -> bool {
+    fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|cmdline| contains(&cmdline, marker))
+}
+
+/// Whether `pid` is still an edge: it is started with no argument, so its command line ends with its
+/// program, the example `.../rbw-launcher-edge` or `.../rbw-launcher-conformance-edge`, or the build's
+/// edge beside the launcher, [`EDGE_NAME`].
+fn is_edge(pid: i32) -> bool {
+    is_process_of(pid, b"edge\0") || is_process_of(pid, format!("/{EDGE_NAME}\0").as_bytes())
+}
+
+/// The names of the variables in the environment of `pid`, never their values.
+fn environment_names(pid: i32) -> Vec<String> {
+    let environ = fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+    environ
+        .split(|&byte| byte == 0)
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| {
+            let name = entry.split(|&byte| byte == b'=').next().unwrap_or_default();
+            String::from_utf8_lossy(name).into_owned()
+        })
+        .collect()
+}
+
+/// What the node's environment holds, sorted: `PATH` and this build's variables (LA-062, section 8).
+fn node_environment() -> Vec<&'static str> {
+    let mut names = [&["PATH"][..], NODE_ENVIRONMENT].concat();
+    names.sort_unstable();
+    names
+}
+
+/// The conformance build's profile file beside the launcher (decision D8); the product ignores it.
+const PROFILE_FILE: &str = "rbw-conformance-client-name";
+
+/// The log lines without their timestamps.
+fn messages(log: &str) -> Vec<&str> {
+    log.lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| line.split_once("Z ").map_or(line, |(_, message)| message))
+        .collect()
+}
+
+/// One HTTP exchange on a fresh connection: the status and the body.
+fn exchange(mut stream: TcpStream, request: &[u8]) -> (u16, String) {
+    stream.set_read_timeout(Some(PATIENCE)).unwrap();
+    stream.write_all(request).unwrap();
+    let mut parser = ReplyParser::new(1 << 24, false);
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = stream.read(&mut buf).unwrap();
+        if n == 0 {
+            let reply = parser.finish().unwrap();
+            return (
+                reply.status,
+                String::from_utf8_lossy(&reply.body).into_owned(),
+            );
+        }
+        if let ReplyProgress::Complete { reply, .. } = parser.feed(&buf[..n]).unwrap() {
+            return (
+                reply.status,
+                String::from_utf8_lossy(&reply.body).into_owned(),
+            );
+        }
+    }
+}
+
+/// A JSON-RPC call with Basic authentication, as `core:test/functional/test_framework/authproxy.py`
+/// makes it.
+fn post(port: u16, credentials: Option<(&str, &str)>, body: &str) -> (u16, String) {
+    let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let auth = credentials.map_or_else(String::new, |(user, password)| {
+        let token = encode_base64(format!("{user}:{password}").as_bytes());
+        format!("Authorization: Basic {token}\r\n")
+    });
+    let request = format!(
+        "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\n{auth}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    exchange(stream, request.as_bytes())
+}
+
+fn call(port: u16, credentials: (&str, &str), method: &str) -> (u16, String) {
+    let body = format!(r#"{{"method":"{method}","params":[],"id":1}}"#);
+    post(port, Some(credentials), &body)
+}
+
+/// The cookie as Core's framework reads it (`core:test/functional/test_framework/util.py:604-626`):
+/// `<datadir>/<chain>/.cookie`, split at the colon.
+fn cookie(net: &Path) -> (String, String) {
+    let content = read(&net.join(".cookie"));
+    let (user, password) = content.split_once(':').unwrap();
+    (user.to_owned(), password.to_owned())
+}
+
+/// What a finished launcher left behind.
+#[derive(Debug)]
+struct Run {
+    status: Option<i32>,
+    stdout: String,
+    stderr: String,
+}
+
+impl Run {
+    /// A requested shutdown that completed: what Core's framework asserts of every node it stops
+    /// (`core:test/functional/test_framework/test_node.py:516-545`).
+    #[track_caller]
+    fn stopped_cleanly(&self) {
+        assert_eq!(
+            (self.status, self.stderr.as_str(), self.stdout.as_str()),
+            (Some(0), "", ""),
+            "{self:?}"
+        );
+    }
+
+    /// An init error, or a failure while running (LA-008, LA-011).
+    #[track_caller]
+    fn failed_with(&self, stderr: &str) {
+        assert_eq!(
+            (self.status, self.stderr.as_str(), self.stdout.as_str()),
+            (Some(1), stderr, ""),
+            "{self:?}"
+        );
+    }
+}
+
+/// A started launcher. When the test ends, however it ends, the launcher, its edge and its node are
+/// killed by the pids this test recorded, if they are still those processes.
+struct Running {
+    child: Child,
+    net: PathBuf,
+    out: PathBuf,
+    err: PathBuf,
+    /// The RPC port it was given.
+    port: u16,
+    logged_before: usize,
+    /// The pids of its edge and node once they are known.
+    edge: Cell<Option<i32>>,
+    node: Cell<Option<i32>>,
+}
+
+impl Running {
+    fn node_dir(&self) -> PathBuf {
+        self.net.join("rbitcoin")
+    }
+
+    fn conf(&self) -> PathBuf {
+        self.net.join("rbw-node.conf")
+    }
+
+    fn log(&self) -> String {
+        let log = fs::read(self.net.join("debug.log")).unwrap_or_default();
+        String::from_utf8_lossy(log.get(self.logged_before..).unwrap_or_default()).into_owned()
+    }
+
+    fn edge_alive(&self) -> bool {
+        self.edge.get().is_some_and(is_edge)
+    }
+
+    fn node_alive(&self) -> bool {
+        let conf = self.conf();
+        self.node
+            .get()
+            .is_some_and(|pid| is_process_of(pid, conf.as_os_str().as_encoded_bytes()))
+    }
+
+    /// Everything there is to know when something did not happen.
+    fn report(&mut self) -> String {
+        let node_dir = self.node_dir();
+        format!(
+            "launcher: {:?}, edge alive: {}, node alive: {}\n--- stderr\n{}--- stdout\n{}--- debug.log\n{}--- node.log\n{}--- {STARTED_FILE_NAME}\n{}--- {STOPPED_FILE_NAME}\n{}",
+            self.child.try_wait(),
+            self.edge_alive(),
+            self.node_alive(),
+            read(&self.err),
+            read(&self.out),
+            self.log(),
+            read(&node_dir.join("node.log")),
+            read(&node_dir.join(STARTED_FILE_NAME)),
+            read(&node_dir.join(STOPPED_FILE_NAME)),
+        )
+    }
+
+    /// Notes the pids of the edge and the node as soon as they are known.
+    fn note_pids(&self) {
+        if self.edge.get().is_none() {
+            let log = self.log();
+            let pid = log
+                .split("Started rbw-edge (pid ")
+                .nth(1)
+                .and_then(|rest| rest.split(')').next())
+                .and_then(|pid| pid.parse().ok());
+            self.edge.set(pid);
+        }
+        if self.node.get().is_none() {
+            let started = read(&self.node_dir().join(STARTED_FILE_NAME));
+            let pid = started
+                .lines()
+                .next()
+                .and_then(|line| line.strip_prefix("pid "))
+                .and_then(|pid| pid.parse().ok());
+            self.node.set(pid);
+        }
+    }
+
+    /// Polls for `probe` to give a value while the launcher runs.
+    #[track_caller]
+    fn wait_for<T>(&mut self, what: &str, mut probe: impl FnMut(&Self) -> Option<T>) -> T {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            self.note_pids();
+            if let Some(value) = probe(self) {
+                return value;
+            }
+            let exited = self.child.try_wait().unwrap();
+            if exited.is_some() || Instant::now() >= deadline {
+                panic!("waiting for {what}: exited {exited:?}\n{}", self.report());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Waits until the launcher's start is done (`core:test/functional/rpc_users.py:127`).
+    #[track_caller]
+    fn wait_ready(&mut self) {
+        self.wait_for("the start to be done", |run| {
+            run.log()
+                .contains("init message: Done loading\n")
+                .then_some(())
+        });
+        self.note_pids();
+    }
+
+    /// Waits until the edge has reported that the node serves (LA-067).
+    #[track_caller]
+    fn wait_serving(&mut self) {
+        self.wait_for("node_serving", |run| {
+            run.log()
+                .contains("The edge reports that the node serves\n")
+                .then_some(())
+        });
+    }
+
+    fn signal(&self, signal: Signal) {
+        kill_process(Pid::from_child(&self.child), signal).unwrap();
+    }
+
+    /// Waits for the launcher to end by itself, and checks that its children are gone.
+    #[track_caller]
+    fn wait_exit(&mut self) -> Run {
+        let deadline = Instant::now() + PATIENCE;
+        let status = loop {
+            self.note_pids();
+            if let Some(status) = self.child.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                panic!("the launcher did not exit\n{}", self.report());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        // No thread and no child outlives the launcher's shutdown.
+        assert!(
+            !self.edge_alive() && !self.node_alive(),
+            "a child outlived the launcher\n{}",
+            self.report()
+        );
+        Run {
+            status: status.code(),
+            stdout: read(&self.out),
+            stderr: read(&self.err),
+        }
+    }
+
+    /// SIGTERM, and the wait for the end.
+    #[track_caller]
+    fn stop(&mut self) -> Run {
+        self.signal(Signal::TERM);
+        self.wait_exit()
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        for (pid, alive) in [
+            (self.edge.get(), self.edge_alive()),
+            (self.node.get(), self.node_alive()),
+        ] {
+            if let (Some(pid), true) = (pid, alive) {
+                let _ = kill_process(Pid::from_raw(pid).unwrap(), Signal::KILL);
+            }
+        }
+    }
+}
+
+/// The directories of one test, removed when the test ends.
+struct Sandbox {
+    /// Data, with a short path under `/tmp`: the node's unix socket lives in it.
+    tmp: TempDir,
+    /// What is executed, under the target directory.
+    exec: PathBuf,
+    starts: Cell<u32>,
+}
+
+impl Sandbox {
+    /// A sandbox with the fake node installed as the release the launcher supports, answering
+    /// `getblockcount` and `uptime` with canned results.
+    fn new(name: &str) -> Self {
+        let exec = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("rbw-s14-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&exec);
+        fs::create_dir_all(exec.join("bin")).unwrap();
+        let sandbox = Sandbox {
+            tmp: TempDir::short().unwrap(),
+            exec: fs::canonicalize(&exec).unwrap(),
+            starts: Cell::new(0),
+        };
+        fs::create_dir(sandbox.tmp.join("data")).unwrap();
+        fs::create_dir(sandbox.tmp.join("home")).unwrap();
+        install_fake_node(
+            &fake_node_binary!().unwrap(),
+            &sandbox.exec.join("bin"),
+            Some(PINNED_NODE_VERSION),
+        )
+        .unwrap();
+        NodeScript::default()
+            .on("getblockcount", Answer::result("7"))
+            .on("uptime", Answer::result("3"))
+            .write_to(&sandbox.node_dir())
+            .unwrap();
+        sandbox
+    }
+
+    fn data(&self) -> PathBuf {
+        self.tmp.join("data")
+    }
+
+    fn net(&self) -> PathBuf {
+        self.tmp.join("data/regtest")
+    }
+
+    fn node_dir(&self) -> PathBuf {
+        self.net().join("rbitcoin")
+    }
+
+    fn node_bin(&self) -> PathBuf {
+        self.exec.join("bin/rbitcoin-node")
+    }
+
+    /// An executable shell script in the sandbox, written by a child process (a file this process had
+    /// open for writing could be held by another test's fork, and executing it would fail).
+    fn script(&self, name: &str, body: &str) -> PathBuf {
+        let path = self.exec.join(name);
+        let mut writer = Command::new("sh")
+            .args(["-c", "cat > \"$0\" && chmod 755 \"$0\""])
+            .arg(&path)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = writer.stdin.take().unwrap();
+        input
+            .write_all(format!("#!/bin/sh\n{body}\n").as_bytes())
+            .unwrap();
+        drop(input);
+        assert!(writer.wait().unwrap().success(), "writing {name}");
+        path
+    }
+
+    /// The arguments of every start: this sandbox's data directory, regtest, the log in `debug.log`
+    /// only as under Core's framework, the node and the edge, and `port` for RPC.
+    fn arguments(&self, port: u16, more: &[&str]) -> Vec<String> {
+        let mut all = vec![
+            format!("-datadir={}", self.data().display()),
+            "-regtest".to_owned(),
+            "-printtoconsole=0".to_owned(),
+            format!("-rbwnodebin={}", self.node_bin().display()),
+            format!("-rbwedgebin={}", edge_bin().display()),
+            format!("-rpcport={port}"),
+        ];
+        all.extend(more.iter().map(|arg| (*arg).to_owned()));
+        all
+    }
+
+    /// Starts `program` with exactly `args`, its environment empty but for `HOME`.
+    fn spawn(&self, program: &Path, args: &[String], port: u16) -> Running {
+        let n = self.starts.get() + 1;
+        self.starts.set(n);
+        let (out, err) = (
+            self.tmp.join(format!("launcher-{n}.out")),
+            self.tmp.join(format!("launcher-{n}.err")),
+        );
+        let net = self.net();
+        let logged_before = fs::read(net.join("debug.log")).map_or(0, |log| log.len());
+        let child = Command::new(program)
+            .args(args)
+            .env_clear()
+            .env("HOME", self.tmp.join("home"))
+            .current_dir(self.tmp.path())
+            .stdin(Stdio::null())
+            .stdout(File::create(&out).unwrap())
+            .stderr(File::create(&err).unwrap())
+            .spawn()
+            .unwrap_or_else(|e| panic!("cannot start {}: {e}", program.display()));
+        Running {
+            child,
+            net,
+            out,
+            err,
+            port,
+            logged_before,
+            edge: Cell::new(None),
+            node: Cell::new(None),
+        }
+    }
+
+    /// Starts the product on a free port.
+    fn start(&self, more: &[&str]) -> Running {
+        let port = free_port();
+        self.spawn(Path::new(LAUNCHER), &self.arguments(port, more), port)
+    }
+
+    /// Runs the product to its end: for a start that fails.
+    #[track_caller]
+    fn run(&self, more: &[&str]) -> (Run, String) {
+        let mut launcher = self.start(more);
+        let run = launcher.wait_exit();
+        (run, launcher.log())
+    }
+
+    /// Whether this sandbox's node was ever started.
+    fn node_started(&self) -> bool {
+        self.node_dir().join(STARTED_FILE_NAME).exists()
+    }
+}
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.exec);
+    }
+}
+
+// ----------------------------------------------------------- start to stop (LA-009 to LA-011, LA-211, LA-212)
+
+/// The whole life of the product with the cookie: what `core:test/functional/interface_rpc.py`,
+/// `rpc_uptime.py` and `feature_shutdown.py` see of it, and the order of LA-010.
+#[test]
+fn a_start_serves_rpc_with_the_cookie_and_stop_ends_everything_in_order() {
+    let sandbox = Sandbox::new("life");
+    let mut launcher = sandbox.start(&[]);
+    launcher.wait_ready();
+    let (net, port) = (sandbox.net(), launcher.port);
+
+    // LA-212, TR-023: the cookie in Core's place, format and mode (core:src/rpc/request.cpp:105-151;
+    // core:test/functional/rpc_users.py:95-108), written once the edge listens.
+    let path = net.join(".cookie");
+    let content = read(&path);
+    let password = content.strip_prefix("__cookie__:").unwrap();
+    assert_eq!(password.len(), 64, "{content:?}");
+    assert!(
+        password
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    );
+    assert_eq!(
+        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert!(!net.join(".cookie.tmp").exists());
+    let log = launcher.log();
+    let lines = messages(&log);
+    let at = |line: &str| {
+        lines
+            .iter()
+            .position(|l| *l == line)
+            .unwrap_or_else(|| panic!("no line {line:?} in\n{log}"))
+    };
+    let started = lines
+        .iter()
+        .position(|l| l.starts_with("Started rbw-edge (pid "))
+        .unwrap();
+    let up = lines
+        .iter()
+        .position(|l| l.starts_with("rbitcoin-node is up: "))
+        .unwrap();
+    let generated = at(&format!(
+        "Generated RPC authentication cookie {}",
+        path.display()
+    ));
+    let perms = at("Permissions used for cookie: rw-------");
+    let using = at("Using random cookie authentication.");
+    let done = at("init message: Done loading");
+    // LA-211: the node is up before the edge starts; Core's lines in Core's order after it.
+    assert!(up < started && started < generated, "{log}");
+    assert!(generated < perms && perms < using && using < done, "{log}");
+    // Section 8 (LA-140, LA-141): this build's rows of conformance/conformance-mode.toml that a start
+    // shows, and none in the product. The banner, before the node is started.
+    let banners: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|line| line.contains("Conformance mode"))
+        .collect();
+    let banner = BANNER.map(|text| format!("[warning] {text}"));
+    assert_eq!(banners, banner.as_slice(), "{log}");
+    if let Some(banner) = &banner {
+        assert!(at(banner) < up, "{log}");
+    }
+    // The node's environment: PATH and this build's variables (LA-062), as the node saw it.
+    let node_started = read(&sandbox.node_dir().join(STARTED_FILE_NAME));
+    let environment: Vec<&str> = node_started
+        .lines()
+        .filter_map(|line| line.strip_prefix("env "))
+        .collect();
+    assert_eq!(environment, node_environment(), "{node_started}");
+    // The node's conf: the reported version only where this build raises it (decision D7).
+    let conf = read(&launcher.conf());
+    let raised: Vec<&str> = conf
+        .lines()
+        .filter(|line| line.starts_with("rpc_client_version"))
+        .collect();
+    assert_eq!(raised, NODE_CONF_EXTRA, "{conf}");
+    // The edge's own lines reach debug.log in Core's format (LA-214; core:src/httpserver.cpp:1367),
+    // as soon as the launcher's next look at them.
+    let binding = format!("Z Binding RPC on address 127.0.0.1 port {port}\n");
+    launcher.wait_for("the edge's line about its listener", |run| {
+        run.log().contains(&binding).then_some(())
+    });
+
+    // core:test/functional/test_framework/test_node.py:351-375: the framework's first call.
+    let auth = cookie(&net);
+    let auth = (auth.0.as_str(), auth.1.as_str());
+    assert_eq!(auth.0, "__cookie__");
+    let (status, body) = call(port, auth, "getblockcount");
+    assert_eq!(
+        (status, body.as_str()),
+        (200, "{\"result\":7,\"error\":null,\"id\":1}\n")
+    );
+    // rpc_uptime.py: forwarded to the node, which answers it.
+    let (status, body) = call(port, auth, "uptime");
+    assert_eq!(
+        (status, body.as_str()),
+        (200, "{\"result\":3,\"error\":null,\"id\":1}\n")
+    );
+    let (status, body) = call(port, auth, "help");
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body.contains("getblockcount") && body.contains("stop"),
+        "{body}"
+    );
+    // interface_rpc.py:96-105: getrpcinfo's log path is the chain's debug.log.
+    let (status, body) = call(port, auth, "getrpcinfo");
+    assert_eq!(status, 200, "{body}");
+    let logpath = format!("\"logpath\":\"{}\"", net.join("debug.log").display());
+    assert!(body.contains(&logpath), "{body}");
+    // interface_rpc.py:107-145: a batch, answered in order.
+    let (status, body) = post(
+        port,
+        Some(auth),
+        r#"[{"method":"getblockcount","id":1},{"method":"uptime","id":2}]"#,
+    );
+    assert_eq!(
+        (status, body.as_str()),
+        (
+            200,
+            "[{\"result\":7,\"error\":null,\"id\":1},{\"result\":3,\"error\":null,\"id\":2}]\n"
+        )
+    );
+    // rpc_users.py:73-84: a wrong password is 401, after Core's 250 ms (core:src/httprpc.cpp:221).
+    let began = Instant::now();
+    let (status, _) = call(port, (auth.0, "wrong"), "getblockcount");
+    assert_eq!(status, 401);
+    assert!(
+        began.elapsed() >= Duration::from_millis(200),
+        "{:?}",
+        began.elapsed()
+    );
+    assert_eq!(
+        post(port, None, r#"{"method":"getblockcount","id":1}"#).0,
+        401
+    );
+
+    // LA-067: node_serving is logged; from then on the node counts as serving.
+    launcher.wait_serving();
+    assert!(launcher.edge_alive() && launcher.node_alive());
+
+    // LA-009: stop is answered with the client name, then the launcher shuts down (feature_shutdown.py).
+    let (status, body) = call(port, auth, "stop");
+    assert_eq!(
+        (status, body.as_str()),
+        (
+            200,
+            format!("{{\"result\":\"{CLIENT} stopping\",\"error\":null,\"id\":1}}\n").as_str()
+        )
+    );
+    launcher.wait_exit().stopped_cleanly();
+    // LA-010: the edge, the node, the cookie, the pid file, and Core's two lines around them.
+    assert!(!path.exists(), "the cookie is deleted");
+    assert!(!net.join("bitcoind.pid").exists());
+    assert_eq!(
+        read(&sandbox.node_dir().join(STOPPED_FILE_NAME)),
+        NODE_STOPPED
+    );
+    let log = launcher.log();
+    let lines = messages(&log);
+    let shutdown = lines
+        .iter()
+        .position(|l| *l == "Shutdown in progress...")
+        .unwrap();
+    let tail: Vec<&str> = lines[shutdown..]
+        .iter()
+        .copied()
+        .filter(|line| !line.starts_with('['))
+        .collect();
+    let node = launcher.node.get().unwrap();
+    assert_eq!(
+        tail,
+        [
+            "Shutdown in progress...".to_owned(),
+            format!("Stopping rbitcoin-node (pid {node}): SIGTERM sent, waiting for it to exit"),
+            "rbitcoin-node stopped".to_owned(),
+            "Shutdown done".to_owned(),
+        ],
+        "{log}"
+    );
+}
+
+/// SIGTERM is the same shutdown (LA-006), and with `-debug=http -debug=rpc` the edge's debug lines
+/// arrive in `debug.log` with Core's prefixes (LA-214; `core:src/httpserver.cpp:1131`,
+/// `core:src/httprpc.cpp:105-110`; `core:test/functional/feature_logging.py`).
+#[test]
+fn sigterm_stops_edge_then_node_and_the_edges_debug_lines_are_in_cores_format() {
+    let sandbox = Sandbox::new("sigterm");
+    let mut launcher = sandbox.start(&["-debug=http", "-debug=rpc", "-logthreadnames"]);
+    launcher.wait_ready();
+    let auth = cookie(&sandbox.net());
+    let (status, _) = call(launcher.port, (&auth.0, &auth.1), "getblockcount");
+    assert_eq!(status, 200);
+    launcher.wait_for("the edge's rpc line", |run| {
+        run.log()
+            .contains("[rbw-edge] [rpc] ThreadRPCServer method=getblockcount user=__cookie__")
+            .then_some(())
+    });
+    let log = launcher.log();
+    assert!(
+        log.contains("[rbw-edge] [http] Received a POST request for / from 127.0.0.1:"),
+        "{log}"
+    );
+    // The launcher's own lines name its thread as Core's init does.
+    assert!(log.contains("[init] Started rbw-edge (pid "), "{log}");
+    let run = launcher.stop();
+    run.stopped_cleanly();
+    assert!(!sandbox.net().join(".cookie").exists());
+    assert_eq!(
+        read(&sandbox.node_dir().join(STOPPED_FILE_NAME)),
+        NODE_STOPPED
+    );
+    // LA-010: the edge's stop was complete, its last line logged, before the node was signalled
+    // (core:src/httpserver.cpp:1449, the last line of StopHTTPServer).
+    let log = launcher.log();
+    let lines = messages(&log);
+    let at = |prefix: &str| {
+        lines
+            .iter()
+            .position(|line| line.starts_with(prefix))
+            .unwrap_or_else(|| panic!("no line {prefix:?} in\n{log}"))
+    };
+    let shutdown = at("[init] Shutdown in progress...");
+    let edge_stopped = at("[rbw-edge] [http] Stopped HTTP server");
+    let node_stopping = at("[init] Stopping rbitcoin-node (pid ");
+    assert!(
+        shutdown < edge_stopped && edge_stopped < node_stopping,
+        "{log}"
+    );
+    // Every line the edge wrote was of the contract's form: none is logged as unexpected output.
+    assert!(!log.contains("rbw-edge: unexpected output"), "{log}");
+}
+
+// ------------------------------------------------------------------------------ credentials (LA-212, LA-027)
+
+/// `-rpcuser`/`-rpcpassword`, `-rpcauth` and `-rpcwhitelist` (`core:test/functional/rpc_users.py`,
+/// `rpc_whitelist.py`), with a canary for a password: it is never in `debug.log`, on stderr, in the
+/// node's conf, or on the command line or in the environment of the node or the edge (LA-027, LA-209).
+#[test]
+fn plain_and_hashed_credentials_authenticate_and_never_leak() {
+    let sandbox = Sandbox::new("creds");
+    let canary = format!("s14canary{}", std::process::id());
+    let salt_canary = "s14saltcanary0123456789abcdef";
+    let password = format!("-rpcpassword={canary}");
+    let rt = format!("-rpcauth=rt:{RT_SALT}${RT_HASH}");
+    let carol = format!("-rpcauth=carol:{salt_canary}${}", "ab".repeat(32));
+    let mut launcher = sandbox.start(&[
+        "-rpcuser=alice",
+        &password,
+        &rt,
+        &carol,
+        "-rpcwhitelist=rt:getblockcount,help",
+    ]);
+    launcher.wait_ready();
+    let port = launcher.port;
+    // No cookie with a password (core:src/httprpc.cpp:253).
+    assert!(!sandbox.net().join(".cookie").exists());
+    let log = launcher.log();
+    let lines = messages(&log);
+    for line in [
+        "Using rpcuser/rpcpassword authentication.",
+        "[warning] The use of rpcuser/rpcpassword is less secure, because credentials are configured in plain text. It is recommended that locally-run instances switch to cookie-based auth, or otherwise to use hashed rpcauth credentials. See share/rpcauth in the source directory for more information.",
+        "Using rpcauth authentication.",
+    ] {
+        assert!(lines.contains(&line), "no {line:?} in\n{log}");
+    }
+    // rpc_users.py:73-84: the right password passes, a wrong one is 401.
+    assert_eq!(call(port, ("rt", RT_PASSWORD), "getblockcount").0, 200);
+    assert_eq!(call(port, ("rt", "wrong"), "getblockcount").0, 401);
+    assert_eq!(call(port, ("alice", "wrong"), "getblockcount").0, 401);
+    // rpc_whitelist.py:76-89: a method outside the user's list is 403. alice has no list, and with a
+    // list given the default refuses her every method once her password is right
+    // (core:src/httprpc.cpp:314, :107-111; rpc_whitelist.py:105-111): 403, not 401.
+    assert_eq!(call(port, ("rt", RT_PASSWORD), "uptime").0, 403);
+    assert_eq!(call(port, ("alice", &canary), "getblockcount").0, 403);
+
+    // LA-027: nowhere but on the control channel.
+    let edge = launcher.edge.get().unwrap();
+    let node = launcher.node.get().unwrap();
+    let secrets = [
+        canary.as_bytes(),
+        salt_canary.as_bytes(),
+        RT_SALT.as_bytes(),
+        RT_HASH.as_bytes(),
+    ];
+    for (pid, expected) in [(edge, vec!["PATH"]), (node, node_environment())] {
+        let cmdline = fs::read(format!("/proc/{pid}/cmdline")).unwrap();
+        let environ = fs::read(format!("/proc/{pid}/environ")).unwrap();
+        for secret in secrets {
+            assert!(!contains(&cmdline, secret), "argv of {pid}");
+            assert!(!contains(&environ, secret), "environment of {pid}");
+        }
+        let mut names = environment_names(pid);
+        names.sort_unstable();
+        assert_eq!(names, expected, "pid {pid}");
+    }
+    // The edge is started with no argument at all (LA-209).
+    let cmdline = fs::read(format!("/proc/{edge}/cmdline")).unwrap();
+    assert_eq!(cmdline.iter().filter(|&&byte| byte == 0).count(), 1);
+
+    let run = launcher.stop();
+    run.stopped_cleanly();
+    let files = [
+        sandbox.net().join("debug.log"),
+        sandbox.net().join("rbw-node.conf"),
+        sandbox.node_dir().join(STARTED_FILE_NAME),
+        sandbox.node_dir().join("node.log"),
+        sandbox.net().join("settings.json"),
+    ];
+    for file in &files {
+        let content = fs::read(file).unwrap_or_default();
+        for secret in secrets {
+            assert!(
+                !contains(&content, secret),
+                "a secret is in {}",
+                file.display()
+            );
+        }
+    }
+    for secret in secrets {
+        assert!(!contains(run.stderr.as_bytes(), secret));
+    }
+}
+
+// ------------------------------------------------------------------- binds and the cookie (TR-001, TR-023)
+
+/// `-rpcbind` with `-rpcallowip`, `-rpccookiefile` and `-rpccookieperms`
+/// (`core:test/functional/rpc_bind.py:30-46`, `rpc_users.py:86-119`).
+#[test]
+fn rpcbind_rpcallowip_rpccookiefile_and_rpccookieperms() {
+    let sandbox = Sandbox::new("bind");
+    let other = free_port();
+    let bind = format!("-rpcbind=127.0.0.1:{other}");
+    let mut launcher = sandbox.start(&[
+        "-rpcallowip=127.0.0.1",
+        &bind,
+        "-rpccookiefile=my.cookie",
+        "-rpccookieperms=group",
+    ]);
+    launcher.wait_ready();
+    let path = sandbox.net().join("my.cookie");
+    assert_eq!(
+        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
+    let log = launcher.log();
+    assert!(
+        log.contains("Permissions used for cookie: rw-r-----\n"),
+        "{log}"
+    );
+    let content = read(&path);
+    let (user, password) = content.split_once(':').unwrap();
+    // Only the address -rpcbind names listens; -rpcport's does not.
+    assert_eq!(call(other, (user, password), "getblockcount").0, 200);
+    assert!(TcpStream::connect(("127.0.0.1", launcher.port)).is_err());
+    launcher.stop().stopped_cleanly();
+    assert!(!path.exists());
+
+    // -rpcbind alone is ignored with Core's warning, and the server is on loopback at -rpcport
+    // (core:src/httpserver.cpp:224-226); an absolute -rpccookiefile is used as it is, `all` is 0644.
+    let elsewhere = sandbox.tmp.join("elsewhere.cookie");
+    let file = format!("-rpccookiefile={}", elsewhere.display());
+    let mut launcher = sandbox.start(&[&bind, &file, "-rpccookieperms=all"]);
+    launcher.wait_ready();
+    assert_eq!(
+        fs::metadata(&elsewhere).unwrap().permissions().mode() & 0o777,
+        0o644
+    );
+    let log = launcher.log();
+    assert!(
+        log.contains("[warning] Option -rpcbind was ignored because -rpcallowip was not specified, refusing to allow everyone to connect\n"),
+        "{log}"
+    );
+    let content = read(&elsewhere);
+    let (user, password) = content.split_once(':').unwrap();
+    assert_eq!(
+        call(launcher.port, (user, password), "getblockcount").0,
+        200
+    );
+    launcher.stop().stopped_cleanly();
+    assert!(!elsewhere.exists());
+}
+
+/// `-server=0`: no listener, no cookie (`core:src/init.cpp:1633-1637`); the edge still runs and
+/// judges whether the node serves (LA-067).
+#[test]
+fn without_server_nothing_listens_and_no_cookie_is_written() {
+    let sandbox = Sandbox::new("noserver");
+    let mut launcher = sandbox.start(&["-server=0"]);
+    launcher.wait_ready();
+    launcher.wait_serving();
+    assert!(!sandbox.net().join(".cookie").exists());
+    assert!(TcpStream::connect(("127.0.0.1", launcher.port)).is_err());
+    let log = launcher.log();
+    assert!(!log.contains("Binding RPC"), "{log}");
+    launcher.stop().stopped_cleanly();
+}
+
+/// `-norpccookiefile` (`core:test/functional/rpc_users.py:121-138`): no cookie and Core's line; the
+/// start is done all the same.
+#[test]
+fn norpccookiefile_writes_no_cookie() {
+    let sandbox = Sandbox::new("nocookie");
+    let mut launcher = sandbox.start(&[
+        "-norpccookiefile",
+        &format!("-rpcauth=rt:{RT_SALT}${RT_HASH}"),
+    ]);
+    launcher.wait_ready();
+    assert!(!sandbox.net().join(".cookie").exists());
+    let log = launcher.log();
+    assert!(
+        log.contains("RPC authentication cookie file generation is disabled.\n"),
+        "{log}"
+    );
+    assert_eq!(
+        call(launcher.port, ("rt", RT_PASSWORD), "getblockcount").0,
+        200
+    );
+    launcher.stop().stopped_cleanly();
+}
+
+// ----------------------------------------------------------------------- start errors (LA-008, LA-011)
+
+/// The launcher's own texts for the RPC options, before any child is started
+/// (`core:src/init.cpp:1079-1083`, `:1288-1326`, `core:src/httpserver.cpp:90-114`,
+/// `core:src/httprpc.cpp:255-310`; `core:test/functional/rpc_bind.py:48-59`, `:84-101`,
+/// `rpc_users.py:157-176`).
+#[test]
+fn bad_rpc_options_are_cores_init_errors_and_start_nothing() {
+    let sandbox = Sandbox::new("options");
+    let invalid_subnet = "Error: Invalid -rpcallowip subnet specification: 1.2.3.4/33. Valid values are a single IP (e.g. 1.2.3.4), a network/netmask (e.g. 1.2.3.4/255.255.255.0), a network/CIDR (e.g. 1.2.3.4/24), all ipv4 (0.0.0.0/0), or all ipv6 (::/0). RFC4193 is allowed only if -cjdnsreachable=0.\n";
+    let cases: [(&[&str], String, &str); 7] = [
+        (
+            &["-rpcport=0"],
+            "Error: Invalid port specified in -rpcport: '0'\n".into(),
+            "",
+        ),
+        (
+            &["-rpcbind=127.0.0.1:0"],
+            "Error: Invalid port specified in -rpcbind: '127.0.0.1:0'\n".into(),
+            "",
+        ),
+        (
+            &["-rpcmaxconnections=0"],
+            "Error: -rpcmaxconnections must be greater than zero. Use -server=0 to disable HTTP.\n"
+                .into(),
+            "",
+        ),
+        (
+            &["-rpcallowip=1.2.3.4/33"],
+            format!("{invalid_subnet}{HTTP_SERVER_ERROR}"),
+            "[error] Invalid -rpcallowip subnet specification: 1.2.3.4/33.",
+        ),
+        (
+            &["-rpcauth=foo"],
+            HTTP_SERVER_ERROR.into(),
+            "[warning] Invalid -rpcauth argument.\n",
+        ),
+        (
+            &["-rpcauth"],
+            HTTP_SERVER_ERROR.into(),
+            "[warning] Invalid -rpcauth argument.\n",
+        ),
+        (
+            &["-rpccookieperms=world"],
+            HTTP_SERVER_ERROR.into(),
+            "[error] Invalid -rpccookieperms=world; must be one of 'owner', 'group', or 'all'.\n",
+        ),
+    ];
+    for (options, stderr, logged) in cases {
+        let (run, log) = sandbox.run(options);
+        run.failed_with(&stderr);
+        assert!(log.contains(logged), "{options:?}: {log}");
+        assert!(!sandbox.node_started(), "{options:?}: a node was started");
+        assert!(!sandbox.net().join("bitcoind.pid").exists());
+    }
+}
+
+/// A port that is taken: the edge binds nothing, which is Core's init error, and the node it was in
+/// front of is stopped (`core:src/httpserver.cpp:1384-1387`, `core:src/init.cpp:1635-1636`; LA-211).
+#[test]
+fn a_taken_port_is_cores_init_error_and_the_node_is_stopped() {
+    let sandbox = Sandbox::new("taken");
+    let held = TcpListener::bind("127.0.0.1:0").unwrap();
+    let taken = held.local_addr().unwrap().port();
+    let bind = format!("-rpcbind=127.0.0.1:{taken}");
+    let (run, log) = sandbox.run(&["-rpcallowip=127.0.0.1", &bind]);
+    run.failed_with(HTTP_SERVER_ERROR);
+    assert!(sandbox.node_started());
+    assert_eq!(
+        read(&sandbox.node_dir().join(STOPPED_FILE_NAME)),
+        NODE_STOPPED
+    );
+    assert!(!sandbox.net().join(".cookie").exists());
+    // The reasons are the edge's lines, before the launcher's error.
+    let lines = messages(&log);
+    let failed = lines
+        .iter()
+        .position(|l| {
+            l.starts_with(&format!(
+                "[warning] Binding RPC on address 127.0.0.1:{taken} failed"
+            ))
+        })
+        .unwrap_or_else(|| panic!("{log}"));
+    let none = lines
+        .iter()
+        .position(|l| *l == "[error] Unable to bind any endpoint for RPC server")
+        .unwrap_or_else(|| panic!("{log}"));
+    let error = lines
+        .iter()
+        .position(|l| *l == "[error] Unable to start HTTP server. See debug log for details.")
+        .unwrap_or_else(|| panic!("{log}"));
+    assert!(failed < none && none < error, "{log}");
+    drop(held);
+}
+
+/// `.cookie.tmp` as a directory: Core's warning and init error, and no cookie
+/// (`core:test/functional/rpc_users.py:184-190`, `core:src/rpc/request.cpp:118-121`). The node was up
+/// and is stopped.
+#[test]
+fn a_cookie_that_cannot_be_written_fails_the_start() {
+    let sandbox = Sandbox::new("cookie-dir");
+    fs::create_dir_all(sandbox.net().join(".cookie.tmp")).unwrap();
+    let (run, log) = sandbox.run(&[]);
+    run.failed_with(HTTP_SERVER_ERROR);
+    let warning = format!(
+        "[warning] Unable to open cookie authentication file {} for writing\n",
+        sandbox.net().join(".cookie.tmp").display()
+    );
+    assert!(log.contains(&warning), "{log}");
+    assert!(!sandbox.net().join(".cookie").exists());
+    assert_eq!(
+        read(&sandbox.node_dir().join(STOPPED_FILE_NAME)),
+        NODE_STOPPED
+    );
+}
+
+/// The edge binary: `-rbwedgebin` empty, or naming nothing, is an init error once the node is up, and
+/// the node is stopped (section 2.4, LA-209).
+#[test]
+fn an_edge_that_cannot_be_started_fails_the_start_and_stops_the_node() {
+    let sandbox = Sandbox::new("edgebin");
+    for bad in ["-rbwedgebin=", "-norbwedgebin"] {
+        let (run, _) = sandbox.run(&[bad]);
+        run.failed_with(&format!(
+            "Error: -rbwedgebin must be the path of the {EDGE_NAME} binary\n"
+        ));
+        assert_eq!(
+            read(&sandbox.node_dir().join(STOPPED_FILE_NAME)),
+            NODE_STOPPED
+        );
+    }
+    let missing = sandbox.exec.join("nowhere/rbw-edge");
+    let (run, _) = sandbox.run(&[&format!("-rbwedgebin={}", missing.display())]);
+    run.failed_with(&format!(
+        "Error: Unable to start rbw-edge '{}': No such file or directory (2)\n",
+        missing.display()
+    ));
+    assert_eq!(
+        read(&sandbox.node_dir().join(STOPPED_FILE_NAME)),
+        NODE_STOPPED
+    );
+}
+
+/// A program in the edge's place that is not the edge: one that ends after reading the launcher's
+/// hello is an unexpected child exit, and what it wrote to stderr that is not a log line is logged
+/// whole as a warning (LA-008, LA-210, LA-214); one that sends what is no frame breaks the channel.
+#[test]
+fn a_child_that_is_not_the_edge_fails_the_start() {
+    let sandbox = Sandbox::new("impostor");
+    let quits = sandbox.script(
+        "quits",
+        "head -c 1 >/dev/null\necho 'not a log line' >&2\nexit 3",
+    );
+    let (run, log) = sandbox.run(&[&format!("-rbwedgebin={}", quits.display())]);
+    run.failed_with("Error: rbw-edge exited unexpectedly (exit status 3).\n");
+    assert!(
+        log.contains("[warning] rbw-edge: unexpected output: not a log line\n"),
+        "{log}"
+    );
+    assert_eq!(
+        read(&sandbox.node_dir().join(STOPPED_FILE_NAME)),
+        NODE_STOPPED
+    );
+
+    let garbles = sandbox.script(
+        "garbles",
+        "head -c 1 >/dev/null\nprintf 'xxxx' >&0\nexec sleep 2",
+    );
+    let (run, _) = sandbox.run(&[&format!("-rbwedgebin={}", garbles.display())]);
+    assert_eq!(run.status, Some(1), "{run:?}");
+    assert!(
+        run.stderr
+            .starts_with("Error: rbw-edge broke its control channel: ")
+            && run.stderr.ends_with('\n')
+            && run.stderr.lines().count() == 1,
+        "{run:?}"
+    );
+    assert_eq!(
+        read(&sandbox.node_dir().join(STOPPED_FILE_NAME)),
+        NODE_STOPPED
+    );
+}
+
+/// A program that speaks the control protocol wrongly. A `hello` from another build or from another
+/// program is refused with the reason (LA-210, LA-217); a message out of its place ends the start
+/// (LA-210). The program writes its frames, made here with `rbw_ipc`, once it has the launcher's
+/// `hello`, and stays a few seconds so that the launcher reads them before it sees the program go.
+#[test]
+fn a_child_that_speaks_the_protocol_wrongly_fails_the_start() {
+    let sandbox = Sandbox::new("protocol");
+    let impostor = |name: &str, messages: &[Message]| -> PathBuf {
+        let frames = sandbox.exec.join(format!("{name}.frames"));
+        let bytes: Vec<u8> = messages
+            .iter()
+            .flat_map(|message| message.encode().unwrap())
+            .collect();
+        fs::write(&frames, bytes).unwrap();
+        let body = format!(
+            "head -c 1 >/dev/null\ncat '{}' >&0\nexec sleep 3",
+            frames.display()
+        );
+        sandbox.script(name, &body)
+    };
+    let other_build = impostor(
+        "other-build",
+        &[Message::Hello(Hello::new(Role::Edge, "not-this-build"))],
+    );
+    let other_role = impostor(
+        "other-role",
+        &[Message::Hello(Hello::new(Role::Launcher, BUILD_IDENTITY))],
+    );
+    for (program, mismatch) in [
+        (
+            &other_build,
+            HelloMismatch::Build {
+                theirs: "not-this-build".to_owned(),
+            },
+        ),
+        (
+            &other_role,
+            HelloMismatch::Role {
+                theirs: Role::Launcher,
+            },
+        ),
+    ] {
+        let (run, _) = sandbox.run(&[&format!("-rbwedgebin={}", program.display())]);
+        run.failed_with(&format!(
+            "Error: Cannot use rbw-edge '{}': {mismatch}\n",
+            program.display()
+        ));
+        assert_eq!(
+            read(&sandbox.node_dir().join(STOPPED_FILE_NAME)),
+            NODE_STOPPED
+        );
+    }
+    // node_serving before listeners_bound.
+    let early = impostor(
+        "early",
+        &[
+            Message::Hello(Hello::new(Role::Edge, BUILD_IDENTITY)),
+            Message::NodeServing,
+        ],
+    );
+    let (run, _) = sandbox.run(&[&format!("-rbwedgebin={}", early.display())]);
+    run.failed_with(
+        "Error: rbw-edge sent the control message node_serving where it has no place\n",
+    );
+    assert_eq!(
+        read(&sandbox.node_dir().join(STOPPED_FILE_NAME)),
+        NODE_STOPPED
+    );
+}
+
+// ----------------------------------------------------------------- children that end (LA-008, LA-068, LA-213)
+
+/// The edge ends while it serves: an unexpected child exit, and the node is stopped in order.
+#[test]
+fn an_edge_that_dies_while_running_ends_the_launcher_with_status_1() {
+    let sandbox = Sandbox::new("edge-dies");
+    let mut launcher = sandbox.start(&[]);
+    launcher.wait_ready();
+    let edge = launcher.edge.get().unwrap();
+    kill_process(Pid::from_raw(edge).unwrap(), Signal::KILL).unwrap();
+    launcher
+        .wait_exit()
+        .failed_with("Error: rbw-edge exited unexpectedly (signal 9).\n");
+    assert_eq!(
+        read(&sandbox.node_dir().join(STOPPED_FILE_NAME)),
+        NODE_STOPPED
+    );
+    assert!(!sandbox.net().join(".cookie").exists());
+}
+
+/// The node ends while the edge serves: LA-068's error, without the node's `Error:` lines once it
+/// served (LA-066), and the edge is stopped first, cleanly.
+#[test]
+fn a_node_that_dies_while_the_edge_serves_ends_the_launcher_with_status_1() {
+    let sandbox = Sandbox::new("node-dies");
+    let mut launcher = sandbox.start(&[]);
+    launcher.wait_ready();
+    launcher.wait_serving();
+    let node = launcher.node.get().unwrap();
+    kill_process(Pid::from_raw(node).unwrap(), Signal::KILL).unwrap();
+    launcher.wait_exit().failed_with(&format!(
+        "Error: rbitcoin-node exited unexpectedly (signal 9). Its log is {}.\n",
+        sandbox.node_dir().join("node.log").display()
+    ));
+    assert!(!sandbox.net().join(".cookie").exists());
+    assert!(!sandbox.net().join("bitcoind.pid").exists());
+}
+
+// --------------------------------------------------------------------- stops during the bring-up (LA-008)
+
+/// SIGTERM while the edge is being brought up: the edge is let finish and then told `shutdown`, no
+/// cookie is left, and the exit is a clean one (`core:src/init.cpp:1945-1947`).
+#[test]
+fn sigterm_during_the_bring_up_is_a_clean_shutdown() {
+    let sandbox = Sandbox::new("early-term");
+    let mut launcher = sandbox.start(&[]);
+    launcher.wait_for("the edge to be started", |run| {
+        run.log().contains("Started rbw-edge (pid ").then_some(())
+    });
+    launcher.signal(Signal::TERM);
+    launcher.wait_exit().stopped_cleanly();
+    assert!(!sandbox.net().join(".cookie").exists());
+    assert_eq!(
+        read(&sandbox.node_dir().join(STOPPED_FILE_NAME)),
+        NODE_STOPPED
+    );
+    let log = launcher.log();
+    assert!(log.ends_with("Shutdown done\n"), "{log}");
+}
+
+/// `stop` as early as a client can call it: from the moment the edge listens, before the launcher is
+/// done with its start (`core:test/functional/feature_shutdown.py`; LA-009).
+#[test]
+fn stop_as_soon_as_the_edge_listens_is_a_clean_shutdown() {
+    let sandbox = Sandbox::new("early-stop");
+    let password = "-rpcpassword=early";
+    let mut launcher = sandbox.start(&["-rpcuser=u", password]);
+    let port = launcher.port;
+    let reply = launcher.wait_for("an answer to stop", |_| {
+        TcpStream::connect(("127.0.0.1", port)).ok()?;
+        let reply = call(port, ("u", "early"), "stop");
+        // Before the edge's warmup is over the answer is Core's -28 (core:src/rpc/server.cpp:865),
+        // and the call is made again.
+        (reply.0 == 200).then_some(reply)
+    });
+    assert_eq!(
+        reply.1,
+        format!("{{\"result\":\"{CLIENT} stopping\",\"error\":null,\"id\":1}}\n")
+    );
+    launcher.wait_exit().stopped_cleanly();
+    assert_eq!(
+        read(&sandbox.node_dir().join(STOPPED_FILE_NAME)),
+        NODE_STOPPED
+    );
+}
+
+// ------------------------------------------------------------- the installation (LA-209, LA-012, section 8)
+
+/// The edge is looked for beside the launcher's executable under this build's name for it, never the
+/// other build's (section 2.4, LA-209, decision D14), as a lab job installs them: hard links into one
+/// directory, the launcher under the name `bitcoind` (LA-012). The client name comes from the profile
+/// file beside the conformance launcher (decision D8), which the product never reads.
+#[test]
+fn the_edge_is_looked_for_beside_the_launcher_by_default() {
+    let sandbox = Sandbox::new("beside");
+    let bin = sandbox.exec.join("bin");
+    let bitcoind = bin.join("bitcoind");
+    fs::hard_link(LAUNCHER, &bitcoind).unwrap();
+    let port = free_port();
+    let args: Vec<String> = sandbox
+        .arguments(port, &[])
+        .into_iter()
+        .filter(|arg| !arg.starts_with("-rbwedgebin="))
+        .collect();
+    let run = || sandbox.spawn(&bitcoind, &args, port).wait_exit();
+
+    // The other build's edge alone is no edge for this one.
+    let other = if EDGE_NAME == "rbw-edge" {
+        "rbw-edge-conformance"
+    } else {
+        "rbw-edge"
+    };
+    fs::hard_link(edge_bin(), bin.join(other)).unwrap();
+    let missing = format!(
+        "Error: Unable to start rbw-edge '{}': No such file or directory (2)\n",
+        bin.join(EDGE_NAME).display()
+    );
+    // A profile file that names no profile stops the conformance build before anything is started.
+    fs::write(bin.join(PROFILE_FILE), "Satoshi\n").unwrap();
+    match BAD_PROFILE {
+        Some(text) => {
+            run().failed_with(&format!("Error: {text}\n"));
+            assert!(!sandbox.node_started());
+        }
+        None => run().failed_with(&missing),
+    }
+    fs::write(bin.join(PROFILE_FILE), "Bitcoin Core\n").unwrap();
+    run().failed_with(&missing);
+    assert_eq!(
+        read(&sandbox.node_dir().join(STOPPED_FILE_NAME)),
+        NODE_STOPPED
+    );
+
+    fs::hard_link(edge_bin(), bin.join(EDGE_NAME)).unwrap();
+    // The earlier node's file would give the new start that node's pid.
+    fs::remove_file(sandbox.node_dir().join(STARTED_FILE_NAME)).unwrap();
+    let mut launcher = sandbox.spawn(&bitcoind, &args, port);
+    launcher.wait_ready();
+    let auth = cookie(&sandbox.net());
+    assert_eq!(call(port, (&auth.0, &auth.1), "getblockcount").0, 200);
+    // The edge is the one beside the launcher: its pid's command line names that file.
+    let edge = launcher.edge.get().unwrap();
+    let cmdline = read(Path::new(&format!("/proc/{edge}/cmdline")));
+    assert_eq!(cmdline, format!("{}\0", bin.join(EDGE_NAME).display()));
+    // The profile's name where Core's texts name the client (LA-009).
+    let client = PROFILE.unwrap_or(CLIENT);
+    let (status, body) = call(port, (&auth.0, &auth.1), "stop");
+    assert_eq!(
+        (status, body.as_str()),
+        (
+            200,
+            format!("{{\"result\":\"{client} stopping\",\"error\":null,\"id\":1}}\n").as_str()
+        )
+    );
+    launcher.wait_exit().stopped_cleanly();
+    let log = launcher.log();
+    assert!(log.contains(&format!("Z {client} version v")), "{log}");
+}
+
+/// Mainnet (LA-143): the conformance build refuses it with an init error before anything is started;
+/// the product does not, and goes on to the next check, here Core's for `-rpcport`
+/// (`core:src/init.cpp:1288-1299`).
+#[test]
+fn mainnet_is_refused_by_the_conformance_build_only() {
+    let sandbox = Sandbox::new("mainnet");
+    let args = [
+        format!("-datadir={}", sandbox.data().display()),
+        "-chain=main".to_owned(),
+        "-printtoconsole=0".to_owned(),
+        format!("-rbwnodebin={}", sandbox.node_bin().display()),
+        format!("-rbwedgebin={}", edge_bin().display()),
+        "-rpcport=0".to_owned(),
+    ];
+    let run = sandbox.spawn(Path::new(LAUNCHER), &args, 0).wait_exit();
+    let expected = MAINNET_REFUSED.map_or_else(
+        || "Error: Invalid port specified in -rpcport: '0'\n".to_owned(),
+        |text| format!("Error: {text}\n"),
+    );
+    run.failed_with(&expected);
+    assert!(
+        !sandbox
+            .data()
+            .join("rbitcoin")
+            .join(STARTED_FILE_NAME)
+            .exists()
+    );
+}

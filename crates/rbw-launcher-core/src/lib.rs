@@ -12,9 +12,13 @@
 //!   command line, the configuration files, the data directory and its locks, `settings.json`, the pid
 //!   file, `debug.log`, `-help`, `-version` and Core's init errors, in Core's order; then the seam,
 //!   [`Children`], and Core's shutdown.
-//! * Managed mode ([`ManagedNode`], the product's [`Children`]): the node's version check against the
-//!   versioned key table ([`NodeKeyTable`]), its conf file, its start, its supervision, the signals and
-//!   the shutdown order (`spec/07-launcher.md` sections 1 and 4). Step S14 adds the RPC front.
+//! * Managed mode ([`ManagedNode`]): the node's version check against the versioned key table
+//!   ([`NodeKeyTable`]), its conf file, its start, its supervision, the signals and the shutdown order
+//!   (`spec/07-launcher.md` sections 1 and 4).
+//! * The RPC front ([`ManagedChildren`], the product's [`Children`]; step S14): the edge's configuration
+//!   from Core's RPC server options ([`rpc_options`]), the edge's start over its control channel, the
+//!   cookie file ([`CookieFile`]) and the order of the shutdown (`spec/07-launcher.md` sections 3.7 and
+//!   10b).
 //! * [`Hooks`]: what differs between the product and the conformance build.
 //!
 //! Doc comments cite Bitcoin Core v32.1 as `core:<path>:<line>` and the specification by requirement id.
@@ -29,7 +33,10 @@
 //! configuration files, `settings.json` and the node hold: an init error is always Core's `Error: ` line
 //! and exit status 1.
 
+mod cookie;
 mod disposition;
+mod edge;
+mod edge_config;
 mod exec;
 mod files;
 mod health;
@@ -38,6 +45,7 @@ mod interaction;
 mod log;
 mod managed;
 mod mappings;
+mod netaddr;
 mod node_conf;
 mod node_keys;
 mod options;
@@ -49,9 +57,15 @@ mod output;
 mod signals;
 mod start;
 
+pub use cookie::{CookieFile, WrittenCookie, interpret_perm_string, perms_to_symbolic_string};
 pub use disposition::{
     Finding, NodeConf, Overrides, Verdict, evaluate, evaluate_option, evaluate_with,
     node_network_name, pending_mappings,
+};
+pub use edge::ManagedChildren;
+pub use edge_config::{
+    EdgeSetup, Entropy, HTTP_SERVER_ERROR, LogLine, RpcOptionsError, check_parameter_interaction,
+    edge_config, rpc_options,
 };
 pub use exec::CHILD_ENVIRONMENT;
 pub use files::{DirLock, LockError, PidFile, lock_directory, sys_error_string};

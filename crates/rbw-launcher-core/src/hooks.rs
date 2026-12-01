@@ -7,7 +7,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rbw_args::ArgsManager;
+use rbw_args::{ArgsManager, ChainType};
 
 use crate::disposition::Verdict;
 use crate::options::OptionRow;
@@ -22,7 +22,9 @@ pub struct Timestamp {
 }
 
 /// The differences between the product build and the conformance build: the names and versions that are
-/// printed, the clock, and what is done with an option the product treats differently under test.
+/// printed, the clock, and, each with the product's answer as its default, what a conformance build does
+/// differently with the node, the edge and the options (`conformance/conformance-mode.toml` has one row
+/// per difference; `spec/07-launcher.md` LA-141).
 pub trait Hooks {
     /// Core's `CLIENT_NAME` (`core:CMakeLists.txt:29`): ours in the product (`spec/07-launcher.md`
     /// decision D1), per test profile in the conformance build (`docs/m0-plan.md` decision D8).
@@ -52,6 +54,39 @@ pub trait Hooks {
         product: &[Verdict],
     ) -> Option<Vec<Verdict>> {
         let _ = (option, args, product);
+        None
+    }
+
+    /// The file name of the edge's binary, looked for beside the launcher's own unless `-rbwedgebin`
+    /// says where it is (LA-209): `rbw-edge`. Each build starts the edge of its own kind by name
+    /// (decision D14).
+    fn edge_binary_name(&self) -> &'static str {
+        "rbw-edge"
+    }
+
+    /// Variables added to the node's environment, which is otherwise `PATH` alone (LA-062): none in
+    /// the product. The allow-list of the supported node release is empty, and `RBITCOIN_*` variables
+    /// change what the node does.
+    fn node_environment(&self) -> &'static [(&'static str, &'static str)] {
+        &[]
+    }
+
+    /// Lines added to the node's conf file after the launcher's own and the mapped options', as
+    /// `(key, value)`: none in the product (LA-061). A key must be one of the node release's table,
+    /// none that the launcher writes itself and neither of the node's notify keys (LA-071).
+    fn node_conf_extra(&self) -> &'static [(&'static str, &'static str)] {
+        &[]
+    }
+
+    /// Whether this build refuses to run on `chain`, with the text of the init error: the product
+    /// refuses none (`spec/07-launcher.md` LA-143 is the conformance build's).
+    fn refuse_chain(&self, chain: ChainType) -> Option<&'static str> {
+        let _ = chain;
+        None
+    }
+
+    /// A line that names the build at the start of `debug.log`: none in the product.
+    fn banner(&self) -> Option<&'static str> {
         None
     }
 }

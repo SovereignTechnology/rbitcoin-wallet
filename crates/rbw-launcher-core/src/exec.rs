@@ -31,6 +31,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{self, Read};
+use std::os::fd::OwnedFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
@@ -181,6 +182,20 @@ pub(crate) fn spawn_node(node: &Path, conf: &Path, log: File) -> io::Result<Chil
         .spawn()
 }
 
+/// Starts a child of the launcher's own (LA-209, `spec/06-security.md` SE-016): `program` with no
+/// argument, with [`command`]'s rules, `control`, its end of the control channel, as its standard
+/// input, `/dev/null` as its standard output and a pipe as its standard error, whose lines the caller
+/// writes to `debug.log` (LA-214). Nothing the child is configured with is on its command line or in
+/// its environment: it is told on the channel. The launcher's own copy of `control` is closed when
+/// this returns, so that the end of the channel is the child's end and nobody else's.
+pub(crate) fn spawn_child(program: &Path, control: OwnedFd) -> io::Result<Child> {
+    command(program.as_os_str())
+        .stdin(Stdio::from(control))
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+}
+
 /// Sends the node the one signal it is ever sent, SIGTERM (LA-069). `node` must not have been waited
 /// for yet, so that its process id is still its own.
 pub(crate) fn terminate(node: &Child) -> io::Result<()> {
@@ -226,7 +241,9 @@ fn executable_of(process: &str) -> io::Result<(u64, u64)> {
 }
 
 /// The shim (the module documentation). Returns only when the node was not started, with the reason.
-fn shim(argv: &[Vec<u8>]) -> String {
+/// `environment` is what this build adds to the node's environment
+/// ([`Hooks::node_environment`](crate::Hooks::node_environment)): nothing in the product.
+fn shim(argv: &[Vec<u8>], environment: &[(&str, &str)]) -> String {
     let Some(ShimCall {
         parent,
         program,
@@ -249,7 +266,10 @@ fn shim(argv: &[Vec<u8>]) -> String {
         _ => return "the node shim was not started by the launcher".to_owned(),
     }
     let arguments = arguments.iter().map(|arg| OsStr::from_bytes(arg));
-    let error = command(OsStr::from_bytes(program)).args(arguments).exec();
+    let error = command(OsStr::from_bytes(program))
+        .envs(environment.iter().copied())
+        .args(arguments)
+        .exec();
     format!(
         "cannot be executed as {}: {}",
         OsString::from_vec(program.to_vec()).to_string_lossy(),
@@ -259,8 +279,8 @@ fn shim(argv: &[Vec<u8>]) -> String {
 
 /// `main` of the node shim. It prints why the node was not started as one `Error:` line on its standard
 /// error, which is the node's log, where the launcher finds it (LA-066), and gives exit status 1.
-pub(crate) fn shim_main(argv: &[Vec<u8>]) -> u8 {
-    let reason = shim(argv);
+pub(crate) fn shim_main(argv: &[Vec<u8>], environment: &[(&str, &str)]) -> u8 {
+    let reason = shim(argv, environment);
     Console::default().stderr(format!("Error: {reason}\n").as_bytes());
     1
 }

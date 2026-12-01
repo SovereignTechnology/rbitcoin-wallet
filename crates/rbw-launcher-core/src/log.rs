@@ -204,6 +204,96 @@ pub fn format_entry(config: &LogConfig, entry: &Entry) -> Vec<u8> {
     line
 }
 
+/// One log line of a child process, as the child wrote it to its standard error
+/// (`spec/07-launcher.md` LA-214): `<category> <level> <message>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChildLine<'a> {
+    /// The child's name, which stands where Core prints the name of the thread that logged
+    /// (`-logthreadnames`): the launcher does not know the child's threads.
+    pub child: &'a str,
+    /// Core's name for the logging category, or `all` for a line Core writes whatever `-debug` says.
+    pub category: &'a str,
+    /// Core's name for the level: `debug`, `info`, `warning` or `error`.
+    pub level: &'a str,
+    /// The message, escaped by the child as Core escapes a log message.
+    pub message: &'a [u8],
+}
+
+impl<'a> ChildLine<'a> {
+    /// Reads a line of a child's standard error, without its line feed: `None` for a line that is not
+    /// of the form, which can only come from below the child's own code (LA-214).
+    pub fn parse(child: &'a str, line: &'a [u8]) -> Option<Self> {
+        let mut parts = line.splitn(3, |&byte| byte == b' ');
+        let category = std::str::from_utf8(parts.next()?).ok()?;
+        let level = std::str::from_utf8(parts.next()?).ok()?;
+        let message = parts.next()?;
+        let known = category == "all" || LOG_CATEGORIES.contains(&category);
+        (known && matches!(level, "debug" | "info" | "warning" | "error")).then_some(ChildLine {
+            child,
+            category,
+            level,
+            message,
+        })
+    }
+}
+
+/// The line Core writes for a message of that category and level: the timestamp, under their options
+/// the name of the child and the place the launcher relays it from, Core's prefix, the message.
+///
+/// Port of `Logger::Format` and `GetLogPrefix` (`core:src/logging.cpp:416`, `:352-376`) for a line that
+/// has a category: a category's `debug` lines show the category alone, `[http] `; another level is
+/// named beside it, `[http:warning] `; without a category `info` shows nothing and the others their
+/// level, `[warning] `; `-loglevelalways` shows both always, `[all:info] `. The message is the child's
+/// bytes. A conforming child has escaped them already, so that this writes them unchanged; a control
+/// byte that is in them all the same is escaped here, as the child should have, because a child is
+/// the less trusted end.
+pub fn format_child_line(
+    config: &LogConfig,
+    time: Timestamp,
+    loc: SourceLoc,
+    line: &ChildLine<'_>,
+) -> Vec<u8> {
+    let mut out = Vec::new();
+    if config.timestamps {
+        let mut stamp = format_iso8601_date_time(time.secs);
+        if config.time_micros && !stamp.is_empty() {
+            stamp.pop();
+            stamp.push_str(&format!(".{:06}Z", time.micros));
+        }
+        out.extend_from_slice(stamp.as_bytes());
+        out.push(b' ');
+    }
+    if config.thread_names {
+        out.extend_from_slice(format!("[{}] ", line.child).as_bytes());
+    }
+    if config.source_locations {
+        out.extend_from_slice(format!("[{}:{}] [{}] ", loc.file, loc.line, loc.func).as_bytes());
+    }
+    let has_category = config.always_level || line.category != "all";
+    if has_category || line.level != "info" {
+        out.push(b'[');
+        if has_category {
+            out.extend_from_slice(line.category.as_bytes());
+        }
+        if config.always_level || !has_category || line.level != "debug" {
+            if has_category {
+                out.push(b':');
+            }
+            out.extend_from_slice(line.level.as_bytes());
+        }
+        out.extend_from_slice(b"] ");
+    }
+    for &byte in line.message {
+        if byte >= 32 && byte != 0x7f {
+            out.push(byte);
+        } else {
+            out.extend_from_slice(format!("\\x{byte:02x}").as_bytes());
+        }
+    }
+    out.push(b'\n');
+    out
+}
+
 /// Amount of `debug.log` to save at its end when shrinking (`core:src/logging.cpp:524`).
 const RECENT_DEBUG_HISTORY_SIZE: u32 = 10 * 1_000_000;
 
@@ -279,6 +369,22 @@ impl Categories {
     /// (`DefaultShrinkDebugFile`, `core:src/logging.cpp:174`).
     pub fn none_enabled(&self) -> bool {
         self.enabled == 0
+    }
+
+    /// The enabled categories, in the order of [`LOG_CATEGORIES`]: what a child process is told to log
+    /// (`spec/06-security.md` section 3.1).
+    pub fn enabled(&self) -> impl Iterator<Item = &'static str> + '_ {
+        LOG_CATEGORIES
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| {
+                self.enabled
+                    .checked_shr(u32::try_from(*index).unwrap_or(u32::MAX))
+                    .unwrap_or(0)
+                    & 1
+                    == 1
+            })
+            .map(|(_, name)| *name)
     }
 
     /// Applies `-debug` and `-debugexclude`. The error is Core's `Unsupported logging category %s=%s.`
@@ -416,13 +522,35 @@ impl Logger {
         self.buffered_bytes = self.buffered.iter().map(Self::cost).sum();
     }
 
+    /// Logs a line of a child process (LA-214). Children run only once the log is open, so nothing is
+    /// kept for later here.
+    pub(crate) fn log_child(
+        &mut self,
+        console: &Console,
+        time: Timestamp,
+        loc: SourceLoc,
+        line: &ChildLine<'_>,
+    ) {
+        if let Some(config) = &self.config {
+            let line = format_child_line(config, time, loc, line);
+            self.write_line(console, &line);
+        }
+    }
+
     fn write(&mut self, console: &Console, entry: &Entry) {
+        if let Some(config) = &self.config {
+            let line = format_entry(config, entry);
+            self.write_line(console, &line);
+        }
+    }
+
+    /// Writes one formatted line to the console and to the file, as the options say.
+    fn write_line(&mut self, console: &Console, line: &[u8]) {
         let Some(config) = &self.config else {
             return;
         };
-        let line = format_entry(config, entry);
         if config.print_to_console {
-            console.stdout(&line);
+            console.stdout(line);
         }
         if let Some(file) = &mut self.file {
             // reopen the log file, if requested (core:src/logging.cpp:506): on a failure the old one stays
@@ -436,7 +564,7 @@ impl Logger {
                     *file = reopened;
                 }
             }
-            let _ = file.write_all(&console.secrets.scrub(&line));
+            let _ = file.write_all(&console.secrets.scrub(line));
         }
     }
 
@@ -703,5 +831,138 @@ mod tests {
                 .unwrap_err()
                 .starts_with("Unsupported global logging level")
         );
+    }
+
+    /// `core:src/logging.cpp:352-376` (`GetLogPrefix`) for the lines of a child (LA-214): what the edge
+    /// writes as `http debug ...` is Core's `[http] ...`.
+    #[test]
+    fn a_childs_line_gets_cores_prefix_for_its_category_and_level() {
+        let time = Timestamp {
+            secs: 1_796_042_096,
+            micros: 123_456,
+        };
+        let loc = SourceLoc {
+            file: "crates/x.rs",
+            line: 7,
+            func: "relay",
+        };
+        let formatted = |config: &LogConfig, line: &[u8]| {
+            let line = ChildLine::parse("rbw-edge", line).unwrap();
+            String::from_utf8(format_child_line(config, time, loc, &line)).unwrap()
+        };
+        let plain = config();
+        for (line, expected) in [
+            (
+                &b"http debug Received a POST request for / from 127.0.0.1:5"[..],
+                "[http] Received a POST request for / from 127.0.0.1:5",
+            ),
+            (
+                b"rpc debug ThreadRPCServer method=stop user=__cookie__",
+                "[rpc] ThreadRPCServer method=stop user=__cookie__",
+            ),
+            (
+                b"all info Binding RPC on address ::1 port 18443",
+                "Binding RPC on address ::1 port 18443",
+            ),
+            (
+                b"all warning Binding RPC on address [::1]:1 failed: x",
+                "[warning] Binding RPC on address [::1]:1 failed: x",
+            ),
+            (
+                b"all error Unable to bind any endpoint for RPC server",
+                "[error] Unable to bind any endpoint for RPC server",
+            ),
+            (b"http warning w", "[http:warning] w"),
+            (b"http info i", "[http:info] i"),
+            (b"all debug d", "[debug] d"),
+            // The message is the rest of the line, spaces and all, and may be empty.
+            (b"all info  two  spaces ", " two  spaces "),
+            (b"all info ", ""),
+        ] {
+            assert_eq!(
+                formatted(&plain, line),
+                format!("2026-11-30T12:34:56Z {expected}\n")
+            );
+        }
+        let always = LogConfig {
+            always_level: true,
+            ..config()
+        };
+        assert_eq!(
+            formatted(&always, b"http debug m"),
+            "2026-11-30T12:34:56Z [http:debug] m\n"
+        );
+        assert_eq!(
+            formatted(&always, b"all info m"),
+            "2026-11-30T12:34:56Z [all:info] m\n"
+        );
+        // What Core's test framework starts every node with
+        // (core:test/functional/test_framework/test_node.py:143-170).
+        let framework = LogConfig {
+            time_micros: true,
+            thread_names: true,
+            source_locations: true,
+            ..config()
+        };
+        assert_eq!(
+            formatted(&framework, b"http debug m"),
+            "2026-11-30T12:34:56.123456Z [rbw-edge] [crates/x.rs:7] [relay] [http] m\n"
+        );
+        let bare = LogConfig {
+            timestamps: false,
+            ..config()
+        };
+        // The child's own escapes pass unchanged; a raw control byte is escaped here.
+        let kept = ChildLine::parse("rbw-edge", b"http debug a\\x0ab\xffc").unwrap();
+        assert_eq!(
+            format_child_line(&bare, time, loc, &kept),
+            b"[http] a\\x0ab\xffc\n"
+        );
+        let raw = ChildLine::parse("rbw-edge", b"all info a\x1b[2Jb\x7f").unwrap();
+        assert_eq!(
+            format_child_line(&bare, time, loc, &raw),
+            b"a\\x1b[2Jb\\x7f\n"
+        );
+    }
+
+    /// LA-214: anything else on a child's standard error is not a log line of its own.
+    #[test]
+    fn a_line_that_is_not_of_the_form_is_not_parsed() {
+        for bad in [
+            &b""[..],
+            b"http",
+            b"http debug",
+            b"nosuch debug m",
+            b"http trace m",
+            b"http Debug m",
+            b" http debug m",
+            b"thread 'main' panicked at src/x.rs:1:1:",
+            b"\xff\xfe debug m",
+        ] {
+            assert_eq!(ChildLine::parse("rbw-edge", bad), None, "{bad:?}");
+        }
+        let line = ChildLine::parse("rbw-edge", b"rpc info m").unwrap();
+        assert_eq!(
+            (line.category, line.level, line.message),
+            ("rpc", "info", &b"m"[..])
+        );
+    }
+
+    #[test]
+    fn the_enabled_categories_are_listed_in_cores_order() {
+        let mut args = ArgsManager::new();
+        register_options(&mut args).unwrap();
+        args.parse_parameters(&[
+            "bitcoind",
+            "-debug=rpc",
+            "-debug=http",
+            "-debug=net",
+            "-debugexclude=net",
+        ])
+        .unwrap();
+        let mut categories = Categories::default();
+        categories.set_from_args(&args).unwrap();
+        assert_eq!(categories.enabled().collect::<Vec<_>>(), ["http", "rpc"]);
+        assert_eq!(Categories::default().enabled().count(), 0);
     }
 }

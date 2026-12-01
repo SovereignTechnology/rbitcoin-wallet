@@ -1,0 +1,32 @@
+//! Spawn tests of the product with its RPC front: the real `rbw-launcher`, the real edge and the fake
+//! `rbitcoin-node` of `rbw-testkit` (step S14 of `docs/m0-plan.md`). The cases are shared with the
+//! conformance build's tests (`edge/cases.rs`); here they run against the product, which shows none of
+//! the rows of `conformance/conformance-mode.toml` (`spec/07-launcher.md` LA-140).
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+/// The build under test, the product, and what its rows of `conformance/conformance-mode.toml` are:
+/// none.
+mod build {
+    /// The launcher.
+    pub const LAUNCHER: &str = env!("CARGO_BIN_EXE_rbw-launcher");
+    /// The example of this package that is the edge's `main`.
+    pub const EDGE_EXAMPLE: &str = "rbw-launcher-edge";
+    /// The edge's file name beside the launcher (LA-209).
+    pub const EDGE_NAME: &str = "rbw-edge";
+    /// The `debug.log` line naming the build: none.
+    pub const BANNER: Option<&str> = None;
+    /// The node's variables beside `PATH`: none (LA-062).
+    pub const NODE_ENVIRONMENT: &[&str] = &[];
+    /// The node's conf lines for the reported version: none (decision D7).
+    pub const NODE_CONF_EXTRA: &[&str] = &[];
+    /// The init error on mainnet: none.
+    pub const MAINNET_REFUSED: Option<&str> = None;
+    /// The client name with a profile file `Bitcoin Core` beside the launcher: the file is ignored.
+    pub const PROFILE: Option<&str> = None;
+    /// The init error with a profile file that names no profile: the file is ignored.
+    pub const BAD_PROFILE: Option<&str> = None;
+}
+
+#[path = "edge/cases.rs"]
+mod cases;

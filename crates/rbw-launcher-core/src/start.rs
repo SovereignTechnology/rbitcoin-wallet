@@ -22,8 +22,8 @@
 //!     disposition engine (LA-041); the blocks directory and its lock; `-debug` and `-loglevel`.
 //! 12. The pid file (`core:src/init.cpp:1507`), then the log is opened and the lines kept so far are
 //!     written (`init::StartLogging`, `core:src/init.cpp:1511`).
-//! 13. The seam: [`Children::run`] starts the node (step S10 of `docs/m0-plan.md`; the edge is S14) and
-//!     returns when the launcher is to shut down.
+//! 13. The seam: [`Children::run`] starts the node and the edge (steps S10 and S14 of `docs/m0-plan.md`)
+//!     and returns when the launcher is to shut down.
 //! 14. Shutdown (`core:src/init.cpp:309-435`, LA-010): `Shutdown in progress...`, [`Children::stop`], the
 //!     pid file is removed, `Shutdown done`; the locks go with the process.
 //!
@@ -46,7 +46,7 @@ use crate::disposition::{Finding, Verdict, evaluate_with};
 use crate::files::{DirLock, LockError, PidFile, lock_directory};
 use crate::hooks::{Hooks, Timestamp};
 use crate::interaction::init_parameter_interaction;
-use crate::log::{Categories, Entry, Level, LogConfig, Logger, SourceLoc, here};
+use crate::log::{Categories, ChildLine, Entry, Level, LogConfig, Logger, SourceLoc, here};
 use crate::options::{register_launcher_options, register_options};
 use crate::output::{Console, Secrets, mask_error, mask_log_line, masked_log_args};
 use crate::signals::Signals;
@@ -185,6 +185,8 @@ pub struct StartContext<'a> {
     pub findings: &'a [Finding],
     /// Core's `CLIENT_NAME`, for Core's texts that name it ([`Hooks::client_name`]).
     pub client_name: &'static str,
+    /// What this build does differently with its children (decision D14): nothing, in the product.
+    pub hooks: &'a dyn Hooks,
     /// `XDG_RUNTIME_DIR` when it is set to an absolute path ([`Environment::runtime_dir`]; LA-063).
     pub runtime_dir: Option<&'a Path>,
     /// Whether a log file is cut down before it is opened: `-shrinkdebugfile`, by default on unless a
@@ -209,6 +211,24 @@ impl StartContext<'_> {
         self.logger.log(self.console, entry);
     }
 
+    /// Writes a line that a child of the launcher's own wrote to its standard error (LA-214): with the
+    /// timestamp and Core's prefix for its category and level if it is `<category> <level> <message>`,
+    /// and otherwise whole, as a warning that names the child. The launcher does not filter by `-debug`
+    /// a second time: the child was told which categories are on.
+    pub fn log_child(&mut self, child: &str, line: &[u8]) {
+        match ChildLine::parse(child, line) {
+            Some(line) => {
+                let time = (self.clock)();
+                self.logger.log_child(self.console, time, here!(), &line);
+            }
+            None => {
+                let shown = line.get(..4096).unwrap_or(line);
+                let note = [child.as_bytes(), b": unexpected output: ", shown].concat();
+                self.log(Level::Warning, &note);
+            }
+        }
+    }
+
     /// `InitError` (`core:src/node/interface_ui.cpp:15`, `core:src/noui.cpp:20`): logs `message` as an
     /// error and prints `Error: <message>` on standard error (LA-011). For an error that is reported
     /// before the one a [`Children`] method returns, such as a line relayed from the node.
@@ -225,10 +245,9 @@ impl StartContext<'_> {
     }
 }
 
-/// The seam between the start sequence and shutdown: the child processes. [`ManagedNode`] is the node
-/// (step S10 of `docs/m0-plan.md`); step S14 adds the edge.
-///
-/// [`ManagedNode`]: crate::ManagedNode
+/// The seam between the start sequence and shutdown: the child processes.
+/// [`ManagedChildren`](crate::ManagedChildren) is the product's: the node and the edge (steps S10 and
+/// S14 of `docs/m0-plan.md`).
 pub trait Children {
     /// Starts the child processes and returns when the launcher is to shut down: `Ok` when shutdown was
     /// asked for (LA-006, LA-009), `Err` with the text of an init error or of a failure while running,
@@ -495,6 +514,14 @@ impl<H: Hooks> Launcher<'_, H> {
             }
         };
 
+        // Section 8 (LA-143, LA-141): what a conformance build refuses and what it says about itself.
+        // The product does neither.
+        if let Some(text) = self.hooks.refuse_chain(chain) {
+            return self.init_error(here!(), text.as_bytes());
+        }
+        if let Some(banner) = self.hooks.banner() {
+            self.log(Level::Warning, here!(), banner.as_bytes());
+        }
         // Step 11 (core:src/init.cpp:957-996).
         for (option, text) in [
             (
@@ -583,6 +610,10 @@ impl<H: Hooks> Launcher<'_, H> {
             );
         }
         let _blocks_lock = self.lock(&blocks_dir)?;
+        // core:src/init.cpp:1079-1083, after the checks above in Core's order and whatever -server says.
+        if let Err(text) = crate::edge_config::check_parameter_interaction(&self.args) {
+            return self.init_error(here!(), &text);
+        }
 
         // core:src/init.cpp:1139-1140.
         let mut categories = Categories::default();
@@ -680,6 +711,7 @@ impl<H: Hooks> Launcher<'_, H> {
             datadir_net: seam.datadir_net,
             findings: seam.findings,
             client_name: hooks.client_name(),
+            hooks,
             runtime_dir: seam.runtime_dir,
             shrink_logs: seam.shrink_logs,
             signals: seam.signals,
@@ -841,7 +873,7 @@ pub fn run<H: Hooks>(
 pub fn launcher_main<H: Hooks>(hooks: &H, children: &mut dyn Children) -> ExitCode {
     let argv: Vec<Vec<u8>> = std::env::args_os().map(OsStringExt::into_vec).collect();
     if crate::exec::is_shim_invocation(&argv) {
-        return ExitCode::from(crate::exec::shim_main(&argv));
+        return ExitCode::from(crate::exec::shim_main(&argv, hooks.node_environment()));
     }
     ExitCode::from(run(&argv, &Environment::from_process(), hooks, children))
 }

@@ -14,6 +14,13 @@ workspace = true
 rbw-launcher-core.workspace = true
 
 [dev-dependencies]
+# The edge's `main`, built here as the example `rbw-launcher-edge` so that this crate's tests can start the
+# real edge under `cargo test -p rbw-launcher` too (cargo builds no other package's binaries for them).
+rbw-edge-core.workspace = true
+# Base64 for the tests' Basic authentication.
+rbw-coreutil.workspace = true
 rbw-http.workspace = true
+# Frames of the control protocol for the tests' stand-ins of a misbehaving edge.
+rbw-ipc.workspace = true
 rbw-testkit.workspace = true
 rustix = { workspace = true, features = ["fs", "process"] }

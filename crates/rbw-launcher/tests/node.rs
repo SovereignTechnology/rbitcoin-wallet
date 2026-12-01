@@ -58,6 +58,32 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
         .any(|window| window == needle)
 }
 
+/// The edge, built in this package as the example `rbw-launcher-edge` (S14). These tests are about the
+/// node: they run the edge with `-server=0`, so that it listens nowhere and writes no cookie
+/// (`tests/edge.rs` has the RPC front).
+fn edge_bin() -> PathBuf {
+    let test = std::env::current_exe().unwrap();
+    let edge = test
+        .parent()
+        .and_then(Path::parent)
+        .unwrap()
+        .join("examples/rbw-launcher-edge");
+    assert!(
+        edge.is_file(),
+        "the edge is not built at {}",
+        edge.display()
+    );
+    edge
+}
+
+/// The edge's arguments for a test that names its arguments itself.
+fn edge_args() -> [String; 2] {
+    [
+        "-server=0".to_owned(),
+        format!("-rbwedgebin={}", edge_bin().display()),
+    ]
+}
+
 /// The pid the fake node noted when it started in `node_dir`.
 fn node_pid(node_dir: &Path) -> Option<i32> {
     let started = fs::read_to_string(node_dir.join(STARTED_FILE_NAME)).ok()?;
@@ -428,10 +454,10 @@ impl Sandbox {
 
     /// The arguments every test starts the launcher with: this sandbox's data directory, regtest, the
     /// log in `debug.log` only as under Core's framework
-    /// (`core:test/functional/test_framework/util.py:551`), this sandbox's node binary, and no P2P
-    /// listener: the launcher would test-bind regtest's default port, which all tests share (LA-072).
-    /// The tests of the listeners, at the end of this file, use [`Self::listening`] and ports of their
-    /// own.
+    /// (`core:test/functional/test_framework/util.py:551`), this sandbox's node binary, the edge with no
+    /// listener ([`edge_args`]), and no P2P listener: the launcher would test-bind regtest's default
+    /// port, which all tests share (LA-072). The tests of the listeners, at the end of this file, use
+    /// [`Self::listening`] and ports of their own.
     fn arguments(&self, more: &[&str]) -> Vec<String> {
         let mut all = self.listening(&["-listen=0"]);
         all.extend(more.iter().map(|arg| (*arg).to_owned()));
@@ -446,6 +472,7 @@ impl Sandbox {
             "-printtoconsole=0".to_owned(),
             format!("-rbwnodebin={}", self.node_bin().display()),
         ];
+        all.extend(edge_args());
         all.extend(more.iter().map(|arg| (*arg).to_owned()));
         all
     }
@@ -666,6 +693,13 @@ fn sighup_reopens_the_log_and_stops_nothing() {
     let mut launcher = sandbox.start(&[]);
     let node = launcher.wait_up();
     let net = sandbox.net();
+    // The last line the running launcher logs by itself, the edge's report that the node serves (S14),
+    // goes to the old file.
+    launcher.wait_for("node_serving", |run| {
+        run.log()
+            .contains("The edge reports that the node serves\n")
+            .then_some(())
+    });
     // An operator moves the log away and sends SIGHUP (core:src/init.cpp:450, core:src/logging.cpp:506).
     fs::rename(net.join("debug.log"), net.join("debug.log.1")).unwrap();
     launcher.signal(Signal::HUP);
@@ -948,12 +982,15 @@ fn the_node_is_looked_for_beside_the_launcher_by_default() {
     // section 2.4): a hard link, which is the launcher's file under a second name.
     let bitcoind = sandbox.exec.join("bin/bitcoind");
     fs::hard_link(LAUNCHER, &bitcoind).unwrap();
+    // The edge is looked for there too (S14).
+    fs::hard_link(edge_bin(), sandbox.exec.join("bin/rbw-edge")).unwrap();
     let datadir = format!("-datadir={}", sandbox.data().display());
     let args = [
         datadir.as_str(),
         "-regtest",
         "-printtoconsole=0",
         "-listen=0",
+        "-server=0",
     ];
     let mut launcher = sandbox.spawn_raw(&bitcoind, &args, &[], &sandbox.net(), true);
     launcher.wait_up();
@@ -1325,12 +1362,15 @@ fn a_long_data_directory_moves_the_socket_to_a_short_private_directory() {
     fs::create_dir(&runtime).unwrap();
     let datadir = format!("-datadir={}", data.display());
     let node = format!("-rbwnodebin={}", sandbox.node_bin().display());
+    let [server, edge] = edge_args();
     let args = [
         datadir.as_str(),
         "-regtest",
         "-printtoconsole=0",
         "-listen=0",
         &node,
+        &server,
+        &edge,
     ];
     let listed = |dir: &Path| -> Vec<PathBuf> {
         let mut entries: Vec<PathBuf> = fs::read_dir(dir)
@@ -1578,7 +1618,15 @@ fn a_second_launcher_fails_on_the_lock_and_starts_no_second_node() {
 fn the_default_data_directory_follows_xdg_data_home_and_home() {
     let sandbox = Sandbox::new("default-dir");
     let node = format!("-rbwnodebin={}", sandbox.node_bin().display());
-    let args = ["-regtest", "-printtoconsole=0", "-listen=0", node.as_str()];
+    let [server, edge] = edge_args();
+    let args = [
+        "-regtest",
+        "-printtoconsole=0",
+        "-listen=0",
+        node.as_str(),
+        server.as_str(),
+        edge.as_str(),
+    ];
     let home = sandbox.tmp.join("home");
     let xdg = sandbox.tmp.join("xdg");
     let xdg_text = xdg.to_str().unwrap();
