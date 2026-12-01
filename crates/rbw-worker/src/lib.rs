@@ -64,7 +64,12 @@ pub const CONVERTED_METHODS: &[&str] = &["generateblock", "generatetodescriptor"
 
 /// The wallet methods a wallet process answers, in the order of the method table. The edge answers `listwallets` and
 /// `listwalletdir` besides.
-pub const WALLET_METHODS: &[&str] = &["createwallet", "getwalletinfo", "loadwallet", "unloadwallet"];
+pub const WALLET_METHODS: &[&str] = &[
+    "createwallet",
+    "getwalletinfo",
+    "loadwallet",
+    "unloadwallet",
+];
 
 mod client;
 mod frame;

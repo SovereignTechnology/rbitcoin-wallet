@@ -1,0 +1,293 @@
+//! The engine in its process: what `rbw_walletproc` asks of it, and what Core's scheduler does.
+
+use std::fmt;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::Duration;
+
+use rbw_chainlink::WalletChain;
+use rbw_ipc::WalletConfig;
+use rbw_json::Value;
+use rbw_keys::AddressParams;
+use rbw_rpc_model::{Method, RpcError, RpcErrorCode, method};
+use rbw_rpc_util::get_error;
+use rbw_wallet::process::{self, Process, ProcessConfig};
+use rbw_wallet::wallet::FileOptions;
+use rbw_wallet::{WalletError, rpc};
+use rbw_walletdb::network::MessageStart;
+use rbw_walletdb::rails::COPIES_DIR;
+use rbw_walletproc::{Level, Setup, log_line};
+use rbw_worker::Call;
+
+use crate::follow::{FollowError, Follower};
+use crate::host::{Clock, Host, engine_log, give_up, mock_time};
+use crate::node::Node;
+
+/// How often it is looked whether something is due. Core's scheduler wakes up when it is.
+const TICK: Duration = Duration::from_secs(1);
+
+/// `MaybeResendWalletTxs` (`core:src/wallet/load.cpp:173`), in milliseconds.
+const RESEND_EVERY: u64 = 60_000;
+
+/// The way to the launcher, as the engine knows it.
+struct ToLauncher(Arc<rbw_walletproc::Launcher>);
+
+impl process::Launcher for ToLauncher {
+    fn opened(&self, load_on_startup: Option<bool>) -> bool {
+        self.0.opened(load_on_startup)
+    }
+
+    fn closed(&self, load_on_startup: Option<bool>) -> bool {
+        self.0.closed(load_on_startup)
+    }
+
+    fn warning(&self, text: &str) {
+        self.0.warning(text);
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What runs at its time.
+struct Scheduler {
+    process: Arc<Process>,
+    clock: Arc<Clock>,
+    /// When `MaybeResendWalletTxs` is due next. Held while what is due runs.
+    next_resend: Mutex<u64>,
+}
+
+impl Scheduler {
+    fn new(process: Arc<Process>, clock: Arc<Clock>) -> Self {
+        let next = clock.steady_millis().saturating_add(RESEND_EVERY);
+        Self {
+            process,
+            clock,
+            next_resend: Mutex::new(next),
+        }
+    }
+
+    /// Runs what is due. What fails of the resending is tried again at its next time, as Core does.
+    fn run_due(&self) {
+        let mut next = lock(&self.next_resend);
+        if let Some(wallet) = self.process.wallet() {
+            wallet.relock_if_due();
+        }
+        if self.clock.steady_millis() < *next {
+            return;
+        }
+        if let Err(error) = self.process.tick()
+            && !matches!(error, WalletError::Chain(_))
+        {
+            log_line("all", Level::Error, &error.to_string());
+        }
+        *next = self.clock.steady_millis().saturating_add(RESEND_EVERY);
+    }
+}
+
+/// The wallet process. `C` is the chain: [`rbw_chainlink::ChainClient`].
+pub struct Engine<C> {
+    process: Arc<Process>,
+    node: Arc<Node<C>>,
+    scheduler: Arc<Scheduler>,
+    clock: Arc<Clock>,
+    /// Whether the threads have to end.
+    stopped: Arc<(Mutex<bool>, Condvar)>,
+}
+
+impl<C> fmt::Debug for Engine<C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Engine(<redacted>)")
+    }
+}
+
+/// What a wallet process is told, as the engine has it.
+fn process_config(config: &WalletConfig) -> Result<ProcessConfig, String> {
+    let chain = config.chain.name();
+    let params =
+        AddressParams::by_chain_name(chain).ok_or_else(|| format!("no chain {chain:?}"))?;
+    Ok(ProcessConfig {
+        wallet: config.wallet.clone(),
+        params,
+        options: config.options.clone(),
+        deprecated_rpc: config.deprecated_rpc.clone(),
+        file: FileOptions {
+            place: config.place.clone(),
+            network: MessageStart(config.magic),
+            client_name: config.client_name.clone(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            copies_dir: config.net_datadir.join(COPIES_DIR),
+            allow_network_fs: config.allow_network_fs,
+            force_journal: config.force_journal,
+        },
+    })
+}
+
+/// Makes the engine, and starts the thread that follows the chain and the one that does what is due.
+pub fn make(setup: Setup) -> Result<Engine<rbw_chainlink::ChainClient>, String> {
+    let Setup {
+        config,
+        chain,
+        launcher,
+    } = setup;
+    let clock = Arc::new(Clock::new(mock_time(&config)));
+    let host = Arc::new(Host::new(
+        &config,
+        Arc::clone(&clock),
+        Arc::<rbw_walletproc::Launcher>::clone(&launcher),
+    ));
+    let to_launcher = Arc::new(ToLauncher(launcher));
+    Engine::start(
+        process_config(&config)?,
+        Arc::new(chain),
+        clock,
+        host,
+        to_launcher,
+    )
+}
+
+impl<C: WalletChain + Send + Sync + 'static> Engine<C> {
+    fn start(
+        config: ProcessConfig,
+        chain: Arc<C>,
+        clock: Arc<Clock>,
+        host: Arc<Host>,
+        launcher: Arc<dyn process::Launcher>,
+    ) -> Result<Self, String> {
+        let no_thread = |error: std::io::Error| format!("cannot start a thread: {error}");
+        let follower = Arc::new(Follower::new(Arc::clone(&chain)));
+        let node = Arc::new(Node::new(
+            chain,
+            Arc::clone(&follower),
+            Arc::<Host>::clone(&host),
+        ));
+        let process = Arc::new(Process::new(
+            config,
+            Arc::<Node<C>>::clone(&node),
+            host,
+            launcher,
+            engine_log(),
+        ));
+        let scheduler = Arc::new(Scheduler::new(Arc::clone(&process), Arc::clone(&clock)));
+        let engine = Self {
+            process,
+            node,
+            scheduler,
+            clock,
+            stopped: Arc::default(),
+        };
+        {
+            let node = Arc::clone(&engine.node);
+            thread::Builder::new()
+                .name("rbw-walletd-follow".into())
+                .spawn(move || follower.run(|error| complain(&node, error)))
+                .map_err(no_thread)?;
+        }
+        {
+            let (scheduler, process) = (Arc::clone(&engine.scheduler), Arc::clone(&engine.process));
+            let stopped = Arc::clone(&engine.stopped);
+            thread::Builder::new()
+                .name("rbw-walletd-ticks".into())
+                .spawn(move || ticks(&scheduler, &process, &stopped))
+                .map_err(no_thread)?;
+        }
+        Ok(engine)
+    }
+
+    /// `syncwithvalidationinterfacequeue` (`core:src/rpc/blockchain.cpp`), the wallet's part: when it returns, the wallet was told
+    /// everything up to now, the whole mempool too.
+    fn sync(&self) -> Result<Vec<u8>, RpcError> {
+        self.node
+            .follow(/* complete */ true)
+            .map_err(|error| RpcError::new(RpcErrorCode::InWarmup, error.to_string()))?;
+        Ok(NULL.to_vec())
+    }
+
+    fn mock(&self, method: &Method, call: &Call) -> Result<Vec<u8>, RpcError> {
+        let params = Value::read(&call.params).map_err(|_| {
+            RpcError::new(
+                RpcErrorCode::InvalidRequest,
+                "Params must be an array or object",
+            )
+        })?;
+        let params = method.prepare(&params)?;
+        let seconds: i64 = params.at(0).get_int().map_err(get_error)?;
+        if method.name == SET_MOCK_TIME {
+            self.clock.set(seconds);
+        } else {
+            let seconds = u64::try_from(seconds).unwrap_or_default();
+            self.clock.forward(seconds.saturating_mul(1_000));
+            self.scheduler.run_due();
+        }
+        Ok(NULL.to_vec())
+    }
+}
+
+/// What the follower's thread says of a pass that failed. It says each once.
+fn complain<C: WalletChain + Send + Sync + 'static>(node: &Node<C>, error: &FollowError) {
+    let text = node.failed(error).to_string();
+    log_line(
+        "all",
+        Level::Warning,
+        &format!("Following the chain: {text}"),
+    );
+}
+
+fn ticks(scheduler: &Scheduler, process: &Process, stopped: &(Mutex<bool>, Condvar)) {
+    let mut ended = lock(&stopped.0);
+    loop {
+        ended = stopped
+            .1
+            .wait_timeout(ended, TICK)
+            .unwrap_or_else(PoisonError::into_inner)
+            .0;
+        if *ended {
+            return;
+        }
+        drop(ended);
+        scheduler.run_due();
+        if process.is_broken() {
+            // The client has its error.
+            thread::sleep(TICK);
+            give_up("what is in memory is not what is in the wallet's file");
+        }
+        ended = lock(&stopped.0);
+    }
+}
+
+const NULL: &[u8] = b"null";
+const SET_MOCK_TIME: &str = "setmocktime";
+const MOCK_SCHEDULER: &str = "mockscheduler";
+const SYNC: &str = "syncwithvalidationinterfacequeue";
+
+impl<C: WalletChain + Send + Sync + 'static> rbw_walletproc::Engine for Engine<C> {
+    fn open(&self) -> Result<(), String> {
+        self.process.open()
+    }
+
+    fn call(&self, call: &Call) -> Result<Vec<u8>, RpcError> {
+        // What the edge has every wallet do beside what the node does (`spec/04-chain-sync.md` CS-061, CS-062, CS-090).
+        match method(&call.method) {
+            Some(known) if known.name == SYNC => self.sync(),
+            Some(known) if known.name == SET_MOCK_TIME || known.name == MOCK_SCHEDULER => {
+                self.mock(known, call)
+            }
+            _ => rpc::call(&self.process, call),
+        }
+    }
+
+    fn interrupt(&self) {
+        self.node.interrupt();
+    }
+
+    fn stop(&self) {
+        *lock(&self.stopped.0) = true;
+        self.stopped.1.notify_all();
+        self.process.stop();
+    }
+}
+
+#[cfg(test)]
+#[path = "engine_tests.rs"]
+mod tests;

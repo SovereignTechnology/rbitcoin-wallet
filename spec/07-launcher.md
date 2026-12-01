@@ -283,8 +283,9 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
 | `-rbwforcejournal=<wallet>` | both | open this wallet although its `wallet.dat-journal` exists and is not ours, after the operator has confirmed no other program has it open (`05-wallet-file-format.md` WF-171). One wallet per use; never a default |
 | `-rbwallownetfs` | both | accept wallets on network and FUSE filesystems, where the lock test cannot see another host (`05-wallet-file-format.md` WF-174). Needed in Kata guests, whose shared directories are virtiofs |
 
-As built at steps S10, S14, S18 and S21 of `docs/m0-plan.md` and W2 of `docs/m1-plan.md`, six of these exist:
-`-rbwnodebin`, `-rbwnoderpcport`, `-rbwedgebin`, `-rbwutilbin`, `-rbwchainbin` and `-rbwwalletdbin`. All are registered hidden, so that `-help` and `-help-debug` stay Core's texts until the help has
+As built at steps S10, S14, S18 and S21 of `docs/m0-plan.md` and W2 and W3 of `docs/m1-plan.md`, eight of these exist:
+`-rbwnodebin`, `-rbwnoderpcport`, `-rbwedgebin`, `-rbwutilbin`, `-rbwchainbin`, `-rbwwalletdbin`, `-rbwallownetfs` and
+`-rbwforcejournal`. All are registered hidden, so that `-help` and `-help-debug` stay Core's texts until the help has
 its `-rbw` group (LA-002; §3.9), and all follow Core's precedence like any other option (LA-020). The others are
 not registered yet: on the command line they are `Invalid parameter`, in a configuration file an unknown key
 (LA-022).

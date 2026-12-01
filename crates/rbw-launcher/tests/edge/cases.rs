@@ -2170,6 +2170,42 @@ fn a_wallet_process_that_dies_takes_its_wallet_along_and_no_other() {
     launcher.stop().stopped_cleanly();
 }
 
+/// `-walletnotify` (`core:src/wallet/wallet.cpp:1172-1199`, LA-121, LA-123): the process says what, the launcher knows the
+/// wallet's name and makes the command.
+#[test]
+fn walletnotify_runs_on_what_a_wallet_process_says() {
+    let sandbox = Sandbox::new("walletnotify");
+    let dir = sandbox.data();
+    let root = dir.to_str().unwrap();
+    let notify = format!("-walletnotify=cd '{root}' && echo %s %b %h %w >> paid; exit 4");
+    let mut launcher = sandbox.start(&[&notify]);
+    launcher.wait_ready();
+    launcher.root_call("createwallet", r#"["paid's"]"#);
+    launcher.root_call("getwalletinfo", "[]");
+    let (txid, block) = ("0e".repeat(32), "0f".repeat(32));
+    let mut expected = [
+        format!("{txid} unconfirmed -1 paid's"),
+        format!("{txid} {block} 7 paid's"),
+    ];
+    expected.sort_unstable();
+    // The two run at once.
+    launcher.wait_for("the commands", |_| {
+        let text = read(&dir.join("paid"));
+        let mut lines: Vec<&str> = text.lines().collect();
+        lines.sort_unstable();
+        (lines == expected).then_some(())
+    });
+    // The failure is Core's line, with the name as the shell reads it (LA-126).
+    let line = format!(
+        "Z [warning] runCommand error: system(cd '{root}' && echo {txid} {block} 7 'paid'\"'\"'s' >> paid; exit 4) returned 1024\n"
+    );
+    launcher.wait_for("the commands' failure", |run| {
+        run.log().contains(&line).then_some(())
+    });
+    launcher.stop().stopped_cleanly();
+    assert!(!dir.join("owned").exists());
+}
+
 /// A `createwallet` that is not answered when the launcher stops: the edge asks for its end, and the launcher still brings
 /// `settings.json` up to date.
 #[test]

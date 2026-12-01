@@ -31,7 +31,7 @@ ci)
     # build the tests used, so the build is mostly cached.
     step "conformance separation"
     started="${SECONDS}"
-    cargo build --locked --bins -p rbw-launcher -p rbw-edge -p rbw-util -p rbw-chain -p rbw-launcher-conformance -p rbw-edge-conformance
+    cargo build --locked --bins -p rbw-launcher -p rbw-edge -p rbw-util -p rbw-chain -p rbw-walletd -p rbw-launcher-conformance -p rbw-edge-conformance
     python3 tools/check-conformance-separation.py "${CARGO_TARGET_DIR:-target}/debug"
     printf 'conformance separation took %s s\n' "$((SECONDS - started))"
     step "spec tools"

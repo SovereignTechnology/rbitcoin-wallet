@@ -123,6 +123,12 @@ pub struct WalletConfig {
     pub purpose: WalletPurpose,
     /// Where it is.
     pub place: WalletPlace,
+    /// The network data directory, under which the copy goes of a wallet that another program wrote last (`spec/05` WF-170).
+    pub net_datadir: PathBuf,
+    /// `-rbwallownetfs` (WF-174).
+    pub allow_network_fs: bool,
+    /// Whether `-rbwforcejournal` names this wallet (WF-171).
+    pub force_journal: bool,
     /// How many calls run at once: the edge's `-rpcthreads`.
     pub threads: u32,
     /// The wallet options that are set, and those of the node the wallet reads.
@@ -158,6 +164,9 @@ pub(crate) fn wallet_config_fields(obj: Obj, config: &WalletConfig) -> Obj {
         .bytes("wallet", &config.wallet)
         .text("purpose", config.purpose.name())
         .put("place", place.done())
+        .put("net_datadir", path_value(&config.net_datadir))
+        .flag("allow_network_fs", config.allow_network_fs)
+        .flag("force_journal", config.force_journal)
         .uint("threads", config.threads)
         .list("options", &config.options, |option| {
             Obj::new()
@@ -195,6 +204,9 @@ pub(crate) fn read_wallet_config(f: &mut Fields<'_>) -> Result<WalletConfig, Dec
         wallet,
         purpose,
         place,
+        net_datadir: f.path("net_datadir")?,
+        allow_network_fs: f.flag("allow_network_fs")?,
+        force_journal: f.flag("force_journal")?,
         threads: f.uint("threads")?,
         options: f.list("options", |value, field| {
             let mut o = Fields::new(value, field)?;

@@ -8,6 +8,7 @@
 //! * `warned`: opening it gives a warning.
 //! * `broken`: it cannot be opened at startup.
 //! * `doomed`: `getwalletinfo` ends the process.
+//! * `paid's`: `getwalletinfo` says that two transactions came in.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -125,6 +126,13 @@ impl Engine for Played {
             "getwalletinfo" => {
                 if self.name() == "doomed" {
                     std::process::exit(7);
+                }
+                if self.name() == "paid's" {
+                    let launcher = &self.setup.launcher;
+                    launcher.transaction(&"0e".repeat(32), None);
+                    launcher.transaction(&"0e".repeat(32), Some((&"0f".repeat(32), 7)));
+                    // What is no hash is not said.
+                    launcher.transaction("$(touch owned)", None);
                 }
                 Ok(self.info())
             }

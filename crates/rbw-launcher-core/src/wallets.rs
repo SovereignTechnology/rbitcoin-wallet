@@ -123,6 +123,9 @@ struct Common {
     threads: u32,
     options: Vec<WalletOption>,
     deprecated_rpc: Vec<Vec<u8>>,
+    allow_network_fs: bool,
+    /// The wallets `-rbwforcejournal` names.
+    force_journal: Vec<Vec<u8>>,
     log: Vec<rbw_ipc::LogCategory>,
 }
 
@@ -730,6 +733,9 @@ impl Wallets {
             wallet: one.name.clone(),
             purpose: one.purpose,
             place,
+            net_datadir: context.datadir_net.to_path_buf(),
+            allow_network_fs: self.common.allow_network_fs,
+            force_journal: self.common.force_journal.contains(&one.name),
             threads: self.common.threads,
             options: self.common.options.clone(),
             deprecated_rpc: self.common.deprecated_rpc.clone(),
@@ -848,6 +854,11 @@ impl Common {
             threads: config.limits.rpc_threads,
             options,
             deprecated_rpc: context.args.get_args("-deprecatedrpc").map_err(fail)?,
+            allow_network_fs: context
+                .args
+                .get_bool_arg_or("-rbwallownetfs", false)
+                .map_err(fail)?,
+            force_journal: context.args.get_args("-rbwforcejournal").map_err(fail)?,
             log: config.log.clone(),
         })
     }

@@ -204,13 +204,17 @@ pub fn register_options(args: &mut ArgsManager) -> Result<(), RegisterError> {
 /// * `-rbwutilbin=<path>`: the `rbw-util` binary; by default `rbw-util` beside the launcher (LA-209).
 /// * `-rbwchainbin=<path>`: the `rbw-chain` binary; by default `rbw-chain` beside the launcher (LA-209).
 /// * `-rbwwalletdbin=<path>`: the `rbw-walletd` binary; by default `rbw-walletd` beside the launcher (LA-209).
-pub const LAUNCHER_OPTIONS: [&str; 6] = [
+/// * `-rbwallownetfs`: wallets on network and FUSE filesystems are opened (`spec/05-wallet-file-format.md` WF-174).
+/// * `-rbwforcejournal=<wallet>`: this wallet is opened although its journal is somebody else's (WF-171).
+pub const LAUNCHER_OPTIONS: [&str; 8] = [
     "-rbwnodebin",
     "-rbwnoderpcport",
     "-rbwedgebin",
     "-rbwutilbin",
     "-rbwchainbin",
     "-rbwwalletdbin",
+    "-rbwallownetfs",
+    "-rbwforcejournal",
 ];
 
 /// Registers [`LAUNCHER_OPTIONS`], after [`register_options`].

@@ -466,9 +466,18 @@ name = "rbw-walletd"
 version = "0.0.1"
 dependencies = [
  "rbw-chainlink",
+ "rbw-coreutil",
+ "rbw-ipc",
+ "rbw-json",
  "rbw-keys",
+ "rbw-rpc-model",
+ "rbw-rpc-util",
+ "rbw-testkit",
  "rbw-wallet",
  "rbw-walletdb",
+ "rbw-walletproc",
+ "rbw-worker",
+ "rustix",
 ]
 
 [[package]]

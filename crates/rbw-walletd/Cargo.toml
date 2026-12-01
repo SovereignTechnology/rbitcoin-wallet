@@ -13,9 +13,27 @@ workspace = true
 [dependencies]
 # The questions to `rbw-chain`.
 rbw-chainlink.workspace = true
+# `LocaleIndependentAtoi`.
+rbw-coreutil.workspace = true
+# What the launcher says.
+rbw-ipc.workspace = true
+# The parameters of `setmocktime` and `mockscheduler`.
+rbw-json.workspace = true
 # Transactions.
 rbw-keys.workspace = true
+# Methods and errors.
+rbw-rpc-model.workspace = true
+rbw-rpc-util.workspace = true
 # The engine.
 rbw-wallet.workspace = true
 # The hashes and the locator of the wallet file.
 rbw-walletdb.workspace = true
+# The life of the process, and its log lines.
+rbw-walletproc.workspace = true
+# Calls.
+rbw-worker.workspace = true
+# Random bytes.
+rustix = { workspace = true, features = ["rand"] }
+
+[dev-dependencies]
+rbw-testkit.workspace = true
