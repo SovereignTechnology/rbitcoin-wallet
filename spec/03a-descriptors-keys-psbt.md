@@ -279,8 +279,8 @@ Details the printer must reproduce:
 
 - `DescriptorCache` holds three maps: derived xpubs (key-expression index, then position), parent xpubs, and
   last-hardened xpubs (`core:src/script/descriptor.h:29-89`; implementation `core:src/script/descriptor.cpp:3033-3129`).
-  `MergeAndDiff` throws `New cached parent xpub does not match already cached parent xpub` and the same text for
-  derived and last-hardened xpubs.
+  `MergeAndDiff` throws `MergeAndDiff: New cached parent xpub does not match already cached parent xpub` and the same
+  text for derived and last hardened xpubs (the name is `__func__`, `core:src/script/descriptor.cpp:3075-3114`).
 - `BIP32PubkeyProvider::GetPubKey` (`core:src/script/descriptor.cpp:469-528`) has three branches. With a read cache, it uses the
   derived entry; a hardened-ranged key with no entry returns nothing; otherwise it derives from the cached parent.
   With a hardened step, it derives from the xprv and records the last hardened xpub. Otherwise it derives publicly.

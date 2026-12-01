@@ -253,8 +253,8 @@ records. Verified by: `test/functional/rpc_deprecated.py`, `test/functional/wall
 Core's `CreateTransaction` / `CreateTransactionInternal` / `FundTransaction` (core:src/wallet/spend.cpp:1060-1548);
 `sendall` has its own path (WT-460); `bumpfee` / `psbtbumpfee` go through the fee bumper (section 6). The same
 inputs, coin set, node answers and random draws give the same transaction. Verified by:
-`src/wallet/test/spend_tests.cpp`, `src/wallet/test/coinselector_tests.cpp`, `differential` with a fixed RNG seed on
-both sides.
+`src/wallet/test/spend_tests.cpp`, `src/wallet/test/coinselector_tests.cpp`, and a `differential` against Core's
+selection functions compiled with one random seed on both sides (a stock `bitcoind` takes no seed).
 
 **WT-402** MUST. Steps of `CreateTransactionInternal`, in order (core:src/wallet/spend.cpp:1060-1440):
 
@@ -317,7 +317,7 @@ core:src/wallet/spend.cpp:46, 568-684), the eligibility filter ladder of `Automa
 (core:src/wallet/spend.cpp:869-978), per-output-type attempts with mixing last (`AttemptSelection`, 698-723), and the
 choice among BnB, Knapsack, CoinGrinder and SRD by least waste, more inputs on a tie (`ChooseSelectionResult`,
 725-809), are Core's. BnB is skipped when the fee comes from outputs; CoinGrinder runs only above 3x the long-term
-feerate; SRD adds `CHANGE_LOWER` (50000 sat) plus change fee to its target (core:src/wallet/coinselection.cpp:610;
+feerate; SRD adds `CHANGE_LOWER` (50000 sat) plus change fee to its target (core:src/wallet/coinselection.cpp:620;
 core:src/wallet/coinselection.h:23-25). Verified by: `src/wallet/test/coinselector_tests.cpp`,
 `src/wallet/test/coinselection_tests.cpp`, `src/wallet/test/group_outputs_tests.cpp`.
 
