@@ -243,7 +243,7 @@ fn the_routing_table() {
         nobody.len(),
         176 - 7 - 64 - UTIL_METHODS.len() - 1 - WALLET_METHODS.len() - 2
     );
-    for name in ["combinerawtransaction", "scanblocks", "gettxoutsetinfo"] {
+    for name in ["scanblocks", "gettxoutsetinfo"] {
         assert!(nobody.contains(&name), "{name}");
     }
     for m in rbw_rpc_model::methods() {

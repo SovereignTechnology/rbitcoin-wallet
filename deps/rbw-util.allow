@@ -20,8 +20,11 @@ rbw-ipc
 rbw-json
 rbw-keys
 rbw-miniscript
+rbw-psbt
 rbw-rpc-model
 rbw-rpc-util
+rbw-script
+rbw-sign
 rbw-util
 rbw-worker
 rustix

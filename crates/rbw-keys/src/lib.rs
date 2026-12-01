@@ -11,13 +11,14 @@
 //! | [`transaction`] | `CMutableTransaction`, `DecodeHexTx` |
 //! | [`signmessage`] | `MessageSign`, `MessageVerify` (`core:src/common/signmessage.cpp`) |
 //! | [`sighash`], [`taproot`] | `SignatureHash`, `SignatureHashSchnorr`, `ComputeTaprootMerkleRoot` |
-//! | [`musig`] | the aggregate key of a set of keys and its BIP328 extended key (`core:src/musig.cpp`) |
+//! | [`musig`] | MuSig2: the aggregate key of a set of keys, its BIP328 extended key, nonces and signatures (`core:src/musig.cpp`) |
 //! | [`taproot_builder`] | `TaprootBuilder`, `TaprootSpendData` (`core:src/script/signingprovider.h`) |
 //! | [`signature_data`] | `SignatureData`, the state of signing one input (`core:src/script/sign.h`) |
 //! | [`ecdsa_der`] | `ecdsa_signature_parse_der_lax`, `IsValidSignatureEncoding` |
 //! | [`amount`], [`hash`], [`serialize`] | what those are built on |
 //!
-//! Not here: the script interpreter, descriptors, PSBT (the crate `rbw-psbt`), and every RPC. The library does no input
+//! Not here: the script interpreter, descriptors, PSBT (the crate `rbw-psbt`), what makes the scripts that spend (the
+//! crate `rbw-sign`), and every RPC. The library does no input
 //! or output and reads no clock, no environment and no random numbers: where Core draws random bytes, the caller passes
 //! them.
 //!

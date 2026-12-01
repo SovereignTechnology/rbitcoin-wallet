@@ -6,7 +6,7 @@
 //! | [`parse`], [`infer_descriptor`] | `Parse`, `InferDescriptor` |
 //! | [`Descriptor`] | `Descriptor`, `DescriptorImpl` and its kinds, `CompatDescriptorHash` |
 //! | [`DescriptorCache`] | `DescriptorCache` |
-//! | [`signing_provider`] | `SigningProvider`, `FlatSigningProvider`, `HidingSigningProvider`, `MultiSigningProvider` |
+//! | [`signing_provider`] | `SigningProvider`, `FlatSigningProvider`, `FillableSigningProvider`, `HidingSigningProvider`, `MultiSigningProvider` |
 //! | [`taproot`] | `TaprootBuilder`, `TaprootSpendData`, `InferTaprootTree` |
 //! | `miniscript` | `KeyParser`, `MiniscriptDescriptor`; the language itself is in `rbw-miniscript` |
 //! | [`OutputType`] | `core:src/outputtype.cpp` |
@@ -27,11 +27,6 @@
 //! * What follows the `)` of a `musig()` is ignored when it does not begin with `/`
 //!   (`core:src/script/descriptor.cpp:2062-2134`).
 //! * The private keys of a text are put into the provider also when the rest of it does not parse.
-//!
-//! # What is not built
-//!
-//! * The MuSig2 secret nonces of a signing provider (`core:src/script/signingprovider.h:181-183`) and
-//!   `FillableSigningProvider` (`core:src/script/signingprovider.h:261-331`). They belong to signing and to legacy wallets.
 //!
 //! # Secrets
 //!
@@ -70,8 +65,8 @@ pub use infer::infer_descriptor;
 pub use output_type::OutputType;
 pub use parse::{ParseError, parse};
 pub use signing_provider::{
-    DummySigningProvider, FlatSigningProvider, HidingSigningProvider, MultiSigningProvider,
-    ScriptId, SigningProvider, key_for_destination,
+    DummySigningProvider, FillableSigningProvider, FlatSigningProvider, HidingSigningProvider,
+    MuSig2SecNonces, MultiSigningProvider, ScriptId, SigningProvider, key_for_destination,
 };
 pub use taproot::{
     ControlBlock, LeafScript, TaprootBuilder, TaprootLeaf, TaprootSpendData, infer_taproot_tree,

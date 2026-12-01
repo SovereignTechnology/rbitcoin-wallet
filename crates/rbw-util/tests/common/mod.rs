@@ -9,6 +9,9 @@ use rbw_chainlink::{
     BlockHash, ChainSource, Coin, Header, OutPoint, QueryError, RawBlock, RawTransaction, Txid,
     sha256d,
 };
+use rbw_keys::amount::COIN;
+use rbw_keys::transaction::decode_tx;
+use rbw_keys::{Script, TxOut};
 
 /// A transaction that differs from the others by `seed`, with this many outputs.
 pub fn transaction(seed: u32, outputs: u8) -> RawTransaction {
@@ -95,6 +98,14 @@ impl List {
         self.unspent.retain(|(of, _)| of != txid);
     }
 
+    /// The output of a transaction that is known.
+    fn output(&self, out_point: &OutPoint) -> Option<TxOut> {
+        let raw = self.transactions.get(&out_point.txid)?;
+        let transaction = decode_tx(raw.bytes(), false, true)?;
+        let index = usize::try_from(out_point.vout).unwrap();
+        transaction.outputs.get(index).cloned()
+    }
+
     pub fn take_asked(&self) -> Vec<&'static str> {
         std::mem::take(&mut self.asked.lock().unwrap())
     }
@@ -161,10 +172,14 @@ impl ChainSource for List {
             .iter()
             .map(|output| {
                 let unspent = self.unspent.contains(&(output.txid, output.vout));
-                unspent.then(|| Coin {
+                let spent = self.output(output).unwrap_or(TxOut {
                     value: 1,
-                    value_text: "0.00000001".into(),
-                    script: vec![0x51],
+                    script_pub_key: Script::from([0x51].as_slice()),
+                });
+                unspent.then(|| Coin {
+                    value: spent.value,
+                    value_text: format!("{}.{:08}", spent.value / COIN, spent.value % COIN),
+                    script: spent.script_pub_key.as_bytes().to_vec(),
                     coinbase: false,
                     confirmations: 1,
                     best_block: BlockHash::from_bytes([1; 32]),

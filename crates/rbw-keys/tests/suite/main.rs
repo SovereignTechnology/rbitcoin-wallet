@@ -11,6 +11,7 @@ mod bip32;
 mod bip328;
 mod key_io;
 mod keys;
+mod musig;
 mod properties;
 mod rng;
 mod script_standard;

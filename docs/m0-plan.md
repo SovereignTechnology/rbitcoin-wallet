@@ -108,9 +108,9 @@ Library work; it can start right after S2, beside everything above.
 | S28 | `rbw-descriptor` | `tr`, `rawtr`, `multi_a`, `sortedmulti_a`, `musig`; cache; expansion | same |
 | S29 | `rbw-descriptor` | miniscript bridge with Core's texts, inference | `miniscript_tests` vectors |
 | S30 | `rbw-util`, edge | `getdescriptorinfo`, full `deriveaddresses`, descriptor conversion for `generate*` | Core's scripts |
-| S31 | `rbw-keys`, `rbw-util` | signing for legacy, segwit v0 and taproot key path (message sign and verify came with S18) | `bip341_wallet_vectors.json` |
+| S31 | `rbw-sign`, `rbw-keys`, `rbw-util` | signing for legacy, segwit v0 and taproot, MuSig2, `signrawtransactionwithkey`, `combinerawtransaction` (message sign and verify came with S18) | `bip341_wallet_vectors.json`, `script_tests.json` |
 | S32 | `rbw-psbt` | v0 and v2 model, parse, serialize | `rpc_psbt.json` |
-| S33 | `rbw-psbt` | merge, sign input, finalize, analyze | `psbt_tests.cpp` cases |
+| S33 | `rbw-psbt`, `rbw-sign` | merge, sign input, finalize, analyze | `psbt_tests.cpp` cases, `rpc_psbt.json` |
 | S34 | `rbw-util` | `createpsbt`, `converttopsbt`, `decodepsbt`, `combinepsbt`, `joinpsbts`, `finalizepsbt` | `rpc_psbt.json` roles |
 | S35 | `rbw-util` | `analyzepsbt`, `utxoupdatepsbt`, `descriptorprocesspsbt` | same |
 | S36 | harness | descriptor and PSBT differential against the Core binary, fuzz wiring | gate run |
@@ -1034,7 +1034,7 @@ real node or Core's test framework.)
   `rpc_createmultisig.py` ask, with the BIP67 vectors of the last copied under `crates/rbw-util/tests/data/core-32.1`;
   the edge with a played `rbw-util`.
 - Not run: those four scripts. `rpc_createmultisig.py` also needs `signrawtransactionwithkey` and
-  `combinerawtransaction` (S31).
+  `combinerawtransaction` (S31, below).
 
 **S21, `scantxoutset`.** Written and linted, not yet run in the gate.
 
@@ -1066,9 +1066,8 @@ real node or Core's test framework.)
 - Different: where Core asserts (flags that do not go together, execution data that is missing, an input that does not
   exist) the functions refuse, with `UnknownError` where there is no better one. A signature hash that cannot be computed
   is refused (`MissingDataBehavior::FAIL`); aborting is for consensus code.
-- Not built: `CountWitnessSigOps` and `GetSigOpCount`, the signature cache, `SigHashCache` and `CScriptCheck`. The signing
-  checkers (`SignatureExtractorChecker`, the dummy ones) come with the signing code; a test has the first as it will be
-  written.
+- Not built: the signature cache, `SigHashCache` and `CScriptCheck`. `CountWitnessSigOps`, `GetSigOpCount` and the signing
+  checkers (`SignatureExtractorChecker`, the dummy ones) came with the signing code, below.
 - Tests: `tests/suite`. Ported: `script_tests.json` in full with the 256 random flag sets of each line, `tx_valid.json`
   and `tx_invalid.json` in full with the flag logic of `transaction_tests.cpp`, the cases of `script_tests`, `multisig_tests`,
   `script_p2sh_tests`, `script_segwit_tests`, `scriptnum_tests`, `sigopcount_tests` and `transaction_tests` that run scripts,
@@ -1243,3 +1242,59 @@ shows one in a `Debug`.
   targets for miniscript, whose corpora are not in Core's tree.
 - Not run: `wallet_miniscript.py` and the other scripts with miniscript (M1 and later), and a comparison with Core's
   compiled code (S36).
+
+**S31, S33 (`rbw-sign`).** Written and linted, not yet run in the gate.
+
+- `crates/rbw-sign` is `core:src/script/sign.{h,cpp}` and the half of `core:src/psbt.cpp` that signs. `creator.rs`: the
+  creator of a transaction's input (ECDSA, Schnorr, the three steps of MuSig2) and the two dummies; `produce.rs` and
+  `taproot.rs`: `ProduceSignature`, `SignStep`, `SignTaproot`, `SignMuSig2`; `extract.rs`: `DataFromTransaction`;
+  `transaction.rs`: `SignTransaction` and its helpers; `psbt.rs`: `SignPSBTInput`, `PSBTInputSignedAndVerified`,
+  `UpdatePSBTOutput`, `FinalizePSBT`, `FinalizeAndExtractPSBT`, `PSBTFillOptions`, and `PsbtInputSigner`, the `InputSigner`
+  that `analyze_psbt` asks for; `size.rs`: weights and virtual sizes. The table in `src/lib.rs` says what is where.
+- It is a crate of its own, above `rbw-descriptor` (the providers), `rbw-script` (the interpreter) and `rbw-psbt` (the
+  model). PSBT signing is here and not in `rbw-psbt`, which stays what it is: a model that links nothing that signs. No
+  third-party crate came in: `deps/rbw-sign.allow` is that of `rbw-keys` with our own four.
+- `rbw-keys::musig` has the rest of `core:src/musig.cpp`, over the `musig` module of the `secp256k1` crate in use. What
+  would panic there (no key, no nonce, zeros for random bytes) is asked before, and so is what would stop the process in
+  libsecp256k1 (a nonce of another key). `rbw-descriptor` has `FillableSigningProvider` and the secret nonces of a provider:
+  `MuSig2SecNonces`, which clones share. `rbw-script` has the signature checks of a transaction (`sigops.rs`).
+- Other than Core. Core asserts or throws, and here there is `None`, `false` or an error: an input or output that is not
+  there, a hash for a taproot version asked of ECDSA. Core draws the random bytes of a nonce itself; here the caller gives
+  a source (`SignOptions::random`), and without one no nonce is made. A secret nonce is taken out of its map to sign
+  and put back only when it has not signed, where Core deletes it afterwards: two threads cannot use it twice. An empty
+  ECDSA signature in a PSBT is one of another hash type; Core reads before its first byte. `SignSignature` is a test helper
+  in v32.1 and is here as one; `IsSolvable` is no longer in `sign.h`, and a descriptor's is in `rbw-descriptor`.
+- As in Core, and odd: a hash type is 32 bits wide and its low byte is what is written; taproot in P2SH is signed, into a
+  scriptSig that does not verify; a multisig that has too few signatures is filled up by a loop that goes half way; an
+  unknown redeem script is looked for among scripts that may be empty; the hash type that was asked for stays in a PSBT
+  whose signatures have another one; a taproot input that is signed is not complete to `DataFromTransaction`, which has no
+  outputs, and keeps its witness all the same; finalizing leaves the MuSig2 fields.
+- Miniscript joins in `src/miniscript.rs`: `satisfy_witness_script` and `satisfy_tapscript`, asked after the templates, which
+  answer that they cannot. The second knows `<key> OP_CHECKSIG`, the leaf of `pk(KEY)`, so that `tr()` with such leaves
+  signs today. The module says what each question of Core's satisfier is here.
+- For the wallet (M1): `DUMMY_SIGNATURE_CREATOR` and `DUMMY_MAXIMUM_SIGNATURE_CREATOR` with `produce_signature` and a
+  provider that has scripts and public keys give an input's size; `lib.rs` has the example. `transaction_weight` and
+  `virtual_transaction_size` are beside them. `SignTransaction` of the wallet asks each of its providers in turn with
+  the same map of errors. `PsbtFillOptions::sign` and `bip32_derivs` do nothing by themselves: the wallet hides keys and
+  origins with a `HidingSigningProvider`, as Core's does; `tests/suite/common.rs` has `FillPSBT` in small. The secret
+  nonces of a wallet are one `MuSig2SecNonces`, put into each provider it makes.
+- `signrawtransactionwithkey` and `combinerawtransaction` are `crates/rbw-util/src/rawtransaction.rs`; `ParsePrevouts`,
+  `ParseSighashString` and the result are `rbw_rpc_util::signing`, as `signrawtransactionwithwallet` has them too.
+- `FindCoins` takes an output of a transaction in the mempool also when another one in the mempool spends it, which the
+  node's `gettxout` does not give. So the chain alone is asked for the coins, and for what it does not have the
+  transaction: one that is in no block is in the mempool, and has the output. What is in a block is asked for once more,
+  for a block that came in between. The protocol to `rbw-chain` is as it was.
+- Tests: `crates/rbw-sign/tests/suite`. Core's vectors are read where they are, with their sha256: `bip341_wallet_vectors.json`
+  (each signature byte for byte, and whole inputs), 16 inputs of `script_tests.json` byte for byte (Core's builder
+  takes the same nonces), the signer, finalizer and extractor of `rpc_psbt.json` byte for byte, and `psbt_wallet_tests.cpp`
+  whole. Ported: what signs in `script_tests`, `multisig_tests`, `script_p2sh_tests`, `transaction_tests` (its big
+  transaction with 500 inputs for 4500) and `psbt_tests`, `sigopcount_tests` whole, the analysis of `rpc_psbt.py`, the
+  descriptors of `wallet_musig.py` without miniscript and its failures. Ours: every kind of descriptor without miniscript,
+  by itself, all in one transaction and through PSBTs of both versions, with each hash type, all verified with `rbw-script`;
+  what each signature does not sign; hash types in PSBTs; which leaf is taken; each error; the dummies against what their
+  sizes are made of; secrecy. `crates/rbw-util/tests/rawtransaction.rs`: `rpc_signrawtransactionwithkey.py`, and
+  `rpc_createmultisig.py` with its transactions, over a chain in a list.
+- Not built: miniscript satisfaction, and with it `update_psbt_output_miniscript_timelock` and the six descriptors of
+  `wallet_musig.py` with `and_v`; `signrawtransactionwithwallet` and the RPCs of PSBTs (S34, S35).
+- Not run: any script of Core's, a comparison with Core's own signatures but for the vectors above (S36), and a MuSig2
+  session with another implementation. BIP327's vectors are not among Core's, and are libsecp256k1's to pass.

@@ -25,6 +25,7 @@ members = [
     "crates/rbw-rpc-util",
     "crates/rbw-script",
     "crates/rbw-spkm",
+    "crates/rbw-sign",
     "crates/rbw-testkit",
     "crates/rbw-util",
     "crates/rbw-wallet",
@@ -65,6 +66,7 @@ rbw-rpc-model = { path = "crates/rbw-rpc-model" }
 rbw-rpc-util = { path = "crates/rbw-rpc-util" }
 rbw-script = { path = "crates/rbw-script" }
 rbw-spkm = { path = "crates/rbw-spkm" }
+rbw-sign = { path = "crates/rbw-sign" }
 rbw-testkit = { path = "crates/rbw-testkit" }
 rbw-util = { path = "crates/rbw-util" }
 rbw-wallet = { path = "crates/rbw-wallet" }

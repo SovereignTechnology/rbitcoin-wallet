@@ -45,6 +45,7 @@
 /// The methods `rbw-util` answers, in the order of the method table: what the edge sends it, and what it has a
 /// handler for.
 pub const UTIL_METHODS: &[&str] = &[
+    "combinerawtransaction",
     "createmultisig",
     "createrawtransaction",
     "deriveaddresses",
@@ -52,6 +53,7 @@ pub const UTIL_METHODS: &[&str] = &[
     "gettxoutproof",
     "scantxoutset",
     "signmessagewithprivkey",
+    "signrawtransactionwithkey",
     "validateaddress",
     "verifymessage",
     "verifytxoutproof",

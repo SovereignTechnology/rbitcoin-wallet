@@ -403,6 +403,8 @@ dependencies = [
  "rbw-json",
  "rbw-keys",
  "rbw-rpc-model",
+ "rbw-script",
+ "rbw-sign",
 ]
 
 [[package]]
@@ -413,6 +415,18 @@ dependencies = [
  "rbw-coreutil",
  "rbw-json",
  "rbw-keys",
+]
+
+[[package]]
+name = "rbw-sign"
+version = "0.0.1"
+dependencies = [
+ "rbw-coreutil",
+ "rbw-descriptor",
+ "rbw-json",
+ "rbw-keys",
+ "rbw-psbt",
+ "rbw-script",
 ]
 
 [[package]]
@@ -451,6 +465,7 @@ dependencies = [
  "rbw-keys",
  "rbw-rpc-model",
  "rbw-rpc-util",
+ "rbw-sign",
  "rbw-worker",
  "rustix",
 ]

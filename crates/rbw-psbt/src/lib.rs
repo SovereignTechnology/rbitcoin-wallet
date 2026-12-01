@@ -14,8 +14,8 @@
 //! | [`analyze_psbt`], [`PsbtRole`] | `AnalyzePSBT` (`core:src/node/psbt.cpp`), up to what signs |
 //!
 //! Not here, as it needs the script interpreter, a signing provider or a finalizer: `PSBTInputSignedAndVerified`,
-//! `SignPSBTInput`, `UpdatePSBTOutput`, `FinalizePSBT`, and with it the first half of `FinalizeAndExtractPSBT`. The trait
-//! [`InputSigner`] is where [`analyze_psbt`] calls them. Nor the RPCs.
+//! `SignPSBTInput`, `UpdatePSBTOutput`, `FinalizePSBT`, and with it the first half of `FinalizeAndExtractPSBT`. They are in
+//! the crate `rbw-sign`, which implements the trait [`InputSigner`] for [`analyze_psbt`]. Nor the RPCs.
 //!
 //! The types are our own and not those of the `bitcoin` crate, whose PSBT refuses version 2. The bytes written, and the
 //! text of every error, are Core's.

@@ -1,0 +1,15 @@
+# The crates behind `rbw-sign`, the library that signs with private keys (spec/06 SE-061), checked by tools/check-deps.sh
+# against `cargo tree -e normal -p rbw-sign`. It adds no third-party crate to those of `rbw-keys`, whose list says what they
+# are for.
+bitcoin-consensus-encoding
+bitcoin-internals
+bitcoin_hashes
+rbw-coreutil
+rbw-descriptor
+rbw-keys
+rbw-psbt
+rbw-script
+rbw-sign
+secp256k1
+secp256k1-sys
+zeroize

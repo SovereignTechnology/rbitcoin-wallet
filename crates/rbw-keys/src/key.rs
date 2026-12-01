@@ -44,7 +44,7 @@ impl fmt::Display for SignError {
 impl std::error::Error for SignError {}
 
 /// A `SecretKey` that is overwritten when dropped, as far as a `Copy` type can be.
-struct Scoped(SecretKey);
+pub(crate) struct Scoped(pub(crate) SecretKey);
 
 impl Drop for Scoped {
     fn drop(&mut self) {
@@ -118,7 +118,7 @@ impl Key {
     }
 
     /// The key as libsecp256k1 takes it. `None` when the bytes are not a key.
-    fn curve(&self) -> Option<Scoped> {
+    pub(crate) fn curve(&self) -> Option<Scoped> {
         SecretKey::from_secret_bytes(*self.data.bytes())
             .ok()
             .map(Scoped)
@@ -357,6 +357,11 @@ impl KeyPair {
             tweaked.non_secure_erase();
         }
         Some(own)
+    }
+
+    /// The pair as libsecp256k1 has it.
+    pub(crate) fn curve_pair(&self) -> &Keypair {
+        &self.pair
     }
 
     /// The public key signatures are verified with: the output key of BIP341 when the pair is tweaked.

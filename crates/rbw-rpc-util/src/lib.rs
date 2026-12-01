@@ -8,6 +8,7 @@
 mod args;
 mod describe;
 mod descriptor;
+mod signing;
 mod transaction;
 
 pub use args::{get_error, parse_hash, parse_hash_member, parse_hex, type_error};
@@ -15,6 +16,10 @@ pub use describe::describe_address;
 pub use descriptor::{
     add_and_get_multisig_destination, descriptor_error, eval_descriptor_string_or_object,
     hex_to_pub_key, parse_descriptor_range, parse_output_type,
+};
+pub use signing::{
+    parse_prevouts, parse_sighash_string, script_to_asm, sign_transaction_result_to_json,
+    sign_transaction_to_json,
 };
 pub use transaction::{
     MAX_BIP125_RBF_SEQUENCE, Output, add_inputs, add_outputs, construct_transaction,

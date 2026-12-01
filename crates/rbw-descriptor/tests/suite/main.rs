@@ -12,6 +12,7 @@ mod material;
 mod properties;
 mod rng;
 mod secrecy;
+mod signing_provider;
 mod sizes;
 mod taproot;
 mod wallet_miniscript;

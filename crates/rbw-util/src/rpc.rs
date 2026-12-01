@@ -82,6 +82,7 @@ impl<C: ChainSource> Handler for Util<C> {
             })?;
         let params = method.prepare(&params)?;
         let result = match method.name {
+            "combinerawtransaction" => self.combine_raw_transaction(&params),
             "createmultisig" => self.create_multisig(&params),
             "createrawtransaction" => self.create_raw_transaction(&params),
             "deriveaddresses" => self.derive_addresses(&params),
@@ -91,6 +92,7 @@ impl<C: ChainSource> Handler for Util<C> {
             "gettxoutproof" => self.get_tx_out_proof(&params),
             "scantxoutset" => self.scan_tx_out_set(&params),
             "signmessagewithprivkey" => self.sign_message_with_priv_key(&params),
+            "signrawtransactionwithkey" => self.sign_raw_transaction_with_key(&params),
             "validateaddress" => self.validate_address(&params),
             "verifymessage" => self.verify_message(&params),
             "verifytxoutproof" => self.verify_tx_out_proof(&params),

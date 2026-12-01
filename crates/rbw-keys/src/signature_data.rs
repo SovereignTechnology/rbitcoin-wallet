@@ -1,6 +1,7 @@
 //! What is known about the signatures of one input: `SignatureData` (`core:src/script/sign.h:82-120`).
 //!
-//! Only the data is here. Core's `ProduceSignature`, which fills it, needs a signing provider and is another crate's work.
+//! Only the data is here. Core's `ProduceSignature`, which fills it, needs a signing provider and is in the crate
+//! `rbw-sign`.
 
 use std::collections::{BTreeMap, BTreeSet};
 

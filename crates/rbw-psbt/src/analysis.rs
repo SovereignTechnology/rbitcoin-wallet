@@ -37,8 +37,8 @@ impl PsbtRole {
     }
 }
 
-/// What `AnalyzePSBT` calls that needs the script interpreter or a signing provider. Neither is here: step S33 of the plan
-/// implements this.
+/// What `AnalyzePSBT` calls that needs the script interpreter or a signing provider. Neither is here: `PsbtInputSigner` of
+/// the crate `rbw-sign` implements this.
 pub trait InputSigner {
     /// `PSBTInputSignedAndVerified` (`core:src/psbt.cpp:552-584`).
     fn signed_and_verified(

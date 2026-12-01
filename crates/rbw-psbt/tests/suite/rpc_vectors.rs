@@ -1,8 +1,8 @@
 //! `test/functional/data/rpc_psbt.json`, as `core:test/functional/rpc_psbt.py:1134-1189` uses it: what is about reading,
 //! writing, combining and extracting.
 //!
-//! Not run: the signing of `signer` (`:1164-1171`) and the finalizing of `finalizer` (`:1181-1184`), which need a signer.
-//! Their PSBTs are read and written.
+//! The signing of `signer` (`:1164-1171`) and the finalizing of `finalizer` (`:1181-1184`) are in the tests of `rbw-sign`.
+//! Here their PSBTs are read and written.
 
 use rbw_coreutil::decode_base64;
 use rbw_keys::transaction::{decode_hex_tx, encode_hex_tx};

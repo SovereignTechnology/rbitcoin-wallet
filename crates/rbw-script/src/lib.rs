@@ -12,12 +12,13 @@
 //! | [`ScriptError`] | `ScriptError`, `ScriptErrorString` (`core:src/script/script_error.cpp`) |
 //! | [`SignatureChecker`] and its implementations | `BaseSignatureChecker` and the classes derived from it |
 //! | [`check_signature_encoding`], [`check_pub_key_encoding`], [`cast_to_bool`] | the functions of those names |
+//! | [`transaction_sig_op_cost`], [`sig_op_count`], [`spent_sig_op_count`], [`count_witness_sig_ops`] | `GetTransactionSigOpCost`, `GetSigOpCount`, `CountWitnessSigOps` |
 //!
 //! What a script is made of is in `rbw-keys`: scripts and opcodes, `FindAndDelete` and the signature hashes, the checks
 //! of signatures, and the hashes of taproot's script tree.
 //!
-//! Not here: `CountWitnessSigOps` and `GetSigOpCount`, which the wallet has no use for yet; the signature cache
-//! (`core:src/script/sigcache.cpp`) and `SigHashCache`, which save time and change no result; `CheckTransaction`.
+//! Not here: the signature cache (`core:src/script/sigcache.cpp`) and `SigHashCache`, which save time and change no
+//! result; `CheckTransaction`.
 //!
 //! Source locations are written `core:src/script/interpreter.cpp:417`: a path and line in the v32.1 tree.
 //!
@@ -42,6 +43,7 @@ mod eval;
 mod flags;
 mod number;
 mod pub_keys;
+mod sigops;
 mod verify;
 
 pub use checker::{
@@ -55,4 +57,8 @@ pub use eval::{
     check_pub_key_encoding, check_signature_encoding, eval_script,
 };
 pub use flags::VerifyFlags;
+pub use sigops::{
+    WITNESS_SCALE_FACTOR, count_witness_sig_ops, sig_op_count, spent_sig_op_count,
+    transaction_sig_op_cost,
+};
 pub use verify::{VALIDATION_WEIGHT_OFFSET, verify_script};

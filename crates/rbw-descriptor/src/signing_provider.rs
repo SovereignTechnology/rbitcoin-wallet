@@ -1,10 +1,16 @@
 //! What a script needs to be solved or signed: `SigningProvider` and its kinds
 //! (`core:src/script/signingprovider.h:166-349`, `core:src/script/signingprovider.cpp`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rbw_keys::bip32::KeyOriginInfo;
-use rbw_keys::{Destination, Key, KeyId, PubKey, Script, XOnlyPubKey, extract_destination};
+use rbw_keys::musig::MuSig2SecNonce;
+use rbw_keys::script::MAX_SCRIPT_ELEMENT_SIZE;
+use rbw_keys::{
+    Destination, Key, KeyId, PubKey, Script, XOnlyPubKey, extract_destination,
+    script_for_destination,
+};
 
 use crate::redacted_debug;
 use crate::taproot::{TaprootBuilder, TaprootSpendData};
@@ -23,7 +29,9 @@ impl ScriptId {
 /// A source of scripts and keys: `SigningProvider` (`core:src/script/signingprovider.h:167-208`). Each function answers
 /// nothing unless it is written.
 ///
-/// The three functions for MuSig2 secret nonces (`core:src/script/signingprovider.h:181-183`) are not here.
+/// Core has three functions for MuSig2 secret nonces (`core:src/script/signingprovider.h:181-183`), one of which gives a
+/// reference to one that is kept. Here there are two, and who gets a nonce has it alone: no two calls can sign with the
+/// same one.
 pub trait SigningProvider {
     /// `GetCScript`.
     fn get_cscript(&self, _id: &ScriptId) -> Option<Script> {
@@ -75,6 +83,14 @@ pub trait SigningProvider {
         BTreeMap::new()
     }
 
+    /// `SetMuSig2SecNonce`: keeps a nonce, in memory only, until it is taken. What keeps none drops it.
+    fn set_musig2_sec_nonce(&self, _session_id: &[u8; 32], _nonce: MuSig2SecNonce) {}
+
+    /// `GetMuSig2SecNonce` and `DeleteMuSig2Session`: the nonce of a session, which is not kept any more.
+    fn take_musig2_sec_nonce(&self, _session_id: &[u8; 32]) -> Option<MuSig2SecNonce> {
+        None
+    }
+
     /// `GetKeyByXOnly` (`core:src/script/signingprovider.h:185-191`).
     fn get_key_by_x_only(&self, key: &XOnlyPubKey) -> Option<Key> {
         key.key_ids().iter().find_map(|id| self.get_key(id))
@@ -98,7 +114,7 @@ pub struct DummySigningProvider;
 impl SigningProvider for DummySigningProvider {}
 
 /// Another provider without its private keys or its key origins: `HidingSigningProvider`
-/// (`core:src/script/signingprovider.h:212-232`, `core:src/script/signingprovider.cpp:31-70`).
+/// (`core:src/script/signingprovider.h:212-232`, `core:src/script/signingprovider.cpp:31-85`).
 pub struct HidingSigningProvider<'a> {
     provider: &'a dyn SigningProvider,
     hide_secret: bool,
@@ -158,6 +174,51 @@ impl SigningProvider for HidingSigningProvider<'_> {
     fn get_all_musig2_participant_pub_keys(&self) -> BTreeMap<PubKey, Vec<PubKey>> {
         self.provider.get_all_musig2_participant_pub_keys()
     }
+
+    /// Core does not hide these either (`core:src/script/signingprovider.cpp:72-85`).
+    fn set_musig2_sec_nonce(&self, session_id: &[u8; 32], nonce: MuSig2SecNonce) {
+        self.provider.set_musig2_sec_nonce(session_id, nonce);
+    }
+
+    fn take_musig2_sec_nonce(&self, session_id: &[u8; 32]) -> Option<MuSig2SecNonce> {
+        self.provider.take_musig2_sec_nonce(session_id)
+    }
+}
+
+/// MuSig2 secret nonces by session, in memory only: the map that `FlatSigningProvider::musig2_secnonces` points to. A clone
+/// is the same map. It must outlive the providers it is given to, or a second round finds no nonce.
+#[derive(Clone, Default)]
+pub struct MuSig2SecNonces(Arc<Mutex<BTreeMap<[u8; 32], MuSig2SecNonce>>>);
+
+impl MuSig2SecNonces {
+    /// An empty map.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// How many nonces are kept.
+    pub fn len(&self) -> usize {
+        self.lock().len()
+    }
+
+    /// Whether none is kept.
+    pub fn is_empty(&self) -> bool {
+        self.lock().is_empty()
+    }
+
+    /// No code panics while it has the lock, so a poisoned one is whole.
+    fn lock(&self) -> MutexGuard<'_, BTreeMap<[u8; 32], MuSig2SecNonce>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Keeps a nonce. Core asserts that the session has none yet; here the one it has stays.
+    fn set(&self, session_id: &[u8; 32], nonce: MuSig2SecNonce) {
+        self.lock().entry(*session_id).or_insert(nonce);
+    }
+
+    fn take(&self, session_id: &[u8; 32]) -> Option<MuSig2SecNonce> {
+        self.lock().remove(session_id)
+    }
 }
 
 /// Scripts and keys in maps: `FlatSigningProvider` (`core:src/script/signingprovider.h:234-258`).
@@ -175,6 +236,9 @@ pub struct FlatSigningProvider {
     pub tr_trees: BTreeMap<XOnlyPubKey, TaprootBuilder>,
     /// The keys each MuSig2 aggregate key is made of.
     pub aggregate_pub_keys: BTreeMap<PubKey, Vec<PubKey>>,
+    /// Where MuSig2 secret nonces are kept. Without it, as in Core, a nonce that is made is dropped, and no partial
+    /// signature can follow.
+    pub musig2_sec_nonces: Option<MuSig2SecNonces>,
 }
 
 /// `std::map::merge`: what is there already stays.
@@ -198,6 +262,10 @@ impl FlatSigningProvider {
         merge_map(&mut self.origins, other.origins);
         merge_map(&mut self.tr_trees, other.tr_trees);
         merge_map(&mut self.aggregate_pub_keys, other.aggregate_pub_keys);
+        // "We shouldn't be merging 2 different sessions".
+        if self.musig2_sec_nonces.is_none() {
+            self.musig2_sec_nonces = other.musig2_sec_nonces;
+        }
         self
     }
 }
@@ -241,10 +309,93 @@ impl SigningProvider for FlatSigningProvider {
     fn get_all_musig2_participant_pub_keys(&self) -> BTreeMap<PubKey, Vec<PubKey>> {
         self.aggregate_pub_keys.clone()
     }
+
+    fn set_musig2_sec_nonce(&self, session_id: &[u8; 32], nonce: MuSig2SecNonce) {
+        if let Some(nonces) = &self.musig2_sec_nonces {
+            nonces.set(session_id, nonce);
+        }
+    }
+
+    fn take_musig2_sec_nonce(&self, session_id: &[u8; 32]) -> Option<MuSig2SecNonce> {
+        self.musig2_sec_nonces.as_ref()?.take(session_id)
+    }
+}
+
+/// Keys and scripts that are added one by one: `FillableSigningProvider` (`core:src/script/signingprovider.h:261-331`,
+/// `core:src/script/signingprovider.cpp:163-269`). Core's is locked inside; this one is changed through `&mut`.
+#[derive(Clone, Default)]
+pub struct FillableSigningProvider {
+    keys: BTreeMap<KeyId, Key>,
+    scripts: BTreeMap<ScriptId, Script>,
+}
+
+impl FillableSigningProvider {
+    /// An empty one.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `AddKey` (`core:src/script/signingprovider.h:322`).
+    pub fn add_key(&mut self, key: &Key) {
+        self.add_key_pub_key(key, &key.pub_key());
+    }
+
+    /// `AddKeyPubKey`. A compressed key brings the script of its P2WPKH output (`ImplicitlyLearnRelatedKeyScripts`).
+    pub fn add_key_pub_key(&mut self, key: &Key, pub_key: &PubKey) {
+        let id = pub_key.id();
+        self.keys.insert(id, key.clone());
+        if pub_key.is_compressed() {
+            let script = script_for_destination(&Destination::WitnessV0KeyHash(id.0));
+            self.scripts.insert(ScriptId::of(&script), script);
+        }
+    }
+
+    /// `AddCScript`. False for a script that is too large to be a redeem script, which is not added.
+    #[must_use]
+    pub fn add_cscript(&mut self, script: &Script) -> bool {
+        if script.len() > MAX_SCRIPT_ELEMENT_SIZE {
+            return false;
+        }
+        self.scripts.insert(ScriptId::of(script), script.clone());
+        true
+    }
+
+    /// `GetKeys`.
+    pub fn key_ids(&self) -> BTreeSet<KeyId> {
+        self.keys.keys().copied().collect()
+    }
+
+    /// `GetCScripts`.
+    pub fn script_ids(&self) -> BTreeSet<ScriptId> {
+        self.scripts.keys().copied().collect()
+    }
+}
+
+impl SigningProvider for FillableSigningProvider {
+    fn get_cscript(&self, id: &ScriptId) -> Option<Script> {
+        self.scripts.get(id).cloned()
+    }
+
+    fn have_cscript(&self, id: &ScriptId) -> bool {
+        self.scripts.contains_key(id)
+    }
+
+    fn get_pub_key(&self, id: &KeyId) -> Option<PubKey> {
+        self.keys.get(id).map(Key::pub_key)
+    }
+
+    fn get_key(&self, id: &KeyId) -> Option<Key> {
+        self.keys.get(id).cloned()
+    }
+
+    fn have_key(&self, id: &KeyId) -> bool {
+        self.keys.contains_key(id)
+    }
 }
 
 /// Several providers, asked in order: `MultiSigningProvider` (`core:src/script/signingprovider.h:337-349`,
-/// `core:src/script/signingprovider.cpp:304-356`). Core's does not ask for the participants of aggregate keys.
+/// `core:src/script/signingprovider.cpp:304-356`). Core's does not ask for the participants of aggregate keys, and keeps no
+/// secret nonces.
 #[derive(Default)]
 pub struct MultiSigningProvider {
     providers: Vec<Box<dyn SigningProvider>>,
@@ -325,6 +476,8 @@ pub fn key_for_destination(
 redacted_debug! {
     ScriptId => "ScriptId",
     HidingSigningProvider<'_> => "HidingSigningProvider",
+    MuSig2SecNonces => "MuSig2SecNonces",
     FlatSigningProvider => "FlatSigningProvider",
+    FillableSigningProvider => "FillableSigningProvider",
     MultiSigningProvider => "MultiSigningProvider",
 }
