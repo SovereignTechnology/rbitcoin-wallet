@@ -26,6 +26,7 @@
 
 mod cache;
 mod error;
+mod filters;
 mod follow;
 mod header;
 mod mempool;

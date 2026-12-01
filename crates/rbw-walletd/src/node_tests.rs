@@ -1,6 +1,7 @@
 use super::*;
 use crate::played::{PlayedNode, elsewhere, out, spend};
 use rbw_keys::TxIn;
+use std::collections::HashSet;
 use std::sync::Mutex;
 
 #[derive(Default)]
@@ -376,4 +377,58 @@ fn progress_and_the_end() {
         *stage.own.said.lock().unwrap(),
         ["Rescanning…", "fatal: the test"]
     );
+}
+
+/// Filters come many at a time, and a block that has none is said to have none.
+#[test]
+fn filters_of_blocks() {
+    let script = |n: u8| vec![0x51, n];
+    let pays = |n: u8| Transaction {
+        inputs: vec![TxIn {
+            prevout: elsewhere(n),
+            ..TxIn::default()
+        }],
+        outputs: vec![TxOut {
+            value: 1000,
+            script_pub_key: script(n).into(),
+        }],
+        ..Transaction::default()
+    };
+    let stage = Stage::new(2);
+    let node = &stage.node;
+    assert_eq!(node.has_block_filter_index(), Ok(false));
+    for n in 0..60 {
+        stage.played.mine(&[pays(n)]);
+    }
+    let matches = |height: usize, scripts: &[Vec<u8>]| {
+        node.block_filter_matches_any(&stage.at(height), &scripts.iter().cloned().collect())
+    };
+    assert_eq!(matches(5, &[script(2)]), Ok(None));
+
+    stage.played.lock().unfiltered = Some(HashSet::from([convert::to_link(&stage.at(20))]));
+    assert_eq!(node.has_block_filter_index(), Ok(true));
+    let asked = stage.played.asked("filters");
+    // The block at height `n + 3` pays script `n`.
+    for n in 0..60_u8 {
+        let height = usize::from(n) + 3;
+        let expected = (height != 20).then_some(n % 2 == 0);
+        // Those of the block after it and of none.
+        let other = [script(n + 1), script(200)];
+        let wanted = [script(n), script(n + 1)];
+        let scripts = if n % 2 == 0 { &wanted } else { &other };
+        assert_eq!(matches(height, scripts), Ok(expected), "{height}");
+    }
+    assert_eq!(stage.played.asked("filters") - asked, 2);
+    // Off the active chain there is its own.
+    let off = stage.at(62);
+    stage.played.reorganize(60, &[&[], &[], &[]]);
+    let scripts = BTreeSet::from([script(59)]);
+    assert_eq!(
+        node.block_filter_matches_any(&off, &scripts),
+        Ok(Some(true))
+    );
+    assert_eq!(node.block_filter_matches_any(&NOWHERE, &scripts), Ok(None));
+    stage.played.lock().away = true;
+    assert!(node.has_block_filter_index().is_err());
+    assert!(matches(61, &[script(1)]).is_err());
 }

@@ -5,9 +5,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use rbw_chainlink::{
-    BlockHash, Broadcast, ChainSource, ChainState, Coin, FeeEstimate, Header, Mempool,
-    MempoolEntry, OutPoint, Policy, QueryError, RawBlock, RawTransaction, Txid, WalletChain,
-    sha256d,
+    BasicFilter, BlockFilter, BlockHash, Broadcast, ChainSource, ChainState, Coin, FeeEstimate,
+    Header, Mempool, MempoolEntry, OutPoint, Policy, QueryError, RawBlock, RawTransaction, Txid,
+    WalletChain, sha256d,
 };
 use rbw_keys::serialize::{Sink, write_compact_size};
 use rbw_keys::{Transaction, TxIn, TxOut};
@@ -37,6 +37,8 @@ pub(crate) struct Inner {
     pub(crate) sent: Vec<(Txid, bool)>,
     pub(crate) pruned: Option<u32>,
     pub(crate) initial_download: bool,
+    /// There is an index of filters, and these blocks are not in it.
+    pub(crate) unfiltered: Option<HashSet<BlockHash>>,
 }
 
 /// Called with the name of each question before it is answered.
@@ -551,6 +553,40 @@ impl WalletChain for PlayedNode {
 
     fn spenders(&self, _outputs: &[OutPoint]) -> Result<Vec<Option<Txid>>, QueryError> {
         panic!("nothing asks this yet")
+    }
+
+    fn has_filters(&self) -> Result<bool, QueryError> {
+        Ok(self.ask("has_filters")?.unfiltered.is_some())
+    }
+
+    /// Filters of the outputs' scripts: the inputs spend nothing that is in a block.
+    fn filters(&self, first: &BlockHash, count: u32) -> Result<Vec<BlockFilter>, QueryError> {
+        assert!(count <= rbw_chainlink::FILTERS_MAX);
+        let inner = self.ask("filters")?;
+        let blocks: Vec<BlockHash> = match inner.active.iter().position(|it| it == first) {
+            Some(at) => inner.active[at..]
+                .iter()
+                .take(count as usize)
+                .copied()
+                .collect(),
+            None if inner.blocks.contains_key(first) => vec![*first],
+            None => Vec::new(),
+        };
+        Ok(blocks
+            .into_iter()
+            .map(|block| {
+                let there = inner
+                    .unfiltered
+                    .as_ref()
+                    .is_some_and(|without| !without.contains(&block));
+                let outputs = inner.blocks[&block].txs.iter().flat_map(|tx| &tx.outputs);
+                let scripts = outputs.map(|output| output.script_pub_key.as_bytes());
+                let filter = there.then(|| {
+                    BasicFilter::of_scripts(scripts.filter(|script| !script.is_empty()), &block)
+                });
+                BlockFilter { block, filter }
+            })
+            .collect())
     }
 
     fn policy(&self) -> Result<Policy, QueryError> {

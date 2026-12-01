@@ -1,11 +1,12 @@
 //! The bytes of the operands and of the answers.
 
 use crate::block::{Coin, RawTransaction};
+use crate::filter::BasicFilter;
 use crate::hash::{BlockHash, OutPoint, Txid};
 use crate::header::{HEADER_SIZE, Header};
 use crate::tx::txid_of;
 use crate::wallet::{
-    Broadcast, ChainState, FeeEstimate, Mempool, MempoolEntry, Policy, REASON_MAX,
+    BlockFilter, Broadcast, ChainState, FeeEstimate, Mempool, MempoolEntry, Policy, REASON_MAX,
 };
 
 /// What is left of some bytes. `None` ends the reading.
@@ -186,6 +187,15 @@ impl<'a> Reader<'a> {
         })
     }
 
+    pub(crate) fn filters(&mut self) -> Option<Vec<BlockFilter>> {
+        self.list(|reader| {
+            let block = reader.block_hash()?;
+            let filter =
+                reader.option(|reader| BasicFilter::checked(reader.bytes()?.to_vec(), &block))?;
+            Some(BlockFilter { block, filter })
+        })
+    }
+
     pub(crate) fn fee_estimate(&mut self) -> Option<FeeEstimate> {
         Some(FeeEstimate {
             rate: self.option(Self::i64)?,
@@ -294,6 +304,16 @@ pub(crate) fn put_policy(out: &mut Vec<u8>, policy: &Policy) {
     put_i64(out, &policy.incremental_relay_fee);
     put_u64(out, policy.cluster_count);
     put_u64(out, policy.cluster_size);
+}
+
+pub(crate) fn put_filters(out: &mut Vec<u8>, filters: &[BlockFilter]) {
+    put_u32(out, &u32::try_from(filters.len()).unwrap_or(u32::MAX));
+    for row in filters {
+        put_hash(out, &row.block);
+        put_option(out, row.filter.as_ref(), |out, filter| {
+            put_bytes(out, filter.bytes());
+        });
+    }
 }
 
 pub(crate) fn put_fee_estimate(out: &mut Vec<u8>, estimate: &FeeEstimate) {

@@ -72,8 +72,11 @@ the queue (`BlockUntilSyncedToCurrentChain`) makes one of its own, or shares one
 Not done, each a point of the spec: a mempool of more than 5000 transactions is listed by the thread and by
 `syncwithvalidationinterfacequeue`, not by every call, and what spends the wallet's coins is not asked for with
 `gettxspendingprevout` (CS-051); the first look at the mempool is part of the load (CS-054); a block that went is asked of
-the node, so that one the node has no more stops the follower (CS-023); there are no block filters, so that a rescan reads
-every block.
+the node, so that one the node has no more stops the follower (CS-023); the scripts of CS-042's rule 4 are not in the set
+that filters are tested with, so that a rescan with filters is Core's.
+
+A rescan uses filters when the node has their index. They come 50 at a time in one batch, for the block the rescan is at and
+the ones after it on the active chain (`rbw_chainlink::BasicFilter`, `WalletChain::filters`).
 
 The clocks are `rbw_walletd::host::Clock`: Core's mockable time, and a steady one that `mockscheduler` moves. What Core's
 scheduler does for a wallet is looked at every second: the relock after `walletpassphrase`, and `MaybeResendWalletTxs` once a

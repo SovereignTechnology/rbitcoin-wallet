@@ -1165,6 +1165,24 @@ fn the_mempool_limits_the_clock_and_the_fees_are_checked_as_core_checks_them() {
     );
     // spec/07 section 3.6; core:src/node/mempool_args.cpp:65-71; core:src/node/mining_args.cpp:63-67.
     check(
+        "-dustrelayfee",
+        &[
+            (&[], NONE),
+            (&["-dustrelayfee=0"], NONE),
+            (&["-dustrelayfee=0.00003"], NONE),
+            (
+                &["-dustrelayfee=0.0001"],
+                &[
+                    "[warning] -dustrelayfee=0.0001: the rate is the wallets' only; rbitcoin-node relays dust",
+                ],
+            ),
+            (
+                &["-dustrelayfee=-1"],
+                &["Error: Invalid amount for -dustrelayfee=<amount>: '-1'"],
+            ),
+        ],
+    );
+    check(
         "-minrelaytxfee",
         &[
             (&[], NONE),

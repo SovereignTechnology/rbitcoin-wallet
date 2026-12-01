@@ -993,12 +993,14 @@ reason = "the node's incremental relay fee cannot be set"
 note = "the wallet follows 03 WE-030"
 
 ["-dustrelayfee"]
-owner = "node"
-disposition = "refused"
-requirement = "LA-041"
+owner = "walletd"
+disposition = "mapped"
+requirement = "LA-043"
 default_varies = true
-reason = "the node does not enforce a dust limit"
-note = "the node does not enforce dust; the wallet follows WE-030"
+mapping = "dustrelayfee"
+conversion = "fn"
+function = "Core's check of the amount; no key of the node"
+note = "the wallet's rate (03b WT-470). The node enforces no dust limit (rbitcoin:docs/operator/operations.md:718): a warning for a rate above 0 that is not Core's default"
 
 ["-acceptstalefeeestimates"]
 owner = "node"

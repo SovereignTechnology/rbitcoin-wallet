@@ -41,7 +41,7 @@ The follower discovers what the node can do when it attaches and again after eve
 | Capability | Detected by | Enables |
 |---|---|---|
 | `BASE` | `getblockchaininfo` answers | everything in this document's baseline |
-| `FILTERS` | `getindexinfo` shows `basic block filter index` with `synced: true` | filter-driven historical rescans (§5) |
+| `FILTERS` | `getindexinfo` shows `basic block filter index`, done or not: Core asks no more (`core:src/node/interfaces.cpp:588-591`), and a block without a filter is read (CS-042, rule 2) | filter-driven historical rescans (§5) |
 | `ESPLORA` | an Esplora address is configured and `/blocks/tip/hash` answers | removal reasons (§6.4) |
 | `SHINDEX` | Electrum or Esplora is configured and a scripthash query does not answer "scripthash index disabled" | the optional accelerators (§6.6, §5.5) |
 | `HEALTH` | a health address is configured | warmup text (§8) |
@@ -210,9 +210,10 @@ the live cursor, so the wallet keeps following the tip and keeps answering `getw
 - **CS-042** With `FILTERS`, the rescan requests filters in JSON-RPC batches (one batch is one node work-queue
   slot) and fetches a block only when its filter matches the wallet's script set, as Core's fast rescan does.
   Three rules keep it equal to a full scan:
-  1. When processing block N tops up a keypool, every filter already fetched for a block after N is tested again
-     against the grown script set before that block is skipped. Blocks before N are not revisited, which is also
-     Core's behaviour.
+  1. When processing block N tops up a keypool, every filter already fetched for a block after N is tested
+     against the grown script set before that block is skipped. A filter is tested when the rescan comes to its
+     block, not when it is fetched, so there is nothing to test twice. Blocks before N are not revisited, which is
+     also Core's behaviour.
   2. A height whose filter the node refuses as unsealed is fetched in full.
   3. A matching filter only selects the block; the block is then processed exactly as in §4.
   4. The match set also holds the scripts of the outputs spent by every wallet transaction that is not confirmed

@@ -208,6 +208,7 @@ version = "0.0.1"
 dependencies = [
  "bitcoin_hashes",
  "rbw-coreutil",
+ "rbw-json",
  "rbw-rpc-model",
  "rbw-worker",
 ]

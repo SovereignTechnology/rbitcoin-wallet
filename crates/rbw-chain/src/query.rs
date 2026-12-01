@@ -26,7 +26,7 @@ pub(crate) const INVALID_ADDRESS_OR_KEY: i32 = -5;
 /// The node's code for a height past the tip (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:453`).
 const INVALID_PARAMETER: i32 = -8;
 /// The node's code for a block it cannot give (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:438`).
-const MISC: i32 = -1;
+pub(crate) const MISC: i32 = -1;
 /// The node's text for a pruned block (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1067`), Core's
 /// own (`core:src/rpc/blockchain.cpp:716-717`).
 const PRUNED: &[u8] = b"Block not available (pruned data)";
@@ -114,9 +114,13 @@ fn hex_result(method: &'static str, json: &[u8]) -> Result<Vec<u8>, ChainError> 
     json.strip_prefix(b"\"")
         .and_then(|rest| rest.strip_suffix(b"\""))
         .and_then(|hex| std::str::from_utf8(hex).ok())
-        .filter(|hex| is_hex(hex))
-        .and_then(try_parse_hex)
+        .and_then(hex_text)
         .ok_or(ChainError::Malformed(method))
+}
+
+/// The bytes of a text that is nothing but hex digits, and not empty.
+pub(crate) fn hex_text(hex: &str) -> Option<Vec<u8>> {
+    Some(hex).filter(|hex| is_hex(hex)).and_then(try_parse_hex)
 }
 
 /// The absence a method reports with one of its errors.

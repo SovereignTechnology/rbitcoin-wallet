@@ -16,3 +16,7 @@ bitcoin_hashes.workspace = true
 rbw-coreutil.workspace = true
 rbw-rpc-model.workspace = true
 rbw-worker.workspace = true
+
+[dev-dependencies]
+# Core's vectors are JSON.
+rbw-json.workspace = true

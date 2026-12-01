@@ -565,7 +565,7 @@ passes the effective values to `rbw-walletd` at start.
 |---|---|---|---|---|---|
 | `-acceptnonstdtxn` (debug) | 0 | node | refused | the node has no such switch. Conformance: accepted-no-effect, as the node's adapter does | 696 |
 | `-incrementalrelayfee=<amt>` (debug) | 0.000001 | node | refused | the wallet follows `03` WE-030 | 697 |
-| `-dustrelayfee=<amt>` (debug) | 0.00003 | node | refused | the node does not enforce dust; the wallet follows WE-030 | 698 |
+| `-dustrelayfee=<amt>` (debug) | 0.00003 | walletd | mapped | the wallet's rate (`03b` WT-470); Core's check of the amount. The node enforces no dust limit (`rbitcoin:docs/operator/operations.md:718`), hence a warning for a rate above 0 that is not the default | 698 |
 | `-acceptstalefeeestimates` (debug) | 0 | node | accepted-no-effect | | 699 |
 | `-bytespersigop` | 20 | node | mapped | `bytes_per_sigop` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1956`) | 700 |
 | `-datacarrier` | 1 | node | refused | the node enforces no data-carrier cap (`rbitcoin:docs/rpc.md:177`) | 701 |

@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use crate::block::RawTransaction;
 use crate::error::QueryError;
+use crate::filter::BasicFilter;
 use crate::hash::{BlockHash, OutPoint, Txid};
 use crate::source::ChainSource;
 
@@ -14,6 +15,10 @@ pub const TRANSACTIONS_MAX: usize = 100;
 
 /// How many mempool entries one question may ask for: what a batch to the node holds (`spec/04` CS-081).
 pub const ENTRIES_MAX: usize = 1000;
+
+/// How many filters one question may ask for. A filter has some 20 bits for each script that a block's outputs have or its
+/// inputs spend, so that a full block's is at most about 300 kB and as a rule a tenth of that.
+pub const FILTERS_MAX: u32 = 50;
 
 /// The longest wait of [`WalletChain::wait_for_tip`]. A longer one is cut to it.
 pub const WAIT_MAX: Duration = Duration::from_secs(60);
@@ -144,6 +149,23 @@ impl fmt::Debug for Broadcast {
     }
 }
 
+/// A block, and its basic filter if the node has it now. `Debug` shows nothing of the block.
+#[derive(Clone, PartialEq, Eq)]
+pub struct BlockFilter {
+    /// The block.
+    pub block: BlockHash,
+    /// Its filter.
+    pub filter: Option<BasicFilter>,
+}
+
+impl fmt::Debug for BlockFilter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BlockFilter")
+            .field("filter", &self.filter)
+            .finish_non_exhaustive()
+    }
+}
+
 /// What a wallet process asks: the chain, how far the node is, the mempool, fees, and to have a transaction sent. No
 /// other process may ask these (`spec/04` CS-086).
 pub trait WalletChain: ChainSource {
@@ -184,6 +206,13 @@ pub trait WalletChain: ChainSource {
 
     /// The node's estimate for a target.
     fn fee_estimate(&self, target: u32, conservative: bool) -> Result<FeeEstimate, QueryError>;
+
+    /// Whether the node makes basic filters of its blocks. It may not be done with all of them.
+    fn has_filters(&self) -> Result<bool, QueryError>;
+
+    /// The filters of a block and of those that follow it on the active chain, at most `count` and [`FILTERS_MAX`]. Only its
+    /// own when it is not on the active chain, and none when the node does not know it.
+    fn filters(&self, first: &BlockHash, count: u32) -> Result<Vec<BlockFilter>, QueryError>;
 
     /// Hands a transaction to the node (`sendrawtransaction`): at any fee, or at no more than the node's own limit.
     fn broadcast(

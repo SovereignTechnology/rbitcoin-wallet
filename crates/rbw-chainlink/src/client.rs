@@ -13,7 +13,8 @@ use crate::header::Header;
 use crate::query::Query;
 use crate::source::ChainSource;
 use crate::wallet::{
-    Broadcast, ChainState, FeeEstimate, Mempool, MempoolEntry, Policy, WAIT_MAX, WalletChain,
+    BlockFilter, Broadcast, ChainState, FILTERS_MAX, FeeEstimate, Mempool, MempoolEntry, Policy,
+    WAIT_MAX, WalletChain,
 };
 use crate::wallet_query::WalletQuery;
 use crate::wire::Reader;
@@ -231,6 +232,24 @@ impl WalletChain for ChainClient {
             conservative,
         };
         self.ask_wallet(&query, |reader| reader.fee_estimate())
+    }
+
+    fn has_filters(&self) -> Result<bool, QueryError> {
+        self.ask_wallet(&WalletQuery::HasFilters, |reader| reader.flag())
+    }
+
+    fn filters(&self, first: &BlockHash, count: u32) -> Result<Vec<BlockFilter>, QueryError> {
+        let count = count.min(FILTERS_MAX);
+        let query = WalletQuery::Filters {
+            first: *first,
+            count,
+        };
+        self.ask_wallet(&query, |reader| {
+            let filters = reader.filters()?;
+            let fits = u32::try_from(filters.len()).is_ok_and(|len| len <= count)
+                && filters.first().is_none_or(|row| row.block == *first);
+            fits.then_some(filters)
+        })
     }
 
     fn broadcast(

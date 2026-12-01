@@ -4,7 +4,7 @@
 
 mod common;
 
-use rbw_chain::{ChainError, OutPoint, RawTransaction, Txid};
+use rbw_chain::{BlockHash, ChainError, OutPoint, RawTransaction, Txid};
 use rbw_chainlink::{Broadcast, FeeEstimate, Policy};
 use rbw_coreutil::try_parse_hex;
 use rbw_nodelink::LinkError;
@@ -385,4 +385,63 @@ fn nothing_is_sent_twice() {
         .unwrap_err();
     assert_eq!(error.link(), Some(&LinkError::Lost));
     assert_eq!(node.asked("sendrawtransaction"), 1);
+}
+
+/// `getindexinfo` and `getblockfilter`.
+#[test]
+fn filters() {
+    let node = Node::with_blocks(4);
+    let chain = node.connect();
+    let index = "{\"basic block filter index\":{\"synced\":false,\"best_block_height\":0}}";
+    for (answer, expected) in [(index, true), ("{}", false)] {
+        node.fake.on("getindexinfo", Answer::result(answer));
+        assert_eq!(chain.has_filters(bulk()), Ok(expected));
+        assert_eq!(last_params(&node), "[\"basic block filter index\"]");
+    }
+    node.fake.on("getindexinfo", Answer::result("[]"));
+    assert_malformed(chain.has_filters(bulk()), "getindexinfo");
+
+    let at = |height: u32| chain.hash_at(height, bulk()).unwrap().unwrap();
+    let blocks: Vec<BlockHash> = (0..=4).map(at).collect();
+    let asked = |first: &BlockHash, count: u32| -> Vec<(BlockHash, bool)> {
+        chain
+            .filters(first, count, bulk())
+            .unwrap()
+            .into_iter()
+            .map(|row| (row.block, row.filter.is_some()))
+            .collect()
+    };
+    let rows = |heights: std::ops::RangeInclusive<usize>, there: bool| -> Vec<(BlockHash, bool)> {
+        blocks[heights]
+            .iter()
+            .map(|block| (*block, there))
+            .collect()
+    };
+    node.fake.on(
+        "getblockfilter",
+        Answer::result("{\"filter\":\"00\",\"header\":\"00\"}"),
+    );
+    assert_eq!(asked(&blocks[1], 2), rows(1..=2, true));
+    assert_eq!(asked(&blocks[1], 50), rows(1..=4, true));
+    assert_eq!(asked(&blocks[4], 50), rows(4..=4, true));
+    assert_eq!(asked(&blocks[0], 1), rows(0..=0, true));
+    assert_eq!(asked(&BlockHash::from_bytes([9; 32]), 5), []);
+    // The node has none of the block, or not yet, or no index.
+    for (code, text) in [
+        (
+            -5,
+            "Filter not found. Block was not connected to active chain.",
+        ),
+        (-1, "Index is not enabled for filtertype basic"),
+    ] {
+        node.fake.on("getblockfilter", Answer::error(code, text));
+        assert_eq!(asked(&blocks[2], 2), rows(2..=3, false));
+    }
+    node.fake
+        .on("getblockfilter", Answer::error(-32601, "Method not found"));
+    assert!(chain.filters(&blocks[2], 1, bulk()).is_err());
+    for bad in ["{}", "null", "{\"filter\":\"\"}", "{\"filter\":\"01\"}"] {
+        node.fake.on("getblockfilter", Answer::result(bad));
+        assert_malformed(chain.filters(&blocks[2], 1, bulk()), "getblockfilter");
+    }
 }

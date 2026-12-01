@@ -14,7 +14,7 @@ pub(crate) const INPUTS: &[(&str, &str)] = &[
     ("conformance/data/core-32.1/options.json", "71d1fb545d1be60175b80ce10ea0b9ea0f6d85ae9921eecdcb978212ede38178"),
     ("conformance/data/core-32.1/texts/bitcoind-help-debug.txt", "1194b20a27d4aa3e583c4083ef7e88a51e736c5b267a11ca6401c908caabcb49"),
     ("conformance/data/core-32.1/texts/bitcoind-help.txt", "b042e5d43423a45a76d15161fd6dbac7d0de2295a25c7fbb57784b2828f87269"),
-    ("spec/07-options-overlay.toml", "0b67c3874ab12cc036cb4e5841fc1bc6019c0ba96718e1145114399f203971a0"),
+    ("spec/07-options-overlay.toml", "fbd33a360689e67cbfcebd5568f9b0ec75f63fdfbcd1152fd06e195a72224bcb"),
 ];
 
 /// Every option `bitcoind` 32.1 registers in the release build, in the order Core registers them.
@@ -2288,12 +2288,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         hidden: false,
         help: "Fee rate (in BTC/kvB) used to define dust, the value of an output such that it will cost more than its value in fees at this fee rate to spend it. (default: 0.00003)",
         core: "src/init.cpp:698",
-        owner: Owner::Node,
-        disposition: Disposition::Refused,
-        requirement: "LA-041",
+        owner: Owner::Walletd,
+        disposition: Disposition::Mapped,
+        requirement: "LA-043",
         default: CoreDefault::Varies,
-        mapping: None,
-        reason: "the node does not enforce a dust limit",
+        mapping: Some(Mapping { id: "dustrelayfee", conversion: Conversion::Function, node_key: "" }),
+        reason: "",
         warning: "",
         silent: false,
         node_does: None,

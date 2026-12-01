@@ -2,10 +2,12 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
-use rbw_chainlink::{self as link, Broadcast, QueryError, TRANSACTIONS_MAX, WalletChain};
+use rbw_chainlink::{
+    self as link, BasicFilter, Broadcast, FILTERS_MAX, QueryError, TRANSACTIONS_MAX, WalletChain,
+};
 use rbw_keys::transaction::{MAX_SEQUENCE_NONFINAL, OutPoint};
 use rbw_keys::{Script, Transaction, TxOut, Txid};
 use rbw_wallet::Wallet;
@@ -42,6 +44,8 @@ pub struct Node<C> {
     follower: Arc<Follower<C>>,
     process: Arc<dyn Process>,
     stopping: AtomicBool,
+    /// Filters of the blocks that a rescan comes to next.
+    filters: Mutex<HashMap<link::BlockHash, Option<BasicFilter>>>,
 }
 
 impl<C> fmt::Debug for Node<C> {
@@ -70,6 +74,7 @@ impl<C: WalletChain + Send + Sync + 'static> Node<C> {
             follower,
             process,
             stopping: AtomicBool::new(false),
+            filters: Mutex::default(),
         }
     }
 
@@ -252,17 +257,29 @@ impl<C: WalletChain + Send + Sync + 'static> Chain for Node<C> {
         Ok(self.hash_at(0)?.map(|_| 0))
     }
 
-    /// `rbw-chain` has no filters to give yet.
+    /// As in Core it is enough that there is an index. A block that it has not got to is read (`spec/04` CS-042).
     fn has_block_filter_index(&self) -> Result<bool, ChainError> {
-        Ok(false)
+        self.chain.has_filters().map_err(|e| away(&e))
     }
 
+    /// The filters come many at a time, and are tested one at a time with the scripts there are by then.
     fn block_filter_matches_any(
         &self,
-        _block: &BlockHash,
-        _scripts: &BTreeSet<Vec<u8>>,
+        block: &BlockHash,
+        scripts: &BTreeSet<Vec<u8>>,
     ) -> Result<Option<bool>, ChainError> {
-        Ok(None)
+        let block = convert::to_link(block);
+        let mut known = self.filters.lock().unwrap_or_else(PoisonError::into_inner);
+        if !known.contains_key(&block) {
+            let filters = self.chain.filters(&block, FILTERS_MAX);
+            *known = filters
+                .map_err(|e| away(&e))?
+                .into_iter()
+                .map(|row| (row.block, row.filter))
+                .collect();
+        }
+        let filter = known.remove(&block).flatten();
+        Ok(filter.map(|filter| filter.match_any(scripts.iter().map(Vec::as_slice))))
     }
 
     fn find_block(&self, hash: &BlockHash) -> Result<Option<FoundBlock>, ChainError> {

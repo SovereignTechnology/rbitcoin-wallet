@@ -9,10 +9,10 @@ use std::thread;
 use std::time::Duration;
 
 use rbw_chainlink::{
-    BlockHash, Broadcast, COINS_MAX, ChainClient, ChainSource, ChainState, Coin, ENTRIES_MAX,
-    FeeEstimate, Header, Mempool, MempoolEntry, OutPoint, Policy, QueryError, REASON_MAX, RawBlock,
-    RawTransaction, TRANSACTIONS_MAX, Txid, WAIT_MAX, WalletChain, serve_queries,
-    serve_wallet_queries, txid_of,
+    BasicFilter, BlockFilter, BlockHash, Broadcast, COINS_MAX, ChainClient, ChainSource,
+    ChainState, Coin, ENTRIES_MAX, FILTERS_MAX, FeeEstimate, Header, Mempool, MempoolEntry,
+    OutPoint, Policy, QueryError, REASON_MAX, RawBlock, RawTransaction, TRANSACTIONS_MAX, Txid,
+    WAIT_MAX, WalletChain, serve_queries, serve_wallet_queries, txid_of,
 };
 use rbw_coreutil::try_parse_hex;
 use rbw_rpc_model::RpcError;
@@ -97,6 +97,7 @@ struct Played {
     asked: Mutex<Vec<String>>,
     fails: Option<QueryError>,
     reason: Option<String>,
+    filters: Vec<BlockFilter>,
 }
 
 impl Played {
@@ -187,6 +188,13 @@ impl WalletChain for Played {
             blocks: target,
         })
     }
+    fn has_filters(&self) -> Result<bool, QueryError> {
+        self.note("has_filters".into()).map(|()| true)
+    }
+    fn filters(&self, first: &BlockHash, count: u32) -> Result<Vec<BlockFilter>, QueryError> {
+        self.note(format!("filters {} {count}", first.to_hex()))?;
+        Ok(self.filters.clone())
+    }
     fn broadcast(&self, it: &RawTransaction, any_fee: bool) -> Result<Broadcast, QueryError> {
         self.note(format!("broadcast {} {any_fee}", it.bytes().len()))?;
         Ok(self.reason.as_deref().map_or(Broadcast::Accepted, refused))
@@ -215,6 +223,8 @@ fn ask_all(client: &ChainClient) -> Vec<Result<(), QueryError>> {
         client.spenders(&[output(1)]).map(|_| ()),
         client.policy().map(|_| ()),
         client.fee_estimate(1, true).map(|_| ()),
+        client.has_filters().map(|_| ()),
+        client.filters(&hash(1), 1).map(|_| ()),
         client.broadcast(&transaction(), true).map(|_| ()),
     ]
 }
@@ -258,6 +268,9 @@ fn every_question_there_and_back() {
     let estimate = |rate, blocks| FeeEstimate { rate, blocks };
     assert_eq!(client.fee_estimate(6, true), Ok(estimate(Some(1234), 6)));
     assert_eq!(client.fee_estimate(1008, false), Ok(estimate(None, 1008)));
+    assert_eq!(client.has_filters(), Ok(true));
+    assert_eq!(client.filters(&hash(1), 9), Ok(Vec::new()));
+    assert_eq!(client.filters(&hash(1), u32::MAX), Ok(Vec::new()));
     assert_eq!(
         client.broadcast(&transaction(), false),
         Ok(Broadcast::Accepted)
@@ -282,9 +295,38 @@ fn every_question_there_and_back() {
             "policy".into(),
             "fee_estimate 6 true".into(),
             "fee_estimate 1008 false".into(),
+            "has_filters".into(),
+            format!("filters {} 9", hash(1).to_hex()),
+            format!("filters {} {FILTERS_MAX}", hash(1).to_hex()),
             "broadcast 204 false".into(),
         ]
     );
+}
+
+/// The answer is of the block that was asked for, and no longer than what was asked for.
+#[test]
+fn filters() {
+    let row = |n: u8, scripts: &[&[u8]]| BlockFilter {
+        block: hash(n),
+        filter: Some(BasicFilter::of_scripts(scripts.iter().copied(), &hash(n))),
+    };
+    let none = BlockFilter {
+        block: hash(2),
+        filter: None,
+    };
+    let rows = vec![row(1, &[b"a", b"b"]), none, row(3, &[])];
+    let (client, _source) = connect(Played {
+        filters: rows.clone(),
+        ..Played::default()
+    });
+    assert_eq!(client.filters(&hash(1), 3), Ok(rows.clone()));
+    assert_eq!(client.filters(&hash(1), 9), Ok(rows));
+    for (first, count) in [(1, 2), (2, 3)] {
+        assert!(matches!(
+            client.filters(&hash(first), count),
+            Err(QueryError::Failed(_))
+        ));
+    }
 }
 
 #[test]

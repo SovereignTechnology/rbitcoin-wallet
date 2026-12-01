@@ -8,7 +8,7 @@
 "conformance/data/core-32.1/options.json" = "71d1fb545d1be60175b80ce10ea0b9ea0f6d85ae9921eecdcb978212ede38178"
 "conformance/data/core-32.1/texts/bitcoind-help-debug.txt" = "1194b20a27d4aa3e583c4083ef7e88a51e736c5b267a11ca6401c908caabcb49"
 "conformance/data/core-32.1/texts/bitcoind-help.txt" = "b042e5d43423a45a76d15161fd6dbac7d0de2295a25c7fbb57784b2828f87269"
-"spec/07-options-overlay.toml" = "0b67c3874ab12cc036cb4e5841fc1bc6019c0ba96718e1145114399f203971a0"
+"spec/07-options-overlay.toml" = "fbd33a360689e67cbfcebd5568f9b0ec75f63fdfbcd1152fd06e195a72224bcb"
 
 [options."-help"]
 registration = "-help"
@@ -1672,12 +1672,14 @@ category = "NODE_RELAY"
 hidden = false
 core = "src/init.cpp:698"
 help = "Fee rate (in BTC/kvB) used to define dust, the value of an output such that it will cost more than its value in fees at this fee rate to spend it. (default: 0.00003)"
-owner = "node"
-disposition = "refused"
-requirement = "LA-041"
+owner = "walletd"
+disposition = "mapped"
+requirement = "LA-043"
 default_varies = true
-reason = "the node does not enforce a dust limit"
-note = "the node does not enforce dust; the wallet follows WE-030"
+mapping = "dustrelayfee"
+conversion = "fn"
+function = "Core's check of the amount; no key of the node"
+note = "the wallet's rate (03b WT-470). The node enforces no dust limit (rbitcoin:docs/operator/operations.md:718): a warning for a rate above 0 that is not Core's default"
 
 [options."-acceptstalefeeestimates"]
 registration = "-acceptstalefeeestimates"

@@ -81,6 +81,7 @@ fn function(id: &str) -> Option<MapFn> {
         "limitclustersize" => limitclustersize,
         "mocktime" => mocktime,
         "uacomment" => uacomment,
+        "dustrelayfee" => dustrelayfee,
         "minrelaytxfee" => minrelaytxfee,
         "blockmintxfee" => blockmintxfee,
         "blockversion" => blockversion,
@@ -1415,6 +1416,25 @@ fn uacomment(ctx: &Ctx<'_>) -> Out {
     Ok(out)
 }
 
+/// Core's dust rate, in satoshis per 1000 virtual bytes (`core:src/policy/policy.h:69`).
+const DUST_RELAY_TX_FEE: i64 = 3000;
+
+/// `-dustrelayfee` (section 3.6): the wallets' rate. The node has none, which is a rate of 0.
+fn dustrelayfee(ctx: &Ctx<'_>) -> Out {
+    let Some(amount) = money(ctx)? else {
+        return Ok(Vec::new());
+    };
+    let mut out = vec![Verdict::Emulated(ctx.row.owner)];
+    if amount != 0 && amount != DUST_RELAY_TX_FEE {
+        out.push(warning(
+            ctx.row.name,
+            &shown(ctx)?,
+            "the rate is the wallets' only; rbitcoin-node relays dust",
+        ));
+    }
+    Ok(out)
+}
+
 /// `-minrelaytxfee` (section 3.6): `min_relay_tx_fee`; see [`fee`].
 fn minrelaytxfee(ctx: &Ctx<'_>) -> Out {
     fee(ctx, "min_relay_tx_fee")
@@ -1425,13 +1445,11 @@ fn blockmintxfee(ctx: &Ctx<'_>) -> Out {
     fee(ctx, "block_min_tx_fee")
 }
 
-/// An amount, in BTC per kvB on both sides, under `key`
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1928-1937`, `:2104-2113`). Core's check is `ParseMoney`
-/// (`core:src/node/mempool_args.cpp:65-71`, `core:src/node/mining_args.cpp:63-67`,
-/// `core:src/common/messages.cpp:158-161`).
-fn fee(ctx: &Ctx<'_>, key: &'static str) -> Out {
+/// An amount in BTC per kvB, in satoshis. Core's check is `ParseMoney` (`core:src/node/mempool_args.cpp:65-91`,
+/// `core:src/node/mining_args.cpp:63-67`, `core:src/common/messages.cpp:158-161`).
+fn money(ctx: &Ctx<'_>) -> Result<Option<i64>, Stop> {
     let Some(value) = ctx.args.get_arg(ctx.row.name)? else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
     let Some(amount) = parse_money(&value) else {
         return Err(invalid(&[
@@ -1442,7 +1460,16 @@ fn fee(ctx: &Ctx<'_>, key: &'static str) -> Out {
             b"'",
         ]));
     };
-    Ok(vec![conf(key, btc(amount))])
+    Ok(Some(amount))
+}
+
+/// [`money`] under `key`, in BTC per kvB on both sides
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1928-1937`, `:2104-2113`).
+fn fee(ctx: &Ctx<'_>, key: &'static str) -> Out {
+    Ok(money(ctx)?
+        .map(|amount| conf(key, btc(amount)))
+        .into_iter()
+        .collect())
 }
 
 /// `-blockversion` (section 3.6): `block_version` (`rbitcoin:crates/rbitcoin-node/src/config.rs:2098-2103`).

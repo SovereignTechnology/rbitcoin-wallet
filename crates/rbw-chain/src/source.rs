@@ -6,7 +6,7 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use rbw_chainlink::{
-    BlockHash, Broadcast, ChainSource, ChainState, Coin, FeeEstimate, Header, Mempool,
+    BlockFilter, BlockHash, Broadcast, ChainSource, ChainState, Coin, FeeEstimate, Header, Mempool,
     MempoolEntry, OutPoint, Policy, QueryError, RawBlock, RawTransaction, Txid, WAIT_MAX,
     WalletChain,
 };
@@ -210,6 +210,14 @@ impl WalletChain for Questions {
 
     fn fee_estimate(&self, target: u32, conservative: bool) -> Result<FeeEstimate, QueryError> {
         self.ask(|chain, urgency| chain.fee_estimate(target, conservative, urgency))
+    }
+
+    fn has_filters(&self) -> Result<bool, QueryError> {
+        self.ask(|chain, urgency| chain.has_filters(urgency))
+    }
+
+    fn filters(&self, first: &BlockHash, count: u32) -> Result<Vec<BlockFilter>, QueryError> {
+        self.ask(|chain, urgency| chain.filters(first, count, urgency))
     }
 
     fn broadcast(
