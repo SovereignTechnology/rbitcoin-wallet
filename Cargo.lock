@@ -479,6 +479,7 @@ dependencies = [
 name = "rbw-wallet"
 version = "0.0.1"
 dependencies = [
+ "rbw-coinselect",
  "rbw-coreutil",
  "rbw-descriptor",
  "rbw-ipc",
@@ -499,6 +500,7 @@ name = "rbw-walletd"
 version = "0.0.1"
 dependencies = [
  "rbw-chainlink",
+ "rbw-coinselect",
  "rbw-coreutil",
  "rbw-ipc",
  "rbw-json",

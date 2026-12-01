@@ -28,6 +28,10 @@ pub(crate) struct Inner {
     blocks: HashMap<BlockHash, Block>,
     active: Vec<BlockHash>,
     mempool: Option<Vec<Transaction>>,
+    /// What the node says it takes, if that is not the usual.
+    pub(crate) policy: Option<Policy>,
+    /// The estimate of the lower kind.
+    pub(crate) estimate: Option<i64>,
     made: u32,
     asked: BTreeMap<&'static str, usize>,
     hook: Option<Hook>,
@@ -577,33 +581,56 @@ impl WalletChain for PlayedNode {
 
     fn mempool_cluster(&self, txid: &Txid) -> Result<Option<Vec<Txid>>, QueryError> {
         let inner = self.ask("mempool_cluster")?;
-        Ok(inner.entry(txid).map(|entry| {
-            let mut all = entry.depends;
-            all.extend(entry.spent_by);
-            all.push(*txid);
-            all
-        }))
+        if inner.entry(txid).is_none() {
+            return Ok(None);
+        }
+        let mut all = vec![*txid];
+        let mut at = 0;
+        while let Some(entry) = all.get(at).and_then(|txid| inner.entry(txid)) {
+            for next in entry.depends.into_iter().chain(entry.spent_by) {
+                if !all.contains(&next) {
+                    all.push(next);
+                }
+            }
+            at += 1;
+        }
+        Ok(Some(all))
     }
 
-    fn spenders(&self, _outputs: &[OutPoint]) -> Result<Vec<Option<Txid>>, QueryError> {
-        panic!("nothing asks this yet")
+    fn spenders(&self, outputs: &[OutPoint]) -> Result<Vec<Option<Txid>>, QueryError> {
+        assert!(outputs.len() <= rbw_chainlink::COINS_MAX);
+        let inner = self.ask("spenders")?;
+        Ok(outputs
+            .iter()
+            .map(|output| {
+                let spends = |tx: &&Transaction| {
+                    tx.inputs
+                        .iter()
+                        .any(|input| convert::out_point_to_link(&input.prevout) == *output)
+                };
+                let spender = inner.mempool.iter().flatten().find(spends)?;
+                Some(convert::txid_to_link(&spender.txid()))
+            })
+            .collect())
     }
 
     fn policy(&self) -> Result<Policy, QueryError> {
-        drop(self.ask("policy")?);
-        Ok(Policy {
+        let inner = self.ask("policy")?;
+        Ok(inner.policy.unwrap_or(Policy {
             mempool_min_fee: 200,
             min_relay_fee: 100,
             incremental_relay_fee: 50,
             cluster_count: 64,
             cluster_size: 101_000,
-        })
+        }))
     }
 
-    fn fee_estimate(&self, target: u32, _conservative: bool) -> Result<FeeEstimate, QueryError> {
-        drop(self.ask("fee_estimate")?);
+    fn fee_estimate(&self, target: u32, conservative: bool) -> Result<FeeEstimate, QueryError> {
+        let inner = self.ask("fee_estimate")?;
         Ok(FeeEstimate {
-            rate: None,
+            rate: inner
+                .estimate
+                .map(|rate| if conservative { 2 * rate } else { rate }),
             blocks: target,
         })
     }

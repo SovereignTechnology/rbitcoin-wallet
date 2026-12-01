@@ -1,19 +1,27 @@
 //! What the engine asks of the chain, answered by `rbw-chain` (`spec/04a` section 1).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use rbw_chainlink::{
-    self as link, BasicFilter, Broadcast, FILTERS_MAX, QueryError, TRANSACTIONS_MAX, WalletChain,
+    self as link, BasicFilter, Broadcast, COINS_MAX, ENTRIES_MAX, FILTERS_MAX, QueryError,
+    TRANSACTIONS_MAX, WalletChain,
 };
+use rbw_coinselect::FeeRate;
 use rbw_keys::transaction::{MAX_SEQUENCE_NONFINAL, OutPoint};
 use rbw_keys::{Script, Transaction, TxOut, Txid};
 use rbw_wallet::Wallet;
 use rbw_wallet::chain::{
-    Ancestry, Chain, ChainError, Coin, CommonAncestor, FoundBlock, RbfState, TxBroadcast,
+    Ancestry, Chain, ChainError, Coin, CommonAncestor, FeeRateEstimation, FoundBlock,
+    PackageLimits, RbfState, TxBroadcast,
 };
+use rbw_wallet::mini_miner::{Cluster, MAX_TRANSACTIONS, MempoolTx, MiniMiner};
+use rbw_wallet::policy::{
+    DEFAULT_ANCESTOR_LIMIT, DEFAULT_DESCENDANT_LIMIT, DUST_RELAY_TX_FEE, virtual_size_of,
+};
+use rbw_wallet::wallet::{Options, parse_money};
 use rbw_walletdb::records::Locator;
 use rbw_walletdb::wallet_tx::BlockHash;
 
@@ -30,6 +38,52 @@ const ALREADY_IN_UTXO_SET: &str = "Transaction outputs already in utxo set";
 const MAX_FEE_EXCEEDED: &str =
     "Fee exceeds maximum configured by user (e.g. -maxtxfee, maxfeerate)";
 
+/// The furthest target of a fee estimate (`spec/03b` WT-503).
+const ESTIMATE_TARGET_MAX: u32 = 1008;
+
+/// What Core's wallet asks the node for and stock rbitcoin has no call for: the options of the node, which the process is
+/// told of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NodeOptions {
+    /// `-dustrelayfee`, in satoshis per 1000 virtual bytes (`spec/03b` WT-470).
+    pub dust_relay_fee: i64,
+    /// `-limitancestorcount` and `-limitdescendantcount`.
+    pub limits: PackageLimits,
+}
+
+impl Default for NodeOptions {
+    fn default() -> Self {
+        Self {
+            dust_relay_fee: DUST_RELAY_TX_FEE,
+            limits: PackageLimits {
+                ancestors: DEFAULT_ANCESTOR_LIMIT,
+                descendants: DEFAULT_DESCENDANT_LIMIT,
+            },
+        }
+    }
+}
+
+impl NodeOptions {
+    /// Those of a process (`core:src/node/mempool_args.cpp:39-41`, `:85-91`). The launcher checked the amount.
+    pub fn of(options: &Options<'_>) -> Self {
+        let mut own = Self::default();
+        let fee = options.get("-dustrelayfee");
+        if let Some(fee) = fee.and_then(|text| parse_money(&text)) {
+            own.dust_relay_fee = fee;
+        }
+        // The conversion of a C++ integer to `unsigned int`.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let limit = |name| options.get_int(name).map(|value| value as u32);
+        if let Some(limit) = limit("-limitancestorcount") {
+            own.limits.ancestors = limit;
+        }
+        if let Some(limit) = limit("-limitdescendantcount") {
+            own.limits.descendants = limit;
+        }
+        own
+    }
+}
+
 /// What the node asks of its process.
 pub trait Process: Send + Sync {
     /// `initMessage`.
@@ -44,6 +98,7 @@ pub struct Node<C> {
     follower: Arc<Follower<C>>,
     process: Arc<dyn Process>,
     stopping: AtomicBool,
+    options: NodeOptions,
     /// Filters of the blocks that a rescan comes to next.
     filters: Mutex<HashMap<link::BlockHash, Option<BasicFilter>>>,
 }
@@ -62,6 +117,15 @@ fn malformed() -> ChainError {
     ChainError("the node sent something that is no transaction".to_owned())
 }
 
+/// An entry as the mini miner has it.
+fn mempool_tx(entry: &link::MempoolEntry) -> MempoolTx {
+    MempoolTx {
+        size: i64::try_from(entry.size).unwrap_or(i64::MAX),
+        modified_fee: entry.modified_fee,
+        parents: entry.depends.iter().map(convert::txid).collect(),
+    }
+}
+
 fn height_of(height: u32) -> Result<i32, ChainError> {
     i32::try_from(height).map_err(|_| ChainError("the node has no such height".to_owned()))
 }
@@ -74,8 +138,16 @@ impl<C: WalletChain + Send + Sync + 'static> Node<C> {
             follower,
             process,
             stopping: AtomicBool::new(false),
+            options: NodeOptions::default(),
             filters: Mutex::default(),
         }
+    }
+
+    /// The same with the node's options.
+    #[must_use]
+    pub fn with_options(mut self, options: NodeOptions) -> Self {
+        self.options = options;
+        self
     }
 
     /// Calls that take long end: `shutdownRequested` is true from now on.
@@ -174,6 +246,85 @@ impl<C: WalletChain + Send + Sync + 'static> Node<C> {
             .mempool_entries(&[convert::txid_to_link(txid)])
             .map_err(|e| away(&e))?;
         Ok(entries.into_iter().next().flatten())
+    }
+
+    /// What the mempool says of each of these that it has.
+    fn entries(&self, txids: &[Txid]) -> Result<BTreeMap<Txid, link::MempoolEntry>, ChainError> {
+        let mut out = BTreeMap::new();
+        for chunk in txids.chunks(ENTRIES_MAX) {
+            let wanted: Vec<link::Txid> = chunk.iter().map(convert::txid_to_link).collect();
+            let entries = self.chain.mempool_entries(&wanted).map_err(|e| away(&e))?;
+            for (txid, entry) in chunk.iter().zip(entries) {
+                if let Some(entry) = entry {
+                    out.insert(*txid, entry);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// The transactions of the clusters of these, which are in the mempool. `None` when there are more than `most`.
+    fn clusters(
+        &self,
+        txids: &BTreeSet<Txid>,
+        most: usize,
+    ) -> Result<Option<BTreeSet<Txid>>, ChainError> {
+        let mut all = BTreeSet::new();
+        for txid in txids {
+            if all.contains(txid) {
+                continue;
+            }
+            let cluster = self
+                .chain
+                .mempool_cluster(&convert::txid_to_link(txid))
+                .map_err(|e| away(&e))?;
+            all.extend(cluster.unwrap_or_default().iter().map(convert::txid));
+            if all.len() > most {
+                return Ok(None);
+            }
+        }
+        Ok(Some(all))
+    }
+
+    /// Core's `MiniMiner` of the mempool (`spec/04a` CC-113). It is made of several answers of the node. A transaction that
+    /// leaves the mempool between two of them needs no fee.
+    fn mini_miner(&self, outpoints: &[OutPoint]) -> Result<MiniMiner, ChainError> {
+        let txids: BTreeSet<Txid> = outpoints.iter().map(|outpoint| outpoint.txid).collect();
+        let txids: Vec<Txid> = txids.into_iter().collect();
+        let in_mempool: BTreeSet<Txid> = self.entries(&txids)?.into_keys().collect();
+        let mut spenders = BTreeMap::new();
+        let asked: Vec<OutPoint> = outpoints
+            .iter()
+            .filter(|outpoint| in_mempool.contains(&outpoint.txid))
+            .copied()
+            .collect();
+        for chunk in asked.chunks(COINS_MAX) {
+            let wanted: Vec<link::OutPoint> =
+                chunk.iter().map(convert::out_point_to_link).collect();
+            let answers = self.chain.spenders(&wanted).map_err(|e| away(&e))?;
+            for (outpoint, spender) in chunk.iter().zip(answers) {
+                if let Some(spender) = spender {
+                    spenders.insert(*outpoint, convert::txid(&spender));
+                }
+            }
+        }
+        let cluster = match self.clusters(&in_mempool, MAX_TRANSACTIONS)? {
+            Some(txids) => {
+                let txids: Vec<Txid> = txids.into_iter().collect();
+                let entries = self.entries(&txids)?.into_iter();
+                let cluster: Cluster = entries
+                    .map(|(txid, entry)| (txid, mempool_tx(&entry)))
+                    .collect();
+                Some(cluster)
+            }
+            None => None,
+        };
+        Ok(MiniMiner::new(
+            outpoints,
+            cluster.as_ref(),
+            &in_mempool,
+            &spenders,
+        ))
     }
 
     fn transactions(&self, txids: &[Txid]) -> Result<Vec<Option<Transaction>>, ChainError> {
@@ -569,9 +720,101 @@ impl<C: WalletChain + Send + Sync + 'static> Chain for Node<C> {
         })
     }
 
+    fn individual_bump_fees(
+        &self,
+        outpoints: &[OutPoint],
+        target: FeeRate,
+    ) -> Result<BTreeMap<OutPoint, i64>, ChainError> {
+        if outpoints.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        Ok(self.mini_miner(outpoints)?.bump_fees(target))
+    }
+
+    fn combined_bump_fee(
+        &self,
+        outpoints: &[OutPoint],
+        target: FeeRate,
+    ) -> Result<Option<i64>, ChainError> {
+        Ok(self.mini_miner(outpoints)?.total_bump_fees(target))
+    }
+
+    fn package_limits(&self) -> Result<PackageLimits, ChainError> {
+        Ok(self.options.limits)
+    }
+
+    /// `CheckPolicyLimits` (`core:src/txmempool.cpp:848-857`). The node says sizes in virtual bytes where Core adds up weights,
+    /// so a cluster within a few virtual bytes of the limit can be refused here and not there.
+    fn check_chain_limits(&self, tx: &Transaction) -> Result<Result<(), String>, ChainError> {
+        let parents: BTreeSet<Txid> = tx.inputs.iter().map(|input| input.prevout.txid).collect();
+        let parents: Vec<Txid> = parents.into_iter().collect();
+        let in_mempool: BTreeSet<Txid> = self.entries(&parents)?.into_keys().collect();
+        let policy = self.chain.policy().map_err(|e| away(&e))?;
+        let most = usize::try_from(policy.cluster_count).unwrap_or(usize::MAX);
+        let fits = match self.clusters(&in_mempool, most)? {
+            Some(cluster) if cluster.len() < most => {
+                let cluster: Vec<Txid> = cluster.into_iter().collect();
+                let own = u64::try_from(virtual_size_of(tx)).unwrap_or(u64::MAX);
+                let size = self
+                    .entries(&cluster)?
+                    .values()
+                    .fold(own, |sum, entry| sum.saturating_add(entry.size));
+                size <= policy.cluster_size
+            }
+            _ => false,
+        };
+        Ok(if fits {
+            Ok(())
+        } else {
+            Err("too many unconfirmed transactions in cluster".to_owned())
+        })
+    }
+
+    /// Core's estimators know no other targets either, and say that there is no estimate (`spec/03b` WT-502, WT-503).
+    fn fee_rate_estimate(
+        &self,
+        target: u32,
+        conservative: bool,
+    ) -> Result<Option<FeeRateEstimation>, ChainError> {
+        if !(1..=ESTIMATE_TARGET_MAX).contains(&target) {
+            return Ok(None);
+        }
+        let estimate = self
+            .chain
+            .fee_estimate(target, conservative)
+            .map_err(|e| away(&e))?;
+        Ok(estimate.rate.map(|fee_rate| FeeRateEstimation {
+            fee_rate,
+            returned_target: i32::try_from(estimate.blocks).unwrap_or(i32::MAX),
+        }))
+    }
+
+    fn maximum_fee_estimation_target_blocks(&self) -> Result<u32, ChainError> {
+        Ok(ESTIMATE_TARGET_MAX)
+    }
+
+    /// The node says the greater one of this and the relay fee. While that is the relay fee the mempool asks for nothing.
+    fn mempool_min_fee(&self) -> Result<i64, ChainError> {
+        let policy = self.chain.policy().map_err(|e| away(&e))?;
+        Ok(if policy.mempool_min_fee > policy.min_relay_fee {
+            policy.mempool_min_fee
+        } else {
+            0
+        })
+    }
+
     fn relay_min_fee(&self) -> Result<i64, ChainError> {
         let policy = self.chain.policy().map_err(|e| away(&e))?;
         Ok(policy.min_relay_fee)
+    }
+
+    fn relay_incremental_fee(&self) -> Result<i64, ChainError> {
+        let policy = self.chain.policy().map_err(|e| away(&e))?;
+        Ok(policy.incremental_relay_fee)
+    }
+
+    fn relay_dust_fee(&self) -> Result<i64, ChainError> {
+        Ok(self.options.dust_relay_fee)
     }
 
     fn have_pruned(&self) -> Result<bool, ChainError> {

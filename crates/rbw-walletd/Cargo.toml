@@ -13,6 +13,8 @@ workspace = true
 [dependencies]
 # The questions to `rbw-chain`.
 rbw-chainlink.workspace = true
+# Fee rates.
+rbw-coinselect.workspace = true
 # `LocaleIndependentAtoi`.
 rbw-coreutil.workspace = true
 # What the launcher says.

@@ -1,5 +1,6 @@
 use super::*;
 use crate::played::{PlayedNode, elsewhere, out, spend};
+use rbw_ipc::WalletOption;
 use rbw_keys::TxIn;
 use std::collections::HashSet;
 use std::sync::Mutex;
@@ -267,6 +268,125 @@ fn what_is_in_the_mempool() {
         node.is_rbf_opt_in(&signals),
         Ok(RbfState::ReplaceableBip125)
     );
+}
+
+#[test]
+fn what_a_spender_asks() {
+    let stage = Stage::new(1);
+    let node = &stage.node;
+    let rate = FeeRate::from_sat_per_kvb;
+    // Each has 100 virtual bytes and pays 10.
+    let parent = spend(&[elsewhere(1)], 1, 1);
+    let child = spend(&[out(&parent, 0)], 1, 2);
+    stage.played.submit(&parent);
+    stage.played.submit(&child);
+    let (of_parent, of_child) = (out(&parent, 0), out(&child, 0));
+    let fees = |outpoints: &[OutPoint], target| node.individual_bump_fees(outpoints, target);
+    assert_eq!(fees(&[], rate(1000)), Ok(BTreeMap::new()));
+    // What spends it already would be replaced.
+    assert_eq!(
+        fees(&[of_parent, elsewhere(9)], rate(1000)),
+        Ok(BTreeMap::from([(of_parent, 90), (elsewhere(9), 0)]))
+    );
+    assert_eq!(
+        fees(&[of_child], rate(1000)),
+        Ok(BTreeMap::from([(of_child, 180)]))
+    );
+    assert_eq!(
+        fees(&[of_child], rate(100)),
+        Ok(BTreeMap::from([(of_child, 0)]))
+    );
+    assert_eq!(
+        node.combined_bump_fee(&[of_child, elsewhere(9)], rate(1000)),
+        Ok(Some(180))
+    );
+
+    let limits = |count, size| {
+        stage.played.lock().policy = Some(link::Policy {
+            mempool_min_fee: 100,
+            min_relay_fee: 100,
+            incremental_relay_fee: 50,
+            cluster_count: count,
+            cluster_size: size,
+        });
+        let tx = spend(&[of_child, elsewhere(9)], 1, 3);
+        node.check_chain_limits(&tx).unwrap()
+    };
+    let own = u64::try_from(virtual_size_of(&spend(&[of_child, elsewhere(9)], 1, 3))).unwrap();
+    let too_many = Err("too many unconfirmed transactions in cluster".to_owned());
+    assert_eq!(limits(3, 200 + own), Ok(()));
+    assert_eq!(limits(2, 200 + own), too_many);
+    assert_eq!(limits(1, 200 + own), too_many);
+    assert_eq!(limits(3, 199 + own), too_many);
+
+    assert_eq!(node.relay_incremental_fee(), Ok(50));
+    // The relay fee is no floor of the mempool's own.
+    assert_eq!(node.mempool_min_fee(), Ok(0));
+    stage.played.lock().policy = None;
+    assert_eq!(node.mempool_min_fee(), Ok(200));
+
+    assert_eq!(node.maximum_fee_estimation_target_blocks(), Ok(1008));
+    assert_eq!(node.fee_rate_estimate(6, false), Ok(None));
+    stage.played.lock().estimate = Some(700);
+    for (target, conservative, fee_rate) in [
+        (0, false, None),
+        (1, false, Some(700)),
+        (1008, true, Some(1400)),
+        (1009, true, None),
+    ] {
+        assert_eq!(
+            node.fee_rate_estimate(target, conservative),
+            Ok(fee_rate.map(|fee_rate| FeeRateEstimation {
+                fee_rate,
+                returned_target: i32::try_from(target).unwrap(),
+            }))
+        );
+    }
+}
+
+#[test]
+fn the_nodes_options_come_with_the_process() {
+    let of = |given: &[(&str, &str)]| {
+        let given: Vec<WalletOption> = given
+            .iter()
+            .map(|(name, value)| WalletOption {
+                name: (*name).to_owned(),
+                value: value.as_bytes().to_vec(),
+            })
+            .collect();
+        NodeOptions::of(&Options(&given))
+    };
+    let (fee, limits) = (
+        3000,
+        PackageLimits {
+            ancestors: 25,
+            descendants: 25,
+        },
+    );
+    let expected = |dust_relay_fee, limits| NodeOptions {
+        dust_relay_fee,
+        limits,
+    };
+    assert_eq!(of(&[]), expected(fee, limits));
+    assert_eq!(of(&[]), NodeOptions::default());
+    assert_eq!(of(&[("-dustrelayfee", "0")]), expected(0, limits));
+    assert_eq!(of(&[("-dustrelayfee", "0.0001")]), expected(10_000, limits));
+    let limits = PackageLimits {
+        ancestors: 30,
+        descendants: 2,
+    };
+    assert_eq!(
+        of(&[
+            ("-limitancestorcount", "30"),
+            ("-limitdescendantcount", "2")
+        ]),
+        expected(fee, limits)
+    );
+
+    let stage = Stage::new(1);
+    let node = stage.node.with_options(expected(7, limits));
+    assert_eq!(node.relay_dust_fee(), Ok(7));
+    assert_eq!(node.package_limits(), Ok(limits));
 }
 
 #[test]

@@ -11,6 +11,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# Coin selection, fee rates, the random numbers of both.
+rbw-coinselect.workspace = true
 # Text of amounts, numbers and options as Core reads them.
 rbw-coreutil.workspace = true
 # Descriptors, their caches, signing providers.

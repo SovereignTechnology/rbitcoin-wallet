@@ -10,10 +10,11 @@
 //! the lock is not held, `core:src/wallet/wallet.cpp:1651-1659`). An implementation never calls back into the wallet from
 //! another method than that one.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
+use rbw_coinselect::FeeRate;
 use rbw_keys::transaction::OutPoint;
 use rbw_keys::{Transaction, TxOut, Txid};
 use rbw_walletdb::records::Locator;
@@ -143,6 +144,24 @@ pub struct Ancestry {
     pub ancestor_fees: i64,
 }
 
+/// What `getPackageLimits` answers (`core:src/node/interfaces.cpp:724-732`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PackageLimits {
+    /// `limit_ancestor_count`.
+    pub ancestors: u32,
+    /// `limit_descendant_count`.
+    pub descendants: u32,
+}
+
+/// A fee rate that a node expects to be enough: `FeeRateEstimation` (`core:src/util/fees.h:47-64`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FeeRateEstimation {
+    /// Satoshis per 1000 virtual bytes.
+    pub fee_rate: i64,
+    /// The target it is for.
+    pub returned_target: i32,
+}
+
 /// An output of the chain or the mempool: `Coin` (`core:src/coins.h`), as far as `findCoins` is used for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Coin {
@@ -250,8 +269,48 @@ pub trait Chain: Send + Sync {
     /// `getTransactionAncestry`.
     fn transaction_ancestry(&self, txid: &Txid) -> Result<Ancestry, ChainError>;
 
+    /// `calculateIndividualBumpFees`: what each output costs to get to a fee rate with its ancestors. Empty when it cannot be
+    /// calculated. [`crate::mini_miner`] calculates it.
+    fn individual_bump_fees(
+        &self,
+        outpoints: &[OutPoint],
+        target: FeeRate,
+    ) -> Result<BTreeMap<OutPoint, i64>, ChainError>;
+
+    /// `calculateCombinedBumpFee`: what they cost together. `None` when it cannot be calculated.
+    fn combined_bump_fee(
+        &self,
+        outpoints: &[OutPoint],
+        target: FeeRate,
+    ) -> Result<Option<i64>, ChainError>;
+
+    /// `getPackageLimits`: how many ancestors and descendants a transaction may have.
+    fn package_limits(&self) -> Result<PackageLimits, ChainError>;
+
+    /// `checkChainLimits`. The inner error is Core's text.
+    fn check_chain_limits(&self, tx: &Transaction) -> Result<Result<(), String>, ChainError>;
+
+    /// `getFeeRateEstimate`. `None` when there is none.
+    fn fee_rate_estimate(
+        &self,
+        target: u32,
+        conservative: bool,
+    ) -> Result<Option<FeeRateEstimation>, ChainError>;
+
+    /// `maximumFeeEstimationTargetBlocks`.
+    fn maximum_fee_estimation_target_blocks(&self) -> Result<u32, ChainError>;
+
+    /// `mempoolMinFee`, in satoshis per 1000 virtual bytes: zero while the mempool is not full.
+    fn mempool_min_fee(&self) -> Result<i64, ChainError>;
+
     /// `relayMinFee`, in satoshis per 1000 virtual bytes.
     fn relay_min_fee(&self) -> Result<i64, ChainError>;
+
+    /// `relayIncrementalFee`, in satoshis per 1000 virtual bytes.
+    fn relay_incremental_fee(&self) -> Result<i64, ChainError>;
+
+    /// `relayDustFee`, in satoshis per 1000 virtual bytes.
+    fn relay_dust_fee(&self) -> Result<i64, ChainError>;
 
     /// `havePruned`.
     fn have_pruned(&self) -> Result<bool, ChainError>;

@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
+use rbw_coinselect::FeeRate;
 use rbw_keys::hash::hash256;
 use rbw_keys::transaction::{MAX_SEQUENCE_NONFINAL, OutPoint};
 use rbw_keys::{Script, Transaction, TxIn, TxOut, Txid};
@@ -12,9 +13,11 @@ use rbw_walletdb::records::Locator;
 use rbw_walletdb::wallet_tx::BlockHash;
 
 use crate::chain::{
-    Ancestry, BlockInfo, Chain, ChainError, Coin, CommonAncestor, FoundBlock, Host, RbfState,
-    RemovalReason, TxBroadcast,
+    Ancestry, BlockInfo, Chain, ChainError, Coin, CommonAncestor, FeeRateEstimation, FoundBlock,
+    Host, PackageLimits, RbfState, RemovalReason, TxBroadcast,
 };
+use crate::mini_miner::{Cluster, MempoolTx, MiniMiner};
+use crate::policy::{DUST_RELAY_TX_FEE, virtual_size_of};
 use crate::wallet::Wallet;
 
 #[derive(Clone)]
@@ -50,6 +53,43 @@ struct Inner {
     refuse: Option<String>,
     broadcast: Vec<(Txid, TxBroadcast)>,
     messages: Vec<String>,
+    policy: Policy,
+}
+
+/// What the node is told, and what it expects.
+#[derive(Clone)]
+pub(crate) struct Policy {
+    pub(crate) mempool_min_fee: i64,
+    pub(crate) incremental_fee: i64,
+    pub(crate) dust_fee: i64,
+    pub(crate) limits: PackageLimits,
+    pub(crate) cluster_count: usize,
+    pub(crate) cluster_size: i64,
+    /// The estimate of each target and kind, satoshis per 1000 virtual bytes: `(target, conservative)`.
+    pub(crate) estimate: Option<fn(u32, bool) -> Option<i64>>,
+    /// There is no mini miner, as with too large a cluster.
+    pub(crate) no_bump_fees: bool,
+    /// The node is in its initial block download.
+    pub(crate) syncing: bool,
+}
+
+impl Default for Policy {
+    fn default() -> Self {
+        Self {
+            mempool_min_fee: 0,
+            incremental_fee: 100,
+            dust_fee: DUST_RELAY_TX_FEE,
+            limits: PackageLimits {
+                ancestors: 25,
+                descendants: 25,
+            },
+            cluster_count: 64,
+            cluster_size: 101_000,
+            estimate: None,
+            no_bump_fees: false,
+            syncing: false,
+        }
+    }
 }
 
 /// The chain.
@@ -158,6 +198,16 @@ impl PlayedChain {
 
     pub(crate) fn refuse(&self, text: &str) {
         self.lock().refuse = Some(text.to_owned());
+    }
+
+    /// Changes what the node is told and expects.
+    pub(crate) fn policy(&self, change: impl FnOnce(&mut Policy)) {
+        change(&mut self.lock().policy);
+    }
+
+    /// The transactions of the mempool.
+    pub(crate) fn mempool(&self) -> Vec<Transaction> {
+        self.lock().mempool.clone()
     }
 
     /// A block on the tip, whose coinbase pays 50 coins to the script.
@@ -342,6 +392,91 @@ fn info(block: &Block) -> BlockInfo<'_> {
 }
 
 impl Inner {
+    /// The mempool, as a mini miner has it.
+    fn entries(&self) -> Cluster {
+        let created: BTreeMap<Txid, &Transaction> = self
+            .active
+            .iter()
+            .flat_map(|hash| self.blocks[hash].txs.iter())
+            .chain(&self.mempool)
+            .map(|tx| (tx.txid(), tx))
+            .collect();
+        let pool: BTreeSet<Txid> = self.mempool.iter().map(Transaction::txid).collect();
+        self.mempool
+            .iter()
+            .map(|tx| {
+                let txid = tx.txid();
+                let paid: i64 = tx.outputs.iter().map(|out| out.value).sum();
+                let spent: Option<i64> = tx
+                    .inputs
+                    .iter()
+                    .map(|input| {
+                        let parent = created.get(&input.prevout.txid)?;
+                        Some(parent.outputs.get(input.prevout.index as usize)?.value)
+                    })
+                    .sum();
+                // Where the inputs are not known a thousand.
+                let fee = spent.map_or(1000, |spent| spent - paid);
+                let entry = MempoolTx {
+                    size: virtual_size_of(tx),
+                    modified_fee: fee,
+                    parents: tx
+                        .inputs
+                        .iter()
+                        .map(|input| input.prevout.txid)
+                        .filter(|parent| pool.contains(parent))
+                        .collect(),
+                };
+                (txid, entry)
+            })
+            .collect()
+    }
+
+    /// The transactions that are connected with these.
+    fn cluster(entries: &Cluster, from: &BTreeSet<Txid>) -> BTreeSet<Txid> {
+        let mut all: BTreeSet<Txid> = from
+            .iter()
+            .filter(|txid| entries.contains_key(txid))
+            .copied()
+            .collect();
+        loop {
+            let before = all.len();
+            for (txid, entry) in entries {
+                if all.contains(txid) {
+                    all.extend(entry.parents.iter().copied());
+                } else if entry.parents.iter().any(|parent| all.contains(parent)) {
+                    all.insert(*txid);
+                }
+            }
+            if all.len() == before {
+                return all;
+            }
+        }
+    }
+
+    fn mini_miner(&self, outpoints: &[OutPoint]) -> MiniMiner {
+        let entries = self.entries();
+        let wanted: BTreeSet<Txid> = outpoints
+            .iter()
+            .map(|outpoint| outpoint.txid)
+            .filter(|txid| entries.contains_key(txid))
+            .collect();
+        let txids = Self::cluster(&entries, &wanted);
+        let mut cluster = entries;
+        cluster.retain(|txid, _| txids.contains(txid));
+        let spenders = self
+            .mempool
+            .iter()
+            .flat_map(|tx| {
+                let txid = tx.txid();
+                tx.inputs.iter().map(move |input| (input.prevout, txid))
+            })
+            .filter(|(prevout, _)| outpoints.contains(prevout))
+            .collect();
+        let cluster = (!self.policy.no_bump_fees).then_some(&cluster);
+        MiniMiner::new(outpoints, cluster, &wanted, &spenders)
+    }
+
     fn is_active(&self, block: &Block) -> bool {
         usize::try_from(block.height)
             .ok()
@@ -618,16 +753,97 @@ impl Chain for PlayedChain {
     }
 
     fn transaction_ancestry(&self, txid: &Txid) -> Result<Ancestry, ChainError> {
-        Ok(if self.is_in_mempool(txid)? {
-            Ancestry {
-                ancestors: 1,
-                cluster_count: 1,
-                ancestor_size: 100,
-                ancestor_fees: 1000,
+        let inner = self.ask()?;
+        let entries = inner.entries();
+        if !entries.contains_key(txid) {
+            return Ok(Ancestry::default());
+        }
+        let mut ancestors = BTreeSet::from([*txid]);
+        let mut left = vec![*txid];
+        while let Some(next) = left.pop() {
+            for parent in &entries[&next].parents {
+                if ancestors.insert(*parent) {
+                    left.push(*parent);
+                }
             }
-        } else {
-            Ancestry::default()
+        }
+        let size: i64 = ancestors.iter().map(|one| entries[one].size).sum();
+        let cluster = Inner::cluster(&entries, &BTreeSet::from([*txid]));
+        Ok(Ancestry {
+            ancestors: ancestors.len() as u64,
+            cluster_count: cluster.len() as u64,
+            ancestor_size: u64::try_from(size).unwrap(),
+            ancestor_fees: ancestors.iter().map(|one| entries[one].modified_fee).sum(),
         })
+    }
+
+    fn individual_bump_fees(
+        &self,
+        outpoints: &[OutPoint],
+        target: FeeRate,
+    ) -> Result<BTreeMap<OutPoint, i64>, ChainError> {
+        Ok(self.ask()?.mini_miner(outpoints).bump_fees(target))
+    }
+
+    fn combined_bump_fee(
+        &self,
+        outpoints: &[OutPoint],
+        target: FeeRate,
+    ) -> Result<Option<i64>, ChainError> {
+        Ok(self.ask()?.mini_miner(outpoints).total_bump_fees(target))
+    }
+
+    fn package_limits(&self) -> Result<PackageLimits, ChainError> {
+        Ok(self.ask()?.policy.limits)
+    }
+
+    fn check_chain_limits(&self, tx: &Transaction) -> Result<Result<(), String>, ChainError> {
+        let inner = self.ask()?;
+        let entries = inner.entries();
+        let parents = tx.inputs.iter().map(|input| input.prevout.txid).collect();
+        let cluster = Inner::cluster(&entries, &parents);
+        let size: i64 = cluster.iter().map(|txid| entries[txid].size).sum();
+        let policy = &inner.policy;
+        Ok(
+            if cluster.len() < policy.cluster_count
+                && size + virtual_size_of(tx) <= policy.cluster_size
+            {
+                Ok(())
+            } else {
+                Err("too many unconfirmed transactions in cluster".to_owned())
+            },
+        )
+    }
+
+    fn fee_rate_estimate(
+        &self,
+        target: u32,
+        conservative: bool,
+    ) -> Result<Option<FeeRateEstimation>, ChainError> {
+        let estimate = self.ask()?.policy.estimate;
+        Ok(estimate
+            .and_then(|estimate| estimate(target, conservative))
+            .map(|fee_rate| FeeRateEstimation {
+                fee_rate,
+                returned_target: i32::try_from(target).unwrap(),
+            }))
+    }
+
+    fn maximum_fee_estimation_target_blocks(&self) -> Result<u32, ChainError> {
+        drop(self.ask()?);
+        Ok(1008)
+    }
+
+    fn mempool_min_fee(&self) -> Result<i64, ChainError> {
+        Ok(self.ask()?.policy.mempool_min_fee)
+    }
+
+    fn relay_incremental_fee(&self) -> Result<i64, ChainError> {
+        Ok(self.ask()?.policy.incremental_fee)
+    }
+
+    fn relay_dust_fee(&self) -> Result<i64, ChainError> {
+        Ok(self.ask()?.policy.dust_fee)
     }
 
     fn relay_min_fee(&self) -> Result<i64, ChainError> {
@@ -656,8 +872,7 @@ impl Chain for PlayedChain {
     }
 
     fn is_initial_block_download(&self) -> Result<bool, ChainError> {
-        drop(self.ask()?);
-        Ok(false)
+        Ok(self.ask()?.policy.syncing)
     }
 
     fn shutdown_requested(&self) -> bool {

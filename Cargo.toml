@@ -50,6 +50,7 @@ publish = false
 rbw-args = { path = "crates/rbw-args" }
 rbw-chain = { path = "crates/rbw-chain" }
 rbw-chainlink = { path = "crates/rbw-chainlink" }
+rbw-coinselect = { path = "crates/rbw-coinselect" }
 rbw-coreutil = { path = "crates/rbw-coreutil" }
 rbw-descriptor = { path = "crates/rbw-descriptor" }
 rbw-edge-conformance = { path = "crates/rbw-edge-conformance" }

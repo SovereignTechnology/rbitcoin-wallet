@@ -10,6 +10,7 @@ fallible-streaming-iterator
 libsqlite3-sys
 linux-raw-sys
 rbw-chainlink
+rbw-coinselect
 rbw-coreutil
 rbw-descriptor
 rbw-ipc

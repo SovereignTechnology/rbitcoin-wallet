@@ -21,7 +21,7 @@ use rbw_worker::Call;
 
 use crate::follow::{FollowError, Follower};
 use crate::host::{Clock, Host, engine_log, give_up, mock_time};
-use crate::node::Node;
+use crate::node::{Node, NodeOptions};
 
 /// How often it is looked whether something is due. Core's scheduler wakes up when it is.
 const TICK: Duration = Duration::from_secs(1);
@@ -158,11 +158,9 @@ impl<C: WalletChain + Send + Sync + 'static> Engine<C> {
     ) -> Result<Self, String> {
         let no_thread = |error: std::io::Error| format!("cannot start a thread: {error}");
         let follower = Arc::new(Follower::new(Arc::clone(&chain)));
-        let node = Arc::new(Node::new(
-            chain,
-            Arc::clone(&follower),
-            Arc::<Host>::clone(&host),
-        ));
+        let node = Node::new(chain, Arc::clone(&follower), Arc::<Host>::clone(&host));
+        let options = NodeOptions::of(&rbw_wallet::wallet::Options(&config.options));
+        let node = Arc::new(node.with_options(options));
         let process = Arc::new(Process::new(
             config,
             Arc::<Node<C>>::clone(&node),

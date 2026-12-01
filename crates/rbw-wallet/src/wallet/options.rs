@@ -81,6 +81,10 @@ pub struct WalletArgs {
     pub broadcast: bool,
     /// `-walletcrosschain`, which `AttachChain` reads (`core:src/wallet/wallet.cpp:3240`).
     pub cross_chain: bool,
+    /// `-avoidpartialspends`, which `CCoinControl()` reads (`core:src/wallet/coincontrol.cpp:10-13`).
+    pub avoid_partial_spends: bool,
+    /// `-walletrejectlongchains`, which coin selection reads (`core:src/wallet/spend.cpp:881`, `:1424`).
+    pub reject_long_chains: bool,
 }
 
 impl Default for WalletArgs {
@@ -102,6 +106,8 @@ impl Default for WalletArgs {
             notify_tx_changed: false,
             broadcast: true,
             cross_chain: false,
+            avoid_partial_spends: false,
+            reject_long_chains: true,
         }
     }
 }
@@ -251,6 +257,12 @@ impl WalletArgs {
         }
         if let Some(value) = options.get_bool("-walletcrosschain") {
             args.cross_chain = value;
+        }
+        if let Some(value) = options.get_bool("-avoidpartialspends") {
+            args.avoid_partial_spends = value;
+        }
+        if let Some(value) = options.get_bool("-walletrejectlongchains") {
+            args.reject_long_chains = value;
         }
         Ok(Ok(args))
     }

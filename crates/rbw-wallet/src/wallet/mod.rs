@@ -36,6 +36,7 @@ use crate::error::WalletError;
 use crate::transaction::{TxState, WalletTx};
 
 pub mod book;
+mod commit;
 mod create;
 mod crypt;
 pub mod keys;
@@ -45,6 +46,7 @@ mod sign;
 mod sync;
 mod txs;
 
+pub use commit::{CommitDetails, ReserveDestination};
 pub use create::{CreateOptions, Failure, FileOptions, Status};
 pub use keys::{HdKeyFilter, Manager};
 pub use options::{Options, WalletArgs, fee_rate_string, format_money, parse_money};
