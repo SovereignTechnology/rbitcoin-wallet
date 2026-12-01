@@ -19,9 +19,11 @@ rbw-descriptor.workspace = true
 rbw-keys.workspace = true
 # The PSBT whose inputs a manager finds keys for.
 rbw-psbt.workspace = true
+# Signing, with the keys that a manager finds.
+rbw-sign.workspace = true
 # The records of a wallet file and the batches that write them.
 rbw-walletdb.workspace = true
-# getrandom(2), for the test signature that shows a decrypted key to be the right one.
+# getrandom(2), for the test signature that shows a decrypted key to be the right one, and for MuSig2 nonces.
 rustix = { workspace = true, features = ["rand"] }
 # Wiping keys, passphrases and the buffers they pass through.
 zeroize.workspace = true

@@ -14,9 +14,12 @@ rbw-descriptor
 rbw-ipc
 rbw-json
 rbw-keys
+rbw-miniscript
 rbw-psbt
 rbw-rpc-model
 rbw-rpc-util
+rbw-script
+rbw-sign
 rbw-spkm
 rbw-wallet
 rbw-walletdb

@@ -425,6 +425,7 @@ dependencies = [
  "rbw-descriptor",
  "rbw-json",
  "rbw-keys",
+ "rbw-miniscript",
  "rbw-psbt",
  "rbw-script",
 ]
@@ -438,6 +439,7 @@ dependencies = [
  "rbw-descriptor",
  "rbw-keys",
  "rbw-psbt",
+ "rbw-sign",
  "rbw-walletdb",
  "rustix",
  "zeroize",

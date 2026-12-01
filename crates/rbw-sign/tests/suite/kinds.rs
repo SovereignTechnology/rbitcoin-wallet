@@ -52,6 +52,21 @@ pub const LEAVES: &[&str] = &[
     "tr($H,{{pk($0),pk($1)},pk($2)})",
 ];
 
+/// Miniscripts whose conditions are met by signatures alone, of P2WSH and of leaves.
+pub const MINISCRIPTS: &[&str] = &[
+    "wsh(and_v(v:pk($0),pk($1)))",
+    "wsh(or_d(pk($0),pkh($1)))",
+    "wsh(or_i(and_v(v:pkh($0),pkh($1)),pk($2)))",
+    "wsh(thresh(2,pk($0),s:pk($1),s:pk($2)))",
+    "wsh(and_v(v:multi(2,$0,$1,$2),pk($0)))",
+    "sh(wsh(andor(pk($0),pk($1),pk($2))))",
+    "tr($H,and_v(v:pk($0),pk($1)))",
+    "tr($H,multi_a(2,$0,$1,$2))",
+    "tr($H,sortedmulti_a(1,$0,$1))",
+    "tr($H,{pk($0),and_v(v:pkh($1),pk($2))})",
+    "tr($H,or_d(pk($0),pkh($1)))",
+];
+
 const H: &str = "50929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0";
 
 /// A descriptor's text with private keys, or with public ones.
@@ -88,7 +103,12 @@ pub fn all_kinds(texts: &[&str]) -> (Transaction, Coins, FlatSigningProvider) {
 }
 
 fn texts() -> Vec<&'static str> {
-    KINDS.iter().chain(LEAVES).copied().collect()
+    KINDS
+        .iter()
+        .chain(LEAVES)
+        .chain(MINISCRIPTS)
+        .copied()
+        .collect()
 }
 
 #[test]
@@ -158,7 +178,7 @@ fn one_by_one() {
         let elements = transaction.inputs[0].witness.len();
         if LEAVES.contains(&text) {
             assert_eq!(elements, 3, "{text}");
-        } else if text.contains("tr(") {
+        } else if KINDS.contains(&text) && text.contains("tr(") {
             assert_eq!(elements, 1, "{text}");
         }
     }

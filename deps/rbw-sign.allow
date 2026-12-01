@@ -7,6 +7,7 @@ bitcoin_hashes
 rbw-coreutil
 rbw-descriptor
 rbw-keys
+rbw-miniscript
 rbw-psbt
 rbw-script
 rbw-sign

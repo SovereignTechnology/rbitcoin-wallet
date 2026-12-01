@@ -1186,51 +1186,107 @@ fn messages() {
     assert_eq!(SigningError::SigningFailed.to_string(), "Sign failed");
 }
 
-/// What waits for `rbw-sign` says so.
+/// `SignTransaction` and `FillPSBT` sign for the manager's own scripts, of every type, and for no other.
 #[test]
-fn signing_is_not_built() {
+fn signing() {
     let wallet = TestWallet::new();
-    let manager = wallet
-        .generate(&master(15), OutputType::Bech32, false, 2)
-        .expect("generated");
-    let script = script_for_destination(&bip84(&master(15), 0));
-    let coin = TxOut {
-        value: 1000,
-        script_pub_key: script,
-    };
-    let mut transaction = Transaction {
-        inputs: vec![TxIn::default()],
-        outputs: vec![coin.clone()],
-        ..Transaction::default()
-    };
-    let coins = BTreeMap::from([(OutPoint::default(), coin.clone())]);
-    let mut errors = BTreeMap::new();
-    let before = transaction.clone();
-    assert!(!manager.sign_transaction(&wallet, &mut transaction, &coins, 1, &mut errors));
-    assert_eq!(
-        errors,
-        BTreeMap::from([(0, "Signing is not built yet".to_owned())])
-    );
-    assert!(transaction == before);
+    for output_type in [
+        OutputType::Legacy,
+        OutputType::P2shSegwit,
+        OutputType::Bech32,
+        OutputType::Bech32m,
+    ] {
+        let manager = wallet
+            .generate(&master(15), output_type, false, 2)
+            .expect("generated");
+        let other = wallet
+            .generate(&master(16), output_type, false, 2)
+            .expect("generated");
+        let script = manager
+            .get_script_pub_keys()
+            .into_iter()
+            .next()
+            .expect("a script");
+        let funding = Transaction {
+            inputs: vec![TxIn::default()],
+            outputs: vec![TxOut {
+                value: 1000,
+                script_pub_key: script,
+            }],
+            ..Transaction::default()
+        };
+        let coin = funding.outputs.first().expect("an output").clone();
+        let prevout = OutPoint {
+            txid: funding.txid(),
+            index: 0,
+        };
+        let unsigned = Transaction {
+            inputs: vec![TxIn {
+                prevout,
+                ..TxIn::default()
+            }],
+            outputs: vec![coin.clone()],
+            ..Transaction::default()
+        };
+        let coins = BTreeMap::from([(prevout, coin.clone())]);
 
-    let mut psbt = PartiallySignedTransaction::new(&transaction, PsbtVersion::V0);
-    let options = PsbtFillOptions::default();
-    let fill = |psbt: &mut PartiallySignedTransaction| {
-        let data = precompute_psbt_data(psbt).expect("data");
-        manager.fill_psbt(&wallet, psbt, &data, &options)
-    };
-    // No output to spend is known.
-    assert_eq!(fill(&mut psbt), Ok(0));
-    let input = psbt.inputs.first_mut().expect("an input");
-    input.non_witness_utxo = Some(Arc::new(Transaction::default()));
-    assert_eq!(fill(&mut psbt), Err(PsbtError::MissingInputs));
-    let input = psbt.inputs.first_mut().expect("an input");
-    input.non_witness_utxo = None;
-    input.witness_utxo = coin;
-    assert_eq!(fill(&mut psbt), Err(PsbtError::Unsupported));
-    let input = psbt.inputs.first_mut().expect("an input");
-    input.final_script_witness = vec![vec![1]];
-    assert_eq!(fill(&mut psbt), Ok(0));
+        // What a PSBT without a hash type is signed with.
+        let hash_type = i32::from(output_type != OutputType::Bech32m);
+        // Another manager leaves an error, which the right one takes away.
+        let mut transaction = unsigned.clone();
+        let mut errors = BTreeMap::new();
+        assert!(!other.sign_transaction(&wallet, &mut transaction, &coins, hash_type, &mut errors));
+        assert_eq!(errors.len(), 1);
+        assert!(transaction == unsigned);
+        assert!(manager.sign_transaction(
+            &wallet,
+            &mut transaction,
+            &coins,
+            hash_type,
+            &mut errors
+        ));
+        assert!(errors.is_empty());
+
+        let data_of = |psbt: &PartiallySignedTransaction| precompute_psbt_data(psbt).expect("data");
+        let fill = |manager: &DescriptorScriptPubKeyMan,
+                    psbt: &mut PartiallySignedTransaction,
+                    options| {
+            let data = data_of(psbt);
+            manager.fill_psbt(&wallet, psbt, &data, &options)
+        };
+        let mut psbt = PartiallySignedTransaction::new(&unsigned, PsbtVersion::V2);
+        // No output to spend is known.
+        assert_eq!(fill(&manager, &mut psbt, PsbtFillOptions::default()), Ok(0));
+        psbt.inputs.first_mut().expect("an input").non_witness_utxo =
+            Some(Arc::new(Transaction::default()));
+        assert_eq!(
+            fill(&manager, &mut psbt, PsbtFillOptions::default()),
+            Err(PsbtError::MissingInputs)
+        );
+        psbt.inputs.first_mut().expect("an input").non_witness_utxo =
+            Some(Arc::new(funding.clone()));
+        assert_eq!(fill(&other, &mut psbt, PsbtFillOptions::default()), Ok(0));
+        // Without signing: where the keys come from.
+        let update = PsbtFillOptions {
+            sign: false,
+            ..PsbtFillOptions::default()
+        };
+        assert_eq!(fill(&manager, &mut psbt, update), Ok(1));
+        let input = psbt.inputs.first().expect("an input");
+        assert!(!input.is_signed() && input.partial_sigs.is_empty());
+        let origins = input.hd_keypaths.len() + input.tap_bip32_paths.len();
+        assert_eq!(origins, 1);
+        let output = psbt.outputs.first().expect("an output");
+        assert_eq!(output.hd_keypaths.len() + output.tap_bip32_paths.len(), 1);
+        assert_eq!(fill(&manager, &mut psbt, PsbtFillOptions::default()), Ok(1));
+        let input = psbt.inputs.first().expect("an input");
+        assert!(input.is_signed());
+        // It is the same signature, and what is signed is not signed again.
+        let signed = transaction.inputs.first().expect("an input");
+        assert!(input.final_script_sig == signed.script_sig);
+        assert!(input.final_script_witness == signed.witness);
+        assert_eq!(fill(&manager, &mut psbt, PsbtFillOptions::default()), Ok(0));
+    }
 }
 
 /// A wallet in a file: made, encrypted, closed, opened by the load, unlocked and used.

@@ -14,9 +14,6 @@
 //!
 //! # What is not built
 //!
-//! * **The call into `rbw-sign`.** `SignTransaction` and `FillPSBT` find the keys and stop there; the module [`signing`] says
-//!   where. `SignMessage` is whole.
-//! * The MuSig2 secret nonces of a manager (`core:src/wallet/scriptpubkeyman.h:297-309`), which come with `rbw-sign`.
 //! * `ExternalSignerScriptPubKeyMan`. It is another type that implements [`ScriptPubKeyMan`]: it has a
 //!   [`DescriptorScriptPubKeyMan`] and answers with it, but for `FillPSBT`.
 //! * `LegacyDataSPKM`, migration.

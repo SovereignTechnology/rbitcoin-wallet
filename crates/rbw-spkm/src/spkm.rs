@@ -9,6 +9,7 @@ use rbw_keys::sighash::PrecomputedTransactionData;
 use rbw_keys::signature_data::SignatureData;
 use rbw_keys::{Destination, OutPoint, Script, SecretBytes, Transaction, TxOut};
 use rbw_psbt::{PartiallySignedTransaction, PsbtError};
+use rbw_sign::InputError;
 use rbw_walletdb::error::DatabaseError;
 use rbw_walletdb::records::DescriptorId;
 use rbw_walletdb::wallet_batch::WalletBatch;
@@ -223,7 +224,7 @@ pub trait ScriptPubKeyMan: Send + Sync {
         _transaction: &mut Transaction,
         _coins: &BTreeMap<OutPoint, TxOut>,
         _sighash_type: i32,
-        _errors: &mut BTreeMap<usize, String>,
+        _errors: &mut BTreeMap<usize, InputError>,
     ) -> bool {
         false
     }

@@ -16,6 +16,7 @@ mod common;
 mod dummies;
 mod inputs;
 mod kinds;
+mod miniscript;
 mod multisig_tests;
 mod musig2;
 mod psbt_tests;

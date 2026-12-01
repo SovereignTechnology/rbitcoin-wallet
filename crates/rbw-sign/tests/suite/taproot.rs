@@ -143,8 +143,7 @@ fn signatures_that_are_there() {
     assert!(data.script_witness == signed.script_witness);
 }
 
-/// Leaves that are no tapscript, and scripts that are not `<key> OP_CHECKSIG`, are not satisfied. The third and the last of
-/// these are miniscripts, which Core satisfies; they are not built yet.
+/// Leaves that are no tapscript, or no miniscript, are not satisfied, nor is one without a signature, which is malleable.
 #[test]
 fn other_leaves() {
     let [internal, a] = keys(0x7467);
@@ -162,7 +161,7 @@ fn other_leaves() {
     for (leaf, version, signed) in [
         (leaf(&a).as_bytes().to_vec(), LEAF_TAPSCRIPT, true),
         (leaf(&a).as_bytes().to_vec(), 0xc2, false),
-        (verify_leaf.as_bytes().to_vec(), LEAF_TAPSCRIPT, false),
+        (verify_leaf.as_bytes().to_vec(), LEAF_TAPSCRIPT, true),
         (vec![], LEAF_TAPSCRIPT, false),
         (vec![0x51], LEAF_TAPSCRIPT, false),
     ] {

@@ -232,8 +232,7 @@ pub(super) fn get_address_info(request: &Request<'_>) -> Outcome {
     put(&mut result, "ismine", Value::bool(mine));
     match &provider {
         Some(provider) => {
-            let inferred = infer_descriptor(&script, provider, st.params)
-                .map_err(|_| WalletError::Internal("Miniscript is not built"))?;
+            let inferred = infer_descriptor(&script, provider, st.params);
             let solvable = inferred.is_solvable();
             put(&mut result, "solvable", Value::bool(solvable));
             if solvable {

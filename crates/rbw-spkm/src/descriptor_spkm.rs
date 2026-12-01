@@ -4,7 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use rbw_descriptor::signing_provider::SigningProvider;
-use rbw_descriptor::{DescriptorCache, FlatSigningProvider, OutputType, key_for_destination};
+use rbw_descriptor::{
+    DescriptorCache, FlatSigningProvider, MuSig2SecNonces, OutputType, key_for_destination,
+};
 use rbw_keys::sighash::PrecomputedTransactionData;
 use rbw_keys::signature_data::SignatureData;
 use rbw_keys::{
@@ -12,6 +14,7 @@ use rbw_keys::{
     SecretString, Transaction, TxOut, extract_destination, script_for_destination,
 };
 use rbw_psbt::{PartiallySignedTransaction, PsbtError};
+use rbw_sign::InputError;
 use rbw_walletdb::flags::WalletFlags;
 use rbw_walletdb::load::LoadedDescriptor;
 use rbw_walletdb::records::DescriptorId;
@@ -44,6 +47,8 @@ struct State {
     keypool_size: i64,
     descriptor: WalletDescriptor,
     signing_providers: BTreeMap<i32, FlatSigningProvider>,
+    /// `m_musig2_secnonces`: in memory only.
+    musig2_sec_nonces: MuSig2SecNonces,
     undo: Option<Undo>,
 }
 
@@ -93,6 +98,7 @@ impl State {
             keypool_size,
             descriptor,
             signing_providers: BTreeMap::new(),
+            musig2_sec_nonces: MuSig2SecNonces::new(),
             undo: None,
         }
     }
@@ -610,10 +616,7 @@ impl State {
     }
 
     /// `GetSigningProvider` for an index (`core:src/wallet/scriptpubkeyman.cpp:1304-1334`), with private keys if there is a wallet to
-    /// decrypt them.
-    ///
-    /// **Not built: the MuSig2 secret nonces** (`core:src/wallet/scriptpubkeyman.cpp:1328-1330`). The manager will have the map, and
-    /// put it into the provider here, when `rbw-sign` has the type.
+    /// decrypt them. The MuSig2 secret nonces are in it then, also without a `musig()`: a participant's key can be here.
     fn signing_provider(
         &mut self,
         index: i32,
@@ -635,6 +638,7 @@ impl State {
                 &self.key_provider(storage),
                 &mut out,
             );
+            out.musig2_sec_nonces = Some(self.musig2_sec_nonces.clone());
         }
         Some(out)
     }
@@ -1285,7 +1289,7 @@ impl ScriptPubKeyMan for DescriptorScriptPubKeyMan {
         transaction: &mut Transaction,
         coins: &BTreeMap<OutPoint, TxOut>,
         sighash_type: i32,
-        errors: &mut BTreeMap<usize, String>,
+        errors: &mut BTreeMap<usize, InputError>,
     ) -> bool {
         crate::signing::sign_transaction(self, storage, transaction, coins, sighash_type, errors)
     }

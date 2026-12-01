@@ -114,7 +114,7 @@ command and the wallet's name, runs it.
 
 ## 4. W6a (`rbw-spkm`)
 
-A library on `rbw-keys`, `rbw-descriptor`, `rbw-psbt` and `rbw-walletdb`; `rbw-wallet` is built on it. The files
+A library on `rbw-keys`, `rbw-descriptor`, `rbw-psbt`, `rbw-sign` and `rbw-walletdb`; `rbw-wallet` is built on it. The files
 `scriptpubkeyman.cpp`, `crypter.cpp` and the descriptor half of `walletutil.cpp` that section 3 lists are its modules, as is
 Core's bitsliced AES (`core:src/crypto/ctaes/ctaes.c`), so that no cipher crate is needed. There are no legacy managers.
 
@@ -128,9 +128,9 @@ read, and the wallet takes them afterwards. `signing`: the search for keys of `S
 reference to its wallet: each function that needs one takes a `&dyn WalletStorage`. What a manager calls there runs with
 the manager's lock held, so it must not call the manager.
 
-**Not built.** The calls into `rbw-sign`: until they are, `sign_transaction` answers false with a text for each input, and
-`fill_psbt` an error as soon as an input has to be signed (`signing`, the module `gap`). MuSig2 secret nonces, which need a
-type of `rbw-sign`. `ExternalSignerScriptPubKeyMan`, which would be another type with the trait `ScriptPubKeyMan`.
+**Signing.** `sign_transaction` and `fill_psbt` sign with `rbw-sign`. A manager keeps the MuSig2 secret nonces of its providers.
+
+**Not built.** `ExternalSignerScriptPubKeyMan`, which would be another type with the trait `ScriptPubKeyMan`.
 
 Core 32.1 has no `AddKey`, `AddCryptedKey`, `SetCache`, `SetupDescriptorGeneration` or `AddDescriptorKey` any more: keys and cache come with
 `LoadFromStorage`, a new descriptor with `GenerateNewSingleSig` or `CreateFromImport`.

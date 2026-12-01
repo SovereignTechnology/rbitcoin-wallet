@@ -1269,9 +1269,8 @@ shows one in a `Debug`.
   unknown redeem script is looked for among scripts that may be empty; the hash type that was asked for stays in a PSBT
   whose signatures have another one; a taproot input that is signed is not complete to `DataFromTransaction`, which has no
   outputs, and keeps its witness all the same; finalizing leaves the MuSig2 fields.
-- Miniscript joins in `src/miniscript.rs`: `satisfy_witness_script` and `satisfy_tapscript`, asked after the templates, which
-  answer that they cannot. The second knows `<key> OP_CHECKSIG`, the leaf of `pk(KEY)`, so that `tr()` with such leaves
-  signs today. The module says what each question of Core's satisfier is here.
+- Miniscript is `src/miniscript.rs`: `satisfy_witness_script` and `satisfy_tapscript`, asked after the templates, with Core's
+  `WshSatisfier` and `TapSatisfier` over `rbw-miniscript` (S29).
 - For the wallet (M1): `DUMMY_SIGNATURE_CREATOR` and `DUMMY_MAXIMUM_SIGNATURE_CREATOR` with `produce_signature` and a
   provider that has scripts and public keys give an input's size; `lib.rs` has the example. `transaction_weight` and
   `virtual_transaction_size` are beside them. `SignTransaction` of the wallet asks each of its providers in turn with

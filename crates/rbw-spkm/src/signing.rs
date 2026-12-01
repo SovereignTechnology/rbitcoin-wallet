@@ -13,6 +13,8 @@ use rbw_keys::{
     Destination, KeyId, OutPoint, PubKey, Script, Transaction, TxOut, script_for_destination,
 };
 use rbw_psbt::{PartiallySignedTransaction, PsbtError, PsbtInput};
+use rbw_sign::{InputError, SignOptions, sign_psbt_input, update_psbt_output};
+use rustix::rand::{GetRandomFlags, getrandom};
 
 use crate::descriptor_spkm::DescriptorScriptPubKeyMan;
 use crate::storage::WalletStorage;
@@ -69,7 +71,7 @@ pub(crate) fn sign_transaction(
     transaction: &mut Transaction,
     coins: &BTreeMap<OutPoint, TxOut>,
     sighash_type: i32,
-    errors: &mut BTreeMap<usize, String>,
+    errors: &mut BTreeMap<usize, InputError>,
 ) -> bool {
     let mut keys = FlatSigningProvider::default();
     for coin in coins.values() {
@@ -77,7 +79,11 @@ pub(crate) fn sign_transaction(
             keys.merge(coin_keys);
         }
     }
-    gap::sign_transaction(transaction, &keys, coins, sighash_type, errors)
+    let options = SignOptions {
+        sighash_type,
+        random: Some(&fill_random),
+    };
+    rbw_sign::sign_transaction(transaction, &keys, coins, options, errors)
 }
 
 /// `SignMessage` of the manager (`core:src/wallet/scriptpubkeyman.cpp:1360-1376`).
@@ -126,7 +132,14 @@ pub(crate) fn fill_psbt(
             /* hide_secret */ !options.sign,
             /* hide_origin */ !options.bip32_derivs,
         );
-        match gap::sign_psbt_input(&hiding, psbt, index, data, options) {
+        let options = rbw_sign::PsbtFillOptions {
+            sign: options.sign,
+            sighash_type: options.sighash_type,
+            finalize: options.finalize,
+            bip32_derivs: options.bip32_derivs,
+            random: Some(&fill_random),
+        };
+        match sign_psbt_input(&hiding, psbt, index, Some(data), &options, None) {
             Ok(()) | Err(PsbtError::Incomplete) => {}
             Err(error) => return Err(error),
         }
@@ -147,7 +160,7 @@ pub(crate) fn fill_psbt(
                 /* hide_secret */ true,
                 /* hide_origin */ !options.bip32_derivs,
             );
-            gap::update_psbt_output(&hiding, psbt, index);
+            update_psbt_output(&hiding, psbt, index);
         }
     }
     Ok(signed)
@@ -199,48 +212,7 @@ fn keys_for_input(
     keys
 }
 
-/// **Not built: the three calls into `rbw-sign`**, the port of `core:src/script/sign.cpp` and of the signing part of
-/// `core:src/psbt.cpp`. Each function here is one call there, with the same arguments. Until then nothing is signed and
-/// nothing is put into a PSBT, and every caller is told so.
-mod gap {
-    use super::{
-        BTreeMap, FlatSigningProvider, HidingSigningProvider, OutPoint, PartiallySignedTransaction,
-        PrecomputedTransactionData, PsbtError, PsbtFillOptions, Transaction, TxOut,
-    };
-
-    /// The text of an input that is not signed. Ours.
-    const NOT_BUILT: &str = "Signing is not built yet";
-
-    /// `SignTransaction` (`core:src/script/sign.cpp:1025-1091`).
-    pub(super) fn sign_transaction(
-        transaction: &mut Transaction,
-        _keys: &FlatSigningProvider,
-        _coins: &BTreeMap<OutPoint, TxOut>,
-        _sighash_type: i32,
-        errors: &mut BTreeMap<usize, String>,
-    ) -> bool {
-        for index in 0..transaction.inputs.len() {
-            errors.insert(index, NOT_BUILT.to_owned());
-        }
-        false
-    }
-
-    /// `SignPSBTInput` (`core:src/psbt.cpp:643-758`).
-    pub(super) fn sign_psbt_input(
-        _keys: &HidingSigningProvider<'_>,
-        _psbt: &mut PartiallySignedTransaction,
-        _index: usize,
-        _data: &PrecomputedTransactionData,
-        _options: &PsbtFillOptions,
-    ) -> Result<(), PsbtError> {
-        Err(PsbtError::Unsupported)
-    }
-
-    /// `UpdatePSBTOutput` (`core:src/psbt.cpp:597-620`).
-    pub(super) fn update_psbt_output(
-        _keys: &HidingSigningProvider<'_>,
-        _psbt: &mut PartiallySignedTransaction,
-        _index: usize,
-    ) {
-    }
+/// The random bytes of a MuSig2 nonce, which Core's `CreateMuSig2Nonce` draws itself.
+fn fill_random(bytes: &mut [u8; 32]) -> bool {
+    getrandom(bytes.as_mut_slice(), GetRandomFlags::empty()) == Ok(32)
 }

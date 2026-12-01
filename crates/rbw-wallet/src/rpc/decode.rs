@@ -62,8 +62,7 @@ fn script_to_asm(script: &Script, decode_sighash: bool) -> String {
 fn script_to_value(st: &Storage, script: &Script) -> Result<Value, WalletError> {
     let mut out = Value::object();
     put(&mut out, "asm", Value::str(script_to_asm(script, false)));
-    let descriptor = infer_descriptor(script, &FlatSigningProvider::new(), st.params)
-        .map_err(|_| WalletError::Internal("Miniscript is not built"))?;
+    let descriptor = infer_descriptor(script, &FlatSigningProvider::new(), st.params);
     put(
         &mut out,
         "desc",

@@ -43,11 +43,6 @@
 //! Core's wallet estimates from descriptors (`MaxSatisfactionWeight`, `spec/03a` 6.7) and uses the dummies for what it has
 //! no descriptor for and for the size of a PSBT.
 //!
-//! # What is not built
-//!
-//! Miniscript. A witness script that is no template, and a tapscript that is not `<key> OP_CHECKSIG`, are not satisfied:
-//! they come out as scripts that cannot be signed. The module `miniscript` is where it joins.
-//!
 //! # What differs from Core
 //!
 //! * The random bytes of a MuSig2 nonce come from the caller ([`SignOptions::random`]); this crate draws none.

@@ -1,8 +1,8 @@
 //! `core:src/test/psbt_tests.cpp`: `update_psbt_output_*`. The other cases are in `rbw-psbt`.
-//!
-//! Not ported: `update_psbt_output_miniscript_timelock`, which needs miniscript.
 
 use rbw_coreutil::hex_str;
+use rbw_keys::destination::{Destination, script_for_destination};
+use rbw_keys::hash::sha256;
 use rbw_keys::solver::script_for_raw_pub_key;
 use rbw_keys::{Key, PubKey, Script, Transaction, TxIn, TxOut, XOnlyPubKey};
 use rbw_psbt::{PartiallySignedTransaction, PsbtOutput, PsbtVersion};
@@ -86,6 +86,16 @@ fn update_psbt_output_witness_script() {
     let test = OutputTest::new("wsh(pk(<KEY>))");
     for output in test.all() {
         assert!(output.witness_script == script_for_raw_pub_key(&test.pub_key));
+        assert!(output.hd_keypaths.contains_key(&test.pub_key));
+    }
+}
+
+#[test]
+fn update_psbt_output_miniscript_timelock() {
+    let test = OutputTest::new("wsh(and_v(v:pk(<KEY>),older(144)))");
+    for output in test.all() {
+        let hash = sha256(output.witness_script.as_bytes());
+        assert!(script_for_destination(&Destination::WitnessV0ScriptHash(hash)) == test.script);
         assert!(output.hd_keypaths.contains_key(&test.pub_key));
     }
 }
