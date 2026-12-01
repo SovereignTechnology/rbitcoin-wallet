@@ -15,9 +15,7 @@
 //!    identity, `rbw_ipc::BUILD_IDENTITY` (LA-210, LA-217).
 //! 5. `edge_config`, with the node's socket and health address (LA-067).
 //! 6. `listeners_bound` or `init_error`. On `init_error` the edge's text is the init error (LA-011).
-//! 7. The cookie file (LA-212), Core's lines about the credentials (`core:src/httprpc.cpp:248-337`), and
-//!    the line Core logs when its start is done, `init message: Done loading`
-//!    (`core:src/init.cpp:2411`, `core:src/noui.cpp:52-55`).
+//! 7. The cookie file (LA-212) and Core's lines about the credentials (`core:src/httprpc.cpp:248-337`).
 //!
 //! A request to shut down that arrives at step 1 or 2 ends the start there (`Shutdown requested.
 //! Exiting.`, LA-008). One that arrives during steps 3 to 6, a signal or the edge's `stop_requested`
@@ -35,6 +33,12 @@
 //! (LA-066, LA-067); `stop_requested` is a request to shut down like SIGTERM (LA-009); `warning` is
 //! one `debug.log` line (LA-007). The end of the edge or of its channel, a frame that cannot be decoded
 //! and a message out of place are an unexpected child exit (LA-008, LA-210, LA-213).
+//!
+//! The first `node_serving` is followed by the line Core logs when its start is done, `init message: Done
+//! loading` (`core:src/init.cpp:2411`, `core:src/noui.cpp:52-55`). Core logs it once no call answers `-28`
+//! any more (`core:src/init.cpp:2409`); here a call that needs the node answers `-28` until the node
+//! serves (TR-071), and a client that waits for the line calls at once
+//! (`core:test/functional/rpc_users.py:125-132`).
 //!
 //! # Stopping (LA-010)
 //!
@@ -412,6 +416,8 @@ pub struct ManagedChildren {
     node: ManagedNode,
     edge: Option<Edge>,
     cookie: Option<WrittenCookie>,
+    /// Whether Core's `Done loading` line is logged.
+    done_loading: bool,
 }
 
 /// What one wait during the bring-up gave.
@@ -573,7 +579,6 @@ impl ManagedChildren {
         for (level, line) in &auth_log {
             context.log(*level, line);
         }
-        context.log(Level::Info, b"init message: Done loading");
         Ok(true)
     }
 
@@ -596,6 +601,10 @@ impl ManagedChildren {
                 Ok(Some(Message::NodeServing)) => {
                     context.log(Level::Info, SERVING_LINE);
                     self.node.node_serving();
+                    // Once: the node may stop serving and serve again (LA-067).
+                    if !std::mem::replace(&mut self.done_loading, true) {
+                        context.log(Level::Info, b"init message: Done loading");
+                    }
                 }
                 // LA-009: as SIGTERM; the edge has written its reply.
                 Ok(Some(Message::StopRequested)) => return Ok(()),

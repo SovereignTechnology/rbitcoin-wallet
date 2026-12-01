@@ -43,6 +43,12 @@ set = { ENABLE_IPC = true }
 client = "ours"
 set = { ENABLE_EXTERNAL_SIGNER = true }
 
+# Our `help` lists `getzmqnotifications` (`spec/02-rpc-overlay.toml`), as a Core built with ZMQ does, so a test
+# that compares the listing with the configuration needs it declared. No notification is published.
+[profile.zmq-rpc]
+client = "ours"
+set = { ENABLE_ZMQ = true }
+
 [profile.zmq]
 client = "ours"
 set = { ENABLE_ZMQ = true }

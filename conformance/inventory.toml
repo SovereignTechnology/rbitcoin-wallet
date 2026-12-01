@@ -666,7 +666,7 @@ reason = "not-yet"
 gate = "G-a"
 milestone = "M1"
 nodepin_needs = "`test_empty_response_body` expects an error text of the newer `bitcoin-cli`; the 32.1 client reports a timeout instead"
-needs = "gate G-a runs it with no wallet compiled in and the stock client; whole at M1: wallet encryption"
+needs = "gate G-a runs it with no wallet compiled in and the stock client; whole at M1: wallet encryption; blocked by the node: line 247 starts with `-i2psam` and no I2P router, where the node exits (`rbitcoin:crates/rbitcoin-node/src/run.rs:869-873`) and Core retries (`core:src/net.cpp:3273-3300`)"
 
 [[test]]
 name = "interface_gui.py"
@@ -1760,10 +1760,11 @@ name = "rpc_help.py"
 upstream = "rpc-dialect"
 trees = ["v32_1", "nodepin"]
 same = true
+profile = "zmq-rpc"
 status = "skip"
 reason = "not-yet"
 gate = "G-a"
-note = "the front's own `help`; needs `ENABLE_ZMQ=true` in the test configuration for the Zmq category"
+note = "the front's own `help`; profile `zmq-rpc`: the listing has Core's Zmq category"
 
 [[test]]
 name = "rpc_invalid_address_message.py"

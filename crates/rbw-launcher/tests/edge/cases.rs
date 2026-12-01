@@ -987,6 +987,49 @@ fn norpccookiefile_writes_no_cookie() {
     launcher.stop().stopped_cleanly();
 }
 
+/// `init message: Done loading` is Core's last line of a start, after which no call answers `-28`
+/// (`core:src/init.cpp:2409-2411`): it waits for a node that serves, and is logged once.
+/// `core:test/functional/rpc_users.py:125-132` calls the moment it sees the line.
+#[test]
+fn done_loading_is_logged_when_the_node_serves() {
+    let sandbox = Sandbox::new("done-loading");
+    NodeScript {
+        rpc_delay: Duration::from_millis(2500),
+        ..NodeScript::default()
+    }
+    .on("getblockcount", Answer::result("7"))
+    .write_to(&sandbox.node_dir())
+    .unwrap();
+    let mut launcher = sandbox.start(&[]);
+    launcher.wait_for("the cookie", |run| {
+        run.log()
+            .contains("Using random cookie authentication.\n")
+            .then_some(())
+    });
+    let auth = cookie(&sandbox.net());
+    let auth = (auth.0.as_str(), auth.1.as_str());
+    let (status, body) = call(launcher.port, auth, "getblockcount");
+    assert_eq!(status, 500, "{body}");
+    assert!(body.contains("\"code\":-28"), "{body}");
+    assert!(
+        !launcher.log().contains("Done loading"),
+        "{}",
+        launcher.log()
+    );
+    launcher.wait_ready();
+    let (status, body) = call(launcher.port, auth, "getblockcount");
+    assert_eq!(
+        (status, body.as_str()),
+        (200, "{\"result\":7,\"error\":null,\"id\":1}\n")
+    );
+    let log = launcher.log();
+    let serving = log.find("The edge reports that the node serves\n").unwrap();
+    assert!(serving < log.find("init message: Done loading\n").unwrap());
+    launcher.stop().stopped_cleanly();
+    let log = read(&sandbox.net().join("debug.log"));
+    assert_eq!(log.matches("Done loading").count(), 1, "{log}");
+}
+
 // ----------------------------------------------------------------------- start errors (LA-008, LA-011)
 
 /// The launcher's own texts for the RPC options, before any child is started

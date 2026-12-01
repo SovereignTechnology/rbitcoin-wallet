@@ -39,7 +39,7 @@ These are the drafter's choices where the plan is silent. Each needs the owner's
 | D13 | Conformance mode is a separate build (`rbw-launcher-conformance`), not a flag or variable in the shipped binary. | "Never in the product" (plan) is then checkable on the release binary. |
 | D14 | The launcher is the only writer of `settings.json`. The GUI sends changes over an inherited control descriptor; `rbw-walletd` sends load-on-startup changes over its broker socket. | Core writes the file from one process (`core:src/common/args.cpp:485-503`); we have three. |
 | D15 | Default datadir: `${XDG_DATA_HOME:-$HOME/.local/share}/<product>`. An unset `HOME` is a start error, not Core's `/.bitcoin`. | Plan: never default to `~/.bitcoin`. |
-| D16 | "Initialization complete" (the `-daemonwait` token, `-startupnotify`) is the moment the edge's warmup ends (`01-transport.md` TR-070): edge bound, startup wallets loaded and, when the node is serving, attached. A node still catching up does not delay it; calls that need the node answer `-28` per TR-071. | Core's moment is the end of `AppInitMain`, after wallets load and warmup ends (`core:src/init.cpp:2409`, `:2425`); Core does not wait for sync either. |
+| D16 | "Initialization complete" (the `-daemonwait` token, `-startupnotify`) is the moment the edge's warmup ends (`01-transport.md` TR-070): edge bound, startup wallets loaded and, when the node is serving, attached. A node still catching up does not delay it; calls that need the node answer `-28` per TR-071. The log line `init message: Done loading` is not this moment: it follows the first `node_serving` (LA-211). | Core's moment is the end of `AppInitMain`, after wallets load and warmup ends (`core:src/init.cpp:2409`, `:2425`); Core does not wait for sync either. |
 | D17 | The node's log goes to `<net datadir>/rbitcoin/node.log`, not into `debug.log`, outside conformance mode. | Its lines are its own dialect (`rbitcoin:docs/core-functional.md:286-296`); mixing them misleads greps. |
 | D18 | An explicit `-datadir` that holds a real Core's chain data is accepted with a warning; it is never the default. | The plan forbids the default only; wallets there are governed by `05`. |
 | D19 | A GUI that did not start the launcher cannot change shared options while the launcher runs (LA-186). | Keeps D14 without a network-reachable settings writer. |
@@ -1225,7 +1225,10 @@ and the table of messages. Here: what the launcher does with it, and in which or
   as soon as it has sent it, so the launcher MUST read what is left in the channel before it takes the exit for an
   unexpected one; the edge's text
   is the one Core shows its user, `Unable to start HTTP server. See debug log for details.`, and the reason is in
-  the edge's log lines (`01` TR-001). Afterwards `node_serving` is logged (LA-067), `stop_requested` starts
+  the edge's log lines (`01` TR-001). Afterwards `node_serving` is logged (LA-067), and after the first one the
+  launcher MUST log Core's `init message: Done loading` (`core:src/init.cpp:2409-2411`), not before: a client
+  that waits for that line calls at once (`core:test/functional/rpc_users.py:125-132`, which met `-28` in the
+  first lab run); `stop_requested` starts
   LA-010 (LA-009), and `warning` becomes one `debug.log` line at warning level with nothing on stderr (LA-007,
   D9). *Verified by:* `test/functional/interface_rpc.py`, `test/functional/feature_shutdown.py`, the launcher's
   spawn tests.

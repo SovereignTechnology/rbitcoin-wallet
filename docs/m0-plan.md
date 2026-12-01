@@ -887,3 +887,11 @@ real node or Core's test framework.)
   beside it and no listener.
 - Not run: the real `rbitcoin-node`, Core's Python tests (the first lab run, `conformance/harness/lab_gate.sh`). The
   framework waits 60 s for an exit (risk E6).
+- First lab run (2026-12-01, at `d68abc2`, the stock node at the pin): the twelve tests of G-a on Core v32.1's tree,
+  nine green (`feature_help`, `feature_includeconf`, `feature_shutdown`, `feature_uacomment`, `interface_rpc`,
+  `rpc_named_arguments`, `rpc_uptime`, `rpc_whitelist`, `tool_rpcauth`). `rpc_users`: the launcher logged `init
+  message: Done loading` before the node served; it now follows the first `node_serving` (LA-211). `rpc_help`: the
+  listing has Core's Zmq category and the test configuration did not declare it; profile `zmq-rpc` does.
+  `interface_bitcoin_cli`: green up to line 247, where it starts with `-i2psam` and no I2P router; the node exits
+  there and Core retries, so it waits for the node. E6 is settled: the node's orderly stop on regtest takes under a
+  second. Rows become `run` after three green runs (CF-022); each start took about 1.2 s, probably the edge's probe interval of one second.
