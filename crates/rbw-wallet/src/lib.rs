@@ -4,6 +4,9 @@
 
 pub mod chain;
 pub mod error;
+pub mod process;
+pub mod receive;
+pub mod rpc;
 pub mod transaction;
 pub mod wallet;
 
@@ -12,4 +15,5 @@ pub mod wallet;
 mod played;
 
 pub use error::WalletError;
+pub use process::{Launcher, Process, ProcessConfig};
 pub use wallet::Wallet;

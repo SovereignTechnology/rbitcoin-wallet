@@ -451,9 +451,13 @@ dependencies = [
  "rbw-coreutil",
  "rbw-descriptor",
  "rbw-ipc",
+ "rbw-json",
  "rbw-keys",
+ "rbw-rpc-model",
+ "rbw-rpc-util",
  "rbw-spkm",
  "rbw-walletdb",
+ "rbw-worker",
  "zeroize",
 ]
 

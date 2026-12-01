@@ -421,6 +421,7 @@ pub fn scan_for_wallet_transactions(
                 if first_error.is_ok() {
                     first_error = state.tx_added_to_mempool(st, tx);
                 }
+                state.touches(tx)
             })?;
             first_error
         })?;

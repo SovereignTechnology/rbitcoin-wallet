@@ -797,11 +797,15 @@ impl State {
             .any(|input| self.txos.contains_key(&input.prevout))
     }
 
+    /// An output of a transaction of the wallet, whose ever it is.
+    pub fn output(&self, output: &OutPoint) -> Option<&TxOut> {
+        let index = usize::try_from(output.index).ok()?;
+        self.txs.get(&output.txid)?.tx().outputs.get(index)
+    }
+
     /// `IsMine(COutPoint)` (`core:src/wallet/wallet.cpp:1712-1723`).
     pub fn is_mine_output(&self, st: &Storage, output: &OutPoint) -> bool {
-        self.txs
-            .get(&output.txid)
-            .and_then(|tx| tx.tx().outputs.get(usize::try_from(output.index).ok()?))
+        self.output(output)
             .is_some_and(|out| st.is_mine(&out.script_pub_key))
     }
 

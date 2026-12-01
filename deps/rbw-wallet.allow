@@ -1,6 +1,6 @@
 # The crates behind `rbw-wallet`, the wallet itself: keys, the wallet file and what the RPCs say (spec/06 SE-061), checked by
 # tools/check-deps.sh against `cargo tree -e normal -p rbw-wallet`. It adds no third-party crate to those of `rbw-spkm`,
-# `rbw-walletdb` and `rbw-ipc`, whose lists say what they are for.
+# `rbw-walletdb`, `rbw-ipc` and `rbw-worker`, whose lists say what they are for.
 bitcoin-consensus-encoding
 bitcoin-internals
 bitcoin_hashes
@@ -15,10 +15,13 @@ rbw-ipc
 rbw-json
 rbw-keys
 rbw-psbt
+rbw-rpc-model
+rbw-rpc-util
 rbw-spkm
 rbw-wallet
 rbw-walletdb
 rbw-walletdir
+rbw-worker
 rusqlite
 rustix
 secp256k1

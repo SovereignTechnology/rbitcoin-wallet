@@ -284,10 +284,11 @@ pub trait Chain: Send + Sync {
     /// `old_tip`.
     fn wait_for_notifications_if_tip_changed(&self, old_tip: &BlockHash) -> Result<(), ChainError>;
 
-    /// `requestMempoolTransactions`: gives every transaction of the mempool to `deliver`, which asks the chain in turn.
+    /// `requestMempoolTransactions`: gives every transaction of the mempool to `deliver`, which asks the chain in turn. It is called
+    /// with the wallet's lock held, and answers what [`Wallet::touches`] says of the transaction once the wallet has seen it.
     fn request_mempool_transactions(
         &self,
-        deliver: &mut dyn FnMut(&Transaction),
+        deliver: &mut dyn FnMut(&Transaction) -> bool,
     ) -> Result<(), ChainError>;
 
     /// `hasAssumedValidChain`. The node has no snapshots (`spec/04a` CC-119).

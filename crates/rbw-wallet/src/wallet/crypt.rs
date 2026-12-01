@@ -72,10 +72,36 @@ impl State {
 }
 
 impl Wallet {
-    /// `Lock`.
-    pub fn lock_keys(&self) -> bool {
+    /// `Lock`, until `walletpassphrase` is called.
+    pub fn lock_until_passphrase(&self) {
         let _relock = self.relock_guard();
-        self.lock().storage.lock_keys()
+        let mut guard = self.lock();
+        let (st, state) = guard.split();
+        st.lock_keys();
+        state.relock_time = 0;
+        state.relock_at = None;
+    }
+
+    /// What `walletpassphrase` has Core's scheduler do (`core:src/wallet/rpc/encrypt.cpp:95-113`): locks the keys when their time is over. The
+    /// clock is the steady one, as the scheduler's is.
+    pub fn relock_if_due(&self) {
+        let due = |state: &State| {
+            state
+                .relock_at
+                .is_some_and(|at| at <= self.host.steady_millis())
+        };
+        // A rescan holds the other lock for as long as it goes on.
+        if !due(&self.lock().state) {
+            return;
+        }
+        let _relock = self.relock_guard();
+        let mut guard = self.lock();
+        let (st, state) = guard.split();
+        if due(state) {
+            st.lock_keys();
+            state.relock_time = 0;
+            state.relock_at = None;
+        }
     }
 
     /// `m_relock_mutex`, held. Before `cs_wallet`.
@@ -118,7 +144,10 @@ impl Wallet {
         if !self.is_flag_set(WalletFlags::DESCRIPTORS) {
             return Err(WalletError::internal("Not a descriptor wallet"));
         }
-        if self.lock().storage.has_encryption_keys() {
+        let _relock = self.relock_guard();
+        let mut guard = self.lock();
+        let (st, state) = guard.split();
+        if st.has_encryption_keys() {
             return Ok(false);
         }
         let mut plain = zeroize::Zeroizing::new(vec![0; WALLET_CRYPTO_KEY_SIZE]);
@@ -141,9 +170,6 @@ impl Wallet {
             master_key.derive_iterations
         ));
 
-        let _relock = self.relock_guard();
-        let mut guard = self.lock();
-        let (st, state) = guard.split();
         let id = st
             .master_keys
             .borrow()
@@ -196,10 +222,10 @@ impl Wallet {
 
     /// `ChangeWalletPassphrase` (`core:src/wallet/wallet.cpp:647-677`).
     pub fn change_passphrase(&self, old: &[u8], new: &[u8]) -> Result<bool, WalletError> {
-        let was_locked = self.lock().storage.is_locked();
         let _relock = self.relock_guard();
         let mut guard = self.lock();
         let (st, state) = guard.split();
+        let was_locked = st.is_locked();
         st.lock_keys();
         let master_keys: Vec<(u32, MasterKey)> = st
             .master_keys

@@ -674,10 +674,12 @@ impl Chain for PlayedChain {
 
     fn request_mempool_transactions(
         &self,
-        deliver: &mut dyn FnMut(&Transaction),
+        deliver: &mut dyn FnMut(&Transaction) -> bool,
     ) -> Result<(), ChainError> {
         let mempool = self.ask()?.mempool.clone();
-        mempool.iter().for_each(deliver);
+        for tx in &mempool {
+            deliver(tx);
+        }
         Ok(())
     }
 }

@@ -48,6 +48,7 @@ pub use create::{CreateOptions, Failure, FileOptions, Status};
 pub use keys::{HdKeyFilter, Manager};
 pub use options::{Options, WalletArgs, fee_rate_string, format_money, parse_money};
 pub use scan::{RescanReserver, ScanResult, ScanStatus};
+pub use txs::{SpendType, UpdateTx};
 
 /// `COINBASE_MATURITY` (`core:src/consensus/consensus.h:19`).
 pub const COINBASE_MATURITY: i32 = 100;
@@ -356,6 +357,8 @@ pub struct State {
     next_resend: i64,
     /// `nRelockTime`.
     pub relock_time: i64,
+    /// When the keys are locked again, by the steady clock in milliseconds.
+    pub relock_at: Option<u64>,
 }
 
 impl fmt::Debug for Shared {
@@ -474,6 +477,7 @@ impl Wallet {
             last_block_processed_height: -1,
             next_resend,
             relock_time: 0,
+            relock_at: None,
         };
         Self {
             shared,

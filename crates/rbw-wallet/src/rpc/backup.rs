@@ -1,0 +1,454 @@
+//! `core:src/wallet/rpc/backup.cpp`, without pruned funds and `restorewallet`.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use rbw_descriptor::{Descriptor, FlatSigningProvider, parse};
+use rbw_json::Value;
+use rbw_keys::{KeyId, PubKey};
+use rbw_rpc_model::{RpcError, RpcErrorCode};
+use rbw_rpc_util::{descriptor_error, parse_descriptor_range, put};
+use rbw_spkm::{ScriptPubKeyMan, WalletDescriptor};
+use rbw_walletdb::flags::WalletFlags;
+
+use super::util::{ensure_unlocked, flag, label_from_value, push, push_warnings};
+use super::{Fail, Outcome, Request, error};
+use crate::chain::{TIMESTAMP_WINDOW, TxBroadcast};
+use crate::error::WalletError;
+use crate::wallet::scan::{RescanReserver, rescan_from_time};
+use crate::wallet::{State, Storage};
+
+/// `GetImportTimestamp` (`core:src/wallet/rpc/backup.cpp:133-145`).
+fn import_timestamp(data: &Value, now: i64) -> Result<i64, Fail> {
+    let wrong = |text: String| error(RpcErrorCode::TypeError, text);
+    if !data.exists("timestamp") {
+        return Err(wrong("Missing required timestamp field for key".to_owned()));
+    }
+    let timestamp = data.find_value("timestamp");
+    if timestamp.is_num() {
+        return Ok(timestamp.get_int::<i64>()?);
+    }
+    if timestamp.is_str() && timestamp.get_str_bytes()? == b"now" {
+        return Ok(now);
+    }
+    Err(wrong(format!(
+        "Expected number or \"now\" timestamp value for key. got type {}",
+        timestamp.vtype().name()
+    )))
+}
+
+fn refused(text: &str) -> Fail {
+    error(RpcErrorCode::WalletError, text)
+}
+
+fn invalid(text: &str) -> Fail {
+    error(RpcErrorCode::InvalidParameter, text)
+}
+
+/// The text of a descriptor that a caller gave. It goes back to nobody else.
+fn descriptor_text(data: &Value) -> Result<&str, Fail> {
+    Ok(data.find_value("desc").get_str()?)
+}
+
+/// What a descriptor is imported with.
+struct Import<'a> {
+    text: &'a str,
+    active: bool,
+    label: &'a [u8],
+    timestamp: i64,
+    /// Start, end and next index.
+    range: (i64, i64, i64),
+    keys: FlatSigningProvider,
+}
+
+/// A position as a descriptor holds it. Core's conversion wraps.
+fn position(value: i64) -> Result<i32, WalletError> {
+    i32::try_from(value).map_err(|_| WalletError::Internal("A range of a descriptor is too large"))
+}
+
+/// The body of `ProcessDescriptorImport` (`core:src/wallet/rpc/backup.cpp:147-314`).
+fn import(
+    st: &Storage,
+    state: &mut State,
+    data: &Value,
+    timestamp: i64,
+    warnings: &mut Vec<String>,
+) -> Result<(), Fail> {
+    if !data.exists("desc") {
+        return Err(invalid("Descriptor not found."));
+    }
+    let text = descriptor_text(data)?;
+    let active = data.exists("active") && data.find_value("active").get_bool()?;
+    let label = label_from_value(data.find_value("label"))?;
+
+    let mut keys = FlatSigningProvider::new();
+    let parsed =
+        parse(text, st.params, &mut keys, true).map_err(|error| descriptor_error(&error))?;
+    let first = parsed
+        .first()
+        .ok_or(WalletError::Internal("A descriptor was parsed to none"))?;
+    let mut internal = None;
+    if data.exists("internal") {
+        if parsed.len() > 1 {
+            return Err(error(
+                RpcErrorCode::InvalidAddressOrKey,
+                "Cannot have multipath descriptor while also specifying 'internal'",
+            ));
+        }
+        internal = Some(data.find_value("internal").get_bool()?);
+    }
+
+    let ranged = first.is_range();
+    let mut range = (0, 1, 0);
+    if !ranged && data.exists("range") {
+        return Err(invalid(
+            "Range should not be specified for an un-ranged descriptor",
+        ));
+    }
+    if ranged {
+        let (start, end) = if data.exists("range") {
+            let (low, high) = parse_descriptor_range(data.find_value("range"))?;
+            (i64::from(low), i64::from(high).saturating_add(1))
+        } else {
+            warnings.push("Range not given, using default keypool range".to_owned());
+            (0, st.args.keypool_size)
+        };
+        range = (start, end, start);
+        if data.exists("next_index") {
+            let next = data.find_value("next_index").get_int::<i64>()?;
+            if next < start || next >= end {
+                return Err(invalid("next_index is out of range"));
+            }
+            range.2 = next;
+        }
+    }
+    if active && !ranged {
+        return Err(invalid("Active descriptors must be ranged"));
+    }
+    if data.exists("label") {
+        if parsed.len() > 1 {
+            return Err(invalid("Multipath descriptors should not have a label"));
+        }
+        if ranged {
+            return Err(invalid("Ranged descriptors should not have a label"));
+        }
+        if internal == Some(true) {
+            return Err(invalid("Internal addresses should not have a label"));
+        }
+    }
+    if active && !first.is_single_type() {
+        return Err(refused("Combo descriptors cannot be set to active"));
+    }
+    if st.is_flag_set(WalletFlags::DISABLE_PRIVATE_KEYS) && !keys.keys.is_empty() {
+        return Err(refused(
+            "Cannot import private keys to a wallet with private keys disabled",
+        ));
+    }
+
+    let import = Import {
+        text,
+        active,
+        label,
+        timestamp,
+        range,
+        keys,
+    };
+    let count = parsed.len();
+    for (index, descriptor) in parsed.into_iter().enumerate() {
+        let internal = match count {
+            2 => index == 1,
+            _ => internal == Some(true),
+        };
+        import_one(st, state, descriptor, &import, internal, warnings)?;
+    }
+    Ok(())
+}
+
+/// One descriptor of a text.
+fn import_one(
+    st: &Storage,
+    state: &mut State,
+    descriptor: Descriptor,
+    import: &Import<'_>,
+    internal: bool,
+    warnings: &mut Vec<String>,
+) -> Result<(), Fail> {
+    let keys = &import.keys;
+    descriptor
+        .expand(0, keys, &mut FlatSigningProvider::new(), None)
+        .ok_or_else(|| {
+            refused("Cannot expand descriptor. Probably because of hardened derivations without private keys provided")
+        })?;
+    warnings.extend(descriptor.warnings());
+    let no_private_keys = st.is_flag_set(WalletFlags::DISABLE_PRIVATE_KEYS);
+    if !no_private_keys {
+        if keys.keys.is_empty() {
+            return Err(refused(
+                "Cannot import descriptor without private keys to a wallet with private keys enabled",
+            ));
+        }
+        if !descriptor.have_private_keys(keys) {
+            warnings.push(
+                "Not all private keys provided. Some wallet functionality may return unexpected errors"
+                    .to_owned(),
+            );
+        }
+    }
+    if !descriptor.has_scripts() {
+        if no_private_keys {
+            return Err(refused(
+                "Cannot import unused() to wallet without private keys enabled",
+            ));
+        }
+        if state.key(st, &only_key(&descriptor)?)?.is_some() {
+            return Err(refused(
+                "Cannot import an unused() descriptor when its private key is already in the wallet",
+            ));
+        }
+    }
+    let output_type = descriptor.output_type();
+    let creation_time = u64::try_from(import.timestamp)
+        .map_err(|_| WalletError::Internal("A time is before 1970"))?;
+    let (start, end, next) = import.range;
+    let descriptor = WalletDescriptor::new(
+        descriptor.into(),
+        creation_time,
+        position(start)?,
+        position(end)?,
+        position(next)?,
+    );
+    let manager = state
+        .add_wallet_descriptor(st, &descriptor, keys, import.label, internal)?
+        .map_err(|text| {
+            refused(&format!(
+                "Could not add descriptor '{}': {text}",
+                import.text
+            ))
+        })?;
+    match (import.active, output_type) {
+        (true, Some(kind)) => {
+            state.add_active_script_pub_key_man(st, manager.get_id(), kind, internal)?;
+        }
+        (true, None) => {
+            warnings.push("Unknown output type, cannot set descriptor to active.".to_owned())
+        }
+        (false, Some(kind)) => {
+            state.deactivate_script_pub_key_man(st, manager.get_id(), kind, internal)?;
+        }
+        (false, None) => {}
+    }
+    Ok(())
+}
+
+/// The key of an `unused()`.
+fn only_key(descriptor: &Descriptor) -> Result<KeyId, WalletError> {
+    let mut keys = std::collections::BTreeSet::<PubKey>::new();
+    let mut ext_keys = rbw_descriptor::ExtPubKeySet::new();
+    descriptor.pub_keys(&mut keys, &mut ext_keys);
+    keys.extend(ext_keys.as_slice().iter().map(|key| key.pub_key));
+    match (keys.pop_first(), keys.is_empty()) {
+        (Some(key), true) => Ok(key.id()),
+        _ => Err(WalletError::Internal(
+            "A descriptor without scripts has one key",
+        )),
+    }
+}
+
+/// `ProcessDescriptorImport` (`core:src/wallet/rpc/backup.cpp:147-314`): what `JSONRPCError` made is the result's, and what the JSON library
+/// throws, which has codes that the others here have not, is the caller's.
+fn process_descriptor_import(
+    st: &Storage,
+    state: &mut State,
+    data: &Value,
+    timestamp: i64,
+) -> Result<(Value, bool), Fail> {
+    let mut warnings = Vec::new();
+    let mut result = Value::object();
+    let failure = match import(st, state, data, timestamp, &mut warnings) {
+        Ok(()) => None,
+        Err(Fail::Rpc(error))
+            if !matches!(
+                error.code,
+                RpcErrorCode::TypeError | RpcErrorCode::MiscError
+            ) =>
+        {
+            Some(error)
+        }
+        Err(Fail::Wallet(error @ WalletError::PrivateKeysRefused)) => {
+            Some(RpcError::new(RpcErrorCode::WalletError, error.to_string()))
+        }
+        Err(other) => return Err(other),
+    };
+    put(&mut result, "success", Value::bool(failure.is_none()));
+    let success = failure.is_none();
+    if let Some(error) = failure {
+        put(&mut result, "error", error.to_value());
+    }
+    push_warnings(&warnings, &mut result);
+    Ok((result, success))
+}
+
+/// `importdescriptors` (`core:src/wallet/rpc/backup.cpp:316-475`).
+pub(super) fn import_descriptors(request: &Request<'_>) -> Outcome {
+    let wallet = request.wallet()?;
+    let mut reserver = RescanReserver::new(wallet.shared());
+    if !reserver.reserve(true) {
+        return Err(refused(
+            "Wallet is currently rescanning. Abort existing rescan or wait.",
+        ));
+    }
+    wallet.block_until_synced_to_current_chain()?;
+    let _relock = wallet.relock_guard();
+
+    let requests = request.param(0).get_array()?.get_values()?;
+    let now;
+    let mut lowest;
+    let mut rescan = false;
+    let mut results = Vec::new();
+    {
+        let mut guard = wallet.lock();
+        let (st, state) = guard.split();
+        ensure_unlocked(st)?;
+        let tip = st
+            .chain
+            .find_block(&state.last_block_hash())?
+            .ok_or(WalletError::Internal("The last block is not known"))?;
+        now = tip.mtp_time;
+        lowest = tip.time;
+        for data in requests {
+            let timestamp = import_timestamp(data, now)?.max(1);
+            let (result, success) = process_descriptor_import(st, state, data, timestamp)?;
+            results.push((result, success));
+            lowest = lowest.min(timestamp);
+            rescan |= success;
+        }
+        state.connect_script_pub_key_man_notifiers(st);
+        state.refresh_all_txos(st);
+    }
+
+    let mut response = Value::array();
+    if rescan {
+        let scanned = rescan_from_time(&wallet, lowest, &reserver)?;
+        wallet.resubmit_wallet_transactions(TxBroadcast::MempoolNoBroadcast, true)?;
+        if wallet.is_aborting_rescan() {
+            return Err(error(RpcErrorCode::MiscError, "Rescan aborted by user."));
+        }
+        if scanned > lowest {
+            for (data, (result, success)) in requests.iter().zip(results) {
+                let timestamp = import_timestamp(data, now)?;
+                if scanned <= timestamp || !success {
+                    push(&mut response, result);
+                    continue;
+                }
+                let mut failed = Value::object();
+                put(&mut failed, "success", Value::bool(false));
+                let error = RpcError::new(
+                    RpcErrorCode::MiscError,
+                    rescan_failed(&wallet, timestamp, scanned)?,
+                );
+                put(&mut failed, "error", error.to_value());
+                push(&mut response, failed);
+            }
+            return Ok(response);
+        }
+    }
+    for (result, _) in results {
+        push(&mut response, result);
+    }
+    Ok(response)
+}
+
+/// The text for a descriptor whose blocks were not all scanned.
+fn rescan_failed(
+    wallet: &crate::Wallet,
+    timestamp: i64,
+    scanned: i64,
+) -> Result<String, WalletError> {
+    let time = scanned.saturating_sub(TIMESTAMP_WINDOW).saturating_sub(1);
+    let mut text = format!(
+        "Rescan failed for descriptor with timestamp {timestamp}. There was an error reading a block from time {time}, which is after or within {TIMESTAMP_WINDOW} seconds of key creation, and could contain transactions pertaining to the desc. As a result, transactions and coins using this desc may not appear in the wallet."
+    );
+    text.push_str(if wallet.chain.have_pruned()? {
+        " This error could be caused by pruning or data corruption (see bitcoind log for details) and could be dealt with by downloading and rescanning the relevant blocks (see -reindex option and rescanblockchain RPC)."
+    } else if wallet.chain.has_assumed_valid_chain()? {
+        " This error is likely caused by an in-progress assumeutxo background sync. Check logs or getchainstates RPC for assumeutxo background sync progress and try again later."
+    } else {
+        " This error could potentially caused by data corruption. If the issue persists you may want to reindex (see -reindex option)."
+    });
+    Ok(text)
+}
+
+/// `listdescriptors` (`core:src/wallet/rpc/backup.cpp:479-558`) with `ExportDescriptors` (`core:src/wallet/export.cpp:18-45`).
+pub(super) fn list_descriptors(request: &Request<'_>) -> Outcome {
+    let wallet = request.wallet()?;
+    let private = flag(request.param(0), false)?;
+    if wallet.is_flag_set(WalletFlags::DISABLE_PRIVATE_KEYS) && private {
+        return Err(refused(
+            "Can't get private descriptor string for watch-only wallets",
+        ));
+    }
+    let guard = wallet.lock();
+    let (st, state) = (&guard.storage, &guard.state);
+    if private {
+        ensure_unlocked(st)?;
+    }
+    // By text. Two descriptors of one wallet with the same text would be one.
+    let mut sorted: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for manager in state.all_script_pub_key_mans() {
+        let text = manager
+            .get_descriptor_string(st, private)
+            .ok_or_else(|| refused("Can't get descriptor string."))?;
+        let descriptor = manager.get_wallet_descriptor();
+        let id = manager.get_id();
+        let mut entry = Value::object();
+        put(&mut entry, "desc", Value::str(text.expose()));
+        put(
+            &mut entry,
+            "timestamp",
+            Value::uint(descriptor.creation_time),
+        );
+        put(
+            &mut entry,
+            "active",
+            Value::bool(state.is_active_script_pub_key_man(&id)),
+        );
+        if let Some(internal) = state.is_internal_script_pub_key_man(&id) {
+            put(&mut entry, "internal", Value::bool(internal));
+        }
+        if descriptor.descriptor().is_range() {
+            let mut range = Value::array();
+            push(&mut range, Value::int(descriptor.start().into()));
+            let last = descriptor.end().saturating_sub(1);
+            push(&mut range, Value::int(last.into()));
+            put(&mut entry, "range", range);
+            let next = Value::int(descriptor.next().into());
+            put(&mut entry, "next", next.clone());
+            put(&mut entry, "next_index", next);
+        }
+        sorted
+            .entry(text.expose().to_owned())
+            .or_default()
+            .push(entry);
+    }
+    let mut descriptors = Value::array();
+    for entry in sorted.into_values().flatten() {
+        push(&mut descriptors, entry);
+    }
+    let mut response = Value::object();
+    put(&mut response, "wallet_name", Value::str(st.name.clone()));
+    put(&mut response, "descriptors", descriptors);
+    Ok(response)
+}
+
+/// `backupwallet` (`core:src/wallet/rpc/backup.cpp:562-592`). A path that is not absolute is one in the process's folder.
+pub(super) fn backup_wallet(request: &Request<'_>) -> Outcome {
+    use std::os::unix::ffi::OsStrExt;
+    let wallet = request.wallet()?;
+    wallet.block_until_synced_to_current_chain()?;
+    let destination = request.param(0).get_str_bytes()?;
+    let destination = Path::new(std::ffi::OsStr::from_bytes(destination));
+    if !wallet.backup(destination)? {
+        return Err(refused("Error: Wallet backup failed!"));
+    }
+    Ok(Value::NULL)
+}

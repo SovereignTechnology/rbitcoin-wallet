@@ -130,12 +130,44 @@ fn creation_failed(text: String) -> Failure {
     refused(Status::Create, format!("Wallet creation failed. {text}"))
 }
 
-fn load_failed(text: String) -> Failure {
-    refused(Status::Load, format!("Wallet loading failed. {text}"))
+fn load_failed(text: impl Into<String>) -> Failure {
+    refused(Status::Load, text)
 }
 
-fn verification_failed(text: &str) -> String {
-    format!("Wallet file verification failed. {text}")
+/// `catch (const std::runtime_error& e)` (`core:src/wallet/wallet.cpp:314-318`).
+fn caught(failure: Failure) -> Failure {
+    match failure {
+        Failure::Wallet(WalletError::Exception(text) | WalletError::Database(text)) => {
+            load_failed(text)
+        }
+        other => other,
+    }
+}
+
+/// The file could not be opened.
+struct FileError {
+    status: Status,
+    text: String,
+    /// Core's text has nothing before it: it is not of `MakeWalletDatabase`.
+    bare: bool,
+}
+
+impl From<FileError> for Failure {
+    fn from(error: FileError) -> Self {
+        let FileError { status, text, bare } = error;
+        if bare {
+            refused(status, text)
+        } else {
+            refused(status, format!("Wallet file verification failed. {text}"))
+        }
+    }
+}
+
+/// Where the opening of a wallet failed.
+enum OpenError {
+    File(FileError),
+    /// After the file was open. What is refused has no text before it.
+    Loading(Failure),
 }
 
 /// How the file of the wallet is opened.
@@ -164,10 +196,17 @@ impl FileOptions {
         env: &Environment,
         require_existing: bool,
         audit: Option<Audit<'_>>,
-    ) -> Result<Store, (Status, String)> {
+    ) -> Result<Store, FileError> {
         let folder = match &self.place {
             WalletPlace::Folder(folder) => folder,
-            WalletPlace::Refused { status, text } => return Err(((*status).into(), text.clone())),
+            WalletPlace::Refused { status, text } => {
+                return Err(FileError {
+                    status: (*status).into(),
+                    text: text.clone(),
+                    // `loadwallet` and `LoadWallet` say these before they look at a file.
+                    bare: matches!(status, WalletStatus::AlreadyLoaded | WalletStatus::Load),
+                });
+            }
         };
         let rails = Rails {
             wallet_name: String::from_utf8_lossy(&env.name).into_owned(),
@@ -188,7 +227,11 @@ impl FileOptions {
         };
         make_database(folder, &options, &rails, settings, audit)
             .map(|open| Store::File(Box::new(open)))
-            .map_err(|DatabaseError { status, text, .. }| (status.into(), text))
+            .map_err(|DatabaseError { status, text, .. }| FileError {
+                status: status.into(),
+                text,
+                bare: false,
+            })
     }
 }
 
@@ -251,7 +294,11 @@ impl Wallet {
         }
         let store = file
             .make_database(&env, false, None)
-            .map_err(|(_, text)| refused(Status::Verify, verification_failed(&text)))?;
+            .map_err(|error| match error.into() {
+                // Core has a status of its own here.
+                Failure::Refused { text, .. } => refused(Status::Verify, text),
+                failure => failure,
+            })?;
         env.chain.init_message("Creating wallet…");
         env.args = WalletArgs::load(wallet_options, env.chain.as_ref(), warnings)?
             .map_err(creation_failed)?;
@@ -273,44 +320,69 @@ impl Wallet {
         wallet.keep_if(made)
     }
 
-    /// `LoadWallet` (`core:src/wallet/wallet.cpp:274-302`, `:374-385`) up to the setting. Core's `runtime_error` is a failure to load with its
+    /// `LoadWallet` (`core:src/wallet/wallet.cpp:286-320`, `:374-385`) up to the setting. Core's `runtime_error` is a failure to load with its
     /// text.
     pub fn load(
+        env: Environment,
+        options: &Options<'_>,
+        file: &FileOptions,
+        warnings: &mut Vec<String>,
+    ) -> Result<Arc<Self>, Failure> {
+        Self::open_existing(env, options, file, warnings)
+            .map_err(|error| match error {
+                OpenError::File(error) => error.into(),
+                OpenError::Loading(Failure::Refused { text, .. }) => {
+                    refused(Status::Load, format!("Wallet loading failed. {text}"))
+                }
+                OpenError::Loading(failure) => caught(failure),
+            })?
+            .start()
+    }
+
+    /// The part of `VerifyWallets` and `LoadWallets` that is about one wallet (`core:src/wallet/load.cpp:85-115`, `:133-160`). The texts are
+    /// `initError`'s.
+    pub fn load_at_start(
+        env: Environment,
+        options: &Options<'_>,
+        file: &FileOptions,
+        warnings: &mut Vec<String>,
+    ) -> Result<Arc<Self>, Failure> {
+        Self::open_existing(env, options, file, warnings).map_err(|error| match error {
+            OpenError::File(FileError { status, text, .. }) => refused(status, text),
+            OpenError::Loading(failure) => caught(failure),
+        })
+    }
+
+    /// `AddWallet` and `postInitProcess` (`core:src/wallet/wallet.cpp:161-171`). When it fails the wallet is closed.
+    pub fn start(self: Arc<Self>) -> Result<Arc<Self>, Failure> {
+        self.lock_and(|st, state| state.connect_script_pub_key_man_notifiers(st));
+        let started = self.post_init_process().map_err(Failure::from);
+        self.keep_if(started).map_err(caught)
+    }
+
+    fn open_existing(
         mut env: Environment,
         wallet_options: &Options<'_>,
         file: &FileOptions,
         warnings: &mut Vec<String>,
-    ) -> Result<Arc<Self>, Failure> {
-        let caught = |failure: Failure| match failure {
-            Failure::Wallet(WalletError::Exception(text) | WalletError::Database(text)) => {
-                refused(Status::Load, text)
-            }
-            other => other,
-        };
-        let audit = LoadCheck::new(env.params, env.args.keypool_size);
+    ) -> Result<Arc<Self>, OpenError> {
+        let check = LoadCheck::new(env.params, env.args.keypool_size);
         let options = load_options(&env);
+        let audit = Audit {
+            options: &options,
+            check: &check,
+        };
         let store = file
-            .make_database(
-                &env,
-                true,
-                Some(Audit {
-                    options: &options,
-                    check: &audit,
-                }),
-            )
-            .map_err(|(status, text)| refused(status, verification_failed(&text)))?;
-        drop(audit);
+            .make_database(&env, true, Some(audit))
+            .map_err(OpenError::File)?;
+        drop(check);
         env.chain.init_message("Loading wallet…");
-        env.args =
-            WalletArgs::load(wallet_options, env.chain.as_ref(), warnings)?.map_err(load_failed)?;
-        let wallet =
-            Self::load_existing(env, store, &file.client_name, warnings).map_err(caught)?;
-        let made = (|| {
-            wallet.lock_and(|st, state| state.connect_script_pub_key_man_notifiers(st));
-            wallet.post_init_process()?;
-            Ok(())
-        })();
-        wallet.keep_if(made).map_err(caught)
+        env.args = match WalletArgs::load(wallet_options, env.chain.as_ref(), warnings) {
+            Ok(Ok(args)) => args,
+            Ok(Err(text)) => return Err(OpenError::Loading(refused(Status::Load, text))),
+            Err(error) => return Err(OpenError::Loading(error.into())),
+        };
+        Self::load_existing(env, store, &file.client_name, warnings).map_err(OpenError::Loading)
     }
 
     /// The wallet, if what came after it was made or loaded did not fail. Else its file is closed.
@@ -530,6 +602,7 @@ impl Wallet {
                 if first_error.is_ok() {
                     first_error = state.tx_added_to_mempool(st, tx);
                 }
+                state.touches(tx)
             })?;
             first_error
         })
@@ -542,11 +615,11 @@ impl Wallet {
         Ok(guard.storage.database().backup(destination))
     }
 
-    /// The first part of `RemoveWallet` (`core:src/wallet/wallet.cpp:173-193`): the chain tells the wallet nothing any more.
-    pub fn detach(&self) -> Result<(), WalletError> {
-        self.lock_and(|st, state| state.write_best_block(st))?;
+    /// The first part of `RemoveWallet` (`core:src/wallet/wallet.cpp:173-196`): the chain tells the wallet nothing any more. The best block is not
+    /// written when the node is away: the blocks since the one that was written last are read again at the next load.
+    pub fn detach(&self) {
+        let _ = self.lock_and(|st, state| state.write_best_block(st));
         self.chain.stop_notifications();
-        Ok(())
     }
 
     /// `FlushAndDeleteWallet` (`core:src/wallet/wallet.cpp:242-253`) of a wallet that nobody else has; else it comes back.
