@@ -1,5 +1,6 @@
 //! Tests of a whole wallet on a chain that is played.
 
+mod bump_rpc;
 mod core_tests;
 mod export;
 mod hdkeys;

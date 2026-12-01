@@ -13,16 +13,16 @@ use crate::policy::{int, virtual_size_of};
 use crate::process::Process;
 
 /// What Core's functional tests start their nodes with: 20 satoshis per virtual byte.
-const FALLBACK: (&str, &str) = ("-fallbackfee", "0.0002");
+pub(super) const FALLBACK: (&str, &str) = ("-fallbackfee", "0.0002");
 
 /// Somebody else's address.
-fn foreign_address(n: u8) -> String {
+pub(super) fn foreign_address(n: u8) -> String {
     let (_, destination) = rbw_keys::extract_destination(&foreign(n));
     rbw_keys::key_io::encode_destination(&destination, &rbw_keys::params::REGTEST)
 }
 
 /// A process with a new wallet and these options.
-fn wallet_with(fixture: &Fixture, options: &[(&str, &str)]) -> Process {
+pub(super) fn wallet_with(fixture: &Fixture, options: &[(&str, &str)]) -> Process {
     fixture.chain.relay_min_fee.store(100, Ordering::Relaxed);
     let mut config = fixture.config();
     for (name, value) in options {
@@ -37,7 +37,7 @@ fn wallet_with(fixture: &Fixture, options: &[(&str, &str)]) -> Process {
 }
 
 /// Coins of these values to a new address each, confirmed.
-fn fund(fixture: &Fixture, process: &Process, values: &[i64]) -> Vec<Transaction> {
+pub(super) fn fund(fixture: &Fixture, process: &Process, values: &[i64]) -> Vec<Transaction> {
     let txs: Vec<Transaction> = values
         .iter()
         .map(|value| {
@@ -51,7 +51,7 @@ fn fund(fixture: &Fixture, process: &Process, values: &[i64]) -> Vec<Transaction
 }
 
 /// A transaction of somebody's that pays this, from a coin of the chain that only it spends.
-fn receive(fixture: &Fixture, script: &Script, value: i64) -> Transaction {
+pub(super) fn receive(fixture: &Fixture, script: &Script, value: i64) -> Transaction {
     let coinbase = fixture.chain.mine(&foreign(2), &[]);
     fixture.chain.deliver();
     tx(
@@ -64,14 +64,14 @@ fn receive(fixture: &Fixture, script: &Script, value: i64) -> Transaction {
 }
 
 /// A wallet on Core's usual options, with these coins.
-fn rich(fixture: &Fixture, values: &[i64]) -> Process {
+pub(super) fn rich(fixture: &Fixture, values: &[i64]) -> Process {
     let process = wallet_with(fixture, &[FALLBACK]);
     fund(fixture, &process, values);
     process
 }
 
 /// The transaction with a txid, from the mempool.
-fn sent(fixture: &Fixture, txid: &str) -> Transaction {
+pub(super) fn sent(fixture: &Fixture, txid: &str) -> Transaction {
     let mempool = fixture.chain.mempool();
     mempool
         .into_iter()
@@ -80,13 +80,13 @@ fn sent(fixture: &Fixture, txid: &str) -> Transaction {
 }
 
 /// What it pays at a rate, in satoshis per 1000 virtual bytes.
-fn fee_at(tx: &Transaction, rate: i64) -> i64 {
+pub(super) fn fee_at(tx: &Transaction, rate: i64) -> i64 {
     let size = int(virtual_size_of(tx));
     rbw_coinselect::FeeRate::from_sat_per_kvb(rate).fee(size)
 }
 
 /// The fee of a transaction of the wallet's, from `gettransaction`.
-fn fee_of(process: &Process, txid: &str) -> i64 {
+pub(super) fn fee_of(process: &Process, txid: &str) -> i64 {
     let fee = js(
         &done(process, "gettransaction", &format!("[{txid:?}]")),
         "fee",
@@ -94,7 +94,7 @@ fn fee_of(process: &Process, txid: &str) -> i64 {
     -rbw_coreutil::parse_fixed_point(&fee, 8).unwrap()
 }
 
-fn value_to(tx: &Transaction, script: &Script) -> Option<i64> {
+pub(super) fn value_to(tx: &Transaction, script: &Script) -> Option<i64> {
     tx.outputs
         .iter()
         .find(|output| output.script_pub_key == *script)
