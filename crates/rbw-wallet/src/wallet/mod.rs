@@ -39,6 +39,7 @@ pub mod book;
 mod commit;
 mod create;
 mod crypt;
+mod export;
 pub mod keys;
 mod options;
 mod restore;
@@ -161,7 +162,7 @@ impl Shared {
     }
 }
 
-/// The wallet file: through the rails, or in memory for tests.
+/// The wallet file: through the rails, or in memory.
 #[derive(Debug)]
 pub enum Store {
     /// A file.

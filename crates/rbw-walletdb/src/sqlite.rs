@@ -311,7 +311,8 @@ fn is_dir_writable(dir: &Path) -> Result<bool, DatabaseError> {
 }
 
 impl Database {
-    /// A database without a file (`SQLITE_OPEN_MEMORY`), for tests.
+    /// A database without a file (`core:src/wallet/sqlite.cpp:725-732`): for tests, and for what `exportwatchonlywallet` makes and
+    /// copies.
     pub fn in_memory(settings: Settings) -> Result<Self, DatabaseError> {
         Self::new(Kind::Memory, settings, OpenMode::Create)
     }

@@ -649,7 +649,7 @@ fn block_hash(st: &Storage, height: i32) -> Result<BlockHash, WalletError> {
 }
 
 /// `ReadBestBlock`. Core takes a record that cannot be read for none.
-fn read_best_block(st: &Storage) -> Result<Option<Locator>, WalletError> {
+pub(super) fn read_best_block(st: &Storage) -> Result<Option<Locator>, WalletError> {
     Ok(st.batch()?.read_best_block().ok().flatten())
 }
 

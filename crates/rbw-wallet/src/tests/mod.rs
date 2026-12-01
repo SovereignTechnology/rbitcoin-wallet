@@ -1,6 +1,8 @@
 //! Tests of a whole wallet on a chain that is played.
 
 mod core_tests;
+mod export;
+mod hdkeys;
 mod mini_miner;
 mod process;
 mod pruned;

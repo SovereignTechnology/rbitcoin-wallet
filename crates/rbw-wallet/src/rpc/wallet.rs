@@ -1,14 +1,24 @@
 //! `core:src/wallet/rpc/wallet.cpp`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+use std::sync::Arc;
 
+use rbw_coreutil::hex_str;
+use rbw_descriptor::{ExtPubKeySet, FlatSigningProvider, parse};
 use rbw_json::Value;
+use rbw_keys::bip32::derive_ext_key;
+use rbw_keys::keypath::{format_hd_keypath, has_hardened_derivation, parse_hd_keypath};
 use rbw_keys::transaction::decode_hex_tx;
 use rbw_keys::{ExtKey, OutPoint, SecretString, key_io};
 use rbw_rpc_model::{RpcErrorCode, value_from_amount};
 use rbw_rpc_util::put;
-use rbw_spkm::{ScriptPubKeyMan, UNKNOWN_TIME, generate_wallet_descriptor};
+use rbw_spkm::{ScriptPubKeyMan, UNKNOWN_TIME, WalletDescriptor, generate_wallet_descriptor};
 use rbw_walletdb::flags::WalletFlags;
+use rbw_walletdb::sqlite::Settings;
+use zeroize::Zeroizing;
 
 use super::sign::find_coins;
 use super::util::{
@@ -17,6 +27,7 @@ use super::util::{
 };
 use super::{Fail, Outcome, Request, error};
 use crate::error::WalletError;
+use crate::wallet::keys::new_master_key;
 use crate::wallet::scan::RescanReserver;
 use crate::wallet::{CreateOptions, HdKeyFilter, MUTABLE_WALLET_FLAGS};
 
@@ -441,6 +452,165 @@ pub(super) fn create_wallet_descriptor(request: &Request<'_>) -> Outcome {
     }
     let mut result = Value::object();
     put(&mut result, "descs", strings(texts));
+    Ok(result)
+}
+
+/// `addhdkey` (`core:src/wallet/rpc/wallet.cpp:838-912`).
+pub(super) fn add_hd_key(request: &Request<'_>) -> Outcome {
+    let wallet = request.wallet()?;
+    if wallet.is_flag_set(WalletFlags::DISABLE_PRIVATE_KEYS) {
+        return Err(error(
+            RpcErrorCode::WalletError,
+            "addhdkey is not available for wallets without private keys",
+        ));
+    }
+    let mut guard = wallet.lock();
+    let (st, state) = guard.split();
+    ensure_unlocked(st)?;
+    let hd_key = if request.param(0).is_null() {
+        new_master_key(st)?
+    } else {
+        let given = text(request.param(0))?;
+        key_io::decode_ext_key(given, st.params).ok_or_else(|| {
+            error(
+                RpcErrorCode::InvalidAddressOrKey,
+                if key_io::decode_ext_pub_key(given, st.params).is_some() {
+                    "Extended public key (xpub) provided, but extended private key (xprv) is required"
+                } else {
+                    "Could not parse HD key"
+                },
+            )
+        })?
+    };
+
+    let encoded = key_io::encode_ext_key(&hd_key, st.params);
+    let room = encoded.expose().len().saturating_add("unused()".len());
+    let mut unused = Zeroizing::new(String::with_capacity(room));
+    for part in ["unused(", encoded.expose(), ")"] {
+        unused.push_str(part);
+    }
+    let mut keys = FlatSigningProvider::new();
+    let descriptor = parse(&unused, st.params, &mut keys, false)
+        .ok()
+        .and_then(|parsed| parsed.into_iter().next())
+        .ok_or(WalletError::Internal("An unused() could not be parsed"))?;
+    let now = u64::try_from(st.host.time()).unwrap_or_default();
+    let descriptor = WalletDescriptor::new(Arc::new(descriptor), now, 0, 0, 0);
+    let refused = |text: &str| error(RpcErrorCode::WalletError, text);
+    if state.descriptor_script_pub_key_man(&descriptor).is_some() {
+        return Err(refused("HD key already exists"));
+    }
+    let manager = state
+        .add_wallet_descriptor(st, &descriptor, &keys, b"", false)?
+        .map_err(|text| refused(&text))?;
+
+    let mut pub_keys = BTreeSet::new();
+    let mut xpubs = ExtPubKeySet::default();
+    let added = manager.get_wallet_descriptor();
+    added.descriptor().pub_keys(&mut pub_keys, &mut xpubs);
+    let ([xpub], true) = (xpubs.as_slice(), pub_keys.is_empty()) else {
+        return Err(WalletError::Internal("An unused() has one extended key").into());
+    };
+    let mut response = Value::object();
+    put(&mut response, "xpub", encode_xpub(st, xpub)?);
+    Ok(response)
+}
+
+/// `exportwatchonlywallet` (`core:src/wallet/rpc/wallet.cpp:914-955`). A path that is not absolute is one in the process's folder.
+pub(super) fn export_watch_only_wallet(request: &Request<'_>) -> Outcome {
+    let wallet = request.wallet()?;
+    let destination = request.param(0).get_str_bytes()?;
+    let file = &request.process.config.file;
+    let settings = Settings {
+        network: file.network,
+        client_name: file.client_name.clone(),
+        log: wallet.log.clone(),
+    };
+    wallet
+        .export_watch_only(Path::new(OsStr::from_bytes(destination)), settings)?
+        .map_err(|text| error(RpcErrorCode::WalletError, text))?;
+    let mut out = Value::object();
+    put(&mut out, "exported_file", Value::str(destination.to_vec()));
+    Ok(out)
+}
+
+/// `derivehdkey` (`core:src/wallet/rpc/wallet.cpp:957-1073`).
+pub(super) fn derive_hd_key(request: &Request<'_>) -> Outcome {
+    let wallet = request.wallet()?;
+    if wallet.is_flag_set(WalletFlags::DISABLE_PRIVATE_KEYS) {
+        return Err(error(
+            RpcErrorCode::WalletError,
+            "derivehdkey is not available for watch-only wallets",
+        ));
+    }
+    let parameter = |text: &str| error(RpcErrorCode::InvalidParameter, text);
+    let invalid = |text: &str| error(RpcErrorCode::InvalidAddressOrKey, text);
+    let path = parse_hd_keypath(text(request.param(0))?)
+        .ok_or_else(|| parameter("Invalid BIP32 keypath"))?;
+    let options = request.param(1);
+    let private = options.exists("private") && options.find_value("private").get_bool()?;
+    let hd_key = options.find_value("hdkey");
+    if !has_hardened_derivation(&path) {
+        return Err(parameter(
+            "Derivation path requires at least one hardened step",
+        ));
+    }
+
+    let guard = wallet.lock();
+    let (st, state) = (&guard.storage, &guard.state);
+    ensure_unlocked(st)?;
+    let keys_of = |filter| state.hd_pub_keys(st, filter);
+    let xpub = if hd_key.is_null() {
+        let mut found = keys_of(HdKeyFilter::UnusedKey)?;
+        let mut undetermined =
+            "Unable to determine which HD key to use. Please specify with 'hdkey'";
+        if found.is_empty() {
+            found = keys_of(HdKeyFilter::Active)?;
+            undetermined = "Unable to determine which HD key to use from active descriptors. Please specify with 'hdkey'";
+        }
+        if found.is_empty() {
+            return Err(invalid("No active or unused(KEY) descriptor found"));
+        }
+        let [(xpub, _)] = <[_; 1]>::try_from(found).map_err(|_| invalid(undetermined))?;
+        xpub
+    } else {
+        let xpub = key_io::decode_ext_pub_key(text(hd_key)?, st.params)
+            .ok_or_else(|| invalid("Unable to parse HD key. Please provide a valid xpub"))?;
+        // Not of a descriptor that was used and is not active.
+        let mut candidates = keys_of(HdKeyFilter::UnusedKey)?;
+        candidates.extend(keys_of(HdKeyFilter::Active)?);
+        if !candidates
+            .iter()
+            .any(|(other, _)| other.compare(&xpub).is_eq())
+        {
+            return Err(invalid(
+                "HD key is not used by an active or unused(KEY) descriptor",
+            ));
+        }
+        xpub
+    };
+    let Some(ext_key) = state.ext_key(st, &xpub)? else {
+        let text = encode_xpub(st, &xpub)?;
+        return Err(invalid(&format!(
+            "Private key for {} is not known",
+            text.get_str()?
+        )));
+    };
+    let (child, origin) = derive_ext_key(&ext_key, &path)
+        .ok_or_else(|| parameter("Unable to derive HD key at the requested path"))?;
+
+    let mut result = Value::object();
+    let text = format!(
+        "[{}{}]",
+        hex_str(&origin.fingerprint),
+        format_hd_keypath(&origin.path, false)
+    );
+    put(&mut result, "origin", Value::str(text));
+    put(&mut result, "xpub", encode_xpub(st, &child.neuter())?);
+    if private {
+        let text = key_io::encode_ext_key(&child, st.params);
+        put(&mut result, "xprv", Value::str(text.expose()));
+    }
     Ok(result)
 }
 

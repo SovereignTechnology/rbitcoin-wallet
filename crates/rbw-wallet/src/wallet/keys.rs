@@ -349,17 +349,7 @@ impl State {
         st: &Storage,
         batch: &mut WalletBatch<'_>,
     ) -> Result<(), WalletError> {
-        if !st.private_keys_allowed() {
-            return Err(SpkmError::PrivateKeysRefused.into());
-        }
-        let host = &st.host;
-        let seed = Key::generate(true, |bytes| {
-            host.random(bytes);
-            Ok::<(), std::convert::Infallible>(())
-        });
-        let Ok(seed) = seed;
-        let master_key = ExtKey::from_seed(seed.expose_secret())
-            .ok_or(WalletError::Internal("The seed gives no master key"))?;
+        let master_key = new_master_key(st)?;
         for internal in [false, true] {
             for output_type in OutputType::ALL {
                 self.setup_descriptor_script_pub_key_man(
@@ -619,6 +609,21 @@ impl State {
             .key(st, &xpub.pub_key.id())?
             .map(|key| ExtKey::from_ext_pub_key(xpub, key)))
     }
+}
+
+/// The master key of a new key as the seed, as `addhdkey` (`core:src/wallet/rpc/wallet.cpp:868-869`) and
+/// `SetupOwnDescriptorScriptPubKeyMans` make one. None where private keys are refused.
+pub(crate) fn new_master_key(st: &Storage) -> Result<ExtKey, WalletError> {
+    if !st.private_keys_allowed() {
+        return Err(SpkmError::PrivateKeysRefused.into());
+    }
+    let host = &st.host;
+    let Ok(seed) = Key::generate(true, |bytes| {
+        host.random(bytes);
+        Ok::<(), std::convert::Infallible>(())
+    });
+    ExtKey::from_seed(seed.expose_secret())
+        .ok_or(WalletError::Internal("The seed gives no master key"))
 }
 
 /// `Error: No %s addresses available.`
