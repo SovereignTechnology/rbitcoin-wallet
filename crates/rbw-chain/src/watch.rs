@@ -20,6 +20,9 @@ pub enum ChainEvent {
     NodeServing,
     /// The node stopped answering.
     NodeGone,
+    /// The follower is at another tip than before, whichever way the chain moved. Said before what there is to tell about
+    /// it.
+    Moved(BlockHash),
     /// The node on the link is of another network ([`Network`]). Said once until the right one serves; it
     /// counts as not serving.
     WrongNetwork,
@@ -181,6 +184,7 @@ impl<S: FnMut(ChainEvent)> Watcher<S> {
         self.serving = true;
         self.wrong_network = false;
         (self.sink)(ChainEvent::NodeServing);
+        self.say_where();
         self.tell(info);
         Ok(())
     }
@@ -206,6 +210,9 @@ impl<S: FnMut(ChainEvent)> Watcher<S> {
             Err(error) => return Err(error),
         }
         let moved = self.look()?;
+        if moved {
+            self.say_where();
+        }
         let warnings_due = self
             .asked
             .is_none_or(|asked| asked.elapsed() >= self.limits.warnings_every);
@@ -229,6 +236,12 @@ impl<S: FnMut(ChainEvent)> Watcher<S> {
             self.untold.extend(change.notified(tip));
         }
         Ok(true)
+    }
+
+    fn say_where(&mut self) {
+        if let Some(tip) = self.follower.tip() {
+            (self.sink)(ChainEvent::Moved(tip.hash));
+        }
     }
 
     /// Tells about the blocks seen and about new warnings.

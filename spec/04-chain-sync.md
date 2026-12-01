@@ -66,25 +66,24 @@ is followed once, by one process, for all of them.
 - **CS-005** One `rbw-chain` process holds the only node link used for chain following. It keeps the header
   chain it has walked, a bounded cache of block bodies and filters, and the mempool's txid set with the
   transactions it has fetched. It holds no wallet data: no descriptor, script, key, label or balance.
-- **CS-006** A wallet process receives from `rbw-chain`, over a socketpair set up by the launcher: tip changes as
-  a chain of hashes from the fork point, block bodies in order, mempool additions and removals, and the answers
-  to its own queries (a block or filter by hash for a rescan, coins by outpoint, mempool spenders of outpoints,
-  fee estimates, node policy values, the node's clock).
-- **CS-007** Matching against a wallet's scripts happens only in that wallet's process. `rbw-chain` sends every
-  new block and every new mempool transaction to every wallet process, so it does not learn which mattered. From
-  a wallet process it learns only what that process asks about: outpoints, txids and block ranges. It MUST NOT
-  log them.
-- **CS-008** The barrier (§7) is a request from a wallet process to `rbw-chain`: "bring me to the node's current
-  tip and mempool". `rbw-chain` makes the node calls of §4 and §6 once, however many wallets ask at the same
-  moment, and each wallet process applies the result in order before it answers its RPC.
+- **CS-006** A wallet process asks `rbw-chain`, over a socketpair set up by the launcher, for all it needs: the tip
+  and headers back to the fork point, block bodies, the mempool's list and its transactions, and the rest of CS-086.
+  Nothing is sent unasked. A wallet process that has nothing to do waits for a tip (CS-086), which costs the node
+  nothing: all of them wait for the one follower.
+- **CS-007** Matching against a wallet's scripts happens only in that wallet's process. A wallet process asks for every
+  new block and for every new mempool transaction, so `rbw-chain` does not learn which mattered. It learns only
+  what is asked about: outpoints, txids and block ranges. It MUST NOT log them.
+- **CS-008** The barrier (§7) is made by the wallet's process with the questions of CS-086. `rbw-chain` answers those of
+  several wallets about the same block from its cache (CS-005).
 
 Everywhere below, "the follower" is `rbw-chain` for what is fetched from the node and the wallet's own process
 for what is applied to the wallet.
 
 As built at step S21 of `docs/m0-plan.md`, `rbw-chain` is a process of the launcher's (`07` LA-218) that follows the
 node's tip with the walk of §4.2, reports tips and warnings to the launcher for its notify hooks (`07` LA-124), keeps a
-64 MiB cache of raw blocks in memory, and answers the questions of `rbw-util` (CS-085). The mempool, the filters, the
-barrier and what is sent to wallet processes unasked are M1's.
+64 MiB cache of raw blocks in memory, and answers the questions of `rbw-util` (CS-085). Step W4 of `docs/m1-plan.md`
+added those of the wallet processes (CS-086). Filters are not built yet, and neither are a cache of the mempool's
+transactions and a batch of the barriers of several wallets: the node is asked each time.
 
 ## 3. State
 
@@ -385,7 +384,8 @@ tip (`04a` synchronisation section names the function and the RPCs that call it)
 - **CS-082** The follower reaches the node over its unix socket when co-located (no credential, and a connection
   cap separate from TCP clients); TCP with the Bearer token otherwise (`01-transport.md`, node link).
 - **CS-083** No descriptor, key or address of a wallet ever reaches the node: wallet processes do not talk to
-  the node at all, and `rbw-chain`'s calls carry block hashes, heights, txids and outpoints. Outpoints are a disclosure, stated as such: the calls of §6.2
+  the node at all, and `rbw-chain`'s calls carry block hashes, heights, txids, outpoints, fee targets and the
+  transactions to send. Outpoints are a disclosure, stated as such: the calls of §6.2
   and Core's coin lookups hand the node the wallet's unspent outpoints, and a node that logs RPC calls with their
   parameters (`--api-log`) thereby records which coins the wallet holds (`06` SE-001). In managed mode the launcher
   never enables that log. The optional `SHINDEX` accelerators additionally send script hashes of wallet scripts;
@@ -402,6 +402,16 @@ tip (`04a` synchronisation section names the function and the RPCs that call it)
   node, no hash, txid, outpoint or height (`06` SE-015). Questions are bulk calls (CS-080), four of one asker at once.
   Verified by: the tests of `rbw-chainlink` (frames cut at every byte, operands and answers that are too long, an
   answer that is not of the question) and of `rbw-chain`.
+- **CS-086** A wallet process may ask what `rbw-util` may (CS-085), and beyond it, from a closed list that no other
+  process has: how far the node is (its heights, its initial block download, its prune height); the greatest time
+  among a block and its ancestors, and the first block of the active chain with at least a time and a height (`04a`
+  CC-103); the mempool's list with its sequence; up to 100 transactions by txid; up to 1000 mempool entries; a mempool
+  cluster; the mempool's spenders of up to 1000 outputs; the node's policy values; a fee estimate; to have a transaction
+  sent; and to wait until the tip is another than one it names. The wait is a hint to look and no answer. What is
+  sent to the node is never sent twice (`01` TR-103). The node's reason for a refusal is passed on, which is what
+  `sendrawtransaction` answers, in printable characters and at most 500 of them: Core's wallet shows it to the caller. The
+  rest of CS-085 holds. Verified by: the tests of `rbw-chainlink` (another process that asks them is told that they are
+  no questions) and of `rbw-chain`.
 - **CS-084** `generatetodescriptor`, and `generateblock` with a descriptor output, arrive from clients with a
   descriptor. The front turns it into the single output script exactly as Core's mining RPC does (parse, refuse
   multipath and ranged descriptors with Core's errors, expand at index 0, pick the script by Core's rule for

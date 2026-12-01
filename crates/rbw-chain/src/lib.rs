@@ -1,6 +1,6 @@
 //! `rbw-chain`: the process that follows the node for all the others (`spec/04` section 2a). Step S17 of
-//! `docs/m0-plan.md` built the library, step S21 the process. The mempool, block filters and everything about
-//! wallets come with later steps.
+//! `docs/m0-plan.md` built the library, step S21 the process, step W4 of `docs/m1-plan.md` what wallet processes ask:
+//! the mempool, fees, times, and to have a transaction sent. Block filters come with a later step.
 //!
 //! * [`run`]: the process. It answers the questions of [`rbw_chainlink`] from the node and tells the launcher about
 //!   tips and warnings.
@@ -28,10 +28,12 @@ mod cache;
 mod error;
 mod follow;
 mod header;
+mod mempool;
 mod network;
 mod process;
 mod query;
 mod source;
+mod times;
 mod watch;
 
 pub use error::ChainError;

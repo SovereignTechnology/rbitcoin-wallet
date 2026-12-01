@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use rbw_chainlink::{BlockHash, ChainClient, ChainSource, OutPoint, QueryError, Txid};
+use rbw_chainlink::{BlockHash, ChainClient, ChainSource, OutPoint, QueryError, Txid, WalletChain};
 use rbw_ipc::{
     BUILD_IDENTITY, CHILD_FRAME_LIMIT, Chain, ChainConfig, Hello, Message, MessageReader, NodeLink,
     PROTOCOL_VERSION, RecvError, Role, write_message, write_worker_link,
@@ -503,5 +503,105 @@ fn the_log_says_nothing_of_the_questions() {
         let text = error.to_string();
         assert!(!text.contains("c0"), "{text}");
     }
+    process.stop();
+}
+
+/// A wallet process asks more than the others, and waits for the next block.
+#[test]
+fn a_wallet_process_asks() {
+    let node = Node::with_blocks(2);
+    let mut process = Process::of(&node);
+    let wallet = process.asker(Role::Wallet);
+    let util = process.asker(Role::Util);
+    until(&Ok(2), || wallet.state().map(|state| state.blocks));
+    assert_eq!(
+        util.state(),
+        Err(QueryError::Failed("not a question".into()))
+    );
+    let tip = wallet.best_hash().unwrap();
+    assert_eq!(
+        wallet.max_time(&tip),
+        Ok(Some(i64::from(node.chain.block(&node.chain.tip()).time)))
+    );
+    // It is there at once for who knows less, and comes when there is one.
+    let long = Duration::from_secs(50);
+    let genesis = wallet.hash_at(0).unwrap().unwrap();
+    let start = Instant::now();
+    wallet.wait_for_tip(&genesis, long).unwrap();
+    let waiting = {
+        let wallet = wallet.clone();
+        std::thread::spawn(move || wallet.wait_for_tip(&tip, long))
+    };
+    let mined = node.chain.mine(1);
+    waiting.join().unwrap().unwrap();
+    assert!(start.elapsed() < long);
+    let tip = wallet.best_hash().unwrap();
+    assert_eq!(tip.to_hex(), mined[0]);
+    // A wait with nothing to come ends.
+    wallet
+        .wait_for_tip(&tip, Duration::from_millis(20))
+        .unwrap();
+    // Nor does one hold the process up.
+    let waiting = std::thread::spawn(move || wallet.wait_for_tip(&tip, long));
+    std::thread::sleep(Duration::from_millis(50));
+    process.send(&Message::Shutdown);
+    let (success, _) = process.end();
+    assert!(success);
+    let _ = waiting.join().unwrap();
+    assert!(start.elapsed() < long);
+}
+
+/// The greatest times, over more blocks than a batch has, with times that go back, and over reorgs.
+#[test]
+fn the_greatest_times() {
+    let node = Node::with_blocks(2100);
+    let mut process = Process::of(&node);
+    let wallet = process.asker(Role::Wallet);
+    until(&Ok(2100), || wallet.state().map(|state| state.blocks));
+    let time = |hash: &str| i64::from(node.chain.block(hash).time);
+    let max_time = |hash: &str| wallet.max_time(&common::hash(hash)).unwrap();
+    let first = |time, height| {
+        wallet
+            .first_at_least(time, height)
+            .unwrap()
+            .map(|hash| hash.to_hex())
+    };
+    let tip = node.chain.tip();
+    assert_eq!(max_time(&tip), Some(time(&tip)));
+    let start = time(&node.chain.at(0));
+    // A second to each block.
+    assert_eq!(first(0, 0), Some(node.chain.at(0)));
+    assert_eq!(first(start + 1500, 0), Some(node.chain.at(1500)));
+    assert_eq!(first(start + 1500, 1700), Some(node.chain.at(1700)));
+    assert_eq!(first(start + 2100, 2100), Some(tip.clone()));
+    assert_eq!(first(start + 2101, 0), None);
+    assert_eq!(first(0, 2101), None);
+
+    // A block that is older than those before it.
+    let last = u32::try_from(time(&tip)).unwrap();
+    let old = node.chain.mine_at(last - 100);
+    assert_eq!(max_time(&old), Some(i64::from(last)));
+    assert_eq!(first(i64::from(last), 2101), Some(old.clone()));
+    // And one from the future, which those after it are not.
+    let future = node.chain.mine_at(last + 5000);
+    let after = node.chain.mine_at(last + 1);
+    assert_eq!(max_time(&after), Some(i64::from(last) + 5000));
+    assert_eq!(first(i64::from(last) + 1, 0), Some(future.clone()));
+
+    // Another branch: what left the chain keeps its time, and is found no more.
+    let branch = node.chain.branch(&node.chain.at(2090), 30, 7);
+    node.chain.activate(&branch[29]);
+    assert_eq!(max_time(&branch[29]), Some(time(&branch[29])));
+    assert_eq!(max_time(&after), Some(i64::from(last) + 5000));
+    assert_eq!(max_time(&old), Some(i64::from(last)));
+    assert_eq!(first(start + 2095, 0), Some(branch[4].clone()));
+    assert_eq!(first(i64::from(last) + 5000, 0), None);
+    // A shorter chain.
+    node.chain.activate(&branch[2]);
+    assert_eq!(first(start + 2095, 0), None);
+    assert_eq!(first(start + 2093, 0), Some(branch[2].clone()));
+    assert_eq!(max_time(&branch[29]), Some(time(&branch[29])));
+    // Nothing is known of what the node does not know.
+    assert_eq!(max_time(&"ab".repeat(32)), None);
     process.stop();
 }

@@ -1,7 +1,7 @@
 //! A question's name and operands.
 
 use crate::hash::{BlockHash, OutPoint, Txid};
-use crate::wire::{Reader, put_hash, put_out_point};
+use crate::wire::{Reader, put_hash, put_out_point, put_txid};
 
 /// How many outputs one question may name: what a batch to the node holds (`spec/04` CS-081).
 pub const COINS_MAX: usize = 1000;
@@ -49,9 +49,7 @@ impl Query {
                     put_out_point(&mut out, output);
                 }
             }
-            Self::RawTransaction(txid) | Self::TransactionBlock(txid) => {
-                out.extend_from_slice(txid.as_bytes());
-            }
+            Self::RawTransaction(txid) | Self::TransactionBlock(txid) => put_txid(&mut out, txid),
         }
         out
     }

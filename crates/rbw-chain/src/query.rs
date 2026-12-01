@@ -5,7 +5,10 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use rbw_chainlink::{BlockHash, Coin, Header, OutPoint, RawBlock, RawTransaction, Txid, txid_of};
+use rbw_chainlink::{
+    BlockHash, Coin, HEADER_SIZE, Header, OutPoint, RawBlock, RawTransaction, Txid, sha256d,
+    txid_of,
+};
 use rbw_coreutil::{is_hex, parse_fixed_point, try_parse_hex};
 use rbw_json::{VType, Value};
 use rbw_nodelink::{LinkError, NodeError, NodeLink, Params, Request, Urgency};
@@ -19,7 +22,7 @@ const MAX_MONEY: i64 = 2_100_000_000_000_000;
 
 /// The node's code for an unknown block or transaction
 /// (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:445`).
-const INVALID_ADDRESS_OR_KEY: i32 = -5;
+pub(crate) const INVALID_ADDRESS_OR_KEY: i32 = -5;
 /// The node's code for a height past the tip (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:453`).
 const INVALID_PARAMETER: i32 = -8;
 /// The node's code for a block it cannot give (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:438`).
@@ -92,7 +95,7 @@ impl fmt::Debug for Chain {
 }
 
 /// Reads a result as JSON.
-fn value_of(method: &'static str, json: &[u8]) -> Result<Value, ChainError> {
+pub(crate) fn value_of(method: &'static str, json: &[u8]) -> Result<Value, ChainError> {
     Value::read(json).map_err(|_| ChainError::Malformed(method))
 }
 
@@ -117,7 +120,7 @@ fn hex_result(method: &'static str, json: &[u8]) -> Result<Vec<u8>, ChainError> 
 }
 
 /// The absence a method reports with one of its errors.
-fn absent<T>(error: ChainError, code: i32) -> Result<Option<T>, ChainError> {
+pub(crate) fn absent<T>(error: ChainError, code: i32) -> Result<Option<T>, ChainError> {
     match error {
         ChainError::Link(LinkError::Node(error)) if error.code() == code => Ok(None),
         error => Err(error),
@@ -152,6 +155,69 @@ fn header_result(
     match answer {
         Ok(json) => read_header("getblockheader", &json, hash).map(Some),
         Err(error) => absent(LinkError::Node(error).into(), INVALID_ADDRESS_OR_KEY),
+    }
+}
+
+/// A header as it is serialized: what is in the bytes, and nothing of its place.
+pub(crate) struct RawHeader {
+    pub(crate) hash: BlockHash,
+    /// All zeros in a genesis block.
+    pub(crate) prev: BlockHash,
+    pub(crate) time: u32,
+}
+
+/// A raw header of a block (`getblockheader` without `verbose`); `None` when the node does not know the block.
+fn raw_header_result(
+    answer: Result<Vec<u8>, NodeError>,
+    hash: &BlockHash,
+) -> Result<Option<RawHeader>, ChainError> {
+    const METHOD: &str = "getblockheader";
+    let json = match answer {
+        Ok(json) => json,
+        Err(error) => return absent(LinkError::Node(error).into(), INVALID_ADDRESS_OR_KEY),
+    };
+    let bytes: [u8; HEADER_SIZE] = hex_result(METHOD, &json)?
+        .try_into()
+        .map_err(|_| ChainError::Malformed(METHOD))?;
+    if sha256d(&[&bytes]) != *hash.as_bytes() {
+        return Err(ChainError::WrongHash(METHOD));
+    }
+    let prev = bytes.get(4..36).and_then(|prev| prev.try_into().ok());
+    let time = bytes.get(68..72).and_then(|time| time.try_into().ok());
+    prev.zip(time)
+        .map(|(prev, time)| {
+            Some(RawHeader {
+                hash: *hash,
+                prev: BlockHash::from_bytes(prev),
+                time: u32::from_le_bytes(time),
+            })
+        })
+        .ok_or(ChainError::Malformed(METHOD))
+}
+
+pub(crate) fn transaction_request(txid: &Txid) -> Request {
+    Request::read(
+        "getrawtransaction",
+        Params::new().text(&txid.to_hex()).int(0),
+    )
+}
+
+/// A raw transaction, or that the node has none with this txid.
+pub(crate) fn raw_transaction_result(
+    answer: Result<Vec<u8>, ChainError>,
+    txid: &Txid,
+) -> Result<Option<RawTransaction>, ChainError> {
+    const METHOD: &str = "getrawtransaction";
+    let json = match answer {
+        Ok(json) => json,
+        Err(error) => return absent(error, INVALID_ADDRESS_OR_KEY),
+    };
+    let bytes = hex_result(METHOD, &json)?;
+    match txid_of(&bytes) {
+        None => Err(ChainError::Malformed(METHOD)),
+        Some(_) => RawTransaction::checked(bytes, txid)
+            .map(Some)
+            .ok_or(ChainError::WrongHash(METHOD)),
     }
 }
 
@@ -269,7 +335,7 @@ impl Chain {
         self.cache().used()
     }
 
-    fn call(&self, request: &Request, urgency: Urgency) -> Result<Vec<u8>, ChainError> {
+    pub(crate) fn call(&self, request: &Request, urgency: Urgency) -> Result<Vec<u8>, ChainError> {
         Ok(self.link.call(request, urgency)?)
     }
 
@@ -314,6 +380,29 @@ impl Chain {
             .zip(hashes)
             .map(|(answer, hash)| header_result(answer, hash))
             .collect())
+    }
+
+    /// Many raw headers in one request, at most [`rbw_nodelink::Limits::batch_max`] of them, each in its place.
+    pub(crate) fn raw_headers(
+        &self,
+        hashes: &[BlockHash],
+        urgency: Urgency,
+    ) -> Result<Vec<Option<RawHeader>>, ChainError> {
+        let requests: Vec<Request> = hashes
+            .iter()
+            .map(|hash| {
+                Request::read(
+                    "getblockheader",
+                    Params::new().text(&hash.to_hex()).flag(false),
+                )
+            })
+            .collect();
+        self.link
+            .batch(&requests, urgency)?
+            .into_iter()
+            .zip(hashes)
+            .map(|(answer, hash)| raw_header_result(answer, hash))
+            .collect()
     }
 
     /// The hash of the active chain's block at a height (`getblockhash`); `None` past the tip.
@@ -403,19 +492,7 @@ impl Chain {
         txid: &Txid,
         urgency: Urgency,
     ) -> Result<Option<RawTransaction>, ChainError> {
-        const METHOD: &str = "getrawtransaction";
-        let request = Request::read(METHOD, Params::new().text(&txid.to_hex()).int(0));
-        let json = match self.call(&request, urgency) {
-            Ok(json) => json,
-            Err(error) => return absent(error, INVALID_ADDRESS_OR_KEY),
-        };
-        let bytes = hex_result(METHOD, &json)?;
-        match txid_of(&bytes) {
-            None => Err(ChainError::Malformed(METHOD)),
-            Some(_) => RawTransaction::checked(bytes, txid)
-                .map(Some)
-                .ok_or(ChainError::WrongHash(METHOD)),
-        }
+        raw_transaction_result(self.call(&transaction_request(txid), urgency), txid)
     }
 
     /// The block of the active chain that holds a transaction (`getrawtransaction` with verbosity 1). `None` when

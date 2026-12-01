@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
-use rbw_chainlink::serve_queries;
+use rbw_chainlink::{serve_queries, serve_wallet_queries};
 use rbw_ipc::child::{control_channel, install_panic_hook, own_error};
 use rbw_ipc::{
     BlockHashText, Hello, LinkReader, MAX_FRAME_LEN, Message, RecvError, Role, write_message,
@@ -79,6 +79,8 @@ fn report(event: ChainEvent) -> Option<Message> {
     match event {
         // The edge tells the launcher about these (`spec/07` LA-067).
         ChainEvent::NodeServing | ChainEvent::NodeGone => None,
+        // For the wallet processes.
+        ChainEvent::Moved(_) => None,
         ChainEvent::WrongNetwork => Some(Message::Warning {
             text: "rbw-chain: the node on the link is of another network: not followed".to_owned(),
         }),
@@ -109,7 +111,13 @@ fn serve(stream: UnixStream, peer: Role, questions: &Arc<Questions>) -> Result<A
     let thread = thread::Builder::new()
         .name(format!("rbw-chain-{}", peer.name()))
         .spawn(move || {
-            if let Err(error) = serve_queries(&served, THREADS, &*questions) {
+            // Only a wallet process may ask what is a wallet's (`spec/04` CS-086).
+            let end = if peer == Role::Wallet {
+                serve_wallet_queries(&served, THREADS, &*questions)
+            } else {
+                serve_queries(&served, THREADS, &*questions)
+            };
+            if let Err(error) = end {
                 own_error(PROGRAM, &format!("link to {}: {error}", peer.name()));
             }
         })
@@ -153,6 +161,7 @@ fn run_until_told(build: &str) -> Result<(), String> {
                     ChainEvent::NodeGone | ChainEvent::WrongNetwork => {
                         questions.set_verified(false);
                     }
+                    ChainEvent::Moved(tip) => questions.set_tip(tip),
                     ChainEvent::Tip { .. } | ChainEvent::Warning(_) => {}
                 }
                 // One that cannot be sent: the launcher is gone, which the reading finds out, or a warning of the
@@ -190,6 +199,7 @@ fn run_until_told(build: &str) -> Result<(), String> {
 
     // Calls at the node end, questions that wait for one are answered that this process stops, and no more are read.
     chain.link().interrupt();
+    questions.close();
     for asker in &askers {
         let _ = asker.stream.shutdown(Shutdown::Read);
     }

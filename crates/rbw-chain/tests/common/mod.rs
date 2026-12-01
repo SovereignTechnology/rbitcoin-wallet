@@ -31,6 +31,11 @@ pub const GENESIS_COINBASE: &str = concat!(
     "f35504e51ec112de5c384df7ba0b8d578a4c702b6bf11d5fac00000000"
 );
 
+/// The header's time.
+fn set_time(raw: &mut [u8], time: u32) {
+    raw[68..72].copy_from_slice(&time.to_le_bytes());
+}
+
 pub fn sha256d(bytes: &[u8]) -> [u8; 32] {
     let mut engine = sha256d::HashEngine::new();
     engine.input(bytes);
@@ -230,6 +235,18 @@ impl FakeChain {
         state.active = chain;
     }
 
+    /// A block on the tip with this time, which need not be later than its parent's.
+    pub fn mine_at(&self, time: u32) -> String {
+        let mut block = child(&self.block(&self.tip()), 1);
+        block.time = time;
+        set_time(&mut block.raw, time);
+        block.hash = shown(&sha256d(&block.raw[..80]));
+        let hash = block.hash.clone();
+        self.lock().blocks.insert(hash.clone(), block);
+        self.activate(&hash);
+        hash
+    }
+
     /// `n` blocks on the tip.
     pub fn mine(&self, n: usize) -> Vec<String> {
         let made = self.branch(&self.tip(), n, 1);
@@ -272,7 +289,7 @@ impl FakeChain {
 
     fn header(&self, params: &Value) -> Answer {
         let hash = params.at(0).get_str().unwrap();
-        assert!(params.at(1).is_true());
+        let verbose = params.at(1).is_true();
         let state = self.lock();
         match state.blocks.get(hash) {
             Some(block) if !state.forgotten.contains(&block.hash) => {
@@ -282,7 +299,11 @@ impl FakeChain {
                 } else {
                     -1
                 };
-                Answer::result(block.verbose_header(confirmations))
+                if verbose {
+                    Answer::result(block.verbose_header(confirmations))
+                } else {
+                    Answer::result(format!("\"{}\"", hex_str(&block.raw[..80])))
+                }
             }
             _ => Answer::error(-5, "Block not found"),
         }

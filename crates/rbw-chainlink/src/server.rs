@@ -2,6 +2,7 @@
 
 use std::num::NonZeroUsize;
 use std::os::unix::net::UnixStream;
+use std::time::Duration;
 
 use rbw_rpc_model::RpcError;
 use rbw_worker::{Call, Handler, ServeError, serve};
@@ -9,19 +10,95 @@ use rbw_worker::{Call, Handler, ServeError, serve};
 use crate::error::QueryError;
 use crate::query::Query;
 use crate::source::ChainSource;
-use crate::wire::{put_coin, put_hash, put_header, put_option};
+use crate::wallet::WalletChain;
+use crate::wallet_query::WalletQuery;
+use crate::wire::{
+    put_broadcast, put_chain_state, put_coin, put_fee_estimate, put_hash, put_header, put_i64,
+    put_mempool, put_mempool_entry, put_option, put_policy, put_transaction, put_txid, put_txids,
+};
+
+fn no_question() -> QueryError {
+    // An asker of this build sends nothing else, and what does is told so.
+    QueryError::Failed("not a question".to_owned())
+}
 
 struct Answers<'a, S>(&'a S);
 
 impl<S: ChainSource> Handler for Answers<'_, S> {
     fn call(&self, call: &Call) -> Result<Vec<u8>, RpcError> {
-        // An asker of this build sends nothing else, and what does is told so.
         let answer = match Query::read(&call.method, &call.params) {
             Some(query) => answer(self.0, &query),
-            None => Err(QueryError::Failed("not a question".to_owned())),
+            None => Err(no_question()),
         };
         Ok(answer.unwrap_or_else(|error| error.to_bytes()))
     }
+}
+
+struct WalletAnswers<'a, S>(&'a S);
+
+impl<S: WalletChain> Handler for WalletAnswers<'_, S> {
+    fn call(&self, call: &Call) -> Result<Vec<u8>, RpcError> {
+        let answer = if let Some(query) = Query::read(&call.method, &call.params) {
+            answer(self.0, &query)
+        } else if let Some(query) = WalletQuery::read(&call.method, &call.params) {
+            wallet_answer(self.0, &query)
+        } else {
+            Err(no_question())
+        };
+        Ok(answer.unwrap_or_else(|error| error.to_bytes()))
+    }
+}
+
+fn wallet_answer(source: &impl WalletChain, query: &WalletQuery) -> Result<Vec<u8>, QueryError> {
+    let mut out = vec![0];
+    match query {
+        WalletQuery::WaitForTip { known, millis } => {
+            source.wait_for_tip(known, Duration::from_millis(u64::from(*millis)))?;
+        }
+        WalletQuery::State => put_chain_state(&mut out, &source.state()?),
+        WalletQuery::MaxTime(hash) => {
+            put_option(&mut out, source.max_time(hash)?.as_ref(), put_i64);
+        }
+        WalletQuery::FirstAtLeast {
+            min_time,
+            min_height,
+        } => {
+            let first = source.first_at_least(*min_time, *min_height)?;
+            put_option(&mut out, first.as_ref(), put_hash);
+        }
+        WalletQuery::Mempool => put_option(&mut out, source.mempool()?.as_ref(), put_mempool),
+        WalletQuery::Transactions(txids) => {
+            for transaction in source.transactions(txids)? {
+                put_option(&mut out, transaction.as_ref(), put_transaction);
+            }
+        }
+        WalletQuery::MempoolEntries(txids) => {
+            for entry in source.mempool_entries(txids)? {
+                put_option(&mut out, entry.as_ref(), put_mempool_entry);
+            }
+        }
+        WalletQuery::MempoolCluster(txid) => {
+            let cluster = source.mempool_cluster(txid)?;
+            put_option(&mut out, cluster.as_ref(), |out, txids| {
+                put_txids(out, txids);
+            });
+        }
+        WalletQuery::Spenders(outputs) => {
+            for spender in source.spenders(outputs)? {
+                put_option(&mut out, spender.as_ref(), put_txid);
+            }
+        }
+        WalletQuery::Policy => put_policy(&mut out, &source.policy()?),
+        WalletQuery::FeeEstimate {
+            target,
+            conservative,
+        } => put_fee_estimate(&mut out, &source.fee_estimate(*target, *conservative)?),
+        WalletQuery::Broadcast {
+            transaction,
+            any_fee,
+        } => put_broadcast(&mut out, &source.broadcast(transaction, *any_fee)?),
+    }
+    Ok(out)
 }
 
 fn answer(source: &impl ChainSource, query: &Query) -> Result<Vec<u8>, QueryError> {
@@ -60,4 +137,13 @@ pub fn serve_queries(
     source: &impl ChainSource,
 ) -> Result<(), ServeError> {
     serve(stream, threads, &Answers(source))
+}
+
+/// [`serve_queries`] for a wallet process, which may ask more.
+pub fn serve_wallet_queries(
+    stream: &UnixStream,
+    threads: NonZeroUsize,
+    source: &impl WalletChain,
+) -> Result<(), ServeError> {
+    serve(stream, threads, &WalletAnswers(source))
 }

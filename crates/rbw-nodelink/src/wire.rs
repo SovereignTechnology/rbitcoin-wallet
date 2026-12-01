@@ -8,8 +8,8 @@ use crate::error::NodeError;
 
 /// The positional parameters of a call: the JSON text of an array, built value by value.
 ///
-/// What the node is told is block hashes, heights, txids and outpoints (`spec/04` CS-083); a descriptor, a
-/// key or an address is never put here. `Debug` shows no value.
+/// What the node is told is block hashes, heights, txids, outpoints, fee targets and the transactions that are sent
+/// (`spec/04` CS-083); a descriptor, a key or an address is never put here. `Debug` shows no value.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Params {
     /// The values, joined with commas, without the brackets.
@@ -46,6 +46,34 @@ impl Params {
     #[must_use]
     pub fn flag(self, flag: bool) -> Self {
         self.push(&Value::bool(flag))
+    }
+
+    /// Adds `null`, which the node takes for a parameter that was left out.
+    #[must_use]
+    pub fn null(self) -> Self {
+        self.push(&Value::NULL)
+    }
+
+    /// Adds an array of outputs, each with its txid and index.
+    #[must_use]
+    pub fn out_points(mut self, outputs: impl IntoIterator<Item = (String, u32)>) -> Self {
+        if !self.json.is_empty() {
+            self.json.push(b',');
+        }
+        self.json.push(b'[');
+        for (n, (txid, vout)) in outputs.into_iter().enumerate() {
+            self.json.extend_from_slice(if n == 0 {
+                b"{\"txid\":"
+            } else {
+                b",{\"txid\":"
+            });
+            Value::str(txid).write_into(&mut self.json);
+            self.json.extend_from_slice(b",\"vout\":");
+            Value::int(i64::from(vout)).write_into(&mut self.json);
+            self.json.push(b'}');
+        }
+        self.json.push(b']');
+        self
     }
 }
 

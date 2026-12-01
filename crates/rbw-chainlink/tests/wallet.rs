@@ -1,0 +1,408 @@
+//! The questions of a wallet process over a real socket pair.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::num::NonZeroUsize;
+use std::os::unix::net::UnixStream;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use rbw_chainlink::{
+    BlockHash, Broadcast, COINS_MAX, ChainClient, ChainSource, ChainState, Coin, ENTRIES_MAX,
+    FeeEstimate, Header, Mempool, MempoolEntry, OutPoint, Policy, QueryError, REASON_MAX, RawBlock,
+    RawTransaction, TRANSACTIONS_MAX, Txid, WAIT_MAX, WalletChain, serve_queries,
+    serve_wallet_queries, txid_of,
+};
+use rbw_coreutil::try_parse_hex;
+use rbw_rpc_model::RpcError;
+use rbw_worker::{Call, serve};
+
+const THREADS: NonZeroUsize = NonZeroUsize::new(3).unwrap();
+
+/// The coinbase of block 0 of every chain (`core:src/kernel/chainparams.cpp:37-68`).
+const COINBASE: &str = concat!(
+    "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff4d",
+    "04ffff001d0104455468652054696d65732030332f4a616e2f32303039204368616e63656c6c6f72206f6e20",
+    "6272696e6b206f66207365636f6e64206261696c6f757420666f722062616e6b73ffffffff0100f2052a0100",
+    "0000434104678afdb0fe5548271967f1a67130b7105cd6a828e03909a67962e0ea1f61deb649f6bc3f4cef38c4",
+    "f35504e51ec112de5c384df7ba0b8d578a4c702b6bf11d5fac00000000"
+);
+
+fn transaction() -> RawTransaction {
+    let bytes = try_parse_hex(COINBASE).unwrap();
+    let txid = txid_of(&bytes).unwrap();
+    RawTransaction::checked(bytes, &txid).unwrap()
+}
+
+fn hash(n: u8) -> BlockHash {
+    BlockHash::from_bytes([n; 32])
+}
+
+fn id(n: u8) -> Txid {
+    Txid::from_bytes([n; 32])
+}
+
+fn output(n: u8) -> OutPoint {
+    OutPoint {
+        txid: id(n),
+        vout: u32::from(n),
+    }
+}
+
+const STATE: ChainState = ChainState {
+    blocks: 7,
+    headers: u32::MAX,
+    initial_download: true,
+    pruned: true,
+    prune_height: Some(3),
+};
+
+const POLICY: Policy = Policy {
+    mempool_min_fee: 100,
+    min_relay_fee: 100,
+    incremental_relay_fee: i64::MAX,
+    cluster_count: 64,
+    cluster_size: 101_000,
+};
+
+fn entry() -> MempoolEntry {
+    MempoolEntry {
+        size: 110,
+        fee: 1,
+        modified_fee: -2,
+        ancestor_count: 3,
+        ancestor_size: 4,
+        ancestor_fees: -5,
+        descendant_count: 6,
+        descendant_size: 7,
+        descendant_fees: -8,
+        time: 9,
+        replaceable: true,
+        depends: vec![id(1), id(2)],
+        spent_by: vec![id(3)],
+    }
+}
+
+fn refused(reason: &str) -> Broadcast {
+    Broadcast::Refused {
+        code: -26,
+        reason: reason.into(),
+    }
+}
+
+/// What the other end answers; every question that came.
+#[derive(Default)]
+struct Played {
+    asked: Mutex<Vec<String>>,
+    fails: Option<QueryError>,
+    reason: Option<String>,
+}
+
+impl Played {
+    fn note(&self, question: String) -> Result<(), QueryError> {
+        self.asked.lock().unwrap().push(question);
+        self.fails.clone().map_or(Ok(()), Err)
+    }
+}
+
+impl ChainSource for Played {
+    fn best_hash(&self) -> Result<BlockHash, QueryError> {
+        self.note("best_hash".into()).map(|()| hash(1))
+    }
+    fn hash_at(&self, _: u32) -> Result<Option<BlockHash>, QueryError> {
+        Ok(None)
+    }
+    fn header(&self, _: &BlockHash) -> Result<Option<Header>, QueryError> {
+        Ok(None)
+    }
+    fn raw_block(&self, _: &BlockHash) -> Result<RawBlock, QueryError> {
+        Err(QueryError::BlockUnknown)
+    }
+    fn coins(&self, _: &[OutPoint], _: bool) -> Result<Vec<Option<Coin>>, QueryError> {
+        Ok(Vec::new())
+    }
+    fn raw_transaction(&self, _: &Txid) -> Result<Option<RawTransaction>, QueryError> {
+        Ok(None)
+    }
+    fn transaction_block(&self, _: &Txid) -> Result<Option<BlockHash>, QueryError> {
+        Ok(None)
+    }
+}
+
+impl WalletChain for Played {
+    fn wait_for_tip(&self, known: &BlockHash, wait: Duration) -> Result<(), QueryError> {
+        self.note(format!("wait_for_tip {} {wait:?}", known.to_hex()))
+    }
+    fn state(&self) -> Result<ChainState, QueryError> {
+        self.note("state".into()).map(|()| STATE)
+    }
+    fn max_time(&self, block: &BlockHash) -> Result<Option<i64>, QueryError> {
+        self.note(format!("max_time {}", block.to_hex()))?;
+        Ok((*block == hash(1)).then_some(-1))
+    }
+    fn first_at_least(&self, time: i64, height: u32) -> Result<Option<BlockHash>, QueryError> {
+        self.note(format!("first_at_least {time} {height}"))?;
+        Ok((height == 0).then(|| hash(2)))
+    }
+    fn mempool(&self) -> Result<Option<Mempool>, QueryError> {
+        self.note("mempool".into())?;
+        Ok(Some(Mempool {
+            sequence: u64::MAX,
+            txids: vec![id(5), id(4)],
+        }))
+    }
+    fn transactions(&self, txids: &[Txid]) -> Result<Vec<Option<RawTransaction>>, QueryError> {
+        self.note(format!("transactions {}", txids.len()))?;
+        Ok(txids
+            .iter()
+            .map(|txid| Some(transaction()).filter(|it| it.txid() == txid))
+            .collect())
+    }
+    fn mempool_entries(&self, txids: &[Txid]) -> Result<Vec<Option<MempoolEntry>>, QueryError> {
+        self.note(format!("mempool_entries {}", txids.len()))?;
+        Ok(txids
+            .iter()
+            .map(|txid| (*txid == id(1)).then(entry))
+            .collect())
+    }
+    fn mempool_cluster(&self, txid: &Txid) -> Result<Option<Vec<Txid>>, QueryError> {
+        self.note(format!("mempool_cluster {}", txid.to_hex()))?;
+        Ok((*txid == id(1)).then(|| vec![id(1), id(2)]))
+    }
+    fn spenders(&self, outputs: &[OutPoint]) -> Result<Vec<Option<Txid>>, QueryError> {
+        self.note(format!("spenders {}", outputs.len()))?;
+        Ok(outputs
+            .iter()
+            .map(|it| (*it == output(1)).then(|| id(9)))
+            .collect())
+    }
+    fn policy(&self) -> Result<Policy, QueryError> {
+        self.note("policy".into()).map(|()| POLICY)
+    }
+    fn fee_estimate(&self, target: u32, conservative: bool) -> Result<FeeEstimate, QueryError> {
+        self.note(format!("fee_estimate {target} {conservative}"))?;
+        Ok(FeeEstimate {
+            rate: conservative.then_some(1234),
+            blocks: target,
+        })
+    }
+    fn broadcast(&self, it: &RawTransaction, any_fee: bool) -> Result<Broadcast, QueryError> {
+        self.note(format!("broadcast {} {any_fee}", it.bytes().len()))?;
+        Ok(self.reason.as_deref().map_or(Broadcast::Accepted, refused))
+    }
+}
+
+fn connect(source: Played) -> (ChainClient, Arc<Played>) {
+    let (client, server) = UnixStream::pair().unwrap();
+    let source = Arc::new(source);
+    let served = Arc::clone(&source);
+    thread::spawn(move || serve_wallet_queries(&server, THREADS, &*served));
+    (ChainClient::new(client).unwrap(), source)
+}
+
+/// Every question of a wallet's, as what it came to without the value.
+fn ask_all(client: &ChainClient) -> Vec<Result<(), QueryError>> {
+    vec![
+        client.wait_for_tip(&hash(1), Duration::ZERO),
+        client.state().map(|_| ()),
+        client.max_time(&hash(1)).map(|_| ()),
+        client.first_at_least(0, 0).map(|_| ()),
+        client.mempool().map(|_| ()),
+        client.transactions(&[id(1)]).map(|_| ()),
+        client.mempool_entries(&[id(1)]).map(|_| ()),
+        client.mempool_cluster(&id(1)).map(|_| ()),
+        client.spenders(&[output(1)]).map(|_| ()),
+        client.policy().map(|_| ()),
+        client.fee_estimate(1, true).map(|_| ()),
+        client.broadcast(&transaction(), true).map(|_| ()),
+    ]
+}
+
+#[test]
+fn every_question_there_and_back() {
+    let (client, source) = connect(Played::default());
+    // A wallet process asks what the others ask, too.
+    assert_eq!(client.best_hash(), Ok(hash(1)));
+    assert_eq!(
+        client.wait_for_tip(&hash(7), Duration::from_millis(1500)),
+        Ok(())
+    );
+    assert_eq!(client.wait_for_tip(&hash(7), Duration::MAX), Ok(()));
+    assert_eq!(client.state(), Ok(STATE));
+    assert_eq!(client.max_time(&hash(1)), Ok(Some(-1)));
+    assert_eq!(client.max_time(&hash(2)), Ok(None));
+    assert_eq!(client.first_at_least(-7200, 0), Ok(Some(hash(2))));
+    assert_eq!(client.first_at_least(i64::MAX, 5), Ok(None));
+    let mempool = client.mempool().unwrap().unwrap();
+    assert_eq!(
+        (mempool.sequence, mempool.txids),
+        (u64::MAX, vec![id(5), id(4)])
+    );
+    let wanted = [*transaction().txid(), id(1), *transaction().txid()];
+    assert_eq!(
+        client.transactions(&wanted),
+        Ok(vec![Some(transaction()), None, Some(transaction())])
+    );
+    assert_eq!(
+        client.mempool_entries(&[id(1), id(2)]),
+        Ok(vec![Some(entry()), None])
+    );
+    assert_eq!(client.mempool_cluster(&id(1)), Ok(Some(vec![id(1), id(2)])));
+    assert_eq!(client.mempool_cluster(&id(2)), Ok(None));
+    assert_eq!(
+        client.spenders(&[output(1), output(2)]),
+        Ok(vec![Some(id(9)), None])
+    );
+    assert_eq!(client.policy(), Ok(POLICY));
+    let estimate = |rate, blocks| FeeEstimate { rate, blocks };
+    assert_eq!(client.fee_estimate(6, true), Ok(estimate(Some(1234), 6)));
+    assert_eq!(client.fee_estimate(1008, false), Ok(estimate(None, 1008)));
+    assert_eq!(
+        client.broadcast(&transaction(), false),
+        Ok(Broadcast::Accepted)
+    );
+    assert_eq!(
+        *source.asked.lock().unwrap(),
+        [
+            "best_hash".to_owned(),
+            format!("wait_for_tip {} 1.5s", hash(7).to_hex()),
+            format!("wait_for_tip {} {WAIT_MAX:?}", hash(7).to_hex()),
+            "state".into(),
+            format!("max_time {}", hash(1).to_hex()),
+            format!("max_time {}", hash(2).to_hex()),
+            "first_at_least -7200 0".into(),
+            format!("first_at_least {} 5", i64::MAX),
+            "mempool".into(),
+            "transactions 3".into(),
+            "mempool_entries 2".into(),
+            format!("mempool_cluster {}", id(1).to_hex()),
+            format!("mempool_cluster {}", id(2).to_hex()),
+            "spenders 2".into(),
+            "policy".into(),
+            "fee_estimate 6 true".into(),
+            "fee_estimate 1008 false".into(),
+            "broadcast 204 false".into(),
+        ]
+    );
+}
+
+#[test]
+fn the_longest_lists() {
+    let (client, _source) = connect(Played::default());
+    let most = vec![*transaction().txid(); TRANSACTIONS_MAX];
+    assert_eq!(client.transactions(&most).unwrap().len(), most.len());
+    let most = vec![id(1); ENTRIES_MAX];
+    assert_eq!(client.mempool_entries(&most).unwrap().len(), most.len());
+    let most = vec![output(1); COINS_MAX];
+    assert_eq!(client.spenders(&most).unwrap().len(), most.len());
+    assert_eq!(client.transactions(&[]), Ok(Vec::new()));
+    assert_eq!(client.mempool_entries(&[]), Ok(Vec::new()));
+    assert_eq!(client.spenders(&[]), Ok(Vec::new()));
+    let no_question = Err(QueryError::Failed("not a question".into()));
+    let more = vec![id(1); ENTRIES_MAX + 1];
+    assert_eq!(client.mempool_entries(&more).map(|_| ()), no_question);
+    let more = vec![id(1); TRANSACTIONS_MAX + 1];
+    assert_eq!(client.transactions(&more).map(|_| ()), no_question);
+    let more = vec![output(1); COINS_MAX + 1];
+    assert_eq!(client.spenders(&more).map(|_| ()), no_question);
+}
+
+/// A reason comes as the node gave it, in what can be printed, and not longer than it may be.
+#[test]
+fn a_refusal_and_its_reason() {
+    for (said, heard) in [
+        ("", String::new()),
+        (
+            "min relay fee not met, 1 < 2",
+            "min relay fee not met, 1 < 2".into(),
+        ),
+        ("a\nb\u{e9}\x7f\0", "a?b???".into()),
+        (&"x".repeat(REASON_MAX + 1), "x".repeat(REASON_MAX)),
+    ] {
+        let (client, _source) = connect(Played {
+            reason: Some(said.into()),
+            ..Played::default()
+        });
+        let answer = client.broadcast(&transaction(), true).unwrap();
+        assert_eq!(answer, refused(&heard));
+        assert!(!format!("{answer:?}").contains("met"));
+    }
+}
+
+#[test]
+fn every_error_there_and_back() {
+    for error in [
+        QueryError::NotServing,
+        QueryError::Overloaded,
+        QueryError::Interrupted,
+        QueryError::Failed("in words".into()),
+    ] {
+        let (client, _source) = connect(Played {
+            fails: Some(error.clone()),
+            ..Played::default()
+        });
+        for (n, asked) in ask_all(&client).into_iter().enumerate() {
+            assert_eq!(asked, Err(error.clone()), "{n}");
+        }
+    }
+}
+
+/// Another process than a wallet's gets no answer to any of them, and the source does not hear of it.
+#[test]
+fn only_a_wallet_may_ask_them() {
+    let (client, server) = UnixStream::pair().unwrap();
+    let source = Arc::new(Played::default());
+    let served = Arc::clone(&source);
+    thread::spawn(move || serve_queries(&server, THREADS, &*served));
+    let client = ChainClient::new(client).unwrap();
+    for (n, asked) in ask_all(&client).into_iter().enumerate() {
+        assert_eq!(
+            asked,
+            Err(QueryError::Failed("not a question".into())),
+            "{n}"
+        );
+    }
+    assert!(source.asked.lock().unwrap().is_empty());
+    assert_eq!(client.best_hash(), Ok(hash(1)));
+}
+
+/// Bytes that are no answer: the asker says so, and never panics or reserves what is not there.
+#[test]
+fn what_is_no_answer_is_an_error() {
+    let malformed = QueryError::Failed("rbw-chain sent something that is no answer".into());
+    for bytes in [
+        &b""[..],
+        b"\x08",
+        b"\xff",
+        b"\x01more",
+        // Too short for any, or with a length that has nothing behind it.
+        &[&[0, 1][..], &[0xff; 3]].concat(),
+        &[&[0, 1][..], &[0xff; 10]].concat(),
+        &[&[0, 2][..], &[0; 100]].concat(),
+    ] {
+        let (client, server) = UnixStream::pair().unwrap();
+        let answer = bytes.to_vec();
+        thread::spawn(move || {
+            let handler = |_: &Call| Ok::<_, RpcError>(answer.clone());
+            serve(&server, THREADS, &handler)
+        });
+        let client = ChainClient::new(client).unwrap();
+        for (n, asked) in ask_all(&client).into_iter().enumerate() {
+            assert_eq!(asked, Err(malformed.clone()), "{n} {bytes:?}");
+        }
+    }
+    // Another transaction than the one that was asked for.
+    let (client, server) = UnixStream::pair().unwrap();
+    let transaction = transaction();
+    let len = u32::try_from(transaction.bytes().len()).unwrap();
+    let answer = [&[0, 1][..], &len.to_be_bytes(), transaction.bytes()].concat();
+    thread::spawn(move || {
+        let handler = |_: &Call| Ok::<_, RpcError>(answer.clone());
+        serve(&server, THREADS, &handler)
+    });
+    let client = ChainClient::new(client).unwrap();
+    let txid = *transaction.txid();
+    assert_eq!(client.transactions(&[txid]), Ok(vec![Some(transaction)]));
+    assert_eq!(client.transactions(&[id(1)]), Err(malformed));
+}

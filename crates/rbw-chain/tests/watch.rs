@@ -17,6 +17,8 @@ use common::{GENESIS, Node, PATIENCE, hash};
 /// A watcher on a thread of its own; stopped when dropped.
 struct Watch {
     events: Receiver<ChainEvent>,
+    /// Where it said it is, which says nothing to the launcher.
+    moves: Receiver<String>,
     link: NodeLink,
     thread: Option<JoinHandle<()>>,
 }
@@ -54,14 +56,20 @@ fn watch_for(node: &Node, network: Network, limits: WatchLimits) -> Watch {
     let link = node.link();
     let chain = Chain::new(link.clone());
     let (send, events) = channel();
+    let (send_move, moves) = channel();
     let thread = thread::spawn(move || {
         Watcher::new(chain, network, limits, move |event| {
-            let _ = send.send(event);
+            if let ChainEvent::Moved(hash) = event {
+                let _ = send_move.send(hash.to_hex());
+            } else {
+                let _ = send.send(event);
+            }
         })
         .run();
     });
     Watch {
         events,
+        moves,
         link,
         thread: Some(thread),
     }
@@ -351,4 +359,28 @@ fn an_interrupt_ends_the_watcher() {
         drop(watch);
         assert!(started.elapsed() < PATIENCE / 2);
     }
+}
+
+/// Where the tip is, whichever way it moved: what the wallet processes wait for.
+#[test]
+fn every_move_is_said() {
+    let node = Node::with_blocks(3);
+    let watch = watch(&node);
+    let next = || watch.moves.recv_timeout(PATIENCE).unwrap();
+    assert_eq!(next(), node.chain.tip());
+    let mined = node.chain.mine(1);
+    assert_eq!(next(), mined[0]);
+    // Back to a block it was at, which is no tip to tell about.
+    let lower = node.chain.at(2);
+    node.chain.activate(&lower);
+    assert_eq!(next(), lower);
+    // And to another branch, no higher.
+    let other = node.chain.branch(&node.chain.at(1), 1, 5);
+    node.chain.activate(&other[0]);
+    assert_eq!(next(), other[0]);
+    node.go_away();
+    thread::sleep(Duration::from_millis(50));
+    node.come_back();
+    // It says where it is when the node is back.
+    assert_eq!(next(), other[0]);
 }

@@ -2,6 +2,7 @@
 
 use std::io;
 use std::os::unix::net::UnixStream;
+use std::time::Duration;
 
 use rbw_worker::{Call, CallError, Client, Reply};
 
@@ -11,6 +12,10 @@ use crate::hash::{BlockHash, OutPoint, Txid};
 use crate::header::Header;
 use crate::query::Query;
 use crate::source::ChainSource;
+use crate::wallet::{
+    Broadcast, ChainState, FeeEstimate, Mempool, MempoolEntry, Policy, WAIT_MAX, WalletChain,
+};
+use crate::wallet_query::WalletQuery;
 use crate::wire::Reader;
 
 /// Asks over a socket. Any thread asks, and waits for its own answer, for as long as it takes; a clone is the same
@@ -38,12 +43,29 @@ impl ChainClient {
         query: &Query,
         read: impl FnOnce(&mut Reader<'_>) -> Option<T>,
     ) -> Result<T, QueryError> {
+        self.exchange(query.name(), query.operands(), read)
+    }
+
+    fn ask_wallet<T>(
+        &self,
+        query: &WalletQuery,
+        read: impl FnOnce(&mut Reader<'_>) -> Option<T>,
+    ) -> Result<T, QueryError> {
+        self.exchange(query.name(), query.operands(), read)
+    }
+
+    fn exchange<T>(
+        &self,
+        name: &str,
+        operands: Vec<u8>,
+        read: impl FnOnce(&mut Reader<'_>) -> Option<T>,
+    ) -> Result<T, QueryError> {
         let call = Call {
-            method: query.name().into(),
+            method: name.into(),
             user: Vec::new(),
             peer: None,
             wallet: None,
-            params: query.operands(),
+            params: operands,
         };
         let answer = match self.client.call(&call) {
             Ok(Reply::Result(answer)) => answer,
@@ -122,5 +144,104 @@ impl ChainSource for ChainClient {
         self.ask(&Query::TransactionBlock(*txid), |reader| {
             reader.option(Reader::block_hash)
         })
+    }
+}
+
+impl WalletChain for ChainClient {
+    fn wait_for_tip(&self, known: &BlockHash, wait: Duration) -> Result<(), QueryError> {
+        let query = WalletQuery::WaitForTip {
+            known: *known,
+            millis: u32::try_from(wait.min(WAIT_MAX).as_millis()).unwrap_or(u32::MAX),
+        };
+        self.ask_wallet(&query, |_| Some(()))
+    }
+
+    fn state(&self) -> Result<ChainState, QueryError> {
+        self.ask_wallet(&WalletQuery::State, |reader| reader.chain_state())
+    }
+
+    fn max_time(&self, hash: &BlockHash) -> Result<Option<i64>, QueryError> {
+        self.ask_wallet(&WalletQuery::MaxTime(*hash), |reader| {
+            reader.option(Reader::i64)
+        })
+    }
+
+    fn first_at_least(
+        &self,
+        min_time: i64,
+        min_height: u32,
+    ) -> Result<Option<BlockHash>, QueryError> {
+        let query = WalletQuery::FirstAtLeast {
+            min_time,
+            min_height,
+        };
+        self.ask_wallet(&query, |reader| reader.option(Reader::block_hash))
+    }
+
+    fn mempool(&self) -> Result<Option<Mempool>, QueryError> {
+        self.ask_wallet(&WalletQuery::Mempool, |reader| {
+            reader.option(Reader::mempool)
+        })
+    }
+
+    fn transactions(&self, txids: &[Txid]) -> Result<Vec<Option<RawTransaction>>, QueryError> {
+        self.ask_wallet(&WalletQuery::Transactions(txids.to_vec()), |reader| {
+            txids
+                .iter()
+                .map(|txid| {
+                    let transaction = reader.option(Reader::transaction)?;
+                    let fits = transaction.as_ref().is_none_or(|it| it.txid() == txid);
+                    fits.then_some(transaction)
+                })
+                .collect()
+        })
+    }
+
+    fn mempool_entries(&self, txids: &[Txid]) -> Result<Vec<Option<MempoolEntry>>, QueryError> {
+        self.ask_wallet(&WalletQuery::MempoolEntries(txids.to_vec()), |reader| {
+            txids
+                .iter()
+                .map(|_| reader.option(Reader::mempool_entry))
+                .collect()
+        })
+    }
+
+    fn mempool_cluster(&self, txid: &Txid) -> Result<Option<Vec<Txid>>, QueryError> {
+        self.ask_wallet(&WalletQuery::MempoolCluster(*txid), |reader| {
+            reader.option(Reader::txids)
+        })
+    }
+
+    fn spenders(&self, outputs: &[OutPoint]) -> Result<Vec<Option<Txid>>, QueryError> {
+        self.ask_wallet(&WalletQuery::Spenders(outputs.to_vec()), |reader| {
+            outputs
+                .iter()
+                .map(|_| reader.option(Reader::txid))
+                .collect()
+        })
+    }
+
+    fn policy(&self) -> Result<Policy, QueryError> {
+        self.ask_wallet(&WalletQuery::Policy, |reader| reader.policy())
+    }
+
+    fn fee_estimate(&self, target: u32, conservative: bool) -> Result<FeeEstimate, QueryError> {
+        let query = WalletQuery::FeeEstimate {
+            target,
+            conservative,
+        };
+        self.ask_wallet(&query, |reader| reader.fee_estimate())
+    }
+
+    fn broadcast(
+        &self,
+        transaction: &RawTransaction,
+        any_fee: bool,
+    ) -> Result<Broadcast, QueryError> {
+        let query = WalletQuery::Broadcast {
+            transaction: transaction.clone(),
+            any_fee,
+        };
+        self.ask_wallet(&query, |reader| reader.broadcast())
     }
 }

@@ -1,23 +1,50 @@
 //! The questions of [`rbw_chainlink`], answered from the node.
 
+use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use rbw_chainlink::{
-    BlockHash, ChainSource, Coin, Header, OutPoint, QueryError, RawBlock, RawTransaction, Txid,
+    BlockHash, Broadcast, ChainSource, ChainState, Coin, FeeEstimate, Header, Mempool,
+    MempoolEntry, OutPoint, Policy, QueryError, RawBlock, RawTransaction, Txid, WAIT_MAX,
+    WalletChain,
 };
 use rbw_nodelink::{LinkError, Urgency};
 
 use crate::error::ChainError;
 use crate::network::Network;
 use crate::query::Chain;
+use crate::times::Times;
 
 /// The chain as the processes without a network see it. Nothing is answered before the node is known to be of the
 /// right network (`spec/04` CS-002): by the watcher, or by the first question that comes before it has looked.
-#[derive(Debug)]
 pub(crate) struct Questions {
     chain: Chain,
     network: Network,
     verified: AtomicBool,
+    board: Mutex<Board>,
+    changed: Condvar,
+    times: Mutex<Times>,
+}
+
+/// What those see who wait for a tip.
+#[derive(Default)]
+struct Board {
+    /// The tip the watcher is at.
+    tip: Option<BlockHash>,
+    /// The process is being stopped: nobody waits any more.
+    closed: bool,
+}
+
+impl fmt::Debug for Questions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Questions").finish_non_exhaustive()
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// What a process without a network is told. No text of the node is in it: that can repeat what was asked, and goes
@@ -43,12 +70,27 @@ impl Questions {
             chain,
             network,
             verified: AtomicBool::new(false),
+            board: Mutex::default(),
+            changed: Condvar::new(),
+            times: Mutex::default(),
         }
     }
 
     /// The watcher's word: the node is of the right network, or is gone, after which another may be there.
     pub(crate) fn set_verified(&self, verified: bool) {
         self.verified.store(verified, Ordering::SeqCst);
+    }
+
+    /// The watcher's word: the tip it is at.
+    pub(crate) fn set_tip(&self, tip: BlockHash) {
+        lock(&self.board).tip = Some(tip);
+        self.changed.notify_all();
+    }
+
+    /// Nobody waits any more, now and from now on.
+    pub(crate) fn close(&self) {
+        lock(&self.board).closed = true;
+        self.changed.notify_all();
     }
 
     /// Runs one question, after the check of the network.
@@ -101,5 +143,80 @@ impl ChainSource for Questions {
 
     fn transaction_block(&self, txid: &Txid) -> Result<Option<BlockHash>, QueryError> {
         self.ask(|chain, urgency| chain.transaction_block(txid, urgency))
+    }
+}
+
+impl WalletChain for Questions {
+    fn wait_for_tip(&self, known: &BlockHash, wait: Duration) -> Result<(), QueryError> {
+        let board = lock(&self.board);
+        // Not locked while it waits. A tip that comes back within the wait is no news to a caller that looks itself.
+        let _ = self
+            .changed
+            .wait_timeout_while(board, wait.min(WAIT_MAX), |board| {
+                !board.closed && board.tip.is_none_or(|tip| tip == *known)
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+        Ok(())
+    }
+
+    fn state(&self) -> Result<ChainState, QueryError> {
+        let info = self.ask(|chain, urgency| chain.info(urgency))?;
+        Ok(ChainState {
+            blocks: info.blocks,
+            headers: info.headers,
+            initial_download: info.initial_download,
+            pruned: info.pruned,
+            prune_height: info.prune_height,
+        })
+    }
+
+    fn max_time(&self, hash: &BlockHash) -> Result<Option<i64>, QueryError> {
+        self.ask(|chain, urgency| lock(&self.times).max_time(chain, hash, urgency))
+    }
+
+    fn first_at_least(
+        &self,
+        min_time: i64,
+        min_height: u32,
+    ) -> Result<Option<BlockHash>, QueryError> {
+        self.ask(|chain, urgency| {
+            lock(&self.times).first_at_least(chain, min_time, min_height, urgency)
+        })
+    }
+
+    fn mempool(&self) -> Result<Option<Mempool>, QueryError> {
+        self.ask(|chain, urgency| chain.mempool(urgency))
+    }
+
+    fn transactions(&self, txids: &[Txid]) -> Result<Vec<Option<RawTransaction>>, QueryError> {
+        self.ask(|chain, urgency| chain.raw_transactions(txids, urgency))
+    }
+
+    fn mempool_entries(&self, txids: &[Txid]) -> Result<Vec<Option<MempoolEntry>>, QueryError> {
+        self.ask(|chain, urgency| chain.mempool_entries(txids, urgency))
+    }
+
+    fn mempool_cluster(&self, txid: &Txid) -> Result<Option<Vec<Txid>>, QueryError> {
+        self.ask(|chain, urgency| chain.mempool_cluster(txid, urgency))
+    }
+
+    fn spenders(&self, outputs: &[OutPoint]) -> Result<Vec<Option<Txid>>, QueryError> {
+        self.ask(|chain, urgency| chain.spenders(outputs, urgency))
+    }
+
+    fn policy(&self) -> Result<Policy, QueryError> {
+        self.ask(|chain, urgency| chain.policy(urgency))
+    }
+
+    fn fee_estimate(&self, target: u32, conservative: bool) -> Result<FeeEstimate, QueryError> {
+        self.ask(|chain, urgency| chain.fee_estimate(target, conservative, urgency))
+    }
+
+    fn broadcast(
+        &self,
+        transaction: &RawTransaction,
+        any_fee: bool,
+    ) -> Result<Broadcast, QueryError> {
+        self.ask(|chain, urgency| chain.broadcast(transaction, any_fee, urgency))
     }
 }

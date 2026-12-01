@@ -167,6 +167,7 @@ fn values_show_nothing() {
     let change = follower.sync(bulk()).unwrap();
     clean("change", &change);
     clean("follower", &follower);
+    clean("move", &ChainEvent::Moved(hash(CANARY)));
     clean(
         "event",
         &ChainEvent::Tip {

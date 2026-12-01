@@ -94,7 +94,9 @@ returns not-found when the hash is not an ancestor. Verified by: `test/functiona
 **CC-103** MUST. rbw keeps a persisted table of active-chain header times and running max times, extended by the
 follower and cut back on reorg, because rbitcoin's RPC has no max-time field. `findFirstBlockWithTimeAndHeight`
 returns the earliest active block with max time >= `min_time` and height >= `min_height`
-(`FindEarliestAtLeast`, core:src/node/interfaces.cpp:607-612), by binary search over that table. Verified by:
+(`FindEarliestAtLeast`, core:src/node/interfaces.cpp:607-612), by binary search over that table. As built, the table is
+`rbw-chain`'s (`04` CS-086), one for all wallets, in memory (36 bytes a block), and read from the node in batches when
+somebody asks; it is not persisted yet. Verified by:
 `test/functional/wallet_transactiontime_rescan.py`, `test/functional/wallet_importdescriptors.py`.
 
 **CC-104** MUST. `findLocatorFork` returns the height of the first locator hash that is on the active chain, or none
