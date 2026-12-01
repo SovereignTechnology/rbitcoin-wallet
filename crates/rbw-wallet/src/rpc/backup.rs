@@ -1,6 +1,8 @@
 //! `core:src/wallet/rpc/backup.cpp`.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use rbw_descriptor::{Descriptor, FlatSigningProvider, parse};
@@ -15,7 +17,11 @@ use rbw_spkm::{ScriptPubKeyMan, WalletDescriptor};
 use rbw_walletdb::flags::WalletFlags;
 use rbw_walletdb::wallet_tx::{BlockHash, TxState};
 
-use super::util::{ensure_unlocked, flag, label_from_value, push, push_warnings, text};
+use super::util::{
+    ensure_unlocked, flag, handle_wallet_error, label_from_value, optional_flag, push,
+    push_warnings, text,
+};
+use super::wallet::{check_name, opened};
 use super::{Fail, Outcome, Request, error};
 use crate::chain::{TIMESTAMP_WINDOW, TxBroadcast};
 use crate::error::WalletError;
@@ -88,6 +94,20 @@ pub(super) fn remove_pruned_funds(request: &Request<'_>) -> Outcome {
         .remove_txs(st, &[txid])?
         .map_err(|text| refused(&text))?;
     Ok(Value::NULL)
+}
+
+/// `restorewallet` (`core:src/wallet/rpc/backup.cpp:625-650`). A path that is not absolute is one in the process's folder.
+pub(super) fn restore_wallet(request: &Request<'_>) -> Outcome {
+    let backup = request.param(1).get_str_bytes()?;
+    let backup = Path::new(OsStr::from_bytes(backup));
+    check_name(request, request.param(0))?;
+    let load_on_startup = optional_flag(request.param(2))?;
+    let mut warnings = Vec::new();
+    let wallet = request
+        .process
+        .restore(backup, load_on_startup, &mut warnings)
+        .map_err(handle_wallet_error)?;
+    Ok(opened(&wallet.name, &warnings))
 }
 
 /// `GetImportTimestamp` (`core:src/wallet/rpc/backup.cpp:133-145`).
@@ -514,11 +534,10 @@ pub(super) fn list_descriptors(request: &Request<'_>) -> Outcome {
 
 /// `backupwallet` (`core:src/wallet/rpc/backup.cpp:562-592`). A path that is not absolute is one in the process's folder.
 pub(super) fn backup_wallet(request: &Request<'_>) -> Outcome {
-    use std::os::unix::ffi::OsStrExt;
     let wallet = request.wallet()?;
     wallet.block_until_synced_to_current_chain()?;
     let destination = request.param(0).get_str_bytes()?;
-    let destination = Path::new(std::ffi::OsStr::from_bytes(destination));
+    let destination = Path::new(OsStr::from_bytes(destination));
     if !wallet.backup(destination)? {
         return Err(refused("Error: Wallet backup failed!"));
     }

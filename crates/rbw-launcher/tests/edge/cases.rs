@@ -2046,6 +2046,67 @@ fn wallets_are_created_unloaded_loaded_and_closed_at_the_end() {
     assert!(!log.contains("exited unexpectedly"), "{log}");
 }
 
+/// `restorewallet`: the process is told where Core puts the file and what Core finds wrong with the name later (LA-202), and
+/// `settings.json` is as the call wants it.
+#[test]
+fn a_wallet_is_restored_where_its_name_says() {
+    let sandbox = Sandbox::new("wallet-restore");
+    let mut launcher = sandbox.start(&[]);
+    launcher.wait_ready();
+    let walletdir = sandbox.net().join("wallets");
+    let restore = |launcher: &Running, params: &str| launcher.root_call("restorewallet", params);
+    assert_eq!(
+        restore(&launcher, r#"["w1","/nowhere"]"#),
+        r#"{"name":"w1","updated":true}"#
+    );
+    assert!(walletdir.join("w1/wallet.dat").exists());
+    assert_eq!(launcher.wallet_setting(), None);
+    assert_eq!(
+        restore(&launcher, r#"["a/b","/nowhere",true]"#),
+        r#"{"name":"a/b","updated":true}"#
+    );
+    assert!(walletdir.join("a/b/wallet.dat").exists());
+    assert_eq!(launcher.wallet_setting().as_deref(), Some(r#"["a/b"]"#));
+    assert_eq!(launcher.root_call("listwallets", "[]"), r#"["w1","a/b"]"#);
+
+    // The process looks for the file before it says this.
+    let shown = walletdir.join("w1").display().to_string();
+    assert_eq!(
+        restore(&launcher, r#"["w1","/nowhere"]"#),
+        wallet_error(
+            -4,
+            &format!("AlreadyLoaded for {shown}: Wallet \"w1\" is already loaded.")
+        )
+    );
+    assert_eq!(
+        launcher.wallet_call("/wallet/w1", "unloadwallet", "[]"),
+        "{}"
+    );
+    assert_eq!(
+        restore(&launcher, r#"["w1","/nowhere"]"#),
+        wallet_error(-4, &format!("{shown} is there"))
+    );
+    for (name, why) in [
+        ("./w", "Wallet name given as a path must be normalized"),
+        (
+            "../w",
+            "Wallet name given as a relative path cannot begin with ./ or ../, for wallets not in the walletdir, please use an absolute path.",
+        ),
+    ] {
+        let shown = format!("{}/{name}", walletdir.display());
+        assert_eq!(
+            restore(&launcher, &format!(r#"["{name}","/nowhere"]"#)),
+            wallet_error(-4, &format!("BadPath for {shown}: {why}"))
+        );
+    }
+    launcher.wait_for("the processes of the calls that failed to end", |run| {
+        (run.wallets_alive() == 1).then_some(())
+    });
+    launcher.stop().stopped_cleanly();
+    let log = launcher.log();
+    assert!(!log.contains("exited unexpectedly"), "{log}");
+}
+
 /// The wallets of the startup (`core:src/wallet/load.cpp`): in order, with the warnings of Core, before the warmup ends.
 #[test]
 fn the_wallets_of_the_startup_are_opened_in_order_before_the_warmup_ends() {

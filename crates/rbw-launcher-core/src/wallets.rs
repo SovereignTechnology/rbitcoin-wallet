@@ -392,7 +392,10 @@ impl Wallets {
                     },
                 )
                 .map_err(|error| (status_of(error.status), error.text)),
-            WalletPurpose::Load | WalletPurpose::Startup => self.place_to_load(context, name),
+            WalletPurpose::Load | WalletPurpose::Startup => {
+                self.place_to_load(context, name, /* there */ true)
+            }
+            WalletPurpose::Restore => self.place_to_load(context, name, /* there */ false),
         };
         match found {
             Ok(path) => WalletPlace::Folder(path),
@@ -401,11 +404,13 @@ impl Wallets {
     }
 
     /// `LoadWallet` (`core:src/wallet/wallet.cpp:374-385`) up to the file. A wallet that is open has been found by the edge, but
-    /// for one whose `loadwallet` is not answered yet.
+    /// for one whose `loadwallet` is not answered yet. A wallet that is restored is not `there` yet: only the rules for names
+    /// are applied.
     fn place_to_load(
         &self,
         context: &mut StartContext<'_>,
         name: &[u8],
+        there: bool,
     ) -> Result<PathBuf, Refusal> {
         for one in &self.children {
             if one.name == name && !matches!(one.stage, Stage::Closed) {
@@ -425,8 +430,12 @@ impl Wallets {
             require_create: false,
             verify: true,
         };
-        self.look(context, name, &options)
-            .map_err(|error| (status_of(error.status), error.text))
+        let found = if there {
+            self.look(context, name, &options)
+        } else {
+            text_of(name).and_then(|name| get_wallet_path(&self.dir(context), name))
+        };
+        found.map_err(|error| (status_of(error.status), error.text))
     }
 
     /// Starts a process and greets it.
@@ -733,6 +742,8 @@ impl Wallets {
             wallet: one.name.clone(),
             purpose: one.purpose,
             place,
+            restore_to: (one.purpose == WalletPurpose::Restore)
+                .then(|| abs_path_join(&self.dir(context), &path_of(&one.name))),
             net_datadir: context.datadir_net.to_path_buf(),
             allow_network_fs: self.common.allow_network_fs,
             force_journal: self.common.force_journal.contains(&one.name),

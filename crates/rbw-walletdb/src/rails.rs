@@ -38,6 +38,10 @@ use crate::sqlite::{
 };
 use crate::wallet_batch::WalletBatch;
 
+mod restore;
+
+pub use restore::{Restored, check_restore, restore_file};
+
 /// The directory of the sidecars, in the chain's data directory (WF-172).
 pub const STATE_DIR: &str = "rbw-wallet-state";
 const WAL_FILE: &str = "wallet.dat-wal";

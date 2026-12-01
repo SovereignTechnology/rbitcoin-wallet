@@ -118,7 +118,7 @@ impl<E: Into<WalletError>> From<E> for Failure {
     }
 }
 
-fn refused(status: Status, text: impl Into<String>) -> Failure {
+pub(super) fn refused(status: Status, text: impl Into<String>) -> Failure {
     Failure::Refused {
         status,
         text: text.into(),
@@ -174,6 +174,8 @@ enum OpenError {
 pub struct FileOptions {
     /// Where it is, as the launcher found it.
     pub place: WalletPlace,
+    /// Where `restorewallet` puts it. `None` in a process that restores nothing.
+    pub restore_to: Option<PathBuf>,
     /// The chain it has to be of.
     pub network: MessageStart,
     /// Core's `CLIENT_NAME`.
@@ -191,6 +193,17 @@ pub struct FileOptions {
 }
 
 impl FileOptions {
+    pub(super) fn rails(&self, name: &[u8]) -> Rails {
+        Rails {
+            wallet_name: String::from_utf8_lossy(name).into_owned(),
+            copies_dir: self.copies_dir.clone(),
+            state_dir: self.state_dir.clone(),
+            version: self.version.clone(),
+            allow_network_fs: self.allow_network_fs,
+            force_journal: self.force_journal,
+        }
+    }
+
     /// `MakeWalletDatabase` (`core:src/wallet/wallet.cpp:2996-3005`).
     fn make_database(
         &self,
@@ -209,14 +222,7 @@ impl FileOptions {
                 });
             }
         };
-        let rails = Rails {
-            wallet_name: String::from_utf8_lossy(&env.name).into_owned(),
-            copies_dir: self.copies_dir.clone(),
-            state_dir: self.state_dir.clone(),
-            version: self.version.clone(),
-            allow_network_fs: self.allow_network_fs,
-            force_journal: self.force_journal,
-        };
+        let rails = self.rails(&env.name);
         let settings = Settings {
             network: self.network,
             client_name: self.client_name.clone(),

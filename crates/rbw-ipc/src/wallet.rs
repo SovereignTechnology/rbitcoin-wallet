@@ -1,5 +1,7 @@
 //! What the messages about wallet processes carry (`docs/m1-plan.md` section 1).
 
+use std::ffi::OsString;
+use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
 
 use rbw_json::Value;
@@ -15,6 +17,8 @@ pub enum WalletPurpose {
     Create,
     /// `loadwallet`: the call follows on the link to the edge.
     Load,
+    /// `restorewallet`: the call follows on the link to the edge.
+    Restore,
     /// The wallet is opened without a call (`core:src/wallet/load.cpp:123-162`).
     Startup,
 }
@@ -25,12 +29,13 @@ impl WalletPurpose {
         match self {
             Self::Create => "create",
             Self::Load => "load",
+            Self::Restore => "restore",
             Self::Startup => "startup",
         }
     }
 
     pub(crate) fn parse(name: &str) -> Option<Self> {
-        [Self::Create, Self::Load, Self::Startup]
+        [Self::Create, Self::Load, Self::Restore, Self::Startup]
             .into_iter()
             .find(|purpose| purpose.name() == name)
     }
@@ -86,7 +91,8 @@ impl WalletStatus {
 /// Where a wallet is, as the launcher resolved its name (`spec/07-launcher.md` LA-202).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WalletPlace {
-    /// Its folder. For [`WalletPurpose::Create`] there is no wallet in it, and perhaps no folder.
+    /// Its folder. For [`WalletPurpose::Create`] there is no wallet in it, and perhaps no folder. For
+    /// [`WalletPurpose::Restore`] nobody has looked.
     Folder(PathBuf),
     /// There is no wallet to open or to make: what Core finds when it looks.
     Refused {
@@ -123,6 +129,9 @@ pub struct WalletConfig {
     pub purpose: WalletPurpose,
     /// Where it is.
     pub place: WalletPlace,
+    /// For [`WalletPurpose::Restore`], where Core puts the file before it looks at the rules for names, whose result is the place:
+    /// the wallet directory and the name (`core:src/wallet/wallet.cpp:473`).
+    pub restore_to: Option<PathBuf>,
     /// The network data directory, under which the copy goes of a wallet that another program wrote last (`spec/05` WF-170).
     pub net_datadir: PathBuf,
     /// `-rbwallownetfs` (WF-174).
@@ -164,6 +173,10 @@ pub(crate) fn wallet_config_fields(obj: Obj, config: &WalletConfig) -> Obj {
         .bytes("wallet", &config.wallet)
         .text("purpose", config.purpose.name())
         .put("place", place.done())
+        .put(
+            "restore_to",
+            config.restore_to.as_deref().map_or(Value::NULL, path_value),
+        )
         .put("net_datadir", path_value(&config.net_datadir))
         .flag("allow_network_fs", config.allow_network_fs)
         .flag("force_journal", config.force_journal)
@@ -204,6 +217,9 @@ pub(crate) fn read_wallet_config(f: &mut Fields<'_>) -> Result<WalletConfig, Dec
         wallet,
         purpose,
         place,
+        restore_to: f.opt("restore_to", |value, field| {
+            wire::bytes(value, field).map(|path| PathBuf::from(OsString::from_vec(path)))
+        })?,
         net_datadir: f.path("net_datadir")?,
         allow_network_fs: f.flag("allow_network_fs")?,
         force_journal: f.flag("force_journal")?,

@@ -150,6 +150,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("sendall", spend::send_all),
     ("sendmany", spend::send_many),
     ("sendtoaddress", spend::send_to_address),
+    ("restorewallet", backup::restore_wallet),
     ("setlabel", addresses::set_label),
     ("setwalletflag", wallet::set_wallet_flag),
     ("signmessage", signmessage::sign_message),

@@ -82,7 +82,7 @@ fn is_not_found(error: &io::Error) -> bool {
 }
 
 /// `exists` of a path, symbolic links followed. The errors are the ones `std::filesystem` throws.
-fn exists(path: &Path) -> io::Result<bool> {
+pub fn exists(path: &Path) -> io::Result<bool> {
     match fs::metadata(path) {
         Ok(_) => Ok(true),
         Err(error) if is_not_found(&error) => Ok(false),
@@ -95,11 +95,20 @@ fn bad_path(text: impl Into<String>) -> DatabaseError {
 }
 
 /// `std::filesystem::filesystem_error`'s text.
-fn filesystem_error(what: &str, error: &io::Error, path: &Path) -> String {
+pub fn filesystem_error(what: &str, error: &io::Error, path: &Path) -> String {
     format!(
         "filesystem error: {what}: {} [{}]",
         os_text(error),
         path_text(path)
+    )
+}
+
+/// [`filesystem_error`] with two paths.
+pub fn filesystem_error_of_two(what: &str, error: &io::Error, paths: (&Path, &Path)) -> String {
+    format!(
+        "{} [{}]",
+        filesystem_error(what, error, paths.0),
+        path_text(paths.1)
     )
 }
 

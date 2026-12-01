@@ -41,6 +41,7 @@ mod create;
 mod crypt;
 pub mod keys;
 mod options;
+mod restore;
 pub mod scan;
 mod sign;
 mod sync;

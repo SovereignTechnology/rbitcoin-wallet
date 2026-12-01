@@ -118,6 +118,7 @@ pub const WALLET_METHODS: &[&str] = &[
     "sendall",
     "sendmany",
     "sendtoaddress",
+    "restorewallet",
     "setlabel",
     "setwalletflag",
     "signmessage",

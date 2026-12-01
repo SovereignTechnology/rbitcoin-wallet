@@ -114,6 +114,7 @@ fn process_config(config: &WalletConfig) -> Result<ProcessConfig, String> {
         deprecated_rpc: config.deprecated_rpc.clone(),
         file: FileOptions {
             place: config.place.clone(),
+            restore_to: config.restore_to.clone(),
             network: MessageStart(config.magic),
             client_name: config.client_name.clone(),
             version: env!("CARGO_PKG_VERSION").to_owned(),

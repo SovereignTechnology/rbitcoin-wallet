@@ -259,6 +259,36 @@ fn a_wallet_is_created_by_its_process() {
     edge.shutdown();
 }
 
+/// `restorewallet` is as `createwallet`: the launcher is told the name, and not where the backup is (LA-203).
+#[test]
+fn a_wallet_is_restored_by_its_process() {
+    let (mut edge, addr) = start();
+    let params = r#"{"backup_file":"/elsewhere/b.bak","wallet_name":"w1"}"#;
+    let client = calling(addr, "/", "restorewallet", params);
+    let id = asked_for(&mut edge, b"w1", WalletPurpose::Restore);
+    let wallet = Wallet::run(&edge, id, b"w1", |_| Ok(br#"{"name":"w1"}"#.to_vec()));
+    assert_eq!(client.join().unwrap(), result(r#"{"name":"w1"}"#));
+    assert_eq!(wallet.calls.lock().unwrap()[0].params, params.as_bytes());
+    assert_eq!(call(addr, "/", "listwallets", "[]"), result(r#"["w1"]"#));
+
+    // It is the process that says that there is one.
+    let client = calling(addr, "/", "restorewallet", r#"["w1","/b.bak"]"#);
+    let id = asked_for(&mut edge, b"w1", WalletPurpose::Restore);
+    let _other = Wallet::run(&edge, id, b"w1", |_| {
+        Err(RpcError::new(RpcErrorCode::WalletAlreadyExists, "there"))
+    });
+    assert_eq!(client.join().unwrap(), error(-36, "there"));
+    assert_eq!(call(addr, "/", "listwallets", "[]"), result(r#"["w1"]"#));
+    assert_eq!(
+        call(addr, "/wallet/w1", "unloadwallet", "[]"),
+        result(r#"{"name":"w1"}"#)
+    );
+    // The rules for arguments come first.
+    assert!(call(addr, "/", "restorewallet", r#"["w1"]"#).contains("\"code\":-1,"));
+    assert!(call(addr, "/", "restorewallet", r#"["w1",1]"#).contains("\"code\":-3,"));
+    edge.shutdown();
+}
+
 /// An error leaves no wallet, and its process is let go.
 #[test]
 fn a_wallet_that_cannot_be_opened_is_not_in_the_table() {

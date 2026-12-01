@@ -930,6 +930,214 @@ fn a_file_to_restore() {
     assert_eq!(left.count(), 0);
 }
 
+/// A backup, and a directory for what is restored.
+fn to_restore() -> (PathBuf, Wallet) {
+    let source = Wallet::new();
+    let target = Wallet::none();
+    let backup = target.home.path().join("backup.bak");
+    fs::copy(source.file(), &backup).expect("copy");
+    (backup, target)
+}
+
+fn mode(path: &Path) -> u32 {
+    fs::metadata(path).expect("stat").permissions().mode() & 0o7777
+}
+
+/// `restorewallet`: the file is put in place and goes the way of one that another program wrote.
+#[test]
+fn a_backup_is_put_in_place() {
+    let (backup, wallet) = to_restore();
+    fs::set_permissions(&backup, fs::Permissions::from_mode(0o644)).expect("chmod");
+    let bytes = fs::read(&backup).expect("read");
+    assert!(!check_restore(&backup, &wallet.dir()).expect("fine"));
+    let restored = restore_file(&backup, &wallet.dir(), &wallet.rails).expect("restored");
+    assert_eq!(fs::read(wallet.file()).expect("read"), bytes);
+    assert_eq!((mode(&wallet.file()), mode(&wallet.dir())), (0o600, 0o700));
+    let open = wallet.audited().expect("open");
+    assert_eq!(wallet.copies(), [open.copy().expect("kept")]);
+    open.close().expect("close");
+    assert_eq!(fs::read(&backup).expect("read"), bytes);
+    drop(restored);
+    assert!(wallet.file().exists());
+
+    // There is a wallet now (`core:test/functional/wallet_backup.py:112-119`).
+    let error = restore_file(&backup, &wallet.dir(), &wallet.rails).expect_err("taken");
+    assert_eq!(
+        (error.status, error.text),
+        (
+            DatabaseStatus::FailedAlreadyExists,
+            format!(
+                "Failed to restore wallet. Database file exists in '{}'.",
+                path_text(&wallet.file())
+            )
+        )
+    );
+    // Beside files that are none (`core:test/functional/wallet_backup.py:132-140`), and what the sidecar says of the wallet that was
+    // there is not believed.
+    let left = wallet.sidecar().read().expect("a sidecar");
+    fs::remove_file(wallet.file()).expect("remove");
+    let extra = wallet.dir().join("not_a_wallet.txt");
+    fs::write(&extra, b"").expect("write");
+    assert!(check_restore(&backup, &wallet.dir()).expect("fine"));
+    let restored = restore_file(&backup, &wallet.dir(), &wallet.rails).expect("restored");
+    assert!(wallet.sidecar().read().is_none());
+    let open = wallet.audited().expect("open");
+    assert_eq!(wallet.copies().len(), 2);
+    open.close().expect("close");
+    assert_eq!(wallet.state(), left);
+    drop(restored);
+    assert!(extra.exists());
+}
+
+/// What was made goes when the wallet cannot be loaded, and nothing else does (`core:src/wallet/wallet.cpp:523-533`).
+#[test]
+fn what_is_restored_is_taken_away() {
+    let (backup, wallet) = to_restore();
+    let none = wallet.snapshot();
+    let restored = restore_file(&backup, &wallet.dir(), &wallet.rails).expect("restored");
+    let open = wallet.audited().expect("open");
+    open.close().expect("close");
+    restored.remove().expect("removed");
+    assert!(!wallet.dir().exists());
+    assert_eq!(wallet.snapshot(), none);
+    assert!(wallet.copies().is_empty());
+
+    // Also what an open left that did not come to its end.
+    let restored = restore_file(&backup, &wallet.dir(), &wallet.rails).expect("restored");
+    let open = wallet.audited().expect("open");
+    wallet.write(&open);
+    drop(open);
+    restored.remove().expect("removed");
+    assert!(!wallet.dir().exists());
+    assert_eq!(wallet.snapshot(), none);
+
+    // A directory that was there stays, with what is in it, and so do the copies of another time.
+    fs::create_dir(wallet.dir()).expect("mkdir");
+    let extra = wallet.dir().join("hidden_storage.dat");
+    fs::write(&extra, b"else").expect("write");
+    private_dir(&wallet.rails.copies_dir).expect("mkdir");
+    let before = wallet.rails.copies_dir.join("w-20260101T000000Z.sqlite");
+    fs::write(&before, b"").expect("write");
+    let restored = restore_file(&backup, &wallet.dir(), &wallet.rails).expect("restored");
+    wallet.audited().expect("open").close().expect("close");
+    restored.remove().expect("removed");
+    assert_eq!(wallet.copies(), [before]);
+    assert_eq!(wallet.snapshot(), [(extra, Some(b"else".to_vec()))]);
+
+    // A file that is not the one that was made is not removed.
+    let restored = restore_file(&backup, &wallet.dir(), &wallet.rails).expect("restored");
+    let other = wallet.dir().join("other");
+    fs::write(&other, b"another's").expect("write");
+    fs::rename(&other, wallet.file()).expect("rename");
+    restored.remove().expect("removed");
+    assert_eq!(fs::read(wallet.file()).expect("read"), b"another's");
+}
+
+/// A hostile file is refused before SQLite has it.
+#[test]
+fn a_hostile_backup_is_not_opened() {
+    let (backup, wallet) = to_restore();
+    {
+        let conn = Connection::open(&backup).expect("open");
+        conn.execute_batch("CREATE VIEW v AS SELECT 1")
+            .expect("sql");
+    }
+    let restored = restore_file(&backup, &wallet.dir(), &wallet.rails).expect("restored");
+    wallet.refused(Rail::Hostile);
+    restored.remove().expect("removed");
+    assert!(!wallet.dir().exists());
+    assert!(wallet.copies().is_empty());
+
+    // A journal of another time would be played back on it, whoever says what.
+    let (backup, mut wallet) = to_restore();
+    wallet.rails.force_journal = true;
+    fs::create_dir(wallet.dir()).expect("mkdir");
+    let journal = wallet.dir().join(JOURNAL_FILE);
+    fs::write(&journal, b"old").expect("write");
+    let error = restore_file(&backup, &wallet.dir(), &wallet.rails).expect_err("a journal");
+    assert_eq!(error.rail, Some(Rail::Journal));
+    assert_eq!(wallet.snapshot(), [(journal, Some(b"old".to_vec()))]);
+}
+
+/// The order of Core's checks and its texts (`core:src/wallet/wallet.cpp:479-521`).
+#[test]
+fn what_cannot_be_restored() {
+    let (backup, wallet) = to_restore();
+    let dir = wallet.dir();
+    let home = wallet.home.path();
+    let failed = |backup: &Path, dir: &Path| {
+        let error = restore_file(backup, dir, &wallet.rails).expect_err("refused");
+        (error.status, error.text)
+    };
+    let unexpected = |text: String| {
+        (
+            DatabaseStatus::FailedLoad,
+            format!("Unexpected exception: filesystem error: {text}"),
+        )
+    };
+    let none = home.join("none.bak");
+    let no_backup = (
+        DatabaseStatus::FailedInvalidBackupFile,
+        "Backup file does not exist".to_owned(),
+    );
+    assert_eq!(failed(&none, &dir), no_backup);
+    assert!(!dir.exists());
+
+    // The place of the wallet is a file.
+    let file = home.join("file");
+    fs::write(&file, b"").expect("write");
+    let shown = path_text(&file);
+    assert_eq!(failed(&none, &file), no_backup);
+    assert_eq!(
+        failed(&backup, &file),
+        (
+            DatabaseStatus::FailedAlreadyExists,
+            format!("Failed to restore wallet. Database file exists '{shown}'.")
+        )
+    );
+    // A part of the way to it is one.
+    assert_eq!(
+        failed(&backup, &file.join("w")),
+        unexpected(format!(
+            "cannot create directories: Not a directory [{shown}/w]"
+        ))
+    );
+    // A link to itself.
+    let turning = home.join("turning");
+    symlink(&turning, &turning).expect("symlink");
+    let shown = path_text(&turning);
+    assert_eq!(
+        failed(&turning, &dir),
+        unexpected(format!(
+            "status: Too many levels of symbolic links [{shown}]"
+        ))
+    );
+    // What is no file is not copied, and the directory that was made for it goes.
+    assert_eq!(
+        failed(home, &dir),
+        unexpected(format!(
+            "cannot copy file: Operation not supported [{}] [{}]",
+            path_text(home),
+            path_text(&wallet.file())
+        ))
+    );
+    assert!(!dir.exists());
+    assert!(!wallet.rails.state_dir.exists());
+    // It is not written through a link.
+    fs::create_dir(&dir).expect("mkdir");
+    symlink(&none, wallet.file()).expect("symlink");
+    assert_eq!(
+        failed(&backup, &dir),
+        unexpected(format!(
+            "cannot copy file: File exists [{}] [{}]",
+            path_text(&backup),
+            path_text(&wallet.file())
+        ))
+    );
+    assert!(!none.exists());
+    assert!(fs::symlink_metadata(wallet.file()).is_ok());
+}
+
 #[test]
 fn the_names_of_copies() {
     assert_eq!(escaped("w1.dat_"), "w1.dat_");

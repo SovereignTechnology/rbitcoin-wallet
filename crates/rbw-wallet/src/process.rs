@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::ops::Deref;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -211,6 +212,31 @@ impl Process {
             self.environment(),
             &Options(&self.config.options),
             &self.config.file,
+            warnings,
+        )?;
+        Ok(self.keep(wallet, load_on_startup, warnings))
+    }
+
+    /// `RestoreWallet`.
+    pub(crate) fn restore(
+        &self,
+        backup: &Path,
+        load_on_startup: Option<bool>,
+        warnings: &mut Vec<String>,
+    ) -> Result<InUse<'_>, Failure> {
+        if self.wallet().is_some() {
+            // What is open has a file, so that Core says what it says of one.
+            let _ = self
+                .config
+                .file
+                .check_restore(&self.config.wallet, backup)?;
+            return Err(WalletError::internal("The process has a wallet").into());
+        }
+        let wallet = Wallet::restore(
+            self.environment(),
+            &Options(&self.config.options),
+            &self.config.file,
+            backup,
             warnings,
         )?;
         Ok(self.keep(wallet, load_on_startup, warnings))

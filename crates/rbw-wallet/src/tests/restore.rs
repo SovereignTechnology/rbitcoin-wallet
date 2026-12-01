@@ -1,0 +1,242 @@
+//! `restorewallet`: `core:test/functional/wallet_backup.py`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use rbw_ipc::{WalletPlace, WalletStatus};
+use rbw_walletdb::network::MessageStart;
+
+use super::{Fixture, done, len, new_address, refused, st, text};
+use crate::played::foreign;
+
+fn params(name: &str, backup: &Path) -> String {
+    format!("[{name:?},{:?}]", backup.display().to_string())
+}
+
+/// A wallet with a transaction, and its backup. The wallet is not open any more.
+fn backup(fixture: &Fixture) -> PathBuf {
+    let process = fixture.wallet();
+    let (_, script) = new_address(&process, "kept");
+    fixture.chain.mine(&script, &[]);
+    fixture.chain.deliver();
+    let path = fixture.dir.path().join("wallet.bak");
+    done(
+        &process,
+        "backupwallet",
+        &format!("[{:?}]", path.display().to_string()),
+    );
+    process.stop();
+    path
+}
+
+fn copies(fixture: &Fixture) -> usize {
+    fs::read_dir(fixture.dir.path().join("rbw-wallet-copies")).map_or(0, Iterator::count)
+}
+
+fn sidecars(fixture: &Fixture) -> usize {
+    fs::read_dir(fixture.dir.path().join("rbw-wallet-state")).map_or(0, Iterator::count)
+}
+
+/// `core:test/functional/wallet_backup.py:112-119`, `:237-260`.
+#[test]
+fn a_backup_is_restored() {
+    let fixture = Fixture::new();
+    let path = backup(&fixture);
+    let bytes = fs::read(&path).unwrap();
+    fixture.launcher.told();
+    // A block the backup knows nothing of.
+    fixture.mine(1);
+    let process = fixture.restoring("res0");
+    assert_eq!(
+        text(&process, "restorewallet", &params("res0", &path)),
+        r#"{"name":"res0"}"#
+    );
+    assert_eq!(fixture.launcher.told(), ["opened None"]);
+    assert!(text(&process, "getaddressesbylabel", r#"["kept"]"#).contains("receive"));
+    let info = done(&process, "getwalletinfo", "[]");
+    assert_eq!(st(&info, "walletname"), "res0");
+    assert_eq!(len(&done(&process, "listtransactions", "[]")), 1);
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+
+    // It is there now, for this process and for another one.
+    let taken = format!(
+        "-36: Failed to restore wallet. Database file exists in '{}'.",
+        fixture.dir.path().join("res0/wallet.dat").display()
+    );
+    assert_eq!(
+        refused(&process, "restorewallet", &params("res0", &path)),
+        taken
+    );
+    let other = fixture.restoring("res0");
+    assert_eq!(
+        refused(&other, "restorewallet", &params("res0", &path)),
+        taken
+    );
+    done(&process, "unloadwallet", r#"["res0",false]"#);
+    assert_eq!(fixture.launcher.told(), ["closed Some(false)"]);
+    assert_eq!(
+        refused(&other, "restorewallet", &params("res0", &path)),
+        taken
+    );
+    assert!(fixture.dir.path().join("res0/wallet.dat").exists());
+
+    // The third argument is for `settings.json`.
+    let process = fixture.restoring("res1");
+    let with_setting = format!("[\"res1\",{:?},true]", path.display().to_string());
+    done(&process, "restorewallet", &with_setting);
+    assert_eq!(fixture.launcher.told(), ["opened Some(true)"]);
+}
+
+/// `core:test/functional/wallet_backup.py:94-110`.
+#[test]
+fn what_is_no_backup() {
+    let fixture = Fixture::new();
+    let none = fixture.dir.path().join("nonexistent_wallet.bak");
+    let process = fixture.restoring("res0");
+    let target = fixture.dir.path().join("res0");
+    assert_eq!(
+        refused(&process, "restorewallet", &params("res0", &none)),
+        "-8: Backup file does not exist"
+    );
+    assert!(!target.exists());
+    let invalid = fixture.dir.path().join("invalid_wallet_file.bak");
+    fs::write(&invalid, "invalid_wallet_content").unwrap();
+    assert_eq!(
+        refused(&process, "restorewallet", &params("res0", &invalid)),
+        format!(
+            "-18: Wallet file verification failed. Failed to load database path '{}'. Data is not in recognized format.",
+            target.display()
+        )
+    );
+    assert!(!target.exists());
+    assert!(invalid.exists());
+    assert_eq!((copies(&fixture), sidecars(&fixture)), (0, 0));
+    assert_eq!(fixture.launcher.told(), Vec::<String>::new());
+    // The wallet of another chain (`core:test/functional/wallet_crosschain.py:45-46`).
+    let path = backup(&fixture);
+    let mut config = fixture.config_of("res0");
+    config.file.restore_to = Some(target.clone());
+    config.file.network = MessageStart::TESTNET4;
+    let process = fixture.process_with(config);
+    assert!(
+        refused(&process, "restorewallet", &params("res0", &path))
+            .starts_with("-18: Wallet file verification failed. ")
+    );
+    assert!(!target.exists());
+}
+
+/// `core:test/functional/wallet_backup.py:121-161`.
+#[test]
+fn a_directory_that_is_there() {
+    let fixture = Fixture::new();
+    let path = backup(&fixture);
+    let dir = fixture.dir.path().join("restored_wallet");
+    let file = dir.join("wallet.dat");
+    fs::create_dir(&dir).unwrap();
+    let restore = || {
+        let process = fixture.restoring("restored_wallet");
+        done(&process, "restorewallet", &params("restored_wallet", &path));
+        done(&process, "unloadwallet", r#"["restored_wallet"]"#);
+    };
+    restore();
+    fs::remove_file(&file).unwrap();
+    let extra = dir.join("not_a_wallet.txt");
+    fs::write(&extra, "").unwrap();
+    restore();
+    assert!(extra.exists());
+
+    let before = fs::read(&file).unwrap();
+    let process = fixture.restoring("restored_wallet");
+    assert_eq!(
+        refused(&process, "restorewallet", &params("restored_wallet", &path)),
+        format!(
+            "-36: Failed to restore wallet. Database file exists in '{}'.",
+            file.display()
+        )
+    );
+    assert_eq!(fs::read(&file).unwrap(), before);
+    let second = dir.join("hidden_storage.dat");
+    fs::rename(&file, &second).unwrap();
+    restore();
+    assert_eq!(fs::read(&second).unwrap(), before);
+}
+
+/// `core:test/functional/wallet_backup.py:163-169`.
+#[test]
+fn the_unnamed_wallet() {
+    let fixture = Fixture::new();
+    let path = backup(&fixture);
+    let mut config = fixture.config_of("");
+    config.file.restore_to = Some(fixture.dir.path().to_owned());
+    let process = fixture.process_with(config);
+    assert_eq!(
+        refused(&process, "restorewallet", &params("", &path)),
+        "-8: Wallet name cannot be empty"
+    );
+    assert!(!fixture.dir.path().join("wallet.dat").exists());
+}
+
+/// `core:test/functional/wallet_backup.py:171-194`: a wallet that is opened and cannot be loaded leaves nothing.
+#[test]
+fn a_backup_from_before_what_is_pruned() {
+    let fixture = Fixture::new();
+    let path = backup(&fixture);
+    let (copies_before, sidecars_before) = (copies(&fixture), sidecars(&fixture));
+    for _ in 0..3 {
+        fixture.chain.mine(&foreign(1), &[]);
+    }
+    fixture.chain.deliver();
+    fixture.chain.prune(2);
+    let process = fixture.restoring("restore_pruned");
+    assert_eq!(
+        refused(&process, "restorewallet", &params("restore_pruned", &path)),
+        "-4: Wallet loading failed. Prune: last wallet synchronisation goes beyond pruned data. You need to -reindex (download the whole blockchain again in case of a pruned node)"
+    );
+    assert!(process.wallet().is_none());
+    assert!(!fixture.dir.path().join("restore_pruned").exists());
+    assert_eq!(
+        (copies(&fixture), sidecars(&fixture)),
+        (copies_before, sidecars_before)
+    );
+    assert_eq!(fixture.launcher.told(), ["opened None"]);
+}
+
+/// What the launcher finds wrong with the name is Core's error after its own checks, and nothing is made before it
+/// (`core:src/wallet/wallet.cpp:286-294`, `:374-380`).
+#[test]
+fn a_name_that_is_none() {
+    let fixture = Fixture::new();
+    let path = backup(&fixture);
+    let target = fixture.dir.path().join("a/../b");
+    let refusing = |status: WalletStatus, text: &str| {
+        let mut config = fixture.config_of("a/../b");
+        config.file.restore_to = Some(target.clone());
+        config.file.place = WalletPlace::Refused {
+            status,
+            text: text.to_owned(),
+        };
+        fixture.process_with(config)
+    };
+    let method = "restorewallet";
+    let normal = "Wallet name given as a path must be normalized";
+    let process = refusing(WalletStatus::BadPath, normal);
+    assert_eq!(
+        refused(&process, method, &params("a/../b", Path::new("/nowhere"))),
+        "-8: Backup file does not exist"
+    );
+    assert_eq!(
+        refused(&process, method, &params("a/../b", &path)),
+        format!("-4: Wallet file verification failed. {normal}")
+    );
+    let process = refusing(WalletStatus::Load, "Wallet already loading.");
+    assert_eq!(
+        refused(&process, method, &params("a/../b", &path)),
+        "-4: Wallet already loading."
+    );
+    assert!(!fixture.dir.path().join("a").exists());
+    assert!(!fixture.dir.path().join("b").exists());
+    // A process for something else restores nothing.
+    let process = fixture.process_with(fixture.config_of("x"));
+    assert!(refused(&process, method, &params("x", &path)).contains("Internal"));
+    assert!(!fixture.dir.path().join("x").exists());
+}

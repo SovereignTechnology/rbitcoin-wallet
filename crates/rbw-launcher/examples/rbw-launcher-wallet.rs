@@ -120,8 +120,26 @@ impl Engine for Played {
             }
             "loadwallet" => {
                 assert_eq!(self.setup.config.purpose, WalletPurpose::Load);
+                assert_eq!(self.setup.config.restore_to, None);
                 self.folder()?;
                 Ok(self.opened(load_on_startup(1)))
+            }
+            // What the launcher said, and no file is read.
+            "restorewallet" => {
+                let config = &self.setup.config;
+                assert_eq!(config.purpose, WalletPurpose::Restore);
+                let restore_to = config.restore_to.clone().unwrap();
+                if let WalletPlace::Refused { status, text } = &config.place {
+                    let shown = restore_to.display();
+                    return Err(refuse(&format!("{status:?} for {shown}: {text}")));
+                }
+                let folder = self.folder()?;
+                assert_eq!(folder, restore_to);
+                if folder.join("wallet.dat").exists() {
+                    return Err(refuse(&format!("{} is there", folder.display())));
+                }
+                self.write()?;
+                Ok(self.opened(load_on_startup(2)))
             }
             "getwalletinfo" => {
                 if self.name() == "doomed" {

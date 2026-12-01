@@ -102,7 +102,7 @@ pub(super) fn get_wallet_info(request: &Request<'_>) -> Outcome {
 }
 
 /// The result of a call that opened a wallet.
-fn opened(name: &[u8], warnings: &[String]) -> Value {
+pub(super) fn opened(name: &[u8], warnings: &[String]) -> Value {
     let mut result = Value::object();
     put(&mut result, "name", Value::str(name));
     push_warnings(warnings, &mut result);
@@ -110,7 +110,7 @@ fn opened(name: &[u8], warnings: &[String]) -> Value {
 }
 
 /// The edge sends a call for the wallet the process was started for.
-fn check_name(request: &Request<'_>, name: &Value) -> Result<(), Fail> {
+pub(super) fn check_name(request: &Request<'_>, name: &Value) -> Result<(), Fail> {
     if name.get_str_bytes()? != request.process.config.wallet {
         return Err(WalletError::internal("The call is for another wallet").into());
     }

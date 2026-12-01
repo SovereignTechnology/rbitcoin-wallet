@@ -4,6 +4,7 @@ mod core_tests;
 mod mini_miner;
 mod process;
 mod pruned;
+mod restore;
 mod rpc;
 mod sign;
 mod spend_rpc;
@@ -262,6 +263,7 @@ impl Fixture {
             deprecated_rpc: Vec::new(),
             file: FileOptions {
                 place: WalletPlace::Folder(self.dir.path().join("w")),
+                restore_to: None,
                 network: MessageStart::REGTEST,
                 client_name: "Bitcoin Core".to_owned(),
                 version: "test".to_owned(),
@@ -290,6 +292,13 @@ impl Fixture {
         config.wallet = name.as_bytes().to_vec();
         config.file.place = WalletPlace::Folder(self.dir.path().join(name));
         config
+    }
+
+    /// A process that `restorewallet` was called for.
+    pub(crate) fn restoring(&self, name: &str) -> Process {
+        let mut config = self.config_of(name);
+        config.file.restore_to = Some(self.dir.path().join(name));
+        self.process_with(config)
     }
 
     /// A process whose wallet was just made.

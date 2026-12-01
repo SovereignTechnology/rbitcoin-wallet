@@ -1,9 +1,9 @@
 //! The loaded wallets and the calls to their processes (`docs/m1-plan.md` section 1; `spec/01-transport.md` TR-050 to
 //! TR-054, `spec/07-launcher.md` LA-203). The edge knows the names of the wallets and nothing else of them.
 //!
-//! A call to a wallet goes to its process as the client wrote it. Three methods are more than that: `createwallet` and
-//! `loadwallet` need a process first, which the launcher starts, and after `unloadwallet` the wallet is gone from the
-//! table. What the edge reads of their parameters is the wallet's name.
+//! A call to a wallet goes to its process as the client wrote it. Four methods are more than that: `createwallet`,
+//! `loadwallet` and `restorewallet` need a process first, which the launcher starts, and after `unloadwallet` the wallet is
+//! gone from the table. What the edge reads of their parameters is the wallet's name.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -125,6 +125,7 @@ impl Wallets {
             "listwalletdir" => self.list_dir(&call),
             "createwallet" => self.open(call, WalletPurpose::Create),
             "loadwallet" => self.open(call, WalletPurpose::Load),
+            "restorewallet" => self.open(call, WalletPurpose::Restore),
             "unloadwallet" => self.unload(call),
             _ => match self.resolve(call.caller.wallet) {
                 Ok(entry) => Ok(self.ask(&entry, call)),
@@ -283,8 +284,8 @@ impl Wallets {
         Ok(Outcome::Result(result.write()))
     }
 
-    /// `createwallet` and `loadwallet` (`core:src/wallet/rpc/wallet.cpp:249-282`, `:383-441`): a process for the wallet,
-    /// and then the call to it.
+    /// `createwallet`, `loadwallet` (`core:src/wallet/rpc/wallet.cpp:249-282`, `:383-441`) and `restorewallet`
+    /// (`core:src/wallet/rpc/backup.cpp:624-651`): a process for the wallet, and then the call to it.
     fn open(&self, call: WalletCall<'_>, purpose: WalletPurpose) -> Result<Outcome, RpcError> {
         let name = call.prepare()?.at(0).val_bytes().to_vec();
         // `core:src/wallet/rpc/wallet.cpp:266-271`

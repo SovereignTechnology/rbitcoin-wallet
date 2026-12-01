@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::net::SocketAddr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
 use rbw_ipc::{
@@ -176,6 +177,7 @@ fn samples() -> Vec<Message> {
             wallet: b"w \xff/1".to_vec(),
             purpose: WalletPurpose::Create,
             place: WalletPlace::Folder("/d/regtest/wallets/w".into()),
+            restore_to: None,
             net_datadir: "/d/regtest".into(),
             allow_network_fs: true,
             force_journal: false,
@@ -197,9 +199,29 @@ fn samples() -> Vec<Message> {
                 status: WalletStatus::NotFound,
                 text: "Failed to load database path '/d'. Path does not exist.".into(),
             },
+            restore_to: None,
             net_datadir: "/d".into(),
             allow_network_fs: false,
             force_journal: true,
+            threads: 1,
+            options: Vec::new(),
+            deprecated_rpc: Vec::new(),
+            log: Vec::new(),
+        })),
+        Message::WalletConfig(Box::new(WalletConfig {
+            chain: Chain::Signet,
+            magic: [0x0a, 0x03, 0xcf, 0x40],
+            client_name: "Bitcoin Core".into(),
+            wallet: b"./w\xff".to_vec(),
+            purpose: WalletPurpose::Restore,
+            place: WalletPlace::Refused {
+                status: WalletStatus::BadPath,
+                text: "Wallet name given as a path must be normalized".into(),
+            },
+            restore_to: Some(std::ffi::OsStr::from_bytes(b"/d/signet/wallets/./w\xff").into()),
+            net_datadir: "/d/signet".into(),
+            allow_network_fs: false,
+            force_journal: false,
             threads: 1,
             options: Vec::new(),
             deprecated_rpc: Vec::new(),
@@ -209,6 +231,11 @@ fn samples() -> Vec<Message> {
             id: u64::MAX,
             wallet: b"w".to_vec(),
             purpose: WalletPurpose::Load,
+        },
+        Message::WalletStart {
+            id: 8,
+            wallet: b"w".to_vec(),
+            purpose: WalletPurpose::Restore,
         },
         Message::WalletStarted {
             id: 0,

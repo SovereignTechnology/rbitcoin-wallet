@@ -67,6 +67,7 @@ fn process(dir: &Path, node: &Arc<PlayedNode>, options: &[(&str, &str)]) -> Wall
         wallet: b"w".to_vec(),
         purpose: WalletPurpose::Load,
         place: WalletPlace::Folder(dir.join("wallets").join("w")),
+        restore_to: None,
         net_datadir: dir.to_path_buf(),
         // The tests' guests share their folders.
         allow_network_fs: true,

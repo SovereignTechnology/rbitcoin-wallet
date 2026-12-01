@@ -227,6 +227,7 @@ mod tests {
             wallet: b"w".to_vec(),
             purpose: WalletPurpose::Load,
             place: WalletPlace::Folder("/nowhere".into()),
+            restore_to: None,
             net_datadir: "/nowhere".into(),
             allow_network_fs: false,
             force_journal: false,

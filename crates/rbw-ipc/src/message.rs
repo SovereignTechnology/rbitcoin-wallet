@@ -23,7 +23,7 @@ use crate::wire::{self, Fields, Obj, display_value, path_value};
 /// The version of this protocol: the frame, the set of messages and their fields. A change to any of
 /// them raises it. [`Message::Hello`] is the exception: its encoding never changes, so that two builds
 /// can always tell each other apart.
-pub const PROTOCOL_VERSION: u32 = 6;
+pub const PROTOCOL_VERSION: u32 = 7;
 
 /// Which program a process is (`docs/m0-plan.md` section 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -491,14 +491,14 @@ pub enum Message {
         /// The node's text.
         text: String,
     },
-    /// **Edge to launcher**: a client called `createwallet` or `loadwallet` (`spec/07-launcher.md` LA-203). The launcher
-    /// starts a wallet process and answers with [`Message::WalletStarted`] or [`Message::WalletStartFailed`].
+    /// **Edge to launcher**: a client called `createwallet`, `loadwallet` or `restorewallet` (`spec/07-launcher.md` LA-203). The
+    /// launcher starts a wallet process and answers with [`Message::WalletStarted`] or [`Message::WalletStartFailed`].
     WalletStart {
         /// The edge's number for this request, which the answer repeats. Not 0.
         id: u64,
         /// The wallet's name, as the client gave it.
         wallet: Vec<u8>,
-        /// Create or load.
+        /// Create, load or restore.
         purpose: WalletPurpose,
     },
     /// **Launcher to edge**: the process runs, and the [`Message::WorkerLink`] to it is the next message. For a wallet
