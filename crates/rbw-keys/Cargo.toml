@@ -1,0 +1,26 @@
+[package]
+name = "rbw-keys"
+description = "Keys, addresses, transactions and signature hashes, ported from Bitcoin Core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# SHA-256, RIPEMD-160 and HMAC-SHA512, with no feature on.
+bitcoin_hashes.workspace = true
+rbw-coreutil.workspace = true
+# Every curve operation: ECDSA (with the recoverable form of `CKey::SignCompact`), BIP340 and key tweaks.
+secp256k1.workspace = true
+# Wiping private keys and the buffers they pass through when they are dropped.
+zeroize.workspace = true
+
+[dev-dependencies]
+# Core's JSON test vectors.
+rbw-json.workspace = true
+# The amount limits are stated there too, for the RPC layer; a test holds the two together.
+rbw-rpc-model.workspace = true

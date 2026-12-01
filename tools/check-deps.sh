@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Per-binary dependency budget (spec/06 SE-061): the normal dependency tree of each binary must equal its
 # allow-list in deps/<bin>.allow (one crate name per line, sorted). A crate that appears without a reviewed
-# line there fails the gate. With no allow-list files (no binaries yet) this checks nothing.
+# line there fails the gate. With no allow-list files (no binaries yet) this checks nothing. A library that has an
+# allow-list is checked the same way: `rbw-keys`, so that what handles private keys grows only by review.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

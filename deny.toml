@@ -20,11 +20,14 @@ allow = [
 ]
 # CC0-1.0 for exactly the three crates of rust-bitcoin that `rbw-edge` links for HMAC-SHA256
 # (`deps/rbw-edge.allow`): `bitcoin_hashes`, and `bitcoin-internals` and `bitcoin-consensus-encoding`,
-# which it pulls in. Any other crate under that licence still fails the gate.
+# which it pulls in. And for the two that `rbw-keys` links for the curve: `secp256k1`, and `secp256k1-sys`, whose
+# vendored C is libsecp256k1 under MIT. Any other crate under that licence still fails the gate.
 exceptions = [
     { allow = ["CC0-1.0"], crate = "bitcoin_hashes" },
     { allow = ["CC0-1.0"], crate = "bitcoin-internals" },
     { allow = ["CC0-1.0"], crate = "bitcoin-consensus-encoding" },
+    { allow = ["CC0-1.0"], crate = "secp256k1" },
+    { allow = ["CC0-1.0"], crate = "secp256k1-sys" },
 ]
 
 [bans]

@@ -1,0 +1,20 @@
+# The crates behind `rbw-keys`, the library that handles private keys (spec/06 SE-061), checked by
+# tools/check-deps.sh against `cargo tree -e normal -p rbw-keys`. A library has no binary of its own; the list is here
+# so that a crate that comes into this tree is reviewed before the wallet process links it. The third-party ones:
+#   secp256k1                   the Rust interface of libsecp256k1, for every curve operation; unsafe code is
+#                               its business and not this workspace's
+#   secp256k1-sys               libsecp256k1 itself (C, vendored, compiled with `cc` in a build script: cc,
+#                               find-msvc-tools and shlex run at build time and are linked into nothing)
+#   zeroize                     overwriting buffers that held a key, which the compiler may not leave out
+#   bitcoin_hashes              SHA-256, RIPEMD-160, HMAC-SHA512
+#   bitcoin-internals           macros and helpers of the rust-bitcoin crates; pulled in by bitcoin_hashes
+#   bitcoin-consensus-encoding  the encoder traits bitcoin_hashes implements for its hash types; pulled in
+#                               by bitcoin_hashes, not called
+bitcoin-consensus-encoding
+bitcoin-internals
+bitcoin_hashes
+rbw-coreutil
+rbw-keys
+secp256k1
+secp256k1-sys
+zeroize

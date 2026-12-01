@@ -11,6 +11,7 @@ members = [
     "crates/rbw-http",
     "crates/rbw-ipc",
     "crates/rbw-json",
+    "crates/rbw-keys",
     "crates/rbw-launcher",
     "crates/rbw-launcher-conformance",
     "crates/rbw-launcher-core",
@@ -37,23 +38,34 @@ rbw-edge-core = { path = "crates/rbw-edge-core" }
 rbw-http = { path = "crates/rbw-http" }
 rbw-ipc = { path = "crates/rbw-ipc" }
 rbw-json = { path = "crates/rbw-json" }
+rbw-keys = { path = "crates/rbw-keys" }
 rbw-launcher-core = { path = "crates/rbw-launcher-core" }
 rbw-nodelink = { path = "crates/rbw-nodelink" }
 rbw-rpc-model = { path = "crates/rbw-rpc-model" }
 rbw-testkit = { path = "crates/rbw-testkit" }
 
-# SHA-256 for the hash oracles of Core's settings-merge tests (rbw-args and rbw-launcher-core, tests only), and
+# SHA-256 for the hash oracles of Core's settings-merge tests (rbw-args and rbw-launcher-core, tests only),
 # HMAC-SHA256 for the edge's check of `-rpcauth` entries (rbw-edge-core, the first normal dependency on it) and
 # for the launcher's salted `-rpcuser`/`-rpcpassword` entry (rbw-launcher-core); double SHA-256 for block hashes
-# and txids (rbw-chain).
+# and txids (rbw-chain); the hashes of keys, addresses, transactions and BIP32 (rbw-keys).
 bitcoin_hashes = { version = "=1.2.0", default-features = false }
 # Safe system calls std lacks, with no unsafe code of ours. Each crate selects its own features: the launcher the
 # POSIX fcntl lock on Core's `.lock` files and umask (`fs`, `process`) and getrandom(2) for the RPC credentials
 # (`rand`); the edge poll(2) and the listener's socket options for its port of Core's HTTP server (`event`, `net`);
 # the node link a connect to a unix socket with a time limit (`net`).
 rustix = { version = "=1.1.6", default-features = false, features = ["std"] }
+# libsecp256k1 with a safe interface (rbw-keys): the C library Core signs and verifies with, built by `cc` from the
+# source inside `secp256k1-sys`, offline. `std` is the per-thread context, `recovery` the compact signatures of
+# message signing. No random numbers, no hashes of its own: `std` names `rand` through a weak feature, which puts
+# `rand` and what it needs into Cargo.lock (cfg-if to zerocopy-derive, 15 crates), and none of them is built
+# (`cargo tree -p rbw-keys`, `deps/rbw-keys.allow`). Without `std` the crate, as its source reads, makes a new
+# context for each call, and what `rbw_keys::key::randomize_context` did to the last one is lost.
+secp256k1 = { version = "=0.33.1", default-features = false, features = ["std", "recovery"] }
 # Signal handlers without unsafe code of ours: SIGTERM, SIGINT and SIGHUP set flags the launcher's loop reads (LA-006); the fake node of the tests stops on them.
 signal-hook = { version = "=0.4.6", default-features = false }
+# Overwrites private keys in memory when they are dropped, in a way the optimizer keeps (rbw-keys). `alloc` is for
+# the buffers on the heap.
+zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
