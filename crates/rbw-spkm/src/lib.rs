@@ -39,6 +39,11 @@ pub mod spkm;
 pub mod storage;
 pub mod wallet_descriptor;
 
+#[cfg(test)]
+mod testing;
+#[cfg(test)]
+mod tests;
+
 pub use crypter::KeyingMaterial;
 pub use descriptor_spkm::{CryptedKeyMap, DescriptorScriptPubKeyMan, KeyMap};
 pub use load::LoadCheck;
