@@ -1,0 +1,21 @@
+[package]
+name = "rbw-nodelink"
+description = "A blocking JSON-RPC client for the node: unix socket or TCP, a bounded set of connections, one of them reserved for barrier calls"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rbw-coreutil.workspace = true
+rbw-http.workspace = true
+rbw-json.workspace = true
+# `net`: connect(2) on a unix socket with a time limit, which std has for TCP alone.
+rustix = { workspace = true, features = ["net"] }
+
+[dev-dependencies]
+rbw-testkit.workspace = true

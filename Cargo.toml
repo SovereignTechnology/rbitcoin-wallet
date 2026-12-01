@@ -13,6 +13,7 @@ members = [
     "crates/rbw-launcher",
     "crates/rbw-launcher-conformance",
     "crates/rbw-launcher-core",
+    "crates/rbw-nodelink",
     "crates/rbw-rpc-model",
     "crates/rbw-testkit",
 ]
@@ -36,6 +37,7 @@ rbw-http = { path = "crates/rbw-http" }
 rbw-ipc = { path = "crates/rbw-ipc" }
 rbw-json = { path = "crates/rbw-json" }
 rbw-launcher-core = { path = "crates/rbw-launcher-core" }
+rbw-nodelink = { path = "crates/rbw-nodelink" }
 rbw-rpc-model = { path = "crates/rbw-rpc-model" }
 rbw-testkit = { path = "crates/rbw-testkit" }
 
@@ -45,7 +47,8 @@ rbw-testkit = { path = "crates/rbw-testkit" }
 bitcoin_hashes = { version = "=1.2.0", default-features = false }
 # Safe system calls std lacks, with no unsafe code of ours. Each crate selects its own features: the launcher the
 # POSIX fcntl lock on Core's `.lock` files and umask (`fs`, `process`) and getrandom(2) for the RPC credentials
-# (`rand`); the edge poll(2) and the listener's socket options for its port of Core's HTTP server (`event`, `net`).
+# (`rand`); the edge poll(2) and the listener's socket options for its port of Core's HTTP server (`event`, `net`);
+# the node link a connect to a unix socket with a time limit (`net`).
 rustix = { version = "=1.1.6", default-features = false, features = ["std"] }
 # Signal handlers without unsafe code of ours: SIGTERM, SIGINT and SIGHUP set flags the launcher's loop reads (LA-006); the fake node of the tests stops on them.
 signal-hook = { version = "=0.4.6", default-features = false }
