@@ -1,0 +1,19 @@
+[package]
+name = "rbw-coinselect"
+description = "Coin selection, ported from Bitcoin Core's wallet"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Outpoints, transaction outputs and the limits of an amount.
+rbw-keys.workspace = true
+
+[dev-dependencies]
+# Hexadecimal, for Core's ChaCha20 vectors.
+rbw-coreutil.workspace = true

@@ -184,6 +184,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rbw-coinselect"
+version = "0.0.1"
+dependencies = [
+ "rbw-coreutil",
+ "rbw-keys",
+]
+
+[[package]]
 name = "rbw-coreutil"
 version = "0.0.1"
 

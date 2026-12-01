@@ -5,6 +5,7 @@ members = [
     "crates/rbw-args",
     "crates/rbw-chain",
     "crates/rbw-chainlink",
+    "crates/rbw-coinselect",
     "crates/rbw-coreutil",
     "crates/rbw-descriptor",
     "crates/rbw-edge",
