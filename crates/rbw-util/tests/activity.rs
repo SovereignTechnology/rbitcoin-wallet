@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use std::sync::mpsc::channel;
 use std::thread;
 
-use common::{Gate, List};
+use common::{Gate, List, PATIENCE};
 use rbw_chainlink::{BasicFilter, BlockHash, QueryError, RawTransaction, Txid};
 use rbw_coreutil::hex_str;
 use rbw_json::Value;
@@ -643,7 +643,7 @@ fn one_scan_at_a_time() {
     let util = node(list);
     thread::scope(|scope| {
         let running = scope.spawn(|| scan(&util, ",10"));
-        asked.recv().unwrap();
+        asked.recv_timeout(PATIENCE).unwrap();
         let status = call(&util, "scanblocks", "[\"status\"]").unwrap();
         assert_eq!(status.find_value("progress").get_int(), Ok(0));
         assert_eq!(status.find_value("current_height").get_int(), Ok(10));
@@ -659,7 +659,7 @@ fn one_scan_at_a_time() {
             )
         );
         go.send(()).unwrap();
-        asked.recv().unwrap();
+        asked.recv_timeout(PATIENCE).unwrap();
         let status = call(&util, "scanblocks", "[\"status\"]").unwrap();
         // 49 of 119.
         assert_eq!(status.find_value("progress").get_int(), Ok(41));
@@ -677,7 +677,7 @@ fn one_scan_at_a_time() {
     // The next one is not aborted.
     thread::scope(|scope| {
         let running = scope.spawn(|| scan(&util, ",100"));
-        asked.recv().unwrap();
+        asked.recv_timeout(PATIENCE).unwrap();
         go.send(()).unwrap();
         assert_eq!(running.join().unwrap(), (100, 129, vec![110], true));
     });
@@ -697,7 +697,7 @@ fn an_interrupted_scan() {
     let params = format!("[\"start\",{}]", objects(&[1]));
     thread::scope(|scope| {
         let running = scope.spawn(|| refused(&util, "scanblocks", &params));
-        asked.recv().unwrap();
+        asked.recv_timeout(PATIENCE).unwrap();
         util.interrupt();
         go.send(()).unwrap();
         assert_eq!(

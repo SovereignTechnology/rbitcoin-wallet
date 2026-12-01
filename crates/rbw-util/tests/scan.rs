@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
+use std::time::Duration;
 
 use rbw_chainlink::{
     BlockFilter, BlockHash, ChainSource, Coin, Header, Mempool, OutPoint, QueryError, RawBlock,
@@ -139,7 +140,7 @@ impl ChainSource for Chain {
         self.fetched.fetch_add(1, Ordering::Relaxed);
         if let Some(Gate { asked, go }) = &self.gate {
             asked.lock().unwrap().send(()).unwrap();
-            go.lock().unwrap().recv().unwrap();
+            go.lock().unwrap().recv_timeout(PATIENCE).unwrap();
         }
         let block = self.blocks.get(hash).cloned();
         block.ok_or(QueryError::BlockUnknown)
@@ -611,6 +612,9 @@ fn the_height_is_bounded_and_checked() {
     assert_eq!(text(&start(&util, "\"raw(51)\"", "txouts")), "2");
 }
 
+/// How long one end waits for the other, so that a test that fails does not hang.
+const PATIENCE: Duration = Duration::from_secs(60);
+
 /// A chain of five blocks, of which each is asked for over the first end and handed out over the second.
 fn gated() -> (Util<Chain>, Receiver<()>, Sender<()>) {
     let mut chain = Chain::new();
@@ -632,7 +636,7 @@ fn one_scan_at_a_time_with_its_progress() {
     thread::scope(|scope| {
         let scan = scope.spawn(|| written(&util, "[\"start\",[\"raw(51)\"]]"));
         for progress in [0, 25, 50, 75] {
-            asked.recv().unwrap();
+            asked.recv_timeout(PATIENCE).unwrap();
             assert_eq!(
                 written(&util, "[\"status\"]"),
                 Ok(format!("{{\"progress\":{progress}}}"))
@@ -660,9 +664,9 @@ fn a_scan_that_is_aborted_says_what_it_found() {
     let (util, asked, go) = gated();
     thread::scope(|scope| {
         let scan = scope.spawn(|| call(&util, "[\"start\",[\"raw(51)\"]]").unwrap());
-        asked.recv().unwrap();
+        asked.recv_timeout(PATIENCE).unwrap();
         go.send(()).unwrap();
-        asked.recv().unwrap();
+        asked.recv_timeout(PATIENCE).unwrap();
         assert_eq!(written(&util, "[\"abort\"]"), Ok("true".into()));
         go.send(()).unwrap();
         let result = scan.join().unwrap();
@@ -686,7 +690,7 @@ fn a_scan_ends_when_the_process_is_to_stop() {
     let shutting_down = refused(-9, "Shutting down");
     thread::scope(|scope| {
         let scan = scope.spawn(|| written(&util, "[\"start\",[\"raw(51)\"]]"));
-        asked.recv().unwrap();
+        asked.recv_timeout(PATIENCE).unwrap();
         util.interrupt();
         go.send(()).unwrap();
         assert_eq!(scan.join().unwrap(), shutting_down);

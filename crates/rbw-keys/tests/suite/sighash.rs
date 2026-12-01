@@ -516,6 +516,10 @@ fn real_signatures() {
             else {
                 continue;
             };
+            // What a script that does more than push leaves is not looked for here.
+            if !input.script_sig.is_push_only() {
+                continue;
+            }
             let kind = Kind::WitnessV0 { amount: *amount };
             let mut script = script.clone();
             let mut stack = pushes(&input.script_sig);

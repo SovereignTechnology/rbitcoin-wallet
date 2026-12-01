@@ -1657,7 +1657,8 @@ fn an_edge_that_dies_while_running_ends_the_launcher_with_status_1() {
 fn a_helper_that_dies_while_running_ends_the_launcher_with_status_1() {
     for (helper, other) in [(CHAIN, UTIL), (UTIL, CHAIN)] {
         let sandbox = Sandbox::new(&format!("{}-dies", helper.name));
-        let mut launcher = sandbox.start(&[]);
+        // The edge's line about its end is one of that category.
+        let mut launcher = sandbox.start(&["-debug=http"]);
         launcher.wait_ready();
         let log = launcher.log();
         let (pid, other_pid) = (helper.pid(&log), other.pid(&log));
@@ -2567,6 +2568,8 @@ fn the_frameworks_default_start_is_served_but_for_connect_0_in_the_product() {
     let bitcoind = bin.join("bitcoind");
     fs::hard_link(LAUNCHER, &bitcoind).unwrap();
     fs::hard_link(edge_bin(), bin.join(EDGE_NAME)).unwrap();
+    fs::hard_link(chain_bin(), bin.join(CHAIN.name)).unwrap();
+    fs::hard_link(util_bin(), bin.join(UTIL.name)).unwrap();
     let datadir = |n: u16| sandbox.tmp.join(format!("node{n}"));
     let ports: Vec<(u16, u16, u16)> = (0..2)
         .map(|_| (free_port(), free_port(), free_port()))

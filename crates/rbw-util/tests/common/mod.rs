@@ -5,6 +5,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender};
+use std::time::Duration;
 
 use rbw_chainlink::{
     BasicFilter, BlockFilter, BlockHash, ChainSource, Coin, Header, Mempool, OutPoint, QueryError,
@@ -60,6 +61,9 @@ pub fn block_with_root(nonce: u32, transactions: &[RawTransaction], root: [u8; 3
     }
     RawBlock::checked(raw, &hash).unwrap()
 }
+
+/// How long one end of a [`Gate`] waits for the other, so that a test that fails does not hang.
+pub const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Says that something was asked for, and waits.
 pub struct Gate {
@@ -246,7 +250,7 @@ impl ChainSource for List {
         self.note("filters")?;
         if let Some(Gate { asked, go }) = &self.gate {
             asked.lock().unwrap().send(()).unwrap();
-            go.lock().unwrap().recv().unwrap();
+            go.lock().unwrap().recv_timeout(PATIENCE).unwrap();
         }
         assert!((1..=rbw_chainlink::FILTERS_MAX).contains(&count));
         let at = self.active.iter().position(|it| it == first).unwrap();

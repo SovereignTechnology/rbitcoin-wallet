@@ -931,7 +931,7 @@ fn shutdownnotify_commands_run_after_an_init_error_and_not_after_a_usage_error()
 
     sandbox
         .run(&[notify, "-blocksdir=nodir"])
-        .failed_with("Error: Specified blocks directory \"nodir\" does not exist.\n");
+        .failed_with("Error: -blocksdir=nodir is not supported with rbitcoin-node: the node keeps no block files, so there is no blocks directory to move\n");
     assert_eq!(ran(), 1);
     sandbox.run(&["-blocksdir=nodir", notify, "-noshutdownnotify"]);
     assert_eq!(ran(), 0);
@@ -981,7 +981,7 @@ fn log_lines_follow_the_logging_options() {
         file.ends_with("src/start.rs") && line.parse::<u32>().is_ok(),
         "{located}"
     );
-    assert_eq!(rest, format!("[start] {banner}"));
+    assert_eq!(rest, format!("[app_init] {banner}"));
     assert_eq!(
         first_line(&["-logtimestamps=0", "-loglevelalways"]),
         format!("[all:info] {banner}")

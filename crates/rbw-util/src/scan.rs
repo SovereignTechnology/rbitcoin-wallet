@@ -43,7 +43,8 @@ impl Scans {
     /// `reserve`: `None` when a scan is in progress.
     pub(crate) fn reserve(&self) -> Option<Reservation<'_>> {
         let was = self.in_progress.swap(true, Ordering::AcqRel);
-        (!was).then_some(Reservation(self))
+        // Not `then_some`: a reservation that is made and dropped ends the scan that is in progress.
+        (!was).then(|| Reservation(self))
     }
 
     /// The percentage and the height of the scan that is in progress.
