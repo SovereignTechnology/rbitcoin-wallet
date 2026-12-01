@@ -21,6 +21,7 @@ mod merkleblock;
 mod mining;
 mod output_script;
 mod process;
+mod psbt;
 mod rawtransaction;
 mod rpc;
 mod scan;

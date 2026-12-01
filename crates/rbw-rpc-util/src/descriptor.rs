@@ -163,12 +163,14 @@ pub fn parse_descriptor_range(value: &Value) -> Result<(u32, u32), RpcError> {
     Ok((position(low)?, position(high)?))
 }
 
-/// `EvalDescriptorStringOrObject` (`core:src/rpc/util.cpp:1344-1382`) without `expand_priv`: the scripts of a descriptor
-/// given as a string or as an object with a range, and what is known about them.
+/// `EvalDescriptorStringOrObject` (`core:src/rpc/util.cpp:1344-1382`): the scripts of a descriptor given as a string or as an
+/// object with a range. What is known about them goes into `provider`, with `expand_private` their private keys too.
 pub fn eval_descriptor_string_or_object(
     object: &Value,
+    provider: &mut FlatSigningProvider,
+    expand_private: bool,
     params: &'static AddressParams,
-) -> Result<(Vec<Script>, FlatSigningProvider), RpcError> {
+) -> Result<Vec<Script>, RpcError> {
     let mut range = parse_descriptor_range(&Value::int(DEFAULT_RANGE_END))?;
     let text = if object.is_str() {
         object.get_str().map_err(get_error)?
@@ -190,8 +192,7 @@ pub fn eval_descriptor_string_or_object(
             "Scan object needs to be either a string or an object",
         ));
     };
-    let mut keys = FlatSigningProvider::new();
-    let descriptors = parse(text, params, &mut keys, false).map_err(|e| descriptor_error(&e))?;
+    let descriptors = parse(text, params, provider, false).map_err(|e| descriptor_error(&e))?;
     if !descriptors.first().is_some_and(|first| first.is_range()) {
         range = (0, 0);
     }
@@ -200,17 +201,21 @@ pub fn eval_descriptor_string_or_object(
     for position in range.0..=range.1 {
         for descriptor in &descriptors {
             let mut expanded = descriptor
-                .expand(position, &keys, &mut known, None)
+                .expand(position, &*provider, &mut known, None)
                 .ok_or_else(|| {
                     invalid_address_or_key(&format!(
                         "Cannot derive script without private keys: '{text}'"
                     ))
                 })?;
+            if expand_private {
+                descriptor.expand_private(position, &*provider, &mut known);
+            }
             scripts.append(&mut expanded);
         }
     }
-    known.merge(keys);
-    Ok((scripts, known))
+    known.merge(std::mem::take(provider));
+    *provider = known;
+    Ok(scripts)
 }
 
 /// `ParseOutputType` of a string argument that has a default.
@@ -320,8 +325,10 @@ mod tests {
     fn scan_objects() {
         const XPUB: &str = "tpubD6NzVbkrYhZ4WaWSyoBvQwbpLkojyoTZPRsgXELWz3Popb3qkjcJyJUGLnL4qHHoQvao8ESaAstxYSnhyswJ76uZPStJRJCTKvosUCJZL5B";
         let eval = |text: &str| {
-            eval_descriptor_string_or_object(&Value::read(text).unwrap(), &REGTEST)
-                .map(|(scripts, _)| scripts.len())
+            let object = Value::read(text).unwrap();
+            let mut known = FlatSigningProvider::new();
+            eval_descriptor_string_or_object(&object, &mut known, false, &REGTEST)
+                .map(|scripts| scripts.len())
                 .map_err(message)
         };
         let ranged = format!("wpkh({XPUB}/<0;1>/*)");
@@ -367,9 +374,9 @@ mod tests {
             assert_eq!(eval(text), Err(expected), "{text}");
         }
         // What is known of a script is what solves it.
-        let (scripts, known) =
-            eval_descriptor_string_or_object(&Value::str(format!("sh(wpkh({XPUB}/0))")), &REGTEST)
-                .unwrap();
+        let mut known = FlatSigningProvider::new();
+        let text = Value::str(format!("sh(wpkh({XPUB}/0))"));
+        let scripts = eval_descriptor_string_or_object(&text, &mut known, false, &REGTEST).unwrap();
         let inferred = rbw_descriptor::infer_descriptor(&scripts[0], &known, &REGTEST);
         assert!(inferred.is_solvable());
     }

@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use rbw_chainlink::{BlockHash, ChainSource, OutPoint, RawBlock};
 use rbw_coreutil::hex_str;
-use rbw_descriptor::infer_descriptor;
+use rbw_descriptor::{FlatSigningProvider, infer_descriptor};
 use rbw_json::Value;
 use rbw_keys::{Script, SecretString};
 use rbw_rpc_model::{RpcError, RpcErrorCode, value_from_amount};
@@ -170,7 +170,9 @@ impl<C: ChainSource> Util<C> {
         // Each script with a descriptor of it, the first that comes up.
         let mut needles = HashMap::new();
         for object in objects.values() {
-            let (scripts, provider) = eval_descriptor_string_or_object(object, self.params())?;
+            let mut provider = FlatSigningProvider::new();
+            let scripts =
+                eval_descriptor_string_or_object(object, &mut provider, false, self.params())?;
             for script in scripts {
                 let inferred = infer_descriptor(&script, &provider, self.params());
                 needles

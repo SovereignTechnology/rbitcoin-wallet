@@ -8,8 +8,6 @@ use rbw_descriptor::{FlatSigningProvider, ScriptId};
 use rbw_json::{VType, Value};
 use rbw_keys::amount::{COIN, MAX_MONEY};
 use rbw_keys::destination::{Destination, script_for_destination};
-use rbw_keys::opcode::{OP_PUSHDATA4, op_name};
-use rbw_keys::script::script_num_from_bytes;
 use rbw_keys::sighash::{SIGHASH_DEFAULT, sighash_from_str};
 use rbw_keys::transaction::encode_hex_tx;
 use rbw_keys::{OutPoint, Script, Transaction, TxIn, TxOut, Txid};
@@ -17,6 +15,7 @@ use rbw_rpc_model::{RpcError, RpcErrorCode, amount_from_value};
 use rbw_sign::{Coins, InputError, SignOptions, sign_transaction};
 
 use crate::args::{get_error, parse_hash_member, parse_hex, type_error};
+use crate::decode::script_to_asm;
 use crate::put;
 
 fn error(code: RpcErrorCode, message: &str) -> RpcError {
@@ -55,24 +54,6 @@ fn check_members(
 fn parse_script(value: &Value, name: &str) -> Result<Script, RpcError> {
     let text = value.get_str_bytes().unwrap_or_default();
     parse_hex(text, name).map(Script::from)
-}
-
-/// `ScriptToAsmStr` (`core:src/core_io.cpp:359-402`) without the decoding of hash types.
-pub fn script_to_asm(script: &Script) -> String {
-    let mut words = Vec::new();
-    let mut ops = script.ops();
-    while !ops.is_at_end() {
-        let Some((opcode, data)) = ops.get_op() else {
-            words.push("[error]".into());
-            break;
-        };
-        words.push(match script_num_from_bytes(data, false) {
-            _ if opcode > OP_PUSHDATA4 => op_name(opcode).into(),
-            Ok(number) => number.to_string(),
-            Err(_) => hex_str(data),
-        });
-    }
-    words.join(" ")
 }
 
 /// The scripts of a previous output that is P2SH or P2WSH, put into the keystore (the second half of `ParsePrevouts`).
@@ -168,8 +149,8 @@ pub fn parse_prevouts(
         {
             return Err(invalid(&format!(
                 "Previous output scriptPubKey mismatch:\n{}\nvs:\n{}",
-                script_to_asm(&known.script_pub_key),
-                script_to_asm(&script_pub_key)
+                script_to_asm(&known.script_pub_key, false),
+                script_to_asm(&script_pub_key, false)
             )));
         }
         let value = if prevout.exists("amount") {
@@ -317,7 +298,7 @@ mod tests {
             (Script::new().op(0xff), "OP_INVALIDOPCODE"),
             (Script::new().op(0xfe), "OP_UNKNOWN"),
         ] {
-            assert_eq!(script_to_asm(&script), text);
+            assert_eq!(script_to_asm(&script, false), text);
         }
         assert_eq!(OP_CHECKMULTISIG, 0xae);
     }

@@ -17,6 +17,7 @@ rbw-descriptor.workspace = true
 rbw-ipc.workspace = true
 rbw-json.workspace = true
 rbw-keys.workspace = true
+rbw-psbt.workspace = true
 rbw-rpc-model.workspace = true
 rbw-rpc-util.workspace = true
 rbw-sign.workspace = true

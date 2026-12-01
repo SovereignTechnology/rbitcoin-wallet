@@ -33,6 +33,15 @@ fn bare_txid(transaction: &Transaction) -> Txid {
     bare.txid()
 }
 
+/// What the inputs spend.
+fn spent_by(transaction: &Transaction) -> BTreeSet<OutPoint> {
+    transaction
+        .inputs
+        .iter()
+        .map(|input| input.prevout)
+        .collect()
+}
+
 impl<C: ChainSource> Util<C> {
     /// The unspent outputs among these, of the chain alone.
     fn chain_coins(&self, out_points: &[OutPoint]) -> Result<Coins, RpcError> {
@@ -59,16 +68,11 @@ impl<C: ChainSource> Util<C> {
         Ok(found)
     }
 
-    /// `FindCoins` (`core:src/node/coin.cpp:12-26`): what the inputs spend, of the chain or of the mempool. An output that
+    /// `FindCoins` (`core:src/node/coin.cpp:12-26`): the outputs that there are among these, of the chain or of the mempool. An output that
     /// the mempool spends is there, as in `CCoinsViewMemPool::GetCoin` (`core:src/txmempool.cpp:790-811`): the transaction
     /// may be to replace the one that does. The node's `gettxout` has no such answer for the mempool's own outputs, so
     /// their transactions are asked for.
-    fn find_coins(&self, transaction: &Transaction) -> Result<Coins, RpcError> {
-        let wanted: BTreeSet<OutPoint> = transaction
-            .inputs
-            .iter()
-            .map(|input| input.prevout)
-            .collect();
+    pub(crate) fn find_coins(&self, wanted: BTreeSet<OutPoint>) -> Result<Coins, RpcError> {
         let out_points: Vec<OutPoint> = wanted.into_iter().collect();
         let mut coins = self.chain_coins(&out_points)?;
         let mut missing: BTreeMap<Txid, Vec<OutPoint>> = BTreeMap::new();
@@ -123,7 +127,7 @@ impl<C: ChainSource> Util<C> {
             keystore.pub_keys.entry(id).or_insert(pub_key);
             keystore.keys.entry(id).or_insert(key);
         }
-        let mut coins = self.find_coins(&transaction)?;
+        let mut coins = self.find_coins(spent_by(&transaction))?;
         parse_prevouts(params.at(2), Some(&mut keystore), &mut coins)?;
         sign_transaction_to_json(&mut transaction, &keystore, &coins, params.at(3))
     }
@@ -157,7 +161,7 @@ impl<C: ChainSource> Util<C> {
             }
         }
 
-        let coins = self.find_coins(&merged)?;
+        let coins = self.find_coins(spent_by(&merged))?;
         for index in 0..merged.inputs.len() {
             let coin = merged
                 .inputs

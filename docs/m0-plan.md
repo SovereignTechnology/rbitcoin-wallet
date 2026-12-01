@@ -1049,6 +1049,23 @@ real node or Core's test framework.)
 - Not built: the scripthash index above the bound. Not run: any script. MiniWallet's `rescan_utxos`, which 30 of the 73
   call at setup, is the first user.
 
+**S34 and S35, the RPCs of PSBTs.** Written and linted, not yet run in the gate.
+
+- The nine are `crates/rbw-util/src/psbt.rs`, with `decodepsbt`'s answer in `psbt/decode.rs`, over `rbw-psbt` and
+  `rbw-sign`. What the wallet's RPCs have too is in `rbw-rpc-util`: `decode.rs` (`ScriptToAsmStr`, `ScriptToUniv`,
+  `TxToUniv`, which `gettransaction` had in `rbw-wallet` before) and `psbt.rs` (the argument, the result, and
+  `JSONRPCPSBTError`). `eval_descriptor_string_or_object` takes the provider and `expand_priv`.
+- `ProcessPSBT`: Core has the transactions of its mempool and, with `-txindex`, those of its index; the node gives any.
+  So one that is in a block counts with the operator's `-txindex` alone, as for `gettxoutproof`, and what is spent in
+  a block is otherwise asked for as coins. A legacy input of a confirmed transaction stays empty without the index.
+- Other than Core: a PSBT whose outputs have script trees with more than 256 MiB of control blocks is not decoded (Core
+  takes the memory); `analyzepsbt` has Core's default of `-bytespersigop`; `joinpsbts` shuffles with the system's
+  random bytes and fails without them.
+- Tests: `crates/rbw-util/tests/psbt.rs`. `rpc_psbt.json` in the roles of `rpc_psbt.py`, the signer's with
+  `descriptorprocesspsbt` byte for byte; that script's cases without a wallet; fees, versions and lock times of joined
+  PSBTs, hash types, what is known from the mempool, the chain and the index.
+- Not run: `rpc_psbt.py`, which also needs the wallet's spending RPCs.
+
 **`rbw-script`.** Written and linted, not yet run in the gate.
 
 - `crates/rbw-script` is a port of `core:src/script/interpreter.cpp` without the parts that only consensus uses: the
@@ -1294,6 +1311,6 @@ shows one in a `Debug`.
   sizes are made of; secrecy. `crates/rbw-util/tests/rawtransaction.rs`: `rpc_signrawtransactionwithkey.py`, and
   `rpc_createmultisig.py` with its transactions, over a chain in a list.
 - Not built: miniscript satisfaction, and with it `update_psbt_output_miniscript_timelock` and the six descriptors of
-  `wallet_musig.py` with `and_v`; `signrawtransactionwithwallet` and the RPCs of PSBTs (S34, S35).
+  `wallet_musig.py` with `and_v`; `signrawtransactionwithwallet`.
 - Not run: any script of Core's, a comparison with Core's own signatures but for the vectors above (S36), and a MuSig2
   session with another implementation. BIP327's vectors are not among Core's, and are libsecp256k1's to pass.

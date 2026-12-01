@@ -10,12 +10,13 @@ use rbw_keys::key::randomize_context;
 use rbw_keys::key_io::{decode_destination, decode_secret, encode_destination};
 use rbw_keys::signmessage::{MessageVerification, message_sign, message_verify};
 use rbw_keys::transaction::{CURRENT_VERSION, encode_hex_tx};
-use rbw_keys::{AddressParams, SignError};
+use rbw_keys::{AddressParams, SignError, Transaction};
 use rbw_rpc_model::{RpcError, RpcErrorCode, method};
 use rbw_rpc_util::{construct_transaction, describe_address, get_error, put, type_error};
 use rbw_worker::{CONVERTED_METHODS, Call, Handler, UTIL_METHODS};
 use rustix::rand::{GetRandomFlags, getrandom};
 
+use crate::psbt;
 use crate::scan::Scans;
 
 /// The handler of the process.
@@ -82,17 +83,26 @@ impl<C: ChainSource> Handler for Util<C> {
             })?;
         let params = method.prepare(&params)?;
         let result = match method.name {
+            "analyzepsbt" => psbt::analyze_psbt(&params),
+            "combinepsbt" => psbt::combine_psbt(&params),
             "combinerawtransaction" => self.combine_raw_transaction(&params),
+            "converttopsbt" => psbt::convert_to_psbt(&params),
             "createmultisig" => self.create_multisig(&params),
+            "createpsbt" => self.create_psbt(&params),
             "createrawtransaction" => self.create_raw_transaction(&params),
+            "decodepsbt" => self.decode_psbt(&params),
             "deriveaddresses" => self.derive_addresses(&params),
+            "descriptorprocesspsbt" => self.descriptor_process_psbt(&params),
+            "finalizepsbt" => psbt::finalize_psbt(&params),
             "generateblock" => self.generate_block(&params),
             "generatetodescriptor" => self.generate_to_descriptor(&params),
             "getdescriptorinfo" => self.get_descriptor_info(&params),
             "gettxoutproof" => self.get_tx_out_proof(&params),
+            "joinpsbts" => psbt::join_psbts(&params),
             "scantxoutset" => self.scan_tx_out_set(&params),
             "signmessagewithprivkey" => self.sign_message_with_priv_key(&params),
             "signrawtransactionwithkey" => self.sign_raw_transaction_with_key(&params),
+            "utxoupdatepsbt" => self.utxo_update_psbt(&params),
             "validateaddress" => self.validate_address(&params),
             "verifymessage" => self.verify_message(&params),
             "verifytxoutproof" => self.verify_tx_out_proof(&params),
@@ -143,7 +153,7 @@ pub(crate) fn text(params: &Value, index: usize) -> Result<&str, RpcError> {
 }
 
 /// The boolean at `index`, `None` when it is not given.
-fn boolean(params: &Value, index: usize) -> Result<Option<bool>, RpcError> {
+pub(crate) fn boolean(params: &Value, index: usize) -> Result<Option<bool>, RpcError> {
     let value = params.at(index);
     if value.is_null() {
         return Ok(None);
@@ -152,23 +162,27 @@ fn boolean(params: &Value, index: usize) -> Result<Option<bool>, RpcError> {
 }
 
 impl<C: ChainSource> Util<C> {
-    /// `createrawtransaction` (`core:src/rpc/rawtransaction.cpp:422-431`).
-    fn create_raw_transaction(&self, params: &Value) -> Result<Value, RpcError> {
+    /// The transaction of `createrawtransaction` and `createpsbt`.
+    pub(crate) fn construct(&self, params: &Value) -> Result<Transaction, RpcError> {
         let rbf = boolean(params, 3)?;
         // `self.Arg<uint32_t>("version")`, and `DEFAULT_RAWTX_VERSION` (`:82`).
         let version = match params.at(4) {
             version if version.is_null() => CURRENT_VERSION,
             version => version.get_int::<u32>().map_err(get_error)?,
         };
-        let transaction = construct_transaction(
+        construct_transaction(
             params.at(0),
             params.at(1),
             params.at(2),
             rbf,
             version,
             self.params,
-        )?;
-        Ok(Value::str(encode_hex_tx(&transaction)))
+        )
+    }
+
+    /// `createrawtransaction` (`core:src/rpc/rawtransaction.cpp:422-431`).
+    fn create_raw_transaction(&self, params: &Value) -> Result<Value, RpcError> {
+        Ok(Value::str(encode_hex_tx(&self.construct(params)?)))
     }
 
     /// `validateaddress` (`core:src/rpc/output_script.cpp:66-96`).

@@ -1,19 +1,30 @@
-//! A transaction as JSON (`core:src/core_io.cpp`).
+//! Scripts and transactions as JSON (`core:src/core_io.cpp`).
 
 use rbw_coreutil::hex_str;
 use rbw_descriptor::{FlatSigningProvider, infer_descriptor};
 use rbw_json::Value;
 use rbw_keys::ecdsa_der::is_valid_signature_encoding;
+use rbw_keys::key_io::encode_destination;
 use rbw_keys::opcode::{OP_PUSHDATA4, op_name};
 use rbw_keys::script::script_num_from_bytes;
 use rbw_keys::solver::{TxoutType, solve};
-use rbw_keys::{Script, Transaction, TxIn, TxOut, extract_destination};
+use rbw_keys::{AddressParams, Script, Transaction, TxIn, TxOut, extract_destination};
 use rbw_rpc_model::value_from_amount;
-use rbw_rpc_util::put;
 
-use super::util::{push, size, strings};
-use crate::error::WalletError;
-use crate::wallet::{State, Storage};
+use crate::put;
+
+/// A number of bytes.
+fn size(bytes: usize) -> Value {
+    Value::uint(u64::try_from(bytes).unwrap_or(u64::MAX))
+}
+
+/// `SighashToStr` (`core:src/core_io.cpp:341-350`): empty for a number that has no name.
+pub fn sighash_to_str(sighash: i32) -> &'static str {
+    u8::try_from(sighash)
+        .ok()
+        .and_then(sighash_name)
+        .unwrap_or_default()
+}
 
 /// `mapSigHashTypes` (`core:src/core_io.cpp:332-339`).
 fn sighash_name(byte: u8) -> Option<&'static str> {
@@ -28,9 +39,9 @@ fn sighash_name(byte: u8) -> Option<&'static str> {
     }
 }
 
-/// `ScriptToAsmStr` (`core:src/core_io.cpp:359-402`). `CheckSignatureEncoding` with `SCRIPT_VERIFY_STRICTENC` is the form of the signature and
-/// that its last byte has a name.
-fn script_to_asm(script: &Script, decode_sighash: bool) -> String {
+/// `ScriptToAsmStr` (`core:src/core_io.cpp:359-402`). `CheckSignatureEncoding` with `SCRIPT_VERIFY_STRICTENC` is the form of
+/// the signature and that its last byte has a name.
+pub fn script_to_asm(script: &Script, decode_sighash: bool) -> String {
     let decode_sighash = decode_sighash && !script.is_unspendable();
     let mut words = Vec::new();
     let mut ops = script.ops();
@@ -58,24 +69,28 @@ fn script_to_asm(script: &Script, decode_sighash: bool) -> String {
     words.join(" ")
 }
 
-/// `ScriptToUniv` (`core:src/core_io.cpp:411-430`) with the hex and the address.
-fn script_to_value(st: &Storage, script: &Script) -> Result<Value, WalletError> {
+/// `ScriptToUniv` (`core:src/core_io.cpp:411-430`) with the hex, and if asked for with the address and the descriptor.
+pub fn script_to_value(
+    script: &Script,
+    include_address: bool,
+    params: &'static AddressParams,
+) -> Value {
     let mut out = Value::object();
     put(&mut out, "asm", Value::str(script_to_asm(script, false)));
-    let descriptor = infer_descriptor(script, &FlatSigningProvider::new(), st.params);
-    put(
-        &mut out,
-        "desc",
-        Value::str(descriptor.to_string().expose()),
-    );
+    if include_address {
+        let descriptor = infer_descriptor(script, &FlatSigningProvider::new(), params);
+        let descriptor = descriptor.to_string();
+        put(&mut out, "desc", Value::str(descriptor.expose()));
+    }
     put(&mut out, "hex", Value::str(hex_str(script.as_bytes())));
     let (kind, _) = solve(script);
     let (found, destination) = extract_destination(script);
-    if found && kind != TxoutType::PubKey {
-        put(&mut out, "address", Value::str(st.encode(&destination)));
+    if include_address && found && kind != TxoutType::PubKey {
+        let address = encode_destination(&destination, params);
+        put(&mut out, "address", Value::str(address));
     }
     put(&mut out, "type", Value::str(kind.name()));
-    Ok(out)
+    out
 }
 
 fn input_to_value(input: &TxIn, coinbase: bool) -> Value {
@@ -95,36 +110,20 @@ fn input_to_value(input: &TxIn, coinbase: bool) -> Value {
         put(&mut out, "scriptSig", script);
     }
     if !input.witness.is_empty() {
-        let stack = strings(input.witness.iter().map(|item| hex_str(item)));
+        let mut stack = Value::array();
+        let _ = stack.push_all(input.witness.iter().map(|item| Value::str(hex_str(item))));
         put(&mut out, "txinwitness", stack);
     }
     put(&mut out, "sequence", Value::uint(input.sequence.into()));
     out
 }
 
-fn output_to_value(
-    st: &Storage,
-    state: &State,
-    output: &TxOut,
-    index: u32,
-) -> Result<Value, WalletError> {
-    let mut out = Value::object();
-    put(&mut out, "value", value_from_amount(output.value));
-    put(&mut out, "n", Value::uint(index.into()));
-    let script = script_to_value(st, &output.script_pub_key)?;
-    put(&mut out, "scriptPubKey", script);
-    if state.output_is_change(st, output) {
-        put(&mut out, "ischange", Value::bool(true));
-    }
-    Ok(out)
-}
-
-/// `TxToUniv` (`core:src/core_io.cpp:432-536`) as `gettransaction` calls it: without undo data, a block or the hex.
-pub(super) fn tx_to_value(
-    st: &Storage,
-    state: &State,
+/// `TxToUniv` (`core:src/core_io.cpp:432-536`) without undo data, a block or the hex. `is_change` is `is_change_func`.
+pub fn tx_to_value(
     tx: &Transaction,
-) -> Result<Value, WalletError> {
+    params: &'static AddressParams,
+    is_change: &dyn Fn(&TxOut) -> bool,
+) -> Value {
     let mut entry = Value::object();
     let total = tx.total_size();
     let weight = tx
@@ -140,16 +139,23 @@ pub(super) fn tx_to_value(
     put(&mut entry, "weight", size(weight));
     put(&mut entry, "locktime", Value::uint(tx.lock_time.into()));
     let mut inputs = Value::array();
-    for input in &tx.inputs {
-        push(&mut inputs, input_to_value(input, tx.is_coin_base()));
-    }
+    let coinbase = tx.is_coin_base();
+    let _ = inputs.push_all(tx.inputs.iter().map(|it| input_to_value(it, coinbase)));
     put(&mut entry, "vin", inputs);
     let mut outputs = Value::array();
     for (index, output) in (0u32..).zip(&tx.outputs) {
-        push(&mut outputs, output_to_value(st, state, output, index)?);
+        let mut out = Value::object();
+        put(&mut out, "value", value_from_amount(output.value));
+        put(&mut out, "n", Value::uint(index.into()));
+        let script = script_to_value(&output.script_pub_key, true, params);
+        put(&mut out, "scriptPubKey", script);
+        if is_change(output) {
+            put(&mut out, "ischange", Value::bool(true));
+        }
+        let _ = outputs.push(out);
     }
     put(&mut entry, "vout", outputs);
-    Ok(entry)
+    entry
 }
 
 #[cfg(test)]

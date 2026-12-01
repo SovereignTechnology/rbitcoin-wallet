@@ -3,7 +3,6 @@
 mod addresses;
 mod backup;
 mod coins;
-mod decode;
 mod encrypt;
 mod signmessage;
 mod transactions;

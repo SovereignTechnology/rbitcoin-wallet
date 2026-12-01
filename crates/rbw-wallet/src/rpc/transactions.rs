@@ -5,12 +5,11 @@ use std::collections::BTreeMap;
 use rbw_json::Value;
 use rbw_keys::destination::is_valid_destination;
 use rbw_keys::transaction::encode_hex_tx;
-use rbw_keys::{Destination, Txid, extract_destination, key_io};
+use rbw_keys::{Destination, TxOut, Txid, extract_destination, key_io};
 use rbw_rpc_model::{RpcErrorCode, value_from_amount};
-use rbw_rpc_util::{parse_hash, put};
+use rbw_rpc_util::{parse_hash, put, tx_to_value};
 use rbw_walletdb::wallet_tx::{BlockHash, TxState};
 
-use super::decode::tx_to_value;
 use super::util::{
     append_last_processed_block, ensure_unlocked, flag, label_from_value, number, push,
     push_parent_descriptors, strings,
@@ -527,7 +526,9 @@ pub(super) fn get_transaction(request: &Request<'_>) -> Outcome {
     put(&mut entry, "details", list(details));
     put(&mut entry, "hex", Value::str(encode_hex_tx(tx.tx())));
     if verbose {
-        put(&mut entry, "decoded", tx_to_value(st, state, tx.tx())?);
+        let is_change = |output: &TxOut| state.output_is_change(st, output);
+        let decoded = tx_to_value(tx.tx(), st.params, &is_change);
+        put(&mut entry, "decoded", decoded);
     }
     append_last_processed_block(&mut entry, state);
     Ok(entry)
