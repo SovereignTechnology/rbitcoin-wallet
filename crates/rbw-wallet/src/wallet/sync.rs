@@ -1,0 +1,251 @@
+//! What the chain tells the wallet, and what the wallet sends again (`core:src/wallet/wallet.cpp:1465-1658`, `:2050-2192`).
+
+use std::sync::atomic::Ordering;
+
+use rbw_keys::{Transaction, Txid};
+
+use super::{State, Storage, Wallet};
+use crate::chain::{BlockInfo, Host, RemovalReason, TIMESTAMP_WINDOW, TxBroadcast};
+use crate::error::WalletError;
+use crate::transaction::{SyncTxState, TxState};
+
+/// `GetDefaultNextResend` (`core:src/wallet/wallet.cpp:2120`): in 12 hours and up to 24 more.
+pub(super) fn default_next_resend(host: &dyn Host) -> i64 {
+    const DAY: u64 = 24 * 60 * 60;
+    let mut bytes = [0u8; 8];
+    host.random(&mut bytes);
+    let more = u64::from_le_bytes(bytes)
+        .checked_rem(DAY)
+        .unwrap_or_default();
+    host.time()
+        .saturating_add(12 * 60 * 60)
+        .saturating_add(i64::try_from(more).unwrap_or_default())
+}
+
+impl State {
+    /// `blockConnected` (`core:src/wallet/wallet.cpp:1573-1601`).
+    fn block_connected(&mut self, st: &Storage, block: &BlockInfo<'_>) -> Result<(), WalletError> {
+        self.set_last_block_processed_in_mem(block.height, block.hash);
+
+        // Blocks from before the wallet's birthday have nothing for it.
+        if block.chain_time_max < st.birth_time().saturating_sub(TIMESTAMP_WINDOW * 2) {
+            return Ok(());
+        }
+
+        let mut updated = false;
+        for (position, tx) in (0i32..).zip(block.transactions) {
+            let txid = tx.txid();
+            let confirmed = SyncTxState::Confirmed {
+                block: block.hash,
+                height: block.height,
+                position,
+            };
+            updated |= self.sync_transaction(st, tx, &txid, confirmed, false)?;
+            self.tx_removed_from_mempool(st, tx, &txid, false)?;
+        }
+        if updated || block.height.checked_rem(144) == Some(0) {
+            self.write_best_block(st)?;
+        }
+        Ok(())
+    }
+
+    /// `blockDisconnected` (`core:src/wallet/wallet.cpp:1603-1644`). Core asserts that the block has a parent.
+    fn block_disconnected(
+        &mut self,
+        st: &Storage,
+        block: &BlockInfo<'_>,
+    ) -> Result<(), WalletError> {
+        for (index, tx) in block.transactions.iter().enumerate() {
+            let txid = tx.txid();
+            let inactive = SyncTxState::Inactive {
+                abandoned: index == 0,
+            };
+            self.sync_transaction(st, tx, &txid, inactive, false)?;
+
+            for input in &tx.inputs {
+                let spends: Vec<Txid> = self.spends(&input.prevout).to_vec();
+                for spend in &spends {
+                    if !self
+                        .txs
+                        .get(spend)
+                        .is_some_and(|wtx| wtx.is_block_conflicted())
+                    {
+                        continue;
+                    }
+                    let mut batch = st.batch()?;
+                    self.recursive_update_tx_state(Some(&mut batch), spend, &mut |wtx| match wtx
+                        .state
+                    {
+                        TxState::BlockConflicted { height, .. } if height >= block.height => {
+                            wtx.state = TxState::Inactive { abandoned: false };
+                            true.into()
+                        }
+                        _ => false.into(),
+                    })?;
+                }
+            }
+        }
+        let previous = block
+            .prev_hash
+            .ok_or(WalletError::Internal("The genesis block was disconnected"))?;
+        self.set_last_block_processed(st, block.height.saturating_sub(1), previous)
+    }
+
+    /// `SubmitTxMemoryPoolAndRelay` (`core:src/wallet/wallet.cpp:2050-2090`): whether the mempool took it, and if it was asked, why not.
+    pub fn submit_tx(
+        &mut self,
+        st: &Storage,
+        txid: &Txid,
+        broadcast: TxBroadcast,
+    ) -> Result<(bool, String), WalletError> {
+        let refused = || Ok((false, String::new()));
+        let Some(tx) = self.txs.get(txid) else {
+            return refused();
+        };
+        if !st.broadcasts() || tx.is_abandoned() || tx.is_coin_base() || self.depth(tx) != 0 {
+            return refused();
+        }
+        st.wallet_log(format!(
+            "Submitting wtx {txid} {}",
+            match broadcast {
+                TxBroadcast::MempoolAndBroadcastToAll => "to mempool and for broadcast to peers",
+                TxBroadcast::MempoolNoBroadcast => "to mempool without broadcast",
+                TxBroadcast::NoMempoolPrivateBroadcast => {
+                    "for private broadcast without adding to the mempool"
+                }
+            }
+        ));
+        let answer = st
+            .chain
+            .broadcast_transaction(tx.tx(), st.args.max_tx_fee, broadcast)?;
+        match answer {
+            Ok(()) => {
+                if let Some(tx) = self.txs.get_mut(txid) {
+                    tx.state = TxState::InMempool;
+                }
+                Ok((true, String::new()))
+            }
+            Err(text) => Ok((false, text)),
+        }
+    }
+
+    /// The part of `ResubmitWalletTransactions` with the lock (`core:src/wallet/wallet.cpp:2155-2177`).
+    pub(super) fn resubmit(
+        &mut self,
+        st: &Storage,
+        broadcast: TxBroadcast,
+        force: bool,
+    ) -> Result<(), WalletError> {
+        // Even when it is forced.
+        if !st.broadcasts() {
+            return Ok(());
+        }
+        let newest = st
+            .best_block_time
+            .load(Ordering::SeqCst)
+            .saturating_sub(5 * 60);
+        let mut to_submit: Vec<(i64, Txid)> = self
+            .txs
+            .values()
+            .filter(|tx| tx.is_unconfirmed())
+            .filter(|tx| force || i64::from(tx.time_received) <= newest)
+            .map(|tx| (tx.order_pos, tx.txid()))
+            .collect();
+        to_submit.sort_unstable();
+        to_submit.dedup_by_key(|(position, _)| *position);
+        let mut submitted: u32 = 0;
+        for (_, txid) in &to_submit {
+            if self.submit_tx(st, txid, broadcast)?.0 {
+                submitted = submitted.saturating_add(1);
+            }
+        }
+        if submitted > 0 {
+            st.wallet_log(format!(
+                "ResubmitWalletTransactions: resubmit {submitted} unconfirmed transactions"
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl Wallet {
+    /// `blockConnected`.
+    pub fn block_connected(&self, block: &BlockInfo<'_>) -> Result<(), WalletError> {
+        let mut guard = self.lock();
+        let (st, state) = guard.split();
+        state.block_connected(st, block)
+    }
+
+    /// `blockDisconnected`.
+    pub fn block_disconnected(&self, block: &BlockInfo<'_>) -> Result<(), WalletError> {
+        let mut guard = self.lock();
+        let (st, state) = guard.split();
+        state.block_disconnected(st, block)
+    }
+
+    /// `transactionAddedToMempool`.
+    pub fn transaction_added_to_mempool(&self, tx: &Transaction) -> Result<(), WalletError> {
+        let mut guard = self.lock();
+        let (st, state) = guard.split();
+        state.tx_added_to_mempool(st, tx)
+    }
+
+    /// `transactionRemovedFromMempool`.
+    pub fn transaction_removed_from_mempool(
+        &self,
+        tx: &Transaction,
+        reason: RemovalReason,
+    ) -> Result<(), WalletError> {
+        let mut guard = self.lock();
+        let (st, state) = guard.split();
+        state.tx_removed_from_mempool(st, tx, &tx.txid(), reason == RemovalReason::Conflict)
+    }
+
+    /// Whether the body of a mempool transaction is needed when it is removed: [`State::touches`].
+    pub fn touches(&self, tx: &Transaction) -> bool {
+        self.lock().state.touches(tx)
+    }
+
+    /// `BlockUntilSyncedToCurrentChain` (`core:src/wallet/wallet.cpp:1651-1659`). Not with the lock.
+    pub fn block_until_synced_to_current_chain(&self) -> Result<(), WalletError> {
+        let last = self.lock().state.last_block_hash();
+        self.chain.wait_for_notifications_if_tip_changed(&last)?;
+        Ok(())
+    }
+
+    /// `ShouldResend` (`core:src/wallet/wallet.cpp:2103-2118`).
+    pub fn should_resend(&self) -> Result<bool, WalletError> {
+        if !self.broadcasts() || !self.chain.is_ready_to_broadcast()? {
+            return Ok(false);
+        }
+        Ok(self.host.time() >= self.lock().state.next_resend)
+    }
+
+    /// `SetNextResend`.
+    pub fn set_next_resend(&self) {
+        let next = default_next_resend(self.host.as_ref());
+        self.lock().state.next_resend = next;
+    }
+
+    /// `ResubmitWalletTransactions` (`core:src/wallet/wallet.cpp:2143-2182`).
+    pub fn resubmit_wallet_transactions(
+        &self,
+        broadcast: TxBroadcast,
+        force: bool,
+    ) -> Result<(), WalletError> {
+        let mut guard = self.lock();
+        let (st, state) = guard.split();
+        state.resubmit(st, broadcast, force)
+    }
+
+    /// `MaybeResendWalletTxs` of one wallet (`core:src/wallet/wallet.cpp:2184-2191`). Core's scheduler calls it every minute
+    /// (`core:src/wallet/load.cpp:166-172`).
+    pub fn maybe_resend(&self) -> Result<(), WalletError> {
+        if !self.should_resend()? {
+            return Ok(());
+        }
+        self.resubmit_wallet_transactions(TxBroadcast::MempoolAndBroadcastToAll, false)?;
+        self.set_next_resend();
+        Ok(())
+    }
+}

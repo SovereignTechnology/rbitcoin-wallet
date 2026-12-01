@@ -5,3 +5,11 @@
 pub mod chain;
 pub mod error;
 pub mod transaction;
+pub mod wallet;
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod played;
+
+pub use error::WalletError;
+pub use wallet::Wallet;

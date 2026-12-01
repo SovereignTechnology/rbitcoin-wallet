@@ -449,8 +449,12 @@ name = "rbw-wallet"
 version = "0.0.1"
 dependencies = [
  "rbw-coreutil",
+ "rbw-descriptor",
+ "rbw-ipc",
  "rbw-keys",
+ "rbw-spkm",
  "rbw-walletdb",
+ "zeroize",
 ]
 
 [[package]]

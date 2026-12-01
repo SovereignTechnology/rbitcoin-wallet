@@ -13,7 +13,15 @@ workspace = true
 [dependencies]
 # Text of amounts, numbers and options as Core reads them.
 rbw-coreutil.workspace = true
+# Descriptors, their caches, signing providers.
+rbw-descriptor.workspace = true
+# What the launcher tells a wallet process.
+rbw-ipc.workspace = true
 # Keys, addresses, scripts, transactions.
 rbw-keys.workspace = true
+# Key managers, wallet encryption.
+rbw-spkm.workspace = true
 # The wallet file.
 rbw-walletdb.workspace = true
+# Wiping keys and passphrases.
+zeroize.workspace = true

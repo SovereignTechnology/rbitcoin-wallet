@@ -12,11 +12,14 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::sync::Arc;
 
 use rbw_keys::transaction::OutPoint;
 use rbw_keys::{Transaction, TxOut, Txid};
 use rbw_walletdb::records::Locator;
 use rbw_walletdb::wallet_tx::BlockHash;
+
+use crate::wallet::Wallet;
 
 /// `TIMESTAMP_WINDOW` (`core:src/chain.h:29`, `:37`): how far a block's time can be from the time of its transactions.
 pub const TIMESTAMP_WINDOW: i64 = 2 * 60 * 60;
@@ -268,23 +271,20 @@ pub trait Chain: Send + Sync {
     /// `initMessage`.
     fn init_message(&self, message: &str);
 
-    /// `showProgress`.
-    fn show_progress(&self, title: &str, progress: i32) {
-        let _ = (title, progress);
-    }
-
     /// `handleNotifications`: from now on every change of the chain and the mempool becomes a call of the wallet's. Calls wait
-    /// until the wallet's lock is free.
-    fn handle_notifications(&self) -> Result<(), ChainError>;
+    /// until the wallet's lock is free, which the caller holds. The implementation keeps no more than a [`std::sync::Weak`] of
+    /// the wallet between calls.
+    fn handle_notifications(&self, wallet: &Arc<Wallet>) -> Result<(), ChainError>;
 
-    /// The end of it: `Handler::disconnect`.
+    /// The end of it: `Handler::disconnect` and `waitForNotifications` (`core:src/wallet/wallet.cpp:4666-4673`). When it returns,
+    /// no call runs and none comes. Also without [`Chain::handle_notifications`] before it.
     fn stop_notifications(&self);
 
     /// `waitForNotificationsIfTipChanged`: returns when the wallet was told everything up to the tip of now, unless the tip is
     /// `old_tip`.
     fn wait_for_notifications_if_tip_changed(&self, old_tip: &BlockHash) -> Result<(), ChainError>;
 
-    /// `requestMempoolTransactions`: gives every transaction of the mempool to `deliver`.
+    /// `requestMempoolTransactions`: gives every transaction of the mempool to `deliver`, which asks the chain in turn.
     fn request_mempool_transactions(
         &self,
         deliver: &mut dyn FnMut(&Transaction),
@@ -296,7 +296,7 @@ pub trait Chain: Send + Sync {
     }
 }
 
-/// What the wallet takes from its process: clocks, random bytes, and the command of `-walletnotify`.
+/// What the wallet takes from its process: clocks, random bytes, and `-walletnotify`.
 pub trait Host: Send + Sync {
     /// `GetTime`, the mockable clock, in seconds (`spec/04a` CC-701).
     fn time(&self) -> i64;
@@ -307,6 +307,12 @@ pub trait Host: Send + Sync {
     /// Fills `out` with random bytes for keys (`GetStrongRandBytes`).
     fn random(&self, out: &mut [u8]);
 
-    /// Runs a command of `-walletnotify` in a shell, and does not wait for it (`core:src/wallet/wallet.cpp:1179-1197`).
-    fn run_command(&self, command: String);
+    /// `LogDebug` in a category of Core's (`core:src/logging/categories.h`).
+    fn log_debug(&self, category: &'static str, text: String) {
+        let _ = (category, text);
+    }
+
+    /// `-walletnotify` (`core:src/wallet/wallet.cpp:1173-1199`), when it is set: a transaction came in or changed, and the
+    /// block it is in. Core's command is the launcher's, which makes it and runs it.
+    fn wallet_notify(&self, txid: &Txid, block: Option<(BlockHash, i32)>);
 }
