@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rbw_keys::taproot_builder::ControlBlock;
+use rbw_keys::taproot_builder::{ControlBlock, LeafScript};
 use rbw_keys::{ExtKey, KeyOriginInfo, PubKey, Transaction, TxOut, Txid, XOnlyPubKey};
 use rbw_psbt::{
     PartiallySignedTransaction, PsbtInput, PsbtOutput, PsbtVersion, SerializeError, TapTree,
@@ -319,7 +319,7 @@ fn check_input(input: &PsbtInput) {
     );
     assert_eq!(input.tap_scripts.len(), 3);
     assert!(
-        input.tap_scripts[&(vec![0x51], 0xc0)]
+        input.tap_scripts[&(LeafScript(vec![0x51]), 0xc0)]
             == BTreeSet::from([vec![9; 33], vec![1; 65], vec![2; 65]].map(ControlBlock))
     );
     let (hashes, tap_origin) = &input.tap_bip32_paths[&XOnlyPubKey([2; 32])];
@@ -355,9 +355,9 @@ fn check_output(output: &PsbtOutput) {
     assert_eq!(
         output.tap_tree.leaves(),
         [
-            (1, 0xc0, vec![0x51]),
-            (2, 0xc0, vec![]),
-            (2, 0xfe, vec![0x52, 0x53])
+            (1, 0xc0, LeafScript(vec![0x51])),
+            (2, 0xc0, LeafScript(vec![])),
+            (2, 0xfe, LeafScript(vec![0x52, 0x53]))
         ]
     );
     let (hashes, origin) = &output.tap_bip32_paths[&XOnlyPubKey([8; 32])];
@@ -618,7 +618,7 @@ fn trees_that_are_none() {
         TapTree::new(
             leaves
                 .iter()
-                .map(|(depth, version)| (*depth, *version, vec![0x51]))
+                .map(|(depth, version)| (*depth, *version, LeafScript(vec![0x51])))
                 .collect(),
         )
     };

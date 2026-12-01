@@ -1151,3 +1151,8 @@ real node or Core's test framework.)
 - Not built: whatever needs the script interpreter, a signing provider or a finalizer, `PSBTFillOptions`,
   `GetTransactionSigOpCost`, and the RPCs. `MAX_FILE_SIZE_PSBT` is the GUI's and is left out.
 - Not run: the differential against the Core binary and the fuzzer (S36), and Core's Python tests of the PSBT RPCs.
+
+**The libraries together.** `rbw-script`, `rbw-coinselect` and `rbw-psbt` were built beside `rbw-descriptor` and joined
+with it on `m1/libs`. Two had a `TaprootBuilder`: there is one now, in `rbw-keys` (`taproot_builder.rs`), and
+`rbw-descriptor` keeps `InferTaprootTree`. A script in a tree is a `LeafScript` everywhere, so that no map of them
+shows one in a `Debug`.

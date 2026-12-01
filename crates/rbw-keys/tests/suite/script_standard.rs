@@ -2,7 +2,7 @@
 //! interpreter: `script_FindAndDelete`, `script_HasValidOps`, `script_IsPushOnly_on_invalid_scripts` and
 //! `script_CheckMinimalPush_boundary`.
 //!
-//! `script_standard_taproot_builder` is in `rbw-descriptor`, which has `TaprootBuilder`; the vectors of
+//! `script_standard_taproot_builder` is in `rbw-descriptor`, which infers the trees again; the vectors of
 //! `bip341_spk_test_vectors` are in `taproot.rs`.
 
 use rbw_keys::destination::{ANCHOR_BYTES, WitnessUnknown};

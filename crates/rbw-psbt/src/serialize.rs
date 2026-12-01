@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use rbw_coreutil::encode_base64;
 use rbw_keys::serialize::{Sink, write_bytes, write_length};
 use rbw_keys::signature_data::{MuSig2Participants, TapKeyOrigins};
+use rbw_keys::taproot_builder::LeafScript;
 use rbw_keys::{KeyOriginInfo, PubKey, Script};
 
 use crate::error::SerializeError;
@@ -230,7 +231,7 @@ impl PsbtInput {
             write_key(sink, input::TAP_SCRIPT_SIG, &[&key.0, leaf_hash]);
             write_bytes(sink, signature);
         }
-        for ((script, leaf_version), control_blocks) in &self.tap_scripts {
+        for ((LeafScript(script), leaf_version), control_blocks) in &self.tap_scripts {
             for control_block in control_blocks {
                 write_key(sink, input::TAP_LEAF_SCRIPT, &[&control_block.0]);
                 write_length(sink, script.len().saturating_add(1));
@@ -284,7 +285,7 @@ impl PsbtOutput {
         }
         if !self.tap_tree.is_empty() {
             write_object(sink, output::TAP_TREE, |value| {
-                for (depth, leaf_version, script) in self.tap_tree.leaves() {
+                for (depth, leaf_version, LeafScript(script)) in self.tap_tree.leaves() {
                     value.put(&[*depth, *leaf_version]);
                     write_bytes(value, script);
                 }

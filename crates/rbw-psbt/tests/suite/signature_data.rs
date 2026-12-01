@@ -2,7 +2,7 @@
 
 use rbw_keys::hash::hash160;
 use rbw_keys::signature_data::{SigPair, SignatureData};
-use rbw_keys::taproot_builder::TaprootBuilder;
+use rbw_keys::taproot_builder::{LeafScript, TaprootBuilder};
 use rbw_keys::{KeyId, KeyOriginInfo, Script, TxOut, Txid, XOnlyPubKey};
 use rbw_psbt::{PsbtInput, PsbtOutput, PsbtVersion, TapTree};
 
@@ -234,16 +234,16 @@ fn taking_what_is_missing() {
 #[test]
 fn an_outputs_tree() {
     let leaves = vec![
-        (1, 0xc0, vec![0x51]),
-        (2, 0xc0, vec![0x52]),
-        (2, 0xc2, Vec::new()),
+        (1, 0xc0, LeafScript(vec![0x51])),
+        (2, 0xc0, LeafScript(vec![0x52])),
+        (2, 0xc2, LeafScript(Vec::new())),
     ];
     let internal = XOnlyPubKey(x_only(1));
     let mut builder = TaprootBuilder::new();
     for (depth, version, script) in &leaves {
-        builder.add(usize::from(*depth), script, *version, true);
+        builder.add(usize::from(*depth), &script.0, *version, true);
     }
-    assert!(builder.finalize(&internal));
+    assert!(builder.finalize(&internal).is_some());
     let expected = builder.spend_data().unwrap();
     assert_eq!(expected.scripts.len(), 3);
 

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use rbw_keys::signature_data::{MuSig2Shares, SigPair};
-use rbw_keys::taproot_builder::ControlBlock;
+use rbw_keys::taproot_builder::{ControlBlock, LeafScript};
 use rbw_keys::{
     ExtKey, ExtPubKey, KeyOriginInfo, OutPoint, PubKey, Script, Transaction, TxIn, TxOut, Txid,
     XOnlyPubKey,
@@ -162,7 +162,7 @@ impl Generator {
             .into_iter()
             .map(|depth| {
                 let version = self.rng.array::<1>()[0] & 0xfe;
-                (depth, version, self.some_bytes(0))
+                (depth, version, LeafScript(self.some_bytes(0)))
             })
             .collect();
         TapTree::new(leaves).unwrap()
@@ -208,7 +208,7 @@ impl Generator {
             });
             let blocks = blocks.collect();
             let version = all.rng.array::<1>()[0];
-            ((all.some_bytes(0), version), blocks)
+            ((LeafScript(all.some_bytes(0)), version), blocks)
         });
         input.tap_bip32_paths = self.tap_bip32_paths();
         if self.rng.one_in(2) {

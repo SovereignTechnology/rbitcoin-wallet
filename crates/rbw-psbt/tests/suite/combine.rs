@@ -3,7 +3,7 @@
 
 use rbw_keys::key_io::decode_ext_pub_key;
 use rbw_keys::params::REGTEST;
-use rbw_keys::taproot_builder::{ControlBlock, LeafScripts};
+use rbw_keys::taproot_builder::{ControlBlock, LeafScript, LeafScripts};
 use rbw_keys::{KeyOriginInfo, OutPoint, Script, Transaction, TxIn, TxOut, Txid};
 use rbw_psbt::{
     PartiallySignedTransaction, ProprietaryRecords, PsbtInput, PsbtVersion, TxModifiable,
@@ -145,7 +145,7 @@ fn combinepsbt_tap_leaf_script_conflict() {
             .iter()
             .map(|(script, blocks)| {
                 let blocks = blocks.iter().map(|block| ControlBlock((*block).clone()));
-                (((*script).clone(), 0xc0), blocks.collect())
+                ((LeafScript((*script).clone()), 0xc0), blocks.collect())
             })
             .collect();
         assert!(found == expected);

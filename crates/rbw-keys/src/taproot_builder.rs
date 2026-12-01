@@ -32,12 +32,16 @@ impl PartialOrd for ControlBlock {
     }
 }
 
+/// A script in a tree. Core has its bytes.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct LeafScript(pub Vec<u8>);
+
 /// `TaprootSpendData::scripts` (`core:src/script/signingprovider.h:48-54`): the control blocks of each script and leaf
 /// version, the cheapest first.
-pub type LeafScripts = BTreeMap<(Vec<u8>, u8), BTreeSet<ControlBlock>>;
+pub type LeafScripts = BTreeMap<(LeafScript, u8), BTreeSet<ControlBlock>>;
 
 /// One leaf of a tree, as `GetTreeTuples` gives it: its depth, its version and its script.
-pub type TreeLeaf = (u8, u8, Vec<u8>);
+pub type TreeLeaf = (u8, u8, LeafScript);
 
 /// What is needed to spend a taproot output: `TaprootSpendData` (`core:src/script/signingprovider.h:42-57`).
 #[derive(Clone, PartialEq, Eq, Default)]
@@ -117,6 +121,15 @@ pub struct TaprootBuilder {
     /// For each level that a right branch was taken from, the left one. No entry at the end is empty.
     branch: Vec<Option<Node>>,
     output: Option<Output>,
+}
+
+/// Two builders are equal when their trees are: the same leaves in the same order at the same depths
+/// (`core:src/script/signingprovider.h:155`). The keys are not compared. Core asserts that both are complete; two that are
+/// not are equal here.
+impl PartialEq for TaprootBuilder {
+    fn eq(&self, other: &Self) -> bool {
+        self.tree_tuples() == other.tree_tuples()
+    }
 }
 
 impl TaprootBuilder {
@@ -232,23 +245,20 @@ impl TaprootBuilder {
         self.branch.first().and_then(Option::as_ref)
     }
 
-    /// `Finalize` (`core:src/script/signingprovider.cpp:462-471`): computes the output key. False, with nothing done, where
-    /// Core asserts: for a builder that is not complete, and a key that is not fully valid.
-    #[must_use]
-    pub fn finalize(&mut self, internal_key: &XOnlyPubKey) -> bool {
+    /// `Finalize` (`core:src/script/signingprovider.cpp:462-471`): the output key. `None`, with nothing done, where Core
+    /// asserts: for a builder that is not complete, and a key that is not fully valid.
+    pub fn finalize(&mut self, internal_key: &XOnlyPubKey) -> Option<XOnlyPubKey> {
         if !self.is_complete() {
-            return false;
+            return None;
         }
         let root = self.root().map(|node| node.hash);
-        let Some((output_key, parity)) = internal_key.create_tap_tweak(root.as_ref()) else {
-            return false;
-        };
+        let (output_key, parity) = internal_key.create_tap_tweak(root.as_ref())?;
         self.output = Some(Output {
             internal_key: *internal_key,
             output_key,
             parity,
         });
-        true
+        Some(output_key)
     }
 
     /// `GetOutput` (`core:src/script/signingprovider.cpp:473`): the output key. `None` before [`TaprootBuilder::finalize`].
@@ -272,7 +282,7 @@ impl TaprootBuilder {
                 control.extend_from_slice(&output.internal_key.0);
                 control.extend_from_slice(path);
                 data.scripts
-                    .entry((leaf.script.clone(), leaf.version))
+                    .entry((LeafScript(leaf.script.clone()), leaf.version))
                     .or_default()
                     .insert(ControlBlock(control));
             }
@@ -283,7 +293,7 @@ impl TaprootBuilder {
     /// `GetTreeTuples` (`core:src/script/signingprovider.cpp:637-651`): the leaves that were added with `track`. They are a
     /// traversal of the same tree, but not in the order of [`TaprootBuilder::add`]: at each node the branch that was added
     /// last comes first. `None`, where Core asserts, for a builder that is not complete.
-    pub fn tree_leaves(&self) -> Option<Vec<TreeLeaf>> {
+    pub fn tree_tuples(&self) -> Option<Vec<TreeLeaf>> {
         if !self.is_complete() {
             return None;
         }
@@ -292,7 +302,7 @@ impl TaprootBuilder {
             .iter()
             .map(|leaf| {
                 let depth = u8::try_from(leaf.merkle_branch.len()).ok()?;
-                Some((depth, leaf.version, leaf.script.clone()))
+                Some((depth, leaf.version, LeafScript(leaf.script.clone())))
             })
             .collect()
     }
@@ -303,6 +313,7 @@ const _: () = assert!(CONTROL_NODE_SIZE == size_of::<[u8; 32]>());
 
 redacted_debug! {
     ControlBlock => "ControlBlock",
+    LeafScript => "LeafScript",
     TaprootSpendData => "TaprootSpendData",
     TaprootBuilder => "TaprootBuilder",
 }
@@ -338,21 +349,21 @@ mod tests {
                     builder.is_complete(),
                     "{depths:?}"
                 );
-                assert_eq!(builder.tree_leaves().is_some(), builder.is_complete());
+                assert_eq!(builder.tree_tuples().is_some(), builder.is_complete());
                 if builder.is_complete() {
                     complete += 1;
-                    let leaves = builder.tree_leaves().unwrap();
+                    let leaves = builder.tree_tuples().unwrap();
                     assert_eq!(leaves.len(), depths.len());
                     // What comes out builds the same tree.
                     let mut again = TaprootBuilder::new();
                     for (depth, version, script) in &leaves {
-                        again.add(usize::from(*depth), script, *version, true);
+                        again.add(usize::from(*depth), &script.0, *version, true);
                     }
                     assert_eq!(
                         again.root().map(|root| root.hash),
                         builder.root().map(|root| root.hash)
                     );
-                    assert_eq!(again.tree_leaves().unwrap().len(), leaves.len());
+                    assert_eq!(again.tree_tuples().unwrap().len(), leaves.len());
                 }
             }
         }
@@ -367,7 +378,7 @@ mod tests {
         assert!(TaprootBuilder::valid_depths(comb.iter().copied()));
         let mut builder = built(&comb);
         assert!(builder.is_complete());
-        assert!(builder.finalize(&XOnlyPubKey::NUMS_H));
+        assert!(builder.finalize(&XOnlyPubKey::NUMS_H).is_some());
         let data = builder.spend_data().unwrap();
         let longest = data.scripts.values().flatten().max().unwrap();
         assert_eq!(longest.0.len(), 33 + 32 * 128);
@@ -387,13 +398,13 @@ mod tests {
             let mut builder = built(depths);
             assert!(builder.spend_data().is_none());
             assert!(builder.output_key().is_none());
-            assert!(builder.finalize(&XOnlyPubKey::NUMS_H));
+            assert!(builder.finalize(&XOnlyPubKey::NUMS_H).is_some());
             let output = builder.output_key().unwrap();
             let data = builder.spend_data().unwrap();
             assert_eq!(data.scripts.len(), depths.len());
             for ((script, version), blocks) in &data.scripts {
                 for block in blocks {
-                    let leaf = tapleaf_hash(*version, script);
+                    let leaf = tapleaf_hash(*version, &script.0);
                     assert!(verify_commitment(&block.0, &output, &leaf));
                     assert_eq!(merkle_root(&block.0, &leaf), Some(data.merkle_root));
                 }
@@ -405,7 +416,7 @@ mod tests {
     fn no_scripts_is_a_key_only_output() {
         let mut builder = TaprootBuilder::new();
         assert!(builder.is_complete() && !builder.has_scripts());
-        assert!(builder.finalize(&XOnlyPubKey::NUMS_H));
+        assert!(builder.finalize(&XOnlyPubKey::NUMS_H).is_some());
         let data = builder.spend_data().unwrap();
         assert_eq!(data.merkle_root, [0; 32]);
         assert!(data.scripts.is_empty());
@@ -415,17 +426,17 @@ mod tests {
                 .create_tap_tweak(None)
                 .map(|(key, _)| key)
         );
-        assert_eq!(builder.tree_leaves(), Some(Vec::new()));
+        assert_eq!(builder.tree_tuples(), Some(Vec::new()));
     }
 
     #[test]
     fn finalize_refuses_what_core_asserts_against() {
-        assert!(!built(&[1]).finalize(&XOnlyPubKey::NUMS_H));
-        assert!(!built(&[0, 0]).finalize(&XOnlyPubKey::NUMS_H));
-        assert!(!built(&[0]).finalize(&XOnlyPubKey([0xff; 32])));
+        assert!(built(&[1]).finalize(&XOnlyPubKey::NUMS_H).is_none());
+        assert!(built(&[0, 0]).finalize(&XOnlyPubKey::NUMS_H).is_none());
+        assert!(built(&[0]).finalize(&XOnlyPubKey([0xff; 32])).is_none());
         // A leaf more takes the output back.
         let mut builder = built(&[0]);
-        assert!(builder.finalize(&XOnlyPubKey::NUMS_H));
+        assert!(builder.finalize(&XOnlyPubKey::NUMS_H).is_some());
         builder.add(0, &[], LEAF_TAPSCRIPT, true);
         assert!(builder.output_key().is_none() && builder.spend_data().is_none());
     }
@@ -435,10 +446,10 @@ mod tests {
     fn leaves_come_out_last_branch_first() {
         let scripts = |depths: &[usize]| -> Vec<(u8, u8)> {
             built(depths)
-                .tree_leaves()
+                .tree_tuples()
                 .unwrap()
                 .into_iter()
-                .map(|(depth, _, script)| (depth, script[1]))
+                .map(|(depth, _, script)| (depth, script.0[1]))
                 .collect()
         };
         assert_eq!(scripts(&[1, 1]), [(1, 1), (1, 0)]);
@@ -456,9 +467,10 @@ mod tests {
         whole
             .add(1, &[0x51], LEAF_TAPSCRIPT, true)
             .add(1, &[0x52], LEAF_TAPSCRIPT, true);
-        assert!(builder.finalize(&XOnlyPubKey::NUMS_H) && whole.finalize(&XOnlyPubKey::NUMS_H));
+        assert!(builder.finalize(&XOnlyPubKey::NUMS_H).is_some());
+        assert!(whole.finalize(&XOnlyPubKey::NUMS_H).is_some());
         assert_eq!(builder.output_key(), whole.output_key());
-        assert_eq!(builder.tree_leaves().unwrap().len(), 1);
+        assert_eq!(builder.tree_tuples().unwrap().len(), 1);
     }
 
     #[test]
@@ -481,18 +493,18 @@ mod tests {
             ..TaprootSpendData::default()
         };
         let block = |byte| BTreeSet::from([ControlBlock(vec![byte])]);
-        own.scripts.insert((vec![1], 0xc0), block(1));
+        own.scripts.insert((LeafScript(vec![1]), 0xc0), block(1));
         let mut other = TaprootSpendData {
             internal_key: XOnlyPubKey([2; 32]),
             merkle_root: [3; 32],
             ..TaprootSpendData::default()
         };
-        other.scripts.insert((vec![1], 0xc0), block(2));
-        other.scripts.insert((vec![2], 0xc0), block(3));
+        other.scripts.insert((LeafScript(vec![1]), 0xc0), block(2));
+        other.scripts.insert((LeafScript(vec![2]), 0xc0), block(3));
         own.merge(other);
         assert_eq!(own.internal_key, XOnlyPubKey([1; 32]));
         assert_eq!(own.merkle_root, [3; 32]);
         assert_eq!(own.scripts.len(), 2);
-        assert_eq!(own.scripts[&(vec![1], 0xc0)].len(), 2);
+        assert_eq!(own.scripts[&(LeafScript(vec![1]), 0xc0)].len(), 2);
     }
 }

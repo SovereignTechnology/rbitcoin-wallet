@@ -26,7 +26,7 @@ fn array(text: &str) -> [u8; 32] {
 
 #[test]
 fn valid_depths() {
-    let valid = TaprootBuilder::valid_depths;
+    let valid = |depths: &[usize]| TaprootBuilder::valid_depths(depths.iter().copied());
     let good: [&[usize]; 5] = [&[], &[0], &[1, 1], &[1, 2, 2], &[2, 2, 1]];
     // Every list of at most three depths up to 2 (`core:src/test/script_standard_tests.cpp:389-428`).
     let mut lists: Vec<Vec<usize>> = vec![Vec::new()];

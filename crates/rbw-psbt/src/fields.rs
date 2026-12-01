@@ -188,7 +188,7 @@ impl TapTree {
     pub(crate) fn builder(&self) -> TaprootBuilder {
         let mut builder = TaprootBuilder::new();
         for (depth, version, script) in &self.0 {
-            builder.add(usize::from(*depth), script, *version, true);
+            builder.add(usize::from(*depth), &script.0, *version, true);
         }
         builder
     }

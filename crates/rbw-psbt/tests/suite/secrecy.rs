@@ -9,7 +9,7 @@ use rbw_coreutil::hex_str;
 use rbw_keys::key_io::encode_ext_pub_key;
 use rbw_keys::params::MAIN;
 use rbw_keys::signature_data::{SigPair, SignatureData};
-use rbw_keys::taproot_builder::ControlBlock;
+use rbw_keys::taproot_builder::{ControlBlock, LeafScript};
 use rbw_keys::{ExtKey, Key, KeyOriginInfo, PubKey, Transaction, TxIn, TxOut, Txid, XOnlyPubKey};
 use rbw_psbt::{
     DecodeError, GlobalXpub, MapKind, ParseError, PartiallySignedTransaction, PsbtInputAnalysis,
@@ -170,7 +170,7 @@ fn material(version: PsbtVersion) -> (PartiallySignedTransaction, Needles) {
         .tap_script_sigs
         .insert((x_only, secret_array(0xaf)), secret(0xb1, 64));
     input.tap_scripts.insert(
-        (data.clone(), 0xc0),
+        (LeafScript(data.clone()), 0xc0),
         [ControlBlock(secret(0xb3, 33))].into(),
     );
     input
@@ -197,7 +197,7 @@ fn material(version: PsbtVersion) -> (PartiallySignedTransaction, Needles) {
     output.witness_script = data.clone().into();
     output.hd_keypaths.insert(key, origin.clone());
     output.tap_internal_key = x_only;
-    output.tap_tree = TapTree::new(vec![(0, 0xc0, data.clone())]).unwrap();
+    output.tap_tree = TapTree::new(vec![(0, 0xc0, LeafScript(data.clone()))]).unwrap();
     output
         .tap_bip32_paths
         .insert(x_only, ([secret_array(0xb5)].into(), origin.clone()));

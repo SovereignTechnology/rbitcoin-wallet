@@ -84,7 +84,7 @@ impl PsbtOutput {
         fill_key_paths(data, &self.hd_keypaths);
         if !self.tap_tree.is_empty() && self.tap_internal_key.is_fully_valid() {
             let mut builder = self.tap_tree.builder();
-            if builder.finalize(&self.tap_internal_key)
+            if builder.finalize(&self.tap_internal_key).is_some()
                 && let Some(spend_data) = builder.spend_data()
             {
                 data.tr_spend_data.internal_key = self.tap_internal_key;
@@ -108,7 +108,7 @@ impl PsbtOutput {
         }
         if let Some(builder) = &data.tr_builder
             && builder.has_scripts()
-            && let Some(tree) = builder.tree_leaves().and_then(TapTree::new)
+            && let Some(tree) = builder.tree_tuples().and_then(TapTree::new)
         {
             self.tap_tree = tree;
         }

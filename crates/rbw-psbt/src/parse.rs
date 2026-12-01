@@ -18,7 +18,7 @@ use rbw_keys::pubkey::{COMPRESSED_SIZE, SIZE};
 use rbw_keys::serialize::{DeserializeError, Reader};
 use rbw_keys::signature_data::{MuSig2Participants, SigPair, TapKeyOrigins};
 use rbw_keys::taproot::{CONTROL_MAX_NODE_COUNT, LEAF_MASK};
-use rbw_keys::taproot_builder::ControlBlock;
+use rbw_keys::taproot_builder::{ControlBlock, LeafScript};
 use rbw_keys::{ExtPubKey, PubKey, Transaction, TxOut, Txid, XOnlyPubKey};
 
 use crate::error::{DecodeError, MapKind, ParseError};
@@ -507,7 +507,7 @@ impl PsbtInput {
                         return invalid("Input Taproot leaf script must be at least 1 byte");
                     };
                     self.tap_scripts
-                        .entry((script.to_vec(), *leaf_version))
+                        .entry((LeafScript(script.to_vec()), *leaf_version))
                         .or_default()
                         .insert(ControlBlock(record.data().to_vec()));
                 }
@@ -613,7 +613,7 @@ fn tap_tree(reader: &mut Reader<'_>) -> Parsed<TapTree> {
     while !tree.is_empty() {
         let depth = tree.u8()?;
         let leaf_version = tree.u8()?;
-        let script = tree.bytes()?;
+        let script = LeafScript(tree.bytes()?);
         if usize::from(depth) > CONTROL_MAX_NODE_COUNT {
             return invalid("Output Taproot tree has as leaf greater than Taproot maximum depth");
         }
