@@ -777,3 +777,82 @@ come out equal in status, header set and body. Nothing ran against a real node o
   document is recorded; a batch's reply is cut at 256 MiB, which Core does not do; an unexpected reply of the
   node is answered and not yet logged; a call that is no long poll is not given up when the edge stops; the
   read-only methods are a list in `rpc.rs` until the matrix has a column.
+
+**S22: every option mapping** (in the gate, green on one run: 23 tests in `rbw-launcher-core/tests/mappings.rs`, 6
+unit tests in `mappings.rs`, 5 more spawn tests in `rbw-launcher/tests/node.rs` (30 there), one more each in
+`managed.rs`, `node_conf.rs` and `node_keys.rs`; `tests/options.rs` replaced
+`mappings_without_a_function_are_refused_as_not_yet_supported` with `every_mapping_that_is_a_function_has_one` and
+gained `what_the_node_does_anyway_is_not_warned_about`. All against the fake node: nothing ran against Core, the
+real node or Core's test framework.)
+- How a mapping is found and called. `conversion = "fn"` in the overlay (it replaced `later`) marks the 33 rows
+  whose mapping is a function; `function = "..."` says what it does that data cannot. `evaluate_option` hands
+  such a row to `mappings::run(id, ctx)`, which finds the function by the mapping's id in the `match` of
+  `function()` in `crates/rbw-launcher-core/src/mappings.rs` and calls it with `Ctx { args, chain, row }`: the
+  arguments after parameter interaction, the chain `init_config_dirs` selected, the row. It runs at every start,
+  set or not. It makes Core's check with Core's text (`Verdict::Invalid`), then the row's refusal
+  (`Verdict::Refused`), then the `NodeConf` lines; `Verdict::CoreWarning` is a warning of Core's (stderr and the
+  log), `Verdict::Warning` one of ours (the log only, D9). Options that act together share a reader, `net()` for
+  the listeners and `proxies()` for the two proxies, and each node key is written by one function. An id with no
+  function would be refused; `every_mapping_that_is_a_function_has_one` keeps that from shipping. `-asmap` is the
+  one function that looks outside, at its file.
+- `evaluate_with(args, chain, overrides)` is `evaluate` with each option's verdicts shown first to
+  `overrides: Overrides<'_>`, which is `&dyn Fn(&'static OptionRow, &[Verdict]) -> Option<Vec<Verdict>>`; `None`
+  keeps the product's. `evaluate` passes `|_, _| None`; the start sequence passes
+  `Hooks::conformance_verdicts(option, args, product)`, whose default is `None` (`spec/07` LA-144). The caller
+  stops at the first `Refused` or `Invalid` in table order and gives the warnings as it meets them.
+- Overlay keys added: `fn` and `function`; `node_does` (`-txindex = true`, `-natpmp = false`), the value the node
+  acts as, accepted without a warning while the other one, given explicitly, is warned; `node_follows`
+  (`-fixedseeds` follows `-dnsseed`), where a value equal to the followed option's is not warned; `silent` also on
+  `-rpcdoccheck`. The eight refused rows that had none got a `reason`. `launcher-keys.txt` gained 30 keys;
+  `gen_node_keys.py --check` counts 116 conf keys of the node, 50 written by the launcher.
+- Counts: 197 options (184 visible, 13 hidden): 73 emulated, 52 mapped, 41 accepted-no-effect, 31 refused. Of the
+  mapped, 19 are data and 33 functions; 8 rows say `mapped / refused`, and 14 more refuse a case the row names
+  while their cell stays `mapped`. 7 accepted-no-effect rows are silent: the six GUI-only options and
+  `-rpcdoccheck`.
+- Also built: parameter interaction (`interaction.rs`, `spec/07` LA-047), made and logged right after the version
+  line, the wallet's share there too, where Core makes it later; the deployment checks at chain selection
+  (`mappings::check_deployment_args` from `start.rs`'s `check_chain_params`, LA-049); Core's bad-port warning
+  (LA-048); the bind test before the node starts (`rehearse_binds` in `managed.rs`, LA-072).
+- The framework's default start, line by line (`core:test/functional/test_framework/util.py:520-575`):
+  `regtest=1` and `[regtest]` (`:530`, `:532`) → `network=regtest`; `port=P` (`:533`) → the port of the `listen`
+  line; `rpcport`, `rpcservertimeout=99000`, `rpcthreads=2`, `server=1` (`:534-540`) → the edge's, emulated;
+  `rpcdoccheck=1` (`:537`) → silent; `fallbackfee=0.0002`, `keypool=1`, `unsafesqlitesync=1` (`:539`, `:541`,
+  `:555`) → the wallet process's, emulated; `discover=0` (`:542`) → `no_discover=1`; `dnsseed=0` (`:543`) →
+  `no_seeds=1` and the warning that it turns the fixed seeds off too; `fixedseeds=0`, `listenonion=0`,
+  `natpmp=0` (`:544`, `:545`, `:552`) → nothing and no warning; `peertimeout=999999999` (`:550`) →
+  `peer_timeout=999999999`; `printtoconsole=0`, `shrinkdebugfile=0` (`:551`, `:553`) → the launcher's;
+  `connect=0` (`:556-557`) → refused by the product, the conformance row below; `maxconnections=76` (`:571`) →
+  `max_inbound=65`; `par=2`, `prevoutfetchthreads=1` (`:572`, `:574`) → warned. `bind=127.0.0.1`
+  (`core:test/functional/test_framework/test_framework.py:443-444`, on by default, `:114`) → `listen=127.0.0.1:P`
+  and the line `parameter interaction: -bind set -> setting -listen=1`; without it `TestNode.start` adds
+  `-bind=0.0.0.0:P` and `-bind=127.0.0.1:T=onion` (`core:test/functional/test_framework/test_node.py:253-261`) →
+  `listen=0.0.0.0:P` and `listen=127.0.0.1:T=onion`. A test's `noban_tx_relay` adds
+  `-whitelist=noban,in,out@127.0.0.1` (`core:test/functional/test_framework/test_framework.py:450-452`) →
+  `net_permission=noban,in,out@127.0.0.1/32`. The command line
+  (`core:test/functional/test_framework/test_node.py:144-182`): `-datadir`, `-logtimemicros`, `-debug`,
+  `-debugexclude=leveldb`, `-debugexclude=rand`, `-logthreadnames`, `-logsourcelocations`, `-loglevel=trace`,
+  `-nologratelimit` → the launcher's; `-uacomment=testnode<n>` → `ua_comment=testnode<n>`; `-disablewallet`
+  (`uses_wallet` is false by default, `core:test/functional/test_framework/test_framework.py:127`) → no wallet
+  process; `-v2transport=0` → warned, `=1` → nothing. Node 0's `rbw-node.conf` in a default test, through the
+  conformance row: `datadir=<tmp>/node0/regtest/rbitcoin`, `network=regtest`, `rpc=1` (and `rpc_socket` when the path is too long for a socket), `health_listen=127.0.0.1:0`,
+  `listen=127.0.0.1:P`, `no_discover=1`, `no_seeds=1`, `max_inbound=65`, `peer_timeout=999999999`,
+  `ua_comment=testnode0`. `the_frameworks_default_start_is_accepted_but_for_connect_0` in `tests/node.rs` starts
+  nodes 0 and 1 that way, side by side, from the framework's files and arguments rebuilt in `framework_conf` and
+  `framework_argv`.
+- The one conformance row built: `-noconnect` / `connect=0`, refused by the product (D21), `no_seeds=1` in
+  conformance (`spec/07` section 8), in the example `crates/rbw-launcher/examples/conformance-rows.rs` through
+  `Hooks::conformance_verdicts`. It writes `no_seeds=1` only while `-dnsseed` is still on, since `dnsseed=0` writes
+  it already. An example is not a binary of the package, so the product never carries it.
+- What the join step (S14) needs: the edge's options are `Emulated` findings in `StartContext::findings`, and their
+  values come from the `ArgsManager` after parameter interaction, which is also where the wallet process finds
+  `-walletbroadcast=0` under `-blocksonly`; the port checks of `-rpcport` and `-rpcbind` from Core's
+  `CheckHostPortOptions` (`core:src/init.cpp:1289-1299`, `:1307`) are owed there (`spec/07` section 3.9). What the
+  hooks step needs: a conformance binary whose `Hooks::conformance_verdicts` answers for every option row of
+  `spec/07` section 8 (`-noconnect`, `-addnode`, `-blocksdir`, `-maxmempool`, `-acceptnonstdtxn`), starting from
+  the example; mainnet and the banner are not options and need hooks of their own.
+- Read, not run: what the real node does with each key at `0e2d21f19` (its conf parser, listeners, proxies, Tor
+  control connection, `peers` file and refill; `spec/07` section 4.1) and what Core checks for each option (the
+  v32.1 sources). Still owed by probe: `probe:node-noseeds-peersfile`, `probe:node-dualstack-listen`,
+  `probe:node-peerblockfilters`, `probe:node-cluster-size-units`, `probe:node-permission-names`,
+  `probe:node-prune-toggle`. This replaces what the S6 and S9 paragraph says about `later` and about parameter
+  interaction.

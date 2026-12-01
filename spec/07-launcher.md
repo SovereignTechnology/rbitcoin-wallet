@@ -325,10 +325,12 @@ The plan's fourth value, "warned", is **accepted-no-effect** here.
   generator of LA-045 rejects a table in which one would be). "At Core's default" MUST be judged
   with the same getter, so that `-par=0`, `-nopar` and no `-par` at all are one case, and with these three rules
   for what a getter cannot settle: an option whose default depends on the chain, the machine or the build, or is
-  an amount (Appendix A; `ParseMoney` is not ported yet), counts as changed whenever it is set at all; a negated
-  option that has no value by default (`-noloadblock`) counts as not set; but a negation whose meaning a mapping
-  has yet to decide counts as set (`-noconnect` is not `-connect` left out, D21). Only the first refusal is
-  printed, in the order Core registers the options. The same `<value>` and the same test are used for the
+  an amount (Appendix A; `ParseMoney` is ported for Core's value check, LA-043, but an amount is not compared
+  with its default), counts as changed whenever it is set at all; a negated option that has no value by default
+  (`-noloadblock`) counts as not set; but a mapping that is a function (LA-046) decides for itself whether its
+  option is set, so that `-noconnect` is not `-connect` left out (D21). Only the first refusal or Core error
+  (LA-043) is printed, in the order Core registers the options, which is not the order in which Core reports
+  its errors (§3.9). The same `<value>` and the same test are used for the
   warning of an accepted-no-effect option and for a mapping. That warning line is ours, Core has none:
   `-<name>=<value> has no effect with rbitcoin-node`, logged as a warning, so that `debug.log` reads
   `[warning] -dbcache=100 has no effect with rbitcoin-node` (D9); the hidden GUI-only options get none (§3.8).
@@ -348,6 +350,45 @@ The plan's fourth value, "warned", is **accepted-no-effect** here.
   `test/functional/feature_config_args.py`.
 - **LA-045** The table below MUST be generated into code from one source file, and a unit test MUST compare
   that file's option set with `probe:core-help-options`. *Verified by:* `probe:core-help-options`.
+- **LA-046** A mapped row whose conversion is a function (`conversion = "fn"` in `spec/07-options-overlay.toml`)
+  MUST be decided by the function of its mapping id in `crates/rbw-launcher-core/src/mappings.rs`, called at
+  every start whether the option is set or not, with the arguments after parameter interaction (LA-047) and the
+  chain that was selected. A function makes, in this order: Core's check of the value, with Core's text
+  (LA-043); the row's refusal (LA-041), whose reason says what the node lacks; then the node's conf lines.
+  Options that act together are read together: `-bind`, `-listen`, `-port` and `-whitebind` give the node's
+  listeners, `-proxy` and `-onion` its two proxies; each node key is written by one function only. An address is
+  taken as Core takes one that it may not look up, as an IP literal (`core:src/netbase.cpp:191-214`); where Core
+  would look a name up, the row says what is done. The tables' "Mapping and notes" cells give each function's
+  rule. *Verified by:* `differential`, `test/functional/feature_config_args.py`, `test/functional/feature_proxy.py`.
+- **LA-047** Parameter interaction (LA-026) MUST be made where Core makes it, right after the version line is
+  logged (`core:src/bitcoind.cpp:187-189`): every soft-set of §2.1 in Core's order, each that takes effect logged
+  at info with Core's text, `parameter interaction: <cause> -> setting <option>=<value>`
+  (`core:src/init.cpp:794-875`). The wallet's share is made and logged at the same point: for each `-wallet`
+  under `-disablewallet` the line `Parameter interaction: -disablewallet -> ignoring -wallet=%s`, else with
+  `-blocksonly` the soft-set `-walletbroadcast=0` and its line `Parameter interaction: -blocksonly=1 -> setting
+  -walletbroadcast=0` (`core:src/wallet/init.cpp:85-100`). Core makes the wallet's share later, from
+  `AppInitParameterInteraction` (`core:src/init.cpp:1159`); nothing before that line reads `-walletbroadcast`, so
+  the values are Core's and only the place of those lines in `debug.log` differs (§3.9). The mappings, the
+  node's conf file and what the edge and the wallet process are handed all see the options after these
+  soft-sets. *Verified by:* `test/functional/feature_config_args.py`, `differential`.
+- **LA-048** Core's warning for a P2P listener on a port peers will not connect to MUST be given with Core's text,
+  as Core's other init warnings are (stderr and `debug.log`): `%s request to listen on port %u. This port is
+  considered "bad" and thus it is unlikely that any peer will connect to it. See doc/p2p-bad-ports.md for details
+  and a full list.` It is given for each plain `-bind` on such a port, not for an `=onion` one or a
+  `-whitebind` (`core:src/init.cpp:2216-2234`), and for `-port` when it is set and neither `-bind` nor
+  `-whitebind` is given (`:2258-2269`). The ports are the 85 of `IsBadPort` (`core:src/netbase.cpp:866-958`).
+  *Verified by:* `differential`.
+- **LA-049** The form of every `-testactivationheight` and `-vbparams` value MUST be checked on every chain where
+  the chain is selected, before the lock is taken, with Core's texts, as Core checks them when it builds the
+  chain's parameters (`HandleDeploymentArgs`, `core:src/chainparams.cpp:26-87`, called for
+  every chain at `:91`, `:96`, `:115`, `:123`; from `core:src/common/init.cpp:43`, its error printed at
+  `:116-117`): `Invalid format (%s) for -testactivationheight=name@height.`, `Invalid height value (%s) for
+  -testactivationheight=name@height.`, `Invalid name (%s) for -testactivationheight=name@height.` (the names
+  `segwit`, `bip34`, `dersig`, `cltv`, `csv`), `Version bits parameters malformed, expecting
+  deployment:start:end[:min_activation_height]`, `Invalid nStartTime (%s)`, `Invalid nTimeout (%s)`, `Invalid
+  min_activation_height (%s)` and `Invalid deployment (%s)` (the one deployment is `testdummy`,
+  `core:src/deploymentinfo.cpp:11-16`). A well-formed value then meets its row (§3.5). *Verified by:*
+  `test/functional/feature_config_args.py`, `differential`.
 
 Defaults: constants and their locations are in Appendix A. "chain" means a per-chain value.
 
@@ -359,10 +400,10 @@ Defaults: constants and their locations are in Appendix A. "chain" means a per-c
 | `-help-debug` | | launcher | emulated | LA-002 | 480 |
 | `-version` | | launcher | emulated | LA-002 | 501 |
 | `-alertnotify=<cmd>` | unset | launcher | emulated | §7; source: new strings in the node's `warnings` | 503 |
-| `-assumevalid=<hex>` | chain | node | mapped / refused | `0` → `milestone=0`. Unset → the node's anchored default milestone (`rbitcoin:crates/rbitcoin-node/src/cli.rs:405-410`). Any other hash refused: the node's explicit milestone is height-only | 505 |
+| `-assumevalid=<hex>` | chain | node | mapped / refused | Core's check first: an optional `0x` and at most 64 hex digits, else `Invalid assumevalid block hash specified (%s), must be up to 64 hex digits (or 0 to disable)` (`core:src/node/chainstatemanager_args.cpp:40-46`). All zeros (`0`, `0x00`) → `milestone=0`, which turns the node's skipping of script checks off (`rbitcoin:crates/rbitcoin-node/src/config.rs:2000-2005`). Unset → the node's anchored default milestone (`rbitcoin:crates/rbitcoin-node/src/cli.rs:405-410`). Any other hash refused, `the node's milestone is a block height, not a block hash; only 0, which turns the skipping of script checks off, can be mapped` (`rbitcoin:crates/rbitcoin-node/src/config.rs:784-798`) | 505 |
 | `-blocksdir=<dir>` | `<datadir>` | launcher | refused | the node has no block files. Conformance: existence check and lock only (§8) | 506 |
 | `-blocksxor` | 1 | node | accepted-no-effect | no `blk*.dat` | 507 |
-| `-fastprune` (debug) | 0 | node | refused | | 514 |
+| `-fastprune` (debug) | 0 | node | refused | `the node keeps no block files whose size could be reduced`: it stores no `blk*.dat` (`-blocksxor`) and has no conf key for it (`rbitcoin:crates/rbitcoin-node/src/config.rs:1477-2145`) | 514 |
 | `-blocknotify=<cmd>` | unset | launcher | emulated | §7 | 516 |
 | `-blockreconstructionextratxn=<n>` | 100 | node | accepted-no-effect | | 518 |
 | `-blocksonly` | 0 | node | mapped | `blocks_only` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1926`) after the §2.1 soft-sets | 519 |
@@ -373,24 +414,24 @@ Defaults: constants and their locations are in Appendix A. "chain" means a per-c
 | `-dbcache=<n>` | 450 MiB, 1024 MiB with >= 4 GiB RAM | node | accepted-no-effect | | 524 |
 | `-includeconf=<file>` | | launcher | emulated | §2 | 525 |
 | `-allowignoredconf` | 0 | launcher | emulated | §2 | 526 |
-| `-loadblock=<file>` | | node | refused | | 527 |
-| `-maxmempool=<n>` | 300 (5 with `-blocksonly`) | node | mapped | `mempool_size_mb = n` (`rbitcoin:crates/rbitcoin-node/src/config.rs:2022-2032`). The node's budget is n x 1,000,000 weight units and `getmempoolinfo.maxmempool` reports weight / 4 (`rbitcoin:docs/rpc.md:177`), so the reported number is a quarter of Core's. Conformance uses `4 x n` as the node's adapter does (`rbitcoin:scripts/core-functional/bitcoind:288-303`). Core's floor (`core:src/txmempool.cpp:166-173`) checked first | 528 |
+| `-loadblock=<file>` | | node | refused | `the node cannot import blocks from a file; it takes blocks from its peers only`: no conf key and no import path (`rbitcoin:crates/rbitcoin-node/src/config.rs:1477-2145`) | 527 |
+| `-maxmempool=<n>` | 300 (5 with `-blocksonly`) | node | mapped | `mempool_size_mb = n` (`rbitcoin:crates/rbitcoin-node/src/config.rs:2022-2032`), no line at 300. The node's budget is n x 1,000,000 weight units and `getmempoolinfo.maxmempool` reports weight / 4 (`rbitcoin:docs/rpc.md:177`), so the reported number is a quarter of Core's. Conformance uses `4 x n` as the node's adapter does (`rbitcoin:scripts/core-functional/bitcoind:288-303`). Core's floor first: below 40 times `-limitclustersize` (negative included) is `-maxmempool must be at least %d MB` (`core:src/txmempool.cpp:166-173`, `core:src/node/mempool_args.cpp:47-53`). Refused: `0`, `the node's mempool cannot be turned off: its mempool_size_mb is at least 1`; a number whose bytes overflow, `the number is out of range` | 528 |
 | `-mempoolexpiry=<n>` | 336 | node | mapped | `mempool_expiry` (minimum 1, `rbitcoin:crates/rbitcoin-node/src/config.rs:1938`) | 529 |
-| `-minimumchainwork=<hex>` (debug) | chain | node | mapped | `min_chain_work` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1996`) | 530 |
+| `-minimumchainwork=<hex>` (debug) | chain | node | mapped | `min_chain_work`, the hex digits without `0x`, an empty value as `0` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1996-1999`, `:2221-2239`). Core's check first: `Invalid minimum work specified (%s), must be up to 64 hex digits` (`core:src/node/chainstatemanager_args.cpp:32-38`) | 530 |
 | `-par=<n>` | 0 (auto, up to 15) | node | accepted-no-effect | | 531 |
 | `-prevoutfetchthreads=<n>` | 8 (up to 16) | node | accepted-no-effect | | 533 |
 | `-persistmempool` | 1 | node | mapped | `persist_mempool` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1894`); what `0` does on the node: `probe:node-persist-mempool-0` | 534 |
 | `-persistmempoolv1` | 0 | node | accepted-no-effect | no `mempool.dat` | 535 |
 | `-pid=<file>` | `bitcoind.pid` | launcher | emulated | LA-005 | 540 |
-| `-prune=<n>` | 0 | node | mapped / refused | `1` refused (no `pruneblockchain`); 2-549 Core's error `Prune configured below the minimum of %d MiB.  Please use a higher number.` (`core:src/node/blockmanager_args.cpp:32`); >= 550 → `prune_seqsigwit=1` with a warning that the target size has no effect (D11). Turning it off on a node datadir that had it: refused until `probe:node-prune-toggle` | 541 |
+| `-prune=<n>` | 0 | node | mapped / refused | Core's checks first, in Core's order: with `-txindex`, `-txospenderindex` or `-reindex-chainstate` on, `Prune mode is incompatible with -txindex.` and its two siblings (`core:src/init.cpp:1031-1039`); a negative number `Prune cannot be configured with a negative value.`; 2-549 `Prune configured below the minimum of 550 MiB.  Please use a higher number.` (`core:src/node/blockmanager_args.cpp:23-35`). `1` refused, `the node has no manual pruning: it has no pruneblockchain`. >= 550 → `prune_seqsigwit=1` with the warning that the node keeps the witness data of its last 288 blocks, never prunes to a size, and cannot start that datadir without `-prune` again (D11). Turning it off on a node datadir that had it is the node's to refuse (`rbitcoin:docs/operator/operations.md:381-383`; `probe:node-prune-toggle`) | 541 |
 | `-reindex` | 0 | node | warned | accepted and logged as a warning: the node has no reindex and rebuilds nothing, and the wallet's state is untouched. Was `refused` until 2026-11-30; Core's `wallet_basic.py` restarts every node with it (`09` §4) | 544 |
-| `-reindex-chainstate` | 0 | node | refused | | 545 |
+| `-reindex-chainstate` | 0 | node | refused | `the node keeps no chain state that could be rebuilt from block files`: no UTXO set and no block files (`00-overview.md` N6); `-reindex` itself is accepted-no-effect | 545 |
 | `-settings=<file>` | `settings.json` | launcher | emulated | §2 | 546 |
 | `-startupnotify=<cmd>` | unset | launcher | emulated | §7 | 548 |
 | `-shutdownnotify=<cmd>` | unset | launcher | emulated | §7, LA-010 | 549 |
-| `-txindex` | 0 | node | accepted-no-effect | the node answers `getrawtransaction` by txid with no flag and reports `txindex` in `getindexinfo` (plan, "Tx"; `rbitcoin:docs/rpc.md:179`, `:199`). `1` is therefore already true; the default `0` cannot be honoured and goes on D12's startup list | 551 |
+| `-txindex` | 0 | node | accepted-no-effect | the node answers `getrawtransaction` by txid with no flag and reports `txindex` in `getindexinfo` (plan, "Tx"; `rbitcoin:docs/rpc.md:179`, `:199`): it does what `1` asks already. `1`, and Core's default left alone, get no warning; an explicit `0` gets LA-041's warning (overlay `node_does = true`). That the default `0` is not honoured is not yet logged at start (D12, §3.9). With `-prune`, `1` is still Core's error (`-prune` row) | 551 |
 | `-txospenderindex` | 0 | node | refused | until `probe:node-txospender-confirmed` shows confirmed spends are answered | 552 |
-| `-blockfilterindex=<type>` | 0 | node | mapped | `1` or `basic` → `block_filter_index=1` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1642`); another type is Core's error | 553 |
+| `-blockfilterindex=<type>` | 0 | node | mapped | `1`, an empty value or `basic` → `block_filter_index=1` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1642`); another type is Core's error `Unknown -blockfilterindex value %s.` (`core:src/init.cpp:1000-1013`). The node then serves the filters to its peers too (BIP 157) once the index has reached the tip (`rbitcoin:crates/rbitcoin-node/src/run.rs:1185-1210`), which Core does only with `-peerblockfilters=1`: without it a warning says so | 553 |
 | `-daemon` | 0 | launcher | emulated | LA-003 | 756 |
 | `-daemonwait` | 0 | launcher | emulated | LA-003 | 757 |
 
@@ -399,44 +440,44 @@ Defaults: constants and their locations are in Appendix A. "chain" means a per-c
 | Option | Core default | Owner | Disposition | Mapping and notes | Line |
 |---|---|---|---|---|---|
 | `-addnode=<ip>` (network only) | | node | refused | additive peers have no node key; `--connect` is exclusive (`rbitcoin:crates/rbitcoin-node/src/run.rs:1784-1790`, `:3692-3695`). Conformance: `connect` | 558 |
-| `-asmap=<file>` | unset | node | mapped / refused | a path → `asmap`, made absolute (`rbitcoin:crates/rbitcoin-node/src/config.rs:2045`). The bare form (embedded map) refused | 559 |
+| `-asmap=<file>` | unset | node | mapped / refused | a path → `asmap`, made absolute against the net datadir as Core does, and Core's `Could not find asmap file %s` (the path quoted) when it does not exist (`core:src/init.cpp:1662-1675`; `rbitcoin:crates/rbitcoin-node/src/config.rs:2045-2050`); whether the file parses is the node's to say, where Core says `Could not parse asmap file %s` (`core:src/init.cpp:1678-1680`). `-noasmap` is nothing; `-asmap=0` is a file named `0`, as in Core. The bare form, `-asmap` or `-asmap=1` (Core's embedded map), refused: `the node has no embedded asmap; give the path of an asmap file` | 559 |
 | `-bantime=<n>` | 86400 | node | accepted-no-effect | the node has no manual bans (plan, "Absent") | 566 |
-| `-bind=<addr>[:<port>][=onion]` (network only) | `::` and `0.0.0.0` on `-port` | node | mapped | each → `listen` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1505-1521`), `=onion` kept | 567 |
+| `-bind=<addr>[:<port>][=onion]` (network only) | `::` and `0.0.0.0` on `-port` | node | mapped | each → `listen=<ip>:<port>`, `=onion` kept (`rbitcoin:crates/rbitcoin-node/src/config.rs:1505-1521`); without a port it takes `-port`, or `-port` + 1 with `=onion`. Core's checks: with `-listen=0`, `Cannot set -bind or -whitebind together with -listen=0` (`core:src/init.cpp:1046-1050`); `Invalid port specified in -bind: '%s'` (`:1306`); an address that is not an IP literal, a name included, or a suffix other than `=onion` is `Cannot resolve -bind address: '%s'` (`:2225-2249`, no lookup there either); an address bound twice, Core's default onion target `127.0.0.1:<port + 1>` counted when there is no `-bind`, is `Duplicate binding configuration for address %s. Please check your -bind, -bind=...=onion and -whitebind settings.` (`:1343-1368`, reported by the `-listen` row); a bad port warns (LA-048). Refused: port `0`, `the node needs a port other than 0`; a second `=onion` bind, or one on `0.0.0.0` or `::`, `the node takes one =onion listener, on a specific address` (`rbitcoin:crates/rbitcoin-node/src/config.rs:845-861`) | 567 |
 | `-cjdnsreachable` | 0 | node | mapped | `cjdns_reachable` | 568 |
-| `-connect=<ip>` (network only) | | node | mapped / refused | each → `connect`, exclusive as in Core. `-noconnect` / `connect=0` refused: the node still dials from its peers file. Conformance: `no_seeds=1` | 569 |
+| `-connect=<ip>` (network only) | | node | mapped / refused | each → `connect`, exclusive as in Core (`rbitcoin:crates/rbitcoin-node/src/run.rs:3686-3695`); names are the node's to resolve. Refused: `-noconnect`, or `connect=0` as the only value (Core's "connect to nobody", `core:src/init.cpp:2330-2338`), `the node cannot be told to connect to nobody: it has no such switch and would still dial the peers of its peers file` (§4.1, D21); an empty value, or one with white space or `/`, `the node takes host[:port] here` (`rbitcoin:crates/rbitcoin-node/src/config.rs:2249-2283`). Conformance: §8 | 569 |
 | `-discover` | 1 when listening without `-externalip`, `-proxy` | node | mapped | `0` → `no_discover=1` | 570 |
 | `-dns` | 1 | node | refused | the node resolves `connect` names | 571 |
 | `-dnsseed` | 1 (0 with `-connect` or `-maxconnections=0`) | node | mapped | `0` → `no_seeds=1` (`rbitcoin:crates/rbitcoin-node/src/config.rs:2119`), which also turns fixed seeds off; warned | 572 |
-| `-externalip=<ip>` | | node | mapped | `external_ip` | 573 |
-| `-fixedseeds` | 1 | node | accepted-no-effect | `0` alone has no node key; with `-dnsseed=0` it is covered by `no_seeds` | 574 |
-| `-forcednsseed` | 0 | node | accepted-no-effect | | 575 |
-| `-listen` | 1 (0 with `-proxy`, `-connect`, `-maxconnections=0`) | node | mapped | `0` → `listen=0` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1505-1509`, `:2174-2179`). `1` with no `-bind`/`-whitebind`: `listen=[::]:<port>` and `listen=0.0.0.0:<port>`, Core's bind-on-any (`core:src/init.cpp:2260`, `core:src/net.cpp:3556-3565`). The node's own default is loopback (`rbitcoin:docs/operator/operations.md:70`). Both binds together: `probe:node-dualstack-listen` | 576 |
-| `-listenonion` | 1 | node | mapped | an explicit `1` → `listen_onion=1` plus `tor_control`. Core's default is not applied (D12) | 577 |
-| `-maxconnections=<n>` | 200 (up to 2000) | node | mapped / refused | `max_inbound = max(0, n - 11)`, Core's own rule (8 + 2 + 1 outbound slots, `core:src/init.cpp:578-581`, `core:src/net.h:69-75`, `:1128-1131`; the adapter uses `max(1, n - 11)`, `rbitcoin:scripts/core-functional/bitcoind:244-246`); outbound stays the node's. `0` refused | 578 |
+| `-externalip=<ip>` | | node | mapped | each → `external_ip=<ip>:<port>` or `<name>.onion:<port>` (`rbitcoin:crates/rbitcoin-net/src/netaddr.rs:303-326`); without a port it takes Core's listening port, `GetListenPort`: the first `-bind` that names a port, not `=onion`, else the first `-whitebind` without `noban`, else `-port` (`core:src/net.cpp:139-163`). An address that is not valid is Core's `Cannot resolve -externalip address: '%s'` (`core:src/init.cpp:1861-1867`). Refused: a host name, `the node takes an IP address or an onion address here, not a host name` (Core would look it up); port `0`, `the node needs a port other than 0` | 573 |
+| `-fixedseeds` | 1 | node | accepted-no-effect | the node has no key for its fixed seeds alone: they are off exactly when its seeds are, `no_seeds=1`, which `-dnsseed=0` writes. A value equal to `-dnsseed`'s after parameter interaction gets no warning (overlay `node_follows = "-dnsseed"`), so Core's framework, which writes both as `0`, gets none; `-fixedseeds=0` while `-dnsseed` is on gets LA-041's warning with that reason | 574 |
+| `-forcednsseed` | 0 | node | accepted-no-effect | `1` is warned. Core's error for `1` with `-dnsseed=0` is not ported (§3.9) | 575 |
+| `-listen` | 1 (0 with `-proxy`, `-connect`, `-maxconnections=0`) | node | mapped | `0` → `listen=0` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1505-1509`, `:2174-2179`). `1` with no `-bind`/`-whitebind`: `listen=[::]:<port>` and `listen=0.0.0.0:<port>`, Core's bind-on-any (`core:src/init.cpp:2258-2260`, `core:src/net.cpp:3556-3569`); LA-072 may drop one of the two, and whether the node then takes both families: `probe:node-dualstack-listen`. With binds the lines are theirs. The node's own default is loopback (`rbitcoin:crates/rbitcoin-node/src/config.rs:201-211`). Core's check for an address bound twice is made here (`-bind` row) | 576 |
+| `-listenonion` | 1 | node | mapped | only an explicit `1` → `listen_onion=1`, with `tor_control` (`-torcontrol` row); Core's default is not applied (D12). Core's check: `Cannot set -listen=0 together with -listenonion=1` (`core:src/init.cpp:1052-1055`). Refused when `-maxconnections` leaves no inbound slot (11 or fewer), `the node's onion service needs inbound slots: -maxconnections must be above 11` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1193-1204`) | 577 |
+| `-maxconnections=<n>` | 200 (up to 2000) | node | mapped / refused | `max_inbound = max(0, n - 11)`, Core's own rule (8 + 2 + 1 outbound slots, `core:src/init.cpp:578-581`, `core:src/net.h:69-75`, `:1128-1131`; the adapter uses `max(1, n - 11)`, `rbitcoin:scripts/core-functional/bitcoind:244-246`), no line at 200; outbound stays the node's. Core's checks: a negative number is `-maxconnections must be greater or equal than zero`, and above 2000 the warning `Reducing -maxconnections from %d to %d.` and 2000 (`core:src/init.cpp:1062-1070`). `0` refused, `the node always makes outbound connections (its max_outbound is at least 1), so it cannot run with none` (`rbitcoin:crates/rbitcoin-node/src/config.rs:2006-2014`) | 578 |
 | `-inboundrelaypercent=<n>` | 50 | node | accepted-no-effect | the node keeps half (`rbitcoin:crates/rbitcoin-node/src/cli.rs:413`) | 583 |
 | `-maxreceivebuffer=<n>` | 5000 | node | accepted-no-effect | | 584 |
 | `-maxsendbuffer=<n>` | 1000 | node | accepted-no-effect | | 585 |
 | `-maxuploadtarget=<n>` | 0M | node | refused | the node cannot cap upload | 586 |
-| `-onion=<ip:port\|path>` | `-proxy` | node | mapped / refused | an IP literal → `onion` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1568`). `unix:` refused. `-noonion` while `-proxy` is set refused | 588 |
-| `-i2psam=<ip:port>` | | node | mapped | `i2p_sam` | 592 |
-| `-i2pacceptincoming` | 1 (acts only with `-i2psam`) | node | mapped | with `-i2psam` and listening → `i2p_accept_incoming=1` | 593 |
-| `-onlynet=<net>` | all | node | mapped | each → `only_net`; the node accepts `ipv4 ipv6 onion i2p cjdns` (`rbitcoin:crates/rbitcoin-net/src/netaddr.rs:31-41`). Core: unknown name `Unknown network specified in -onlynet: '%s'` (`core:src/init.cpp:1610`). The node also filters address learning (`rbitcoin:docs/operator/operations.md:214-216`) | 594 |
+| `-onion=<ip:port\|path>` | `-proxy` | node | mapped / refused | an IP literal, port default 9050, → `onion` when it is not the node's one proxy anyway (`rbitcoin:crates/rbitcoin-node/src/config.rs:1568-1570`); `-proxy=<addr>=onion` gives it too. Core's checks: `Invalid port specified in -onion: '%s'` (`core:src/init.cpp:1304`), and an address that is not valid or a name no resolver could find, or a `unix:` path too long for a socket, `Invalid -onion address or hostname: '%s'` (`:1823-1843`). Refused: onion connections kept off a proxy that is set, `-noonion` or `-onion=0` beside a clearnet `-proxy` (or a `-proxy` whose `=onion` is `0`), `the node sends its onion connections through its proxy and cannot keep them off it`; a `unix:` path, `the node reaches it over TCP only, not through a unix socket`; a host name, `the node takes an IP address here, not a host name` (`rbitcoin:crates/rbitcoin-node/src/config.rs:2165-2171`) | 588 |
+| `-i2psam=<ip:port>` | | node | mapped | an IP literal, port default 7656, → `i2p_sam` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1594-1600`). Core's checks: `Invalid port specified in -i2psam: '%s'` (`core:src/init.cpp:1303`); an address that is not valid, `Invalid -i2psam address or hostname: '%s'` (`:2348-2353`). Refused: a host name, `the node takes an IP address here, not a host name` | 592 |
+| `-i2pacceptincoming` | 1 (acts only with `-i2psam`) | node | mapped | with `-i2psam` and the option on → `i2p_accept_incoming=1`; the node's own default is off. `-listen=0` turns it off by parameter interaction; an explicit `1` beside `-listen=0` is refused, `the node's I2P listener forwards to a P2P listener, and -listen=0 leaves it none` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1173-1192`) | 593 |
+| `-onlynet=<net>` | all | node | mapped | each → `only_net`, lower-cased; the node accepts `ipv4 ipv6 onion i2p cjdns` (`rbitcoin:crates/rbitcoin-net/src/netaddr.rs:31-41`). Core's checks, in Core's order: `Unknown network specified in -onlynet: '%s'` (`core:src/init.cpp:1604-1613`); `cjdns` without `-cjdnsreachable`, `Outbound connections restricted to CJDNS (-onlynet=cjdns) but -cjdnsreachable is not provided` (`:1615-1622`); no `ipv4` or `ipv6` beside an explicit `-dnsseed=1`, `Incompatible options: -dnsseed=1 was explicitly specified, but -onlynet forbids connections to IPv4/IPv6` (`:1744-1749`); `onion` with `-onion=0`, `Outbound connections restricted to Tor (-onlynet=onion) but the proxy for reaching the Tor network is explicitly forbidden: -onion=0`, or with no proxy and `-listenonion=0`, `... is not provided: none of -proxy, -onion or -listenonion is given` (`:1826-1831`, `:1846-1858`); `i2p` without `-i2psam`, `Outbound connections restricted to i2p (-onlynet=i2p) but -i2psam is not provided` (`:2355-2360`). Refused: `cjdns` with `-cjdnsreachable=0`, `the node dials CJDNS addresses only with -cjdnsreachable=1`; `onion` with no proxy, where Core would take one from the Tor control port, `the node needs -proxy or -onion to reach Tor; it does not learn a proxy from the Tor control port` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1134-1142`). The node also filters address learning (`rbitcoin:docs/operator/operations.md:214-216`) | 594 |
 | `-v2transport` | 1 | node | accepted-no-effect | `0` not honoured | 595 |
 | `-peerbloomfilters` | 0 | node | refused | no BIP37 | 596 |
-| `-peerblockfilters` | 0 | node | mapped | `1` needs `-blockfilterindex` (Core's error); whether the node then serves BIP157: `probe:node-peerblockfilters` | 597 |
+| `-peerblockfilters` | 0 | node | mapped | no key of its own: a node with the index serves the filters (`-blockfilterindex` row). `1` without the index is Core's `Cannot set -peerblockfilters without -blockfilterindex.` (`core:src/init.cpp:1020-1027`); whether the node then serves BIP157: `probe:node-peerblockfilters` | 597 |
 | `-txreconciliation` (debug) | 0 | node | accepted-no-effect | | 598 |
-| `-port=<port>` (network only) | chain | node | mapped | the port of the computed `listen` entries | 599 |
-| `-proxy=<ip>[:<port>]\|unix:<path>[=<network>]` | disabled | node | mapped / refused | an IP literal → `proxy` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1565`), port default 9050. `=onion` → `onion`. Other `=<network>` suffixes, `unix:` and host names refused (the node parses a socket address, `rbitcoin:crates/rbitcoin-node/src/config.rs:2165-2171`) | 612 |
+| `-port=<port>` (network only) | chain | node | mapped | no key of its own: the port of the `listen` lines `-bind` and `-listen` write. Core's check: `Invalid port specified in -port: '%s'` for a value that is not 1-65535 (`core:src/init.cpp:1289-1299`); a bad port warns when no `-bind` or `-whitebind` is given (LA-048) | 599 |
+| `-proxy=<ip>[:<port>]\|unix:<path>[=<network>]` | disabled | node | mapped / refused | an IP literal, port default 9050, → `proxy` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1565-1567`); `=onion` → `onion` (`-onion` row); `-proxy=0` and an empty address set no proxy. Core's checks: `Invalid port specified in -proxy: '%s'` (`core:src/init.cpp:1305`), then Core's loop over the values (`:1762-1803`): `Invalid -proxy address or hostname, ends with '=': '%s'`, `Unrecognized network in -proxy='%s': '%s'`, and for an address that is not valid or a name no resolver could find, `Invalid -proxy address or hostname: '%s'`. Refused: a `=ipv4`, `=ipv6` or `=cjdns` proxy that leaves IPv4, IPv6, names and CJDNS with different proxies, `the node has one proxy for every network and one for onion addresses; a proxy for one other network cannot be mapped` (`rbitcoin:crates/rbitcoin-node/src/config.rs:108-111`); a `unix:` path, `the node reaches it over TCP only, not through a unix socket`; a host name, `the node takes an IP address here, not a host name` (`rbitcoin:crates/rbitcoin-node/src/config.rs:2165-2171`) | 612 |
 | `-proxyrandomize` | 1 | node | mapped | `proxy_randomize` | 620 |
 | `-seednode=<ip>` | | node | mapped | `seed_node` | 621 |
 | `-networkactive` | 1 | node | refused | no `setnetworkactive` (plan, "Absent") | 622 |
 | `-timeout=<n>` | 5000 | node | accepted-no-effect | | 623 |
-| `-peertimeout=<n>` (debug) | 60 | node | mapped | `peer_timeout` | 624 |
-| `-torcontrol=<ip>:<port>` | 127.0.0.1:9051 | node | mapped | `tor_control` when set or when `-listenonion=1` | 625 |
+| `-peertimeout=<n>` (debug) | 60 | node | mapped | `peer_timeout`, in seconds (`rbitcoin:crates/rbitcoin-node/src/config.rs:1985-1995`), no line at 60. Core's check: `peertimeout must be a positive integer.` (`core:src/init.cpp:1147-1150`) | 624 |
+| `-torcontrol=<ip>:<port>` | 127.0.0.1:9051 | node | mapped | `tor_control=<ip>:<port>` when set, port default 9051, or `127.0.0.1:9051` with an explicit `-listenonion=1` (`core:src/torcontrol.h:25`; `rbitcoin:crates/rbitcoin-node/src/config.rs:1571-1577`). Core's check: `Invalid port specified in -torcontrol: '%s'` (`core:src/init.cpp:1308`), which also stops a `unix:` path. Refused: a host name, `the node takes an IP address here, not a host name`; an address no connection can be made to (`0.0.0.0`, `255.255.255.255`), `the address is not one a connection can be made to`; a value that is neither an address nor a name, `it is neither an address nor a host name`. A control port that does not answer ends the node's start where Core retries (§4.1, §3.9) | 625 |
 | `-torpassword=<pass>` (sensitive) | empty | node | mapped | `tor_control_password`, only in the generated conf (the node warns when it is on argv, `rbitcoin:crates/rbitcoin-node/src/cli.rs:172-179`) | 626 |
-| `-natpmp` | 1 | node | accepted-no-effect | no port mapping; Core's default not applied (D12) | 627 |
-| `-whitebind=<[perm@]addr>` | | node | mapped | `net_permission_bind`; permission names: `probe:node-permission-names` | 628 |
-| `-whitelist=<[perm@]net>` | | node | mapped | `net_permission` | 632 |
+| `-natpmp` | 1 | node | accepted-no-effect | no port mapping: the node does what `0` asks already. `0`, and Core's default left alone, get no warning, so Core's framework, which writes `natpmp=0`, gets none; an explicit `1` gets LA-041's warning (overlay `node_does = false`). Core's default is not applied (D12), which is not yet logged at start (§3.9) | 627 |
+| `-whitebind=<[perm@]addr>` | | node | mapped | each → `net_permission_bind=<permissions@><ip>:<port>`, a listener of the node too (`rbitcoin:crates/rbitcoin-node/src/config.rs:1904-1919`). Core's checks: `Invalid port specified in -whitebind: '%s'` (`core:src/init.cpp:1309`), then `NetWhitebindPermissions::TryParse` (`core:src/net_permissions.cpp:26-124`): `Invalid P2P permission: '%s'`, `Only direction was set, no permissions: '%s'`, `whitebind may only be used for incoming connections ("out" was passed)`, `Cannot resolve -whitebind address: '%s'` (a name included: no lookup there either), `Need to specify a port with -whitebind: '%s'`. The node knows Core's permission names (`rbitcoin:crates/rbitcoin-net/src/net_permissions.rs:180-229`; `probe:node-permission-names`) | 628 |
+| `-whitelist=<[perm@]net>` | | node | mapped | each → `net_permission=<permissions@><ip>/<prefix>`: the node takes a prefix length, not a netmask (`rbitcoin:crates/rbitcoin-net/src/net_permissions.rs:231-272`), so a netmask whose 1-bits all come first is written as its prefix, the same network; no mask is `/32` or `/128`. Core's checks: the permissions as for `-whitebind`, `out` allowed; `Invalid netmask specified in -whitelist: '%s'` (`core:src/net_permissions.cpp:126-146`, `core:src/netaddress.cpp:967-995`). Refused: a `.onion` or `.b32.i2p` address without a mask, which Core takes as a network of one, `the node's permissions are for IP networks only` | 632 |
 
 ### 3.4 Wallet options (`core:src/wallet/init.cpp`)
 
@@ -481,29 +522,29 @@ passes the effective values to `rbw-walletd` at start.
 | `-checkmempool=<n>` (debug) | chain (on for regtest) | node | accepted-no-effect | | 668 |
 | `-checkpoints` (hidden) | | launcher | emulated | Core's warning (`core:src/init.cpp:958`) | 670 |
 | `-deprecatedrpc=<method>` (debug) | | edge | emulated | response profiles, `01` | 671 |
-| `-stopafterblockimport` (debug) | 0 | node | refused | | 672 |
-| `-stopatheight` (debug) | 0 | node | refused | | 673 |
+| `-stopafterblockimport` (debug) | 0 | node | refused | `the node imports no block files at startup, so there is nothing to stop after` (as `-loadblock`) | 672 |
+| `-stopatheight` (debug) | 0 | node | refused | `the node cannot stop at a block height`: its only self-stop is `max_run_secs`, a duration (`rbitcoin:crates/rbitcoin-node/src/config.rs:2065-2070`) | 673 |
 | `-limitancestorcount=<n>` (debug) | 25 | walletd | emulated | deprecated; Core 32 uses it only for wallet coin selection (its help text) | 674 |
 | `-limitancestorsize` (hidden) | | launcher | emulated | Core's warning (`core:src/init.cpp:960-961`) | 678 |
 | `-limitdescendantsize` (hidden) | | launcher | emulated | Core's warning (`core:src/init.cpp:963-964`) | 679 |
 | `-limitdescendantcount=<n>` (debug) | 25 | walletd | emulated | as `-limitancestorcount` | 680 |
-| `-test=<option>` (debug) | | node | mapped / refused | `bip94` → `bip94` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1870`), regtest only as in Core; `addrman`, `reindex_after_failure_noninteractive_yes` (`core:src/common/args.cpp:845-849`) refused | 681 |
-| `-limitclustercount=<n>` (debug) | 64 (max 64) | node | mapped | `limit_cluster_count` | 682 |
-| `-limitclustersize=<n>` (debug) | 101 kvB | node | mapped | `limit_cluster_size`; unit: `probe:node-cluster-size-units` | 683 |
-| `-capturemessages` (debug) | 0 | node | refused | | 684 |
-| `-mocktime=<n>` (debug) | 0 | node + walletd | mapped | `mock_time` (`rbitcoin:crates/rbitcoin-node/src/config.rs:2074`); the wallet clock too | 685 |
+| `-test=<option>` (debug) | | node | mapped / refused | `bip94` → `test=bip94`, the one value the node's key takes (`rbitcoin:crates/rbitcoin-node/src/config.rs:1869-1876`). Core's checks: off regtest `-test=<option> can only be used with regtest`; a name Core does not know is the warning `Unrecognised option "%s" provided in -test=<option>.` and is dropped (`core:src/init.cpp:1171-1184`). Refused, of Core's three (`core:src/common/args.cpp:845-849`): `addrman`, `the node has no deterministic address manager for tests`; `reindex_after_failure_noninteractive_yes`, `the node never asks for a reindex, so there is no answer to give for it` | 681 |
+| `-limitclustercount=<n>` (debug) | 64 (max 64) | node | mapped | `limit_cluster_count` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1950-1955`), no line at 64. Core reads the number into an `unsigned`, so it is taken modulo 2^32 as Core takes it, then Core's check `limitclustercount must be less than or equal to 64` (`core:src/node/mempool_args.cpp:34`, `:104-106`) | 682 |
+| `-limitclustersize=<n>` (debug) | 101 kvB | node | mapped | `limit_cluster_size`, kvB on both sides (`core:src/node/mempool_args.cpp:36`; `rbitcoin:crates/rbitcoin-node/src/config.rs:1968-1973`), no line at 101; it also sets `-maxmempool`'s floor. Refused outside 0-4294967295, `the node takes a size from 0 to 4294967295 kvB`. Unit: `probe:node-cluster-size-units` | 683 |
+| `-capturemessages` (debug) | 0 | node | refused | `the node cannot capture its P2P messages to disk`: no conf key (`rbitcoin:crates/rbitcoin-node/src/config.rs:1477-2145`) | 684 |
+| `-mocktime=<n>` (debug) | 0 | node + walletd | mapped | `mock_time` (`rbitcoin:crates/rbitcoin-node/src/config.rs:2074-2082`), no line at 0; the wallet clock too. Core asserts a time is not negative and has no text for it (`core:src/init.cpp:1161-1164`, `core:src/util/time.cpp:53-57`): a negative one is refused, `a mock time is a number of seconds since 1970 and cannot be negative` | 685 |
 | `-maxsigcachesize=<n>` (debug) | 32 MiB | node | accepted-no-effect | | 686 |
 | `-maxtipage=<n>` (debug) | 86400 | node | mapped | `max_tip_age` | 687 |
 | `-printpriority` (debug) | 0 | node | accepted-no-effect | | 691 |
-| `-uacomment=<cmt>` | | node | mapped | each → `ua_comment` (repeatable, `rbitcoin:crates/rbitcoin-node/src/config.rs:1862`) | 692 |
+| `-uacomment=<cmt>` | | node | mapped | each → `ua_comment` (repeatable, `rbitcoin:crates/rbitcoin-node/src/config.rs:1862`). Core's checks: a character outside Core's safe set, `User Agent comment (%s) contains unsafe characters.` (`core:src/init.cpp:1732-1737`); the whole string over 256 bytes, `Total length of network version string (%i) exceeds maximum length (%i). Reduce the number or size of uacomments.` (`:1738-1742`), checked where the node's conf is written, with the node's version in the string (`rbitcoin:crates/rbitcoin-primitives/src/lib.rs:63-98`). Refused: a comment that starts or ends with a space, the one white space Core lets through, `the node trims what it reads, so a comment that starts or ends with a space would not be the one given` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1419`) | 692 |
 | `-chain=<chain>` | `main` | launcher | mapped | `network`: `main` → `mainnet`, `test` → `testnet`, `testnet4`, `signet`, `regtest` (`rbitcoin:crates/rbitcoin-primitives/src/lib.rs:249-261`) | `core:src/chainparamsbase.cpp:16` |
 | `-regtest` (debug) | 0 | launcher | mapped | as `-chain=regtest` | `core:src/chainparamsbase.cpp:17` |
-| `-testactivationheight=name@height` (debug) | | node | mapped | `test_activation_height` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1863`) | `core:src/chainparamsbase.cpp:19` |
+| `-testactivationheight=name@height` (debug) | | node | mapped | on regtest each → `test_activation_height` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1863-1868`). Core's checks: the form, on every chain where the chain is selected (LA-049); on mainnet `The -testactivationheight option may not be used on mainnet.` (`core:src/init.cpp:1187-1188`). Refused on testnet, testnet4 and signet, where Core applies it (`core:src/kernel/chainparams.cpp:269`, `:376`, `:527`), `the node changes activation heights on regtest only` (`rbitcoin:crates/rbitcoin-consensus/src/params.rs:464-481`) | `core:src/chainparamsbase.cpp:19` |
 | `-testnet` | 0 | launcher | mapped | as `-chain=test` | `core:src/chainparamsbase.cpp:20` |
 | `-testnet4` | 0 | launcher | mapped | as `-chain=testnet4` | `core:src/chainparamsbase.cpp:21` |
-| `-vbparams=...` (debug) | | node | refused | no node key | `core:src/chainparamsbase.cpp:22` |
+| `-vbparams=...` (debug) | | node | refused | `the node has no key for it`. Its form is Core's to check first (LA-049); on mainnet Core's own `The -vbparams option may not be used on mainnet.` is not given (§3.9) | `core:src/chainparamsbase.cpp:22` |
 | `-signet` | 0 | launcher | mapped | as `-chain=signet` | `core:src/chainparamsbase.cpp:23` |
-| `-signetchallenge` | default signet | node | mapped | `signet_challenge`; more than one value is Core's error (`core:src/chainparams.cpp:105-111`) | `core:src/chainparamsbase.cpp:24` |
+| `-signetchallenge` | default signet | node | mapped | on signet → `signet_challenge`; on another chain nothing, as Core ignores it there and the node would refuse the key (`rbitcoin:crates/rbitcoin-node/src/config.rs:925-931`). Core's checks, where the chain is selected: `-signetchallenge cannot be multiple values.` and `-signetchallenge must be hex, not '%s'.` (`core:src/chainparams.cpp:99-113`) | `core:src/chainparamsbase.cpp:24` |
 | `-signetseednode` | default signet seeds | node | refused | Core uses it as a seed source; the node's `seed_node` is not the same thing | `core:src/chainparamsbase.cpp:25` |
 
 ### 3.6 Node relay and block creation
@@ -518,15 +559,15 @@ passes the effective values to `rbw-walletd` at start.
 | `-datacarrier` | 1 | node | refused | the node enforces no data-carrier cap (`rbitcoin:docs/rpc.md:177`) | 701 |
 | `-datacarriersize` | 100000 | node | refused | as above | 702 |
 | `-permitbaremultisig` | 1 | node | refused | the node has no bare-multisig gate (`rbitcoin:docs/rpc.md:177`) | 707 |
-| `-minrelaytxfee=<amt>` | 0.000001 | node | mapped | `min_relay_tx_fee`, BTC/kvB (`rbitcoin:crates/rbitcoin-node/src/config.rs:1928`) | 709 |
+| `-minrelaytxfee=<amt>` | 0.000001 | node | mapped | `min_relay_tx_fee`, BTC/kvB on both sides, written with 8 decimals so that the node reads back the same satoshis (`rbitcoin:crates/rbitcoin-node/src/config.rs:1928-1937`, `:31-64`). Core's check is its `ParseMoney`, now ported: `Invalid amount for -minrelaytxfee=<amount>: '%s'` (`core:src/node/mempool_args.cpp:65-71`, `core:src/util/moneystr.cpp:45-87`). Any value given is written, Core's default too (LA-041) | 709 |
 | `-txsendrate=<n>` (debug) | 14 | node | accepted-no-effect | | 711 |
 | `-privatebroadcast` | 0 | node | refused | a privacy feature the node lacks | 715 |
 | `-whitelistforcerelay` | 0 | node | mapped | `net_permission_force_relay` | 725 |
 | `-whitelistrelay` | 1 | node | mapped | `net_permission_relay` | 726 |
-| `-blockmaxweight=<n>` (debug) | MAX_BLOCK_WEIGHT | node | refused | | 729 |
-| `-blockreservedweight=<n>` | 8000 | node | refused | | 730 |
-| `-blockmintxfee=<amt>` | 0.00000001 | node | mapped | `block_min_tx_fee` | 731 |
-| `-blockversion=<n>` (debug) | | node | mapped | `block_version` | 732 |
+| `-blockmaxweight=<n>` (debug) | MAX_BLOCK_WEIGHT | node | refused | `the node builds its block templates up to the consensus weight limit and has no setting for another`: the limit is a constant (`rbitcoin:crates/rbitcoin-mempool/src/graph.rs:1100-1108`); the only template key is `block_reserved_sigops` | 729 |
+| `-blockreservedweight=<n>` | 8000 | node | refused | `the node reserves a fixed 8000 weight units in its block templates and has no setting for another` (`rbitcoin:crates/rbitcoin-mempool/src/graph.rs:1102-1107`; `rbitcoin:crates/rbitcoin-net/src/chain.rs:1144`) | 730 |
+| `-blockmintxfee=<amt>` | 0.00000001 | node | mapped | `block_min_tx_fee`, as `-minrelaytxfee` (`rbitcoin:crates/rbitcoin-node/src/config.rs:2104-2113`); Core's check `Invalid amount for -blockmintxfee=<amount>: '%s'` (`core:src/node/mining_args.cpp:63-67`) | 731 |
+| `-blockversion=<n>` (debug) | | node | mapped | on regtest → `block_version` (`rbitcoin:crates/rbitcoin-node/src/config.rs:2098-2103`); refused there outside the 32-bit range, `a block version is a 32-bit number`. Core reads it on regtest only (`core:src/node/miner.cpp:152-156`): on another chain it maps to nothing and the warning `ignored on any chain but regtest, as in Bitcoin Core` is logged | 732 |
 
 ### 3.7 RPC server (owner `rbw-edge`; behaviour in `01`)
 
@@ -536,7 +577,7 @@ passes the effective values to `rbw-walletd` at start.
 | `-rpcallowip=<ip>` | | edge | emulated | | 735 |
 | `-rpcauth=<userpw>` (sensitive) | | edge | emulated | | 736 |
 | `-rpcbind=<addr>[:port]` (network only) | 127.0.0.1 and ::1 | edge | emulated | | 737 |
-| `-rpcdoccheck` (debug) | build-dependent | edge | accepted-no-effect | | 738 |
+| `-rpcdoccheck` (debug) | build-dependent | edge | accepted-no-effect | no warning (overlay `silent = true`): a developer check of the RPC help texts that Core's test framework writes into every `bitcoin.conf` (`core:test/functional/test_framework/util.py:537`), so a warning would be in every test's log | 738 |
 | `-rpccookiefile=<loc>` | `.cookie` in the net datadir | edge | emulated | `core:src/rpc/request.cpp:86-101` | 739 |
 | `-rpccookieperms=<readable-by>` | owner | edge | emulated | | 740 |
 | `-rpcmaxconnections=<n>` | 16 | edge | emulated | | 741 |
@@ -574,24 +615,28 @@ passes the effective values to `rbw-walletd` at start.
 | `-choosedatadir`, `-lang`, `-min`, `-resetguisettings`, `-splash`, `-uiplatform` (hidden) | | GUI only | accepted-no-effect | no warning, as `bitcoind` | `core:src/init.cpp:498-499` |
 | `-ipcbind` | not registered | | | LA-040 | `core:src/init.cpp:751-753` |
 
-### 3.9 Not built yet: step S22 and later
+### 3.9 Not built yet, and known differences
 
-What the launcher of steps S6, S9 and S10 (`docs/m0-plan.md`) does not do yet with the options above. Each row
-is a known difference from this section until the step named closes it.
+What the launcher of steps S6, S9, S10 and S22 (`docs/m0-plan.md`) does not do yet with the options above, and
+where what it does is known to differ from Core. Each row is a known difference from this section until the step
+named closes it; "open" names no step, "none" says why no step is owed.
 
 | What | Today | Owed by |
 |---|---|---|
-| Mappings that need Core's value check or a conversion that is not plain data | 33 of the 52 mapped options: `conversion = "later"` in `spec/07-options-overlay.toml`, listed by the test `mappings_without_a_function_are_refused_as_not_yet_supported` in `crates/rbw-launcher-core/tests/options.rs`. A value other than Core's default is refused with a text of ours, `Error: -<name>=<value> is not supported with rbitcoin-node: not yet supported (the mapping "<id>" is not built yet)`; Core's default is accepted. The other 19 are plain data and are mapped | S22 |
-| Refusal reasons | The table gives no reason for `-fastprune`, `-loadblock`, `-reindex-chainstate`, `-stopafterblockimport`, `-stopatheight`, `-capturemessages`, `-blockmaxweight` and `-blockreservedweight`. They are refused with the generic `the node has nothing that does this`, which wants real wording per option | S22 |
-| The warning for `-txindex=1` | Logged as `[warning] -txindex=1 has no effect with rbitcoin-node`, although the node already does what `1` asks (§3.2). The row needs a default of its own, or no warning | S22 |
-| Parameter interaction (LA-026) | Not applied: no soft-set of §2.1 is made and no `parameter interaction:` line is logged. Every option is judged as it was given | S22 |
+| Which error is reported first | The first refused or invalid value in table order, which is the order Core registers the options (LA-041). Core reports the first error it meets in its own order: `AppInitParameterInteraction` (`core:src/init.cpp:949-1228`), then `CheckHostPortOptions` (`:1600`, the checks `:1288-1335`), then `AppInitMain` (`-onlynet` `:1604-1622`, `-asmap` `:1662-1680`, `-uacomment` `:1732-1742`, the proxies `:1755-1859`, `-externalip` `:1861-1867`, the binds `:2225-2249`). A start with two bad values can name another one than Core, and a Core warning of an option earlier in the table than the failing one is still given where Core would have stopped first | open |
+| The place of the wallet's parameter interaction lines | Logged with the other `parameter interaction:` lines, right after the version line, where Core logs them later, from `AppInitParameterInteraction` (LA-047) | none: the values are Core's |
+| Core's error for `-forcednsseed=1` with `-dnsseed=0` | Accepted, with LA-041's warning for `-forcednsseed=1`. Core's error `Cannot set -forcednsseed to true when setting -dnsseed to false.` (`core:src/init.cpp:1041-1044`) is not ported; `-dnsseed=0` includes the one parameter interaction makes for `-connect` (`core:src/init.cpp:807-812`) | open |
+| The port checks of `-rpcport` and `-rpcbind` | Not made by the option table: `-rpcport` is one of `CheckHostPortOptions`'s two port options and `-rpcbind` one of its host and port options (`core:src/init.cpp:1289-1299`, `:1307`), and both are the edge's, emulated (§3.7) | S14 (the join step) |
+| The warning for more than one onion bind | `More than one onion bind address is provided. Using %s for the automatically created Tor onion service.` (`core:src/init.cpp:2281-2285`) is never given: a second `=onion` bind is refused (§3.3, `-bind`) | none: the case is refused |
+| Core's mainnet error for `-vbparams` | A well-formed value is refused with LA-041's text, where Core says `The -vbparams option may not be used on mainnet.` (`core:src/init.cpp:1190-1191`) | open |
+| D12's startup lines | Not logged: the Core defaults the node does not apply (`-natpmp=1`, `-listenonion=1`) and the one it cannot honour (`-txindex=0`) are not named at start. Only an explicit `-natpmp=1` or `-txindex=0` gets LA-041's warning | open |
+| A Tor control port that does not answer | `-torcontrol`, or an explicit `-listenonion=1`, writes `tor_control`, and a node that cannot connect to it or authenticate ends its start (§4.1, then LA-068). Core logs and retries in the background (`core:src/torcontrol.cpp:710-725`) | open |
 | Daemon mode: `-daemon`, `-daemonwait` (LA-003) | Accepted and ignored: the launcher stays in the foreground and probes no lock. The one effect is Core's own, `-printtoconsole` then defaults to 0 | S14 |
 | Rate limiting (`-logratelimit`) | Nothing is rate-limited. `-logratelimit=0` logs Core's `Log rate limiting disabled` (`core:src/init.cpp:1550-1557`) | open |
 | Lines kept before the log file is open | Capped as in Core at 1,000,000, with Core's `Early logging buffer overflowed, %d log lines discarded.`, but a line counts as its message bytes plus 64 where Core counts the memory of the entry (`core:src/logging.cpp:378-383`, `:444-461`) | open |
 | The `libevent` category of `-debug` | Accepted, without Core's deprecation warning (§3.8) | open |
 | Mock time in log lines (`-mocktime`) | Core appends ` (mocktime: %s)` to the timestamp (`core:src/logging.cpp:322-324`); the launcher's clock is never mocked and its lines show none | open |
-| The help text of LA-002 | No `-rbw` group and no bracketed notes. Since step S10 `-rbwnodebin` and `-rbwnoderpcport` are registered, hidden; the other options of §2.4 are not (an `-rbw*` option other than these two is `Invalid parameter`). The help is Core's, byte for byte but for the two lines that name the client, its lines 1 and 3 (`core:src/bitcoind.cpp:141`, `:152`). The group needs a category of our own in `rbw-args`, whose categories are Core's | open (the group and the other options), S22 (the notes) |
-| The node key of the `-test` mapping | `spec/07-options-overlay.toml` gives `-test` the node key `bip94`. The node has no such key: its key is `test`, and `bip94` is the one value it takes (`rbitcoin:crates/rbitcoin-node/src/config.rs:1869-1876`). The mapping is `later`, so nothing is written today. Of the node keys the overlay names it is the only one the pinned release lacks, and the test `the_mappings_not_built_yet_name_keys_of_the_node_with_one_known_exception` in `crates/rbw-launcher-core/src/node_keys.rs` holds it as that one exception until the overlay is corrected | S22 |
+| The help text of LA-002 | No `-rbw` group and no bracketed notes. Since step S10 `-rbwnodebin` and `-rbwnoderpcport` are registered, hidden; the other options of §2.4 are not (an `-rbw*` option other than these two is `Invalid parameter`). The help is Core's, byte for byte but for the two lines that name the client, its lines 1 and 3 (`core:src/bitcoind.cpp:141`, `:152`). The group needs a category of our own in `rbw-args`, whose categories are Core's | open (the group, the other options, and the bracketed notes, which step S22 did not add) |
 | The thread name in log lines (`-logthreadnames`) | Core names its main thread `init` and renames it `shutoff` when `Shutdown` begins (`core:src/bitcoind.cpp:277`, `core:src/init.cpp:321`, `core:src/logging.cpp:420`). The launcher prints `[init]` on every line, the shutdown lines included | open |
 
 ## 4. The node side and managed mode
@@ -628,6 +673,20 @@ Paths below are under `rbitcoin:crates/rbitcoin-node/src/` unless given in full.
 | Logs go to stderr | `rbitcoin:docs/operator/operations.md:405-421` |
 | The default P2P bind is loopback | `rbitcoin:crates/rbitcoin-node/src/config.rs:20-27`; `rbitcoin:docs/operator/operations.md:70` |
 | `--connect` is exclusive: refill dials are skipped while it is set | `rbitcoin:crates/rbitcoin-node/src/run.rs:1784-1790`, `:3692-3695` |
+| Without `connect`, the node dials the addresses of its `peers` file whatever `no_seeds` says: the file is loaded at start, and the outbound refill at start and at every refill wake picks from it unless `connect` or `trust_peer` is set. `no_seeds=1` stops the DNS and fixed seeds and the stale-tip pass only. No key makes the node dial nobody (D21, §8) | `rbitcoin:crates/rbitcoin-node/src/run.rs:927-946`, `:1357-1361`, `:1743-1746`, `:1788-1791`, `:1937-1942`, `:3686-3711` |
+| A configured `tor_control` that cannot be connected to or authenticated with ends the start with an error: the node connects once, at start, and does not retry, where Core's `TorController` logs and retries with a growing delay (`core:src/torcontrol.cpp:710-725`). An empty value is `127.0.0.1:9051`; without `tor_control_password` the node reads the cookie at `tor_control_cookie` or `/run/tor/control.authcookie` | `rbitcoin:crates/rbitcoin-node/src/run.rs:820-832`; `rbitcoin:crates/rbitcoin-node/src/tor_control.rs:42-47`, `:63-104`; `rbitcoin:crates/rbitcoin-node/src/config.rs:1571-1593` |
+| Every conf key and value is trimmed of white space when the file is read | `rbitcoin:crates/rbitcoin-node/src/config.rs:1419` |
+| Block templates reserve a fixed 8000 weight units, Core's default `-blockreservedweight`, and are filled up to the consensus limit; there is no key for either | `rbitcoin:crates/rbitcoin-mempool/src/graph.rs:1100-1108` |
+| With no `listen` line the node listens on loopback at the network's default port, and on nothing when an onion bind is set. `listen` takes `0`, `false`, `off`, `no` or `<ip>:<port>[=onion]`; each plain value adds a listener, the same address twice is the init error `Duplicate binding configuration`, and there is one `=onion` bind, on a specific address with a port other than 0. `net_permission_bind` is a listener too | `rbitcoin:crates/rbitcoin-node/src/config.rs:201-211`, `:1505-1521`, `:830-861`, `:1904-1919` |
+| The node's listeners are made with `SO_REUSEADDR` and without `IPV6_V6ONLY`, so a `[::]` listener takes IPv4 too where the kernel's default is dual stack (LA-072) | `rbitcoin:crates/rbitcoin-net/src/listen.rs:26-42` |
+| `proxy`, `onion`, `tor_control` and `i2p_sam` take `<ip>:<port>` only: no host name and no unix socket. The node has one proxy for every network and one for onion addresses, and sends onion connections through `proxy` when `onion` is not set; `only_net=onion` needs one of the two | `rbitcoin:crates/rbitcoin-node/src/config.rs:2165-2171`, `:1565-1600`, `:106-111`, `:1134-1142`; `rbitcoin:crates/rbitcoin-net/src/socks.rs:150-159`, `:283-291` |
+| `listen_onion` needs inbound slots (`max_inbound` above 0) and `tor_control`; `i2p_accept_incoming` needs `i2p_sam` and a P2P listener to forward to | `rbitcoin:crates/rbitcoin-node/src/config.rs:1173-1204` |
+| `connect` takes `host[:port]` with no white space or `/`; `external_ip` an IP or onion address, with or without a port | `rbitcoin:crates/rbitcoin-node/src/config.rs:2249-2283`; `rbitcoin:crates/rbitcoin-net/src/netaddr.rs:303-326` |
+| `net_permission` takes an address with a prefix length, not a netmask; the permission names are Core's | `rbitcoin:crates/rbitcoin-net/src/net_permissions.rs:180-272` |
+| `milestone` is a block height (0 turns the skipping of script checks off); `max_outbound` is at least 1; the only self-stop is `max_run_secs`, a duration | `rbitcoin:crates/rbitcoin-node/src/config.rs:784-798`, `:2000-2014`, `:2065-2070` |
+| Amounts (`min_relay_tx_fee`, `block_min_tx_fee`) are BTC with at most 8 decimals | `rbitcoin:crates/rbitcoin-node/src/config.rs:31-64` |
+| `test` takes `bip94` only; `test_activation_height` is refused on any network but regtest; `signet_challenge` on any network but signet | `rbitcoin:crates/rbitcoin-node/src/config.rs:1869-1876`, `:925-931`; `rbitcoin:crates/rbitcoin-consensus/src/params.rs:464-481` |
+| The user agent is `/rbitcoin:<version>(<c1>; <c2>)/`, at most 256 bytes, the comments free of `/ : ( )` and of anything but ASCII | `rbitcoin:crates/rbitcoin-primitives/src/lib.rs:63-98` |
 | On our own deployment, a SIGTERM mid catch-up takes 40-125 s, a SIGKILL there can corrupt the store or index, and SIGHUP/SIGUSR are never sent (the units cite upstream #1350, #1351, #1358, #1361) | `rbitcoin-mainnet.service:36-38`; `rbitcoin-signet.service:32-34` |
 
 ### 4.2 Requirements (managed mode)
@@ -801,15 +860,22 @@ Paths below are under `rbitcoin:crates/rbitcoin-node/src/` unless given in full.
   written (LA-061), and `conformance/tools/gen_node_keys.py --check` fails if either is ever listed there.
   *Verified by:* `probe:no-secret-on-argv` (conf content check).
 - **LA-072** Before starting the node, the launcher SHOULD test-bind every TCP address the node will listen on,
-  so a busy port fails the start instead of ending the run after catch-up. As built at step S10 of
-  `docs/m0-plan.md`: the launcher binds and releases every address with a port other than 0 that it writes
-  into the conf file, and fails with Core's texts, `Unable to bind to %s on this computer. %s is probably
-  already running.` or `Unable to bind to %s on this computer (bind returned error %s)`
-  (`core:src/net.cpp:3436`, `:3438`). Today that is `rpc_listen` alone (`-rbwnoderpcport`); the health listener
-  has port 0. The node's P2P listener is NOT covered yet: until step S22 maps `-listen`, `-bind` and `-port`
-  (§3.3) the launcher writes no `listen` key, the node binds its own default, loopback on the chain's port
-  (§4.1), and a busy port there still ends the run when its turn comes. *Verified by:* `differential`, the
+  so a busy port fails the start instead of ending the run after catch-up. *Verified by:* `differential`, the
   launcher's spawn tests.
+  As built (S22), after the conf lines are checked and before the file is written: every line that is a TCP
+  listener with a port other than 0 (the P2P `listen` lines, `=onion` included, `net_permission_bind`,
+  `rpc_listen`; `health_listen` has port 0) is bound, all held at once and then let go, with sockets made as the
+  node makes its own, `SO_REUSEADDR` and no `IPV6_V6ONLY` (`rbitcoin:crates/rbitcoin-net/src/listen.rs:26-42`). An
+  address bound by two lines, a `-whitebind` that a `-bind` names too, is bound once. Two outcomes correct the
+  lines rather than fail, each logged at info: where the `[::]` socket on a port already takes IPv4, a
+  `0.0.0.0` line on that port cannot be bound beside it and is dropped, `No separate listener on <0.0.0.0:P>:
+  the one on <[::]:P> takes IPv4 connections too` (Core binds the two side by side with `IPV6_V6ONLY`,
+  `core:src/net.cpp:3415-3423`); and the `[::]` line that `-listen` wrote, not one a `-bind` asked for, is
+  dropped when it cannot be bound, `Not listening on <[::]:P>: <reason>`, as Core does not mind that failure
+  (`core:src/net.cpp:3556-3561`). Any other failure ends the start with Core's text, `Unable to bind to %s on this
+  computer. %s is probably already running.` for an address in use, else `Unable to bind to %s on this computer
+  (bind returned error %s)` (`core:src/net.cpp:3436`, `:3438`). The node may still lose a port to another
+  process between the test and its own bind.
 
 ## 5. Sidecar mode
 
@@ -977,7 +1043,7 @@ under test (`rbitcoin:scripts/core-functional/bitcoind`, `rbitcoin:docs/core-fun
 | Node environment | scrubbed (LA-062) | `RBITCOIN_RPC_WAIT_TIP_IDLE=1`, `RBITCOIN_RPC_PACKAGE_DIALECT=1` | `04` CS-065; `rbitcoin:docs/core-functional.md:66-71`, `:92-100` |
 | Node log | `rbitcoin/node.log` | node lines plus the mapped Core needles of rbitcoin's `debuglog_map.toml` appended to `debug.log` | tests that grep `debug.log` (`rbitcoin:docs/core-functional.md:286-296`) |
 | Wallet log lines with addresses | never (`06` SE-001) | Core-format lines | `06` SE-002 |
-| `-noconnect` / `connect=0` | refused | `no_seeds=1` (fresh datadirs have no peers file; `probe:node-noseeds-peersfile`) | every test's `bitcoin.conf` (`core:test/functional/test_framework/util.py:556-557`) |
+| `-noconnect` / `connect=0` | refused (D21): the node has no key that makes it dial nobody, and without `connect` lines it dials the addresses of its `peers` file (§4.1) | no `connect` line and `no_seeds=1`, which `dnsseed=0` writes already when parameter interaction has turned `-dnsseed` off (`core:src/init.cpp:807-812`). Acceptable in a lab: a test's datadirs start empty, so the `peers` file holds only addresses the test's own nodes gave, all on loopback, and nothing is dialled outside the machine. A test that counts its peers after a restart may still see a connection Core would not make (`probe:node-noseeds-peersfile`). Answered through `Hooks::conformance_verdicts` (LA-144) | every functional test: `write_config` writes `connect=0` into every node's `bitcoin.conf` unless the test passes `disable_autoconnect=False` (`core:test/functional/test_framework/util.py:520`, `:556-557`) |
 | `-addnode` | refused | `connect` | the adapter does the same (`rbitcoin:scripts/core-functional/bitcoind:810-815`) |
 | `-blocksdir` | refused | existence check (Core's text) and `blocks/.lock` only | `core:test/functional/feature_filelock.py:36-38`, `feature_blocksdir.py` |
 | `-maxmempool=n` | `mempool_size_mb = n` | `4 x n` | the reported `maxmempool` equals Core's (`rbitcoin:docs/core-functional.md:77-78`) |
@@ -995,6 +1061,14 @@ under test (`rbitcoin:scripts/core-functional/bitcoind`, `rbitcoin:docs/core-fun
   (`rbitcoin:scripts/core-functional/bitcoind:764-781`, `:836-839`), and its own rules forbid running a test whose
   asserts rest on them (`rbitcoin:docs/core-functional.md:155-163`). *Verified by:* `differential`.
 - **LA-143** Conformance mode MUST refuse mainnet with an init error. *Verified by:* `differential`.
+- **LA-144** A difference of the table above that is about an option MUST be answered through
+  `Hooks::conformance_verdicts(option, args, product)`, which returns the verdicts that replace the product's
+  for that option, or `None` to keep them. The release build keeps the default, `None` for every option (LA-140).
+  The launcher calls it at every start for every option of §3, in table order, after parameter interaction and
+  after the product's verdicts are made (`evaluate_with`), so a row may start from what the product found. The
+  conformance binary (S14) answers for its rows this way; the example `crates/rbw-launcher/examples/conformance-rows.rs`
+  answers for the `connect=0` row only, for the launcher's own tests. *Verified by:* `probe:no-conformance-in-release`,
+  `differential`.
 
 ## 9. `bitcoin-cli` compatibility
 
