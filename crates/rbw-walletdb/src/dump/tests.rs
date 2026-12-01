@@ -4,9 +4,13 @@ use rbw_keys::hash::{hash256, sha256};
 
 use super::*;
 use crate::error::Rail;
-use crate::rails::{Audit, SIDECAR_FILE};
+use crate::rails::{Audit, sidecar_path};
 use crate::testing::{Check, Lines, Random, TempDir, load_options, rails, records, settings};
 use crate::wallet_batch::WalletBatch;
+
+fn sidecar_of(dir: &TempDir, wallet: &Path) -> PathBuf {
+    sidecar_path(&rails(dir).state_dir, wallet).expect("a path")
+}
 
 fn text(path: &Path) -> String {
     path_text(path)
@@ -96,7 +100,7 @@ fn core_dump_and_create_from_dump() {
     let mut sorted: Vec<_> = lines[2..lines.len() - 1].to_vec();
     sorted.sort_unstable();
     let sorted = sorted.iter().map(|l| format!("{l}\n")).collect::<String>();
-    let sidecar = fs::read_to_string(path.join(SIDECAR_FILE)).expect("read");
+    let sidecar = fs::read_to_string(sidecar_of(&dir, &path)).expect("read");
     assert!(sidecar.contains(&format!(
         "records {}\n",
         hex_str(&sha256(sorted.as_bytes()))
@@ -137,7 +141,7 @@ fn core_dump_and_create_from_dump() {
             text(&path)
         ),
     );
-    assert!(path.join("wallet.dat").exists() && path.join(SIDECAR_FILE).exists());
+    assert!(path.join("wallet.dat").exists() && sidecar_of(&dir, &path).exists());
 
     create(&dir, &text(&file), "load").expect("create");
     let again = dir.path().join("rt-load.dump");
@@ -260,7 +264,7 @@ fn a_wallet_from_a_dump_is_audited() {
     dump(&dir, &path, &file).expect("dump");
     create(&dir, &text(&file), "load").expect("create");
     let load = dir.path().join("load");
-    let sidecar = fs::read_to_string(load.join(SIDECAR_FILE)).expect("read");
+    let sidecar = fs::read_to_string(sidecar_of(&dir, &load)).expect("read");
     assert!(!sidecar.contains("records"), "{sidecar}");
     let options = load_options();
     let audit = Audit {

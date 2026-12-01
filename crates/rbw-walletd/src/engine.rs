@@ -15,7 +15,7 @@ use rbw_wallet::process::{self, Process, ProcessConfig};
 use rbw_wallet::wallet::FileOptions;
 use rbw_wallet::{WalletError, rpc};
 use rbw_walletdb::network::MessageStart;
-use rbw_walletdb::rails::COPIES_DIR;
+use rbw_walletdb::rails::{COPIES_DIR, STATE_DIR};
 use rbw_walletproc::{Level, Setup, log_line};
 use rbw_worker::Call;
 
@@ -118,6 +118,7 @@ fn process_config(config: &WalletConfig) -> Result<ProcessConfig, String> {
             client_name: config.client_name.clone(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
             copies_dir: config.net_datadir.join(COPIES_DIR),
+            state_dir: config.net_datadir.join(STATE_DIR),
             allow_network_fs: config.allow_network_fs,
             force_journal: config.force_journal,
         },

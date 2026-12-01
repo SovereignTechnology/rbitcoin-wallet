@@ -98,6 +98,7 @@ impl TestWallet {
             let rails = Rails {
                 wallet_name: "w".to_owned(),
                 copies_dir: dir.join("rbw-wallet-copies"),
+                state_dir: dir.join("rbw-wallet-state"),
                 version: "test".to_owned(),
                 allow_network_fs: true,
                 force_journal: false,

@@ -14,7 +14,7 @@ use std::convert::Infallible;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -38,13 +38,12 @@ use crate::sqlite::{
 };
 use crate::wallet_batch::WalletBatch;
 
-/// The name of the sidecar in a wallet's directory (WF-172).
-pub const SIDECAR_FILE: &str = ".rbw-state";
-const SIDECAR_TEMPORARY: &str = ".rbw-state.tmp";
+/// The directory of the sidecars, in the chain's data directory (WF-172).
+pub const STATE_DIR: &str = "rbw-wallet-state";
 const WAL_FILE: &str = "wallet.dat-wal";
 /// The directory of the copies, in the chain's data directory (WF-170).
 pub const COPIES_DIR: &str = "rbw-wallet-copies";
-/// Where a file begins to be looked at by Core's walk (WF-172).
+/// A sidecar is smaller than this (WF-172).
 const SIDECAR_LIMIT: u64 = 4096;
 
 /// What the rails are told about a wallet.
@@ -54,6 +53,8 @@ pub struct Rails {
     pub wallet_name: String,
     /// `<network datadir>/rbw-wallet-copies`. Made when it is needed.
     pub copies_dir: PathBuf,
+    /// `<network datadir>/rbw-wallet-state`, where the sidecars are. Made when it is needed.
+    pub state_dir: PathBuf,
     /// Our version, for the sidecar.
     pub version: String,
     /// `-rbwallownetfs`.
@@ -215,6 +216,9 @@ struct Marker {
     host: Vec<u8>,
     /// The SHA-256 of the canonical path of `wallet.dat`.
     path: [u8; 32],
+    /// The file's number, and 0 when there was none yet. The sidecar outlives the wallet's directory, and what is there now can
+    /// have been put there.
+    inode: u64,
 }
 
 /// The contents of the sidecar.
@@ -258,6 +262,7 @@ impl Marker {
             boot: boot_id().ok_or_else(unknown)?,
             host: rustix::system::uname().nodename().to_bytes().to_vec(),
             path: path_hash(real),
+            inode: fs::metadata(real).map_or(0, |metadata| metadata.ino()),
         })
     }
 
@@ -268,6 +273,9 @@ impl Marker {
         }
         if self.path != now.path {
             return Err("It was last opened at another path");
+        }
+        if self.inode == 0 || self.inode != now.inode {
+            return Err("It is not the file that was last opened there");
         }
         if self.boot == now.boot && start_time(&self.pid.to_string()) == Some(self.start) {
             return Err("The program that opened it is still running");
@@ -284,12 +292,13 @@ impl State {
         }
         if let Some(marker) = &self.open {
             out.push_str(&format!(
-                "open {} {} {} {} {}\n",
+                "open {} {} {} {} {} {}\n",
                 marker.pid,
                 marker.start,
                 marker.boot,
                 hex_str(&marker.host),
-                hex_str(&marker.path)
+                hex_str(&marker.path),
+                marker.inode
             ));
         }
         out
@@ -318,6 +327,7 @@ impl State {
                 boot: fields.next()?.to_owned(),
                 host: try_parse_hex(fields.next()?)?,
                 path: hash(fields.next()?)?,
+                inode: fields.next()?.parse().ok()?,
             });
             if fields.next().is_some() {
                 return None;
@@ -327,15 +337,39 @@ impl State {
     }
 }
 
-/// The sidecar of one wallet.
+/// The sidecar of one wallet. It is not in the wallet's directory: users and Core's tests move `wallet.dat` away and expect an
+/// empty directory (`core:test/functional/wallet_startup.py:43-44`).
 #[derive(Debug, Clone)]
 struct Sidecar {
+    /// The wallet's directory.
     dir: PathBuf,
+    /// The directory of the sidecar. A wallet has one of its own, so that a wallet's process can be kept from the others'.
+    home: PathBuf,
+}
+
+const SIDECAR_FILE: &str = "state";
+const SIDECAR_TEMPORARY: &str = "state.tmp";
+
+/// The directory of a sidecar. Its name is the hash of the canonical path of `wallet.dat`.
+fn sidecar_home(state_dir: &Path, real: &Path) -> PathBuf {
+    state_dir.join(hex_str(&path_hash(real)))
+}
+
+/// Where the sidecar is of the wallet in the directory `path`, which is there.
+pub fn sidecar_path(state_dir: &Path, path: &Path) -> Result<PathBuf, DatabaseError> {
+    Ok(sidecar_home(state_dir, &real_file(path)?).join(SIDECAR_FILE))
 }
 
 impl Sidecar {
+    fn new(path: &Path, real: &Path, rails: &Rails) -> Self {
+        Self {
+            dir: path.to_path_buf(),
+            home: sidecar_home(&rails.state_dir, real),
+        }
+    }
+
     fn path(&self) -> PathBuf {
-        self.dir.join(SIDECAR_FILE)
+        self.home.join(SIDECAR_FILE)
     }
 
     /// What it says. One that is not there, is too large or is not ours says nothing.
@@ -375,7 +409,11 @@ impl Sidecar {
             ));
         }
         let write = || -> io::Result<()> {
-            let temporary = self.dir.join(SIDECAR_TEMPORARY);
+            if let Some(all) = self.home.parent() {
+                private_dir(all)?;
+            }
+            private_dir(&self.home)?;
+            let temporary = self.home.join(SIDECAR_TEMPORARY);
             match fs::remove_file(&temporary) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
                 _ => {}
@@ -385,7 +423,7 @@ impl Sidecar {
             file.sync_all()?;
             drop(file);
             fs::rename(&temporary, self.path())?;
-            sync_dir(&self.dir)
+            sync_dir(&self.home)
         };
         write().map_err(|e| self.failed(&e))
     }
@@ -410,6 +448,20 @@ fn create_private(path: &Path) -> io::Result<File> {
         flags,
         Mode::RUSR | Mode::WUSR,
     )?))
+}
+
+/// A directory for its owner alone. It is made when it is not there.
+fn private_dir(dir: &Path) -> io::Result<()> {
+    let new = missing(dir);
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    match dir.parent() {
+        Some(parent) if new => sync_dir(parent),
+        _ => Ok(()),
+    }
 }
 
 fn sync_dir(dir: &Path) -> io::Result<()> {
@@ -523,11 +575,7 @@ fn copy_failed(dir: &Path, error: &io::Error) -> DatabaseError {
 fn new_copy(rails: &Rails) -> Result<(Copy, File), DatabaseError> {
     let dir = &rails.copies_dir;
     let make = || -> io::Result<(Copy, File)> {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)?;
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+        private_dir(dir)?;
         let seconds = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or(Duration::ZERO)
@@ -827,9 +875,8 @@ fn open_existing(
 ) -> Result<OpenWallet, DatabaseError> {
     let file = path.join(DATA_FILE);
     check_raw_file(&file, &settings)?;
-    let sidecar = Sidecar {
-        dir: path.to_path_buf(),
-    };
+    let real = real_file(path)?;
+    let sidecar = Sidecar::new(path, &real, rails);
     // A wallet that another process has open and has written to has a journal, and it is the lock that the user is to
     // hear about (`core:test/functional/feature_filelock.py`). It also keeps us from a copy of a file that is being
     // written to, and from the marker of its owner.
@@ -837,7 +884,7 @@ fn open_existing(
         return Err(Database::cannot_lock(&settings));
     }
     let before = sidecar.read();
-    let marker = Marker::of_this_process(&real_file(path)?)?;
+    let marker = Marker::of_this_process(&real)?;
     let journal = check_journal(path, before.as_ref(), &marker, rails, &settings)?;
     let left = before.as_ref().and_then(|state| state.records);
 
@@ -929,11 +976,10 @@ fn create(
     settings: Settings,
 ) -> Result<OpenWallet, DatabaseError> {
     try_create_directories(path)?;
-    let sidecar = Sidecar {
-        dir: path.to_path_buf(),
-    };
+    let real = real_file(path)?;
+    let sidecar = Sidecar::new(path, &real, rails);
     let before = sidecar.read();
-    let marker = Marker::of_this_process(&real_file(path)?)?;
+    let marker = Marker::of_this_process(&real)?;
     if check_journal(path, None, &marker, rails, &settings)? == Journal::Recover {
         // There is no file it could belong to.
         return Err(rail(
@@ -950,16 +996,22 @@ fn create(
         open: Some(marker),
     };
     sidecar.write(&state)?;
-    let open = || -> Result<Database, DatabaseError> {
+    let open = || -> Result<(Database, State), DatabaseError> {
         let database = Database::open(path, settings, OpenMode::Create)?;
         if options.verify {
             database.verify()?;
         }
         database.check_contents()?;
-        Ok(database)
+        // Now there is a file, and the marker can say which.
+        let state = State {
+            open: Some(Marker::of_this_process(&real)?),
+            ..state
+        };
+        sidecar.write(&state)?;
+        Ok((database, state))
     };
     match open() {
-        Ok(database) => Ok(OpenWallet {
+        Ok((database, state)) => Ok(OpenWallet {
             database,
             sidecar,
             state,

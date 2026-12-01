@@ -333,6 +333,7 @@ pub(crate) fn rails(dir: &TempDir) -> Rails {
     Rails {
         wallet_name: "w".to_owned(),
         copies_dir: dir.path().join("rbw-wallet-copies"),
+        state_dir: dir.path().join("rbw-wallet-state"),
         version: "0.0.1".to_owned(),
         // In a guest whose whole disk is shared, /tmp is FUSE too. The rule has tests of its own.
         allow_network_fs: true,

@@ -182,6 +182,8 @@ pub struct FileOptions {
     pub version: String,
     /// Where copies go (`spec/05` WF-170).
     pub copies_dir: PathBuf,
+    /// Where the sidecars are (WF-172).
+    pub state_dir: PathBuf,
     /// `-rbwallownetfs`.
     pub allow_network_fs: bool,
     /// `-rbwforcejournal` names this wallet.
@@ -210,6 +212,7 @@ impl FileOptions {
         let rails = Rails {
             wallet_name: String::from_utf8_lossy(&env.name).into_owned(),
             copies_dir: self.copies_dir.clone(),
+            state_dir: self.state_dir.clone(),
             version: self.version.clone(),
             allow_network_fs: self.allow_network_fs,
             force_journal: self.force_journal,

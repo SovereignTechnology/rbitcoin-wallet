@@ -52,7 +52,7 @@ impl Wallet {
     }
 
     fn sidecar(&self) -> Sidecar {
-        Sidecar { dir: self.dir() }
+        Sidecar::new(&self.dir(), &self.file(), &self.rails)
     }
 
     fn state(&self) -> State {
@@ -81,7 +81,7 @@ impl Wallet {
         }))
     }
 
-    /// The open is refused by this rule, and the directory is as it was before.
+    /// The open is refused by this rule, and the directory and the sidecar are as they were before.
     #[track_caller]
     fn refused(&self, rule: Rail) -> DatabaseError {
         let before = self.snapshot();
@@ -92,18 +92,22 @@ impl Wallet {
         error
     }
 
-    /// The names and contents of the wallet's directory.
-    fn snapshot(&self) -> Vec<(std::ffi::OsString, Option<Vec<u8>>)> {
-        let mut out: Vec<_> = fs::read_dir(self.dir())
-            .map(|entries| {
-                entries
-                    .map(|e| e.expect("entry"))
-                    .map(|e| (e.file_name(), fs::read(e.path()).ok()))
-                    .collect()
-            })
-            .unwrap_or_default();
+    /// The names and contents of the wallet's directory and of the sidecars'.
+    fn snapshot(&self) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+        let mut out: Vec<_> = [self.dir(), self.sidecar().home]
+            .iter()
+            .filter_map(|dir| fs::read_dir(dir).ok())
+            .flatten()
+            .map(|entry| entry.expect("entry").path())
+            .map(|path| (path.clone(), fs::read(path).ok()))
+            .collect();
         out.sort();
         out
+    }
+
+    /// The temporary file of the sidecar.
+    fn temporary(&self) -> PathBuf {
+        self.sidecar().home.join(SIDECAR_TEMPORARY)
     }
 
     fn copies(&self) -> Vec<PathBuf> {
@@ -142,11 +146,19 @@ fn our_own_wallet() {
     open.close().expect("close");
     let closed = wallet.state();
     assert!(closed.open.is_none() && closed.records.is_some());
-    let mode = fs::metadata(wallet.sidecar().path())
-        .expect("stat")
-        .permissions()
-        .mode();
-    assert_eq!(mode & 0o777, 0o600);
+    let mode = |path: &Path| {
+        let metadata = fs::metadata(path).expect("stat");
+        metadata.permissions().mode() & 0o777
+    };
+    assert_eq!(mode(&wallet.sidecar().path()), 0o600);
+    assert_eq!(mode(&wallet.sidecar().home), 0o700);
+    assert_eq!(mode(&wallet.rails.state_dir), 0o700);
+    // What is in the wallet's directory is what Core has there.
+    let names: Vec<_> = fs::read_dir(wallet.dir())
+        .expect("list")
+        .map(|entry| entry.expect("entry").file_name())
+        .collect();
+    assert_eq!(names, [DATA_FILE]);
 
     let wallet = Wallet::new();
     let first = wallet.state();
@@ -245,12 +257,16 @@ fn a_sidecar_that_says_nothing() {
         ("not digits", good.replacen("records ", "records zz", 1)),
         ("a marker of four", format!("{good}open 1 2 boot 00\n")),
         (
-            "a marker of six",
-            format!("{good}open 1 2 boot 00 {} x\n", "00".repeat(32)),
+            "a marker of five",
+            format!("{good}open 1 2 boot 00 {}\n", "00".repeat(32)),
+        ),
+        (
+            "a marker of seven",
+            format!("{good}open 1 2 boot 00 {} 5 x\n", "00".repeat(32)),
         ),
         (
             "a marker of words",
-            format!("{good}open one 2 boot 00 {}\n", "00".repeat(32)),
+            format!("{good}open one 2 boot 00 {} 5\n", "00".repeat(32)),
         ),
     ] {
         assert_eq!(State::parse(&bad), None, "{what}");
@@ -264,6 +280,7 @@ fn a_sidecar_that_says_nothing() {
             boot: "b".to_owned(),
             host: vec![0x68],
             path: [3; 32],
+            inode: 4,
         }),
         ..parsed
     };
@@ -275,7 +292,7 @@ fn a_sidecar_that_says_nothing() {
     assert_eq!(State::parse(&bare.text()), Some(bare));
 }
 
-/// The name of the host and the rest of the marker fit under the size from which Core looks at a file.
+/// The name of the host and the rest of the marker fit into it.
 #[test]
 fn the_sidecar_is_small() {
     let state = State {
@@ -287,6 +304,7 @@ fn the_sidecar_is_small() {
             boot: "0".repeat(36),
             host: vec![b'h'; 64],
             path: [0; 32],
+            inode: u64::MAX,
         }),
     };
     assert!(state.text().len() < 1024);
@@ -307,12 +325,12 @@ fn the_sidecars_temporary_file() {
     let wallet = Wallet::new();
     let victim = wallet.home.path().join("victim");
     fs::write(&victim, b"precious").expect("write");
-    symlink(&victim, wallet.dir().join(SIDECAR_TEMPORARY)).expect("symlink");
+    symlink(&victim, wallet.temporary()).expect("symlink");
     wallet.audited().expect("open").close().expect("close");
     assert_eq!(fs::read(&victim).expect("read"), b"precious");
-    assert!(missing(&wallet.dir().join(SIDECAR_TEMPORARY)));
+    assert!(missing(&wallet.temporary()));
     // One that cannot be removed: the wallet is not opened.
-    fs::create_dir(wallet.dir().join(SIDECAR_TEMPORARY)).expect("mkdir");
+    fs::create_dir(wallet.temporary()).expect("mkdir");
     wallet.refused(Rail::Sidecar);
 }
 
@@ -544,6 +562,7 @@ fn dead_marker(wallet: &Wallet) -> Marker {
         boot: boot_id().expect("boot id"),
         host: rustix::system::uname().nodename().to_bytes().to_vec(),
         path: path_hash(&wallet.file()),
+        inode: fs::metadata(wallet.file()).expect("stat").ino(),
     }
 }
 
@@ -595,6 +614,16 @@ fn journals_that_are_not_ours() {
         &wallet,
         "It was last opened at another path",
     );
+    for inode in [0, dead.inode.wrapping_add(1)] {
+        refused(
+            Some(Marker {
+                inode,
+                ..dead.clone()
+            }),
+            &wallet,
+            "It is not the file that was last opened there",
+        );
+    }
     let this = Marker::of_this_process(&wallet.file()).expect("this process");
     refused(
         Some(this.clone()),

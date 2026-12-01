@@ -313,7 +313,7 @@ Partial mitigations, applied where the platform supports them, and described to 
 
 | Mechanism | `rbw-edge` | `rbw-chain` | `rbw-util` | `rbw-walletd` (each) |
 |---|---|---|---|---|
-| Filesystem (landlock) | read: the node's token file, when the node link is TCP (SE-041); nothing else | read-write: its cache directory | nothing | read-write: its own wallet folder; nothing else |
+| Filesystem (landlock) | read: the node's token file, when the node link is TCP (SE-041); nothing else | read-write: its cache directory | nothing | read-write: its own wallet folder, its own directory under `rbw-wallet-state/` (`05` WF-172), `rbw-wallet-copies/` (WF-170); nothing else |
 | System calls (seccomp) | no `execve` | no `execve`, no `listen`/`accept` | no `execve`, no `socket`, no `ptrace`, no `open` | no `execve`, no `socket`, no `ptrace` |
 | Not dumpable, no core dumps | yes | yes | yes | yes |
 | Locked memory for secrets | n/a | n/a | best effort (`mlock`), with zeroize on drop | best effort (`mlock`), with zeroize on drop |

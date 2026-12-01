@@ -261,6 +261,7 @@ impl Fixture {
                 client_name: "Bitcoin Core".to_owned(),
                 version: "test".to_owned(),
                 copies_dir: self.dir.path().join("rbw-wallet-copies"),
+                state_dir: self.dir.path().join("rbw-wallet-state"),
                 allow_network_fs: true,
                 force_journal: false,
             },

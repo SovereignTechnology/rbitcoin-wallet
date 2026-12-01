@@ -14,7 +14,9 @@ use rbw_walletdb::dir::DatabaseOptions;
 use rbw_walletdb::error::{DatabaseError, DatabaseStatus, Rail};
 use rbw_walletdb::log::Log;
 use rbw_walletdb::network::MessageStart;
-use rbw_walletdb::rails::{LockTest, OpenWallet, Rails, lock_self_test, make_database};
+use rbw_walletdb::rails::{
+    LockTest, OpenWallet, Rails, lock_self_test, make_database, sidecar_path,
+};
 use rbw_walletdb::sqlite::Settings;
 
 const ROLE: &str = "RBW_WALLETDB_TEST_ROLE";
@@ -46,10 +48,20 @@ impl Drop for TempDir {
     }
 }
 
+/// Where the sidecars are.
+fn state_dir(wallet: &Path) -> PathBuf {
+    wallet.parent().unwrap().join("rbw-wallet-state")
+}
+
+fn sidecar(wallet: &Path) -> PathBuf {
+    sidecar_path(&state_dir(wallet), wallet).unwrap()
+}
+
 fn open_with(dir: &Path, force_journal: bool) -> Result<OpenWallet, DatabaseError> {
     let rails = Rails {
         wallet_name: "w".to_owned(),
         copies_dir: dir.parent().unwrap().join("rbw-wallet-copies"),
+        state_dir: state_dir(dir),
         version: "test".to_owned(),
         allow_network_fs: true,
         force_journal,
@@ -204,7 +216,7 @@ fn a_wallet_of_another_process() {
     for role in ["hold", "write"] {
         let second = Second::start(role, &wallet);
         assert_eq!(wallet.join("wallet.dat-journal").exists(), role == "write");
-        let sidecar = std::fs::read(wallet.join(".rbw-state")).unwrap();
+        let marked = std::fs::read(sidecar(&wallet)).unwrap();
         for force in [false, true] {
             let error = open_with(&wallet, force).unwrap_err();
             assert_eq!(
@@ -213,7 +225,7 @@ fn a_wallet_of_another_process() {
             );
             assert_eq!(error.rail, None, "{role}");
             // The marker of the other process is still there.
-            assert_eq!(std::fs::read(wallet.join(".rbw-state")).unwrap(), sidecar);
+            assert_eq!(std::fs::read(sidecar(&wallet)).unwrap(), marked);
         }
         second.end();
         // It ended without the close of the rails: its marker is still there.
@@ -287,14 +299,25 @@ fn a_crash_in_a_transaction() {
     // To another program, or at another place, it is not our crash (WF-171).
     let moved = TempDir::new("moved");
     std::fs::create_dir(moved.wallet()).unwrap();
-    for name in ["wallet.dat", "wallet.dat-journal", ".rbw-state"] {
+    for name in ["wallet.dat", "wallet.dat-journal"] {
         std::fs::copy(wallet.join(name), moved.wallet().join(name)).unwrap();
     }
     let error = open(&moved.wallet()).unwrap_err();
     assert_eq!(error.rail, Some(Rail::Journal));
-    std::fs::remove_file(moved.wallet().join(".rbw-state")).unwrap();
+    // The marker of the other place, and then one that says it is of this place: the file is another one.
+    let theirs = sidecar(&moved.wallet());
+    std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+    std::fs::copy(sidecar(&wallet), &theirs).unwrap();
     let error = open(&moved.wallet()).unwrap_err();
     assert_eq!(error.rail, Some(Rail::Journal));
+    std::fs::remove_file(&theirs).unwrap();
+    // A wallet that was put in the place of ours is not ours.
+    let kept = dir.0.join("kept.dat");
+    std::fs::rename(&file, &kept).unwrap();
+    std::fs::copy(&kept, &file).unwrap();
+    let error = open(&wallet).unwrap_err();
+    assert_eq!(error.rail, Some(Rail::Journal));
+    std::fs::rename(&kept, &file).unwrap();
     assert_eq!(
         std::fs::read(moved.wallet().join("wallet.dat")).unwrap(),
         torn
