@@ -25,6 +25,7 @@ members = [
     "crates/rbw-script",
     "crates/rbw-testkit",
     "crates/rbw-util",
+    "crates/rbw-walletdb",
     "crates/rbw-worker",
 ]
 exclude = ["gui", "fuzz"]
@@ -69,8 +70,15 @@ bitcoin_hashes = { version = "=1.2.0", default-features = false }
 # Safe system calls std lacks, with no unsafe code of ours. Each crate selects its own features: the launcher the
 # POSIX fcntl lock on Core's `.lock` files and umask (`fs`, `process`) and getrandom(2) for the RPC credentials
 # (`rand`); the edge poll(2) and the listener's socket options for its port of Core's HTTP server (`event`, `net`);
-# the node link a connect to a unix socket with a time limit (`net`).
+# the node link a connect to a unix socket with a time limit (`net`); the wallet file statfs(2) (`fs`), getrandom(2)
+# for a temporary file's name (`rand`) and uname(2) for the host name in its open marker (`system`).
 rustix = { version = "=1.1.6", default-features = false, features = ["std"] }
+# SQLite, for `wallet.dat` (rbw-walletdb): `bundled` compiles SQLite 3.53.2 from the source inside `libsqlite3-sys`
+# with `cc`, offline, and never looks for the system's library; `backup` is the backup API `backupwallet` uses. The
+# compile options are ours (`tools/sqlite-flags.sh`), and the crate refuses to run without them. `libsqlite3-sys`'
+# default feature, which rusqlite leaves on, names `pkg-config` and `vcpkg` as build dependencies: cargo builds them
+# with the build script, where a bundled build does not call them, and links them into nothing.
+rusqlite = { version = "=0.40.2", default-features = false, features = ["bundled", "backup"] }
 # libsecp256k1 with a safe interface (rbw-keys): the C library Core signs and verifies with, built by `cc` from the
 # source inside `secp256k1-sys`, offline. `std` is the per-thread context, `recovery` the compact signatures of
 # message signing. No random numbers, no hashes of its own: `std` names `rand` through a weak feature, which puts

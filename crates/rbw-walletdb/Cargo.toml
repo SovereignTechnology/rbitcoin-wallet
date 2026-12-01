@@ -1,0 +1,27 @@
+[package]
+name = "rbw-walletdb"
+description = "Bitcoin Core's SQLite wallet file, read and written as Core does"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Hex of the dump file and number parsing.
+rbw-coreutil.workspace = true
+# The serialization, transactions, public and private keys a record holds.
+rbw-keys.workspace = true
+# SQLite itself (bundled).
+rusqlite.workspace = true
+# statfs(2) for the filesystem rule, uname(2) for the open marker, getrandom(2) for a temporary file's name.
+rustix = { workspace = true, features = ["fs", "process", "rand", "system"] }
+# Wiping the buffers a private key passes through.
+zeroize.workspace = true
+
+[dev-dependencies]
+# The measured answers of Core 32.1 (conformance/probes).
+rbw-json.workspace = true
