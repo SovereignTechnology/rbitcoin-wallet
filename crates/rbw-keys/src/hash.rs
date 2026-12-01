@@ -1,7 +1,8 @@
 //! The hashes Core computes: `Hash`, `Hash160`, `HashWriter`, `TaggedHash`, `BIP32Hash`.
 
 use bitcoin_hashes::{
-    HashEngine as _, HmacEngine, hash160 as hash160_impl, sha256 as sha256_impl, sha512,
+    HashEngine as _, HmacEngine, hash160 as hash160_impl, ripemd160 as ripemd160_impl,
+    sha256 as sha256_impl, sha512,
 };
 use zeroize::Zeroizing;
 
@@ -20,6 +21,12 @@ pub fn hash256(data: &[u8]) -> [u8; 32] {
 /// RIPEMD-160 of SHA-256: `Hash160` (`core:src/hash.h:100-105`), the hash of keys and scripts in addresses.
 pub fn hash160(data: &[u8]) -> [u8; 20] {
     hash160_impl::Hash::hash(data).to_byte_array()
+}
+
+/// One RIPEMD-160: `RIPEMD160` (`core:src/hash.h:229-235`). Of the program of a P2WSH output it is the `CScriptID` of the
+/// witness script, as that program is the script's SHA-256.
+pub fn ripemd160(data: &[u8]) -> [u8; 20] {
+    ripemd160_impl::Hash::hash(data).to_byte_array()
 }
 
 /// `HashWriter` (`core:src/hash.h:108-154`): a stream that hashes what is written to it.
@@ -110,6 +117,11 @@ mod tests {
             hex_str(&hash160(b"")),
             "b472a266d0bd89c13706a4132ccfb16f7c3b9fcb"
         );
+        assert_eq!(
+            hex_str(&ripemd160(b"")),
+            "9c1185a5c5e9fc54612808977ee8f548b2258d31"
+        );
+        assert_eq!(ripemd160(&sha256(b"abc")), hash160(b"abc"));
         // RFC 4231 test case 2.
         assert_eq!(
             hex_str(&*hmac_sha512(

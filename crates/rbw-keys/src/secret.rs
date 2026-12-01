@@ -42,12 +42,14 @@ impl PartialEq for SecretBytes {
 
 impl Eq for SecretBytes {}
 
-/// Text that is a private key: a WIF key, an extended private key. The rules of [`SecretBytes`].
+/// Text that is a private key or is handled as one: a WIF key, an extended key, a descriptor. The rules of
+/// [`SecretBytes`].
 #[derive(Clone)]
 pub struct SecretString(Zeroizing<String>);
 
 impl SecretString {
-    pub(crate) fn new(text: Zeroizing<String>) -> Self {
+    /// Wraps the text. It is wiped with the value; an earlier copy of it is not.
+    pub fn new(text: Zeroizing<String>) -> Self {
         Self(text)
     }
 

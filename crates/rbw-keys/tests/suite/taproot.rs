@@ -1,7 +1,7 @@
 //! `bip341_wallet_vectors.json`, and `compute_tapbranch` and `compute_tapleaf` of `core:src/test/script_tests.cpp:1706-1722`.
 //!
-//! Core builds the trees with `TaprootBuilder`, which is not ported; here each root and each control block is computed
-//! from the leaves. Its check of the five single hashes is made through the signature hashes they are part of.
+//! Core builds the trees with `TaprootBuilder`, which is in `rbw-descriptor` and is tested there; here each root and each
+//! control block is computed from the leaves. Its check of the five single hashes is made through the signature hashes they are part of.
 
 use rbw_coreutil::hex_str;
 use rbw_json::Value;

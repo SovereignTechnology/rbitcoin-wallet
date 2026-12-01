@@ -11,6 +11,7 @@
 //! | [`transaction`] | `CMutableTransaction`, `DecodeHexTx` |
 //! | [`signmessage`] | `MessageSign`, `MessageVerify` (`core:src/common/signmessage.cpp`) |
 //! | [`sighash`], [`taproot`] | `SignatureHash`, `SignatureHashSchnorr`, `ComputeTaprootMerkleRoot` |
+//! | [`musig`] | the aggregate key of a set of keys and its BIP328 extended key (`core:src/musig.cpp`) |
 //! | [`ecdsa_der`] | `ecdsa_signature_parse_der_lax`, `IsValidSignatureEncoding` |
 //! | [`amount`], [`hash`], [`serialize`] | what those are built on |
 //!
@@ -54,6 +55,7 @@ pub mod hash;
 pub mod key;
 pub mod key_io;
 pub mod keypath;
+pub mod musig;
 pub mod opcode;
 pub mod params;
 pub mod pubkey;

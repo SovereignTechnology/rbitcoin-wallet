@@ -2,7 +2,7 @@
 //! interpreter: `script_FindAndDelete`, `script_HasValidOps`, `script_IsPushOnly_on_invalid_scripts` and
 //! `script_CheckMinimalPush_boundary`.
 //!
-//! `script_standard_taproot_builder` is not ported (there is no `TaprootBuilder` yet, a descriptor part); the vectors of
+//! `script_standard_taproot_builder` is in `rbw-descriptor`, which has `TaprootBuilder`; the vectors of
 //! `bip341_spk_test_vectors` are in `taproot.rs`.
 
 use rbw_keys::destination::{ANCHOR_BYTES, WitnessUnknown};

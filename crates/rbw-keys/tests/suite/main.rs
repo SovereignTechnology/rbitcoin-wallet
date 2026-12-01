@@ -8,6 +8,7 @@ mod amounts;
 mod base58;
 mod bech32;
 mod bip32;
+mod bip328;
 mod key_io;
 mod keys;
 mod properties;
