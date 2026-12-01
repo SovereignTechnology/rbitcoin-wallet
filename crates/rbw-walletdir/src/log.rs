@@ -56,11 +56,13 @@ impl Log {
         Self::new(|_| ())
     }
 
-    pub(crate) fn line(&self, line: LogLine) {
+    /// Logs this line.
+    pub fn line(&self, line: LogLine) {
         (self.0)(line);
     }
 
-    pub(crate) fn warning(&self, text: impl Into<String>) {
+    /// Logs a warning.
+    pub fn warning(&self, text: impl Into<String>) {
         (self.0)(LogLine {
             level: Level::Warning,
             text: text.into(),
@@ -68,7 +70,8 @@ impl Log {
         });
     }
 
-    pub(crate) fn info(&self, text: impl Into<String>) {
+    /// Logs a line.
+    pub fn info(&self, text: impl Into<String>) {
         (self.0)(LogLine {
             level: Level::Info,
             text: text.into(),
@@ -76,7 +79,8 @@ impl Log {
         });
     }
 
-    pub(crate) fn private(&self, text: impl Into<String>) {
+    /// Logs a line that has record data in it.
+    pub fn private(&self, text: impl Into<String>) {
         (self.0)(LogLine {
             level: Level::Info,
             text: text.into(),

@@ -1,27 +1,37 @@
-//! The parts of `std::filesystem::path` the directory rules need, and how Core puts a path into a text.
+//! The parts of `std::filesystem::path` the directory rules need, and how Core puts a path and a system's error into a text.
 
 use std::ffi::OsStr;
+use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 /// `fs::PathToString`: the path's bytes. A text of ours is UTF-8: bytes that are not are replaced.
-pub(crate) fn path_text(path: &Path) -> String {
+pub fn path_text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
+/// The system's text for an error, as `std::error_code::message` has it.
+pub fn os_text(error: &io::Error) -> String {
+    let text = error.to_string();
+    match (error.raw_os_error(), text.rfind(" (os error ")) {
+        (Some(_), Some(end)) => text.get(..end).unwrap_or(&text).to_owned(),
+        _ => text,
+    }
+}
+
 /// The path of these bytes.
-pub(crate) fn path_of(bytes: &[u8]) -> PathBuf {
+pub fn path_of(bytes: &[u8]) -> PathBuf {
     PathBuf::from(OsStr::from_bytes(bytes))
 }
 
 /// The bytes of a path.
-pub(crate) fn path_bytes(path: &Path) -> &[u8] {
+pub fn path_bytes(path: &Path) -> &[u8] {
     path.as_os_str().as_bytes()
 }
 
 /// `base / path` of `std::filesystem`: an absolute `path` replaces `base`, and an empty one leaves it as it is
 /// (`fsbridge::AbsPathJoin`, `core:src/util/fs.cpp:32-36`).
-pub(crate) fn abs_path_join(base: &Path, path: &Path) -> PathBuf {
+pub fn abs_path_join(base: &Path, path: &Path) -> PathBuf {
     if path.as_os_str().is_empty() {
         base.to_path_buf()
     } else {
@@ -30,7 +40,7 @@ pub(crate) fn abs_path_join(base: &Path, path: &Path) -> PathBuf {
 }
 
 /// `fs::quoted` (`core:src/util/fs.h:104`): between double quotes, `&` before every `"` and `&`.
-pub(crate) fn quoted(text: &str) -> String {
+pub fn quoted(text: &str) -> String {
     let mut out = String::with_capacity(text.len().saturating_add(2));
     out.push('"');
     for c in text.chars() {
@@ -45,7 +55,7 @@ pub(crate) fn quoted(text: &str) -> String {
 
 /// `std::filesystem::path::lexically_normal` for a POSIX path. The same function is in `rbw-args`, which the wallet
 /// process does not link.
-pub(crate) fn lexically_normal(path: &[u8]) -> Vec<u8> {
+pub fn lexically_normal(path: &[u8]) -> Vec<u8> {
     if path.is_empty() {
         return Vec::new();
     }
@@ -96,7 +106,7 @@ pub(crate) fn lexically_normal(path: &[u8]) -> Vec<u8> {
 
 /// What two `std::filesystem` paths are compared by: whether there is a root, and the elements. `a//b` is `a/b`, and
 /// `a/` has an empty element at its end.
-pub(crate) fn elements(path: &[u8]) -> (bool, Vec<&[u8]>) {
+pub fn elements(path: &[u8]) -> (bool, Vec<&[u8]>) {
     let root = path.first() == Some(&b'/');
     let mut out: Vec<&[u8]> = path
         .split(|&b| b == b'/')
@@ -109,7 +119,7 @@ pub(crate) fn elements(path: &[u8]) -> (bool, Vec<&[u8]>) {
 }
 
 /// `path::extension() != ".bak"`, negated: the name ends in `.bak` and is more than that.
-pub(crate) fn has_bak_extension(name: &OsStr) -> bool {
+pub fn has_bak_extension(name: &OsStr) -> bool {
     let name = name.as_bytes();
     name.len() > 4 && name.ends_with(b".bak")
 }

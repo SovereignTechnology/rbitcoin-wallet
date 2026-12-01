@@ -34,19 +34,18 @@ use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, Statement};
 use rustix::fs::{Mode, OFlags};
 
+use crate::dir::DATA_FILE;
 use crate::error::{DatabaseError, DatabaseStatus, Rail};
 use crate::files::{FileId, Registration, open_files};
 use crate::log::Log;
 use crate::network::MessageStart;
-use crate::path::path_text;
+use crate::path::{os_text, path_text};
 
 /// `WALLET_SCHEMA_VERSION` (`core:src/wallet/sqlite.cpp:27`).
 pub const WALLET_SCHEMA_VERSION: i32 = 0;
 /// The one table, as Core creates it (`core:src/wallet/sqlite.cpp:333`).
 pub const CREATE_TABLE: &str =
     "CREATE TABLE main(key BLOB PRIMARY KEY NOT NULL, value BLOB NOT NULL)";
-/// The name of the data file in a wallet's directory (`core:src/wallet/db.cpp:89-92`).
-pub const DATA_FILE: &str = "wallet.dat";
 /// The name of the rollback journal beside it (`core:src/wallet/sqlite.h:159-165`).
 pub const JOURNAL_FILE: &str = "wallet.dat-journal";
 
@@ -82,15 +81,6 @@ fn code(error: &rusqlite::Error) -> i32 {
     error
         .sqlite_error()
         .map_or(rusqlite::ffi::SQLITE_ERROR, |e| e.extended_code)
-}
-
-/// The system's text for an error, as `std::error_code::message` has it.
-pub(crate) fn os_text(error: &io::Error) -> String {
-    let text = error.to_string();
-    match (error.raw_os_error(), text.rfind(" (os error ")) {
-        (Some(_), Some(end)) => text.get(..end).unwrap_or(&text).to_owned(),
-        _ => text,
-    }
 }
 
 #[cfg(test)]

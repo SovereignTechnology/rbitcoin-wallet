@@ -14,13 +14,14 @@ use crate::files::{PlainError, read_plain};
 use crate::log::Log;
 use crate::network::MessageStart;
 use crate::path::{
-    abs_path_join, elements, has_bak_extension, lexically_normal, path_bytes, path_of, path_text,
-    quoted,
+    abs_path_join, elements, has_bak_extension, lexically_normal, os_text, path_bytes, path_of,
+    path_text, quoted,
 };
-use crate::sqlite::{DATA_FILE, os_text};
 
+/// The name of the data file in a wallet's directory (`core:src/wallet/db.cpp:89-92`).
+pub const DATA_FILE: &str = "wallet.dat";
 /// The 16 bytes a SQLite file begins with.
-pub(crate) const SQLITE_MAGIC: &[u8; 16] = b"SQLite format 3\0";
+pub const SQLITE_MAGIC: &[u8; 16] = b"SQLite format 3\0";
 
 /// `VerifyWallets`' check of `-walletdir` (`core:src/wallet/load.cpp:31-50`): the canonical path, or the text of the error.
 pub fn verify_wallet_dir(wallet_dir: &Path) -> Result<PathBuf, String> {
@@ -368,7 +369,8 @@ impl Default for DatabaseOptions {
 }
 
 /// The part of `MakeDatabase` (`core:src/wallet/walletdb.cpp:1329-1383`) before anything is opened. `true` when there is a wallet.
-pub(crate) fn examine(
+/// After [`get_wallet_path`] this is all of `MakeWalletDatabase` (`core:src/wallet/wallet.cpp:2996-3004`) that needs no SQLite.
+pub fn examine(
     path: &Path,
     options: &DatabaseOptions,
     network: MessageStart,

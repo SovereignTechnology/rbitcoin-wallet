@@ -5,7 +5,8 @@
 //! * [`wallet_batch`]: Core's `WalletBatch`, which writes them.
 //! * [`load`]: Core's `LoadWallet`, and the writes Core makes after it.
 //! * [`rails`]: how a wallet is opened and closed: the sidecar, the journal rule, the copy and its audit.
-//! * [`dir`]: the names of wallets, and the walk over a wallet directory.
+//! * [`dir`], [`error`], [`log`], [`network`]: `rbw-walletdir`, which has no SQLite: the names of wallets, the walk over a wallet
+//!   directory, the refusals, and where log lines go.
 //! * [`dump`]: the file format of `bitcoin-wallet dump` and `createfromdump`.
 //!
 //! The library has no threads, no log and no descriptors. What parses descriptors is the caller's
@@ -13,18 +14,14 @@
 //!
 //! The SQLite inside is built with the flags of `tools/sqlite-flags.sh`; without them nothing is opened
 //! ([`sqlite::check_build`]). Nothing here may open a `wallet.dat` through `std` while a connection has it (WF-177): see
-//! the module `files`.
+//! `rbw_walletdir::files`.
 
 mod codec;
-pub mod dir;
+#[cfg(test)]
+mod dir_tests;
 pub mod dump;
-pub mod error;
-mod files;
 pub mod flags;
 pub mod load;
-pub mod log;
-pub mod network;
-mod path;
 pub mod rails;
 pub mod records;
 pub mod sqlite;
@@ -34,3 +31,6 @@ pub mod wallet_batch;
 pub mod wallet_tx;
 
 pub use codec::DecodeError;
+pub use rbw_walletdir::{dir, error, log, network};
+
+use rbw_walletdir::{files, path};

@@ -15,6 +15,8 @@ workspace = true
 rbw-coreutil.workspace = true
 # The serialization, transactions, public and private keys a record holds.
 rbw-keys.workspace = true
+# Names, the wallet directory, refusals: what needs no SQLite.
+rbw-walletdir.workspace = true
 # SQLite itself (bundled).
 rusqlite.workspace = true
 # statfs(2) for the filesystem rule, uname(2) for the open marker, getrandom(2) for a temporary file's name.

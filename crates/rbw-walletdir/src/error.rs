@@ -73,7 +73,7 @@ impl DbErrors {
     }
 
     /// The text for the user, `None` for `LOAD_OK`. `wallet_file` is the path of `wallet.dat`
-    /// ([`crate::sqlite::Database::file_name`]), `client_name` is Core's `CLIENT_NAME`.
+    /// (`Database::file_name` of `rbw-walletdb`), `client_name` is Core's `CLIENT_NAME`.
     pub fn message(self, wallet_file: &str, client_name: &str) -> Option<LoadMessage> {
         use LoadMessage::{Error, Warning};
         Some(match self {
@@ -143,7 +143,7 @@ pub struct DatabaseError {
 
 impl DatabaseError {
     /// A refusal Core makes too.
-    pub(crate) fn core(status: DatabaseStatus, text: impl Into<String>) -> Self {
+    pub fn core(status: DatabaseStatus, text: impl Into<String>) -> Self {
         Self {
             status,
             text: text.into(),
@@ -152,12 +152,12 @@ impl DatabaseError {
     }
 
     /// What `MakeSQLiteDatabase` makes of a `runtime_error` (`core:src/wallet/sqlite.cpp:717-721`).
-    pub(crate) fn load(text: impl Into<String>) -> Self {
+    pub fn load(text: impl Into<String>) -> Self {
         Self::core(DatabaseStatus::FailedLoad, text)
     }
 
     /// A refusal of ours.
-    pub(crate) fn rail(rail: Rail, text: impl Into<String>) -> Self {
+    pub fn rail(rail: Rail, text: impl Into<String>) -> Self {
         Self {
             status: DatabaseStatus::FailedVerify,
             text: text.into(),

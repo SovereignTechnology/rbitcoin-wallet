@@ -428,9 +428,18 @@ dependencies = [
  "rbw-coreutil",
  "rbw-json",
  "rbw-keys",
+ "rbw-walletdir",
  "rusqlite",
  "rustix",
  "zeroize",
+]
+
+[[package]]
+name = "rbw-walletdir"
+version = "0.0.1"
+dependencies = [
+ "bitcoin_hashes",
+ "rustix",
 ]
 
 [[package]]

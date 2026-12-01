@@ -2,21 +2,16 @@ use std::collections::BTreeSet;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
 use super::*;
-use crate::rails::make_database;
-use crate::testing::{Lines, TempDir, rails, settings};
+use crate::files::{FileId, open_files};
+use crate::testing::{Lines, TempDir};
 
-/// A wallet with nothing in it.
-fn make(dir: &TempDir, path: &Path) {
-    make_database(
-        path,
-        &DatabaseOptions::default(),
-        &rails(dir),
-        settings(&Lines::default()),
-        None,
-    )
-    .expect("create")
-    .close()
-    .expect("close");
+/// What passes for a wallet here: the directory, and the first bytes of a wallet file.
+fn make(path: &Path) {
+    fs::create_dir_all(path).expect("mkdir");
+    let mut bytes = vec![0; 512];
+    bytes[..16].copy_from_slice(SQLITE_MAGIC);
+    bytes[68..72].copy_from_slice(&MessageStart::REGTEST.0);
+    fs::write(path.join(DATA_FILE), bytes).expect("write");
 }
 
 /// `init_tests.cpp`, and the texts of `wallet_multiwallet.py`.
@@ -141,7 +136,6 @@ fn core_wallet_names() {
 #[test]
 fn core_databases_are_listed() {
     let dir = TempDir::new("list");
-    let other = TempDir::new("list-other");
     let wallets = dir.path();
     let lines = Lines::default();
     let list = || -> BTreeSet<(String, String)> {
@@ -158,7 +152,7 @@ fn core_databases_are_listed() {
     };
     assert!(list().is_empty());
     for name in ["w1", "sub/w5", "w7"] {
-        make(&other, &wallets.join(name));
+        make(&wallets.join(name));
     }
     symlink("w7", wallets.join("w7_symlink")).expect("symlink");
     symlink("..", wallets.join("recursive_dir_symlink")).expect("symlink");
@@ -186,30 +180,21 @@ fn core_databases_are_listed() {
     );
 
     // The default wallet is the one with no name.
-    make(&other, wallets);
+    make(wallets);
     let with_default = names(&["", "w1", "sub/w5", "w7", "w7_symlink"]);
     assert_eq!(list(), with_default);
 
-    // While a wallet is open it is listed, and the lock stays: nothing opens the file (WF-004).
-    let open = make_database(
-        &wallets.join("w1"),
-        &DatabaseOptions::default(),
-        &rails(&other),
-        settings(&lines),
-        None,
-    )
-    .expect("open");
-    lines.take();
+    // A file that a connection of this process has is a wallet, and is not opened (WF-004): it is not read either.
+    let file = wallets.join("w1").join(DATA_FILE);
+    fs::write(&file, b"").expect("write");
+    let id = FileId::at(&file).expect("stat").expect("there");
+    let registration = open_files().register(id).expect("first");
     assert_eq!(list(), with_default);
-    assert!(
-        is_sqlite_file(
-            &wallets.join("w1/wallet.dat"),
-            MessageStart::REGTEST,
-            &lines.log()
-        )
-        .expect("looks")
-    );
-    open.close().expect("close");
+    assert!(is_sqlite_file(&file, MessageStart::REGTEST, &lines.log()).expect("looks"));
+    assert!(!is_bdb_file(&file, &lines.log()).expect("looks"));
+    drop(registration);
+    assert_eq!(list().len(), with_default.len() - 1);
+    make(&wallets.join("w1"));
 
     // `test_scanning_symlink_levels`.
     fs::create_dir(wallets.join("self_walletdat_symlink")).expect("mkdir");
@@ -331,102 +316,51 @@ fn formats() {
     assert!(!is_bdb_file(&pipe, &lines.log()).expect("looks"));
 }
 
-/// Each status and text of `MakeDatabase`.
+/// What `MakeDatabase` says before anything is opened. The rest of its texts are tested in `rbw-walletdb`.
 #[test]
-fn make_database_statuses() {
-    let dir = TempDir::new("make");
-    let other = TempDir::new("make-other");
-    let open = |path: &Path, require_existing: bool, require_create: bool| {
+fn examined() {
+    let dir = TempDir::new("examine");
+    let look = |path: &Path, require_existing: bool, require_create: bool| {
         let options = DatabaseOptions {
             require_existing,
             require_create,
             verify: true,
         };
-        make_database(
-            path,
-            &options,
-            &rails(&other),
-            settings(&Lines::default()),
-            None,
-        )
-        .map(|w| w.close().expect("close"))
-        .map_err(|e| (e.status, e.text))
+        examine(path, &options, MessageStart::REGTEST, &Log::none()).map_err(|e| (e.status, e.text))
     };
-    let path = dir.path().join("wallets");
-    let shown = path_text(&path);
+    let path = dir.path().join("w");
+    assert_eq!(look(&path, false, false), Ok(false));
+    assert_eq!(look(&path, false, true), Ok(false));
     assert_eq!(
-        open(&path, true, false),
-        Err((
-            DatabaseStatus::FailedNotFound,
-            format!("Failed to load database path '{shown}'. Path does not exist.")
-        ))
+        look(&path, true, false).expect_err("none").0,
+        DatabaseStatus::FailedNotFound
     );
-    assert!(!path.exists());
     fs::create_dir(&path).expect("mkdir");
+    assert_eq!(look(&path, false, true), Ok(false));
     assert_eq!(
-        open(&path, true, false),
-        Err((
-            DatabaseStatus::FailedBadFormat,
-            format!("Failed to load database path '{shown}'. Data is not in recognized format.")
-        ))
+        look(&path, true, false).expect_err("empty").0,
+        DatabaseStatus::FailedBadFormat
     );
-    assert_eq!(fs::read_dir(&path).expect("list").count(), 0);
-    assert_eq!(open(&path, false, true), Ok(()));
+    make(&path);
+    assert_eq!(look(&path, true, false), Ok(true));
+    assert_eq!(look(&path, false, false), Ok(true));
     assert_eq!(
-        open(&path, false, true),
-        Err((
-            DatabaseStatus::FailedAlreadyExists,
-            format!("Failed to create database path '{shown}'. Database already exists.")
-        ))
+        look(&path, false, true).expect_err("there").0,
+        DatabaseStatus::FailedAlreadyExists
     );
-    assert_eq!(open(&path, true, false), Ok(()));
-    assert_eq!(open(&path, false, false), Ok(()));
-
-    let legacy = dir.path().join("legacy");
-    fs::create_dir(&legacy).expect("mkdir");
-    let mut bytes = vec![0; 4096];
-    bytes[12..16].copy_from_slice(&[0x62, 0x31, 0x05, 0x00]);
-    fs::write(legacy.join(DATA_FILE), &bytes).expect("write");
-    for require_create in [false, true] {
-        let (status, text) = open(&legacy, false, require_create).expect_err("legacy");
-        let shown = path_text(&legacy);
-        if require_create {
-            assert_eq!(status, DatabaseStatus::FailedAlreadyExists);
-        } else {
-            assert_eq!(
-                (status, text),
-                (
-                    DatabaseStatus::FailedLegacyDisabled,
-                    format!(
-                        "Failed to open database path '{shown}'. The wallet appears to be a Legacy wallet, please use the wallet migration tool (migratewallet RPC or the GUI option)."
-                    )
-                )
-            );
-        }
-    }
-    // A legacy wallet by the name of its file, and a file that is both.
-    let file = dir.path().join("old.dat");
-    fs::write(&file, &bytes).expect("write");
-    let error = open(&file, true, false).expect_err("legacy");
-    assert_eq!(error.0, DatabaseStatus::FailedLegacyDisabled);
-    bytes[..12].copy_from_slice(&SQLITE_MAGIC[..12]);
+    // The two magic numbers overlap, and below a file there is nothing: no path is ambiguous, unless it changes meanwhile.
+    let mut both = vec![0; 4096];
+    both[..16].copy_from_slice(SQLITE_MAGIC);
+    both[12..16].copy_from_slice(&[0x62, 0x31, 0x05, 0x00]);
+    both[68..72].copy_from_slice(&MessageStart::REGTEST.0);
+    fs::write(path.join(DATA_FILE), &both).expect("write");
     assert_eq!(
-        open(&path.join("wallet.dat/x"), true, false).expect_err("below a file"),
-        (
-            DatabaseStatus::FailedNotFound,
-            format!("Failed to load database path '{shown}/wallet.dat/x'. Path does not exist.")
-        )
+        look(&path, false, true).expect_err("legacy").0,
+        DatabaseStatus::FailedAlreadyExists
     );
-    // `w8/bad` of `test_creation`.
-    let below = file.join("bad");
-    let (status, text) = open(&below, false, true).expect_err("below a file");
-    assert_eq!(status, DatabaseStatus::FailedLoad);
     assert_eq!(
-        text,
-        format!(
-            "filesystem error: cannot create directories: Not a directory [{}]",
-            path_text(&below)
-        )
+        look(&path, true, false).expect_err("legacy").0,
+        DatabaseStatus::FailedLegacyDisabled
     );
 }
 

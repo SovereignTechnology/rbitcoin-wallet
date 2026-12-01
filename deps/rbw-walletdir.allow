@@ -1,0 +1,10 @@
+# The crates behind `rbw-walletdir`, which the launcher links and which must not have SQLite in it (spec/06 SE-061, spec/07
+# LA-202), checked by tools/check-deps.sh against `cargo tree -e normal -p rbw-walletdir`. No third-party crate is here that
+# the launcher does not link already; `deps/rbw-launcher.allow` says what each of them is for.
+bitcoin-consensus-encoding
+bitcoin-internals
+bitcoin_hashes
+bitflags
+linux-raw-sys
+rbw-walletdir
+rustix

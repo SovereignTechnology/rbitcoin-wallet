@@ -26,6 +26,7 @@ members = [
     "crates/rbw-testkit",
     "crates/rbw-util",
     "crates/rbw-walletdb",
+    "crates/rbw-walletdir",
     "crates/rbw-worker",
 ]
 exclude = ["gui", "fuzz"]
@@ -59,6 +60,7 @@ rbw-rpc-util = { path = "crates/rbw-rpc-util" }
 rbw-script = { path = "crates/rbw-script" }
 rbw-testkit = { path = "crates/rbw-testkit" }
 rbw-util = { path = "crates/rbw-util" }
+rbw-walletdir = { path = "crates/rbw-walletdir" }
 rbw-worker = { path = "crates/rbw-worker" }
 
 # SHA-256 for the hash oracles of Core's settings-merge tests (rbw-args and rbw-launcher-core, tests only),
@@ -66,12 +68,14 @@ rbw-worker = { path = "crates/rbw-worker" }
 # for the launcher's salted `-rpcuser`/`-rpcpassword` entry (rbw-launcher-core); double SHA-256 for block hashes
 # and txids (rbw-chainlink); the hashes of keys, addresses, transactions and BIP32 (rbw-keys); OP_SHA1 and OP_RIPEMD160
 # (rbw-script).
+# and txids (rbw-chain); the message start of a signet (rbw-walletdir); the hashes of keys, addresses, transactions and BIP32 (rbw-keys).
 bitcoin_hashes = { version = "=1.2.0", default-features = false }
 # Safe system calls std lacks, with no unsafe code of ours. Each crate selects its own features: the launcher the
 # POSIX fcntl lock on Core's `.lock` files and umask (`fs`, `process`) and getrandom(2) for the RPC credentials
 # (`rand`); the edge poll(2) and the listener's socket options for its port of Core's HTTP server (`event`, `net`);
-# the node link a connect to a unix socket with a time limit (`net`); the wallet file statfs(2) (`fs`), getrandom(2)
-# for a temporary file's name (`rand`) and uname(2) for the host name in its open marker (`system`).
+# the node link a connect to a unix socket with a time limit (`net`); the wallet file statfs(2) (`fs`), the question
+# whether another process has a lock (`process`), getrandom(2) for a temporary file's name (`rand`) and uname(2) for
+# the host name in its open marker (`system`).
 rustix = { version = "=1.1.6", default-features = false, features = ["std"] }
 # SQLite, for `wallet.dat` (rbw-walletdb): `bundled` compiles SQLite 3.53.2 from the source inside `libsqlite3-sys`
 # with `cc`, offline, and never looks for the system's library; `backup` is the backup API `backupwallet` uses. The

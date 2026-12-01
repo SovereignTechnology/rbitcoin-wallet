@@ -1,0 +1,17 @@
+[package]
+name = "rbw-walletdir"
+description = "The names of wallets and the wallet directory, and what a wallet file's refusals are, without SQLite"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Double SHA-256, for the message start of a signet, with no feature on.
+bitcoin_hashes.workspace = true
+# Opening a file that can be a pipe without waiting (`fs`), and asking for a lock of another process (`process`).
+rustix = { workspace = true, features = ["fs", "process"] }

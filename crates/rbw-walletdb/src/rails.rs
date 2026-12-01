@@ -25,16 +25,16 @@ use rusqlite::{Connection, OpenFlags};
 use rustix::fs::{Mode, OFlags};
 use zeroize::Zeroizing;
 
-use crate::dir::{DatabaseOptions, SQLITE_MAGIC, examine};
+use crate::dir::{DATA_FILE, DatabaseOptions, SQLITE_MAGIC, examine};
 use crate::dump::records_hash;
 use crate::error::{DatabaseError, DatabaseStatus, DbErrors, LoadMessage, Rail};
 use crate::files::{FileId, PlainError, is_locked, open_files, read_plain};
 use crate::load::{DescriptorCheck, LoadOptions, load_wallet};
 use crate::log::{Log, LogLine};
-use crate::path::path_text;
+use crate::path::{os_text, path_text};
 use crate::sqlite::{
-    DATA_FILE, Database, JOURNAL_FILE, OpenMode, ScanError, Settings, check_application_id,
-    check_schema_version, os_text, try_create_directories,
+    Database, JOURNAL_FILE, OpenMode, ScanError, Settings, check_application_id,
+    check_schema_version, try_create_directories,
 };
 use crate::wallet_batch::WalletBatch;
 
