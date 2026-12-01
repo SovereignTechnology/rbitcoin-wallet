@@ -12,11 +12,14 @@
 //! | [`signmessage`] | `MessageSign`, `MessageVerify` (`core:src/common/signmessage.cpp`) |
 //! | [`sighash`], [`taproot`] | `SignatureHash`, `SignatureHashSchnorr`, `ComputeTaprootMerkleRoot` |
 //! | [`musig`] | the aggregate key of a set of keys and its BIP328 extended key (`core:src/musig.cpp`) |
+//! | [`taproot_builder`] | `TaprootBuilder`, `TaprootSpendData` (`core:src/script/signingprovider.h`) |
+//! | [`signature_data`] | `SignatureData`, the state of signing one input (`core:src/script/sign.h`) |
 //! | [`ecdsa_der`] | `ecdsa_signature_parse_der_lax`, `IsValidSignatureEncoding` |
 //! | [`amount`], [`hash`], [`serialize`] | what those are built on |
 //!
-//! Not here: the script interpreter, descriptors, PSBT, and every RPC. The library does no input or output and reads
-//! no clock, no environment and no random numbers: where Core draws random bytes, the caller passes them.
+//! Not here: the script interpreter, descriptors, PSBT (the crate `rbw-psbt`), and every RPC. The library does no input
+//! or output and reads no clock, no environment and no random numbers: where Core draws random bytes, the caller passes
+//! them.
 //!
 //! Source locations are written `core:src/key.cpp:210`: a path and line in the v32.1 tree.
 //!
@@ -63,9 +66,11 @@ pub mod script;
 mod secret;
 pub mod serialize;
 pub mod sighash;
+pub mod signature_data;
 pub mod signmessage;
 pub mod solver;
 pub mod taproot;
+pub mod taproot_builder;
 pub mod transaction;
 
 pub use bip32::{ChainCode, ExtKey, ExtPubKey, KeyOriginInfo, derive_ext_key};

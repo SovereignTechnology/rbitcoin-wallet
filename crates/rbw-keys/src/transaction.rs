@@ -196,7 +196,8 @@ impl TxOut {
         write_bytes(sink, self.script_pub_key.as_bytes());
     }
 
-    fn unserialize(reader: &mut Reader<'_>) -> Result<Self, DeserializeError> {
+    /// Reads what [`TxOut::serialize`] writes.
+    pub fn unserialize(reader: &mut Reader<'_>) -> Result<Self, DeserializeError> {
         Ok(Self {
             value: reader.i64()?,
             script_pub_key: reader.bytes()?.into(),

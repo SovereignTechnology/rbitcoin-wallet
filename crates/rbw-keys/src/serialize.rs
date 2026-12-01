@@ -46,7 +46,7 @@ pub fn write_compact_size(sink: &mut impl Sink, size: u64) {
 }
 
 /// The length of a slice as the number `WriteCompactSize` takes.
-pub(crate) fn write_length(sink: &mut impl Sink, len: usize) {
+pub fn write_length(sink: &mut impl Sink, len: usize) {
     // A `usize` is at most 64 bits on every platform Rust has; the fallback is never reached.
     write_compact_size(sink, u64::try_from(len).unwrap_or(u64::MAX));
 }
