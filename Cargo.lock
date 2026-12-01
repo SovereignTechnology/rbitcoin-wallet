@@ -81,6 +81,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rbw-edge-conformance"
+version = "0.0.1"
+dependencies = [
+ "rbw-edge-core",
+]
+
+[[package]]
 name = "rbw-edge-core"
 version = "0.0.1"
 dependencies = [
@@ -116,6 +123,21 @@ name = "rbw-launcher"
 version = "0.0.1"
 dependencies = [
  "rbw-coreutil",
+ "rbw-edge-core",
+ "rbw-http",
+ "rbw-ipc",
+ "rbw-launcher-core",
+ "rbw-testkit",
+ "rustix",
+]
+
+[[package]]
+name = "rbw-launcher-conformance"
+version = "0.0.1"
+dependencies = [
+ "rbw-args",
+ "rbw-coreutil",
+ "rbw-edge-conformance",
  "rbw-edge-core",
  "rbw-http",
  "rbw-ipc",

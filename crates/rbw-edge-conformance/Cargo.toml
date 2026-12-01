@@ -1,0 +1,24 @@
+[package]
+name = "rbw-edge-conformance"
+description = "The conformance build of the edge, for Bitcoin Core's functional tests; never released"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+# The hooks are a library as well, so that the conformance launcher's tests can build this edge as an example of
+# their own package (cargo builds no other package's binaries for a package's tests).
+[lib]
+name = "rbw_edge_conformance"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rbw-edge-conformance"
+path = "src/main.rs"
+
+[dependencies]
+rbw-edge-core.workspace = true

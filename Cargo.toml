@@ -5,11 +5,13 @@ members = [
     "crates/rbw-args",
     "crates/rbw-coreutil",
     "crates/rbw-edge",
+    "crates/rbw-edge-conformance",
     "crates/rbw-edge-core",
     "crates/rbw-http",
     "crates/rbw-ipc",
     "crates/rbw-json",
     "crates/rbw-launcher",
+    "crates/rbw-launcher-conformance",
     "crates/rbw-launcher-core",
     "crates/rbw-rpc-model",
     "crates/rbw-testkit",
@@ -28,6 +30,7 @@ publish = false
 [workspace.dependencies]
 rbw-args = { path = "crates/rbw-args" }
 rbw-coreutil = { path = "crates/rbw-coreutil" }
+rbw-edge-conformance = { path = "crates/rbw-edge-conformance" }
 rbw-edge-core = { path = "crates/rbw-edge-core" }
 rbw-http = { path = "crates/rbw-http" }
 rbw-ipc = { path = "crates/rbw-ipc" }

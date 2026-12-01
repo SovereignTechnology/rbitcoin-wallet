@@ -23,6 +23,14 @@ ci)
     "${deny}" --locked check
     step "dependency budgets"
     bash tools/check-deps.sh
+    # spec/07 LA-140: the release binaries hold no conformance marker, the conformance binaries hold theirs, and
+    # the product's sources read no environment variable outside the allow-list. The binaries are the debug
+    # build the tests used, so the build is mostly cached.
+    step "conformance separation"
+    started="${SECONDS}"
+    cargo build --locked --bins -p rbw-launcher -p rbw-edge -p rbw-launcher-conformance -p rbw-edge-conformance
+    python3 tools/check-conformance-separation.py "${CARGO_TARGET_DIR:-target}/debug"
+    printf 'conformance separation took %s s\n' "$((SECONDS - started))"
     step "spec tools"
     python3 conformance/tools/check_probes.py
     python3 conformance/tools/check_inventory.py

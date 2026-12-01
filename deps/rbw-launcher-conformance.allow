@@ -1,0 +1,23 @@
+# The normal dependency tree of the `rbw-launcher-conformance` binary (spec/06 SE-061), checked by
+# tools/check-deps.sh. One crate per line, sorted. First-party crates are the workspace's own.
+#
+# It is deps/rbw-launcher.allow with rbw-launcher-conformance in rbw-launcher's place and nothing else: the
+# conformance build's differences are its own `main` and hooks (spec/07 section 8, decision D14), with no crate
+# of their own. The third-party crates are there for the reasons deps/rbw-launcher.allow gives.
+bitcoin-consensus-encoding
+bitcoin-internals
+bitcoin_hashes
+bitflags
+errno
+libc
+linux-raw-sys
+rbw-args
+rbw-coreutil
+rbw-http
+rbw-ipc
+rbw-json
+rbw-launcher-conformance
+rbw-launcher-core
+rustix
+signal-hook
+signal-hook-registry

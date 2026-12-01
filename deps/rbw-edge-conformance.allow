@@ -1,0 +1,19 @@
+# The crates the `rbw-edge-conformance` binary links (spec/06 SE-061), checked by tools/check-deps.sh against
+# `cargo tree -e normal -p rbw-edge-conformance`.
+#
+# It is deps/rbw-edge.allow with rbw-edge-conformance in rbw-edge's place and nothing else: the conformance
+# edge's differences are its own hooks (spec/07 section 8, decision D14), with no crate of their own. The
+# third-party crates are there for the reasons deps/rbw-edge.allow gives.
+bitcoin-consensus-encoding
+bitcoin-internals
+bitcoin_hashes
+bitflags
+linux-raw-sys
+rbw-coreutil
+rbw-edge-conformance
+rbw-edge-core
+rbw-http
+rbw-ipc
+rbw-json
+rbw-rpc-model
+rustix

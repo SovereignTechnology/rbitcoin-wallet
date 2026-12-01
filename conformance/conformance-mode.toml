@@ -1,0 +1,176 @@
+# Conformance mode, enumerated (spec/09-conformance.md CF-023; spec/07-launcher.md section 8, LA-141).
+#
+# Every way the conformance build (rbw-launcher-conformance, rbw-edge-conformance) differs from the product
+# (rbw-launcher, rbw-edge) is one row here. A difference that is not a row is a bug, and the table is expected to
+# shrink. The release binaries hold none of it (LA-140): tools/check-conformance-separation.py and
+# tools/check-deps.sh prove that on every gate.
+#
+# Columns, all strings:
+#   id           CM-NNN, never reused.
+#   difference   what differs.
+#   product      what the release build does.
+#   conformance  what the conformance build does.
+#   needed_by    the test or tests that need it (Core's functional tests at the v32.1 tag unless said).
+#   why          why the product does otherwise.
+#   binary       the conformance binary that does it.
+#   hook         the method of that binary's Hooks trait that does it: crates/rbw-launcher-core/src/hooks.rs
+#                for rbw-launcher-conformance, crates/rbw-edge-core/src/lib.rs for rbw-edge-conformance. Empty
+#                only for a pending row whose hook does not exist yet.
+#   status       "built": the hook is overridden in the binary (crates/rbw-*-conformance/src/).
+#                "pending": not built yet; `step` names the step of docs/m0-plan.md that builds it, and the
+#                binary does not override the hook for it yet.
+#   step         for a pending row only.
+#
+# The test `the_table_is_the_hooks_and_the_hooks_are_the_table` in crates/rbw-launcher-conformance/src/main.rs
+# holds the table and the binaries together: every overridden hook has a built row, every row names a hook of
+# its binary's trait, and no pending row's hook is overridden.
+
+[[row]]
+id = "CM-001"
+difference = "CLIENT_NAME"
+product = "rbitcoin-wallet in every text that names the client (decision D1)"
+conformance = "the test profile's: the file rbw-conformance-client-name beside the binary holds Bitcoin Core or rbitcoin-wallet; without the file rbitcoin-wallet; a file that holds anything else is an init error on every chain"
+needed_by = "interface_bitcoin_cli.py:89, :95, :442 (the stock bitcoin-cli names itself Bitcoin Core and the test expects config.ini's CLIENT_NAME, so the profile that runs it sets Bitcoin Core; feature_filelock.py:33, :37 and feature_settings.py:47 then expect our texts to name that client too); decision D8"
+why = "the product is not Bitcoin Core and never says it is (D1); the framework has one CLIENT_NAME per config.ini, which it does not pass to bitcoind, so the profile is a file the lab job writes, never an environment variable (LA-062)"
+binary = "rbw-launcher-conformance"
+hook = "client_name"
+status = "built"
+
+[[row]]
+id = "CM-002"
+difference = "The edge binary"
+product = "rbw-edge beside the launcher"
+conformance = "rbw-edge-conformance beside the launcher"
+needed_by = "every test: the conformance launcher starts the conformance edge, never the release one"
+why = "each build starts the edge of its own kind, so that no conformance behaviour can be in a release binary (LA-140, decision D14)"
+binary = "rbw-launcher-conformance"
+hook = "edge_binary_name"
+status = "built"
+
+[[row]]
+id = "CM-003"
+difference = "The node's environment"
+product = "PATH alone (LA-062)"
+conformance = "PATH, RBITCOIN_RPC_WAIT_TIP_IDLE=1 and RBITCOIN_RPC_PACKAGE_DIALECT=1"
+needed_by = "every test that calls sync_blocks (getblockcount waits for the whole accept lane: spec/04 CS-065), and rpc_packages.py (submitpackage in Core's child-with-parents dialect); rbitcoin's own adapter sets both (rbitcoin:docs/core-functional.md:66-71)"
+why = "both variables change what the node answers; the product runs the stock node as its operator runs it"
+binary = "rbw-launcher-conformance"
+hook = "node_environment"
+status = "built"
+
+[[row]]
+id = "CM-004"
+difference = "The version the node reports"
+product = "190000, the node's own (decision D7)"
+conformance = "320100: the line rpc_client_version=320100 in the node's conf file"
+needed_by = "interface_bitcoin_cli.py: the stock bitcoin-cli -netinfo refuses a node that reports less than 209900 (core:src/bitcoin-cli.cpp:518-519), which the node's 190000 is"
+why = "the owner decided on 2026-11-26 that the product reports what the node is (D7)"
+binary = "rbw-launcher-conformance"
+hook = "node_conf_extra"
+status = "built"
+
+[[row]]
+id = "CM-005"
+difference = "Mainnet"
+product = "runs"
+conformance = "refused with an init error before anything is started (LA-143)"
+needed_by = "no test: a safety rule, since the conformance build may write Core-format lines the product never writes (spec/06 SE-002)"
+why = "the product is for mainnet"
+binary = "rbw-launcher-conformance"
+hook = "refuse_chain"
+status = "built"
+
+[[row]]
+id = "CM-006"
+difference = "Banner"
+product = "none"
+conformance = "one [warning] line in debug.log at the start that names conformance mode"
+needed_by = "no test: it makes a misplaced conformance binary visible"
+why = "the product has nothing to announce"
+binary = "rbw-launcher-conformance"
+hook = "banner"
+status = "built"
+
+[[row]]
+id = "CM-010"
+difference = "-noconnect and connect=0"
+product = "refused"
+conformance = "no_seeds=1 on the node (a fresh data directory has no peers file)"
+needed_by = "every test: the framework writes connect=0 into each bitcoin.conf (core:test/functional/test_framework/util.py:556-557)"
+why = "decision D21 of spec/07: the node has no switch that makes it dial nobody, it still dials from its peers file, and an approximation would change who the node talks to"
+binary = "rbw-launcher-conformance"
+hook = "conformance_verdicts"
+status = "pending"
+step = "S22"
+
+[[row]]
+id = "CM-011"
+difference = "-addnode"
+product = "refused"
+conformance = "the node's connect key"
+needed_by = "feature_config_args.py; rbitcoin's adapter maps it the same way (rbitcoin:scripts/core-functional/bitcoind:810-815, as spec/07 section 8 cites it)"
+why = "decision D21 of spec/07: additive peers have no node key, and the node's connect is exclusive"
+binary = "rbw-launcher-conformance"
+hook = "conformance_verdicts"
+status = "pending"
+step = "S22"
+
+[[row]]
+id = "CM-012"
+difference = "-blocksdir"
+product = "refused"
+conformance = "Core's existence check and text, and blocks/.lock only"
+needed_by = "feature_filelock.py:36-38, feature_blocksdir.py"
+why = "the node has no block files (spec/07 section 3)"
+binary = "rbw-launcher-conformance"
+hook = "conformance_verdicts"
+status = "pending"
+step = "S22"
+
+[[row]]
+id = "CM-013"
+difference = "-maxmempool=n"
+product = "mempool_size_mb = n"
+conformance = "mempool_size_mb = 4 x n"
+needed_by = "mempool_limit.py:72, :110, :186, :265, which read maxmempool of getmempoolinfo: the node reports a quarter of its budget in weight units, so 4 x n makes the number Core's"
+why = "spec/07 section 3 maps the option to the node's own budget of n x 1,000,000 weight units"
+binary = "rbw-launcher-conformance"
+hook = "conformance_verdicts"
+status = "pending"
+step = "S22"
+
+[[row]]
+id = "CM-014"
+difference = "-acceptnonstdtxn"
+product = "refused"
+conformance = "accepted, no effect"
+needed_by = "the tests that pass it, such as feature_cltv.py, feature_segwit.py, mempool_truc.py and p2p_segwit.py; rbitcoin's adapter ignores it (rbitcoin:scripts/core-functional/bitcoind:162-242, as spec/07 section 8 cites it)"
+why = "the node has no such switch (spec/07 section 3)"
+binary = "rbw-launcher-conformance"
+hook = "conformance_verdicts"
+status = "pending"
+step = "S22"
+
+[[row]]
+id = "CM-020"
+difference = "The node's log"
+product = "rbitcoin/node.log"
+conformance = "the node's lines plus the Core needles of rbitcoin's debuglog_map.toml, appended to debug.log"
+needed_by = "the tests that grep debug.log (assert_debug_log); rbitcoin:docs/core-functional.md, Debug.log map"
+why = "the node logs in its own dialect; the product never writes lines the node did not log (LA-142)"
+binary = "rbw-launcher-conformance"
+hook = ""
+status = "pending"
+step = "S23"
+
+[[row]]
+id = "CM-021"
+difference = "Wallet log lines with addresses"
+product = "never (spec/06 SE-001)"
+conformance = "Core-format lines"
+needed_by = "the wallet tests that assert on them (spec/06 SE-002)"
+why = "extended public keys, descriptors and addresses are secret-grade and stay out of every log (spec/06 SE-001); SE-002 makes this the one exception, in a test data directory"
+binary = "rbw-launcher-conformance"
+hook = ""
+status = "pending"
+step = "the wallet's own step, after M0"

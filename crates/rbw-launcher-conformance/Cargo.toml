@@ -1,0 +1,29 @@
+[package]
+name = "rbw-launcher-conformance"
+description = "The conformance build of the launcher, started as bitcoind by Bitcoin Core's functional tests; never released"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+rbw-args.workspace = true
+rbw-launcher-core.workspace = true
+
+[dev-dependencies]
+# The spawn tests of the RPC front are rbw-launcher's (tests/edge.rs), with the same dev-dependencies: Base64 for
+# Basic authentication, the reply parser, control frames for the stand-ins of a misbehaving edge, the fake node,
+# and signals to the processes a test started.
+rbw-coreutil.workspace = true
+# The conformance edge's `main`, built here as the example `rbw-launcher-conformance-edge` so that this crate's
+# tests can start it under `cargo test -p rbw-launcher-conformance` too.
+rbw-edge-conformance.workspace = true
+rbw-edge-core.workspace = true
+rbw-http.workspace = true
+rbw-ipc.workspace = true
+rbw-testkit.workspace = true
+rustix = { workspace = true, features = ["process"] }
