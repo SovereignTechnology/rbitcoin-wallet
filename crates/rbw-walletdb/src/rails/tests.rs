@@ -980,6 +980,14 @@ fn the_lock_test_in_one_process() {
     assert!(lock_self_test(&wallet.home.path().join("none")).is_err());
 }
 
+/// A wallet is one value under one lock, and the lock goes from thread to thread.
+#[test]
+fn a_wallet_can_be_sent() {
+    fn send<T: Send>() {}
+    send::<OpenWallet>();
+    send::<Database>();
+}
+
 /// The hash is of the records alone, in no order.
 #[test]
 fn the_records_hash() {

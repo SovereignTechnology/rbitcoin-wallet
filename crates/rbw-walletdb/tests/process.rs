@@ -216,7 +216,7 @@ fn a_wallet_of_another_process() {
             assert_eq!(std::fs::read(wallet.join(".rbw-state")).unwrap(), sidecar);
         }
         second.end();
-        // It ended without closing the wallet, so a journal it left is our own.
+        // It ended without the close of the rails: its marker is still there.
         open(&wallet).unwrap().close().unwrap();
     }
     let open = open(&wallet).unwrap();

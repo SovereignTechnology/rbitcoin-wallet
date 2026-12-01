@@ -53,7 +53,8 @@ pub enum DescriptorError {
     Multipath,
 }
 
-/// What the engine does with a descriptor during a load. The parser is not this crate's.
+/// What the engine does with a descriptor during a load. The parser is not this crate's. It is asked for an audit too, about the
+/// copy of a wallet (`crate::rails`), so nothing may come of an answer.
 pub trait DescriptorCheck {
     /// `Parse` with a required checksum. The answer is `IsRange()`.
     fn parse(&self, descriptor: &[u8]) -> Result<bool, DescriptorError>;

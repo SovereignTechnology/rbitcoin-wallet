@@ -27,6 +27,8 @@ pub enum DatabaseStatus {
     FailedEncrypt,
     /// `FAILED_INVALID_BACKUP_FILE`.
     FailedInvalidBackupFile,
+    /// `FAILED_NEW_UNNAMED`.
+    FailedNewUnnamed,
 }
 
 /// `DBErrors` (`core:src/wallet/walletdb.h:45-57`), in order of severity.
