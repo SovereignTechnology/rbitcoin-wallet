@@ -59,3 +59,18 @@ pub use message::{
     NodeLink, PROTOCOL_VERSION, Role, Subnet, WhitelistEntry,
 };
 pub use secret::Secret;
+
+/// The build identity a binary puts in its `hello` and expects in its peer's
+/// (`spec/06-security.md` SE-018; `spec/07-launcher.md` LA-217). It is here, in the one crate every
+/// program on a control channel links, so that the launcher and each of its children take it from
+/// one place: two binaries carry the same one exactly when they were built together.
+///
+/// The value is `RBW_BUILD_ID` as the compiler finds it when the workspace is built: the release
+/// build passes the commit id of the source tree, which differs between commits, is the same in
+/// every binary of one build and leaves the build reproducible. A build that passes nothing gets
+/// the workspace's package version, which tells versions apart and not builds. The variable is read
+/// by the compiler, never by a running program.
+pub const BUILD_IDENTITY: &str = match option_env!("RBW_BUILD_ID") {
+    Some(id) => id,
+    None => env!("CARGO_PKG_VERSION"),
+};

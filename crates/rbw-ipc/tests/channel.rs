@@ -11,8 +11,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rbw_ipc::{
-    AuthEntry, CHILD_FRAME_LIMIT, Chain, DecodeError, EdgeConfig, Hello, Limits, MAX_FRAME_LEN,
-    Message, MessageReader, NodeLink, RecvError, Role, Secret, SendError, write_message,
+    AuthEntry, BUILD_IDENTITY, CHILD_FRAME_LIMIT, Chain, DecodeError, EdgeConfig, Hello,
+    HelloMismatch, Limits, MAX_FRAME_LEN, Message, MessageReader, NodeLink, RecvError, Role,
+    Secret, SendError, write_message,
 };
 
 /// Long enough that a loaded machine does not trip it, short enough that a hang fails the test.
@@ -295,4 +296,20 @@ fn writing_to_a_peer_that_is_gone_fails() {
         "{result:?}"
     );
     assert!(!result.unwrap_err().to_string().is_empty());
+}
+
+/// `spec/07-launcher.md` LA-217: the build identity is one constant, the value the build was given
+/// in `RBW_BUILD_ID` and else the package version, and a hello made with another one is refused.
+#[test]
+fn the_build_identity_is_one_constant_for_every_binary() {
+    let given = option_env!("RBW_BUILD_ID").unwrap_or(env!("CARGO_PKG_VERSION"));
+    assert_eq!(BUILD_IDENTITY, given);
+    let hello = Hello::new(Role::Edge, BUILD_IDENTITY);
+    assert_eq!(hello.check(Role::Edge, BUILD_IDENTITY), Ok(()));
+    assert_eq!(
+        Hello::new(Role::Edge, "another build").check(Role::Edge, BUILD_IDENTITY),
+        Err(HelloMismatch::Build {
+            theirs: "another build".into()
+        })
+    );
 }

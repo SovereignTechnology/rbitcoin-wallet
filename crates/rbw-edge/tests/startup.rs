@@ -156,6 +156,8 @@ fn no_bind_address_means_no_server() {
 /// version ends the channel before the edge says anything.
 #[test]
 fn a_wrong_hello_ends_the_edge() {
+    // `spec/07-launcher.md` LA-217: the edge's identity is the one every binary takes from `rbw-ipc`.
+    assert_eq!(BUILD_IDENTITY, rbw_ipc::BUILD_IDENTITY);
     let wrong = [
         Hello::new(Role::Launcher, "another build"),
         Hello::new(Role::Chain, BUILD_IDENTITY),

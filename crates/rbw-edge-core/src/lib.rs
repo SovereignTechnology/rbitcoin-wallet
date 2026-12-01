@@ -151,10 +151,9 @@ use crate::rpc::{Rpc, start_http_rpc};
 use crate::server::Server;
 
 /// The build identity the edge puts in its `hello` and expects in the launcher's
-/// (`spec/06-security.md` SE-018). Today it is the workspace version, which two builds of one version
-/// share; the launcher's step picks a source that differs between commits, and both binaries take it
-/// from one place.
-pub const BUILD_IDENTITY: &str = env!("CARGO_PKG_VERSION");
+/// (`spec/06-security.md` SE-018): the one constant of `rbw-ipc`, which the launcher takes too
+/// (`spec/07-launcher.md` LA-217).
+pub const BUILD_IDENTITY: &str = rbw_ipc::BUILD_IDENTITY;
 
 /// What Core tells the user when `InitHTTPServer` fails (`core:src/init.cpp:1635-1636`): the text of
 /// the edge's `init_error`. The reason is in the log (`core:src/httpserver.cpp:1385`).
