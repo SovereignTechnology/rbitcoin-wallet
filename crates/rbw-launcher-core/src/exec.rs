@@ -1,8 +1,9 @@
 //! Every program the launcher executes is started here, and nowhere else in the crate is a
 //! `std::process::Command` made (`spec/06-security.md` SE-012; `spec/07-launcher.md` LA-062, LA-070,
 //! LA-120). The rules for every child are in [`command`]: a cleared environment, a process group of its
-//! own, no standard input. The shell commands of the operator's are the exception, and only in the
-//! environment, which is theirs ([`spawn_shell`], LA-126).
+//! own, no standard input. The commands of the operator's are the exception: in the environment, which is
+//! theirs ([`spawn_shell`], [`spawn_signer`], LA-126), and in how the signer's program is found, and is
+//! written to.
 //!
 //! # The node shim
 //!
@@ -41,7 +42,9 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
-use rustix::process::{Pid, Signal, getppid, kill_process, set_parent_process_death_signal};
+use rustix::process::{
+    Pid, Signal, getppid, kill_process, kill_process_group, set_parent_process_death_signal,
+};
 
 use crate::files::sys_error_string;
 use crate::output::Console;
@@ -216,6 +219,32 @@ pub(crate) fn spawn_shell(text: &[u8]) -> io::Result<Child> {
         .arg("--")
         .arg(OsStr::from_bytes(text))
         .spawn()
+}
+
+/// Starts the external signer (`core:src/common/run_command.cpp:26`; LA-125, LA-126): the program `argv[0]`, with
+/// the rest as its arguments and no shell, the launcher's environment and working directory, and a pipe for each
+/// standard stream. A name without a slash is searched for in the launcher's `PATH`, as `execvp(3)` does
+/// (`core:src/util/subprocess.h:1303`). Each word ends at its first zero byte, as a C string does.
+///
+/// Different from Core: as for [`spawn_shell`]; and a file that can be executed but has no format the kernel
+/// knows is not given to `/bin/sh`.
+pub(crate) fn spawn_signer(argv: &[Vec<u8>]) -> io::Result<Child> {
+    let mut words = argv.iter().map(|word| {
+        let word = word.split(|&byte| byte == 0).next().unwrap_or_default();
+        OsStr::from_bytes(word)
+    });
+    detached(words.next().unwrap_or_default())
+        .args(words)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+}
+
+/// Tells the process group of a signer to end. `child` must not have been waited for yet, so that its process id is
+/// still its own.
+pub(crate) fn terminate_group(child: &Child) -> io::Result<()> {
+    kill_process_group(Pid::from_child(child), Signal::TERM).map_err(io::Error::from)
 }
 
 /// Sends the node the one signal it is ever sent, SIGTERM (LA-069). `node` must not have been waited

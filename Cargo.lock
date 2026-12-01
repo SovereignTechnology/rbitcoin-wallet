@@ -353,6 +353,7 @@ dependencies = [
  "rbw-http",
  "rbw-ipc",
  "rbw-json",
+ "rbw-signerlink",
  "rbw-walletdir",
  "rustix",
  "signal-hook",
@@ -551,6 +552,7 @@ dependencies = [
  "rbw-chainlink",
  "rbw-ipc",
  "rbw-rpc-model",
+ "rbw-signerlink",
  "rbw-worker",
 ]
 

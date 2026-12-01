@@ -14,4 +14,5 @@ workspace = true
 rbw-chainlink.workspace = true
 rbw-ipc.workspace = true
 rbw-rpc-model.workspace = true
+rbw-signerlink.workspace = true
 rbw-worker.workspace = true

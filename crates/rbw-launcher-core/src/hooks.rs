@@ -85,6 +85,12 @@ pub trait Hooks {
         None
     }
 
+    /// Whether a wallet takes from the external signer a transaction that is not the one it sent: never in the product
+    /// (`spec/06-security.md` SE-033). Core does, and the signer of its functional test returns another one.
+    fn signer_any_transaction(&self) -> bool {
+        false
+    }
+
     /// A line that names the build at the start of `debug.log`: none in the product.
     fn banner(&self) -> Option<&'static str> {
         None

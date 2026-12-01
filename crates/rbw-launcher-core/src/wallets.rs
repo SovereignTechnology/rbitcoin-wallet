@@ -47,12 +47,14 @@ use crate::files::sys_error_string;
 use crate::log::Level;
 use crate::notify::{Commands, wallet_command};
 use crate::own_child::{OwnChild, own_binary};
+use crate::signer;
 use crate::start::StartContext;
 
 /// The wallet process's name in the launcher's lines and in `debug.log` (LA-214), and that of its binary.
 const WALLETD: &str = "rbw-walletd";
 
-/// How many wallets can be open at once (LA-208). Each has two descriptors here, and 1024 is the usual limit of them.
+/// How many wallets can be open at once (LA-208). Each has two descriptors here, a third one with `-signer`, and 1024 is the usual
+/// limit of them.
 const MAX_WALLETS: usize = 256;
 
 /// How long a process may take for its hello (LA-210).
@@ -118,6 +120,8 @@ fn status_of(status: DatabaseStatus) -> WalletStatus {
 /// What every process is told.
 #[derive(Debug, Clone)]
 struct Common {
+    /// `signer_any_transaction` of the configuration.
+    signer_any_transaction: bool,
     chain: rbw_ipc::Chain,
     client_name: String,
     threads: u32,
@@ -175,6 +179,8 @@ pub(crate) struct Wallets {
     queue: VecDeque<Vec<u8>>,
     /// Whether `warmup_finished` was sent.
     pub(crate) warm: bool,
+    /// With `-signer`, the launcher's ends of the links that were made since [`Wallets::signer_links`] was called last.
+    signer: Option<Vec<UnixStream>>,
 }
 
 /// The message start of the chain (`core:src/kernel/chainparams.cpp`).
@@ -285,6 +291,7 @@ impl Wallets {
             commands: Commands::default(),
             queue: VecDeque::new(),
             warm: false,
+            signer: is_set(context, "-signer")?.then(Vec::new),
         };
         let dir = wallets.dir(context);
         let line = format!("Using wallet directory {}", path_text(&dir));
@@ -715,7 +722,7 @@ impl Wallets {
 
     /// The process has said who it is: what it is told, and the ends of its pairs.
     fn configure(
-        &self,
+        &mut self,
         context: &mut StartContext<'_>,
         edge: &mut OwnChild,
         chain: &mut OwnChild,
@@ -735,6 +742,15 @@ impl Wallets {
             (Ok(edge), Ok(chain)) => (edge, chain),
             (Err(text), _) | (_, Err(text)) => return Ok(Err(text)),
         };
+        let signer_end = match self.signer.as_mut().map(|_| signer::link()) {
+            None => None,
+            Some(Ok(link)) => Some(link),
+            Some(Err(error)) => {
+                let reason = sys_error_string(&error);
+                let text = format!("Unable to start {WALLETD}: socket pair: {reason}");
+                return Ok(Err(text.into_bytes()));
+            }
+        };
         let config = WalletConfig {
             chain: self.common.chain,
             magic: self.network.0,
@@ -748,6 +764,8 @@ impl Wallets {
             allow_network_fs: self.common.allow_network_fs,
             force_journal: self.common.force_journal.contains(&one.name),
             threads: self.common.threads,
+            signer: signer_end.is_some(),
+            signer_any_transaction: self.common.signer_any_transaction,
             options: self.common.options.clone(),
             deprecated_rpc: self.common.deprecated_rpc.clone(),
             log: self.common.log.clone(),
@@ -759,6 +777,13 @@ impl Wallets {
             .and_then(|()| {
                 one.child
                     .deliver_link(context, Role::Chain, wallet_chain_end)
+            })
+            .and_then(|()| match signer_end {
+                None => Ok(()),
+                Some((ours, theirs)) => {
+                    self.signer.get_or_insert_default().push(ours);
+                    one.child.deliver_link(context, Role::Launcher, theirs)
+                }
             });
         if told.is_err() {
             return Ok(told);
@@ -777,6 +802,11 @@ impl Wallets {
         // The edge has its answer.
         one.id = 0;
         Ok(Ok(()))
+    }
+
+    /// The launcher's ends of the links to processes that were configured since the last call.
+    pub(crate) fn signer_links(&mut self) -> Vec<UnixStream> {
+        self.signer.as_mut().map(std::mem::take).unwrap_or_default()
     }
 
     /// The processes, for what is done with all children.
@@ -820,14 +850,18 @@ impl Wallets {
         self.children = children;
     }
 
-    /// LA-207: they close their wallets and exit. All are asked, and then each is waited for.
-    pub(crate) fn stop(&mut self, context: &mut StartContext<'_>) -> Result<(), Vec<u8>> {
+    /// LA-207: they close their wallets and exit. All are asked, and then each is waited for, with `meanwhile` again and again.
+    pub(crate) fn stop(
+        &mut self,
+        context: &mut StartContext<'_>,
+        mut meanwhile: impl FnMut(&mut StartContext<'_>),
+    ) -> Result<(), Vec<u8>> {
         for one in &mut self.children {
             one.child.ask_to_stop();
         }
         let mut outcome = Ok(());
         for one in &mut self.children {
-            let stopped = one.child.stop(context);
+            let stopped = one.child.stop_with(context, &mut meanwhile);
             // A process that exits after it has closed its wallet has not been told to.
             if outcome.is_ok() && !matches!(one.stage, Stage::Closed) {
                 outcome = stopped;
@@ -836,6 +870,15 @@ impl Wallets {
         self.children.clear();
         outcome
     }
+}
+
+/// Whether an option that is a command is set to one.
+fn is_set(context: &StartContext<'_>, name: &str) -> Result<bool, Vec<u8>> {
+    let command = context
+        .args
+        .get_arg_or(name, "")
+        .map_err(|error| error.as_bytes().to_vec())?;
+    Ok(!command.is_empty())
 }
 
 impl Common {
@@ -851,8 +894,7 @@ impl Common {
             }
         }
         for name in COMMANDS {
-            let command = context.args.get_arg_or(name, "").map_err(fail)?;
-            if !command.is_empty() {
+            if is_set(context, name)? {
                 options.push(WalletOption {
                     name: name.to_owned(),
                     value: b"1".to_vec(),
@@ -860,6 +902,7 @@ impl Common {
             }
         }
         Ok(Self {
+            signer_any_transaction: context.hooks.signer_any_transaction(),
             chain: config.chain,
             client_name: config.client_name.clone(),
             threads: config.limits.rpc_threads,

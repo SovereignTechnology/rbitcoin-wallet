@@ -16,6 +16,7 @@ use rbw_ipc::{
     WalletConfig, WalletPurpose, write_message,
 };
 use rbw_rpc_model::RpcError;
+use rbw_signerlink::SignerClient;
 use rbw_worker::{Call, Handler, serve};
 
 /// The name this process's own log lines carry.
@@ -108,6 +109,8 @@ pub struct Setup {
     pub chain: ChainClient,
     /// The launcher.
     pub launcher: Arc<Launcher>,
+    /// The external signer; `None` without `-signer`.
+    pub signer: Option<SignerClient>,
 }
 
 /// One wallet, or none yet.
@@ -217,6 +220,14 @@ fn run_until_told<E: Engine>(
         return Ok(());
     };
     let chain = ChainClient::new(chain).map_err(|e| format!("link to rbw-chain: {e}"))?;
+    let signer = if config.signer {
+        let Some(signer) = link_to(Role::Launcher)? else {
+            return Ok(());
+        };
+        Some(SignerClient::new(signer))
+    } else {
+        None
+    };
     let threads = usize::try_from(config.threads)
         .ok()
         .and_then(NonZeroUsize::new)
@@ -233,6 +244,7 @@ fn run_until_told<E: Engine>(
         config,
         chain,
         launcher: Arc::clone(&launcher),
+        signer,
     })?);
 
     let stopping = edge.try_clone().map_err(|e| e.to_string())?;

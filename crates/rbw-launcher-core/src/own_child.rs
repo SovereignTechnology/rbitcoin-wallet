@@ -63,9 +63,13 @@ fn readable(channel: &UnixStream) -> bool {
     matches!(poll(&mut fds, Some(&Timespec::default())), Ok(ready) if ready > 0)
 }
 
-/// Waits until one of `children` has something to say, for at most `timeout`.
-pub(crate) fn wait_for_any<'a>(children: impl Iterator<Item = &'a OwnChild>, timeout: Duration) {
-    let mut fds = Vec::new();
+/// Waits until one of `children` has something to say, or one of `others` is ready, for at most `timeout`.
+pub(crate) fn wait_for_any<'a>(
+    children: impl Iterator<Item = &'a OwnChild>,
+    others: Vec<PollFd<'a>>,
+    timeout: Duration,
+) {
+    let mut fds = others;
     for child in children {
         if child.more {
             return;

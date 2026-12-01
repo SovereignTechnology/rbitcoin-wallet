@@ -1,5 +1,5 @@
 //! The life of a wallet process (`docs/m1-plan.md` section 1; `spec/07-launcher.md` LA-201 to LA-207): hello,
-//! configuration, the links to the edge and to `rbw-chain`, and the calls until the wallet is closed or the launcher
+//! configuration, the links to the edge, to `rbw-chain` and, with `-signer`, to the launcher, and the calls until the wallet is closed or the launcher
 //! says so. What a wallet is, is the [`Engine`]'s: `rbw-walletd` puts the engine in; tests of the launcher put a
 //! stand-in.
 //!

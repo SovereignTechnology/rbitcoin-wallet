@@ -57,6 +57,7 @@ mod options_gen;
 mod output;
 mod own_child;
 mod signals;
+mod signer;
 mod start;
 mod wallets;
 

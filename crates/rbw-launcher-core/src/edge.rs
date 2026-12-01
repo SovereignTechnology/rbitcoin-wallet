@@ -20,7 +20,7 @@
 //! 5. `chain_config`, with the node's socket; `util_config`; `edge_config`, with the node's socket and health
 //!    address (LA-067). To each a `worker_link` right after it, with its end of a socket pair: the one between
 //!    the edge and `rbw-util`, and the one between that and `rbw-chain` (`06` SE-023). The launcher keeps no
-//!    copy of any end.
+//!    copy of any end. With `-signer`, `rbw-util` gets one more, whose other end is the launcher's (LA-121).
 //! 6. `listeners_bound` or `init_error` from the edge. On `init_error` its text is the init error (LA-011).
 //! 7. The cookie file (LA-212) and Core's lines about the credentials (`core:src/httprpc.cpp:248-337`).
 //! 8. In the loop below: the wallets of the startup, one after the other, and `warmup_finished` after the last one; without
@@ -45,7 +45,8 @@
 //! `-alertnotify` (LA-124). The end of one of the three or of its channel, a frame that cannot be decoded
 //! and a message out of place are an unexpected child exit (LA-008, LA-210, LA-213). `rbw-util` has nothing to
 //! send but a `warning`. The edge's `wallet_start` and `wallet_dir_query` and all that a wallet process says are for
-//! `wallets.rs`; the end of a wallet process ends nothing else (LA-206).
+//! `wallets.rs`; the end of a wallet process ends nothing else (LA-206). What `rbw-util` and the wallet processes ask of the external
+//! signer is run in the same loop (`signer.rs`).
 //!
 //! The first `node_serving` after the warmup, or the end of the warmup if that comes later, is followed by the line Core logs when its start is done, `init message: Done
 //! loading` (`core:src/init.cpp:2411`, `core:src/noui.cpp:52-55`). Core logs it once no call answers `-28`
@@ -57,7 +58,8 @@
 //!
 //! [`Children::stop`]: (2) the edge is sent `shutdown` and waited for, then `rbw-util`, which the calls the
 //! edge still finishes may need, then the wallets, all at once, then `rbw-chain`, which all of those may need. While the
-//! edge stops, the wallet processes are still answered: a call the edge waits for can wait for the launcher. (4) the node is stopped
+//! edge stops, the wallet processes are still answered: a call the edge waits for can wait for the launcher. A call of the external
+//! signer goes on while those stop that may wait for it, for [`STOP_GRACE`] at most (`signer.rs`). (4) the node is stopped
 //! ([`ManagedNode::stop_with`], LA-069); (5) the cookie file is deleted if this run wrote it and it is
 //! still that file (`core:src/rpc/request.cpp:169-179`); then the socket directory. The edge is waited
 //! for without a deadline, as the node is: after `shutdown` it runs Core's stop, which waits for the
@@ -88,6 +90,7 @@ use crate::log::Level;
 use crate::managed::ManagedNode;
 use crate::notify::{Commands, alert_command, block_command};
 use crate::own_child::{OwnChild, own_binary, wait_for_any};
+use crate::signer::{self, Broker, STOP_GRACE};
 use crate::start::{Children, StartContext};
 use crate::wallets::Wallets;
 
@@ -125,6 +128,8 @@ pub struct ManagedChildren {
     cookie: Option<WrittenCookie>,
     /// The operator's commands that run and are not waited for.
     commands: Commands,
+    /// The external signer; `None` without `-signer`.
+    signer: Option<Broker>,
     /// Whether the node has served.
     served: bool,
     /// Whether the wallets of the startup are open, if there are wallets.
@@ -158,6 +163,16 @@ impl NotifyOptions {
             alert: option("-alertnotify")?,
         })
     }
+}
+
+/// One turn for the external signer, with the links of the wallet processes that are new.
+fn turn_signer(broker: &mut Broker, wallets: Option<&mut Wallets>) {
+    if let Some(wallets) = wallets {
+        for link in wallets.signer_links() {
+            broker.serve(link);
+        }
+    }
+    broker.turn();
 }
 
 /// The line for a child that was started.
@@ -293,6 +308,17 @@ impl ManagedChildren {
         };
         let (chain_end, util_chain_end) = pair(CHAIN)?;
         let (edge_end, util_end) = pair(UTIL)?;
+        let util_signer_end = match &mut self.signer {
+            None => None,
+            Some(broker) => {
+                let (ours, theirs) = signer::link().map_err(|error| {
+                    let reason = sys_error_string(&error);
+                    format!("Unable to start {UTIL}: socket pair: {reason}").into_bytes()
+                })?;
+                broker.serve(ours);
+                Some(theirs)
+            }
+        };
         let mut bring_up = BringUp {
             deadline: Instant::now() + BRING_UP_TIMEOUT,
             stop: false,
@@ -329,10 +355,14 @@ impl ManagedChildren {
                 chain: config.chain,
                 threads: config.limits.rpc_threads,
                 tx_index,
+                signer: util_signer_end.is_some(),
             }),
         )?;
         util.deliver_link(context, Role::Edge, util_end)?;
         util.deliver_link(context, Role::Chain, util_chain_end)?;
+        if let Some(theirs) = util_signer_end {
+            util.deliver_link(context, Role::Launcher, theirs)?;
+        }
         util.configured = true;
 
         let edge = self.edge.insert(OwnChild::start(EDGE, edge_program)?);
@@ -551,9 +581,16 @@ impl ManagedChildren {
             if !self.hear_edge(edge, chain, context)? {
                 return Ok(());
             }
+            let mut others = Vec::new();
+            let mut timeout = ManagedNode::POLL;
+            if let Some(broker) = &mut self.signer {
+                turn_signer(broker, self.wallets.as_mut());
+                others = broker.descriptors();
+                timeout = broker.timeout(timeout);
+            }
             let wallets = self.wallets.iter().flat_map(Wallets::children);
             let all = [&*edge, &*util, &*chain].into_iter().chain(wallets);
-            wait_for_any(all, ManagedNode::POLL);
+            wait_for_any(all, others, timeout);
         }
     }
 }
@@ -567,6 +604,11 @@ impl Children for ManagedChildren {
         let setup = Self::options(context)?;
         // As Core does, before it loads anything (`core:src/init.cpp`, step 5).
         self.wallets = Wallets::verify(context, &setup.config)?;
+        let command = context
+            .args
+            .get_arg_or("-signer", "")
+            .map_err(|error| error.as_bytes().to_vec())?;
+        self.signer = (!command.is_empty()).then(|| Broker::new(command, context.chain.as_str()));
         if !self.node.start(context)? {
             return Ok(());
         }
@@ -586,20 +628,47 @@ impl Children for ManagedChildren {
 
     fn stop(&mut self, context: &mut StartContext<'_>) -> Result<(), Vec<u8>> {
         // LA-010 (2), LA-207: the edge, and then what its last calls may have needed.
-        let stop = |child: &mut Option<OwnChild>, context: &mut StartContext<'_>| {
-            child.as_mut().map_or(Ok(()), |child| child.stop(context))
-        };
-        let edge = match (self.edge.as_mut(), self.wallets.as_mut()) {
-            // The edge finishes the calls it has, and a wallet's can be waiting for the launcher.
-            (Some(edge), Some(wallets)) => {
-                edge.stop_with(context, |context| wallets.settle(context))
+        let Self {
+            edge,
+            util,
+            wallets,
+            chain,
+            signer,
+            ..
+        } = self;
+        if let Some(broker) = signer {
+            broker.stop(STOP_GRACE);
+        }
+        // The edge finishes the calls it has, and a wallet's can be waiting for the launcher.
+        let edge = edge.as_mut().map_or(Ok(()), |edge| {
+            edge.stop_with(context, |context| {
+                if let Some(wallets) = wallets {
+                    wallets.settle(context);
+                }
+                if let Some(broker) = signer {
+                    turn_signer(broker, wallets.as_mut());
+                }
+            })
+        });
+        if let (Some(broker), Some(wallets)) = (&mut *signer, &mut *wallets) {
+            turn_signer(broker, Some(wallets));
+        }
+        // What one of these is still in the middle of may have to do with the signer.
+        let mut meanwhile = |_: &mut StartContext<'_>| {
+            if let Some(broker) = signer {
+                broker.turn();
             }
-            (Some(edge), None) => edge.stop(context),
-            (None, _) => Ok(()),
         };
-        let util = stop(&mut self.util, context);
-        let wallets = (self.wallets.as_mut()).map_or(Ok(()), |wallets| wallets.stop(context));
-        let chain = stop(&mut self.chain, context);
+        let util = util
+            .as_mut()
+            .map_or(Ok(()), |util| util.stop_with(context, &mut meanwhile));
+        let wallets = wallets
+            .as_mut()
+            .map_or(Ok(()), |wallets| wallets.stop(context, &mut meanwhile));
+        if let Some(broker) = signer {
+            broker.close();
+        }
+        let chain = chain.as_mut().map_or(Ok(()), |chain| chain.stop(context));
         // LA-010 (4) and (5).
         let cookie = self.cookie.take();
         let node = self.node.stop_with(context, move |context| {

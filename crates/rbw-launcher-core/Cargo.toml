@@ -18,6 +18,7 @@ rbw-coreutil.workspace = true
 rbw-http.workspace = true
 rbw-ipc.workspace = true
 rbw-json.workspace = true
+rbw-signerlink.workspace = true
 rbw-walletdir.workspace = true
 # `rand`: the getrandom(2) system call for the cookie's password and the salt, as Core's GetOSRand reads it. `event`:
 # poll(2), to wait for all control channels at once.
