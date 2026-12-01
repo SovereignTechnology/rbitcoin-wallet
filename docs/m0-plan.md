@@ -1029,7 +1029,7 @@ real node or Core's test framework.)
 - `generatetodescriptor`, and `generateblock` with a descriptor, are forwarded with the descriptor's script in its place
   (`crates/rbw-util/src/mining.rs`; `Route::Convert` and `forward_converted` in the edge; `spec/01` TR-081). The methods
   are `rbw_worker::CONVERTED_METHODS`. Core's test framework mines nearly all its blocks with the first.
-- Miniscript is refused in all five with a text of ours until S29.
+- Miniscript was refused in all five with a text of ours until S29 (below).
 - Tests: what `rpc_deriveaddresses.py`, `rpc_getdescriptorinfo.py`, `rpc_generate.py` and, without its transactions,
   `rpc_createmultisig.py` ask, with the BIP67 vectors of the last copied under `crates/rbw-util/tests/data/core-32.1`;
   the edge with a played `rbw-util`.
@@ -1209,3 +1209,37 @@ shows one in a `Debug`.
   self-test, `-unsafesqlitesync` (it has no effect), SQLite's error log (it needs `unsafe`), Core's SQL trace
   (`-debug=walletdb`), `DbTxnListener`. Not run: a wallet of ours opened by a real Core 32.1 and the other way round
   (the roundtrip of `spec/05`); Core's Python tests; `cargo deny`.
+
+**S29 (`rbw-miniscript`).** Written and linted, not yet run in the gate.
+
+- `crates/rbw-miniscript` is a port of `core:src/script/miniscript.h` and `core:src/script/miniscript.cpp`, decided
+  against the `miniscript` crate: that one needs `bitcoin` 0.32, and its verdicts and spelling were never compared
+  with Core's. A library over the key type, with no input or output, no clock and no unsafe code; it links `rbw-keys`
+  and `rbw-coreutil` and no third-party crate that was not there (`deps/rbw-miniscript.allow`). The table in
+  `src/lib.rs` says what is where.
+- The place in descriptors is `crates/rbw-descriptor/src/miniscript.rs`: `KeyParser`, the branches of the parser and
+  of the inference, `ScriptMaker`, `StringMaker`, the warnings. `ParseError::Miniscript` and `MiniscriptNotBuilt` are
+  gone, `infer_descriptor` always answers, and the five RPCs of `rbw-util` answer for miniscript as Core does.
+- Followed to the letter: the order of the checks and so which text comes first; that a copy of a node is not sane
+  until its keys are looked at again (Core's `Clone` leaves that out); which of two satisfactions of the same size is
+  taken; the key comparison of the parser, with the first byte of a tapscript key and with the texts of keys that
+  cannot be derived (`spec/03a` 1.1); that inference takes a miniscript that is never satisfied.
+- Different: where Core asserts or throws, the answer is `None` or a `ConsistencyError`; sums of sizes stop at the
+  largest number; nothing recurses, `Drop` and comparison included; scripts, texts and witnesses are put together
+  without Core's copies at each node. The size tables of `thresh(k,...)` are made up to `k`, where Core makes all of
+  them and looks at `k`.
+- For the signing code: `Satisfier` is what `WshSatisfier` and `TapSatisfier` are to Core, with `FromScriptContext` on
+  the same type (`src/lib.rs`). Core does not ask whether a script is sane before it satisfies it and runs the script
+  afterwards. A `thresh` takes time with the square of its number of expressions, as in Core: a leaf that somebody
+  else made can have some 80,000 of them, so the process that signs needs a limit.
+- Tests: `tests/suite` of both crates. Ported: `miniscript_tests.cpp` whole, with Core's file under
+  `tests/data/core-32.1/unit-tests` as the source of the 97 texts and their scripts, and with the interpreter of
+  `rbw-script` running each satisfaction; the 37 cases of `descriptor_tests.cpp` that had been left out, and
+  `descriptor_older_warnings`; `wallet_miniscript.py`, with the file as the source of its descriptors, each signed for
+  and run without a wallet or a PSBT, the largest tapscript included. Ours: generated trees from text to script and
+  back with `TestSatisfy` on each, witnesses written out, changed texts and scripts, the limits on both sides, deep
+  and wide expressions, the error texts and their order, random descriptors, secrecy.
+- Not built: the signing part of `DoCheck` in `descriptor_tests.cpp` (it needs `ProduceSignature`), and Core's fuzz
+  targets for miniscript, whose corpora are not in Core's tree.
+- Not run: `wallet_miniscript.py` and the other scripts with miniscript (M1 and later), and a comparison with Core's
+  compiled code (S36).

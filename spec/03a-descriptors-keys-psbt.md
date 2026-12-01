@@ -73,11 +73,20 @@ Further rules, all from the parser:
   `tr(): Multipath subscripts have mismatched lengths`, `tr(): Multipath internal key mismatches multipath
   subscripts lengths` (`core:src/script/descriptor.cpp:2560-2660`). The printer emits `{A,B}` recursively
   (`core:src/script/descriptor.cpp:1553-1587`).
-- **Miniscript.** Inside `wsh` and `tr` leaves, a non-descriptor function is parsed as miniscript. Failures: `<sub>
-  is invalid`, `... is not sane` with one of the suffixes `: malleable witnesses exist`, `: witnesses without
-  signature exist`, `: contains mixes of timelocks expressed in blocks and seconds`, `: contains duplicate public
-  keys`, `: needs witnesses that may exceed resource limits`, then `... is not satisfiable`, and `Miniscript:
-  Multipath derivation paths have mismatched lengths` (`core:src/script/descriptor.cpp:2714-2786`, `2736`, `2749`).
+- **Miniscript.** Whatever is no descriptor function is parsed as miniscript, in every context: outside of `wsh` as a
+  tapscript. The first of these answers: the error of a key in it, with nothing in front; `Miniscript expressions can only
+  be used in wsh or tr.`; `<sub> is invalid`, `... is not sane` with one of the suffixes `: malleable witnesses exist`,
+  `: witnesses without signature exist` (of the whole expression only), `: contains mixes of timelocks expressed in
+  blocks and seconds`, `: contains duplicate public keys`, `: needs witnesses that may exceed resource limits`, or with
+  none (an expression whose type is not for the top); `... is not satisfiable`; `Miniscript: Multipath derivation paths
+  have mismatched lengths`. `<sub>` is the innermost expression that is not sane, the first from the left, else the whole;
+  it is printed with public keys and the first of multipath ones. A text that is no miniscript: `A function is needed
+  within P2SH`, the same with `P2WSH`, else `'<text>' is not a valid descriptor function`
+  (`core:src/script/descriptor.cpp:2714-2796`).
+- **Duplicate keys.** Of each key the public key at position 0 of the first multipath branch is compared, derived with the
+  private keys of the text; a key that cannot be derived is compared by its PUBLIC text, so that `/1h` and `/1'` are two
+  keys (`core:src/script/descriptor.cpp:2287-2302`). A tapscript key is compared with the first byte that the script does
+  not have: `pk(02<x>)` and `pk(<x>)` are duplicates, `pk(03<x>)` and `pk(<x>)` are not.
 - **Miniscript warnings.** A parsed miniscript records warnings, not errors, for `older()` values above the 16-bit
   mask: `time-based relative locktime: older(%u) > (65535 * 512) seconds is unsafe` and `height-based relative
   locktime: older(%u) > 65535 blocks is unsafe` (`core:src/script/descriptor.cpp:1733-1746`). `importdescriptors` appends these to
@@ -291,8 +300,8 @@ Details the printer must reproduce:
 `InferDescriptor(script, provider)` (`core:src/script/descriptor.cpp:3020-3023`, `InferScript` at `2814-2955`) tries, in order:
 P2TR `pk` (x-only) then `multi_a`; PUBKEY → `pk`; PUBKEYHASH → `pkh` when the key is known; WITNESS_V0_KEYHASH →
 `wpkh`; MULTISIG → `multi`; SCRIPTHASH → `sh(<inferred>)`; WITNESS_V0_SCRIPTHASH → `wsh(<inferred>)`; TAPROOT →
-`tr` with the tree when spend data is known, else `rawtr`; miniscript in P2WSH/P2TR when sane; and at TOP only,
-`addr()` and then `raw()` (`core:src/script/descriptor.h:245`). It is used for every per-address `desc` field (table above), for
+`tr` with the tree when spend data is known, else `rawtr`; miniscript in P2WSH/P2TR when sane, also one that is never
+satisfied (`wsh(0)`, which does not parse); and at TOP only, `addr()` and then `raw()` (`core:src/script/descriptor.h:245`). It is used for every per-address `desc` field (table above), for
 input size estimation (`core:src/wallet/spend.cpp:92-123`), and for `walletdisplayaddress`
 (`core:src/wallet/external_signer_scriptpubkeyman.cpp:65-85`).
 
@@ -326,7 +335,7 @@ input size estimation (`core:src/wallet/spend.cpp:92-123`), and for `walletdispl
 | Checksum | same generator constants; checksum optional on parse; rejects bytes below 20 or above 127 with its own error | `crate:miniscript-12.3.8/src/descriptor/checksum.rs:141`, `41-55` | Usable as a cross-check only. The "required" rule and Core's error strings are ours. |
 | Multipath keys | `MultiXPub` and `MultiXPrv`, printed as `/<a;b>` | `crate:miniscript-12.3.8/src/descriptor/key.rs:25-38`, `395-410` | Usable. Core's arity and placement errors are still ours. |
 | Limits | `MAX_PUBKEYS_PER_MULTISIG = 20`; `MAX_PUBKEYS_IN_CHECKSIGADD` is block weight / 32 | `crate:miniscript-12.3.8/src/miniscript/limits.rs:35-37` | Core caps the `multi_a` descriptor at 999 (`core:src/script/script.h:38`). Our parser enforces 999. |
-| Miniscript type system, sanity, satisfaction | present | `crate:miniscript-12.3.8/src/miniscript/` | Reuse, but equivalence with Core's sanity sub-checks is unverified (see Unverified). |
+| Miniscript type system, sanity, satisfaction | present | `crate:miniscript-12.3.8/src/miniscript/` | Not used: it needs `bitcoin` 0.32, and its verdicts and spelling were never compared with Core's. `rbw-miniscript` is a port of Core's (step S29). |
 | PSBT | `bitcoin::psbt` rejects every version but 0: `PSBT versions greater than 0 are not supported` | `crate:bitcoin-0.32.102/src/psbt/map/global.rs:163-168` | Own module (section 7). |
 | Message signing | `signed_msg_hash` equals Core's `MessageHash`; `MessageSignature::from_slice` rejects a header byte below 27 | `crate:bitcoin-0.32.102/src/sign_message.rs:19`, `204-211`, `116-129` | Core accepts any header byte (`core:src/pubkey.cpp:300-318`), so verification is ours (6.5). |
 | Low-R ECDSA | `sign_ecdsa_low_r` is Core's grind; `sign_ecdsa_grind_r` is a different criterion | `crate:secp256k1-0.29.1/src/ecdsa/mod.rs:293-357` | 6.1. |
@@ -334,16 +343,16 @@ input size estimation (`core:src/wallet/spend.cpp:92-123`), and for `walletdispl
 **Boundary.** We write and own the Core-grammar tokenizer, parser and printer: every descriptor function, both
 contexts tables, key expressions (origin, paths, the per-key hardened flag, multipath, `musig()`, x-only, WIF), the
 checksum, all five string forms, `DescriptorCache`, expansion, inference, and the size metadata
-(`ScriptSize`, `MaxSatisfactionWeight`, `MaxSatisfactionElems`). We reuse `miniscript` only for what sits inside a
-`wsh()` or `tr()` leaf: fragment typing, the sanity checks, satisfaction and witness building, and script
-encoding. Our parser hands miniscript text to the crate with keys replaced by our own key type, and our printer
-walks the crate's `Terminal` tree itself so that the fragment spelling and key form follow Core. Transactions,
+(`ScriptSize`, `MaxSatisfactionWeight`, `MaxSatisfactionElems`). What sits inside a `wsh()` or `tr()` leaf is
+`rbw-miniscript`, a port of `core:src/script/miniscript.h` and `core:src/script/miniscript.cpp` over the key type: fragment
+typing, the sanity checks, sizes and limits, text and script both ways, and satisfaction. A key of it is a number in
+`rbw-descriptor`, which of the descriptor's keys it is, as in Core. Transactions,
 scripts, addresses, BIP32, signature hashes and message verification are in `rbw-keys`, PSBT is in `rbw-psbt`, and
 `secp256k1` 0.33.1 is used for all curve operations (`03` WE-001).
 
 | Id | Requirement | Verified by |
 |---|---|---|
-| WK-201 | Descriptor text MUST be parsed and printed only by our own code. `miniscript`'s `Descriptor` `FromStr`/`Display` MUST NOT produce any string the wallet stores or returns. | probe:apostrophe-mixed, differential |
+| WK-201 | Descriptor text, miniscript included, MUST be parsed and printed only by our own code. | probe:apostrophe-mixed, differential |
 | WK-202 | Our parser MUST reject top-level miniscript (`Bare`) with `Miniscript expressions can only be used in wsh or tr.` | `src/test/descriptor_tests.cpp`, differential |
 | WK-203 | The `multi_a`/`sortedmulti_a` descriptor MUST be capped at 999 keys, whatever the crate allows. | `src/test/descriptor_tests.cpp` |
 | WK-204 | Miniscript sanity verdicts and satisfactions SHOULD be cross-checked against Core over Core's own miniscript vectors before release. | `src/test/miniscript_tests.cpp`, `test/functional/wallet_miniscript.py`, differential |
@@ -1059,10 +1068,6 @@ Generated keys stay inside the probe; reports record shapes, booleans, hashes an
 
 - The commit id `f0de87f04062` from the brief: the tree has no `.git` directory. Only the version strings were
   checked (`core:CMakeLists.txt:30-34`, `core:doc/release-notes.md`).
-- Whether `miniscript` 12.3.8's sanity checks reject exactly the set Core rejects under `is not sane` and
-  `is not satisfiable`. Not compared.
-- Whether `miniscript`'s fragment printing (wrapper sugar such as `t:`, `l:`, `u:`) matches Core's miniscript
-  `ToString`. Not compared; the boundary in section 2 avoids depending on it.
 - Byte equality of RFC6979 nonces between libsecp256k1 in `secp256k1-sys` 0.10.1 and Core's `src/secp256k1`. The
   grind loops were compared, not the nonce functions. Covered by the WK-601 differential.
 - That a null `aux_rand` and 32 zero bytes give identical Schnorr signatures in the vendored libsecp256k1. The masking
