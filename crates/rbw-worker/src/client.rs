@@ -10,7 +10,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 use crate::frame::{
-    Call, FrameError, MAX_REPLY_LEN, Reply, call_frame, read_payload, read_reply, write_frame,
+    Call, FrameError, MAX_REPLY_LEN, Reply, call_frame, interrupt_frame, read_payload, read_reply,
+    write_frame,
 };
 
 /// Why a call has no reply. Nothing says whether it ran.
@@ -131,6 +132,14 @@ impl Client {
             return Err(CallError::Gone);
         }
         Ok(())
+    }
+
+    /// Says that the calls in progress are to end ([`crate::Handler::interrupt`]). They are answered as always, and others
+    /// can follow. A connection that is gone has nothing to end.
+    pub fn interrupt(&self) {
+        if let Ok(frame) = interrupt_frame() {
+            let _ = self.send(&frame);
+        }
     }
 
     /// Ends the connection. Calls that wait are answered [`CallError::Gone`]; the process reads the end of

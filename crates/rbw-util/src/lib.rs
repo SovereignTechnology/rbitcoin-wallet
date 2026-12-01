@@ -8,7 +8,7 @@
 //!
 //! The process opens no file, listens on nothing, connects to nothing and runs no program; it reads its control
 //! channel, its links to the edge and to `rbw-chain` and the kernel's random numbers. It keeps nothing between two
-//! calls. What it has to know of the chain it asks `rbw-chain` ([`rbw_chainlink`]); it has no way to the node.
+//! calls but how far a scan is that runs. What it has to know of the chain it asks `rbw-chain` ([`rbw_chainlink`]); it has no way to the node.
 //!
 //! # Secrets
 //!
@@ -22,6 +22,7 @@ mod mining;
 mod output_script;
 mod process;
 mod rpc;
+mod scan;
 mod txoutproof;
 
 pub use process::run;

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crate::hash::{BlockHash, Txid, sha256d};
 use crate::header::HEADER_SIZE;
-use crate::tx::{block_txids, output_count, txid_of};
+use crate::tx::{BlockTransaction, block_transactions, block_txids, output_count, txid_of};
 
 /// A block as it is serialized. Its first 80 bytes hash to its hash; nothing behind them was looked at.
 /// A clone shares the bytes. `Debug` shows none of them.
@@ -54,6 +54,11 @@ impl RawBlock {
     /// not compared with the header's merkle root.
     pub fn txids(&self) -> Option<Vec<Txid>> {
         block_txids(&self.bytes)
+    }
+
+    /// Its transactions, in order, under the same condition.
+    pub fn transactions(&self) -> Option<Vec<BlockTransaction<'_>>> {
+        block_transactions(&self.bytes)
     }
 }
 

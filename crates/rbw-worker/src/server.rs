@@ -13,7 +13,8 @@ use std::thread;
 use rbw_rpc_model::{RpcError, RpcErrorCode};
 
 use crate::frame::{
-    Call, FrameError, MAX_CALL_LEN, Reply, read_call, read_payload, reply_frame, write_frame,
+    Call, FrameError, Incoming, MAX_CALL_LEN, Reply, read_incoming, read_payload, reply_frame,
+    write_frame,
 };
 
 /// What a process does with a call. Called from several threads at once.
@@ -23,6 +24,10 @@ pub trait Handler: Sync {
 
     /// Runs once on each thread that calls [`Handler::call`], before its first call.
     fn thread_started(&self) {}
+
+    /// The peer is stopping, or is gone: a call in progress that takes long is to end. Called while others run, perhaps
+    /// more than once, and perhaps by calls still to come.
+    fn interrupt(&self) {}
 }
 
 impl<F: Fn(&Call) -> Result<Vec<u8>, RpcError> + Sync> Handler for F {
@@ -52,7 +57,8 @@ impl fmt::Display for ServeError {
 impl std::error::Error for ServeError {}
 
 /// Serves the calls that come over `stream` on `threads` threads, until the peer closes it, and returns once
-/// the calls in progress have ended. With every thread busy one more call is read and then none.
+/// the calls in progress have ended. With every thread busy one more call is read and then nothing, an interruption
+/// included: a peer that makes no more calls at once than there are threads is always heard.
 ///
 /// A reply that cannot be written is dropped: the peer is gone, which the reading finds out.
 pub fn serve(
@@ -84,14 +90,19 @@ pub fn serve(
         let mut reading = stream;
         loop {
             let read = read_payload(&mut reading, MAX_CALL_LEN)
-                .and_then(|payload| payload.map(|payload| read_call(&payload)).transpose());
+                .and_then(|payload| payload.map(|payload| read_incoming(&payload)).transpose());
             match read {
-                Ok(Some(call)) => {
+                Ok(Some(Incoming::Call(id, call))) => {
                     // The receiver is in this function: there is always somebody to take it.
-                    let _ = sender.send(call);
+                    let _ = sender.send((id, call));
                 }
-                Ok(None) => return Ok(()),
+                Ok(Some(Incoming::Interrupt)) => handler.interrupt(),
+                Ok(None) => {
+                    handler.interrupt();
+                    return Ok(());
+                }
                 Err(error) => {
+                    handler.interrupt();
                     // Nothing more is read, so the peer's calls would wait for ever.
                     let _ = stream.shutdown(Shutdown::Both);
                     return Err(ServeError::Frame(error));

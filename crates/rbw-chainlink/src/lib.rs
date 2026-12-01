@@ -53,4 +53,4 @@ pub use header::{ChainWork, HEADER_SIZE, Header};
 pub use query::COINS_MAX;
 pub use server::serve_queries;
 pub use source::ChainSource;
-pub use tx::txid_of;
+pub use tx::{BlockTransaction, Output, txid_of};

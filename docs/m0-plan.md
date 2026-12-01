@@ -1019,8 +1019,7 @@ real node or Core's test framework.)
 - Tests: the questions over a socket against a misbehaving other end; the process with a played launcher, asker and
   node; the two RPCs against a played chain; the launcher with the real four, and both hooks run by a shell. The fake
   node of `rbw-testkit` gives several canned answers to one method in turn.
-- Not built: `scantxoutset` (it needs `rbw-descriptor`, S20, and a way to end a scan that runs when the launcher stops).
-  Not run: `rpc_txoutproof.py`, `feature_notifications.py`; anything against the real node.
+- Not built: `scantxoutset` (its own paragraph, below). Not run: `rpc_txoutproof.py`, `feature_notifications.py`; anything against the real node.
 
 **S20 and S30, the RPCs.** Written and linted, not yet run in the gate.
 
@@ -1036,3 +1035,16 @@ real node or Core's test framework.)
   the edge with a played `rbw-util`.
 - Not run: those four scripts. `rpc_createmultisig.py` also needs `signrawtransactionwithkey` and
   `combinerawtransaction` (S31).
+
+**S21, `scantxoutset`.** Written and linted, not yet run in the gate.
+
+- `crates/rbw-util/src/scan.rs`, over the questions `rbw-chain` has answered since S21 and over
+  `RawBlock::transactions`, the transaction walker with inputs and outputs. The blocks are read from the tip to the
+  first: what is spent is known before what is created, each block is the parent the last one named, and only what
+  later blocks spend of earlier ones is held. `spec/04` CS-046 has the rules and the bound of 50,000 blocks (D5).
+- `rbw-worker` has a third kind of frame, from the end that calls: the calls in progress are to end. The edge sends it
+  with Core's `InterruptRPC`; the end of the stream is one too (CS-047). Nothing else looks at it yet.
+- Tests: what `rpc_scantxoutset.py` asks, but for `gettxoutsetinfo`; what is unspent, with a child in its parent's block;
+  one scan at a time, its progress, abort and the stop.
+- Not built: the scripthash index above the bound. Not run: any script. MiniWallet's `rescan_utxos`, which 30 of the 73
+  call at setup, is the first user.

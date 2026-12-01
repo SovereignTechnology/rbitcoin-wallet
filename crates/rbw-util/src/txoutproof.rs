@@ -6,37 +6,17 @@
 
 use std::collections::BTreeSet;
 
-use rbw_chainlink::{BlockHash, COINS_MAX, ChainSource, OutPoint, QueryError, RawBlock, Txid};
+use rbw_chainlink::{BlockHash, COINS_MAX, ChainSource, OutPoint, RawBlock, Txid};
 use rbw_coreutil::hex_str;
 use rbw_json::Value;
 use rbw_rpc_model::{RpcError, RpcErrorCode};
 use rbw_rpc_util::{get_error, parse_hash, parse_hex};
 
 use crate::merkleblock::MerkleBlock;
-use crate::rpc::Util;
+use crate::rpc::{Util, query_error};
 
 fn error(code: RpcErrorCode, message: &str) -> RpcError {
     RpcError::new(code, message)
-}
-
-/// What the caller is told when the node cannot be asked: the words the edge has for a call it hands to the node
-/// (`spec/01` section 8).
-fn query_error(query: QueryError) -> RpcError {
-    match query {
-        QueryError::NotServing => error(RpcErrorCode::InWarmup, "Waiting for the node"),
-        QueryError::Overloaded => error(RpcErrorCode::InternalError, "Work queue depth exceeded"),
-        QueryError::Interrupted => error(RpcErrorCode::ClientNotConnected, "Shutting down"),
-        QueryError::BlockUnknown => error(RpcErrorCode::InvalidAddressOrKey, "Block not found"),
-        // `CheckBlockDataAvailability` (`core:src/rpc/blockchain.cpp:711-724`).
-        QueryError::BlockPruned => {
-            error(RpcErrorCode::MiscError, "Block not available (pruned data)")
-        }
-        QueryError::BlockUnavailable => error(
-            RpcErrorCode::MiscError,
-            "Block not available (not fully downloaded)",
-        ),
-        QueryError::Failed(text) => error(RpcErrorCode::MiscError, &text),
-    }
 }
 
 impl<C: ChainSource> Util<C> {

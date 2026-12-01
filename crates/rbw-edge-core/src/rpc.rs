@@ -514,12 +514,15 @@ impl Rpc {
     /// The log lines of Core's `InterruptHTTPRPC` and `InterruptRPC` (`core:src/httprpc.cpp:353-356`,
     /// `core:src/rpc/server.cpp:656-665`), which Core runs after `InterruptHTTPServer`
     /// (`core:src/init.cpp:294-296`). Requests in flight are finished, as Core finishes them; a long
-    /// poll at the node is ended and answered (TR-016).
+    /// poll at the node is ended and answered (TR-016), and so is a call of `rbw-util` that takes long.
     pub(crate) fn interrupt(&self, log: &Log) {
         log.debug(Category::Rpc, || "Interrupting HTTP RPC server");
         log.debug(Category::Rpc, || "Interrupting RPC");
         // Interrupt e.g. running longpolls
         self.interrupt_link();
+        if let Some(util) = &self.util {
+            util.interrupt();
+        }
     }
 
     /// Ends what the link has running: its long polls and its probe.

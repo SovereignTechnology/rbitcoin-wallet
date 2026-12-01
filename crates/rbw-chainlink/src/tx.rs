@@ -1,7 +1,9 @@
-//! The txid of a serialized transaction, the number of its outputs, and no more: where its witnesses are, so that
-//! the rest can be hashed. No script is looked at.
+//! The txid of a serialized transaction, what it spends and its outputs: where its witnesses are, so that the rest can
+//! be hashed. No script is looked at.
 
-use crate::hash::{Txid, sha256d};
+use std::fmt;
+
+use crate::hash::{OutPoint, Txid, sha256d};
 use crate::header::HEADER_SIZE;
 
 /// Core's `MAX_SIZE` (`core:src/serialize.h:35`).
@@ -41,30 +43,108 @@ impl<'a> Reader<'a> {
         (value >= least && value <= MAX_SIZE).then_some(value)
     }
 
-    fn skip_bytes(&mut self) -> Option<u64> {
+    fn bytes(&mut self) -> Option<&'a [u8]> {
         let len = self.compact_size()?;
-        self.take(usize::try_from(len).ok()?)?;
-        Some(len)
+        self.take(usize::try_from(len).ok()?)
     }
 
     /// The inputs, after their count: outpoint, script, sequence.
-    fn skip_inputs(&mut self, count: u64) -> Option<()> {
+    fn inputs(&mut self, count: u64, seen: &mut impl Seen<'a>) -> Option<()> {
         for _ in 0..count {
-            self.take(36)?;
-            self.skip_bytes()?;
+            seen.input(self.take(36)?);
+            self.bytes()?;
             self.take(4)?;
         }
         Some(())
     }
 
     /// The outputs with their count: value, script.
-    fn skip_outputs(&mut self) -> Option<u64> {
+    fn outputs(&mut self, seen: &mut impl Seen<'a>) -> Option<u64> {
         let count = self.compact_size()?;
         for _ in 0..count {
-            self.take(8)?;
-            self.skip_bytes()?;
+            let value = self.little_endian(8)?;
+            let script = self.bytes()?;
+            seen.output(value, script);
         }
         Some(count)
+    }
+}
+
+/// What a walk over a transaction comes past. Nothing of it is good before the walk has ended.
+trait Seen<'a> {
+    /// An input's outpoint: the txid and the index.
+    fn input(&mut self, _outpoint: &'a [u8]) {}
+    /// An output.
+    fn output(&mut self, _value: u64, _script: &'a [u8]) {}
+}
+
+/// For a walk that is about the txid.
+impl Seen<'_> for () {}
+
+/// An output of a transaction in a block. `Debug` shows nothing of it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Output<'a> {
+    /// The value in satoshis.
+    pub value: i64,
+    /// The output script.
+    pub script: &'a [u8],
+}
+
+impl fmt::Debug for Output<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Output").finish_non_exhaustive()
+    }
+}
+
+/// A transaction in a block, as far as the coins are concerned. `Debug` shows nothing of it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct BlockTransaction<'a> {
+    /// Its id.
+    pub txid: Txid,
+    /// The outputs it spends, in the order of its inputs. A coinbase has one, which is none
+    /// ([`BlockTransaction::is_coinbase`]).
+    pub spends: Vec<OutPoint>,
+    /// Its outputs.
+    pub outputs: Vec<Output<'a>>,
+}
+
+impl BlockTransaction<'_> {
+    /// `IsCoinBase` (`core:src/primitives/transaction.h:347-350`).
+    pub fn is_coinbase(&self) -> bool {
+        matches!(self.spends.as_slice(), [one] if one.vout == u32::MAX && *one.txid.as_bytes() == [0; 32])
+    }
+}
+
+impl fmt::Debug for BlockTransaction<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BlockTransaction").finish_non_exhaustive()
+    }
+}
+
+/// The inputs and outputs of a walk.
+#[derive(Default)]
+struct Coins<'a> {
+    spends: Vec<OutPoint>,
+    outputs: Vec<Output<'a>>,
+}
+
+impl<'a> Seen<'a> for Coins<'a> {
+    fn input(&mut self, outpoint: &'a [u8]) {
+        let split = outpoint.split_first_chunk::<32>();
+        // Always so: an outpoint has 36 bytes.
+        if let Some((txid, vout)) = split.and_then(|(txid, n)| Some((txid, n.try_into().ok()?))) {
+            self.spends.push(OutPoint {
+                txid: Txid::from_bytes(*txid),
+                vout: u32::from_le_bytes(vout),
+            });
+        }
+    }
+
+    fn output(&mut self, value: u64, script: &'a [u8]) {
+        self.outputs.push(Output {
+            value: value.cast_signed(),
+            script,
+        });
     }
 }
 
@@ -74,10 +154,10 @@ struct Walked {
     outputs: u64,
 }
 
-impl Reader<'_> {
+impl<'a> Reader<'a> {
     /// The next transaction: the rules of `UnserializeTransaction` (`core:src/primitives/transaction.h:202-239`)
     /// with witnesses allowed.
-    fn transaction(&mut self) -> Option<Walked> {
+    fn transaction(&mut self, seen: &mut impl Seen<'a>) -> Option<Walked> {
         let version = self.take(4)?;
         let mut body_start = self.at;
         let mut inputs = self.compact_size()?;
@@ -94,20 +174,20 @@ impl Reader<'_> {
                 witness = true;
                 body_start = self.at;
                 inputs = self.compact_size()?;
-                self.skip_inputs(inputs)?;
-                outputs = self.skip_outputs()?;
+                self.inputs(inputs, seen)?;
+                outputs = self.outputs(seen)?;
             }
             // With flags of zero Core reads nothing more: that byte is the empty list of outputs.
         } else {
-            self.skip_inputs(inputs)?;
-            outputs = self.skip_outputs()?;
+            self.inputs(inputs, seen)?;
+            outputs = self.outputs(seen)?;
         }
         let body = self.bytes.get(body_start..self.at)?;
         if witness {
             let mut any = false;
             for _ in 0..inputs {
                 for _ in 0..self.compact_size()? {
-                    self.skip_bytes()?;
+                    self.bytes()?;
                     any = true;
                 }
             }
@@ -126,7 +206,7 @@ impl Reader<'_> {
 
 fn one_transaction(raw: &[u8]) -> Option<Walked> {
     let mut reader = Reader { bytes: raw, at: 0 };
-    let walked = reader.transaction()?;
+    let walked = reader.transaction(&mut ())?;
     (reader.at == raw.len()).then_some(walked)
 }
 
@@ -146,14 +226,33 @@ pub(crate) fn block_txids(raw: &[u8]) -> Option<Vec<Txid>> {
     reader.take(HEADER_SIZE)?;
     let mut txids = Vec::new();
     for _ in 0..reader.compact_size()? {
-        txids.push(reader.transaction()?.txid);
+        txids.push(reader.transaction(&mut ())?.txid);
     }
     (reader.at == raw.len()).then_some(txids)
 }
 
+/// The transactions of the block `raw`, in its order; `None` when it is none.
+pub(crate) fn block_transactions(raw: &[u8]) -> Option<Vec<BlockTransaction<'_>>> {
+    let mut reader = Reader { bytes: raw, at: 0 };
+    reader.take(HEADER_SIZE)?;
+    let mut transactions = Vec::new();
+    for _ in 0..reader.compact_size()? {
+        let mut coins = Coins::default();
+        let txid = reader.transaction(&mut coins)?.txid;
+        transactions.push(BlockTransaction {
+            txid,
+            spends: coins.spends,
+            outputs: coins.outputs,
+        });
+    }
+    (reader.at == raw.len()).then_some(transactions)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Txid, block_txids, output_count, txid_of};
+    use super::{
+        BlockTransaction, OutPoint, Txid, block_transactions, block_txids, output_count, txid_of,
+    };
     use rbw_coreutil::try_parse_hex;
 
     fn id(hex: &str) -> Option<String> {
@@ -317,5 +416,66 @@ mod tests {
         ] {
             assert_eq!(txids(&bad), None, "{bad}");
         }
+    }
+
+    /// A block of the coinbase of block 0 and of the published transactions, with what they spend and pay.
+    #[test]
+    fn the_transactions_of_a_block() {
+        let mut raw = vec![0x11; 80];
+        raw.push(3);
+        for transaction in [GENESIS_COINBASE, WITH_WITNESS[0].0, WITH_WITNESS[1].0] {
+            raw.extend(try_parse_hex(transaction).unwrap());
+        }
+        let transactions = block_transactions(&raw).unwrap();
+        let ids: Vec<String> = transactions.iter().map(|one| one.txid.to_hex()).collect();
+        assert_eq!(ids, [GENESIS_TXID, WITH_WITNESS[0].1, WITH_WITNESS[1].1]);
+        let txids: Vec<Txid> = transactions.iter().map(|one| one.txid).collect();
+        assert_eq!(block_txids(&raw), Some(txids));
+        let spends = |index: usize| -> Vec<(u8, u32)> {
+            let spends = transactions[index].spends.iter();
+            spends
+                .map(|one| (one.txid.as_bytes()[1], one.vout))
+                .collect()
+        };
+        assert_eq!(spends(0), [(0, u32::MAX)]);
+        assert_eq!(spends(1), [(1, 0)]);
+        assert_eq!(spends(2), [(1, 0), (1, 1)]);
+        let coinbase: Vec<bool> = transactions.iter().map(|one| one.is_coinbase()).collect();
+        assert_eq!(coinbase, [true, false, false]);
+        let outputs = |index: usize| -> Vec<(i64, usize)> {
+            let outputs = transactions[index].outputs.iter();
+            outputs.map(|one| (one.value, one.script.len())).collect()
+        };
+        assert_eq!(outputs(0), [(5_000_000_000, 67)]);
+        assert_eq!(outputs(1), [(1000, 25)]);
+        assert_eq!(outputs(2), [(2000, 1)]);
+        for end in 0..raw.len() {
+            assert!(block_transactions(&raw[..end]).is_none(), "{end}");
+        }
+        raw.push(0);
+        assert!(block_transactions(&raw).is_none());
+    }
+
+    /// `IsCoinBase`: one input, and that of no output.
+    #[test]
+    fn what_a_coinbase_is() {
+        let with = |spends: &[([u8; 32], u32)]| {
+            let spends = spends.iter().map(|(txid, vout)| OutPoint {
+                txid: Txid::from_bytes(*txid),
+                vout: *vout,
+            });
+            BlockTransaction {
+                txid: Txid::from_bytes([9; 32]),
+                spends: spends.collect(),
+                outputs: Vec::new(),
+            }
+            .is_coinbase()
+        };
+        let nothing = ([0; 32], u32::MAX);
+        assert!(with(&[nothing]));
+        assert!(!with(&[]));
+        assert!(!with(&[nothing, nothing]));
+        assert!(!with(&[([0; 32], 0)]));
+        assert!(!with(&[([1; 32], u32::MAX)]));
     }
 }

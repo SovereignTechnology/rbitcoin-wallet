@@ -1,6 +1,8 @@
 //! The methods. Each names its function in Core.
 
-use rbw_chainlink::ChainSource;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use rbw_chainlink::{ChainSource, QueryError};
 use rbw_coreutil::hex_str;
 use rbw_json::Value;
 use rbw_keys::destination::script_for_destination;
@@ -14,12 +16,17 @@ use rbw_rpc_util::{construct_transaction, describe_address, get_error, put, type
 use rbw_worker::{CONVERTED_METHODS, Call, Handler, UTIL_METHODS};
 use rustix::rand::{GetRandomFlags, getrandom};
 
+use crate::scan::Scans;
+
 /// The handler of the process.
 #[derive(Debug)]
 pub struct Util<C> {
     params: &'static AddressParams,
     pub(crate) chain: C,
     pub(crate) tx_index: bool,
+    pub(crate) scans: Scans,
+    /// Core's `!IsRPCRunning()`.
+    interrupted: AtomicBool,
 }
 
 impl<C: ChainSource> Util<C> {
@@ -29,12 +36,27 @@ impl<C: ChainSource> Util<C> {
             params,
             chain,
             tx_index,
+            scans: Scans::default(),
+            interrupted: AtomicBool::new(false),
         }
+    }
+
+    /// What answers for the chain.
+    pub fn chain(&self) -> &C {
+        &self.chain
     }
 
     /// The chain's, for addresses and keys.
     pub(crate) fn params(&self) -> &'static AddressParams {
         self.params
+    }
+
+    /// `RpcInterruptionPoint` (`core:src/rpc/server.cpp:683-686`).
+    pub(crate) fn interruption_point(&self) -> Result<(), RpcError> {
+        if self.interrupted.load(Ordering::Acquire) {
+            return Err(query_error(QueryError::Interrupted));
+        }
+        Ok(())
     }
 }
 
@@ -67,6 +89,7 @@ impl<C: ChainSource> Handler for Util<C> {
             "generatetodescriptor" => self.generate_to_descriptor(&params),
             "getdescriptorinfo" => self.get_descriptor_info(&params),
             "gettxoutproof" => self.get_tx_out_proof(&params),
+            "scantxoutset" => self.scan_tx_out_set(&params),
             "signmessagewithprivkey" => self.sign_message_with_priv_key(&params),
             "validateaddress" => self.validate_address(&params),
             "verifymessage" => self.verify_message(&params),
@@ -83,6 +106,32 @@ impl<C: ChainSource> Handler for Util<C> {
         if getrandom(&mut seed, GetRandomFlags::empty()) == Ok(seed.len()) {
             randomize_context(&seed);
         }
+    }
+
+    /// For good: this process is stopped next.
+    fn interrupt(&self) {
+        self.interrupted.store(true, Ordering::Release);
+    }
+}
+
+/// What the caller is told when the node cannot be asked: the words the edge has for a call it hands to the node
+/// (`spec/01` section 8).
+pub(crate) fn query_error(query: QueryError) -> RpcError {
+    let error = |code, message: &str| RpcError::new(code, message);
+    match query {
+        QueryError::NotServing => error(RpcErrorCode::InWarmup, "Waiting for the node"),
+        QueryError::Overloaded => error(RpcErrorCode::InternalError, "Work queue depth exceeded"),
+        QueryError::Interrupted => error(RpcErrorCode::ClientNotConnected, "Shutting down"),
+        QueryError::BlockUnknown => error(RpcErrorCode::InvalidAddressOrKey, "Block not found"),
+        // `CheckBlockDataAvailability` (`core:src/rpc/blockchain.cpp:711-724`).
+        QueryError::BlockPruned => {
+            error(RpcErrorCode::MiscError, "Block not available (pruned data)")
+        }
+        QueryError::BlockUnavailable => error(
+            RpcErrorCode::MiscError,
+            "Block not available (not fully downloaded)",
+        ),
+        QueryError::Failed(text) => error(RpcErrorCode::MiscError, &text),
     }
 }
 

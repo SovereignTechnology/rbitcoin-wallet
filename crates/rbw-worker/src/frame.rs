@@ -169,6 +169,33 @@ pub(crate) fn call_frame(id: u64, call: &Call) -> Result<Vec<u8>, FrameError> {
     finish(out, MAX_CALL_LEN)
 }
 
+/// What the edge sends.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Incoming {
+    /// A call, and its id.
+    Call(u64, Call),
+    /// The calls in progress are to end.
+    Interrupt,
+}
+
+/// The id no call has: alone in a payload it says [`Incoming::Interrupt`].
+pub(crate) const INTERRUPT_ID: u64 = 0;
+
+/// The frame of [`Incoming::Interrupt`].
+pub(crate) fn interrupt_frame() -> Result<Vec<u8>, FrameError> {
+    let mut out = vec![0; HEADER_LEN];
+    out.extend_from_slice(&INTERRUPT_ID.to_be_bytes());
+    finish(out, MAX_CALL_LEN)
+}
+
+/// What is in a payload of the edge.
+pub(crate) fn read_incoming(payload: &[u8]) -> Result<Incoming, FrameError> {
+    if payload == INTERRUPT_ID.to_be_bytes() {
+        return Ok(Incoming::Interrupt);
+    }
+    read_call(payload).map(|(id, call)| Incoming::Call(id, call))
+}
+
 /// The call in a payload.
 pub(crate) fn read_call(payload: &[u8]) -> Result<(u64, Call), FrameError> {
     let mut fields = Fields(payload);
@@ -181,6 +208,9 @@ pub(crate) fn read_call(payload: &[u8]) -> Result<(u64, Call), FrameError> {
         Some((id, method, user, peer, wallet))
     };
     let (id, method, user, peer, wallet) = read().ok_or(FrameError::Malformed)?;
+    if id == INTERRUPT_ID {
+        return Err(FrameError::Malformed);
+    }
     let call = Call {
         method,
         user,
@@ -448,6 +478,23 @@ mod tests {
                 !text.contains("sEcReT") && !text.contains("115, 69"),
                 "{text}"
             );
+        }
+    }
+
+    /// The id 0 alone says it; with a call behind it, it is neither.
+    #[test]
+    fn an_interruption_is_no_call() {
+        let frame = interrupt_frame().unwrap();
+        assert_eq!(frame, [0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(read_incoming(&frame[4..]).unwrap(), Incoming::Interrupt);
+        let frame = call_frame(1, &call()).unwrap();
+        assert_eq!(
+            read_incoming(&frame[4..]).unwrap(),
+            Incoming::Call(1, call())
+        );
+        let frame = call_frame(INTERRUPT_ID, &call()).unwrap();
+        for bad in [&frame[4..], &[0; 7], &[0; 9], &1u64.to_be_bytes()] {
+            assert!(matches!(read_incoming(bad), Err(FrameError::Malformed)));
         }
     }
 }

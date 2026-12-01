@@ -7,14 +7,16 @@ use std::io::{Read, Write};
 use std::net::Shutdown;
 use std::num::NonZeroUsize;
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::Duration;
 
 use rbw_rpc_model::{RpcError, RpcErrorCode};
-use rbw_worker::{Call, CallError, Client, FrameError, MAX_CALL_LEN, Reply, ServeError, serve};
+use rbw_worker::{
+    Call, CallError, Client, FrameError, Handler, MAX_CALL_LEN, Reply, ServeError, serve,
+};
 
 const THREADS: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 
@@ -308,4 +310,61 @@ fn serving_ends_when_the_peer_goes() {
     client.close();
     assert_eq!(caller.join().unwrap(), Err(CallError::Gone));
     serving.join().unwrap().unwrap();
+}
+
+/// A call that runs until it is told to end.
+struct UntilInterrupted {
+    started: std::sync::Mutex<std::sync::mpsc::Sender<()>>,
+    interrupted: AtomicBool,
+}
+
+impl Handler for UntilInterrupted {
+    fn call(&self, call: &Call) -> Result<Vec<u8>, RpcError> {
+        if call.method == b"long" {
+            self.started.lock().unwrap().send(()).unwrap();
+            while !self.interrupted.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(1));
+            }
+        }
+        Ok(call.params.clone())
+    }
+
+    fn interrupt(&self) {
+        self.interrupted.store(true, Ordering::Release);
+    }
+}
+
+/// The call that runs ends and is answered, and others can follow; the end of the stream says the same.
+#[test]
+fn an_interruption_ends_the_calls_that_run() {
+    for by_closing in [false, true] {
+        let (started, has_started) = channel();
+        let (edge, worker) = UnixStream::pair().unwrap();
+        let serving = thread::spawn(move || {
+            let handler = UntilInterrupted {
+                started: std::sync::Mutex::new(started),
+                interrupted: AtomicBool::new(false),
+            };
+            serve(&worker, THREADS, &handler)
+        });
+        let client = Client::new(edge).unwrap();
+        let caller = thread::spawn({
+            let client = client.clone();
+            move || client.call(&call("long", "[1]"))
+        });
+        has_started.recv().unwrap();
+        assert_eq!(client.call(&call("short", "[2]")), result("[2]"));
+        if by_closing {
+            client.close();
+            assert_eq!(caller.join().unwrap(), Err(CallError::Gone));
+        } else {
+            client.interrupt();
+            assert_eq!(caller.join().unwrap(), result("[1]"));
+            assert_eq!(client.call(&call("short", "[3]")), result("[3]"));
+            client.close();
+        }
+        serving.join().unwrap().unwrap();
+        // With nobody there it does nothing.
+        client.interrupt();
+    }
 }

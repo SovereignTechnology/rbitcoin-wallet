@@ -811,15 +811,15 @@ start on a steady clock (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:385-38
   found` from the edge and is never forwarded. (The node's own text for many unsupported Core names is
   `<method> is not supported (see docs/rpc.md)`, `rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:704-830`.)
   As built at steps S12, S13, S18 to S21 and S30 of `docs/m0-plan.md`, the edge's table is the owner column and
-  seventeen names (`route` in `crates/rbw-edge-core/src/rpc.rs`):
+  eighteen names (`route` in `crates/rbw-edge-core/src/rpc.rs`):
 
   | Methods | Owner in the overlay | Answer today |
   |---|---|---|
   | `help`, `getrpcinfo`, `stop` | `local` | the edge (TR-072 to TR-074) |
   | `getopenrpcinfo`, `rpc.discover`, `getzmqnotifications`, `syncwithvalidationinterfacequeue` | `gapfill` | the edge: these four need nothing but the edge. TR-075; an empty list, there being no notifier (`core:src/zmq/zmqrpc.cpp:23-58`); `null` (`04` CS-062, where a wallet later puts its barrier) |
   | `validateaddress` | `local` | `rbw-util` (TR-086) |
-  | `signmessagewithprivkey`, `verifymessage`, `createrawtransaction`, `createmultisig`, `deriveaddresses`, `getdescriptorinfo`, `gettxoutproof`, `verifytxoutproof` | `gapfill` | `rbw-util`, which asks `rbw-chain` for what the last two need (`04` CS-085) |
-  | the other 14 | `gapfill` | -32601 until `rbw-util` answers them (steps S19 to S21 and S30 to S35 of `docs/m0-plan.md` for those of M0) |
+  | `signmessagewithprivkey`, `verifymessage`, `createrawtransaction`, `createmultisig`, `deriveaddresses`, `getdescriptorinfo`, `gettxoutproof`, `verifytxoutproof`, `scantxoutset` | `gapfill` | `rbw-util`, which asks `rbw-chain` for what the last three need (`04` CS-085, CS-046) |
+  | the other 13 | `gapfill` | -32601 until `rbw-util` answers them (steps S19 to S21 and S30 to S35 of `docs/m0-plan.md` for those of M0) |
   | 60 methods | `wallet` | -32601 until M1, on `/` and on `/wallet/<name>` |
   | 54 and 10 methods | `proxy`, `proxy-observed` | forwarded (TR-082); nothing observes yet, there being no wallet |
   | `generatetodescriptor` | `proxy-observed` | forwarded with its descriptor converted by `rbw-util` (TR-081) |

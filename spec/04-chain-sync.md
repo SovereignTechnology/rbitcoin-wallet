@@ -232,8 +232,28 @@ the live cursor, so the wallet keeps following the tip and keeps answering `getw
 - **CS-045** A rescan yields to the barrier: it never holds the node connection reserved for barrier calls
   (§9), and it pauses between batches when a barrier is waiting.
 - **CS-046** `scanblocks` and `scantxoutset` (T2) reuse this machinery. `scanblocks` requires `FILTERS` and
-  answers Core's "index not enabled" error without it. `scantxoutset` requires `SHINDEX` (the node has no UTXO
-  set; address history is its scripthash index) and answers a clear error without it.
+  answers Core's "index not enabled" error without it. `scantxoutset` has no UTXO set to go through, since the node
+  keeps none: up to a height of 50,000 it MUST read the chain's blocks instead, and above that it uses `SHINDEX`
+  (address history is the node's scripthash index) and answers a clear error without it. Core's functional tests
+  and the harnesses that use Core's wallet as a faucet scan chains of a few hundred blocks.
+  As built (`docs/m0-plan.md` step S21, decision D5), for the first of the two:
+  - `rbw-util` takes the tip once and reads each block by the hash its child names, down to height 1. An output that no
+    transaction read before it spends is unspent. The answer is therefore that of one chain, whatever the node's tip
+    does meanwhile. The block above the first one MUST name the first block of the node's chain; a tip at the wrong
+    height is found out so.
+  - Counted and looked at are the outputs Core keeps: not those that begin with `OP_RETURN` or are longer than 10,000
+    bytes (`core:src/coins.cpp:82`), nor the coinbase of the first block (`core:src/validation.cpp:2336-2342`). The two
+    mainnet coinbases that a later one overwrote (BIP30) lie above the bound.
+  - `progress` is the share of the blocks read; Core's is that of the key space (`core:src/rpc/blockchain.cpp:2270-2274`).
+    `abort` takes effect at the next block, where Core looks at it once in 8192 coins (`:2263-2268`).
+  - Above the bound: -1 `The chain has <n> blocks. The node keeps no set of unspent outputs, and at most 50000 blocks
+    are scanned for them`, until the `SHINDEX` path is built.
+  Verified by: `rbw-util`'s tests (what `rpc_scantxoutset.py` asks, over a chain in a list); `rpc_scantxoutset.py`
+  itself also asks `gettxoutsetinfo`, which nothing here answers.
+- **CS-047** A call that runs in `rbw-util` while the launcher stops MUST NOT hold the stop up: the edge tells
+  `rbw-util` of it at the point where Core runs `InterruptRPC` (`rbw_worker::Client::interrupt`), and a running scan
+  ends with Core's -9 `Shutting down` (`core:src/rpc/server.cpp:683-686`). The end of the pair says the same.
+  Verified by: the unit tests of `rbw-worker`, `rbw-edge-core` and `rbw-util`.
 
 ## 6. The mempool
 

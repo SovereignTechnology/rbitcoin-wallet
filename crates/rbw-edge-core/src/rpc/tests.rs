@@ -233,7 +233,7 @@ fn the_routing_table() {
     // Not answered: the node lacks them, or what will answer them is not built.
     let nobody = by_route(|r| r == Route::NotFound);
     assert_eq!(nobody.len(), 176 - 7 - 64 - 60 - UTIL_METHODS.len() - 1);
-    for name in ["combinerawtransaction", "scantxoutset", "gettxoutsetinfo"] {
+    for name in ["combinerawtransaction", "scanblocks", "gettxoutsetinfo"] {
         assert!(nobody.contains(&name), "{name}");
     }
     for m in rbw_rpc_model::methods() {
@@ -1911,4 +1911,33 @@ fn stop_is_answered_and_reported() {
         f.launcher.read_message(None),
         Err(rbw_ipc::RecvError::Closed)
     ));
+}
+
+/// Core's calls end at their interruption points once `InterruptRPC` ran; `rbw-util` is told.
+#[test]
+fn an_interruption_reaches_rbw_util() {
+    struct Told(std::sync::mpsc::Sender<()>);
+    impl rbw_worker::Handler for Told {
+        fn call(&self, call: &Call) -> Result<Vec<u8>, RpcError> {
+            Ok(call.params.clone())
+        }
+        fn interrupt(&self) {
+            let _ = self.0.send(());
+        }
+    }
+    let (sender, told) = std::sync::mpsc::channel();
+    let (edge_end, util_end) = UnixStream::pair().unwrap();
+    let serving = thread::spawn(move || {
+        rbw_worker::serve(&util_end, NonZeroUsize::MIN, &Told(sender)).unwrap();
+    });
+    let f = Fixture::build(&[], false, true, Some(Client::new(edge_end).unwrap()));
+    assert!(told.try_recv().is_err());
+    f.rpc.interrupt(&f.log);
+    told.recv().unwrap();
+    // It still answers.
+    let (status, body) = f.post(r#"{"method":"verifymessage","params":["a","b","c"],"id":1}"#);
+    assert_eq!(status, 200, "{body}");
+    drop(f);
+    drop(told);
+    drop(serving);
 }

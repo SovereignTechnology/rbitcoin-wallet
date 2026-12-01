@@ -16,7 +16,8 @@
 //!
 //! | Payload | Fields, in order |
 //! |---|---|
-//! | call, at most [`MAX_CALL_LEN`] bytes | id: u64; method: bytes; user: bytes; peer: option; wallet: option; params: the rest |
+//! | call, at most [`MAX_CALL_LEN`] bytes | id: u64, not 0; method: bytes; user: bytes; peer: option; wallet: option; params: the rest |
+//! | interruption, from the end that calls | 0: u64, and nothing else |
 //! | reply, at most [`MAX_REPLY_LEN`] bytes | id: u64; `0`, then the result: the rest; or `1`, the code: i32, then the message: the rest |
 //!
 //! Integers are big-endian. `bytes` is a u32 length and that many bytes. `option` is `0`, or `1` and `bytes`.
@@ -30,6 +31,9 @@
 //! [`Client`] is the edge's: any thread calls, and waits for its own reply. [`serve`] is the process's: a
 //! thread reads the calls and a fixed number of threads run them; when all are busy, calls wait in the socket
 //! and then in the edge. A handler that panics is answered `Internal error`, and the next call is served.
+//!
+//! An interruption is Core's `InterruptRPC` for the process: a call that takes long looks whether one came, as Core's
+//! calls do at their interruption points (`core:src/rpc/server.cpp:683-686`), and ends. The end of the stream is one.
 //!
 //! # Untrusted input
 //!
@@ -46,6 +50,7 @@ pub const UTIL_METHODS: &[&str] = &[
     "deriveaddresses",
     "getdescriptorinfo",
     "gettxoutproof",
+    "scantxoutset",
     "signmessagewithprivkey",
     "validateaddress",
     "verifymessage",
