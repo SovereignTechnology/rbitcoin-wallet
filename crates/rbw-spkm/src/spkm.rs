@@ -214,8 +214,9 @@ pub trait ScriptPubKeyMan: Send + Sync {
         false
     }
 
-    /// `SignTransaction`: signs what the manager has keys for. Whether all inputs are signed. `errors`, by the index of the
-    /// input, is replaced. Outputs that are not known are not among the `coins`, or are null.
+    /// `SignTransaction`: signs what the manager has keys for. Whether all inputs are signed. `errors` is by the index of the
+    /// input; one that is fine is taken out of it, so that several managers can be asked one after the other. Outputs that
+    /// are not known are not among the `coins`, or are null.
     fn sign_transaction(
         &self,
         _storage: &dyn WalletStorage,

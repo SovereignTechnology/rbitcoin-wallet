@@ -30,8 +30,6 @@
 //!
 //! Where Core asserts, a function answers an error ([`SpkmError::Internal`]) or nothing. No function panics.
 
-#![allow(dead_code)] // Until the bodies are there.
-
 mod aes;
 pub mod crypter;
 pub mod descriptor_spkm;
