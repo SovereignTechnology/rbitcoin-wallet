@@ -12,9 +12,10 @@ use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
-use common::{Binary, Edge, Http, cookie_auth, post, rpc_config};
+use common::{Binary, Edge, Http, Node, cookie_auth, post, rpc_config};
 use rbw_ipc::{Message, Role, WalletDirEntry, WalletPurpose};
 use rbw_rpc_model::{RpcError, RpcErrorCode};
+use rbw_testkit::Answer;
 use rbw_worker::{Call, serve};
 
 /// An edge with wallets whose warmup is over, and its address.
@@ -355,6 +356,107 @@ fn the_wallet_directory_is_the_launchers() {
         )
     );
     assert!(call(addr, "/", "listwalletdir", "[1]").contains("\"code\":-1,"));
+    edge.shutdown();
+}
+
+/// CS-061, CS-062 and CS-090: every wallet has seen what a call did to the node, or to the clock, before the client has its
+/// answer, and a call that the node refused did nothing.
+#[test]
+fn every_wallet_sees_what_a_call_does_to_the_node() {
+    let node = Node::regtest();
+    let order = Arc::new(Mutex::new(Vec::new()));
+    {
+        let order = Arc::clone(&order);
+        node.fake.on_unknown(move |call| {
+            order.lock().unwrap().push(format!("node {}", call.method));
+            match call.method {
+                "submitblock" => Answer::error(-22, "Block decode failed"),
+                "setmocktime" | "mockscheduler" => Answer::result("null"),
+                _ => Answer::result("\"done\""),
+            }
+        });
+    }
+    let mut config = node.config();
+    config.wallets = true;
+    let (mut edge, addr) = Edge::start_one(Binary::Product, config);
+    edge.send(&Message::WarmupFinished);
+    while call(addr, "/", "listwallets", "[]").contains("-28") {}
+    let wallet = |edge: &Edge, id: u64, name: &'static str| {
+        let order = Arc::clone(&order);
+        Wallet::run(edge, id, name.as_bytes(), move |call| {
+            let method = String::from_utf8(call.method.clone()).unwrap();
+            let params = String::from_utf8(call.params.clone()).unwrap();
+            order
+                .lock()
+                .unwrap()
+                .push(format!("{name} {method} {params}"));
+            if name == "two" && method == "syncwithvalidationinterfacequeue" {
+                return Err(RpcError::new(RpcErrorCode::InWarmup, "not now"));
+            }
+            Ok(b"null".to_vec())
+        })
+    };
+    let _one = wallet(&edge, 0, "one");
+    while !call(addr, "/", "listwallets", "[]").contains("one") {}
+    let seen = || std::mem::take(&mut *order.lock().unwrap());
+    seen();
+
+    // A call that changes the chain, with one wallet, and one that does not.
+    for (method, params) in [
+        ("generatetoaddress", r#"[1,"a"]"#),
+        ("sendrawtransaction", r#"["00"]"#),
+        ("invalidateblock", r#"["00"]"#),
+    ] {
+        assert_eq!(call(addr, "/", method, params), result("\"done\""));
+        assert_eq!(
+            seen(),
+            [
+                format!("node {method}"),
+                "one syncwithvalidationinterfacequeue []".to_owned()
+            ]
+        );
+    }
+    assert_eq!(call(addr, "/", "getnetworkinfo", "[]"), result("\"done\""));
+    assert!(call(addr, "/", "submitblock", r#"["00"]"#).contains("-22"));
+    assert_eq!(seen(), ["node getnetworkinfo", "node submitblock"]);
+
+    // The clock goes to a wallet that is opened later before its first call.
+    assert_eq!(
+        call(addr, "/", "setmocktime", "[1500000000]"),
+        result("null")
+    );
+    assert_eq!(seen(), ["node setmocktime", "one setmocktime [1500000000]"]);
+    let client = calling(addr, "/", "createwallet", "[\"two\"]");
+    let id = asked_for(&mut edge, b"two", WalletPurpose::Create);
+    let _two = wallet(&edge, id, "two");
+    assert_eq!(client.join().unwrap(), result("null"));
+    assert_eq!(
+        seen(),
+        ["two setmocktime [1500000000]", "two createwallet [\"two\"]"]
+    );
+    assert_eq!(
+        call(addr, "/", "mockscheduler", r#"{"delta_time":60}"#),
+        result("null")
+    );
+    assert_eq!(
+        seen(),
+        [
+            "node mockscheduler",
+            "one mockscheduler [60]",
+            "two mockscheduler [60]"
+        ]
+    );
+
+    // A wallet that cannot: the node's answer stays what it is, and the call that asks for nothing else fails.
+    assert_eq!(
+        call(addr, "/", "generatetoaddress", r#"[1,"a"]"#),
+        result("\"done\"")
+    );
+    assert_eq!(
+        call(addr, "/", "syncwithvalidationinterfacequeue", "[]"),
+        error(-28, "not now")
+    );
+    assert_eq!(seen().len(), 3 + 2);
     edge.shutdown();
 }
 

@@ -816,12 +816,12 @@ start on a steady clock (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:385-38
   | Methods | Owner in the overlay | Answer today |
   |---|---|---|
   | `help`, `getrpcinfo`, `stop` | `local` | the edge (TR-072 to TR-074) |
-  | `getopenrpcinfo`, `rpc.discover`, `getzmqnotifications`, `syncwithvalidationinterfacequeue` | `gapfill` | the edge: these four need nothing but the edge. TR-075; an empty list, there being no notifier (`core:src/zmq/zmqrpc.cpp:23-58`); `null` (`04` CS-062, where a wallet later puts its barrier) |
+  | `getopenrpcinfo`, `rpc.discover`, `getzmqnotifications`, `syncwithvalidationinterfacequeue` | `gapfill` | the edge: these four need nothing but the edge. TR-075; an empty list, there being no notifier (`core:src/zmq/zmqrpc.cpp:23-58`); `null`, after the barrier of every loaded wallet (`04` CS-062) |
   | `validateaddress` | `local` | `rbw-util` (TR-086) |
   | `signmessagewithprivkey`, `verifymessage`, `createrawtransaction`, `createmultisig`, `deriveaddresses`, `getdescriptorinfo`, `gettxoutproof`, `verifytxoutproof`, `scantxoutset` | `gapfill` | `rbw-util`, which asks `rbw-chain` for what the last three need (`04` CS-085, CS-046) |
   | the other 13 | `gapfill` | -32601 until `rbw-util` answers them (steps S19 to S21 and S30 to S35 of `docs/m0-plan.md` for those of M0) |
-  | 60 methods | `wallet` | -32601 until M1, on `/` and on `/wallet/<name>` |
-  | 54 and 10 methods | `proxy`, `proxy-observed` | forwarded (TR-082); nothing observes yet, there being no wallet |
+  | 60 methods | `wallet` | the wallet's process, for the methods of `rbw_worker::WALLET_METHODS`; the edge and the launcher for `listwallets` and `listwalletdir`; -32601 for the others until they are built (`docs/m1-plan.md`), and for all of them with `-disablewallet` |
+  | 54 and 10 methods | `proxy`, `proxy-observed` | forwarded (TR-082); the answers of the 10 are held for the wallets (TR-086) |
   | `generatetodescriptor` | `proxy-observed` | forwarded with its descriptor converted by `rbw-util` (TR-081) |
   | 21 methods, and any other name | `node-absent` | -32601 |
 
@@ -837,19 +837,12 @@ start on a steady clock (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:385-38
   methods are like the edge's own. The launcher always runs `rbw-util` (`07` LA-218); an edge that was told there
   is none answers -32601 for its methods.
 
-  **Before M1: wallet methods and wallet paths.** The edge registers `/wallet/` (TR-007) and decodes the name
-  (TR-050), which nothing reads yet. A method that is not the wallet's answers there as on `/` (TR-054). A wallet
-  method answers -32601 `Method not found` on either path, HTTP 404 for a version 1 call. That is Core's answer
-  when it runs with `-disablewallet`: the wallet's methods are not registered and the path is
-  (`core:src/wallet/init.cpp:105-108`; `core:src/httprpc.cpp:347`; `core:test/functional/wallet_disable.py:18`,
-  `:23`). A Core built without a wallet answers the same on `/` and does not register `/wallet/` at all
-  (`core:src/dummywallet.cpp:21`), which the edge does not copy. It is not what the recordings
-  `transport_no_wallets`, `transport.wallet_root_multi` and `transport.wallet_unknown` show. Those are of the
-  release binary, which has wallet support, with no wallet loaded or with a name it does not know, and it answers
-  -18 or -19 with HTTP 500 (TR-051). The edge answers -32601 because that is true of it, no wallet code being
-  there to run; because clients read that code as "wallet support is off" (joinmarket-ng, section 7); and because
-  `wallet_disable.py` is the wallet test M0 has to pass (`docs/m0-plan.md` section 1, item 5). From M1 the
-  answers are TR-051's.
+  **Without wallets: wallet methods and wallet paths.** With `-disablewallet` there is no wallet process. The edge registers
+  `/wallet/` (TR-007) and decodes the name (TR-050). A method that is not the wallet's answers there as on `/` (TR-054). A
+  wallet method answers -32601 `Method not found` on either path, HTTP 404 for a version 1 call, as Core does: the wallet's
+  methods are not registered and the path is (`core:src/wallet/init.cpp:105-108`; `core:src/httprpc.cpp:347`;
+  `core:test/functional/wallet_disable.py:18`, `:23`). Clients read that code as "wallet support is off" (joinmarket-ng,
+  section 7). With wallets, and none loaded or a name that is not, it is -18 or -19 (TR-051).
   Verified by: `differential`; `probe:unknown-method-local` *(edge)*; the edge's unit tests (the routing of all
   176 methods).
 - **TR-081 Never forwarded.** A call carrying descriptors or keys is never forwarded: the node can log every
@@ -929,8 +922,10 @@ start on a steady clock (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:385-38
   (CS-062).
   As built at steps S12 and S13 of `docs/m0-plan.md`: the rows `help`, `getrpcinfo` and `stop` are built.
   `validateaddress` needs address decoding, which is `rbw-util`'s (step S18); the edge hands it over unread
-  (TR-080). The `proxy-observed` calls are forwarded with no hold, there being no wallet to wait for (the
-  hold is CS-061's, M1).
+  (TR-080). The `proxy-observed` calls are held at step W3 of `docs/m1-plan.md`: when the node has a result,
+  the edge calls each wallet process, one after the other, with `syncwithvalidationinterfacequeue`, or with `setmocktime` or
+  `mockscheduler` as the client gave it, and then the client has the node's result, also when a wallet could not. A process
+  that starts after a `setmocktime` gets it before its first call.
   Verified by: `differential`; `probe:getnetworkinfo-fields`.
 
 ### 6.2 Profiles

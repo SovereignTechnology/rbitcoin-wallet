@@ -219,6 +219,8 @@ impl<C: WalletChain + Send + Sync + 'static> Engine<C> {
             let seconds = u64::try_from(seconds).unwrap_or_default();
             self.clock.forward(seconds.saturating_mul(1_000));
             self.scheduler.run_due();
+            // `SyncWithValidationInterfaceQueue` (`core:src/rpc/node.cpp:120`).
+            return self.sync();
         }
         Ok(NULL.to_vec())
     }

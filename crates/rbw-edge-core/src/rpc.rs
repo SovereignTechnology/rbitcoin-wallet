@@ -859,7 +859,9 @@ impl Rpc {
                 };
                 let _execution = self.active.enter(method.name);
                 let params = params_bytes(body, jreq.params);
-                return self.forward_converted(util, method, params, caller, run);
+                let outcome = self.forward_converted(util, method, params, caller, run);
+                self.observed(method, &Value::array(), &outcome);
+                return outcome;
             }
             Route::Local(which) => Some(which),
             Route::Forward => None,
@@ -885,6 +887,12 @@ impl Rpc {
                 match local::run(which, &positional, &context, |m| served(m, util, wallets)) {
                     Ok((result, stopping)) => {
                         run.stop |= stopping;
+                        if which == Local::SyncWithValidationInterfaceQueue
+                            && let Some(wallets) = &self.wallets
+                            && let Err(error) = wallets.observe(method.name, &positional)
+                        {
+                            return Outcome::Error(error);
+                        }
                         Outcome::Result(result)
                     }
                     Err(error) => error.into(),
@@ -905,7 +913,9 @@ impl Rpc {
                         .into();
                     };
                     let params = params_bytes(body, jreq.params);
-                    return self.forward_converted(util, method, params, caller, run);
+                    let outcome = self.forward_converted(util, method, params, caller, run);
+                    self.observed(method, &positional, &outcome);
+                    return outcome;
                 }
                 let call = NodeCall {
                     method: method.name,
@@ -913,10 +923,25 @@ impl Rpc {
                     long_poll: is_long_poll(method, &positional),
                     read_only: READ_ONLY.contains(&method.name),
                 };
+                if method.owner == Owner::ProxyObserved {
+                    let outcome = self.forward(&call, run);
+                    self.observed(method, &positional, &outcome);
+                    return outcome;
+                }
                 drop(positional);
                 drop(params);
                 self.forward(&call, run)
             }
+        }
+    }
+
+    /// Holds the answer of the node's until every wallet has seen what the call did (`spec/04-chain-sync.md` CS-061, CS-090). The
+    /// answer stays what it is when a wallet cannot: its next call says so.
+    fn observed(&self, method: &Method, positional: &Value, outcome: &Outcome) {
+        if let (Some(wallets), Outcome::Result(_)) = (&self.wallets, outcome)
+            && method.owner == Owner::ProxyObserved
+        {
+            let _ = wallets.observe(method.name, positional);
         }
     }
 

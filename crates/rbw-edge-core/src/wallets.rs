@@ -28,6 +28,12 @@ const NOT_LOADED: &str = "Requested wallet does not exist or is not loaded";
 /// Core's warning about a Berkeley DB file (`core:src/wallet/rpc/wallet.cpp:169`).
 const LEGACY_WALLET: &str = "This wallet is a legacy wallet and will need to be migrated with migratewallet before it can be loaded";
 
+/// The clock of every wallet is the node's (`spec/04-chain-sync.md` CS-090).
+const SET_MOCK_TIME: &str = "setmocktime";
+const MOCK_SCHEDULER: &str = "mockscheduler";
+/// A wallet is told everything up to the node's state of now, the whole mempool too (CS-061, CS-062).
+const SYNC: &str = "syncwithvalidationinterfacequeue";
+
 /// Whether a method of the wallet's category is built.
 pub(crate) fn built(method: &Method) -> bool {
     OWN_METHODS.contains(&method.name) || WALLET_METHODS.contains(&method.name)
@@ -60,6 +66,8 @@ struct State {
     opening: Vec<(u64, Client)>,
     /// The requests that wait for the launcher.
     waiting: HashMap<u64, SyncSender<Answer>>,
+    /// The parameters of the last `setmocktime`, for the processes that start later.
+    mock_time: Option<Vec<u8>>,
     /// The edge stops: nothing is asked of the launcher any more.
     ended: bool,
 }
@@ -125,6 +133,54 @@ impl Wallets {
             },
         };
         answered.unwrap_or_else(Into::into)
+    }
+
+    /// What every wallet does before the client has the node's answer to a call that changes what a wallet sees, or its
+    /// clock: CS-061, CS-062, CS-090. The error is the first wallet's that has one.
+    pub(crate) fn observe(&self, method: &str, positional: &Value) -> Result<(), ErrorObject> {
+        let clock = method == SET_MOCK_TIME || method == MOCK_SCHEDULER;
+        let params = if clock {
+            positional.write()
+        } else {
+            b"[]".to_vec()
+        };
+        let clients: Vec<Client> = {
+            let mut state = lock(&self.state);
+            if method == SET_MOCK_TIME {
+                state.mock_time = Some(params.clone());
+            }
+            let loaded = state.loaded.iter().map(|entry| &entry.client);
+            // A wallet that is being opened reads the chain of itself, and may take long.
+            let opening = state.opening.iter().filter(|_| clock);
+            let opening = opening.map(|(_, client)| client);
+            loaded.chain(opening).cloned().collect()
+        };
+        let mut outcome = Ok(());
+        for client in clients {
+            let own = own_call(if clock { method } else { SYNC }, params.clone());
+            // One that is gone has nothing to be told.
+            if let Ok(Reply::Error { code, message }) = client.call(&own)
+                && outcome.is_ok()
+            {
+                outcome = Err(ErrorObject::new(code, message));
+            }
+        }
+        outcome
+    }
+
+    /// The clock for a process that has just started, before its first call. Another `setmocktime` can come meanwhile.
+    fn set_clock(&self, client: &Client) {
+        let mut told = None;
+        loop {
+            let wanted = lock(&self.state).mock_time.clone();
+            if wanted == told {
+                return;
+            }
+            if let Some(params) = &wanted {
+                let _ = client.call(&own_call(SET_MOCK_TIME, params.clone()));
+            }
+            told = wanted;
+        }
     }
 
     /// `GetWalletForJSONRPCRequest` (`core:src/wallet/rpc/util.cpp:62-83`), TR-051.
@@ -262,6 +318,7 @@ impl Wallets {
             }
             state.opening.push((number, client.clone()));
         }
+        self.set_clock(&client);
         let outcome = ask(&client, call);
         lock(&self.state).opening.retain(|(of, _)| *of != number);
         match outcome {
@@ -365,6 +422,17 @@ impl Wallets {
         for client in clients {
             client.interrupt();
         }
+    }
+}
+
+/// A call of the edge's own.
+fn own_call(method: &str, params: Vec<u8>) -> Call {
+    Call {
+        method: method.into(),
+        user: Vec::new(),
+        peer: None,
+        wallet: None,
+        params,
     }
 }
 

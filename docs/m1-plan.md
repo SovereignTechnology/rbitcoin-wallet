@@ -60,11 +60,33 @@ step; Core verifies all of them first.
 An exit nobody asked for: the launcher logs it, frees the name and sends the edge `wallet_gone {name}`; the wallet's
 calls answer -18 from then on (LA-206). The other wallets go on.
 
+### 1.6 What a wallet is told of the chain
+
+`rbw_walletd::Follower` takes the place of Core's validation interface. It keeps one cursor, the wallet's own last block, and
+a pass goes from there to the node's best block: the way by headers, the blocks in full, then the mempool's list against the
+list of the pass before. A pass counts when the best block is the same at its end. What changed is told in Core's order:
+blocks that went, transactions that a block contradicts, what came into the mempool (parents first), what left it, blocks
+that came, the tip (CC-205). A thread makes a pass at each new tip and every two seconds; every call of Core's that waits for
+the queue (`BlockUntilSyncedToCurrentChain`) makes one of its own, or shares one that began after it came.
+
+Not done, each a point of the spec: a mempool of more than 5000 transactions is listed by the thread and by
+`syncwithvalidationinterfacequeue`, not by every call, and what spends the wallet's coins is not asked for with
+`gettxspendingprevout` (CS-051); the first look at the mempool is part of the load (CS-054); a block that went is asked of
+the node, so that one the node has no more stops the follower (CS-023); there are no block filters, so that a rescan reads
+every block.
+
+The clocks are `rbw_walletd::host::Clock`: Core's mockable time, and a steady one that `mockscheduler` moves. What Core's
+scheduler does for a wallet is looked at every second: the relock after `walletpassphrase`, and `MaybeResendWalletTxs` once a
+minute of the steady clock. A wallet whose memory is not what is in its file ends its process (LA-206).
+
+`-walletnotify`: the process says `wallet_transaction` with the txid and the block, and the launcher, which knows the
+command and the wallet's name, runs it.
+
 ## 2. Steps
 
 | Step | Crate | What |
 |---|---|---|
-| W1 | `rbw-ipc`, `rbw-edge-core` | the messages above (protocol 5), the edge's table, routing and lifecycle |
+| W1 | `rbw-ipc`, `rbw-edge-core` | the messages above (protocol 6 with W3), the edge's table, routing and lifecycle |
 | W2 | `rbw-launcher-core`, `rbw-walletdir` | names to folders, `listwalletdir`, processes, startup wallets, the `wallet` list of `settings.json` |
 | W3 | `rbw-walletproc`, `rbw-walletd` | the process: its life (control channel, links, what it says to the launcher) in the first, which the launcher's tests use with a stand-in for the engine; the engine put into it, and the thread that follows the chain, in the second |
 | W4 | `rbw-chain`, `rbw-chainlink` | what the wallet asks of the node: headers with times, mempool, fees, broadcast, waiting for a tip |
