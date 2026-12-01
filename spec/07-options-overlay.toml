@@ -23,7 +23,8 @@
 #                  the build, or it is an amount (Core's ParseMoney is not ported yet). Any explicit value then
 #                  counts as other than the default.
 #   reason         refused rows: the text after "is not supported with rbitcoin-node: " (LA-041).
-#   silent         accepted-no-effect rows that get no warning (the GUI-only options, as in bitcoind).
+#   silent         accepted-no-effect rows that get no warning (the GUI-only options, as in bitcoind, and
+#                  -rpcdoccheck, a developer check of RPC help texts that Core's test framework always passes).
 #   mapping        mapped rows: the mapping's id.
 #   conversion     mapped rows: how the value becomes the node's conf value.
 #                    bool   the boolean as 0 or 1 under `node_key`
@@ -31,11 +32,21 @@
 #                    int    the integer Core reads, in decimal, under `node_key`
 #                    str    each value as given under `node_key`, one line per value
 #                    chain  `network` = mainnet, testnet, testnet4, signet or regtest for the selected chain
-#                    later  a function that step S22 builds (Core's value check, or a conversion that is not
-#                           plain data). Until it exists an explicit value is refused as not yet supported.
-#   node_key       mapped rows: the rbitcoin-node conf key (spec/07 section 3, column "Mapping and notes").
-#   refused_when   "mapped / refused" rows: the values the table refuses, as written there. Text for S22.
-#   later          why a `later` conversion is not plain data, where `refused_when` does not already say it.
+#                    fn     the function of crates/rbw-launcher-core/src/mappings.rs that has the mapping's id
+#                           (step S22): Core's own check of the value with Core's error text (LA-043), then
+#                           the rule of `refused_when`, then the node's conf line or lines. It is called at
+#                           every start, whether the option is set or not: several of these options act
+#                           together (-bind, -listen, -port and -whitebind give the node's listeners).
+#   node_key       mapped rows: the rbitcoin-node conf key (spec/07 section 3, column "Mapping and notes"). A
+#                  function can write other keys beside it; the tests list them.
+#   refused_when   "mapped / refused" rows: the values the table refuses, as written there.
+#   function       what the function of a `fn` conversion does that plain data cannot, where `refused_when`
+#                  does not already say it.
+#   node_does      accepted-no-effect rows read with GetBoolArg whose Core default is not what the node does:
+#                  the value the node acts as, whatever is asked. That value is accepted without a warning;
+#                  the other one, given explicitly, gets the warning.
+#   node_follows   accepted-no-effect rows read with GetBoolArg that have no node key of their own, where the node
+#                  does what another boolean option says: a value equal to that option's gets no warning.
 #   warning        mapped rows whose table cell says "warned": the text logged beside the mapping.
 #   registered     false for the one row spec/07 lists although bitcoind does not register it (-ipcbind).
 #   note           the table's "Mapping and notes" cell, without the markdown.
@@ -136,7 +147,7 @@ disposition = "mapped"
 requirement = "LA-043"
 default_varies = true
 mapping = "assumevalid"
-conversion = "later"
+conversion = "fn"
 node_key = "milestone"
 refused_when = "any hash other than 0: the node's explicit milestone is height-only"
 note = "0 -> milestone=0. Unset -> the node's anchored default milestone (rbitcoin:crates/rbitcoin-node/src/cli.rs:405-410). Any other hash refused: the node's explicit milestone is height-only"
@@ -160,7 +171,8 @@ owner = "node"
 disposition = "refused"
 requirement = "LA-041"
 default = false
-reason = "the node has nothing that does this"
+reason = "the node keeps no block files whose size could be reduced"
+note = "the node stores no blk*.dat (spec/07 section 3.2, -blocksxor); no conf key (rbitcoin:crates/rbitcoin-node/src/config.rs:1477-2145)"
 
 ["-blocknotify"]
 owner = "launcher"
@@ -232,7 +244,8 @@ note = "section 2"
 owner = "node"
 disposition = "refused"
 requirement = "LA-041"
-reason = "the node has nothing that does this"
+reason = "the node cannot import blocks from a file; it takes blocks from its peers only"
+note = "no conf key and no import path in the node (rbitcoin:crates/rbitcoin-node/src/config.rs:1477-2145)"
 
 ["-maxmempool"]
 owner = "node"
@@ -240,9 +253,9 @@ disposition = "mapped"
 requirement = "LA-043"
 default = 300
 mapping = "maxmempool"
-conversion = "later"
+conversion = "fn"
 node_key = "mempool_size_mb"
-later = "Core's floor check comes first"
+function = "Core's floor check comes first"
 note = "mempool_size_mb = n (rbitcoin:crates/rbitcoin-node/src/config.rs:2022-2032). The node's budget is n x 1,000,000 weight units and getmempoolinfo.maxmempool reports weight / 4 (rbitcoin:docs/rpc.md:177), so the reported number is a quarter of Core's. Conformance uses 4 x n as the node's adapter does (rbitcoin:scripts/core-functional/bitcoind:288-303). Core's floor (core:src/txmempool.cpp:166-173) checked first"
 
 ["-mempoolexpiry"]
@@ -261,9 +274,9 @@ disposition = "mapped"
 requirement = "LA-043"
 default_varies = true
 mapping = "minimumchainwork"
-conversion = "later"
+conversion = "fn"
 node_key = "min_chain_work"
-later = "Core checks the hex number"
+function = "Core checks the hex number"
 note = "min_chain_work (rbitcoin:crates/rbitcoin-node/src/config.rs:1996)"
 
 ["-par"]
@@ -307,7 +320,7 @@ disposition = "mapped"
 requirement = "LA-042"
 default = 0
 mapping = "prune"
-conversion = "later"
+conversion = "fn"
 node_key = "prune_seqsigwit"
 refused_when = "1 (no pruneblockchain); 2 to 549 is Core's error; turning it off on a node datadir that had it"
 note = "1 refused (no pruneblockchain); 2-549 Core's error Prune configured below the minimum of %d MiB.  Please use a higher number. (core:src/node/blockmanager_args.cpp:32); >= 550 -> prune_seqsigwit=1 with a warning that the target size has no effect (D11). Turning it off on a node datadir that had it: refused until probe:node-prune-toggle"
@@ -324,7 +337,8 @@ owner = "node"
 disposition = "refused"
 requirement = "LA-041"
 default = false
-reason = "the node has nothing that does this"
+reason = "the node keeps no chain state that could be rebuilt from block files"
+note = "no UTXO set and no block files (00-overview.md N6); -reindex itself is accepted-no-effect"
 
 ["-settings"]
 owner = "launcher"
@@ -349,6 +363,7 @@ owner = "node"
 disposition = "accepted-no-effect"
 requirement = "LA-040"
 default = false
+node_does = true
 note = "the node answers getrawtransaction by txid with no flag and reports txindex in getindexinfo (plan, \"Tx\"; rbitcoin:docs/rpc.md:179, :199). 1 is therefore already true; the default 0 cannot be honoured and goes on D12's startup list"
 
 ["-txospenderindex"]
@@ -365,9 +380,9 @@ disposition = "mapped"
 requirement = "LA-043"
 default = "0"
 mapping = "blockfilterindex"
-conversion = "later"
+conversion = "fn"
 node_key = "block_filter_index"
-later = "another type is Core's error"
+function = "another type is Core's error"
 note = "1 or basic -> block_filter_index=1 (rbitcoin:crates/rbitcoin-node/src/config.rs:1642); another type is Core's error"
 
 ["-addnode"]
@@ -382,7 +397,7 @@ owner = "node"
 disposition = "mapped"
 requirement = "LA-043"
 mapping = "asmap"
-conversion = "later"
+conversion = "fn"
 node_key = "asmap"
 refused_when = "the bare form (embedded map)"
 note = "a path -> asmap, made absolute (rbitcoin:crates/rbitcoin-node/src/config.rs:2045). The bare form (embedded map) refused"
@@ -399,9 +414,9 @@ owner = "node"
 disposition = "mapped"
 requirement = "LA-042"
 mapping = "bind"
-conversion = "later"
+conversion = "fn"
 node_key = "listen"
-later = "Core checks host and port; =onion kept"
+function = "Core checks host and port; =onion kept"
 note = "each -> listen (rbitcoin:crates/rbitcoin-node/src/config.rs:1505-1521), =onion kept"
 
 ["-cjdnsreachable"]
@@ -419,7 +434,7 @@ owner = "node"
 disposition = "mapped"
 requirement = "LA-042"
 mapping = "connect"
-conversion = "later"
+conversion = "fn"
 node_key = "connect"
 refused_when = "-noconnect and connect=0: the node still dials from its peers file"
 note = "each -> connect, exclusive as in Core. -noconnect / connect=0 refused: the node still dials from its peers file. Conformance: no_seeds=1"
@@ -458,9 +473,9 @@ owner = "node"
 disposition = "mapped"
 requirement = "LA-043"
 mapping = "externalip"
-conversion = "later"
+conversion = "fn"
 node_key = "external_ip"
-later = "Core resolves the address and fails on a bad one"
+function = "Core resolves the address and fails on a bad one"
 note = "external_ip"
 
 ["-fixedseeds"]
@@ -468,6 +483,8 @@ owner = "node"
 disposition = "accepted-no-effect"
 requirement = "LA-040"
 default = true
+reason = "the node has no key for its fixed seeds alone; they are off exactly when -dnsseed=0 turns its seeds off (no_seeds)"
+node_follows = "-dnsseed"
 note = "0 alone has no node key; with -dnsseed=0 it is covered by no_seeds"
 
 ["-forcednsseed"]
@@ -482,9 +499,9 @@ disposition = "mapped"
 requirement = "LA-042"
 default = true
 mapping = "listen"
-conversion = "later"
+conversion = "fn"
 node_key = "listen"
-later = "computed listen entries"
+function = "computed listen entries"
 note = "0 -> listen=0 (rbitcoin:crates/rbitcoin-node/src/config.rs:1505-1509, :2174-2179). 1 with no -bind/-whitebind: listen=[::]:<port> and listen=0.0.0.0:<port>, Core's bind-on-any (core:src/init.cpp:2260, core:src/net.cpp:3556-3565). The node's own default is loopback (rbitcoin:docs/operator/operations.md:70). Both binds together: probe:node-dualstack-listen"
 
 ["-listenonion"]
@@ -493,9 +510,9 @@ disposition = "mapped"
 requirement = "LA-043"
 default_varies = true
 mapping = "listenonion"
-conversion = "later"
+conversion = "fn"
 node_key = "listen_onion"
-later = "only an explicit 1 is mapped (D12)"
+function = "only an explicit 1 is mapped (D12)"
 note = "an explicit 1 -> listen_onion=1 plus tor_control. Core's default is not applied (D12)"
 
 ["-maxconnections"]
@@ -504,7 +521,7 @@ disposition = "mapped"
 requirement = "LA-043"
 default = 200
 mapping = "maxconnections"
-conversion = "later"
+conversion = "fn"
 node_key = "max_inbound"
 refused_when = "0"
 note = "max_inbound = max(0, n - 11), Core's own rule (8 + 2 + 1 outbound slots, core:src/init.cpp:578-581, core:src/net.h:69-75, :1128-1131; the adapter uses max(1, n - 11), rbitcoin:scripts/core-functional/bitcoind:244-246); outbound stays the node's. 0 refused"
@@ -541,7 +558,7 @@ owner = "node"
 disposition = "mapped"
 requirement = "LA-042"
 mapping = "onion"
-conversion = "later"
+conversion = "fn"
 node_key = "onion"
 refused_when = "unix: paths; -noonion while -proxy is set"
 note = "an IP literal -> onion (rbitcoin:crates/rbitcoin-node/src/config.rs:1568). unix: refused. -noonion while -proxy is set refused"
@@ -551,9 +568,9 @@ owner = "node"
 disposition = "mapped"
 requirement = "LA-042"
 mapping = "i2psam"
-conversion = "later"
+conversion = "fn"
 node_key = "i2p_sam"
-later = "Core checks the address"
+function = "Core checks the address"
 note = "i2p_sam"
 
 ["-i2pacceptincoming"]
@@ -562,9 +579,9 @@ disposition = "mapped"
 requirement = "LA-043"
 default = true
 mapping = "i2pacceptincoming"
-conversion = "later"
+conversion = "fn"
 node_key = "i2p_accept_incoming"
-later = "acts only with -i2psam and listening"
+function = "acts only with -i2psam and listening"
 note = "with -i2psam and listening -> i2p_accept_incoming=1"
 
 ["-onlynet"]
@@ -572,9 +589,9 @@ owner = "node"
 disposition = "mapped"
 requirement = "LA-042"
 mapping = "onlynet"
-conversion = "later"
+conversion = "fn"
 node_key = "only_net"
-later = "Core's unknown-network error comes first"
+function = "Core's unknown-network error comes first"
 note = "each -> only_net; the node accepts ipv4 ipv6 onion i2p cjdns (rbitcoin:crates/rbitcoin-net/src/netaddr.rs:31-41). Core: unknown name Unknown network specified in -onlynet: '%s' (core:src/init.cpp:1610). The node also filters address learning (rbitcoin:docs/operator/operations.md:214-216)"
 
 ["-v2transport"]
@@ -598,8 +615,8 @@ disposition = "mapped"
 requirement = "LA-043"
 default = false
 mapping = "peerblockfilters"
-conversion = "later"
-later = "needs -blockfilterindex (Core's error); probe:node-peerblockfilters"
+conversion = "fn"
+function = "needs -blockfilterindex (Core's error); probe:node-peerblockfilters"
 note = "1 needs -blockfilterindex (Core's error); whether the node then serves BIP157: probe:node-peerblockfilters"
 
 ["-txreconciliation"]
@@ -614,9 +631,9 @@ disposition = "mapped"
 requirement = "LA-043"
 default_varies = true
 mapping = "port"
-conversion = "later"
+conversion = "fn"
 node_key = "listen"
-later = "Core checks the port; it is the port of the computed listen entries"
+function = "Core checks the port; it is the port of the computed listen entries"
 note = "the port of the computed listen entries"
 
 ["-proxy"]
@@ -624,7 +641,7 @@ owner = "node"
 disposition = "mapped"
 requirement = "LA-042"
 mapping = "proxy"
-conversion = "later"
+conversion = "fn"
 node_key = "proxy"
 refused_when = "=<network> suffixes other than =onion, unix: paths and host names"
 note = "an IP literal -> proxy (rbitcoin:crates/rbitcoin-node/src/config.rs:1565), port default 9050. =onion -> onion. Other =<network> suffixes, unix: and host names refused (the node parses a socket address, rbitcoin:crates/rbitcoin-node/src/config.rs:2165-2171)"
@@ -668,9 +685,9 @@ disposition = "mapped"
 requirement = "LA-043"
 default = 60
 mapping = "peertimeout"
-conversion = "later"
+conversion = "fn"
 node_key = "peer_timeout"
-later = "Core refuses a value that is not positive"
+function = "Core refuses a value that is not positive"
 note = "peer_timeout"
 
 ["-torcontrol"]
@@ -678,9 +695,9 @@ owner = "node"
 disposition = "mapped"
 requirement = "LA-042"
 mapping = "torcontrol"
-conversion = "later"
+conversion = "fn"
 node_key = "tor_control"
-later = "Core checks host and port; set also by -listenonion=1"
+function = "Core checks host and port; set also by -listenonion=1"
 note = "tor_control when set or when -listenonion=1"
 
 ["-torpassword"]
@@ -697,6 +714,7 @@ owner = "node"
 disposition = "accepted-no-effect"
 requirement = "LA-040"
 default = true
+node_does = false
 note = "no port mapping; Core's default not applied (D12)"
 
 ["-whitebind"]
@@ -704,9 +722,9 @@ owner = "node"
 disposition = "mapped"
 requirement = "LA-043"
 mapping = "whitebind"
-conversion = "later"
+conversion = "fn"
 node_key = "net_permission_bind"
-later = "Core parses the permissions; probe:node-permission-names"
+function = "Core parses the permissions; probe:node-permission-names"
 note = "net_permission_bind; permission names: probe:node-permission-names"
 
 ["-whitelist"]
@@ -714,9 +732,9 @@ owner = "node"
 disposition = "mapped"
 requirement = "LA-043"
 mapping = "whitelist"
-conversion = "later"
+conversion = "fn"
 node_key = "net_permission"
-later = "Core parses the permissions"
+function = "Core parses the permissions"
 note = "net_permission"
 
 ["-zmqpubhashblock"]
@@ -840,14 +858,16 @@ owner = "node"
 disposition = "refused"
 requirement = "LA-041"
 default = false
-reason = "the node has nothing that does this"
+reason = "the node imports no block files at startup, so there is nothing to stop after"
+note = "as -loadblock"
 
 ["-stopatheight"]
 owner = "node"
 disposition = "refused"
 requirement = "LA-041"
 default = 0
-reason = "the node has nothing that does this"
+reason = "the node cannot stop at a block height"
+note = "the node's only self-stop is max_run_secs, a duration (rbitcoin:crates/rbitcoin-node/src/config.rs:2065-2070)"
 
 ["-limitancestorcount"]
 owner = "walletd"
@@ -878,10 +898,10 @@ owner = "node"
 disposition = "mapped"
 requirement = "LA-043"
 mapping = "test"
-conversion = "later"
-node_key = "bip94"
+conversion = "fn"
+node_key = "test"
 refused_when = "addrman and reindex_after_failure_noninteractive_yes"
-note = "bip94 -> bip94 (rbitcoin:crates/rbitcoin-node/src/config.rs:1870), regtest only as in Core; addrman, reindex_after_failure_noninteractive_yes (core:src/common/args.cpp:845-849) refused"
+note = "bip94 -> test=bip94 (rbitcoin:crates/rbitcoin-node/src/config.rs:1869-1876), regtest only as in Core; addrman, reindex_after_failure_noninteractive_yes (core:src/common/args.cpp:845-849) refused"
 
 ["-limitclustercount"]
 owner = "node"
@@ -889,9 +909,9 @@ disposition = "mapped"
 requirement = "LA-043"
 default = 64
 mapping = "limitclustercount"
-conversion = "later"
+conversion = "fn"
 node_key = "limit_cluster_count"
-later = "Core's limit check comes first"
+function = "Core's limit check comes first"
 note = "limit_cluster_count"
 
 ["-limitclustersize"]
@@ -900,9 +920,9 @@ disposition = "mapped"
 requirement = "LA-043"
 default = 101
 mapping = "limitclustersize"
-conversion = "later"
+conversion = "fn"
 node_key = "limit_cluster_size"
-later = "unit: probe:node-cluster-size-units"
+function = "unit: probe:node-cluster-size-units"
 note = "limit_cluster_size; unit: probe:node-cluster-size-units"
 
 ["-capturemessages"]
@@ -910,7 +930,8 @@ owner = "node"
 disposition = "refused"
 requirement = "LA-041"
 default = false
-reason = "the node has nothing that does this"
+reason = "the node cannot capture its P2P messages to disk"
+note = "no conf key (rbitcoin:crates/rbitcoin-node/src/config.rs:1477-2145)"
 
 ["-mocktime"]
 owner = "node+walletd"
@@ -918,9 +939,9 @@ disposition = "mapped"
 requirement = "LA-043"
 default = 0
 mapping = "mocktime"
-conversion = "later"
+conversion = "fn"
 node_key = "mock_time"
-later = "Core refuses a negative value; the wallet clock too"
+function = "Core refuses a negative value; the wallet clock too"
 note = "mock_time (rbitcoin:crates/rbitcoin-node/src/config.rs:2074); the wallet clock too"
 
 ["-maxsigcachesize"]
@@ -950,9 +971,9 @@ owner = "node"
 disposition = "mapped"
 requirement = "LA-043"
 mapping = "uacomment"
-conversion = "later"
+conversion = "fn"
 node_key = "ua_comment"
-later = "Core checks for unsafe characters and the total length"
+function = "Core checks for unsafe characters and the total length"
 note = "each -> ua_comment (repeatable, rbitcoin:crates/rbitcoin-node/src/config.rs:1862)"
 
 ["-acceptnonstdtxn"]
@@ -1025,9 +1046,9 @@ disposition = "mapped"
 requirement = "LA-043"
 default_varies = true
 mapping = "minrelaytxfee"
-conversion = "later"
+conversion = "fn"
 node_key = "min_relay_tx_fee"
-later = "Core parses and checks the amount"
+function = "Core parses and checks the amount"
 note = "min_relay_tx_fee, BTC/kvB (rbitcoin:crates/rbitcoin-node/src/config.rs:1928)"
 
 ["-txsendrate"]
@@ -1069,14 +1090,16 @@ owner = "node"
 disposition = "refused"
 requirement = "LA-041"
 default = 4000000
-reason = "the node has nothing that does this"
+reason = "the node builds its block templates up to the consensus weight limit and has no setting for another"
+note = "the template limit is a constant (rbitcoin:crates/rbitcoin-mempool/src/graph.rs:1102-1107); the only template key is block_reserved_sigops"
 
 ["-blockreservedweight"]
 owner = "node"
 disposition = "refused"
 requirement = "LA-041"
 default = 8000
-reason = "the node has nothing that does this"
+reason = "the node reserves a fixed 8000 weight units in its block templates and has no setting for another"
+note = "DEFAULT_BLOCK_RESERVED_WEIGHT is a constant (rbitcoin:crates/rbitcoin-mempool/src/graph.rs:1102-1107; rbitcoin:crates/rbitcoin-net/src/chain.rs:1144)"
 
 ["-blockmintxfee"]
 owner = "node"
@@ -1084,9 +1107,9 @@ disposition = "mapped"
 requirement = "LA-043"
 default_varies = true
 mapping = "blockmintxfee"
-conversion = "later"
+conversion = "fn"
 node_key = "block_min_tx_fee"
-later = "Core parses the amount"
+function = "Core parses the amount"
 note = "block_min_tx_fee"
 
 ["-blockversion"]
@@ -1094,9 +1117,9 @@ owner = "node"
 disposition = "mapped"
 requirement = "LA-043"
 mapping = "blockversion"
-conversion = "later"
+conversion = "fn"
 node_key = "block_version"
-later = "Core applies it on regtest only"
+function = "Core applies it on regtest only"
 note = "block_version"
 
 ["-rest"]
@@ -1127,6 +1150,8 @@ owner = "edge"
 disposition = "accepted-no-effect"
 requirement = "LA-040"
 default_varies = true
+silent = true
+note = "a developer check of the RPC help texts, which Core's test framework writes into every bitcoin.conf (core:test/functional/test_framework/util.py:537); no warning, as for an emulated edge option"
 
 ["-rpccookiefile"]
 owner = "edge"
@@ -1297,9 +1322,9 @@ owner = "node"
 disposition = "mapped"
 requirement = "LA-043"
 mapping = "testactivationheight"
-conversion = "later"
+conversion = "fn"
 node_key = "test_activation_height"
-later = "Core checks name and height"
+function = "Core checks name and height"
 note = "test_activation_height (rbitcoin:crates/rbitcoin-node/src/config.rs:1863)"
 
 ["-testnet"]
@@ -1344,9 +1369,9 @@ owner = "node"
 disposition = "mapped"
 requirement = "LA-043"
 mapping = "signetchallenge"
-conversion = "later"
+conversion = "fn"
 node_key = "signet_challenge"
-later = "read on signet only; one hex value (checked at start already)"
+function = "read on signet only; one hex value (checked at start already)"
 note = "signet_challenge; more than one value is Core's error (core:src/chainparams.cpp:105-111)"
 
 ["-signetseednode"]

@@ -29,8 +29,18 @@ pub enum KeyType {
     Secret,
     /// An absolute path.
     Path,
-    /// An IP address with a port, as the node parses a listener.
+    /// An IP address with a port that the node listens on: it is test-bound before the node starts
+    /// (LA-072).
     SocketAddr,
+    /// An IP address with a port that the node connects to: a proxy, the Tor control port
+    /// (`parse_required_socket`, `rbitcoin:crates/rbitcoin-node/src/config.rs:2165-2171`).
+    Endpoint,
+    /// A value of `listen`: `0`, or an IP address with a port, which `=onion` may follow
+    /// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1505-1521`).
+    Listen,
+    /// A value of `net_permission_bind`: an IP address with a port, which permissions and `@` may
+    /// precede (`rbitcoin:crates/rbitcoin-net/src/net_permissions.rs:274-304`).
+    PermissionBind,
     /// One of the node's network names (`rbitcoin:crates/rbitcoin-primitives/src/lib.rs:249-261`).
     Network,
 }
@@ -44,9 +54,25 @@ impl KeyType {
             "secret" => KeyType::Secret,
             "path" => KeyType::Path,
             "socketaddr" => KeyType::SocketAddr,
+            "endpoint" => KeyType::Endpoint,
+            "listen" => KeyType::Listen,
+            "permissionbind" => KeyType::PermissionBind,
             "network" => KeyType::Network,
             _ => return None,
         })
+    }
+
+    /// The TCP address the node listens on for `value` under a key of this type, if it does: what LA-072
+    /// has test-bound. A port of 0 is the kernel's to pick and is not one.
+    pub fn listener(self, value: &str) -> Option<std::net::SocketAddr> {
+        let address = match self {
+            KeyType::SocketAddr => value,
+            KeyType::Listen => value.strip_suffix("=onion").unwrap_or(value),
+            KeyType::PermissionBind => value.rsplit_once('@').map_or(value, |(_, address)| address),
+            _ => return None,
+        };
+        let address = address.parse::<std::net::SocketAddr>().ok()?;
+        (address.port() != 0).then_some(address)
     }
 
     /// What is wrong with `value` as a value of this type, in words that follow "the value": `None`
@@ -57,7 +83,11 @@ impl KeyType {
             KeyType::Int => value.parse::<i64>().is_ok(),
             KeyType::Text | KeyType::Secret => true,
             KeyType::Path => std::path::Path::new(value).is_absolute(),
-            KeyType::SocketAddr => value.parse::<std::net::SocketAddr>().is_ok(),
+            KeyType::SocketAddr | KeyType::Endpoint => {
+                value.parse::<std::net::SocketAddr>().is_ok()
+            }
+            KeyType::Listen => value == "0" || self.listener(value).is_some(),
+            KeyType::PermissionBind => self.listener(value).is_some(),
             KeyType::Network => {
                 matches!(
                     value,
@@ -73,7 +103,11 @@ impl KeyType {
             KeyType::Int => "is not an integer",
             KeyType::Text | KeyType::Secret => "is not text",
             KeyType::Path => "is not an absolute path",
-            KeyType::SocketAddr => "is not an IP address with a port",
+            KeyType::SocketAddr | KeyType::Endpoint => "is not an IP address with a port",
+            KeyType::Listen => "is not 0 or an IP address with a port",
+            KeyType::PermissionBind => {
+                "is not an IP address with a port, with or without permissions"
+            }
             KeyType::Network => "is not a network name",
         })
     }
@@ -226,14 +260,15 @@ mod tests {
     }
 
     /// Every key the launcher can emit is a key of the pinned release and has a type: the keys it sets
-    /// itself and the node key of every mapping that is plain data (LA-061).
+    /// itself and the node key of every mapping (LA-061). The functions write no key that is not the
+    /// node key of some row.
     #[test]
     fn every_key_the_launcher_can_emit_is_in_the_table() {
         let table = NodeKeyTable::for_version("0.9.99").unwrap();
         let mut emitted: Vec<&str> = LAUNCHER_KEYS.to_vec();
         for row in option_table() {
             if let Some(mapping) = row.mapping
-                && mapping.conversion != Conversion::Later
+                && !mapping.node_key.is_empty()
             {
                 emitted.push(mapping.node_key);
             }
@@ -254,18 +289,62 @@ mod tests {
         assert_eq!(table.written_type("no_such_key"), None);
     }
 
-    /// The mappings that step S22 still has to build name node keys too. All but one are keys of the
-    /// pinned release: `-test=bip94` is the node's key `test` with the value `bip94`
-    /// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1869-1876`), and the overlay names `bip94`.
+    /// The one mapping without a node key is `-peerblockfilters`: a node with the filter index serves
+    /// the filters (`rbitcoin:crates/rbitcoin-node/src/run.rs:1185-1210`).
     #[test]
-    fn the_mappings_not_built_yet_name_keys_of_the_node_with_one_known_exception() {
-        let table = NodeKeyTable::for_version("0.9.99").unwrap();
-        let unknown: Vec<(&str, &str)> = option_table()
+    fn every_mapping_names_a_key_of_the_node_but_one() {
+        let keyless: Vec<&str> = option_table()
             .iter()
-            .filter_map(|row| Some((row.name, row.mapping?.node_key)))
-            .filter(|(_, key)| !key.is_empty() && !table.keys().contains(key))
+            .filter(|row| {
+                row.mapping
+                    .is_some_and(|mapping| mapping.node_key.is_empty())
+            })
+            .map(|row| row.name)
             .collect();
-        assert_eq!(unknown, [("-test", "bip94")]);
+        assert_eq!(keyless, ["-peerblockfilters"]);
+        let functions = option_table()
+            .iter()
+            .filter_map(|row| row.mapping)
+            .filter(|mapping| mapping.conversion == Conversion::Function);
+        assert_eq!(functions.count(), 33);
+    }
+
+    #[test]
+    fn a_listener_is_found_in_the_values_that_name_one() {
+        let addr = |text: &str| Some(text.parse::<std::net::SocketAddr>().unwrap());
+        assert_eq!(
+            KeyType::SocketAddr.listener("127.0.0.1:18443"),
+            addr("127.0.0.1:18443")
+        );
+        assert_eq!(KeyType::SocketAddr.listener("127.0.0.1:0"), None);
+        assert_eq!(KeyType::Listen.listener("[::]:8333"), addr("[::]:8333"));
+        assert_eq!(
+            KeyType::Listen.listener("127.0.0.1:8334=onion"),
+            addr("127.0.0.1:8334")
+        );
+        assert_eq!(KeyType::Listen.listener("0"), None);
+        assert_eq!(
+            KeyType::PermissionBind.listener("noban,relay@[::1]:8335"),
+            addr("[::1]:8335")
+        );
+        assert_eq!(
+            KeyType::PermissionBind.listener("1.2.3.4:8335"),
+            addr("1.2.3.4:8335")
+        );
+        // What the node connects to is no listener.
+        assert_eq!(KeyType::Endpoint.listener("127.0.0.1:9050"), None);
+        assert_eq!(KeyType::Text.listener("127.0.0.1:9050"), None);
+        assert_eq!(KeyType::Listen.problem("0"), None);
+        assert_eq!(KeyType::Listen.problem("127.0.0.1:8334=onion"), None);
+        assert_eq!(
+            KeyType::Listen.problem("localhost:8333"),
+            Some("is not 0 or an IP address with a port")
+        );
+        assert_eq!(KeyType::Endpoint.problem("127.0.0.1:9050"), None);
+        assert_eq!(
+            KeyType::PermissionBind.problem("noban@127.0.0.1"),
+            Some("is not an IP address with a port, with or without permissions")
+        );
     }
 
     #[test]

@@ -5,7 +5,8 @@
 //! directories of its own: the data directory with a short path under `/tmp`, because the node's unix
 //! socket lives in it, and everything that is executed under the target directory, where executing is
 //! certainly allowed. Where a test mirrors what Bitcoin Core's functional tests rely on, the comment
-//! names the file and line in the v32.1 tree. No test uses a fixed port. Every wait has a deadline of
+//! names the file and line in the v32.1 tree. No test uses a fixed port for anything that is bound: the
+//! fixed ones are addresses the launcher only writes down, of a proxy or the Tor control port. Every wait has a deadline of
 //! two minutes and says what it saw when it gives up; every launcher and every node a test started is
 //! killed when the test ends, however it ends. The tests hold for root, the user in the gate's VM: none
 //! relies on a permission being refused.
@@ -427,8 +428,18 @@ impl Sandbox {
 
     /// The arguments every test starts the launcher with: this sandbox's data directory, regtest, the
     /// log in `debug.log` only as under Core's framework
-    /// (`core:test/functional/test_framework/util.py:551`), and this sandbox's node binary.
+    /// (`core:test/functional/test_framework/util.py:551`), this sandbox's node binary, and no P2P
+    /// listener: the launcher would test-bind regtest's default port, which all tests share (LA-072).
+    /// The tests of the listeners, at the end of this file, use [`Self::listening`] and ports of their
+    /// own.
     fn arguments(&self, more: &[&str]) -> Vec<String> {
+        let mut all = self.listening(&["-listen=0"]);
+        all.extend(more.iter().map(|arg| (*arg).to_owned()));
+        all
+    }
+
+    /// [`Self::arguments`] without `-listen=0`: for a test that says itself where the node listens.
+    fn listening(&self, more: &[&str]) -> Vec<String> {
         let mut all = vec![
             format!("-datadir={}", self.data().display()),
             "-regtest".to_owned(),
@@ -437,6 +448,22 @@ impl Sandbox {
         ];
         all.extend(more.iter().map(|arg| (*arg).to_owned()));
         all
+    }
+
+    /// Starts the product with [`Self::listening`] arguments.
+    fn start_listening(&self, more: &[&str]) -> Running {
+        let args = self.listening(more);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.spawn_raw(Path::new(LAUNCHER), &args, &[], &self.net(), true)
+    }
+
+    /// Runs the product with [`Self::listening`] arguments to its end: for a start that fails.
+    #[track_caller]
+    fn run_listening(&self, more: &[&str]) -> Run {
+        let args = self.listening(more);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.spawn_raw(Path::new(LAUNCHER), &args, &[], &self.net(), false)
+            .wait_exit()
     }
 
     /// Starts the product on this sandbox's data directory.
@@ -727,13 +754,16 @@ fn the_node_conf_is_written_privately_and_atomically_and_is_all_the_node_gets() 
         "-maxtipage=100",
     ]);
     launcher.wait_up();
-    // LA-061: the launcher's keys, then each data mapping under the node key of its table row; no
-    // `rpc_socket`, because the default path fits; never a notify key (LA-071).
+    // LA-061: the launcher's keys, then each mapping under the node key of its table row, in the table's
+    // order; no `rpc_socket`, because the default path fits; never a notify key (LA-071). LA-026: what
+    // Core sets for the user is there too: blocks-only mode makes the mempool 5 MB and takes the relay
+    // permission from whitelisted peers, and `-listen=0`, which every test here passes, turns address
+    // discovery off (core:src/init.cpp:831-857).
     let node_dir = sandbox.node_dir();
     assert_eq!(
         read(&conf),
         format!(
-            "{CONF_HEADER}datadir={}\nnetwork=regtest\nrpc=1\nhealth_listen=127.0.0.1:0\nblocks_only=1\nmempool_expiry=10\npersist_mempool=0\nseed_node=a.example:8333\nseed_node=b.example\ntor_control_password=hunter2hunter2\nmax_tip_age=100\n",
+            "{CONF_HEADER}datadir={}\nnetwork=regtest\nrpc=1\nhealth_listen=127.0.0.1:0\nblocks_only=1\nmempool_size_mb=5\nmempool_expiry=10\npersist_mempool=0\nno_discover=1\nlisten=0\nseed_node=a.example:8333\nseed_node=b.example\ntor_control_password=hunter2hunter2\nmax_tip_age=100\nnet_permission_relay=0\n",
             node_dir.display()
         )
     );
@@ -811,7 +841,13 @@ fn a_node_binary_that_is_missing_or_not_the_supported_release_is_refused() {
     let run = |binary: &Path| {
         let datadir = format!("-datadir={}", sandbox.data().display());
         let node = format!("-rbwnodebin={}", binary.display());
-        let args = [datadir.as_str(), "-regtest", "-printtoconsole=0", &node];
+        let args = [
+            datadir.as_str(),
+            "-regtest",
+            "-printtoconsole=0",
+            "-listen=0",
+            &node,
+        ];
         sandbox
             .spawn_raw(Path::new(LAUNCHER), &args, &[], &sandbox.net(), false)
             .wait_exit()
@@ -851,7 +887,13 @@ fn a_node_binary_that_is_missing_or_not_the_supported_release_is_refused() {
     // An empty or negated option is no path.
     for bad in ["-rbwnodebin=", "-norbwnodebin"] {
         let datadir = format!("-datadir={}", sandbox.data().display());
-        let args = [datadir.as_str(), "-regtest", "-printtoconsole=0", bad];
+        let args = [
+            datadir.as_str(),
+            "-regtest",
+            "-printtoconsole=0",
+            "-listen=0",
+            bad,
+        ];
         sandbox
             .spawn_raw(Path::new(LAUNCHER), &args, &[], &sandbox.net(), false)
             .wait_exit()
@@ -869,7 +911,13 @@ fn a_node_binary_that_hangs_on_version_is_given_up_on_and_killed() {
     );
     let datadir = format!("-datadir={}", sandbox.data().display());
     let node = format!("-rbwnodebin={}", hanging.display());
-    let args = [datadir.as_str(), "-regtest", "-printtoconsole=0", &node];
+    let args = [
+        datadir.as_str(),
+        "-regtest",
+        "-printtoconsole=0",
+        "-listen=0",
+        &node,
+    ];
     let began = Instant::now();
     sandbox
         .spawn_raw(Path::new(LAUNCHER), &args, &[], &sandbox.net(), false)
@@ -901,7 +949,12 @@ fn the_node_is_looked_for_beside_the_launcher_by_default() {
     let bitcoind = sandbox.exec.join("bin/bitcoind");
     fs::hard_link(LAUNCHER, &bitcoind).unwrap();
     let datadir = format!("-datadir={}", sandbox.data().display());
-    let args = [datadir.as_str(), "-regtest", "-printtoconsole=0"];
+    let args = [
+        datadir.as_str(),
+        "-regtest",
+        "-printtoconsole=0",
+        "-listen=0",
+    ];
     let mut launcher = sandbox.spawn_raw(&bitcoind, &args, &[], &sandbox.net(), true);
     launcher.wait_up();
     let log = launcher.log();
@@ -1160,7 +1213,13 @@ fn a_stop_during_the_start_is_a_clean_shutdown() {
     );
     let datadir = format!("-datadir={}", sandbox.data().display());
     let node = format!("-rbwnodebin={}", stuck.display());
-    let args = [datadir.as_str(), "-regtest", "-printtoconsole=0", &node];
+    let args = [
+        datadir.as_str(),
+        "-regtest",
+        "-printtoconsole=0",
+        "-listen=0",
+        &node,
+    ];
     let mut launcher = sandbox.spawn_raw(Path::new(LAUNCHER), &args, &[], &sandbox.net(), false);
     launcher.wait_for("the node to be started", |run| {
         run.log()
@@ -1266,7 +1325,13 @@ fn a_long_data_directory_moves_the_socket_to_a_short_private_directory() {
     fs::create_dir(&runtime).unwrap();
     let datadir = format!("-datadir={}", data.display());
     let node = format!("-rbwnodebin={}", sandbox.node_bin().display());
-    let args = [datadir.as_str(), "-regtest", "-printtoconsole=0", &node];
+    let args = [
+        datadir.as_str(),
+        "-regtest",
+        "-printtoconsole=0",
+        "-listen=0",
+        &node,
+    ];
     let listed = |dir: &Path| -> Vec<PathBuf> {
         let mut entries: Vec<PathBuf> = fs::read_dir(dir)
             .unwrap()
@@ -1513,7 +1578,7 @@ fn a_second_launcher_fails_on_the_lock_and_starts_no_second_node() {
 fn the_default_data_directory_follows_xdg_data_home_and_home() {
     let sandbox = Sandbox::new("default-dir");
     let node = format!("-rbwnodebin={}", sandbox.node_bin().display());
-    let args = ["-regtest", "-printtoconsole=0", node.as_str()];
+    let args = ["-regtest", "-printtoconsole=0", "-listen=0", node.as_str()];
     let home = sandbox.tmp.join("home");
     let xdg = sandbox.tmp.join("xdg");
     let xdg_text = xdg.to_str().unwrap();
@@ -1550,4 +1615,607 @@ fn the_default_data_directory_follows_xdg_data_home_and_home() {
     }
     // Never Core's.
     assert!(!home.join(".bitcoin").exists());
+}
+
+// ------------------------------------------- the options (step S22; spec/07 sections 2.1, 3 and LA-072)
+
+/// A TCP port nothing listens on, for a listener the launcher is to test-bind a moment later. It is
+/// taken from below the range the kernel hands out by itself, so that no other test's listener on a
+/// port of the kernel's choosing (every fake node has one) can get it in between, and each call gives
+/// another one. Where that range cannot be read or leaves no room, it is the kernel's pick, let go of
+/// again.
+fn free_port() -> u16 {
+    static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+    let range = fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range").unwrap_or_default();
+    let lowest_ephemeral: u16 = range
+        .split_whitespace()
+        .next()
+        .and_then(|low| low.parse().ok())
+        .unwrap_or(0);
+    const FIRST: u16 = 12_000;
+    if let Some(room) = lowest_ephemeral
+        .checked_sub(FIRST)
+        .filter(|room| *room > 2_000)
+    {
+        let start = u16::try_from(std::process::id() % u32::from(room)).unwrap_or(0);
+        for _ in 0..room {
+            let step = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let port = FIRST + (start.wrapping_add(step) % room);
+            if TcpListener::bind(("0.0.0.0", port)).is_ok() {
+                return port;
+            }
+        }
+    }
+    let listener = TcpListener::bind("0.0.0.0:0").unwrap();
+    listener.local_addr().unwrap().port()
+}
+
+/// The lines of `rbw-node.conf` after the launcher's own four.
+fn mapped_lines(net: &Path) -> Vec<String> {
+    let conf = read(&net.join("rbw-node.conf"));
+    let own = format!(
+        "{CONF_HEADER}datadir={}\nnetwork=regtest\nrpc=1\nhealth_listen=127.0.0.1:0\n",
+        net.join("rbitcoin").display()
+    );
+    let mapped = conf
+        .strip_prefix(&own)
+        .unwrap_or_else(|| panic!("the conf does not start with the launcher's keys:\n{conf}"));
+    mapped.lines().map(str::to_owned).collect()
+}
+
+/// An example of this package, which cargo builds with its integration tests and puts beside the test
+/// binaries.
+fn example(name: &str) -> PathBuf {
+    let test = std::env::current_exe().unwrap();
+    let binary = test
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("examples")
+        .join(name);
+    assert!(binary.is_file(), "no example at {}", binary.display());
+    binary
+}
+
+#[test]
+fn every_mapping_reaches_the_node_under_a_key_it_knows() {
+    let sandbox = Sandbox::new("every-key");
+    let net = sandbox.net();
+    fs::create_dir_all(&net).unwrap();
+    fs::write(net.join("ip_asn.dat"), b"not read by the launcher").unwrap();
+    let (p2p, tor, white, peer) = (free_port(), free_port(), free_port(), free_port());
+    let args = [
+        "-assumevalid=0".to_owned(),
+        "-maxmempool=50".to_owned(),
+        "-minimumchainwork=0x10".to_owned(),
+        "-prune=550".to_owned(),
+        "-blockfilterindex=basic".to_owned(),
+        "-peerblockfilters".to_owned(),
+        // Relative to the chain's data directory, as in Core (core:src/init.cpp:1664-1667).
+        "-asmap=ip_asn.dat".to_owned(),
+        format!("-bind=127.0.0.1:{p2p}"),
+        format!("-bind=127.0.0.1:{tor}=onion"),
+        format!("-connect=127.0.0.1:{peer}"),
+        "-externalip=1.2.3.4".to_owned(),
+        "-listenonion=1".to_owned(),
+        "-maxconnections=40".to_owned(),
+        "-onion=127.0.0.1:9050".to_owned(),
+        "-i2psam=127.0.0.1:7656".to_owned(),
+        "-onlynet=ipv4".to_owned(),
+        "-onlynet=onion".to_owned(),
+        "-onlynet=i2p".to_owned(),
+        "-proxy=127.0.0.1:9150".to_owned(),
+        "-peertimeout=30".to_owned(),
+        "-torcontrol=127.0.0.1:9151".to_owned(),
+        format!("-whitebind=noban@127.0.0.1:{white}"),
+        "-whitelist=noban,in,out@127.0.0.1".to_owned(),
+        "-test=bip94".to_owned(),
+        "-limitclustercount=10".to_owned(),
+        "-limitclustersize=50".to_owned(),
+        "-mocktime=1700000000".to_owned(),
+        "-uacomment=s22".to_owned(),
+        "-minrelaytxfee=0.00002".to_owned(),
+        "-blockmintxfee=0.00000002".to_owned(),
+        "-blockversion=4".to_owned(),
+        "-testactivationheight=segwit@10".to_owned(),
+    ];
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut launcher = sandbox.start_listening(&args);
+    // The fake node knows the 116 keys of the pinned release and no other: it is up, so it knew them all.
+    launcher.wait_up();
+    // In the table's order. What Core sets for the user is there too (LA-026): -connect turns the DNS
+    // seeds off, -externalip and -proxy turn address discovery off, and -bind keeps the node listening
+    // although -connect and -proxy are set (core:src/init.cpp:798-849).
+    assert_eq!(
+        mapped_lines(&net),
+        [
+            "milestone=0".to_owned(),
+            "mempool_size_mb=50".to_owned(),
+            "min_chain_work=10".to_owned(),
+            "prune_seqsigwit=1".to_owned(),
+            "block_filter_index=1".to_owned(),
+            format!("asmap={}", net.join("ip_asn.dat").display()),
+            format!("listen=127.0.0.1:{p2p}"),
+            format!("listen=127.0.0.1:{tor}=onion"),
+            format!("connect=127.0.0.1:{peer}"),
+            "no_discover=1".to_owned(),
+            "no_seeds=1".to_owned(),
+            format!("external_ip=1.2.3.4:{p2p}"),
+            "listen_onion=1".to_owned(),
+            "max_inbound=29".to_owned(),
+            "onion=127.0.0.1:9050".to_owned(),
+            "i2p_sam=127.0.0.1:7656".to_owned(),
+            "i2p_accept_incoming=1".to_owned(),
+            "only_net=ipv4".to_owned(),
+            "only_net=onion".to_owned(),
+            "only_net=i2p".to_owned(),
+            "proxy=127.0.0.1:9150".to_owned(),
+            "peer_timeout=30".to_owned(),
+            "tor_control=127.0.0.1:9151".to_owned(),
+            format!("net_permission_bind=noban@127.0.0.1:{white}"),
+            "net_permission=noban,in,out@127.0.0.1/32".to_owned(),
+            "test=bip94".to_owned(),
+            "limit_cluster_count=10".to_owned(),
+            "limit_cluster_size=50".to_owned(),
+            "mock_time=1700000000".to_owned(),
+            "ua_comment=s22".to_owned(),
+            "min_relay_tx_fee=0.00002000".to_owned(),
+            "block_min_tx_fee=0.00000002".to_owned(),
+            "block_version=4".to_owned(),
+            "test_activation_height=segwit@10".to_owned(),
+        ]
+    );
+    let log = launcher.log();
+    for line in [
+        "parameter interaction: -bind set -> setting -listen=1\n",
+        "parameter interaction: -connect or -maxconnections=0 set -> setting -dnsseed=0\n",
+        "parameter interaction: -proxy set -> setting -natpmp=0\n",
+        "parameter interaction: -proxy set -> setting -discover=0\n",
+        "[warning] -prune=550: the node keeps the witness data of its last 288 blocks and never prunes to a size, so the target size has no effect; a node data directory that was started this way cannot be started without -prune again\n",
+        "[warning] -dnsseed=0: the node's no_seeds also turns its fixed seeds off\n",
+    ] {
+        assert!(log.contains(line), "{line:?} is not in\n{log}");
+    }
+    launcher.stop().stopped_cleanly();
+}
+
+#[test]
+fn the_privacy_and_network_options_are_mapped_or_refused_never_ignored() {
+    // LA-041, LA-042: what the node cannot do stops the start, and says what is missing.
+    let sandbox = Sandbox::new("refusals");
+    let refused: [(&[&str], &str); 13] = [
+        (
+            &["-proxy=unix:/run/tor/socks"],
+            "-proxy=unix:/run/tor/socks is not supported with rbitcoin-node: the node reaches it over TCP only, not through a unix socket",
+        ),
+        (
+            &["-proxy=tor.example:9050"],
+            "-proxy=tor.example:9050 is not supported with rbitcoin-node: the node takes an IP address here, not a host name",
+        ),
+        (
+            &["-proxy=127.0.0.1:9050=ipv4"],
+            "-proxy=127.0.0.1:9050=ipv4 is not supported with rbitcoin-node: the node has one proxy for every network and one for onion addresses; a proxy for one other network cannot be mapped",
+        ),
+        (
+            &["-proxy=127.0.0.1:9050", "-noonion"],
+            "-onion=0 is not supported with rbitcoin-node: the node sends its onion connections through its proxy and cannot keep them off it",
+        ),
+        (
+            &["-onlynet=onion"],
+            "-onlynet=onion is not supported with rbitcoin-node: the node needs -proxy or -onion to reach Tor; it does not learn a proxy from the Tor control port",
+        ),
+        (
+            &["-noconnect"],
+            "-connect=0 is not supported with rbitcoin-node: the node cannot be told to connect to nobody: it has no such switch and would still dial the peers of its peers file",
+        ),
+        (
+            &["-addnode=1.2.3.4"],
+            "-addnode=1.2.3.4 is not supported with rbitcoin-node: the node has no additive peer list; its connect list is exclusive",
+        ),
+        (
+            &["-dns=0"],
+            "-dns=0 is not supported with rbitcoin-node: the node resolves the names it is given and has no switch for it",
+        ),
+        (
+            &["-i2psam=sam.example:7656"],
+            "-i2psam=sam.example:7656 is not supported with rbitcoin-node: the node takes an IP address here, not a host name",
+        ),
+        (
+            &["-torcontrol=tor.example"],
+            "-torcontrol=tor.example is not supported with rbitcoin-node: the node takes an IP address here, not a host name",
+        ),
+        (
+            &["-privatebroadcast"],
+            "-privatebroadcast=1 is not supported with rbitcoin-node: the node has no private broadcast",
+        ),
+        (
+            &["-zmqpubrawblock=tcp://127.0.0.1:28332"],
+            "-zmqpubrawblock=tcp://127.0.0.1:28332 is not supported with rbitcoin-node: the ZMQ publisher is not built yet",
+        ),
+        // Manual pruning (spec/07 decision D11).
+        (
+            &["-prune=1"],
+            "-prune=1 is not supported with rbitcoin-node: the node has no manual pruning: it has no pruneblockchain",
+        ),
+    ];
+    for (args, text) in refused {
+        sandbox
+            .run_listening(args)
+            .failed_with(&format!("Error: {text}\n"));
+    }
+    // LA-043: a value Core itself rejects is rejected with Core's text.
+    let long_comment = format!("-uacomment={}", "a".repeat(256));
+    let invalid: [(&[&str], &str); 12] = [
+        (
+            &["-bind=localhost"],
+            "Cannot resolve -bind address: 'localhost'",
+        ),
+        (
+            &["-whitebind=noban@127.0.0.1"],
+            "Need to specify a port with -whitebind: '127.0.0.1'",
+        ),
+        (
+            &["-onlynet=tor"],
+            "Unknown network specified in -onlynet: 'tor'",
+        ),
+        (
+            &["-proxy=127.0.0.1:9050="],
+            "Invalid -proxy address or hostname, ends with '=': '127.0.0.1:9050='",
+        ),
+        (&["-port=65536"], "Invalid port specified in -port: '65536'"),
+        (
+            &["-maxconnections=-1"],
+            "-maxconnections must be greater or equal than zero",
+        ),
+        (
+            &["-peertimeout=0"],
+            "peertimeout must be a positive integer.",
+        ),
+        (
+            &["-prune=549"],
+            "Prune configured below the minimum of 550 MiB.  Please use a higher number.",
+        ),
+        (
+            &["-peerblockfilters"],
+            "Cannot set -peerblockfilters without -blockfilterindex.",
+        ),
+        // core:test/functional/feature_uacomment.py:30-37
+        (
+            &["-uacomment=("],
+            "User Agent comment (() contains unsafe characters.",
+        ),
+        (
+            &["-uacomment=₿"],
+            "User Agent comment (₿) contains unsafe characters.",
+        ),
+        (
+            &[&long_comment],
+            "Total length of network version string (275) exceeds maximum length (256). Reduce the number or size of uacomments.",
+        ),
+    ];
+    for (args, text) in invalid {
+        sandbox
+            .run_listening(args)
+            .failed_with(&format!("Error: {text}\n"));
+    }
+    // None of them started a node, wrote its conf file or left a pid file.
+    assert!(!sandbox.node_dir().join(STARTED_FILE_NAME).exists());
+    assert!(!sandbox.net().join("rbw-node.conf").exists());
+    assert!(!sandbox.net().join("bitcoind.pid").exists());
+}
+
+#[test]
+fn options_that_act_together_give_the_conf_core_would_act_on() {
+    let sandbox = Sandbox::new("combined");
+    let net = sandbox.net();
+    let conf_of = |args: &[&str]| -> Vec<String> {
+        let mut launcher = sandbox.start_listening(args);
+        launcher.wait_up();
+        let lines = mapped_lines(&net);
+        launcher.stop().stopped_cleanly();
+        lines
+    };
+    // -proxy with -onlynet=onion: no listener, no discovery, no DNS seeds (core:src/init.cpp:816-873).
+    assert_eq!(
+        conf_of(&["-proxy=127.0.0.1:9050", "-onlynet=onion"]),
+        [
+            "no_discover=1",
+            "no_seeds=1",
+            "listen=0",
+            "only_net=onion",
+            "proxy=127.0.0.1:9050"
+        ]
+    );
+    // -connect: the DNS seeds off and no listener, unless -listen says otherwise (core:src/init.cpp:807-814).
+    let (peer, p2p) = (free_port(), free_port());
+    let (connect, bind) = (
+        format!("-connect=127.0.0.1:{peer}"),
+        format!("-bind=127.0.0.1:{p2p}"),
+    );
+    assert_eq!(
+        conf_of(&[&connect]),
+        [
+            format!("connect=127.0.0.1:{peer}"),
+            "no_discover=1".to_owned(),
+            "no_seeds=1".to_owned(),
+            "listen=0".to_owned(),
+        ]
+    );
+    assert_eq!(
+        conf_of(&[&connect, &bind]),
+        [
+            format!("listen=127.0.0.1:{p2p}"),
+            format!("connect=127.0.0.1:{peer}"),
+            "no_seeds=1".to_owned(),
+        ]
+    );
+    // -maxconnections: Core's number less its 11 outbound slots (core:src/net.h:69-75).
+    assert_eq!(
+        conf_of(&[
+            "-maxconnections=40",
+            &bind,
+            "-uacomment=a",
+            "-uacomment=b c"
+        ]),
+        [
+            format!("listen=127.0.0.1:{p2p}"),
+            "max_inbound=29".to_owned(),
+            "ua_comment=a".to_owned(),
+            "ua_comment=b c".to_owned(),
+        ]
+    );
+    // -prune=550 (spec/07 decision D11), with -txindex=1, which Core refuses beside it.
+    assert_eq!(
+        conf_of(&["-prune=550", "-listen=0"]),
+        ["prune_seqsigwit=1", "no_discover=1", "listen=0"]
+    );
+    sandbox
+        .run_listening(&["-prune=550", "-txindex=1"])
+        .failed_with("Error: Prune mode is incompatible with -txindex.\n");
+}
+
+#[test]
+fn the_default_listeners_are_cores_and_a_busy_p2p_port_fails_the_start() {
+    let sandbox = Sandbox::new("listeners");
+    let net = sandbox.net();
+    // Decision D12: Core's bind on any address (core:src/net.cpp:3556-3569), on -port. The node makes
+    // its sockets without IPV6_V6ONLY (rbitcoin:crates/rbitcoin-net/src/listen.rs:26-42), so which of
+    // the two lines it can bind together is the kernel's to say; the launcher has tried (LA-072), and
+    // logs what it left out.
+    let port = free_port();
+    let mut launcher = sandbox.start_listening(&[&format!("-port={port}")]);
+    launcher.wait_up();
+    let (v6, v4) = (
+        format!("listen=[::]:{port}"),
+        format!("listen=0.0.0.0:{port}"),
+    );
+    let lines = mapped_lines(&net);
+    let log = launcher.log();
+    let left_out =
+        log.matches("No separate listener on ").count() + log.matches("Not listening on ").count();
+    assert!(
+        lines == [v6.clone()] || lines == [v4.clone()] || lines == [v6, v4],
+        "{lines:?}\n{log}"
+    );
+    assert_eq!(lines.len() + left_out, 2, "{lines:?}\n{log}");
+    launcher.stop().stopped_cleanly();
+
+    // LA-072: a P2P port that is taken fails the start now, in Core's words (core:src/net.cpp:3436).
+    let held = TcpListener::bind("127.0.0.1:0").unwrap();
+    let busy = held.local_addr().unwrap().port();
+    for option in [
+        format!("-bind=127.0.0.1:{busy}"),
+        format!("-bind=127.0.0.1:{busy}=onion"),
+        format!("-whitebind=noban@127.0.0.1:{busy}"),
+    ] {
+        let started = sandbox.node_dir().join(STARTED_FILE_NAME);
+        let _ = fs::remove_file(&started);
+        sandbox.run_listening(&[&option]).failed_with(&format!(
+            "Error: Unable to bind to 127.0.0.1:{busy} on this computer. {CLIENT} is probably already running.\n"
+        ));
+        assert!(!started.exists(), "{option}");
+    }
+    drop(held);
+    let mut launcher = sandbox.start_listening(&[&format!("-bind=127.0.0.1:{busy}")]);
+    launcher.wait_up();
+    assert_eq!(mapped_lines(&net), [format!("listen=127.0.0.1:{busy}")]);
+    launcher.stop().stopped_cleanly();
+}
+
+/// What Core's test framework writes into `bitcoin.conf` for a node on regtest: `write_config`
+/// (`core:test/functional/test_framework/util.py:520-575`), then the lines of `extra_conf`
+/// (`append_config`, `:598-601`).
+fn framework_conf(p2p: u16, rpc: u16, disable_autoconnect: bool, extra_conf: &[&str]) -> String {
+    let mut conf = format!(
+        "regtest=1\n[regtest]\nport={p2p}\nrpcport={rpc}\nrpcservertimeout=99000\nrpcdoccheck=1\nrpcthreads=2\nfallbackfee=0.0002\nserver=1\nkeypool=1\ndiscover=0\ndnsseed=0\nfixedseeds=0\nlistenonion=0\npeertimeout=999999999\nprinttoconsole=0\nnatpmp=0\nshrinkdebugfile=0\nunsafesqlitesync=1\n"
+    );
+    if disable_autoconnect {
+        conf.push_str("connect=0\n");
+    }
+    let par = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(2);
+    conf.push_str(&format!(
+        "maxconnections=76\npar={par}\nprevoutfetchthreads=1\n"
+    ));
+    for option in extra_conf {
+        conf.push_str(&format!("{option}\n"));
+    }
+    conf
+}
+
+/// The command line Core's test framework starts node `n` with, after the program:
+/// `TestNode.__init__` (`core:test/functional/test_framework/test_node.py:143-183`), then what
+/// `TestNode.start` adds when no `-bind` is given (`:255-261`).
+fn framework_argv(
+    datadir: &Path,
+    n: u16,
+    uses_wallet: bool,
+    v2: bool,
+    binds: &[String],
+) -> Vec<String> {
+    let mut argv = vec![
+        format!("-datadir={}", datadir.display()),
+        "-logtimemicros".to_owned(),
+        "-debug".to_owned(),
+        "-debugexclude=leveldb".to_owned(),
+        "-debugexclude=rand".to_owned(),
+        format!("-uacomment=testnode{n}"),
+    ];
+    if !uses_wallet {
+        argv.push("-disablewallet".to_owned());
+    }
+    for logging in [
+        "-logthreadnames",
+        "-logsourcelocations",
+        "-loglevel=trace",
+        "-nologratelimit",
+    ] {
+        argv.push(logging.to_owned());
+    }
+    argv.push(format!("-v2transport={}", u8::from(v2)));
+    argv.extend_from_slice(binds);
+    argv
+}
+
+/// The start of Core's test framework, with exactly its `bitcoin.conf` and its command line. The
+/// launcher stands beside the node under the name `bitcoind`, as the framework finds it.
+#[test]
+fn the_frameworks_default_start_is_accepted_but_for_connect_0() {
+    let sandbox = Sandbox::new("framework");
+    let bin = sandbox.exec.join("bin");
+    let (product, with_rows) = (bin.join("bitcoind"), bin.join("bitcoind-conformance-rows"));
+    fs::hard_link(LAUNCHER, &product).unwrap();
+    fs::hard_link(example("conformance-rows"), &with_rows).unwrap();
+    let start = |program: &Path, n: u16, conf: &str, argv: &[String]| -> Running {
+        let datadir = sandbox.tmp.join(format!("node{n}"));
+        fs::create_dir_all(&datadir).unwrap();
+        fs::write(datadir.join("bitcoin.conf"), conf).unwrap();
+        let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+        sandbox.spawn_raw(program, &argv, &[], &datadir.join("regtest"), true)
+    };
+    let datadir = |n: u16| sandbox.tmp.join(format!("node{n}"));
+    let ports: Vec<(u16, u16, u16)> = (0..2)
+        .map(|_| (free_port(), free_port(), free_port()))
+        .collect();
+    // What the framework's options become, for node `n` with the binds a test's default gives it:
+    // `bind=127.0.0.1` in the file (`bind_to_localhost_only`, test_framework.py:443-444), or the two
+    // `-bind` arguments of `TestNode.start`.
+    let expected = |n: u16, localhost_only: bool| -> Vec<String> {
+        let (p2p, _, tor) = ports[usize::from(n)];
+        let mut lines = if localhost_only {
+            vec![format!("listen=127.0.0.1:{p2p}")]
+        } else {
+            vec![
+                format!("listen=0.0.0.0:{p2p}"),
+                format!("listen=127.0.0.1:{tor}=onion"),
+            ]
+        };
+        lines.extend([
+            "no_discover=1".to_owned(),
+            "no_seeds=1".to_owned(),
+            "max_inbound=65".to_owned(),
+            "peer_timeout=999999999".to_owned(),
+            format!("ua_comment=testnode{n}"),
+        ]);
+        lines
+    };
+    let argv_binds = |n: u16| -> Vec<String> {
+        let (p2p, _, tor) = ports[usize::from(n)];
+        vec![
+            format!("-bind=0.0.0.0:{p2p}"),
+            format!("-bind=127.0.0.1:{tor}=onion"),
+        ]
+    };
+
+    // The product refuses the framework's `connect=0` (spec/07 decision D21 and section 8), and that
+    // is all it refuses: without that one line (`disable_autoconnect=False`, util.py:556) it is up.
+    let (p2p, rpc, _) = ports[0];
+    let conf = framework_conf(p2p, rpc, true, &["bind=127.0.0.1"]);
+    let argv = framework_argv(&datadir(0), 0, false, false, &[]);
+    start(&product, 0, &conf, &argv).wait_exit().failed_with(
+        "Error: -connect=0 is not supported with rbitcoin-node: the node cannot be told to connect to nobody: it has no such switch and would still dial the peers of its peers file\n",
+    );
+    assert!(
+        !datadir(0)
+            .join("regtest/rbitcoin")
+            .join(STARTED_FILE_NAME)
+            .exists()
+    );
+    let conf = framework_conf(p2p, rpc, false, &["bind=127.0.0.1"]);
+    let mut launcher = start(&product, 0, &conf, &argv);
+    launcher.wait_up();
+    assert_eq!(mapped_lines(&datadir(0).join("regtest")), expected(0, true));
+    launcher.stop().stopped_cleanly();
+
+    // With the conformance row for `connect=0` (`no_seeds=1`, which `dnsseed=0` gives already) the
+    // framework's own files and arguments start the node: node 0 and node 1 side by side, as the
+    // framework runs them, one bound by the file and one by the command line, with and without the
+    // wallet, with `-v2transport=0` and `=1`.
+    let mut running = Vec::new();
+    for (n, localhost_only, uses_wallet, v2) in [(0u16, true, false, false), (1, false, true, true)]
+    {
+        let (p2p, rpc, _) = ports[usize::from(n)];
+        let (extra_conf, binds): (&[&str], Vec<String>) = if localhost_only {
+            (&["bind=127.0.0.1"], Vec::new())
+        } else {
+            (&[], argv_binds(n))
+        };
+        let conf = framework_conf(p2p, rpc, true, extra_conf);
+        let argv = framework_argv(&datadir(n), n, uses_wallet, v2, &binds);
+        let mut launcher = start(&with_rows, n, &conf, &argv);
+        launcher.wait_up();
+        assert_eq!(
+            mapped_lines(&datadir(n).join("regtest")),
+            expected(n, localhost_only),
+            "node {n}"
+        );
+        let log = launcher.log();
+        // LA-026, and decision D9: what has no effect on this node is said in the log, never on stderr.
+        assert!(
+            log.contains("parameter interaction: -bind set -> setting -listen=1\n"),
+            "{log}"
+        );
+        assert_eq!(
+            log.contains("[warning] -v2transport=0 has no effect with rbitcoin-node\n"),
+            !v2,
+            "{log}"
+        );
+        assert!(
+            log.contains(
+                "[warning] -dnsseed=0: the node's no_seeds also turns its fixed seeds off\n"
+            ),
+            "{log}"
+        );
+        assert!(!log.contains("-natpmp=0 has no effect"), "{log}");
+        running.push(launcher);
+    }
+    for mut launcher in running {
+        launcher.stop().stopped_cleanly();
+    }
+    // The other two pairings, on node 0's data directory again.
+    for (uses_wallet, v2) in [(false, true), (true, false)] {
+        let conf = framework_conf(p2p, rpc, true, &["bind=127.0.0.1"]);
+        let argv = framework_argv(&datadir(0), 0, uses_wallet, v2, &[]);
+        let mut launcher = start(&with_rows, 0, &conf, &argv);
+        launcher.wait_up();
+        assert_eq!(mapped_lines(&datadir(0).join("regtest")), expected(0, true));
+        launcher.stop().stopped_cleanly();
+    }
+    // `-connect=0` beside `-listen=1`: nobody is dialled, and the node listens (core:src/init.cpp:807-814).
+    let port = free_port();
+    let args = sandbox.listening(&[
+        "-connect=0",
+        "-listen=1",
+        &format!("-bind=127.0.0.1:{port}"),
+    ]);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut launcher = sandbox.spawn_raw(&with_rows, &args, &[], &sandbox.net(), true);
+    launcher.wait_up();
+    assert_eq!(
+        mapped_lines(&sandbox.net()),
+        [format!("listen=127.0.0.1:{port}"), "no_seeds=1".to_owned()]
+    );
+    launcher.stop().stopped_cleanly();
 }

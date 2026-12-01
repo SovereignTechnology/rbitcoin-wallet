@@ -40,7 +40,7 @@ CLI_RS = "crates/rbitcoin-node/src/cli.rs"
 # What `--version` prints (rbitcoin:crates/rbitcoin-node/src/cli.rs:97-98).
 VERSION_PRINT = 'concat!("rbitcoin-node ", env!("CARGO_PKG_VERSION"))'
 # The types a key of the overlay may have (`KeyType` in node_keys.rs).
-TYPES = ("bool", "int", "text", "secret", "path", "socketaddr", "network")
+TYPES = ("bool", "int", "text", "secret", "path", "socketaddr", "endpoint", "listen", "permissionbind", "network")
 KEY = re.compile(r"[a-z0-9_]+")
 LITERAL = re.compile(r'"([^"\\]*)"')
 

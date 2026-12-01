@@ -15,7 +15,8 @@
 //!     it after step 12; the launcher must hold it before it writes any file (LA-004).
 //!  8. `settings.json` is read again under the lock and written back (`core:src/common/init.cpp:101-114`).
 //!  9. `-server` is soft-set (`core:src/bitcoind.cpp:186`).
-//! 10. The logging options and the version line (`InitLogging`, `core:src/init.cpp:883`).
+//! 10. The logging options and the version line (`InitLogging`, `core:src/init.cpp:883`), then parameter
+//!     interaction (`InitParameterInteraction`, `core:src/bitcoind.cpp:189`; LA-026).
 //! 11. Of `AppInitParameterInteraction` (`core:src/init.cpp:949`): the warnings for removed options, the
 //!     options that only apply in their chain's section, the testnet3 line, the unknown sections; OURS: the
 //!     disposition engine (LA-041); the blocks directory and its lock; `-debug` and `-loglevel`.
@@ -41,9 +42,10 @@ use rbw_args::{
 use rbw_coreutil::{format_paragraph, try_parse_hex};
 use rustix::fs::Mode;
 
-use crate::disposition::{Finding, Verdict, evaluate};
+use crate::disposition::{Finding, Verdict, evaluate_with};
 use crate::files::{DirLock, LockError, PidFile, lock_directory};
 use crate::hooks::{Hooks, Timestamp};
+use crate::interaction::init_parameter_interaction;
 use crate::log::{Categories, Entry, Level, LogConfig, Logger, SourceLoc, here};
 use crate::options::{register_launcher_options, register_options};
 use crate::output::{Console, Secrets, mask_error, mask_log_line, masked_log_args};
@@ -146,22 +148,23 @@ pub fn usage_text<H: Hooks>(hooks: &H, args: &ArgsManager) -> Result<String, Arg
 }
 
 /// What Core checks of the chain's parameters where it builds them: on signet, `-signetchallenge` is one
-/// hex string.
+/// hex string; on every chain, the form of `-testactivationheight` and `-vbparams`.
 ///
-/// Port of `ReadSigNetArgs` (`core:src/chainparams.cpp:99`); the deployment options of the other chains
-/// are step S22.
+/// Port of `ReadSigNetArgs` (`core:src/chainparams.cpp:99`) and `HandleDeploymentArgs`
+/// (`core:src/chainparams.cpp:26`; `crate::mappings::check_deployment_args`).
 fn check_chain_params(args: &ArgsManager, chain: ChainType) -> Result<(), ArgsError> {
     if chain != ChainType::Signet {
-        return Ok(());
+        return crate::mappings::check_deployment_args(args);
     }
     let challenge = args.get_args("-signetchallenge")?;
     match challenge.as_slice() {
-        [] => Ok(()),
+        [] => crate::mappings::check_deployment_args(args),
         [one] => {
             let hex = std::str::from_utf8(one).ok().and_then(try_parse_hex);
             hex.map(|_| ()).ok_or_else(|| {
                 ArgsError::new(cat(&[b"-signetchallenge must be hex, not '", one, b"'."]))
-            })
+            })?;
+            crate::mappings::check_deployment_args(args)
         }
         _ => Err(ArgsError::new(
             "-signetchallenge cannot be multiple values.",
@@ -473,6 +476,12 @@ impl<H: Hooks> Launcher<'_, H> {
         );
         self.log(Level::Info, here!(), version.as_bytes());
 
+        // core:src/bitcoind.cpp:189 (LA-026): before any option is mapped, with Core's lines.
+        let interaction = init_parameter_interaction(&mut self.args);
+        for line in self.check(here!(), interaction)? {
+            self.log(Level::Info, here!(), line.as_bytes());
+        }
+
         // core:src/init.cpp:931-940 (LA-006): SIGTERM and SIGINT ask for shutdown, SIGHUP for the log to
         // be opened anew. SIGPIPE is ignored already: the Rust runtime sets that before `main`.
         let signals = match Signals::install() {
@@ -542,11 +551,19 @@ impl<H: Hooks> Launcher<'_, H> {
             self.init_warning(here!(), &warnings);
         }
 
-        // OURS (LA-041): a refused option stops the start before any child could run.
-        let findings = self.check(here!(), evaluate(&self.args, chain))?;
+        // OURS (LA-041, LA-043): a refused option, or a value Core itself rejects, stops the start
+        // before any child could run. A conformance build answers for its own rows (section 8).
+        let hooks = self.hooks;
+        let found = evaluate_with(&self.args, chain, &|option, product| {
+            hooks.conformance_verdicts(option, &self.args, product)
+        });
+        let findings = self.check(here!(), found)?;
         for finding in &findings {
             match &finding.verdict {
-                Verdict::Refused(text) => return self.init_error(here!(), text),
+                Verdict::Refused(text) | Verdict::Invalid(text) => {
+                    return self.init_error(here!(), text);
+                }
+                Verdict::CoreWarning(text) => self.init_warning(here!(), text),
                 Verdict::Warning(text) => self.log(Level::Warning, here!(), text),
                 Verdict::NodeConf(_) | Verdict::Emulated(_) => {}
             }

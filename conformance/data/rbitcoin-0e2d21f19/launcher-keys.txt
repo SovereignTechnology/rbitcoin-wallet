@@ -2,7 +2,9 @@
 # before the file is written (spec/07-launcher.md LA-061). Hand-kept: one line `key type note`. The key must
 # be in conf-keys.txt (checked by conformance/tools/gen_node_keys.py --check); the launcher's tests prove that
 # every key it can emit has a line here. Types: bool (0 or 1), int (a decimal i64), text, secret (text that
-# is never shown), path (absolute), socketaddr (ip:port), network (the node's five network names).
+# is never shown), path (absolute), socketaddr (ip:port the node listens on; test-bound before the node
+# starts, LA-072), endpoint (ip:port the node connects to), listen (0, ip:port or ip:port=onion),
+# permissionbind ([permissions@]ip:port), network (the node's five network names).
 # `alert_notify` and `startup_notify` must never be listed (LA-071).
 datadir                     path        always: <net datadir>/rbitcoin (LA-065)
 network                     network     always: the selected chain; -chain, -regtest, -signet, -testnet and -testnet4 give the same value
@@ -24,3 +26,33 @@ persist_mempool             bool        -persistmempool
 proxy_randomize             bool        -proxyrandomize
 seed_node                   text        -seednode, one line per value
 tor_control_password        secret      -torpassword
+asmap                       path        -asmap, made absolute against the net datadir
+block_filter_index          bool        -blockfilterindex: 1 for 1 and basic
+block_min_tx_fee            text        -blockmintxfee: BTC per kvB with 8 decimals
+block_version               int         -blockversion, on regtest
+connect                     text        -connect, one line per value: host[:port]
+external_ip                 text        -externalip, one line per value: ip:port or onion:port
+i2p_accept_incoming         bool        -i2pacceptincoming with -i2psam
+i2p_sam                     endpoint    -i2psam
+limit_cluster_count         int         -limitclustercount
+limit_cluster_size          int         -limitclustersize, kvB
+listen                      listen      -bind (one line per value) and -listen (0, or [::] and 0.0.0.0 on -port)
+listen_onion                bool        an explicit -listenonion=1
+max_inbound                 int         -maxconnections less Core's 11 outbound slots
+mempool_size_mb             int         -maxmempool
+milestone                   int         -assumevalid=0
+min_chain_work              text        -minimumchainwork: hex digits
+min_relay_tx_fee            text        -minrelaytxfee: BTC per kvB with 8 decimals
+mock_time                   int         -mocktime
+net_permission              text        -whitelist, one line per value: [permissions@]ip/prefix
+net_permission_bind         permissionbind  -whitebind, one line per value
+onion                       endpoint    -onion, or -proxy=...=onion
+only_net                    text        -onlynet, one line per value
+peer_timeout                int         -peertimeout
+proxy                       endpoint    -proxy
+prune_seqsigwit             bool        -prune of 550 or more
+signet_challenge            text        -signetchallenge, on signet
+test                        text        -test=bip94
+test_activation_height      text        -testactivationheight, one line per value, on regtest
+tor_control                 endpoint    -torcontrol, or 127.0.0.1:9051 with -listenonion=1
+ua_comment                  text        -uacomment, one line per value

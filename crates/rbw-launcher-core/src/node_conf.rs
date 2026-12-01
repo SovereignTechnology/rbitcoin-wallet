@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use rbw_args::ChainType;
 
 use crate::disposition::{Finding, Verdict, node_network_name};
-use crate::node_keys::{KeyType, NodeKeyTable};
+use crate::node_keys::NodeKeyTable;
 
 /// The keys the launcher sets itself, whatever the options say (LA-061, LA-063, LA-064, LA-065):
 /// `rpc_socket` only when the default socket path is too long, `rpc_listen` only with `-rbwnoderpcport`.
@@ -146,10 +146,34 @@ fn problem(table: &NodeKeyTable, line: &ConfLine) -> Option<&'static str> {
     key_type.problem(text)
 }
 
+/// `MAX_SUBVERSION_LENGTH` (`core:src/net.h:67`), which is the node's limit too
+/// (`rbitcoin:crates/rbitcoin-primitives/src/lib.rs:91-96`).
+const MAX_SUBVERSION_LENGTH: usize = 256;
+
+/// The length of the user agent the node of `table` builds from the `ua_comment` lines:
+/// `/rbitcoin:<version>(<comment>; <comment>)/` (`rbitcoin:crates/rbitcoin-primitives/src/lib.rs:67-98`).
+/// `None` without a comment.
+fn subversion_len(table: &NodeKeyTable, lines: &[ConfLine]) -> Option<usize> {
+    let comments = lines.iter().filter(|line| line.key == "ua_comment");
+    let (count, bytes) = comments.fold((0usize, 0usize), |(count, bytes), line| {
+        (count + 1, bytes.saturating_add(line.value.len()))
+    });
+    let separators = count.checked_sub(1)?.saturating_mul("; ".len());
+    let fixed = "/rbitcoin:".len() + table.version().len() + "()/".len();
+    Some(fixed.saturating_add(bytes).saturating_add(separators))
+}
+
 /// The content of the file for `lines`, or the text of the init error for the first line that cannot be
 /// written. The error names the option and the key and never the value: it can be the value of a
-/// `SENSITIVE` option (LA-027).
+/// `SENSITIVE` option (LA-027). Core's limit on the user agent is checked here, with Core's text
+/// (`core:src/init.cpp:1738-1742`; LA-043): its length depends on the node's version.
 pub fn render(table: &NodeKeyTable, lines: &[ConfLine]) -> Result<Vec<u8>, Vec<u8>> {
+    if let Some(len) = subversion_len(table, lines).filter(|len| *len > MAX_SUBVERSION_LENGTH) {
+        let text = format!(
+            "Total length of network version string ({len}) exceeds maximum length ({MAX_SUBVERSION_LENGTH}). Reduce the number or size of uacomments."
+        );
+        return Err(text.into_bytes());
+    }
     let mut content = HEADER.as_bytes().to_vec();
     for line in lines {
         if let Some(problem) = problem(table, line) {
@@ -169,16 +193,18 @@ pub fn render(table: &NodeKeyTable, lines: &[ConfLine]) -> Result<Vec<u8>, Vec<u
     Ok(content)
 }
 
-/// The TCP addresses the node is told to listen on, for the test-bind of LA-072: the values of the keys
-/// of type [`KeyType::SocketAddr`] whose port is not 0.
+/// The TCP address the node is told to listen on by `line`, if it is: the node's RPC and health
+/// listeners, each P2P `listen` line and each `net_permission_bind` ([`KeyType::listener`]; LA-072).
+///
+/// [`KeyType::listener`]: crate::KeyType::listener
+pub fn listener_of(table: &NodeKeyTable, line: &ConfLine) -> Option<SocketAddr> {
+    let text = std::str::from_utf8(&line.value).ok()?;
+    table.written_type(line.key)?.listener(text)
+}
+
+/// The TCP addresses the node is told to listen on, for the test-bind of LA-072.
 pub fn tcp_listeners(table: &NodeKeyTable, lines: &[ConfLine]) -> Vec<SocketAddr> {
-    let address = |line: &ConfLine| {
-        let text = std::str::from_utf8(&line.value).ok()?;
-        let wanted = table.written_type(line.key) == Some(KeyType::SocketAddr);
-        text.parse::<SocketAddr>()
-            .ok()
-            .filter(|addr| wanted && addr.port() != 0)
-    };
+    let address = |line: &ConfLine| listener_of(table, line);
     lines.iter().filter_map(address).collect()
 }
 
@@ -374,17 +400,47 @@ mod tests {
     }
 
     #[test]
-    fn a_default_start_writes_the_launchers_keys_and_no_other() {
-        // LA-061, LA-063, LA-064, LA-065; LA-071: no notify key.
+    fn a_default_start_writes_the_launchers_keys_and_cores_bind_on_any_address() {
+        // LA-061, LA-063, LA-064, LA-065; LA-071: no notify key. Decision D12: Core's default listeners,
+        // on the chain's default port (core:src/kernel/chainparams.cpp:624, :153).
         assert_eq!(
             rendered(&[b"-regtest"], ChainType::Regtest).unwrap(),
             format!(
-                "{HEADER}datadir=/d/regtest/rbitcoin\nnetwork=regtest\nrpc=1\nhealth_listen=127.0.0.1:0\n"
+                "{HEADER}datadir=/d/regtest/rbitcoin\nnetwork=regtest\nrpc=1\nhealth_listen=127.0.0.1:0\nlisten=[::]:18444\nlisten=0.0.0.0:18444\n"
             )
         );
         let main = rendered(&[], ChainType::Main).unwrap();
         assert!(main.contains("\nnetwork=mainnet\n"), "{main}");
+        assert!(
+            main.ends_with("\nlisten=[::]:8333\nlisten=0.0.0.0:8333\n"),
+            "{main}"
+        );
         assert!(!main.contains("notify"), "{main}");
+        // Not listening is said too: the node's own default is a loopback listener.
+        let quiet = rendered(&[b"-regtest", b"-listen=0"], ChainType::Regtest).unwrap();
+        assert!(
+            quiet.ends_with("\nhealth_listen=127.0.0.1:0\nlisten=0\n"),
+            "{quiet}"
+        );
+    }
+
+    #[test]
+    fn the_user_agent_is_held_to_cores_length() {
+        // core:src/init.cpp:1738-1742 with the node's string, /rbitcoin:0.9.99(<comments>)/: 19 bytes
+        // around the comments, and "; " between two.
+        let comment = |len: usize| [b"-uacomment=".to_vec(), vec![b'a'; len]].concat();
+        let fits = comment(237);
+        assert!(rendered(&[&fits], ChainType::Regtest).is_ok());
+        let long = comment(238);
+        assert_eq!(
+            rendered(&[&long], ChainType::Regtest).unwrap_err(),
+            "Total length of network version string (257) exceeds maximum length (256). Reduce the number or size of uacomments."
+        );
+        let (one, two) = (comment(200), comment(36));
+        assert_eq!(
+            rendered(&[&one, &two], ChainType::Regtest).unwrap_err(),
+            "Total length of network version string (257) exceeds maximum length (256). Reduce the number or size of uacomments."
+        );
     }
 
     #[test]
@@ -449,6 +505,8 @@ mod tests {
                 "cjdns_reachable=1",
                 "no_discover=1",
                 "no_seeds=1",
+                "listen=[::]:18444",
+                "listen=0.0.0.0:18444",
                 "proxy_randomize=0",
                 "seed_node=a.example:8333",
                 "seed_node=b.example",

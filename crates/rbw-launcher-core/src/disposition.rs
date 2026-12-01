@@ -1,10 +1,11 @@
 //! The disposition engine: what the parsed arguments mean on this node (`spec/07-launcher.md` section 3).
 //!
-//! Pure functions over an [`ArgsManager`]. For every option that is set to something other than Core's
-//! default they give a refusal (LA-041), a warning for `debug.log` (accepted-no-effect, decision D9), a
-//! node conf line (the mappings that are plain data) or the owner that emulates it. Mappings that need
-//! Core's value check or a real conversion ([`Conversion::Later`]) are step S22 of `docs/m0-plan.md`; until
-//! then an explicit value of such an option is refused as not yet supported.
+//! Pure functions over an [`ArgsManager`], to be called after parameter interaction (LA-026). For every
+//! option that is set to something other than Core's default they give a refusal (LA-041), a warning for
+//! `debug.log` (accepted-no-effect, decision D9), a node conf line (the mappings that are plain data) or
+//! the owner that emulates it. A mapping that is a function ([`Conversion::Function`]; the module
+//! `mappings`) is asked at every start, set or not, and gives Core's own error for a bad value (LA-043),
+//! a refusal, or its conf lines.
 //!
 //! No text built here holds the value of a `SENSITIVE` option (LA-027).
 
@@ -12,6 +13,7 @@ use std::fmt;
 
 use rbw_args::{ArgsError, ArgsManager, ChainType};
 
+use crate::mappings::{self, Ctx};
 use crate::options::{Conversion, CoreDefault, Disposition, OptionRow, Owner, option_table};
 
 /// One line for the node's conf file: `key=value`.
@@ -41,9 +43,16 @@ impl fmt::Debug for NodeConf {
 /// What one option, set to something other than Core's default, leads to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verdict {
-    /// The start stops: `Error: ` and this text, exit status 1 (LA-041, LA-008).
+    /// The start stops: `Error: ` and this text, exit status 1 (LA-041, LA-008). The text is ours: the
+    /// node cannot do what the option asks.
     Refused(Vec<u8>),
-    /// A warning line for `debug.log` (accepted-no-effect; decision D9: never stderr).
+    /// The start stops in the same way with a text that is Core's own: the value is one Core itself
+    /// rejects (LA-043). No build may accept it.
+    Invalid(Vec<u8>),
+    /// A warning Core itself gives (`InitWarning`, `core:src/node/interface_ui.cpp:33`): logged and
+    /// printed on standard error as `Warning: ` and this text.
+    CoreWarning(Vec<u8>),
+    /// A warning line of ours for `debug.log` (accepted-no-effect; decision D9: never stderr).
     Warning(Vec<u8>),
     /// A line of the node's conf file.
     NodeConf(NodeConf),
@@ -73,14 +82,15 @@ pub fn node_network_name(chain: ChainType) -> &'static str {
     }
 }
 
-/// The mapped options whose conversion no function implements yet: what step S22 has left.
+/// The mapped options whose conversion is a function that does not exist: none, as a test proves. Such
+/// an option would be refused whenever it is set.
 pub fn pending_mappings() -> impl Iterator<Item = &'static OptionRow> {
-    option_table().iter().filter(|row| is_later(row))
-}
-
-fn is_later(row: &OptionRow) -> bool {
-    row.mapping
-        .is_some_and(|mapping| mapping.conversion == Conversion::Later)
+    let missing = |row: &&OptionRow| {
+        row.mapping.is_some_and(|mapping| {
+            mapping.conversion == Conversion::Function && !mappings::has_function(mapping.id)
+        })
+    };
+    option_table().iter().filter(missing)
 }
 
 fn bool_text(value: bool) -> Vec<u8> {
@@ -111,9 +121,9 @@ fn non_default(row: &OptionRow, args: &ArgsManager) -> Result<Option<Vec<u8>>, A
         }
         CoreDefault::Str(default) => Some(given()?).filter(|value| value != default.as_bytes()),
         CoreDefault::Varies => Some(given()?),
-        // A negation gives Core the empty list it has anyway. Where a mapping function still has to
-        // decide, it is not for this step to say that (`-noconnect` is not `-connect` left out).
-        CoreDefault::Unset if args.is_arg_negated(name) && !is_later(row) => None,
+        // A negation gives Core the empty list it has anyway. Where it means more than that
+        // (`-noconnect` is not `-connect` left out), the option's mapping is a function.
+        CoreDefault::Unset if args.is_arg_negated(name) => None,
         CoreDefault::Unset => Some(given()?),
     })
 }
@@ -131,8 +141,21 @@ fn refusal(row: &OptionRow, value: &[u8], reason: &str) -> Verdict {
     Verdict::Refused(text)
 }
 
+/// The warning of an accepted-no-effect option: `-<name>=<value> has no effect with rbitcoin-node`, and
+/// the row's reason if it has one (LA-041).
+fn no_effect(row: &OptionRow, value: &[u8]) -> Verdict {
+    let mut text = shown(row, value);
+    text.extend_from_slice(b" has no effect with rbitcoin-node");
+    if !row.reason.is_empty() {
+        text.extend_from_slice(b": ");
+        text.extend_from_slice(row.reason.as_bytes());
+    }
+    Verdict::Warning(text)
+}
+
 /// What one option leads to: nothing while it is unset or at Core's default, else its verdicts (a mapped
-/// row can give several conf lines, and a warning beside them).
+/// row can give several conf lines, and a warning beside them). A mapping that is a function decides for
+/// itself, set or not.
 pub fn evaluate_option(
     row: &'static OptionRow,
     args: &ArgsManager,
@@ -145,9 +168,43 @@ pub fn evaluate_option(
             .into_iter()
             .collect());
     }
+    if let Some(mapping) = row.mapping
+        && mapping.conversion == Conversion::Function
+    {
+        let ctx = Ctx { args, chain, row };
+        return mappings::run(mapping.id, &ctx).unwrap_or_else(|| {
+            let reason = format!("the mapping \"{}\" has no function", mapping.id);
+            Ok(vec![refusal(row, b"", &reason)])
+        });
+    }
+    if let (Some(node_does), CoreDefault::Bool(default)) = (row.node_does, row.default) {
+        // The node acts as `node_does` whatever is asked: only the other value, given explicitly, is
+        // without effect.
+        let value = args.get_bool_arg_or(row.name, default)?;
+        if !args.is_arg_set(row.name) || value == node_does {
+            return Ok(Vec::new());
+        }
+        return Ok(vec![no_effect(row, &bool_text(value))]);
+    }
     let Some(value) = non_default(row, args)? else {
         return Ok(Vec::new());
     };
+    if let (Some(followed), CoreDefault::Bool(default)) = (row.node_follows, row.default) {
+        // The node does what `followed` says: where that is what this option asks, it has its effect.
+        let followed_default = option_table()
+            .iter()
+            .find(|other| other.name == followed)
+            .and_then(|other| match other.default {
+                CoreDefault::Bool(default) => Some(default),
+                _ => None,
+            });
+        if let Some(followed_default) = followed_default
+            && args.get_bool_arg_or(followed, followed_default)?
+                == args.get_bool_arg_or(row.name, default)?
+        {
+            return Ok(Vec::new());
+        }
+    }
     let conf = |key: &'static str, value: Vec<u8>| {
         Verdict::NodeConf(NodeConf {
             key,
@@ -159,24 +216,11 @@ pub fn evaluate_option(
     match (row.disposition, row.mapping) {
         (Disposition::Refused, _) => verdicts.push(refusal(row, &value, row.reason)),
         (Disposition::AcceptedNoEffect, _) if row.silent => {}
-        (Disposition::AcceptedNoEffect, _) => {
-            let mut text = shown(row, &value);
-            text.extend_from_slice(b" has no effect with rbitcoin-node");
-            if !row.reason.is_empty() {
-                text.extend_from_slice(b": ");
-                text.extend_from_slice(row.reason.as_bytes());
-            }
-            verdicts.push(Verdict::Warning(text));
-        }
+        (Disposition::AcceptedNoEffect, _) => verdicts.push(no_effect(row, &value)),
         (_, None) => {}
         (_, Some(mapping)) => match mapping.conversion {
-            Conversion::Later => {
-                let reason = format!(
-                    "not yet supported (the mapping \"{}\" is not built yet)",
-                    mapping.id
-                );
-                verdicts.push(refusal(row, &value, &reason));
-            }
+            // Asked above.
+            Conversion::Function => {}
             Conversion::Bool | Conversion::NotBool => {
                 let set = args.get_bool_arg_or(row.name, false)?;
                 let node = set != (mapping.conversion == Conversion::NotBool);
@@ -206,13 +250,32 @@ pub fn evaluate_option(
     Ok(verdicts)
 }
 
-/// The findings for every option of the table, in the table's order. `chain` is the chain that
-/// `init_config_dirs` selected. The caller stops at the first [`Verdict::Refused`], before any child
-/// process is started (LA-041), and logs the warnings.
+/// What a build does with one option instead of the product's verdicts, or `None` to keep those: the
+/// seam for the differences of conformance mode ([`Hooks::conformance_verdicts`];
+/// `spec/07-launcher.md` section 8).
+///
+/// [`Hooks::conformance_verdicts`]: crate::Hooks::conformance_verdicts
+pub type Overrides<'a> = &'a dyn Fn(&'static OptionRow, &[Verdict]) -> Option<Vec<Verdict>>;
+
+/// The findings for every option of the table, in the table's order, as the product has them. `chain` is
+/// the chain that `init_config_dirs` selected; `args` have been through parameter interaction (LA-026).
+/// The caller stops at the first [`Verdict::Refused`] or [`Verdict::Invalid`], before any child process
+/// is started (LA-041), and logs the warnings.
 pub fn evaluate(args: &ArgsManager, chain: ChainType) -> Result<Vec<Finding>, ArgsError> {
+    evaluate_with(args, chain, &|_, _| None)
+}
+
+/// [`evaluate`], with each option's verdicts shown to `overrides` first.
+pub fn evaluate_with(
+    args: &ArgsManager,
+    chain: ChainType,
+    overrides: Overrides<'_>,
+) -> Result<Vec<Finding>, ArgsError> {
     let mut findings = Vec::new();
     for option in option_table() {
-        for verdict in evaluate_option(option, args, chain)? {
+        let product = evaluate_option(option, args, chain)?;
+        let verdicts = overrides(option, &product).unwrap_or(product);
+        for verdict in verdicts {
             findings.push(Finding { option, verdict });
         }
     }

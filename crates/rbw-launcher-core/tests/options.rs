@@ -42,6 +42,12 @@ fn findings(argv: &[&str]) -> Vec<Finding> {
     evaluate(&args, args.get_chain_type().unwrap()).unwrap()
 }
 
+/// What an evaluation finds when no option asks for anything: Core's default listeners, which the
+/// launcher writes because the node's own default is another (spec/07 decision D12).
+fn is_default_listener(finding: &Finding) -> bool {
+    matches!(&finding.verdict, Verdict::NodeConf(line) if line.key == "listen")
+}
+
 /// The verdicts about one option.
 fn verdicts(argv: &[&str], name: &str) -> Vec<Verdict> {
     findings(argv)
@@ -252,7 +258,7 @@ fn every_refused_row_refuses_only_a_non_default_value() {
             [Verdict::Refused(expected.into_bytes())],
             "{set}"
         );
-        assert_eq!(findings(&[]), [], "nothing set");
+        assert!(findings(&[]).iter().all(is_default_listener), "nothing set");
         if let Some(at_default) = at_default {
             assert_eq!(verdicts(&[&at_default], row.name), [], "{at_default}");
         }
@@ -272,13 +278,21 @@ fn every_refused_row_refuses_only_a_non_default_value() {
     );
 }
 
-/// The mappings that wait for step S22: an explicit value is refused as not yet supported, the default is
-/// not. S22 shortens this list to nothing.
+/// Every mapping that is a function has its function (step S22 of `docs/m0-plan.md`): none is left that
+/// would be refused as not built. The 33 are listed, in the table's order.
 #[test]
-fn mappings_without_a_function_are_refused_as_not_yet_supported() {
-    let pending: Vec<&str> = pending_mappings().map(|row| row.name).collect();
+fn every_mapping_that_is_a_function_has_one() {
+    assert_eq!(pending_mappings().count(), 0);
+    let functions: Vec<&str> = option_table()
+        .iter()
+        .filter(|row| {
+            row.mapping
+                .is_some_and(|mapping| mapping.conversion == Conversion::Function)
+        })
+        .map(|row| row.name)
+        .collect();
     assert_eq!(
-        pending,
+        functions,
         [
             "-assumevalid",
             "-maxmempool",
@@ -316,25 +330,17 @@ fn mappings_without_a_function_are_refused_as_not_yet_supported() {
         ],
         "in the table's order"
     );
-    for row in pending_mappings() {
-        let (set, value, at_default) = off_and_at_default(row);
-        let mapping = row.mapping.unwrap();
-        assert_eq!(mapping.conversion, Conversion::Later);
-        let expected = format!(
-            "{}={value} is not supported with rbitcoin-node: not yet supported (the mapping \"{}\" is not built yet)",
-            row.name, mapping.id
-        );
-        assert_eq!(
-            verdicts(&[&set], row.name),
-            [Verdict::Refused(expected.into_bytes())],
-            "{set}"
-        );
-        if let Some(at_default) = at_default {
-            assert_eq!(verdicts(&[&at_default], row.name), [], "{at_default}");
+    // Nothing of the old refusal is left.
+    for finding in findings(&["-port=18445", "-uacomment=x", "-peertimeout=5"]) {
+        if let Verdict::Refused(refused) = &finding.verdict {
+            panic!("{}", text(refused));
         }
     }
-    // `-noconnect` is not `-connect` left out (spec/07 decision D21): it waits for its function too.
-    assert_eq!(verdicts(&["-noconnect"], "-connect").len(), 1);
+    // `-noconnect` is not `-connect` left out (spec/07 decision D21): its function refuses it.
+    assert!(matches!(
+        verdicts(&["-noconnect"], "-connect").as_slice(),
+        [Verdict::Refused(_)]
+    ));
     assert_eq!(verdicts(&["-noprune"], "-prune"), []);
 }
 
@@ -344,13 +350,21 @@ fn mappings_without_a_function_are_refused_as_not_yet_supported() {
 fn accepted_no_effect_rows_warn_only_for_a_non_default_value() {
     for row in option_table()
         .iter()
-        .filter(|row| row.disposition == Disposition::AcceptedNoEffect)
+        .filter(|row| row.disposition == Disposition::AcceptedNoEffect && row.node_does.is_none())
     {
         let (set, value, at_default) = off_and_at_default(row);
         let expected = if row.silent {
             Vec::new()
         } else {
-            let text = format!("{}={value} has no effect with rbitcoin-node", row.name);
+            let reason = if row.reason.is_empty() {
+                String::new()
+            } else {
+                format!(": {}", row.reason)
+            };
+            let text = format!(
+                "{}={value} has no effect with rbitcoin-node{reason}",
+                row.name
+            );
             vec![Verdict::Warning(text.into_bytes())]
         };
         assert_eq!(verdicts(&[&set], row.name), expected, "{set}");
@@ -358,8 +372,63 @@ fn accepted_no_effect_rows_warn_only_for_a_non_default_value() {
             assert_eq!(verdicts(&[&at_default], row.name), [], "{at_default}");
         }
     }
-    assert_eq!(option_table().iter().filter(|row| row.silent).count(), 6);
+    assert_eq!(option_table().iter().filter(|row| row.silent).count(), 7);
     assert_eq!(verdicts(&["-lang=es", "-splash"], "-lang"), []);
+    // `-fixedseeds=0` alone has no node key: its warning says what it follows. With `-dnsseed=0` it
+    // has its effect (the overlay's `node_follows`; spec/07 section 3.3).
+    assert_eq!(
+        verdicts(&["-fixedseeds=0"], "-fixedseeds"),
+        [Verdict::Warning(
+            b"-fixedseeds=0 has no effect with rbitcoin-node: the node has no key for its fixed seeds alone; they are off exactly when -dnsseed=0 turns its seeds off (no_seeds)"
+                .to_vec()
+        )]
+    );
+    assert_eq!(
+        verdicts(&["-fixedseeds=0", "-dnsseed=0"], "-fixedseeds"),
+        []
+    );
+    assert_eq!(
+        verdicts(&["-nofixedseeds", "-nodnsseed"], "-fixedseeds"),
+        []
+    );
+    let follows: Vec<(&str, &str)> = option_table()
+        .iter()
+        .filter_map(|row| Some((row.name, row.node_follows?)))
+        .collect();
+    assert_eq!(follows, [("-fixedseeds", "-dnsseed")]);
+    // `-rpcdoccheck`, which the framework always passes, is accepted without a word (silent).
+    assert_eq!(verdicts(&["-rpcdoccheck=1"], "-rpcdoccheck"), []);
+}
+
+/// The rows whose Core default is not what the node does (the overlay's `node_does`): the value the
+/// node acts as earns no warning, and the other one, given explicitly, does. The node always has its
+/// transaction index and never maps a port (spec/07 sections 3.2 and 3.3).
+#[test]
+fn what_the_node_does_anyway_is_not_warned_about() {
+    let rows: Vec<(&str, Option<bool>)> = option_table()
+        .iter()
+        .filter(|row| row.node_does.is_some())
+        .map(|row| (row.name, row.node_does))
+        .collect();
+    assert_eq!(rows, [("-txindex", Some(true)), ("-natpmp", Some(false))]);
+    let warning = |text: &str| vec![Verdict::Warning(text.as_bytes().to_vec())];
+    assert_eq!(verdicts(&["-txindex=1"], "-txindex"), []);
+    assert_eq!(verdicts(&["-txindex"], "-txindex"), []);
+    assert_eq!(verdicts(&[], "-txindex"), []);
+    assert_eq!(
+        verdicts(&["-txindex=0"], "-txindex"),
+        warning("-txindex=0 has no effect with rbitcoin-node")
+    );
+    assert_eq!(
+        verdicts(&["-notxindex"], "-txindex"),
+        warning("-txindex=0 has no effect with rbitcoin-node")
+    );
+    assert_eq!(verdicts(&["-natpmp=0"], "-natpmp"), []);
+    assert_eq!(verdicts(&[], "-natpmp"), []);
+    assert_eq!(
+        verdicts(&["-natpmp=1"], "-natpmp"),
+        warning("-natpmp=1 has no effect with rbitcoin-node")
+    );
 }
 
 fn conf(argv: &[&str], name: &str) -> Vec<String> {
@@ -407,7 +476,7 @@ fn trivial_mappings_give_node_conf_lines() {
     let data = option_table()
         .iter()
         .filter_map(|row| row.mapping)
-        .filter(|mapping| mapping.conversion != Conversion::Later);
+        .filter(|mapping| mapping.conversion != Conversion::Function);
     assert_eq!(data.count(), 19);
 }
 
@@ -418,6 +487,7 @@ fn emulated_options_name_their_owner() {
     let found = findings(&["-rpcport=1234", "-keypool=5", "-daemon=0"]);
     let owners: Vec<(&str, &str)> = found
         .iter()
+        .filter(|finding| !is_default_listener(finding))
         .map(|finding| match finding.verdict {
             Verdict::Emulated(owner) => (finding.option.name, owner.as_str()),
             ref other => panic!("{other:?}"),
@@ -454,7 +524,10 @@ fn no_text_holds_a_sensitive_value() {
     let mut sensitive_lines = 0;
     for finding in &found {
         match &finding.verdict {
-            Verdict::Refused(text) | Verdict::Warning(text) => {
+            Verdict::Refused(text)
+            | Verdict::Invalid(text)
+            | Verdict::CoreWarning(text)
+            | Verdict::Warning(text) => {
                 assert!(!String::from_utf8_lossy(text).contains(CANARY));
             }
             Verdict::NodeConf(line) => {
@@ -466,7 +539,8 @@ fn no_text_holds_a_sensitive_value() {
         assert!(!format!("{finding:?}").contains(CANARY), "{finding:?}");
     }
     assert_eq!(sensitive_lines, 1);
-    assert_eq!(found.len(), 6);
+    // The six that are set, and Core's two default listeners.
+    assert_eq!(found.len(), 8);
     // No SENSITIVE option is refused or warned about, so no such text could name its value at all.
     for row in option_table().iter().filter(|row| row.is_sensitive()) {
         assert!(matches!(

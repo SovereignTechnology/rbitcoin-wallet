@@ -7,6 +7,11 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use rbw_args::ArgsManager;
+
+use crate::disposition::Verdict;
+use crate::options::OptionRow;
+
 /// A wall-clock time: what Core's logger reads from `SystemClock::now()` (`core:src/logging.cpp:309`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Timestamp {
@@ -16,8 +21,8 @@ pub struct Timestamp {
     pub micros: u32,
 }
 
-/// The differences between the product build and the conformance build. In this step: the names and
-/// versions that are printed, and the clock.
+/// The differences between the product build and the conformance build: the names and versions that are
+/// printed, the clock, and what is done with an option the product treats differently under test.
 pub trait Hooks {
     /// Core's `CLIENT_NAME` (`core:CMakeLists.txt:29`): ours in the product (`spec/07-launcher.md`
     /// decision D1), per test profile in the conformance build (`docs/m0-plan.md` decision D8).
@@ -33,6 +38,22 @@ pub trait Hooks {
 
     /// The time a log line is stamped with.
     fn now(&self) -> Timestamp;
+
+    /// What this build does with `option` instead of the product's verdicts `product`, or `None` to keep
+    /// them, which is all the product ever does (`spec/07-launcher.md` section 8, LA-140): the release
+    /// binary holds no other answer. The conformance build answers for the rows of its table (LA-141),
+    /// such as `-connect=0`, which the product refuses and Core's test framework writes into every
+    /// `bitcoin.conf` (`core:test/functional/test_framework/util.py:556-557`). `args` have been through
+    /// parameter interaction.
+    fn conformance_verdicts(
+        &self,
+        option: &'static OptionRow,
+        args: &ArgsManager,
+        product: &[Verdict],
+    ) -> Option<Vec<Verdict>> {
+        let _ = (option, args, product);
+        None
+    }
 }
 
 /// The product's hooks: our own name and version, never Core's (`spec/07-launcher.md` decisions D1 and

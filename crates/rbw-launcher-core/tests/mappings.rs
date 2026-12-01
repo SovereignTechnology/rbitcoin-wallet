@@ -1,0 +1,1534 @@
+//! The mappings that are functions, and parameter interaction (step S22 of `docs/m0-plan.md`;
+//! `spec/07-launcher.md` sections 2.1 and 3.2 to 3.6, LA-026, LA-041 to LA-043).
+//!
+//! One table per group of options. A case is a command line, the option whose verdicts are looked at, and
+//! what they are: `key=value` for a line of the node's conf file, `Error: ` and Core's own text for a
+//! value Core rejects, `Refused: ` and the reason for what the node cannot do, `Warning: ` for a warning
+//! of Core's and `[warning] ` for one of ours. The chain is main unless the command line says otherwise.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use rbw_args::{ArgsManager, ChainType};
+use rbw_launcher_core::{
+    Finding, Verdict, evaluate, evaluate_with, init_parameter_interaction, register_options,
+};
+
+/// A command line as the launcher sees it once Core's parameter interaction is applied: the arguments,
+/// the chain and the lines Core logs for the interaction.
+fn interacted(argv: &[&str], conf: &str) -> (ArgsManager, ChainType, Vec<String>) {
+    let mut args = ArgsManager::new();
+    register_options(&mut args).unwrap();
+    let mut full = vec!["bitcoind"];
+    full.extend_from_slice(argv);
+    args.parse_parameters(&full).unwrap();
+    if !conf.is_empty() {
+        args.read_config_string(conf.as_bytes()).unwrap();
+    }
+    let chain = args.get_chain_type().unwrap();
+    args.select_config_network(chain.as_str());
+    let log = init_parameter_interaction(&mut args).unwrap();
+    (args, chain, log)
+}
+
+fn show(finding: &Finding) -> Option<String> {
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    Some(match &finding.verdict {
+        Verdict::NodeConf(line) => format!("{}={}", line.key, text(&line.value)),
+        Verdict::Invalid(error) => format!("Error: {}", text(error)),
+        Verdict::Refused(error) => {
+            let error = text(error);
+            let (shown, reason) = error
+                .split_once(" is not supported with rbitcoin-node: ")
+                .unwrap_or_else(|| panic!("{error}"));
+            format!("Refused: {shown}: {reason}")
+        }
+        Verdict::CoreWarning(warning) => format!("Warning: {}", text(warning)),
+        Verdict::Warning(warning) => format!("[warning] {}", text(warning)),
+        Verdict::Emulated(_) => return None,
+    })
+}
+
+/// Everything the product finds for `argv`, but the options that are another process's.
+fn all(argv: &[&str]) -> Vec<String> {
+    let (args, chain, _) = interacted(argv, "");
+    let found = evaluate(&args, chain).unwrap();
+    found.iter().filter_map(show).collect()
+}
+
+/// What the product finds for one option.
+fn of(argv: &[&str], option: &str) -> Vec<String> {
+    let (args, chain, _) = interacted(argv, "");
+    let found = evaluate(&args, chain).unwrap();
+    found
+        .iter()
+        .filter(|finding| finding.option.name == option)
+        .filter_map(show)
+        .collect()
+}
+
+/// What stops the start: the first error or refusal in the table's order, as the launcher prints it.
+fn stops(argv: &[&str]) -> String {
+    all(argv)
+        .into_iter()
+        .find(|line| line.starts_with("Error: ") || line.starts_with("Refused: "))
+        .unwrap_or_default()
+}
+
+fn interaction(argv: &[&str]) -> Vec<String> {
+    interacted(argv, "").2
+}
+
+/// The cases of one option: each command line gives exactly these verdicts for it.
+#[track_caller]
+fn check(option: &str, cases: &[(&[&str], &[&str])]) {
+    for (argv, expected) in cases {
+        assert_eq!(of(argv, option), *expected, "{option}: {argv:?}");
+    }
+}
+
+/// Each command line is stopped with exactly this text.
+#[track_caller]
+fn check_stops(cases: &[(&[&str], &str)]) {
+    for (argv, expected) in cases {
+        assert_eq!(stops(argv), *expected, "{argv:?}");
+    }
+}
+
+const NONE: &[&str] = &[];
+
+// ------------------------------------------------------------------------------------------ section 3.2
+
+#[test]
+fn assumevalid_maps_only_zero() {
+    // spec/07 section 3.2; core:src/node/chainstatemanager_args.cpp:40-46.
+    check(
+        "-assumevalid",
+        &[
+            (&[], NONE),
+            (&["-assumevalid=0"], &["milestone=0"]),
+            (&["-noassumevalid"], &["milestone=0"]),
+            (&["-assumevalid=0x0000"], &["milestone=0"]),
+            (
+                &["-assumevalid=1f"],
+                &[
+                    "Refused: -assumevalid=1f: the node's milestone is a block height, not a block hash; only 0, which turns the skipping of script checks off, can be mapped",
+                ],
+            ),
+            (
+                &["-assumevalid=xyz"],
+                &[
+                    "Error: Invalid assumevalid block hash specified (xyz), must be up to 64 hex digits (or 0 to disable)",
+                ],
+            ),
+        ],
+    );
+    let long = format!("-assumevalid={}", "0".repeat(65));
+    assert!(stops(&[&long]).starts_with("Error: Invalid assumevalid block hash specified (0000"));
+}
+
+#[test]
+fn maxmempool_has_cores_floor_and_the_nodes() {
+    // spec/07 section 3.2; core:src/txmempool.cpp:166-173; core:test/functional/mempool_limit.py:287.
+    check(
+        "-maxmempool",
+        &[
+            (&[], NONE),
+            (&["-maxmempool=300"], NONE),
+            (&["-maxmempool=100"], &["mempool_size_mb=100"]),
+            (&["-maxmempool=5"], &["mempool_size_mb=5"]),
+            (
+                &["-maxmempool=4"],
+                &["Error: -maxmempool must be at least 5 MB"],
+            ),
+            (
+                &["-maxmempool=-1"],
+                &["Error: -maxmempool must be at least 5 MB"],
+            ),
+            (
+                &["-maxmempool=1", "-limitclustersize=10"],
+                &["mempool_size_mb=1"],
+            ),
+            (
+                &["-maxmempool=1", "-limitclustersize=26"],
+                &["Error: -maxmempool must be at least 2 MB"],
+            ),
+            (
+                &["-maxmempool=0"],
+                &[
+                    "Refused: -maxmempool=0: the node's mempool cannot be turned off: its mempool_size_mb is at least 1",
+                ],
+            ),
+            (
+                &["-maxmempool=9223372036855"],
+                &["Refused: -maxmempool=9223372036855: the number is out of range"],
+            ),
+            // core:src/init.cpp:855-857: the soft-set of blocks-only mode is mapped like a given value.
+            (&["-blocksonly"], &["mempool_size_mb=5"]),
+        ],
+    );
+}
+
+#[test]
+fn minimumchainwork_is_cores_hex_number() {
+    // spec/07 section 3.2; core:src/node/chainstatemanager_args.cpp:32-38.
+    check(
+        "-minimumchainwork",
+        &[
+            (&[], NONE),
+            (&["-minimumchainwork=0x1f"], &["min_chain_work=1f"]),
+            (&["-minimumchainwork=0"], &["min_chain_work=0"]),
+            (
+                &["-minimumchainwork=xyz"],
+                &["Error: Invalid minimum work specified (xyz), must be up to 64 hex digits"],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn prune_is_the_nodes_witness_pruning_or_refused() {
+    // spec/07 section 3.2, decision D11; core:src/node/blockmanager_args.cpp:23-35;
+    // core:src/init.cpp:1031-1039; core:test/functional/feature_pruning.py:123.
+    const BELOW: &str =
+        "Error: Prune configured below the minimum of 550 MiB.  Please use a higher number.";
+    check(
+        "-prune",
+        &[
+            (&[], NONE),
+            (&["-prune=0"], NONE),
+            (&["-noprune"], NONE),
+            (
+                &["-prune=550"],
+                &[
+                    "prune_seqsigwit=1",
+                    "[warning] -prune=550: the node keeps the witness data of its last 288 blocks and never prunes to a size, so the target size has no effect; a node data directory that was started this way cannot be started without -prune again",
+                ],
+            ),
+            (
+                &["-prune=1"],
+                &["Refused: -prune=1: the node has no manual pruning: it has no pruneblockchain"],
+            ),
+            (&["-prune=2"], &[BELOW]),
+            (&["-prune=549"], &[BELOW]),
+            (
+                &["-prune=-1"],
+                &["Error: Prune cannot be configured with a negative value."],
+            ),
+            (
+                &["-prune=550", "-txindex"],
+                &["Error: Prune mode is incompatible with -txindex."],
+            ),
+            (
+                &["-prune=550", "-reindex-chainstate"],
+                &[
+                    "Error: Prune mode is incompatible with -reindex-chainstate. Use full -reindex instead.",
+                ],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn blockfilterindex_and_peerblockfilters_follow_cores_checks() {
+    // spec/07 sections 3.2 and 3.3; core:src/init.cpp:1000-1027;
+    // core:test/functional/p2p_blockfilters.py:269, :274.
+    const SERVES: &str = ": the node also serves the filters to its peers (BIP 157) once the index has reached the tip, as Bitcoin Core does only with -peerblockfilters=1";
+    let warned = |value: &str| format!("[warning] -blockfilterindex={value}{SERVES}");
+    assert_eq!(
+        of(&["-blockfilterindex=1"], "-blockfilterindex"),
+        ["block_filter_index=1".to_owned(), warned("1")]
+    );
+    assert_eq!(
+        of(&["-blockfilterindex=basic"], "-blockfilterindex"),
+        ["block_filter_index=1".to_owned(), warned("basic")]
+    );
+    check(
+        "-blockfilterindex",
+        &[
+            (&[], NONE),
+            (&["-blockfilterindex=0"], NONE),
+            (
+                &["-blockfilterindex=basic", "-peerblockfilters"],
+                &["block_filter_index=1"],
+            ),
+            (
+                &["-blockfilterindex=abc"],
+                &["Error: Unknown -blockfilterindex value abc."],
+            ),
+        ],
+    );
+    check(
+        "-peerblockfilters",
+        &[
+            (&[], NONE),
+            (&["-peerblockfilters=0"], NONE),
+            (&["-peerblockfilters", "-blockfilterindex=basic"], NONE),
+            (
+                &["-peerblockfilters"],
+                &["Error: Cannot set -peerblockfilters without -blockfilterindex."],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn asmap_is_a_file_that_exists() {
+    // spec/07 section 3.3; core:src/init.cpp:1662-1675.
+    let own = std::env::current_exe().unwrap();
+    let own = own.to_str().unwrap();
+    assert_eq!(
+        of(&[&format!("-asmap={own}")], "-asmap"),
+        [format!("asmap={own}")]
+    );
+    check(
+        "-asmap",
+        &[
+            (&[], NONE),
+            (&["-noasmap"], NONE),
+            (
+                &["-asmap=/nonexistent/s22 \"asmap\".dat"],
+                &["Error: Could not find asmap file \"/nonexistent/s22 \\\"asmap\\\".dat\""],
+            ),
+            (
+                &["-asmap"],
+                &[
+                    "Refused: -asmap=: the node has no embedded asmap; give the path of an asmap file",
+                ],
+            ),
+            (
+                &["-asmap=1"],
+                &[
+                    "Refused: -asmap=1: the node has no embedded asmap; give the path of an asmap file",
+                ],
+            ),
+        ],
+    );
+}
+
+// --------------------------------------------------------------------------------- section 3.3: listeners
+
+#[test]
+fn the_default_listeners_are_cores_bind_on_any_address() {
+    // spec/07 section 3.3 (-listen), decision D12; core:src/net.cpp:3556-3569;
+    // core:src/kernel/chainparams.cpp:153, :278, :385, :535, :624.
+    let chains: [(&[&str], u16); 5] = [
+        (NONE, 8333),
+        (&["-testnet"], 18333),
+        (&["-testnet4"], 48333),
+        (&["-signet"], 38333),
+        (&["-regtest"], 18444),
+    ];
+    for (chain, port) in chains {
+        assert_eq!(
+            of(chain, "-listen"),
+            [
+                format!("listen=[::]:{port}"),
+                format!("listen=0.0.0.0:{port}")
+            ],
+            "{chain:?}"
+        );
+    }
+    check(
+        "-listen",
+        &[
+            (
+                &["-port=1234"],
+                &["listen=[::]:1234", "listen=0.0.0.0:1234"],
+            ),
+            (&["-listen=1"], &["listen=[::]:8333", "listen=0.0.0.0:8333"]),
+            (&["-listen=0"], &["listen=0"]),
+            (&["-nolisten"], &["listen=0"]),
+            // The lines are -bind's and -whitebind's.
+            (&["-bind=127.0.0.1"], NONE),
+            (&["-whitebind=noban@127.0.0.1:8555"], NONE),
+        ],
+    );
+    check("-port", &[(&["-port=1234"], NONE), (&[], NONE)]);
+    // core:src/init.cpp:1289-1299; core:test/functional/feature_port.py:54, :56.
+    check_stops(&[
+        (&["-port=0"], "Error: Invalid port specified in -port: '0'"),
+        (
+            &["-port=65536"],
+            "Error: Invalid port specified in -port: '65536'",
+        ),
+        (
+            &["-port=18444x"],
+            "Error: Invalid port specified in -port: '18444x'",
+        ),
+        (&["-noport"], "Error: Invalid port specified in -port: '0'"),
+    ]);
+}
+
+#[test]
+fn bind_gives_the_nodes_listen_lines() {
+    // spec/07 section 3.3 (-bind); core:src/init.cpp:1306, :2213-2249.
+    check(
+        "-bind",
+        &[
+            (&[], NONE),
+            (&["-bind=127.0.0.1"], &["listen=127.0.0.1:8333"]),
+            (
+                &["-bind=127.0.0.1", "-port=1234"],
+                &["listen=127.0.0.1:1234"],
+            ),
+            (
+                &["-regtest", "-bind=127.0.0.1"],
+                &["listen=127.0.0.1:18444"],
+            ),
+            // core:test/functional/test_framework/test_node.py:260-261
+            (
+                &["-bind=0.0.0.0:11000", "-bind=127.0.0.1:21000=onion"],
+                &["listen=0.0.0.0:11000", "listen=127.0.0.1:21000=onion"],
+            ),
+            (&["-bind=[::1]:8444"], &["listen=[::1]:8444"]),
+            (&["-bind=::1"], &["listen=[::1]:8333"]),
+            (
+                &["-bind=[::ffff:127.0.0.1]:8444"],
+                &["listen=127.0.0.1:8444"],
+            ),
+            // Core's onion bind is on the next port (core:src/init.cpp:2216).
+            (&["-bind=127.0.0.1=onion"], &["listen=127.0.0.1:8334=onion"]),
+            (
+                &["-bind=127.0.0.1:8333=onion", "-bind=127.0.0.2:8334=onion"],
+                &[
+                    "Refused: -bind=127.0.0.2:8334=onion: the node takes one =onion listener, on a specific address",
+                ],
+            ),
+            (
+                &["-bind=0.0.0.0:8334=onion"],
+                &[
+                    "Refused: -bind=0.0.0.0:8334=onion: the node takes one =onion listener, on a specific address",
+                ],
+            ),
+        ],
+    );
+    // Core's warning for a port another service owns: for a plain -bind, and for -port when Core binds on
+    // any address (core:src/init.cpp:2217-2234, :2258-2269; core:src/netbase.cpp:866-958).
+    let bad = |option: &str, port: u16| {
+        format!(
+            "Warning: {option} request to listen on port {port}. This port is considered \"bad\" and thus it is unlikely that any peer will connect to it. See doc/p2p-bad-ports.md for details and a full list."
+        )
+    };
+    let (bind_22, port_6667) = (bad("-bind", 22), bad("-port", 6667));
+    check(
+        "-bind",
+        &[
+            (
+                &["-bind=127.0.0.1:22"],
+                &[bind_22.as_str(), "listen=127.0.0.1:22"],
+            ),
+            (
+                &["-bind=127.0.0.1:22=onion"],
+                &["listen=127.0.0.1:22=onion"],
+            ),
+        ],
+    );
+    check("-port", &[(&["-port=6667"], &[port_6667.as_str()])]);
+    assert_eq!(
+        all(&["-port=22", "-bind=127.0.0.1"])
+            .iter()
+            .filter(|line| line.starts_with("Warning: "))
+            .collect::<Vec<_>>(),
+        [&bind_22]
+    );
+    check_stops(&[
+        (
+            &["-bind=127.0.0.1:0"],
+            "Error: Invalid port specified in -bind: '127.0.0.1:0'",
+        ),
+        (
+            &["-bind=127.0.0.1:99999"],
+            "Error: Invalid port specified in -bind: '127.0.0.1:99999'",
+        ),
+        (
+            &["-bind=127.0.0.1:0=onion"],
+            "Error: Invalid port specified in -bind: '127.0.0.1:0=onion'",
+        ),
+        (
+            &["-bind=localhost"],
+            "Error: Cannot resolve -bind address: 'localhost'",
+        ),
+        (
+            &["-bind=127.0.0.1=tor"],
+            "Error: Cannot resolve -bind address: '127.0.0.1=tor'",
+        ),
+        (&["-bind="], "Error: Cannot resolve -bind address: ''"),
+        // core:src/init.cpp:1046-1050; core:test/functional/p2p_permissions.py:102.
+        (
+            &["-bind=127.0.0.1", "-listen=0"],
+            "Error: Cannot set -bind or -whitebind together with -listen=0",
+        ),
+        (
+            &["-whitebind=noban@127.0.0.1:8555", "-listen=0"],
+            "Error: Cannot set -bind or -whitebind together with -listen=0",
+        ),
+        // core:src/init.cpp:1343-1368, :2365-2370.
+        (
+            &["-bind=127.0.0.1:8444", "-bind=127.0.0.1:8444"],
+            "Error: Duplicate binding configuration for address 127.0.0.1:8444. Please check your -bind, -bind=...=onion and -whitebind settings.",
+        ),
+        (
+            &["-bind=127.0.0.1:8444", "-whitebind=noban@127.0.0.1:8444"],
+            "Error: Duplicate binding configuration for address 127.0.0.1:8444. Please check your -bind, -bind=...=onion and -whitebind settings.",
+        ),
+        // Without -bind Core binds its onion target, loopback on the next port (core:src/init.cpp:2274-2282).
+        (
+            &["-whitebind=127.0.0.1:8334"],
+            "Error: Duplicate binding configuration for address 127.0.0.1:8334. Please check your -bind, -bind=...=onion and -whitebind settings.",
+        ),
+    ]);
+}
+
+#[test]
+fn whitebind_and_whitelist_carry_cores_permissions() {
+    // spec/07 section 3.3; core:src/net_permissions.cpp:26-146; core:src/init.cpp:1309.
+    check(
+        "-whitebind",
+        &[
+            (&[], NONE),
+            (
+                &["-whitebind=noban@127.0.0.1:8555"],
+                &["net_permission_bind=noban@127.0.0.1:8555"],
+            ),
+            (
+                &["-whitebind=127.0.0.1:8555"],
+                &["net_permission_bind=127.0.0.1:8555"],
+            ),
+            (
+                &[
+                    "-whitebind=noban,relay@[::1]:8555",
+                    "-whitebind=@0.0.0.0:8556",
+                ],
+                &[
+                    "net_permission_bind=noban,relay@[::1]:8555",
+                    "net_permission_bind=@0.0.0.0:8556",
+                ],
+            ),
+        ],
+    );
+    check(
+        "-whitelist",
+        &[
+            (&[], NONE),
+            // core:test/functional/test_framework/test_framework.py:452
+            (
+                &["-whitelist=noban,in,out@127.0.0.1"],
+                &["net_permission=noban,in,out@127.0.0.1/32"],
+            ),
+            (&["-whitelist=127.0.0.1"], &["net_permission=127.0.0.1/32"]),
+            (
+                &["-whitelist=relay@10.0.0.0/8", "-whitelist=[::1]/128"],
+                &["net_permission=relay@10.0.0.0/8", "net_permission=::1/128"],
+            ),
+            // A netmask Core takes is the same network as its prefix length (core:src/netaddress.cpp:967-995).
+            (
+                &["-whitelist=1.2.3.0/255.255.255.0"],
+                &["net_permission=1.2.3.0/24"],
+            ),
+            (
+                &["-whitelist=mempool@fd00::/ffff:ffff::"],
+                &["net_permission=mempool@fd00::/32"],
+            ),
+            (
+                &["-whitelist=1.2.3.0/255.0.255.0"],
+                &["Error: Invalid netmask specified in -whitelist: '1.2.3.0/255.0.255.0'"],
+            ),
+            (
+                &["-whitelist=1.2.3.0/ffff::"],
+                &["Error: Invalid netmask specified in -whitelist: '1.2.3.0/ffff::'"],
+            ),
+        ],
+    );
+    check_stops(&[
+        (
+            &["-whitebind=noban@127.0.0.1"],
+            "Error: Need to specify a port with -whitebind: '127.0.0.1'",
+        ),
+        (
+            &["-whitebind=noban@127.0.0.1:0"],
+            "Error: Invalid port specified in -whitebind: 'noban@127.0.0.1:0'",
+        ),
+        (
+            &["-whitebind=noban@localhost:8555"],
+            "Error: Cannot resolve -whitebind address: 'localhost:8555'",
+        ),
+        (
+            &["-whitebind=oops@127.0.0.1:8555"],
+            "Error: Invalid P2P permission: 'oops'",
+        ),
+        // The node's own `v1` is not a permission of Core's.
+        (
+            &["-whitebind=v1@127.0.0.1:8555"],
+            "Error: Invalid P2P permission: 'v1'",
+        ),
+        (
+            &["-whitebind=noban,out@127.0.0.1:8555"],
+            "Error: whitebind may only be used for incoming connections (\"out\" was passed)",
+        ),
+        // core:test/functional/p2p_permissions.py:99-100
+        (
+            &["-whitelist=oopsie@127.0.0.1"],
+            "Error: Invalid P2P permission: 'oopsie'",
+        ),
+        (
+            &["-whitelist=noban@127.0.0.1:230"],
+            "Error: Invalid netmask specified in -whitelist: '127.0.0.1:230'",
+        ),
+        (
+            &["-whitelist=1.2.3.4/33"],
+            "Error: Invalid netmask specified in -whitelist: '1.2.3.4/33'",
+        ),
+        (
+            &["-whitelist=in@1.2.3.4"],
+            "Error: Only direction was set, no permissions: 'in@1.2.3.4'",
+        ),
+    ]);
+}
+
+// ------------------------------------------------------------------------------------ section 3.3: peers
+
+#[test]
+fn connect_is_exclusive_and_connecting_to_nobody_is_refused() {
+    // spec/07 section 3.3, decision D21; core:src/init.cpp:2330-2338.
+    const NOBODY: &str = "Refused: -connect=0: the node cannot be told to connect to nobody: it has no such switch and would still dial the peers of its peers file";
+    check(
+        "-connect",
+        &[
+            (&[], NONE),
+            (
+                &["-connect=1.2.3.4:8333", "-connect=node.example"],
+                &["connect=1.2.3.4:8333", "connect=node.example"],
+            ),
+            (&["-connect=0"], &[NOBODY]),
+            (&["-noconnect"], &[NOBODY]),
+            (
+                &["-connect=a b"],
+                &["Refused: -connect=a b: the node takes host[:port] here"],
+            ),
+        ],
+    );
+    // The soft-sets that come with it reach the node too (core:src/init.cpp:807-814).
+    let lines = all(&["-connect=1.2.3.4"]);
+    for line in ["connect=1.2.3.4", "no_seeds=1", "no_discover=1", "listen=0"] {
+        assert!(lines.contains(&line.to_owned()), "{line}: {lines:?}");
+    }
+}
+
+#[test]
+fn externalip_gets_cores_listening_port() {
+    // spec/07 section 3.3; core:src/init.cpp:1861-1867; core:src/net.cpp:139-163.
+    let onion = "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion";
+    assert_eq!(
+        of(&[&format!("-externalip={onion}")], "-externalip"),
+        [format!("external_ip={onion}:8333")]
+    );
+    check(
+        "-externalip",
+        &[
+            (&[], NONE),
+            (&["-externalip=1.2.3.4"], &["external_ip=1.2.3.4:8333"]),
+            (&["-externalip=1.2.3.4:9999"], &["external_ip=1.2.3.4:9999"]),
+            (&["-externalip=2a00::1"], &["external_ip=[2a00::1]:8333"]),
+            (
+                &["-externalip=1.2.3.4", "-port=4444"],
+                &["external_ip=1.2.3.4:4444"],
+            ),
+            (
+                &["-externalip=1.2.3.4", "-bind=127.0.0.1:7777"],
+                &["external_ip=1.2.3.4:7777"],
+            ),
+            (
+                &["-externalip=1.2.3.4", "-whitebind=relay@127.0.0.1:7778"],
+                &["external_ip=1.2.3.4:7778"],
+            ),
+            (
+                &["-externalip=0.0.0.0"],
+                &["Error: Cannot resolve -externalip address: '0.0.0.0'"],
+            ),
+            (
+                &["-externalip=2001:db8::1"],
+                &["Error: Cannot resolve -externalip address: '2001:db8::1'"],
+            ),
+            (
+                &["-externalip=host.example"],
+                &[
+                    "Refused: -externalip=host.example: the node takes an IP address or an onion address here, not a host name",
+                ],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn the_onion_service_is_mapped_only_when_asked_for() {
+    // spec/07 section 3.3 (-listenonion, -torcontrol), decision D12; core:src/init.cpp:1052-1055, :1308.
+    check(
+        "-listenonion",
+        &[
+            (&[], NONE),
+            (&["-listenonion=0"], NONE),
+            (&["-listenonion=1"], &["listen_onion=1"]),
+            (&["-listenonion"], &["listen_onion=1"]),
+            (
+                &["-listen=0", "-listenonion=1"],
+                &["Error: Cannot set -listen=0 together with -listenonion=1"],
+            ),
+            // -proxy turns listening off (core:src/init.cpp:817-820).
+            (
+                &["-proxy=127.0.0.1:9050", "-listenonion=1"],
+                &["Error: Cannot set -listen=0 together with -listenonion=1"],
+            ),
+            (
+                &["-listenonion=1", "-maxconnections=11"],
+                &[
+                    "Refused: -listenonion=1: the node's onion service needs inbound slots: -maxconnections must be above 11",
+                ],
+            ),
+        ],
+    );
+    check(
+        "-torcontrol",
+        &[
+            (&[], NONE),
+            (&["-listenonion=0"], NONE),
+            (&["-listenonion=1"], &["tor_control=127.0.0.1:9051"]),
+            (
+                &["-listenonion=1", "-torcontrol=10.0.0.5"],
+                &["tor_control=10.0.0.5:9051"],
+            ),
+            (
+                &["-torcontrol=10.0.0.5:9151"],
+                &["tor_control=10.0.0.5:9151"],
+            ),
+            (
+                &["-torcontrol=tor.example:9051"],
+                &[
+                    "Refused: -torcontrol=tor.example:9051: the node takes an IP address here, not a host name",
+                ],
+            ),
+            (
+                &["-torcontrol=127.0.0.1:abc"],
+                &["Error: Invalid port specified in -torcontrol: '127.0.0.1:abc'"],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn maxconnections_and_peertimeout_follow_cores_bounds() {
+    // spec/07 section 3.3; core:src/init.cpp:1062-1070, :1147-1150;
+    // core:test/functional/p2p_timeouts.py:106.
+    check(
+        "-maxconnections",
+        &[
+            (&[], NONE),
+            (&["-maxconnections=200"], NONE),
+            // core:test/functional/test_framework/util.py:571
+            (&["-maxconnections=76"], &["max_inbound=65"]),
+            (&["-maxconnections=5"], &["max_inbound=0"]),
+            (
+                &["-maxconnections=3000"],
+                &[
+                    "Warning: Reducing -maxconnections from 3000 to 2000.",
+                    "max_inbound=1989",
+                ],
+            ),
+            (
+                &["-maxconnections=-1"],
+                &["Error: -maxconnections must be greater or equal than zero"],
+            ),
+            (
+                &["-maxconnections=0"],
+                &[
+                    "Refused: -maxconnections=0: the node always makes outbound connections (its max_outbound is at least 1), so it cannot run with none",
+                ],
+            ),
+        ],
+    );
+    check(
+        "-peertimeout",
+        &[
+            (&[], NONE),
+            (&["-peertimeout=60"], NONE),
+            // core:test/functional/test_framework/util.py:550
+            (&["-peertimeout=999999999"], &["peer_timeout=999999999"]),
+            (
+                &["-peertimeout=0"],
+                &["Error: peertimeout must be a positive integer."],
+            ),
+            (
+                &["-nopeertimeout"],
+                &["Error: peertimeout must be a positive integer."],
+            ),
+        ],
+    );
+}
+
+// ---------------------------------------------------------------------------------- section 3.3: proxies
+
+#[test]
+fn proxy_and_onion_are_the_nodes_two_proxies() {
+    // spec/07 section 3.3; core:src/init.cpp:1755-1859.
+    let cases: &[(&[&str], &[&str], &[&str])] = &[
+        (NONE, NONE, NONE),
+        (&["-noproxy"], NONE, NONE),
+        (&["-proxy=127.0.0.1"], &["proxy=127.0.0.1:9050"], NONE),
+        (&["-proxy=[::1]:9150"], &["proxy=[::1]:9150"], NONE),
+        // A later -proxy=0 takes the proxy away again.
+        (&["-proxy=127.0.0.1", "-proxy=0"], NONE, NONE),
+        (
+            &["-proxy=127.0.0.1:9150", "-onion=127.0.0.1:9050"],
+            &["proxy=127.0.0.1:9150"],
+            &["onion=127.0.0.1:9050"],
+        ),
+        // core:test/functional/feature_proxy.py:476-481
+        (
+            &["-proxy=127.1.1.1:1111", "-proxy=127.2.2.2:2222=OnIoN"],
+            &["proxy=127.1.1.1:1111"],
+            &["onion=127.2.2.2:2222"],
+        ),
+        (&["-onion=127.0.0.1"], NONE, &["onion=127.0.0.1:9050"]),
+        (
+            &["-proxy=127.0.0.1:9050=onion"],
+            NONE,
+            &["onion=127.0.0.1:9050"],
+        ),
+        // -onion wins over -proxy=...=onion (core:src/init.cpp:1823-1843).
+        (
+            &["-proxy=127.0.0.2:9050=onion", "-onion=127.0.0.3:9050"],
+            NONE,
+            &["onion=127.0.0.3:9050"],
+        ),
+        (&["-noonion"], NONE, NONE),
+    ];
+    for (argv, proxy, onion) in cases {
+        assert_eq!(of(argv, "-proxy"), *proxy, "{argv:?}");
+        assert_eq!(of(argv, "-onion"), *onion, "{argv:?}");
+    }
+    let long_unix = format!("-proxy=unix:{}", "x".repeat(1000));
+    assert_eq!(
+        stops(&[&long_unix]),
+        format!(
+            "Error: Invalid -proxy address or hostname: '{}'",
+            &long_unix[7..]
+        )
+    );
+    const ONE: &str = "the node has one proxy for every network and one for onion addresses; a proxy for one other network cannot be mapped";
+    let one = |shown: &str| format!("Refused: {shown}: {ONE}");
+    assert_eq!(
+        stops(&["-proxy=127.0.0.1:9050=ipv4"]),
+        one("-proxy=127.0.0.1:9050=ipv4")
+    );
+    // core:test/functional/feature_proxy.py:483-490
+    assert_eq!(
+        stops(&["-proxy=127.1.1.1:1111", "-proxy=0=cjdns"]),
+        one("-proxy=0=cjdns")
+    );
+    // core:test/functional/feature_proxy.py:384-402, :452-459
+    check_stops(&[
+        (
+            &["-proxy=192.0.0.1:def"],
+            "Error: Invalid port specified in -proxy: '192.0.0.1:def'",
+        ),
+        (
+            &["-proxy=abc..abc:23456"],
+            "Error: Invalid -proxy address or hostname: 'abc..abc:23456'",
+        ),
+        (
+            &["-proxy=0.0.0.0:9050"],
+            "Error: Invalid -proxy address or hostname: '0.0.0.0:9050'",
+        ),
+        (
+            &["-proxy=127.0.0.1:9050="],
+            "Error: Invalid -proxy address or hostname, ends with '=': '127.0.0.1:9050='",
+        ),
+        (
+            &["-proxy=127.0.0.1:9050=i2p"],
+            "Error: Unrecognized network in -proxy='127.0.0.1:9050=i2p': 'i2p'",
+        ),
+        (
+            &["-proxy=127.0.0.1:9050=tor"],
+            "Error: Unrecognized network in -proxy='127.0.0.1:9050=tor': 'tor'",
+        ),
+        (
+            &["-onion=xyz..xyz:23456"],
+            "Error: Invalid -onion address or hostname: 'xyz..xyz:23456'",
+        ),
+        (
+            &["-onion=192.0.0.1:def"],
+            "Error: Invalid port specified in -onion: '192.0.0.1:def'",
+        ),
+        (
+            &["-proxy=unix:/run/tor/socks"],
+            "Refused: -proxy=unix:/run/tor/socks: the node reaches it over TCP only, not through a unix socket",
+        ),
+        (
+            &["-onion=unix:/run/tor/socks"],
+            "Refused: -onion=unix:/run/tor/socks: the node reaches it over TCP only, not through a unix socket",
+        ),
+        (
+            &["-proxy=tor.example:9050"],
+            "Refused: -proxy=tor.example:9050: the node takes an IP address here, not a host name",
+        ),
+        (
+            &["-proxy=127.0.0.1:9050", "-noonion"],
+            "Refused: -onion=0: the node sends its onion connections through its proxy and cannot keep them off it",
+        ),
+        (
+            &["-proxy=127.0.0.1:9050", "-proxy=0=onion"],
+            "Refused: -proxy=0=onion: the node sends its onion connections through its proxy and cannot keep them off it",
+        ),
+    ]);
+}
+
+#[test]
+fn i2p_needs_its_sam_proxy_and_a_listener() {
+    // spec/07 section 3.3; core:src/init.cpp:1303, :2348-2363; core:test/functional/feature_proxy.py:404-412.
+    const SAM: &str = "-i2psam=127.0.0.1:7656";
+    check(
+        "-i2psam",
+        &[
+            (&[], NONE),
+            (&[SAM], &["i2p_sam=127.0.0.1:7656"]),
+            (&["-i2psam=127.0.0.1"], &["i2p_sam=127.0.0.1:7656"]),
+            (
+                &["-i2psam=def..def:23456"],
+                &["Error: Invalid -i2psam address or hostname: 'def..def:23456'"],
+            ),
+            (
+                &["-i2psam=192.0.0.1:def"],
+                &["Error: Invalid port specified in -i2psam: '192.0.0.1:def'"],
+            ),
+            (
+                &["-i2psam=sam.example:7656"],
+                &[
+                    "Refused: -i2psam=sam.example:7656: the node takes an IP address here, not a host name",
+                ],
+            ),
+        ],
+    );
+    check(
+        "-i2pacceptincoming",
+        &[
+            (&[], NONE),
+            // Core ignores it without -i2psam (core:src/init.cpp:593).
+            (&["-i2pacceptincoming=1"], NONE),
+            (&[SAM], &["i2p_accept_incoming=1"]),
+            (&[SAM, "-i2pacceptincoming=0"], NONE),
+            // core:src/init.cpp:839-841: not listening turns it off.
+            (&[SAM, "-listen=0"], NONE),
+            (
+                &[SAM, "-listen=0", "-i2pacceptincoming=1"],
+                &[
+                    "Refused: -i2pacceptincoming=1: the node's I2P listener forwards to a P2P listener, and -listen=0 leaves it none",
+                ],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn onlynet_names_networks_the_node_can_reach() {
+    // spec/07 section 3.3; core:src/init.cpp:1604-1622, :1744-1749, :1826-1858, :2355-2360;
+    // core:test/functional/feature_proxy.py:413-448.
+    const TOR: &str = "Error: Outbound connections restricted to Tor (-onlynet=onion) but the proxy for reaching the Tor network is ";
+    check(
+        "-onlynet",
+        &[
+            (&[], NONE),
+            (
+                &["-onlynet=ipv4", "-onlynet=IPv6"],
+                &["only_net=ipv4", "only_net=ipv6"],
+            ),
+            (
+                &["-onlynet=onion", "-proxy=127.0.0.1:9050"],
+                &["only_net=onion"],
+            ),
+            (
+                &["-onlynet=onion", "-onion=127.0.0.1:9050"],
+                &["only_net=onion"],
+            ),
+            (
+                &["-onlynet=i2p", "-i2psam=127.0.0.1:7656"],
+                &["only_net=i2p"],
+            ),
+            (&["-onlynet=cjdns", "-cjdnsreachable"], &["only_net=cjdns"]),
+            (
+                &["-onlynet=tor"],
+                &["Error: Unknown network specified in -onlynet: 'tor'"],
+            ),
+            (
+                &["-onlynet=cjdns"],
+                &[
+                    "Error: Outbound connections restricted to CJDNS (-onlynet=cjdns) but -cjdnsreachable is not provided",
+                ],
+            ),
+            (
+                &["-onlynet=cjdns", "-cjdnsreachable=0"],
+                &[
+                    "Refused: -onlynet=cjdns: the node dials CJDNS addresses only with -cjdnsreachable=1",
+                ],
+            ),
+            (
+                &["-onlynet=onion", "-proxy=127.0.0.1", "-dnsseed=1"],
+                &[
+                    "Error: Incompatible options: -dnsseed=1 was explicitly specified, but -onlynet forbids connections to IPv4/IPv6",
+                ],
+            ),
+            (
+                &["-onlynet=i2p"],
+                &[
+                    "Error: Outbound connections restricted to i2p (-onlynet=i2p) but -i2psam is not provided",
+                ],
+            ),
+            // Core waits for the Tor control port to give it a proxy; the node needs one named.
+            (
+                &["-onlynet=onion"],
+                &[
+                    "Refused: -onlynet=onion: the node needs -proxy or -onion to reach Tor; it does not learn a proxy from the Tor control port",
+                ],
+            ),
+        ],
+    );
+    for forbidden in ["-onion=0", "-noonion"] {
+        assert_eq!(
+            of(&["-onlynet=onion", forbidden], "-onlynet"),
+            [format!("{TOR}explicitly forbidden: -onion=0")]
+        );
+    }
+    assert_eq!(
+        of(&["-onlynet=onion", "-listenonion=0"], "-onlynet"),
+        [format!(
+            "{TOR}not provided: none of -proxy, -onion or -listenonion is given"
+        )]
+    );
+}
+
+// ------------------------------------------------------------------------------- sections 3.5 and 3.6
+
+#[test]
+fn the_test_options_are_regtest_only() {
+    // spec/07 section 3.5; core:src/init.cpp:1171-1184; core:src/common/args.cpp:845-849.
+    check(
+        "-test",
+        &[
+            (&["-regtest"], NONE),
+            (&["-regtest", "-test=bip94"], &["test=bip94"]),
+            (
+                &["-test=bip94"],
+                &["Error: -test=<option> can only be used with regtest"],
+            ),
+            (
+                &["-regtest", "-test=addrman"],
+                &[
+                    "Refused: -test=addrman: the node has no deterministic address manager for tests",
+                ],
+            ),
+            (
+                &["-regtest", "-test=reindex_after_failure_noninteractive_yes"],
+                &[
+                    "Refused: -test=reindex_after_failure_noninteractive_yes: the node never asks for a reindex, so there is no answer to give for it",
+                ],
+            ),
+            (
+                &["-regtest", "-test=nonsense", "-test=bip94"],
+                &[
+                    "Warning: Unrecognised option \"nonsense\" provided in -test=<option>.",
+                    "test=bip94",
+                ],
+            ),
+        ],
+    );
+    // spec/07 section 3.5; core:src/chainparams.cpp:28-46; core:src/init.cpp:1187-1190.
+    check(
+        "-testactivationheight",
+        &[
+            (&["-regtest"], NONE),
+            (
+                &[
+                    "-regtest",
+                    "-testactivationheight=segwit@100",
+                    "-testactivationheight=csv@0",
+                ],
+                &[
+                    "test_activation_height=segwit@100",
+                    "test_activation_height=csv@0",
+                ],
+            ),
+            (
+                &["-regtest", "-testactivationheight=segwit"],
+                &["Error: Invalid format (segwit) for -testactivationheight=name@height."],
+            ),
+            (
+                &["-regtest", "-testactivationheight=segwit@-1"],
+                &["Error: Invalid height value (segwit@-1) for -testactivationheight=name@height."],
+            ),
+            (
+                &["-regtest", "-testactivationheight=segwit@2147483647"],
+                &[
+                    "Error: Invalid height value (segwit@2147483647) for -testactivationheight=name@height.",
+                ],
+            ),
+            (
+                &["-regtest", "-testactivationheight=taproot@1"],
+                &["Error: Invalid name (taproot@1) for -testactivationheight=name@height."],
+            ),
+            (
+                &["-testactivationheight=segwit@1"],
+                &["Error: The -testactivationheight option may not be used on mainnet."],
+            ),
+            (
+                &["-signet", "-testactivationheight=segwit@1"],
+                &[
+                    "Refused: -testactivationheight=segwit@1: the node changes activation heights on regtest only",
+                ],
+            ),
+        ],
+    );
+    // spec/07 section 3.5; core:src/chainparams.cpp:99-113.
+    check(
+        "-signetchallenge",
+        &[
+            (&["-signet"], NONE),
+            (
+                &["-signet", "-signetchallenge=51"],
+                &["signet_challenge=51"],
+            ),
+            (&["-signetchallenge=51"], NONE),
+        ],
+    );
+    // spec/07 section 3.6; core:src/node/miner.cpp:152-156.
+    check(
+        "-blockversion",
+        &[
+            (&["-regtest"], NONE),
+            (&["-regtest", "-blockversion=4"], &["block_version=4"]),
+            (
+                &["-blockversion=4"],
+                &[
+                    "[warning] -blockversion=4: ignored on any chain but regtest, as in Bitcoin Core",
+                ],
+            ),
+            (
+                &["-regtest", "-blockversion=4294967296"],
+                &["Refused: -blockversion=4294967296: a block version is a 32-bit number"],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn the_mempool_limits_the_clock_and_the_fees_are_checked_as_core_checks_them() {
+    // spec/07 section 3.5; core:src/node/mempool_args.cpp:34-36, :104-106.
+    check(
+        "-limitclustercount",
+        &[
+            (&[], NONE),
+            (&["-limitclustercount=64"], NONE),
+            (&["-limitclustercount=10"], &["limit_cluster_count=10"]),
+            (
+                &["-limitclustercount=65"],
+                &["Error: limitclustercount must be less than or equal to 64"],
+            ),
+            (
+                &["-limitclustercount=-1"],
+                &["Error: limitclustercount must be less than or equal to 64"],
+            ),
+        ],
+    );
+    check(
+        "-limitclustersize",
+        &[
+            (&[], NONE),
+            (&["-limitclustersize=101"], NONE),
+            (&["-limitclustersize=50"], &["limit_cluster_size=50"]),
+            (
+                &["-limitclustersize=-1"],
+                &["Refused: -limitclustersize=-1: the node takes a size from 0 to 4294967295 kvB"],
+            ),
+        ],
+    );
+    // spec/07 section 3.5; core:src/init.cpp:1161-1164.
+    check(
+        "-mocktime",
+        &[
+            (&[], NONE),
+            (&["-mocktime=0"], NONE),
+            (&["-mocktime=1700000000"], &["mock_time=1700000000"]),
+            (
+                &["-mocktime=-5"],
+                &[
+                    "Refused: -mocktime=-5: a mock time is a number of seconds since 1970 and cannot be negative",
+                ],
+            ),
+        ],
+    );
+    // spec/07 section 3.6; core:src/node/mempool_args.cpp:65-71; core:src/node/mining_args.cpp:63-67.
+    check(
+        "-minrelaytxfee",
+        &[
+            (&[], NONE),
+            (
+                &["-minrelaytxfee=0.00001"],
+                &["min_relay_tx_fee=0.00001000"],
+            ),
+            (&["-minrelaytxfee=1"], &["min_relay_tx_fee=1.00000000"]),
+            (
+                &["-minrelaytxfee=abc"],
+                &["Error: Invalid amount for -minrelaytxfee=<amount>: 'abc'"],
+            ),
+        ],
+    );
+    check(
+        "-blockmintxfee",
+        &[
+            (&[], NONE),
+            (
+                &["-blockmintxfee=0.00000001"],
+                &["block_min_tx_fee=0.00000001"],
+            ),
+            (
+                &["-blockmintxfee=-1"],
+                &["Error: Invalid amount for -blockmintxfee=<amount>: '-1'"],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn uacomment_is_held_to_cores_safe_characters() {
+    // spec/07 section 3.5; core:src/init.cpp:1732-1737; core:test/functional/feature_uacomment.py:35-37.
+    check(
+        "-uacomment",
+        &[
+            (&[], NONE),
+            (
+                &["-uacomment=testnode0", "-uacomment=foo bar_1.2,3;4-5?6@7"],
+                &["ua_comment=testnode0", "ua_comment=foo bar_1.2,3;4-5?6@7"],
+            ),
+            // The node trims its conf values (rbitcoin:crates/rbitcoin-node/src/config.rs:1419).
+            (
+                &["-uacomment= padded"],
+                &[
+                    "Refused: -uacomment= padded: the node trims what it reads, so a comment that starts or ends with a space would not be the one given",
+                ],
+            ),
+        ],
+    );
+    for unsafe_char in ["/", ":", "(", ")", "₿", "🏃"] {
+        assert_eq!(
+            stops(&[&format!("-uacomment={unsafe_char}")]),
+            format!("Error: User Agent comment ({unsafe_char}) contains unsafe characters.")
+        );
+    }
+}
+
+// ------------------------------------------------------------------------------- parameter interaction
+
+#[test]
+fn parameter_interaction_is_cores_with_cores_lines() {
+    // spec/07 section 2.1, LA-026; core:src/init.cpp:794-875; core:src/wallet/init.cpp:85-100.
+    const P: &str = "parameter interaction: ";
+    let lines = |list: &[&str]| {
+        list.iter()
+            .map(|line| format!("{P}{line}"))
+            .collect::<Vec<_>>()
+    };
+    const NOT_LISTENING: [&str; 4] = [
+        "-listen=0 -> setting -natpmp=0",
+        "-listen=0 -> setting -discover=0",
+        "-listen=0 -> setting -listenonion=0",
+        "-listen=0 -> setting -i2pacceptincoming=0",
+    ];
+    const CONNECT: [&str; 2] = [
+        "-connect or -maxconnections=0 set -> setting -dnsseed=0",
+        "-connect or -maxconnections=0 set -> setting -listen=0",
+    ];
+    assert_eq!(interaction(&[]), [] as [&str; 0]);
+    assert_eq!(
+        interaction(&["-bind=127.0.0.1"]),
+        lines(&["-bind set -> setting -listen=1"])
+    );
+    assert_eq!(
+        interaction(&["-whitebind=noban@127.0.0.1:8555"]),
+        lines(&["-whitebind set -> setting -listen=1"])
+    );
+    for nobody in [
+        "-connect=1.2.3.4",
+        "-noconnect",
+        "-connect=0",
+        "-maxconnections=0",
+    ] {
+        assert_eq!(
+            interaction(&[nobody]),
+            lines(&[CONNECT.as_slice(), NOT_LISTENING.as_slice()].concat()),
+            "{nobody}"
+        );
+    }
+    // An explicit binding address is listened on even with -connect.
+    assert_eq!(
+        interaction(&["-connect=1.2.3.4", "-bind=127.0.0.1"]),
+        lines(&["-bind set -> setting -listen=1", CONNECT[0]])
+    );
+    assert_eq!(
+        interaction(&["-proxy=127.0.0.1:9050"]),
+        lines(&[
+            "-proxy set -> setting -listen=0",
+            "-proxy set -> setting -natpmp=0",
+            "-proxy set -> setting -discover=0",
+            NOT_LISTENING[2],
+            NOT_LISTENING[3],
+        ])
+    );
+    assert_eq!(interaction(&["-proxy=0"]), [] as [&str; 0]);
+    assert_eq!(interaction(&["-noproxy"]), [] as [&str; 0]);
+    assert_eq!(interaction(&["-listen=0"]), lines(&NOT_LISTENING));
+    assert_eq!(
+        interaction(&["-externalip=1.2.3.4"]),
+        lines(&["-externalip set -> setting -discover=0"])
+    );
+    let blocksonly = lines(&[
+        "-blocksonly=1 -> setting -whitelistrelay=0",
+        "-blocksonly=1 -> setting -maxmempool=5",
+    ]);
+    let wallet = "Parameter interaction: -blocksonly=1 -> setting -walletbroadcast=0".to_owned();
+    assert_eq!(
+        interaction(&["-blocksonly"]),
+        [blocksonly.clone(), vec![wallet.clone()]].concat()
+    );
+    assert_eq!(
+        interaction(&["-blocksonly", "-disablewallet", "-wallet=w1", "-wallet=w2"]),
+        [
+            blocksonly.clone(),
+            vec![
+                "Parameter interaction: -disablewallet -> ignoring -wallet=w1".to_owned(),
+                "Parameter interaction: -disablewallet -> ignoring -wallet=w2".to_owned(),
+            ]
+        ]
+        .concat()
+    );
+    assert_eq!(
+        interaction(&["-whitelistforcerelay"]),
+        lines(&["-whitelistforcerelay=1 -> setting -whitelistrelay=1"])
+    );
+    // Blocks-only mode has turned -whitelistrelay off by then.
+    assert_eq!(
+        interaction(&["-blocksonly", "-whitelistforcerelay"]),
+        [blocksonly, vec![wallet]].concat()
+    );
+    assert_eq!(
+        interaction(&["-onlynet=onion", "-onlynet=i2p"]),
+        lines(&["-onlynet excludes IPv4 and IPv6 -> setting -dnsseed=0"])
+    );
+    assert_eq!(
+        interaction(&["-onlynet=onion", "-onlynet=IPv4"]),
+        [] as [&str; 0]
+    );
+    // What the user sets is never changed.
+    assert_eq!(
+        interaction(&[
+            "-proxy=127.0.0.1",
+            "-listen=1",
+            "-discover=1",
+            "-natpmp=1",
+            "-blocksonly",
+            "-whitelistrelay=1",
+            "-maxmempool=50",
+            "-walletbroadcast=1",
+        ]),
+        [] as [&str; 0]
+    );
+}
+
+#[test]
+fn the_soft_sets_reach_the_nodes_conf() {
+    // LA-026: applied before any option is mapped.
+    let has = |argv: &[&str], wanted: &[&str], unwanted: &[&str]| {
+        let lines = all(argv);
+        for line in wanted {
+            assert!(
+                lines.contains(&(*line).to_owned()),
+                "{argv:?}: no {line} in {lines:?}"
+            );
+        }
+        for line in unwanted {
+            assert!(
+                !lines.contains(&(*line).to_owned()),
+                "{argv:?}: {line} in {lines:?}"
+            );
+        }
+    };
+    has(
+        &["-blocksonly"],
+        &[
+            "blocks_only=1",
+            "mempool_size_mb=5",
+            "net_permission_relay=0",
+        ],
+        &[],
+    );
+    has(
+        &["-blocksonly", "-maxmempool=50", "-whitelistrelay=1"],
+        &["blocks_only=1", "mempool_size_mb=50"],
+        &["net_permission_relay=0", "net_permission_relay=1"],
+    );
+    has(
+        &["-proxy=127.0.0.1"],
+        &["proxy=127.0.0.1:9050", "no_discover=1", "listen=0"],
+        &["listen=0.0.0.0:8333"],
+    );
+    has(
+        &["-proxy=127.0.0.1", "-listen=1", "-discover=1"],
+        &[
+            "proxy=127.0.0.1:9050",
+            "listen=[::]:8333",
+            "listen=0.0.0.0:8333",
+        ],
+        &["no_discover=1", "listen=0"],
+    );
+    has(&["-externalip=1.2.3.4"], &["no_discover=1"], &[]);
+    has(
+        &["-whitelistforcerelay"],
+        &["net_permission_force_relay=1"],
+        &["net_permission_relay=1"],
+    );
+    has(
+        &["-onlynet=onion", "-onion=127.0.0.1:9050"],
+        &["only_net=onion", "no_seeds=1"],
+        &[],
+    );
+    has(
+        &["-listen=0"],
+        &["listen=0", "no_discover=1"],
+        &["listen_onion=1"],
+    );
+}
+
+// ---------------------------------------------------------------------- Core's test framework and secrets
+
+/// The `bitcoin.conf` Core's test framework writes for node `n` and the command line it starts the node
+/// with (`core:test/functional/test_framework/util.py:520-575`, `test_node.py:143-183`,
+/// `test_framework.py:443-444`), on ports of this test's choosing.
+fn framework(n: u16) -> (String, Vec<String>) {
+    let (p2p, rpc) = (11000 + n, 16000 + n);
+    let conf = format!(
+        "regtest=1\n[regtest]\nport={p2p}\nrpcport={rpc}\nrpcservertimeout=99000\nrpcdoccheck=1\nrpcthreads=2\nfallbackfee=0.0002\nserver=1\nkeypool=1\ndiscover=0\ndnsseed=0\nfixedseeds=0\nlistenonion=0\npeertimeout=999999999\nprinttoconsole=0\nnatpmp=0\nshrinkdebugfile=0\nunsafesqlitesync=1\nconnect=0\nmaxconnections=76\npar=2\nprevoutfetchthreads=1\nbind=127.0.0.1\n"
+    );
+    let argv = [
+        "-datadir=/nonexistent/node",
+        "-logtimemicros",
+        "-debug",
+        "-debugexclude=leveldb",
+        "-debugexclude=rand",
+        &format!("-uacomment=testnode{n}"),
+        "-disablewallet",
+        "-logthreadnames",
+        "-logsourcelocations",
+        "-loglevel=trace",
+        "-nologratelimit",
+        "-v2transport=0",
+    ];
+    (conf, argv.iter().map(|arg| (*arg).to_owned()).collect())
+}
+
+#[test]
+fn the_frameworks_default_start_is_refused_only_for_connect_0() {
+    for n in [0u16, 1] {
+        let (conf, argv) = framework(n);
+        let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+        let (args, chain, log) = interacted(&argv, &conf);
+        assert_eq!(chain, ChainType::Regtest);
+        assert_eq!(
+            log,
+            ["parameter interaction: -bind set -> setting -listen=1"]
+        );
+        // The product (decision D21; spec/07 section 8): one refusal, for connect=0, and no other.
+        let product: Vec<String> = evaluate(&args, chain)
+            .unwrap()
+            .iter()
+            .filter_map(show)
+            .collect();
+        let stopping: Vec<&String> = product
+            .iter()
+            .filter(|line| line.starts_with("Error: ") || line.starts_with("Refused: "))
+            .collect();
+        assert_eq!(
+            stopping,
+            [
+                "Refused: -connect=0: the node cannot be told to connect to nobody: it has no such switch and would still dial the peers of its peers file"
+            ]
+        );
+        // With that one row answered as the conformance build is to answer it (`no_seeds=1`, which
+        // dnsseed=0 gives already), this is all that is left: the node's conf lines and the warnings.
+        let found = evaluate_with(&args, chain, &|option, _| {
+            (option.name == "-connect").then(Vec::new)
+        });
+        let found: Vec<String> = found.unwrap().iter().filter_map(show).collect();
+        assert_eq!(
+            found,
+            [
+                "[warning] -par=2 has no effect with rbitcoin-node".to_owned(),
+                "[warning] -prevoutfetchthreads=1 has no effect with rbitcoin-node".to_owned(),
+                format!("listen=127.0.0.1:{}", 11000 + n),
+                "no_discover=1".to_owned(),
+                "no_seeds=1".to_owned(),
+                "[warning] -dnsseed=0: the node's no_seeds also turns its fixed seeds off"
+                    .to_owned(),
+                "max_inbound=65".to_owned(),
+                "[warning] -v2transport=0 has no effect with rbitcoin-node".to_owned(),
+                "peer_timeout=999999999".to_owned(),
+                format!("ua_comment=testnode{n}"),
+                "network=regtest".to_owned(),
+            ]
+        );
+    }
+}
+
+/// LA-027: no error, warning or log line of a mapping holds the value of a SENSITIVE option.
+#[test]
+fn no_text_of_a_mapping_holds_a_sensitive_value() {
+    const CANARY: &str = "c4n4ry-s3cret-value";
+    let secrets = [
+        format!("-rpcuser={CANARY}"),
+        format!("-rpcpassword={CANARY}"),
+        format!("-rpcauth={CANARY}:x$y"),
+        format!("-torpassword={CANARY}"),
+    ];
+    let cases: [&[&str]; 6] = [
+        &["-prune=1"],
+        &["-bind=localhost"],
+        &["-proxy=tor.example"],
+        &["-connect=0"],
+        &["-maxmempool=4"],
+        &[
+            "-listenonion=1",
+            "-maxconnections=3000",
+            "-blockfilterindex=1",
+        ],
+    ];
+    for stopping in cases {
+        let mut argv: Vec<&str> = secrets.iter().map(String::as_str).collect();
+        argv.extend_from_slice(stopping);
+        let (args, chain, log) = interacted(&argv, "");
+        let found = evaluate(&args, chain).unwrap();
+        for finding in &found {
+            match &finding.verdict {
+                Verdict::Refused(text)
+                | Verdict::Invalid(text)
+                | Verdict::CoreWarning(text)
+                | Verdict::Warning(text) => {
+                    assert!(
+                        !String::from_utf8_lossy(text).contains(CANARY),
+                        "{finding:?}"
+                    );
+                }
+                Verdict::NodeConf(line) => {
+                    assert_eq!(line.sensitive, finding.option.name == "-torpassword");
+                }
+                Verdict::Emulated(_) => {}
+            }
+            assert!(!format!("{finding:?}").contains(CANARY), "{finding:?}");
+        }
+        assert!(!log.join("\n").contains(CANARY), "{log:?}");
+    }
+}

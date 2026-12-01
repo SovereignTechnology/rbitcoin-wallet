@@ -9,9 +9,10 @@
 //! 1. The node binary: `-rbwnodebin`, else `rbitcoin-node` beside the launcher's executable. `PATH` is
 //!    never searched (section 2.4).
 //! 2. `<node> --version`, and the key table of the release it names (LA-060).
-//! 3. The node's data directory `<net datadir>/rbitcoin/` (decision D5, LA-065), the place of its socket
-//!    (LA-063), and `rbw-node.conf` (LA-061).
-//! 4. A test-bind of the TCP addresses the node is told to listen on (LA-072).
+//! 3. The node's data directory `<net datadir>/rbitcoin/` (decision D5, LA-065) and the place of its
+//!    socket (LA-063).
+//! 4. A rehearsal of the node's binds: every TCP address it is told to listen on is bound, all at once,
+//!    and let go (LA-072); then `rbw-node.conf` is written (LA-061).
 //! 5. `node.log` (decision D17, LA-066), then the node itself, through the shim of the module `exec`
 //!    (LA-062, LA-070).
 //! 6. The wait for `run/health.addr` and for the first answer of `/healthz` (LA-064, LA-067). With that
@@ -33,7 +34,7 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
-use std::net::{SocketAddr, TcpListener};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::ExitStatusExt;
@@ -48,8 +49,9 @@ use crate::files::sys_error_string;
 use crate::health::{file_id, is_alive, progress, read_listener_addr};
 use crate::log::{Level, shrink_debug_file};
 use crate::node_conf::{
-    NODE_CONF_NAME, NODE_DATADIR_NAME, NodeEndpoints, SocketDir, conf_lines, ensure_node_datadir,
-    make_socket_dir, remove_socket_dir, render, socket_path_fits, tcp_listeners, write_private,
+    ConfLine, NODE_CONF_NAME, NODE_DATADIR_NAME, NodeEndpoints, SocketDir, conf_lines,
+    ensure_node_datadir, listener_of, make_socket_dir, remove_socket_dir, render, socket_path_fits,
+    write_private,
 };
 use crate::node_keys::{NodeKeyTable, parse_version_line};
 use crate::start::{Children, StartContext};
@@ -199,26 +201,94 @@ fn node_rpc_port(args: &ArgsManager) -> Result<Option<u16>, Vec<u8>> {
     }
 }
 
-/// Binds and releases each address, so that a busy port fails the start now and not when the node gets
-/// to it, which can be after catch-up (LA-072). The errors have Core's texts
-/// (`core:src/net.cpp:3436`, `:3438`).
-fn test_bind(addresses: &[SocketAddr], client_name: &str) -> Result<(), Vec<u8>> {
-    for address in addresses {
-        if let Err(error) = TcpListener::bind(address) {
-            let text = if error.kind() == std::io::ErrorKind::AddrInUse {
-                format!(
-                    "Unable to bind to {address} on this computer. {client_name} is probably already running."
-                )
-            } else {
-                format!(
-                    "Unable to bind to {address} on this computer (bind returned error {})",
-                    sys_error_string(&error)
-                )
-            };
-            return Err(text.into_bytes());
+/// The init error for an address the node could not bind, in Core's texts (`core:src/net.cpp:3436`,
+/// `:3438`).
+fn bind_error(address: SocketAddr, error: &std::io::Error, client_name: &str) -> Vec<u8> {
+    let text = if error.kind() == std::io::ErrorKind::AddrInUse {
+        format!(
+            "Unable to bind to {address} on this computer. {client_name} is probably already running."
+        )
+    } else {
+        format!(
+            "Unable to bind to {address} on this computer (bind returned error {})",
+            sys_error_string(error)
+        )
+    };
+    text.into_bytes()
+}
+
+/// Rehearses the node's binds (LA-072): every TCP address `lines` tell the node to listen on is bound,
+/// all held at once as the node will hold them, and then let go, so that a busy port fails the start now
+/// and not when the node gets to it, which can be after catch-up. The sockets are made as the node makes
+/// its own, with `SO_REUSEADDR` and no `IPV6_V6ONLY` (`rbitcoin:crates/rbitcoin-net/src/listen.rs:26-42`),
+/// so two things show here as they would there, and the lines are corrected for them; each correction
+/// is returned as a line for the log:
+///
+/// * Core binds `[::]` and `0.0.0.0` side by side, with `IPV6_V6ONLY` (`core:src/net.cpp:3415-3423`).
+///   Where the kernel gives a `[::]` socket IPv4 as well, the node cannot bind `0.0.0.0` on the same port
+///   beside it. The `0.0.0.0` line is then dropped: the `[::]` listener takes those connections.
+/// * Core does not mind when its own bind on `[::]`, the one no `-bind` asked for, fails
+///   (`core:src/net.cpp:3556-3561`). That line, which `-listen` wrote, is dropped when it cannot be bound.
+fn rehearse_binds(
+    table: &NodeKeyTable,
+    lines: &mut Vec<ConfLine>,
+    client_name: &str,
+) -> Result<Vec<String>, Vec<u8>> {
+    let mut held: Vec<(SocketAddr, TcpListener)> = Vec::new();
+    let mut dropped: Vec<usize> = Vec::new();
+    let mut notes = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        let Some(address) = listener_of(table, line) else {
+            continue;
+        };
+        // One listener of the node: a `-whitebind` on an address that `-bind` names too.
+        if held.iter().any(|(bound, _)| *bound == address) {
+            continue;
         }
+        let error = match TcpListener::bind(address) {
+            Ok(listener) => {
+                held.push((address, listener));
+                continue;
+            }
+            Err(error) => error,
+        };
+        let any6 = SocketAddr::from((Ipv6Addr::UNSPECIFIED, address.port()));
+        let ours = held.iter().position(|(bound, _)| *bound == any6);
+        if address.ip() == Ipv4Addr::UNSPECIFIED
+            && error.kind() == std::io::ErrorKind::AddrInUse
+            && let Some(ours) = ours
+        {
+            // Is it the `[::]` listener held here that has the port for IPv4 too? Without it the bind
+            // succeeds if so.
+            drop(held.remove(ours));
+            let alone = TcpListener::bind(address);
+            let free = alone.is_ok();
+            drop(alone);
+            let again =
+                TcpListener::bind(any6).map_err(|error| bind_error(any6, &error, client_name))?;
+            held.push((any6, again));
+            if free {
+                notes.push(format!(
+                    "No separate listener on {address}: the one on {any6} takes IPv4 connections too"
+                ));
+                dropped.push(index);
+                continue;
+            }
+        } else if address == any6 && line.key == "listen" && line.source == "-listen" {
+            notes.push(format!(
+                "Not listening on {address}: {}",
+                sys_error_string(&error)
+            ));
+            dropped.push(index);
+            continue;
+        }
+        return Err(bind_error(address, &error, client_name));
     }
-    Ok(())
+    drop(held);
+    for index in dropped.into_iter().rev() {
+        lines.remove(index);
+    }
+    Ok(notes)
 }
 
 /// The lines of the node's log that start with `Error:`, without that word, among what the node wrote
@@ -328,15 +398,15 @@ impl ManagedNode {
         cat(&[how.as_bytes(), &self.log_note()])
     }
 
-    /// Step 3 of the module's sequence, in the chain's data directory `net` and the node's `datadir`.
-    /// Gives the conf file's path, the socket's path and the TCP addresses to test.
+    /// Steps 3 and 4 of the module's sequence, in the chain's data directory `net` and the node's
+    /// `datadir`. Gives the conf file's path and the socket's path.
     fn prepare(
         &mut self,
         context: &mut StartContext<'_>,
         table: &NodeKeyTable,
         net: &Path,
         datadir: &Path,
-    ) -> Result<(PathBuf, PathBuf, Vec<SocketAddr>), Vec<u8>> {
+    ) -> Result<(PathBuf, PathBuf), Vec<u8>> {
         ensure_node_datadir(datadir)?;
         let default_socket = datadir.join("rpc.sock");
         if !socket_path_fits(&default_socket) {
@@ -361,7 +431,12 @@ impl ManagedNode {
             socket_override,
             rpc_port: node_rpc_port(context.args)?,
         };
-        let lines = conf_lines(&endpoints, context.chain, context.findings);
+        let mut lines = conf_lines(&endpoints, context.chain, context.findings);
+        // Every value is checked before any of them is used as an address.
+        render(table, &lines)?;
+        for note in rehearse_binds(table, &mut lines, context.client_name)? {
+            context.log(Level::Info, note.as_bytes());
+        }
         let content = render(table, &lines)?;
         let conf = net.join(NODE_CONF_NAME);
         write_private(&conf, &content).map_err(|error| {
@@ -369,7 +444,7 @@ impl ManagedNode {
             cat(&[b"Unable to write ", bytes(&conf), b": ", reason.as_bytes()])
         })?;
         let socket = socket_override.map_or(default_socket, Path::to_path_buf);
-        Ok((conf, socket, tcp_listeners(table, &lines)))
+        Ok((conf, socket))
     }
 
     /// LA-069: SIGTERM, once, and then the wait, with no deadline. Every [`REPORT_INTERVAL`] the wait is
@@ -471,8 +546,7 @@ impl ManagedNode {
         let net = std::path::absolute(context.datadir_net)
             .unwrap_or_else(|_| context.datadir_net.to_path_buf());
         let datadir = net.join(NODE_DATADIR_NAME);
-        let (conf, socket, listeners) = self.prepare(context, &table, &net, &datadir)?;
-        test_bind(&listeners, context.client_name)?;
+        let (conf, socket) = self.prepare(context, &table, &net, &datadir)?;
 
         // Step 5 (LA-066, LA-062, LA-070).
         self.log_path = datadir.join(NODE_LOG_NAME);
@@ -638,19 +712,96 @@ mod tests {
         assert_eq!(describe(ExitStatus::from_raw(15)), "signal 15");
     }
 
+    fn line(key: &'static str, value: &str, source: &'static str) -> ConfLine {
+        ConfLine {
+            key,
+            value: value.as_bytes().to_vec(),
+            source,
+        }
+    }
+
+    fn rehearse(lines: &mut Vec<ConfLine>) -> Result<Vec<String>, String> {
+        let table = NodeKeyTable::for_version("0.9.99").unwrap();
+        rehearse_binds(&table, lines, "rbitcoin-wallet")
+            .map_err(|error| String::from_utf8(error).unwrap())
+    }
+
     #[test]
-    fn a_busy_port_fails_the_test_bind_with_cores_text() {
+    fn a_busy_port_fails_the_rehearsal_with_cores_text() {
         // core:src/net.cpp:3436
         let held = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = held.local_addr().unwrap();
-        assert_eq!(
-            String::from_utf8(test_bind(&[address], "rbitcoin-wallet").unwrap_err()).unwrap(),
-            format!(
-                "Unable to bind to {address} on this computer. rbitcoin-wallet is probably already running."
-            )
+        let busy = format!(
+            "Unable to bind to {address} on this computer. rbitcoin-wallet is probably already running."
         );
+        // Every key that makes the node listen is rehearsed: its RPC, a P2P bind, an onion bind and a
+        // bind with permissions.
+        for (key, value) in [
+            ("rpc_listen", address.to_string()),
+            ("listen", address.to_string()),
+            ("listen", format!("{address}=onion")),
+            ("net_permission_bind", format!("noban@{address}")),
+        ] {
+            let mut lines = vec![line(key, &value, "-x")];
+            assert_eq!(rehearse(&mut lines), Err(busy.clone()), "{key}={value}");
+        }
+        // What the node connects to is not bound, and neither is a port the kernel is to pick.
+        let mut lines = vec![
+            line("proxy", &address.to_string(), "-proxy"),
+            line("tor_control", &address.to_string(), "-torcontrol"),
+            line("health_listen", "127.0.0.1:0", "the launcher"),
+            line("listen", "0", "-listen"),
+        ];
+        assert_eq!(rehearse(&mut lines), Ok(Vec::new()));
+        assert_eq!(lines.len(), 4);
         drop(held);
-        assert_eq!(test_bind(&[address], "rbitcoin-wallet"), Ok(()));
-        assert_eq!(test_bind(&[], "rbitcoin-wallet"), Ok(()));
+        // The same address under two keys is one listener of the node.
+        let mut lines = vec![
+            line("listen", &address.to_string(), "-bind"),
+            line(
+                "net_permission_bind",
+                &format!("noban@{address}"),
+                "-whitebind",
+            ),
+        ];
+        assert_eq!(rehearse(&mut lines), Ok(Vec::new()));
+        assert_eq!(lines.len(), 2);
+    }
+
+    /// Core's bind on any address: the lines that are left are the ones the node can bind together.
+    /// Which those are is the kernel's to say: with a `[::]` socket that takes IPv4 too, `[::]` alone;
+    /// without IPv6, `0.0.0.0` alone; with both kept apart, both.
+    #[test]
+    fn the_bind_on_any_address_is_cut_to_what_the_node_can_bind() {
+        let port = TcpListener::bind("0.0.0.0:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let (v6, v4) = (format!("[::]:{port}"), format!("0.0.0.0:{port}"));
+        let mut lines = vec![
+            line("listen", &v6, "-listen"),
+            line("listen", &v4, "-listen"),
+        ];
+        let notes = rehearse(&mut lines).unwrap();
+        let left: Vec<String> = lines
+            .iter()
+            .map(|line| String::from_utf8(line.value.clone()).unwrap())
+            .collect();
+        assert!(
+            left == [v6.clone()] || left == [v4.clone()] || left == [v6.clone(), v4.clone()],
+            "{left:?} {notes:?}"
+        );
+        assert_eq!(notes.len(), 2 - left.len(), "{left:?} {notes:?}");
+        // What is left can be bound together, as the node will.
+        let held: Vec<TcpListener> = left
+            .iter()
+            .map(|address| TcpListener::bind(address.as_str()).unwrap())
+            .collect();
+        // A `[::]` the user asked for with -bind is not let go of: a busy port is an error.
+        let mut lines = vec![line("listen", &left[0], "-bind")];
+        let error = rehearse(&mut lines).unwrap_err();
+        assert!(error.starts_with("Unable to bind to "), "{error}");
+        drop(held);
     }
 }

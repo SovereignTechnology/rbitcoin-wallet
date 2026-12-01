@@ -78,7 +78,7 @@ pub enum CoreDefault {
 }
 
 /// How a mapped option's value becomes the node's conf value (the overlay's `conversion`; LA-043 for the
-/// ones that are not plain data).
+/// ones that are functions).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Conversion {
     /// The boolean as `0` or `1`.
@@ -91,9 +91,10 @@ pub enum Conversion {
     Str,
     /// The node's name of the selected chain, under `network`.
     Chain,
-    /// A function that step S22 of `docs/m0-plan.md` builds: Core's value check or a conversion that is not
-    /// plain data. Until then an explicit value is refused as not yet supported.
-    Later,
+    /// The function of the module `mappings` that has the mapping's id: Core's own check of the value
+    /// (LA-043), the row's refusal rule, then the node's conf lines. It is called at every start, whether
+    /// the option is set or not.
+    Function,
 }
 
 /// The mapping of a mapped option (`spec/07-launcher.md` section 3, column "Mapping and notes").
@@ -103,7 +104,8 @@ pub struct Mapping {
     pub id: &'static str,
     /// The conversion.
     pub conversion: Conversion,
-    /// The rbitcoin-node conf key; empty where a [`Conversion::Later`] row names none.
+    /// The rbitcoin-node conf key; empty where a [`Conversion::Function`] row names none. A function can
+    /// write other keys beside it.
     pub node_key: &'static str,
 }
 
@@ -141,6 +143,14 @@ pub struct OptionRow {
     pub warning: &'static str,
     /// An accepted-no-effect row that gets no warning (the GUI-only options).
     pub silent: bool,
+    /// For an accepted-no-effect row whose Core default is not what the node does: the value the node
+    /// acts as whatever is asked (`-txindex`: the node always has the index, `spec/07-launcher.md`
+    /// section 3.2). That value gets no warning; the other one, given explicitly, does.
+    pub node_does: Option<bool>,
+    /// For an accepted-no-effect row with no node key of its own, the boolean option whose value the node
+    /// acts on instead (`-fixedseeds` follows `-dnsseed`, which is `no_seeds`; `spec/07-launcher.md`
+    /// section 3.3). A value equal to that option's gets no warning.
+    pub node_follows: Option<&'static str>,
 }
 
 impl OptionRow {

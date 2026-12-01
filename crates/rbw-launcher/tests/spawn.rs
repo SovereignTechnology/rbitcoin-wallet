@@ -1306,18 +1306,32 @@ fn options_are_refused_warned_about_or_accepted_as_the_table_says() {
         "Error: -addnode=some.node is not supported with rbitcoin-node: the node has no additive peer list; its connect list is exclusive\n",
     );
     sandbox.write_conf("");
-    // A mapping that step S22 builds is refused until then, and says so.
-    sandbox.run(&["-port=18445"]).failed_with(
-        "Error: -port=18445 is not supported with rbitcoin-node: not yet supported (the mapping \"port\" is not built yet)\n",
-    );
+    // LA-043: where Core checks a value, the check and its text are Core's
+    // (core:test/functional/feature_port.py:54-56, mempool_limit.py:287).
+    sandbox
+        .run(&["-port=0"])
+        .failed_with("Error: Invalid port specified in -port: '0'\n");
+    sandbox
+        .run(&["-maxmempool=4"])
+        .failed_with("Error: -maxmempool must be at least 5 MB\n");
+    // Core checks the deployment options where it selects the chain, on every chain
+    // (core:src/chainparams.cpp:26-87, core:src/common/init.cpp:43, :116-117).
+    sandbox
+        .run(&["-testactivationheight=segwit"])
+        .failed_with("Error: Invalid format (segwit) for -testactivationheight=name@height.\n");
+    sandbox
+        .run(&["-vbparams=testdummy:soon:1"])
+        .failed_with("Error: Invalid nStartTime (soon)\n");
+    sandbox.run(&["-port=18445"]).succeeded();
     // Accepted with no effect: a warning in debug.log, never on standard error (spec/07 decision D9).
     sandbox
         .run_quiet(&[
             "-dbcache=100",
-            "-natpmp=0",
+            "-natpmp=1",
             "-lang=es",
             "-blocksonly",
             "-dnsseed=0",
+            "-txindex=1",
         ])
         .succeeded();
     let log = sandbox.log();
@@ -1327,15 +1341,26 @@ fn options_are_refused_warned_about_or_accepted_as_the_table_says() {
     );
     assert_logged(
         &log,
-        "[warning] -natpmp=0 has no effect with rbitcoin-node\n",
+        "[warning] -natpmp=1 has no effect with rbitcoin-node\n",
     );
     assert_logged(
         &log,
         "[warning] -dnsseed=0: the node's no_seeds also turns its fixed seeds off\n",
     );
+    // Nothing is said about a GUI-only option, about a mapped one, or about `-txindex=1`, which is what
+    // the node does anyway (spec/07 section 3.2).
     assert!(
-        !log.contains("-lang") && !log.contains("-blocksonly"),
+        !log.contains("-lang") && !log.contains("-blocksonly=1 has") && !log.contains("-txindex"),
         "{log}"
+    );
+    // LA-026: Core's parameter interaction, with Core's lines (core:src/init.cpp:851-857).
+    assert_logged(
+        &log,
+        "parameter interaction: -blocksonly=1 -> setting -whitelistrelay=0\n",
+    );
+    assert_logged(
+        &log,
+        "parameter interaction: -blocksonly=1 -> setting -maxmempool=5\n",
     );
     // LA-044: Core's own warnings for removed options, on standard error as Core prints them
     // (core:src/init.cpp:957-965).

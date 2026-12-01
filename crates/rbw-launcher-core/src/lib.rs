@@ -5,7 +5,9 @@
 //! * The option table ([`option_table`], [`register_options`], [`find_option`]): every option `bitcoind`
 //!   32.1 registers, with Core's registration, flags and help text and our owner and disposition
 //!   (`spec/07-launcher.md` section 3). It is generated; see `conformance/tools/gen_options.py`.
-//! * The disposition engine ([`evaluate`]): what the parsed arguments mean on this node, as pure functions.
+//! * The disposition engine ([`evaluate`]): what the parsed arguments mean on this node, as pure
+//!   functions: Core's parameter interaction ([`init_parameter_interaction`]), then for each option a
+//!   refusal, Core's own error for a bad value, a warning, the node's conf lines or the owner process.
 //! * The start sequence ([`run`]): everything `bitcoind` does before it would start a child process: the
 //!   command line, the configuration files, the data directory and its locks, `settings.json`, the pid
 //!   file, `debug.log`, `-help`, `-version` and Core's init errors, in Core's order; then the seam,
@@ -32,8 +34,10 @@ mod exec;
 mod files;
 mod health;
 mod hooks;
+mod interaction;
 mod log;
 mod managed;
+mod mappings;
 mod node_conf;
 mod node_keys;
 mod options;
@@ -46,20 +50,22 @@ mod signals;
 mod start;
 
 pub use disposition::{
-    Finding, NodeConf, Verdict, evaluate, evaluate_option, node_network_name, pending_mappings,
+    Finding, NodeConf, Overrides, Verdict, evaluate, evaluate_option, evaluate_with,
+    node_network_name, pending_mappings,
 };
 pub use exec::CHILD_ENVIRONMENT;
 pub use files::{DirLock, LockError, PidFile, lock_directory, sys_error_string};
 pub use health::{FileId, HEALTH_TIMEOUT, file_id, is_alive, progress, read_listener_addr};
 pub use hooks::{Hooks, ProductHooks, Timestamp};
+pub use interaction::init_parameter_interaction;
 pub use log::{
     Categories, Entry, LOG_CATEGORIES, Level, LogConfig, SourceLoc, format_entry, shrink_debug_file,
 };
 pub use managed::{ManagedNode, NodeLink};
 pub use node_conf::{
     ConfLine, LAUNCHER_KEYS, NODE_CONF_NAME, NODE_DATADIR_NAME, NodeEndpoints, SocketDir,
-    UNIX_SOCKET_PATH_MAX, conf_lines, ensure_node_datadir, make_socket_dir, remove_socket_dir,
-    render, socket_path_fits, tcp_listeners, write_private,
+    UNIX_SOCKET_PATH_MAX, conf_lines, ensure_node_datadir, listener_of, make_socket_dir,
+    remove_socket_dir, render, socket_path_fits, tcp_listeners, write_private,
 };
 pub use node_keys::{KeyType, NodeKeyTable, parse_version_line};
 pub use options::{
@@ -67,6 +73,8 @@ pub use options::{
     is_sensitive_name, option_table, option_table_inputs, register_launcher_options,
     register_options,
 };
+/// The arguments as [`Hooks::conformance_verdicts`] is handed them.
+pub use rbw_args::ArgsManager;
 pub use signals::Signals;
 pub use start::{
     Children, Environment, NoChildren, StartContext, default_data_dir, launcher_main, run,

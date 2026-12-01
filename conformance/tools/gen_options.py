@@ -72,7 +72,7 @@ OWNERS = {"launcher": "Launcher", "edge": "Edge", "node": "Node", "walletd": "Wa
           "launcher+walletd": "LauncherWalletd", "launcher+edge": "LauncherEdge", "node+walletd": "NodeWalletd"}
 DISPOSITIONS = {"mapped": "Mapped", "emulated": "Emulated", "refused": "Refused",
                 "accepted-no-effect": "AcceptedNoEffect"}
-CONVERSIONS = {"bool": "Bool", "not": "NotBool", "int": "Int", "str": "Str", "chain": "Chain", "later": "Later"}
+CONVERSIONS = {"bool": "Bool", "not": "NotBool", "int": "Int", "str": "Str", "chain": "Chain", "fn": "Function"}
 # spec/07 section 3 cells -> overlay values
 SPEC_OWNERS = {"launcher": "launcher", "node": "node", "walletd": "walletd", "edge": "edge", "edge (later)": "edge",
                "launcher + walletd": "launcher+walletd", "launcher + edge": "launcher+edge",
@@ -81,7 +81,8 @@ SPEC_DISPOSITIONS = {"mapped": "mapped", "emulated": "emulated", "refused": "ref
                      "accepted-no-effect": "accepted-no-effect", "warned": "accepted-no-effect",
                      "mapped / refused": "mapped"}
 OVERLAY_KEYS = {"owner", "disposition", "requirement", "default", "default_varies", "reason", "silent", "mapping",
-                "conversion", "node_key", "refused_when", "later", "warning", "registered", "note"}
+                "conversion", "node_key", "refused_when", "function", "warning", "registered", "note", "node_does",
+                "node_follows"}
 # What `bitcoind -help` prints before the option list (core:src/bitcoind.cpp:141-158), for the release binary.
 USAGE_HEAD = (
     "Bitcoin Core daemon version v32.1.0 bitcoind\n"
@@ -236,8 +237,8 @@ def check_overlay_row(name, row, flags):
     allowed = {
         "emulated": set(),
         "refused": {"default", "default_varies", "reason"},
-        "accepted-no-effect": {"default", "default_varies", "reason", "silent"},
-        "mapped": {"default", "default_varies", "mapping", "conversion", "node_key", "refused_when", "later",
+        "accepted-no-effect": {"default", "default_varies", "reason", "silent", "node_does", "node_follows"},
+        "mapped": {"default", "default_varies", "mapping", "conversion", "node_key", "refused_when", "function",
                    "warning"},
     }[disposition] | {"owner", "disposition", "requirement", "note"}
     if set(row) - allowed:
@@ -247,13 +248,21 @@ def check_overlay_row(name, row, flags):
     if disposition == "mapped":
         if not row.get("mapping") or row.get("conversion") not in CONVERSIONS:
             fail(f"{where}: a mapped row needs a mapping id and a conversion")
-        if row["conversion"] != "later" and not re.fullmatch(r"[a-z0-9_]+", row.get("node_key", "")):
+        if row["conversion"] != "fn" and not re.fullmatch(r"[a-z0-9_]+", row.get("node_key", "")):
             fail(f"{where}: conversion {row['conversion']} needs a node_key")
-        if row["conversion"] != "later" and ("refused_when" in row or "later" in row):
-            fail(f"{where}: refused_when and later belong to a conversion that is `later`")
+        if row["conversion"] != "fn" and ("refused_when" in row or "function" in row):
+            fail(f"{where}: refused_when and function belong to a conversion that is `fn`")
+        if row["conversion"] == "fn" and not re.fullmatch(r"[a-z0-9]+", row["mapping"]):
+            fail(f"{where}: the id of a `fn` mapping names a Rust function: lower-case letters and digits")
         kinds = {"bool": bool, "not": bool, "int": int}
         if row["conversion"] in kinds and type(default) is not kinds[row["conversion"]]:
             fail(f"{where}: conversion {row['conversion']} needs a default of that type")
+    if "node_does" in row and (type(row["node_does"]) is not bool or type(default) is not bool
+                               or row["node_does"] == default):
+        fail(f"{where}: node_does is a boolean other than the boolean default")
+    if "node_follows" in row and (type(default) is not bool or "node_does" in row
+                                  or not re.fullmatch(r"-[a-z0-9]+", str(row["node_follows"]))):
+        fail(f"{where}: node_follows names an option, on a row with a boolean default and no node_does")
     for key in ("reason", "warning"):
         if "\n" in row.get(key, "") or not row.get(key, "x").isascii():
             fail(f"{where}: {key} must be one line of ASCII")
@@ -322,6 +331,10 @@ def build():
         })
     for name in sorted(set(printed) - set(names)):
         fail(f"{HELP_DEBUG}: {name} is printed by the binary and not registered in Core's source")
+    defaults = {row["name"]: row.get("default") for row in rows}
+    for row in rows:
+        if "node_follows" in row and type(defaults.get(row["node_follows"])) is not bool:
+            fail(f"{OVERLAY}: {row['name']}: node_follows names no option with a boolean default")
 
     if render_help(rows, True) != read(HELP_DEBUG).decode("ascii"):
         fail(f"{HELP_DEBUG}: the table does not rebuild the recorded text")
@@ -370,8 +383,9 @@ def render_toml(rows, extra, hashes):
     ]
     out += [f"{quoted(rel)} = {quoted(digest)}" for rel, digest in hashes]
     keys = ["registration", "flags", "category", "hidden", "core", "help", "owner", "disposition", "requirement",
-            "default", "default_varies", "reason", "silent", "mapping", "conversion", "node_key", "refused_when",
-            "later", "warning", "note"]
+            "default", "default_varies", "reason", "node_does", "node_follows", "silent", "mapping", "conversion",
+            "node_key",
+            "refused_when", "function", "warning", "note"]
     for row in rows:
         out += ["", f"[options.{quoted(row['name'])}]"]
         out += [f"{key} = {toml_value(row[key])}" for key in keys if key in row]
@@ -419,6 +433,8 @@ def render_rust(rows, hashes):
     for row in rows:
         flags = " | ".join(f"ArgsManager::{flag}" for flag in row["flags"])
         mapping = "None"
+        node_does = f"Some({toml_value(row['node_does'])})" if "node_does" in row else "None"
+        node_follows = f"Some({quoted(row['node_follows'])})" if "node_follows" in row else "None"
         if "mapping" in row:
             mapping = (f"Some(Mapping {{ id: {quoted(row['mapping'])}, conversion: Conversion::"
                        f"{CONVERSIONS[row['conversion']]}, node_key: {quoted(row.get('node_key', ''))} }})")
@@ -439,6 +455,8 @@ def render_rust(rows, hashes):
             f"        reason: {quoted(row.get('reason', ''))},",
             f"        warning: {quoted(row.get('warning', ''))},",
             f"        silent: {toml_value(row.get('silent', False))},",
+            f"        node_does: {node_does},",
+            f"        node_follows: {node_follows},",
             "    },",
         ]
     out += ["];", ""]
@@ -471,11 +489,11 @@ def main(argv):
     count = {}
     for row in rows:
         count[row["disposition"]] = count.get(row["disposition"], 0) + 1
-    later = sum(1 for row in rows if row.get("conversion") == "later")
+    functions = sum(1 for row in rows if row.get("conversion") == "fn")
     verb = "checked" if "--check" in flags else "wrote"
     print(f"{verb} {len(rows)} options ({sum(not r['hidden'] for r in rows)} visible): "
           + ", ".join(f"{k}={v}" for k, v in sorted(count.items()))
-          + f"; {count.get('mapped', 0) - later} mappings are data, {later} wait for a function")
+          + f"; {count.get('mapped', 0) - functions} mappings are data, {functions} are functions")
     return 0
 
 

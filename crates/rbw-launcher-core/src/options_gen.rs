@@ -14,7 +14,7 @@ pub(crate) const INPUTS: &[(&str, &str)] = &[
     ("conformance/data/core-32.1/options.json", "71d1fb545d1be60175b80ce10ea0b9ea0f6d85ae9921eecdcb978212ede38178"),
     ("conformance/data/core-32.1/texts/bitcoind-help-debug.txt", "1194b20a27d4aa3e583c4083ef7e88a51e736c5b267a11ca6401c908caabcb49"),
     ("conformance/data/core-32.1/texts/bitcoind-help.txt", "b042e5d43423a45a76d15161fd6dbac7d0de2295a25c7fbb57784b2828f87269"),
-    ("spec/07-options-overlay.toml", "a834accb6af05ec0c4f2d6456272ea202377e586c33bcde89ba90a74fc1efd72"),
+    ("spec/07-options-overlay.toml", "0b67c3874ab12cc036cb4e5841fc1bc6019c0ba96718e1145114399f203971a0"),
 ];
 
 /// Every option `bitcoind` 32.1 registers in the release build, in the order Core registers them.
@@ -35,6 +35,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-h",
@@ -52,6 +54,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-?",
@@ -69,6 +73,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-help-debug",
@@ -86,6 +92,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-dbcrashratio",
@@ -103,6 +111,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-forcecompactdb",
@@ -120,6 +130,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-choosedatadir",
@@ -137,6 +149,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: true,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-lang",
@@ -154,6 +168,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: true,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-min",
@@ -171,6 +187,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: true,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-resetguisettings",
@@ -188,6 +206,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: true,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-splash",
@@ -205,6 +225,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: true,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-uiplatform",
@@ -222,6 +244,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: true,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-version",
@@ -239,6 +263,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-alertnotify",
@@ -256,6 +282,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-assumevalid",
@@ -269,10 +297,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-043",
         default: CoreDefault::Varies,
-        mapping: Some(Mapping { id: "assumevalid", conversion: Conversion::Later, node_key: "milestone" }),
+        mapping: Some(Mapping { id: "assumevalid", conversion: Conversion::Function, node_key: "milestone" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-blocksdir",
@@ -290,6 +320,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "the node keeps no block files, so there is no blocks directory to move",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-blocksxor",
@@ -307,6 +339,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-fastprune",
@@ -321,9 +355,11 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         requirement: "LA-041",
         default: CoreDefault::Bool(false),
         mapping: None,
-        reason: "the node has nothing that does this",
+        reason: "the node keeps no block files whose size could be reduced",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-blocknotify",
@@ -341,6 +377,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-blockreconstructionextratxn",
@@ -358,6 +396,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-blocksonly",
@@ -375,6 +415,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-coinstatsindex",
@@ -392,6 +434,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "the node keeps no UTXO set to index",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-conf",
@@ -409,6 +453,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-datadir",
@@ -426,6 +472,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-dbbatchsize",
@@ -443,6 +491,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-dbcache",
@@ -460,6 +510,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-includeconf",
@@ -477,6 +529,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-allowignoredconf",
@@ -494,6 +548,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-loadblock",
@@ -508,9 +564,11 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         requirement: "LA-041",
         default: CoreDefault::Unset,
         mapping: None,
-        reason: "the node has nothing that does this",
+        reason: "the node cannot import blocks from a file; it takes blocks from its peers only",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-maxmempool",
@@ -524,10 +582,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-043",
         default: CoreDefault::Int(300),
-        mapping: Some(Mapping { id: "maxmempool", conversion: Conversion::Later, node_key: "mempool_size_mb" }),
+        mapping: Some(Mapping { id: "maxmempool", conversion: Conversion::Function, node_key: "mempool_size_mb" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-mempoolexpiry",
@@ -545,6 +605,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-minimumchainwork",
@@ -558,10 +620,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-043",
         default: CoreDefault::Varies,
-        mapping: Some(Mapping { id: "minimumchainwork", conversion: Conversion::Later, node_key: "min_chain_work" }),
+        mapping: Some(Mapping { id: "minimumchainwork", conversion: Conversion::Function, node_key: "min_chain_work" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-par",
@@ -579,6 +643,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-prevoutfetchthreads",
@@ -596,6 +662,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-persistmempool",
@@ -613,6 +681,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-persistmempoolv1",
@@ -630,6 +700,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-pid",
@@ -647,6 +719,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-prune",
@@ -660,10 +734,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-042",
         default: CoreDefault::Int(0),
-        mapping: Some(Mapping { id: "prune", conversion: Conversion::Later, node_key: "prune_seqsigwit" }),
+        mapping: Some(Mapping { id: "prune", conversion: Conversion::Function, node_key: "prune_seqsigwit" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-reindex",
@@ -681,6 +757,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-reindex-chainstate",
@@ -695,9 +773,11 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         requirement: "LA-041",
         default: CoreDefault::Bool(false),
         mapping: None,
-        reason: "the node has nothing that does this",
+        reason: "the node keeps no chain state that could be rebuilt from block files",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-settings",
@@ -715,6 +795,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-startupnotify",
@@ -732,6 +814,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-shutdownnotify",
@@ -749,6 +833,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-txindex",
@@ -766,6 +852,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: Some(true),
+        node_follows: None,
     },
     OptionRow {
         name: "-txospenderindex",
@@ -783,6 +871,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "the node is not yet shown to answer confirmed spends",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-blockfilterindex",
@@ -796,10 +886,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-043",
         default: CoreDefault::Str("0"),
-        mapping: Some(Mapping { id: "blockfilterindex", conversion: Conversion::Later, node_key: "block_filter_index" }),
+        mapping: Some(Mapping { id: "blockfilterindex", conversion: Conversion::Function, node_key: "block_filter_index" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-addnode",
@@ -817,6 +909,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "the node has no additive peer list; its connect list is exclusive",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-asmap",
@@ -830,10 +924,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-043",
         default: CoreDefault::Unset,
-        mapping: Some(Mapping { id: "asmap", conversion: Conversion::Later, node_key: "asmap" }),
+        mapping: Some(Mapping { id: "asmap", conversion: Conversion::Function, node_key: "asmap" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-bantime",
@@ -851,6 +947,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-bind",
@@ -864,10 +962,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-042",
         default: CoreDefault::Unset,
-        mapping: Some(Mapping { id: "bind", conversion: Conversion::Later, node_key: "listen" }),
+        mapping: Some(Mapping { id: "bind", conversion: Conversion::Function, node_key: "listen" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-cjdnsreachable",
@@ -885,6 +985,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-connect",
@@ -898,10 +1000,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-042",
         default: CoreDefault::Unset,
-        mapping: Some(Mapping { id: "connect", conversion: Conversion::Later, node_key: "connect" }),
+        mapping: Some(Mapping { id: "connect", conversion: Conversion::Function, node_key: "connect" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-discover",
@@ -919,6 +1023,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-dns",
@@ -936,6 +1042,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "the node resolves the names it is given and has no switch for it",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-dnsseed",
@@ -953,6 +1061,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "the node's no_seeds also turns its fixed seeds off",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-externalip",
@@ -966,10 +1076,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-043",
         default: CoreDefault::Unset,
-        mapping: Some(Mapping { id: "externalip", conversion: Conversion::Later, node_key: "external_ip" }),
+        mapping: Some(Mapping { id: "externalip", conversion: Conversion::Function, node_key: "external_ip" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-fixedseeds",
@@ -984,9 +1096,11 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         requirement: "LA-040",
         default: CoreDefault::Bool(true),
         mapping: None,
-        reason: "",
+        reason: "the node has no key for its fixed seeds alone; they are off exactly when -dnsseed=0 turns its seeds off (no_seeds)",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: Some("-dnsseed"),
     },
     OptionRow {
         name: "-forcednsseed",
@@ -1004,6 +1118,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-listen",
@@ -1017,10 +1133,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-042",
         default: CoreDefault::Bool(true),
-        mapping: Some(Mapping { id: "listen", conversion: Conversion::Later, node_key: "listen" }),
+        mapping: Some(Mapping { id: "listen", conversion: Conversion::Function, node_key: "listen" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-listenonion",
@@ -1034,10 +1152,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-043",
         default: CoreDefault::Varies,
-        mapping: Some(Mapping { id: "listenonion", conversion: Conversion::Later, node_key: "listen_onion" }),
+        mapping: Some(Mapping { id: "listenonion", conversion: Conversion::Function, node_key: "listen_onion" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-maxconnections",
@@ -1051,10 +1171,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-043",
         default: CoreDefault::Int(200),
-        mapping: Some(Mapping { id: "maxconnections", conversion: Conversion::Later, node_key: "max_inbound" }),
+        mapping: Some(Mapping { id: "maxconnections", conversion: Conversion::Function, node_key: "max_inbound" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-inboundrelaypercent",
@@ -1072,6 +1194,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-maxreceivebuffer",
@@ -1089,6 +1213,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-maxsendbuffer",
@@ -1106,6 +1232,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-maxuploadtarget",
@@ -1123,6 +1251,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "the node cannot cap its upload",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-onion",
@@ -1136,10 +1266,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-042",
         default: CoreDefault::Unset,
-        mapping: Some(Mapping { id: "onion", conversion: Conversion::Later, node_key: "onion" }),
+        mapping: Some(Mapping { id: "onion", conversion: Conversion::Function, node_key: "onion" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-i2psam",
@@ -1153,10 +1285,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-042",
         default: CoreDefault::Unset,
-        mapping: Some(Mapping { id: "i2psam", conversion: Conversion::Later, node_key: "i2p_sam" }),
+        mapping: Some(Mapping { id: "i2psam", conversion: Conversion::Function, node_key: "i2p_sam" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-i2pacceptincoming",
@@ -1170,10 +1304,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-043",
         default: CoreDefault::Bool(true),
-        mapping: Some(Mapping { id: "i2pacceptincoming", conversion: Conversion::Later, node_key: "i2p_accept_incoming" }),
+        mapping: Some(Mapping { id: "i2pacceptincoming", conversion: Conversion::Function, node_key: "i2p_accept_incoming" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-onlynet",
@@ -1187,10 +1323,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-042",
         default: CoreDefault::Unset,
-        mapping: Some(Mapping { id: "onlynet", conversion: Conversion::Later, node_key: "only_net" }),
+        mapping: Some(Mapping { id: "onlynet", conversion: Conversion::Function, node_key: "only_net" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-v2transport",
@@ -1208,6 +1346,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-peerbloomfilters",
@@ -1225,6 +1365,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "the node does not serve BIP37 bloom filters",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-peerblockfilters",
@@ -1238,10 +1380,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-043",
         default: CoreDefault::Bool(false),
-        mapping: Some(Mapping { id: "peerblockfilters", conversion: Conversion::Later, node_key: "" }),
+        mapping: Some(Mapping { id: "peerblockfilters", conversion: Conversion::Function, node_key: "" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-txreconciliation",
@@ -1259,6 +1403,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-port",
@@ -1272,10 +1418,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-043",
         default: CoreDefault::Varies,
-        mapping: Some(Mapping { id: "port", conversion: Conversion::Later, node_key: "listen" }),
+        mapping: Some(Mapping { id: "port", conversion: Conversion::Function, node_key: "listen" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-proxy",
@@ -1289,10 +1437,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-042",
         default: CoreDefault::Unset,
-        mapping: Some(Mapping { id: "proxy", conversion: Conversion::Later, node_key: "proxy" }),
+        mapping: Some(Mapping { id: "proxy", conversion: Conversion::Function, node_key: "proxy" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-proxyrandomize",
@@ -1310,6 +1460,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-seednode",
@@ -1327,6 +1479,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-networkactive",
@@ -1344,6 +1498,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "the node cannot start with its network switched off",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-timeout",
@@ -1361,6 +1517,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-peertimeout",
@@ -1374,10 +1532,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-043",
         default: CoreDefault::Int(60),
-        mapping: Some(Mapping { id: "peertimeout", conversion: Conversion::Later, node_key: "peer_timeout" }),
+        mapping: Some(Mapping { id: "peertimeout", conversion: Conversion::Function, node_key: "peer_timeout" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-torcontrol",
@@ -1391,10 +1551,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-042",
         default: CoreDefault::Unset,
-        mapping: Some(Mapping { id: "torcontrol", conversion: Conversion::Later, node_key: "tor_control" }),
+        mapping: Some(Mapping { id: "torcontrol", conversion: Conversion::Function, node_key: "tor_control" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-torpassword",
@@ -1412,6 +1574,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-natpmp",
@@ -1429,6 +1593,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: Some(false),
+        node_follows: None,
     },
     OptionRow {
         name: "-whitebind",
@@ -1442,10 +1608,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-043",
         default: CoreDefault::Unset,
-        mapping: Some(Mapping { id: "whitebind", conversion: Conversion::Later, node_key: "net_permission_bind" }),
+        mapping: Some(Mapping { id: "whitebind", conversion: Conversion::Function, node_key: "net_permission_bind" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-whitelist",
@@ -1459,10 +1627,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-043",
         default: CoreDefault::Unset,
-        mapping: Some(Mapping { id: "whitelist", conversion: Conversion::Later, node_key: "net_permission" }),
+        mapping: Some(Mapping { id: "whitelist", conversion: Conversion::Function, node_key: "net_permission" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-zmqpubhashblock",
@@ -1480,6 +1650,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "the ZMQ publisher is not built yet",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-zmqpubhashtx",
@@ -1497,6 +1669,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "the ZMQ publisher is not built yet",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-zmqpubrawblock",
@@ -1514,6 +1688,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "the ZMQ publisher is not built yet",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-zmqpubrawtx",
@@ -1531,6 +1707,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "the ZMQ publisher is not built yet",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-zmqpubsequence",
@@ -1548,6 +1726,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "the ZMQ publisher is not built yet",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-zmqpubhashblockhwm",
@@ -1565,6 +1745,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-zmqpubhashtxhwm",
@@ -1582,6 +1764,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-zmqpubrawblockhwm",
@@ -1599,6 +1783,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-zmqpubrawtxhwm",
@@ -1616,6 +1802,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-zmqpubsequencehwm",
@@ -1633,6 +1821,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-checkblocks",
@@ -1650,6 +1840,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-checklevel",
@@ -1667,6 +1859,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-checkblockindex",
@@ -1684,6 +1878,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-checkaddrman",
@@ -1701,6 +1897,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-checkmempool",
@@ -1718,6 +1916,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-checkpoints",
@@ -1735,6 +1935,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-deprecatedrpc",
@@ -1752,6 +1954,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-stopafterblockimport",
@@ -1766,9 +1970,11 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         requirement: "LA-041",
         default: CoreDefault::Bool(false),
         mapping: None,
-        reason: "the node has nothing that does this",
+        reason: "the node imports no block files at startup, so there is nothing to stop after",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-stopatheight",
@@ -1783,9 +1989,11 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         requirement: "LA-041",
         default: CoreDefault::Int(0),
         mapping: None,
-        reason: "the node has nothing that does this",
+        reason: "the node cannot stop at a block height",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-limitancestorcount",
@@ -1803,6 +2011,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-limitancestorsize",
@@ -1820,6 +2030,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-limitdescendantsize",
@@ -1837,6 +2049,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-limitdescendantcount",
@@ -1854,6 +2068,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-test",
@@ -1867,10 +2083,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-043",
         default: CoreDefault::Unset,
-        mapping: Some(Mapping { id: "test", conversion: Conversion::Later, node_key: "bip94" }),
+        mapping: Some(Mapping { id: "test", conversion: Conversion::Function, node_key: "test" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-limitclustercount",
@@ -1884,10 +2102,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-043",
         default: CoreDefault::Int(64),
-        mapping: Some(Mapping { id: "limitclustercount", conversion: Conversion::Later, node_key: "limit_cluster_count" }),
+        mapping: Some(Mapping { id: "limitclustercount", conversion: Conversion::Function, node_key: "limit_cluster_count" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-limitclustersize",
@@ -1901,10 +2121,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-043",
         default: CoreDefault::Int(101),
-        mapping: Some(Mapping { id: "limitclustersize", conversion: Conversion::Later, node_key: "limit_cluster_size" }),
+        mapping: Some(Mapping { id: "limitclustersize", conversion: Conversion::Function, node_key: "limit_cluster_size" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-capturemessages",
@@ -1919,9 +2141,11 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         requirement: "LA-041",
         default: CoreDefault::Bool(false),
         mapping: None,
-        reason: "the node has nothing that does this",
+        reason: "the node cannot capture its P2P messages to disk",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-mocktime",
@@ -1935,10 +2159,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-043",
         default: CoreDefault::Int(0),
-        mapping: Some(Mapping { id: "mocktime", conversion: Conversion::Later, node_key: "mock_time" }),
+        mapping: Some(Mapping { id: "mocktime", conversion: Conversion::Function, node_key: "mock_time" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-maxsigcachesize",
@@ -1956,6 +2182,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-maxtipage",
@@ -1973,6 +2201,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-printpriority",
@@ -1990,6 +2220,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-uacomment",
@@ -2003,10 +2235,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-043",
         default: CoreDefault::Unset,
-        mapping: Some(Mapping { id: "uacomment", conversion: Conversion::Later, node_key: "ua_comment" }),
+        mapping: Some(Mapping { id: "uacomment", conversion: Conversion::Function, node_key: "ua_comment" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-acceptnonstdtxn",
@@ -2024,6 +2258,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "the node has no such switch",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-incrementalrelayfee",
@@ -2041,6 +2277,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "the node's incremental relay fee cannot be set",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-dustrelayfee",
@@ -2058,6 +2296,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "the node does not enforce a dust limit",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-acceptstalefeeestimates",
@@ -2075,6 +2315,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-bytespersigop",
@@ -2092,6 +2334,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-datacarrier",
@@ -2109,6 +2353,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "the node enforces no data-carrier limit",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-datacarriersize",
@@ -2126,6 +2372,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "the node enforces no data-carrier limit",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-permitbaremultisig",
@@ -2143,6 +2391,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "the node has no bare-multisig switch",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-minrelaytxfee",
@@ -2156,10 +2406,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-043",
         default: CoreDefault::Varies,
-        mapping: Some(Mapping { id: "minrelaytxfee", conversion: Conversion::Later, node_key: "min_relay_tx_fee" }),
+        mapping: Some(Mapping { id: "minrelaytxfee", conversion: Conversion::Function, node_key: "min_relay_tx_fee" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-txsendrate",
@@ -2177,6 +2429,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-privatebroadcast",
@@ -2194,6 +2448,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "the node has no private broadcast",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-whitelistforcerelay",
@@ -2211,6 +2467,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-whitelistrelay",
@@ -2228,6 +2486,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-blockmaxweight",
@@ -2242,9 +2502,11 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         requirement: "LA-041",
         default: CoreDefault::Int(4000000),
         mapping: None,
-        reason: "the node has nothing that does this",
+        reason: "the node builds its block templates up to the consensus weight limit and has no setting for another",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-blockreservedweight",
@@ -2259,9 +2521,11 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         requirement: "LA-041",
         default: CoreDefault::Int(8000),
         mapping: None,
-        reason: "the node has nothing that does this",
+        reason: "the node reserves a fixed 8000 weight units in its block templates and has no setting for another",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-blockmintxfee",
@@ -2275,10 +2539,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-043",
         default: CoreDefault::Varies,
-        mapping: Some(Mapping { id: "blockmintxfee", conversion: Conversion::Later, node_key: "block_min_tx_fee" }),
+        mapping: Some(Mapping { id: "blockmintxfee", conversion: Conversion::Function, node_key: "block_min_tx_fee" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-blockversion",
@@ -2292,10 +2558,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-043",
         default: CoreDefault::Unset,
-        mapping: Some(Mapping { id: "blockversion", conversion: Conversion::Later, node_key: "block_version" }),
+        mapping: Some(Mapping { id: "blockversion", conversion: Conversion::Function, node_key: "block_version" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-rest",
@@ -2313,6 +2581,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "the REST interface is not served yet",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-rpcallowip",
@@ -2330,6 +2600,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-rpcauth",
@@ -2347,6 +2619,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-rpcbind",
@@ -2364,6 +2638,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-rpcdoccheck",
@@ -2380,7 +2656,9 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         mapping: None,
         reason: "",
         warning: "",
-        silent: false,
+        silent: true,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-rpccookiefile",
@@ -2398,6 +2676,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-rpccookieperms",
@@ -2415,6 +2695,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-rpcmaxconnections",
@@ -2432,6 +2714,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-rpcpassword",
@@ -2449,6 +2733,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-rpcport",
@@ -2466,6 +2752,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-rpcservertimeout",
@@ -2483,6 +2771,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-rpcthreads",
@@ -2500,6 +2790,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-rpcuser",
@@ -2517,6 +2809,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-rpcwhitelist",
@@ -2534,6 +2828,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-rpcwhitelistdefault",
@@ -2551,6 +2847,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-rpcworkqueue",
@@ -2568,6 +2866,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-server",
@@ -2585,6 +2885,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-daemon",
@@ -2602,6 +2904,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-daemonwait",
@@ -2619,6 +2923,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-debuglogfile",
@@ -2636,6 +2942,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-debug",
@@ -2653,6 +2961,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-debugexclude",
@@ -2670,6 +2980,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-logips",
@@ -2687,6 +2999,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-loglevel",
@@ -2704,6 +3018,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-logtimestamps",
@@ -2721,6 +3037,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-logthreadnames",
@@ -2738,6 +3056,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-logsourcelocations",
@@ -2755,6 +3075,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-logtimemicros",
@@ -2772,6 +3094,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-loglevelalways",
@@ -2789,6 +3113,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-logratelimit",
@@ -2806,6 +3132,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-printtoconsole",
@@ -2823,6 +3151,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-shrinkdebugfile",
@@ -2840,6 +3170,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-chain",
@@ -2857,6 +3189,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-regtest",
@@ -2874,6 +3208,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-testactivationheight",
@@ -2887,10 +3223,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-043",
         default: CoreDefault::Unset,
-        mapping: Some(Mapping { id: "testactivationheight", conversion: Conversion::Later, node_key: "test_activation_height" }),
+        mapping: Some(Mapping { id: "testactivationheight", conversion: Conversion::Function, node_key: "test_activation_height" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-testnet",
@@ -2908,6 +3246,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-testnet4",
@@ -2925,6 +3265,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-vbparams",
@@ -2942,6 +3284,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "the node has no key for it",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-signet",
@@ -2959,6 +3303,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-signetchallenge",
@@ -2972,10 +3318,12 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-043",
         default: CoreDefault::Unset,
-        mapping: Some(Mapping { id: "signetchallenge", conversion: Conversion::Later, node_key: "signet_challenge" }),
+        mapping: Some(Mapping { id: "signetchallenge", conversion: Conversion::Function, node_key: "signet_challenge" }),
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-signetseednode",
@@ -2993,6 +3341,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "the node has no seed source of this kind; its seed_node is a different thing",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-addresstype",
@@ -3010,6 +3360,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-avoidpartialspends",
@@ -3027,6 +3379,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-changetype",
@@ -3044,6 +3398,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-consolidatefeerate",
@@ -3061,6 +3417,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-disablewallet",
@@ -3078,6 +3436,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-discardfee",
@@ -3095,6 +3455,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-fallbackfee",
@@ -3112,6 +3474,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-keypool",
@@ -3129,6 +3493,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-maxapsfee",
@@ -3146,6 +3512,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-maxtxfee",
@@ -3163,6 +3531,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-mintxfee",
@@ -3180,6 +3550,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-signer",
@@ -3197,6 +3569,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-spendzeroconfchange",
@@ -3214,6 +3588,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-txconfirmtarget",
@@ -3231,6 +3607,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-wallet",
@@ -3248,6 +3626,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-walletbroadcast",
@@ -3265,6 +3645,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-walletdir",
@@ -3282,6 +3664,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-walletnotify",
@@ -3299,6 +3683,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-walletrbf",
@@ -3316,6 +3702,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-unsafesqlitesync",
@@ -3333,6 +3721,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-walletrejectlongchains",
@@ -3350,6 +3740,8 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
     OptionRow {
         name: "-walletcrosschain",
@@ -3367,5 +3759,7 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         reason: "",
         warning: "",
         silent: false,
+        node_does: None,
+        node_follows: None,
     },
 ];
