@@ -299,16 +299,32 @@ fn a_reply_cut_short() {
         );
         assert_eq!(node.received(), 1, "{fault:?}");
     }
-    // A reply cut on a kept connection is lost, not "closed while idle".
-    assert!(link.call(&get("ok"), Urgency::bulk()).is_ok());
-    node.fake.take_requests();
-    node.fake.inject(Fault::CloseMidReply, 1);
-    let write = Request::write("ok", Params::new());
-    assert_eq!(
-        link.call(&write, Urgency::bulk()).unwrap_err(),
-        LinkError::Lost
-    );
-    assert_eq!(node.received(), 1);
+    // The same with a connection kept from an earlier call: the node has the call and may have run it.
+    for fault in [Fault::CloseMidReply, Fault::CloseBeforeReply] {
+        assert!(link.call(&get("ok"), Urgency::bulk()).is_ok());
+        node.fake.take_requests();
+        let connections = node.fake.connections();
+        node.fake.inject(fault.clone(), 1);
+        let write = Request::write("ok", Params::new());
+        assert_eq!(
+            link.call(&write, Urgency::bulk()).unwrap_err(),
+            LinkError::Lost,
+            "{fault:?}"
+        );
+        assert_eq!(node.received(), 1, "{fault:?}");
+        assert_eq!(node.fake.connections(), connections + 1, "{fault:?}");
+        // So for a batch with one such call in it.
+        assert!(link.call(&get("ok"), Urgency::bulk()).is_ok());
+        node.fake.take_requests();
+        node.fake.inject(fault.clone(), 1);
+        assert_eq!(
+            link.batch(&[get("ok"), write], Urgency::bulk())
+                .unwrap_err(),
+            LinkError::Lost,
+            "{fault:?}"
+        );
+        assert_eq!(node.received(), 1, "{fault:?}");
+    }
 }
 
 #[test]
@@ -316,17 +332,20 @@ fn a_kept_connection_that_the_node_closed() {
     let node = Node::start();
     node.fake.on("ok", Answer::result("1"));
     let link = node.link();
-    let write = Request::write("ok", Params::new());
-    assert_eq!(link.call(&write, Urgency::bulk()).unwrap(), b"1");
-    // Nothing of the next request reaches anything that could run it, so even this one is sent again.
+    assert_eq!(link.call(&get("ok"), Urgency::bulk()).unwrap(), b"1");
     node.fake.close_connections();
-    assert_eq!(link.call(&write, Urgency::bulk()).unwrap(), b"1");
+    assert_eq!(link.call(&get("ok"), Urgency::bulk()).unwrap(), b"1");
     assert_eq!((node.received(), node.fake.connections()), (2, 2));
     // Closed right after a reply.
     node.fake.inject(Fault::CloseAfterReply, 1);
-    assert_eq!(link.call(&write, Urgency::bulk()).unwrap(), b"1");
-    assert_eq!(link.call(&write, Urgency::bulk()).unwrap(), b"1");
+    assert_eq!(link.call(&get("ok"), Urgency::bulk()).unwrap(), b"1");
+    assert_eq!(link.call(&get("ok"), Urgency::bulk()).unwrap(), b"1");
     assert_eq!((node.received(), node.fake.connections()), (4, 3));
+    // It is nothing to a call that may change something, which has a connection of its own.
+    node.fake.close_connections();
+    let write = Request::write("ok", Params::new());
+    assert_eq!(link.call(&write, Urgency::bulk()).unwrap(), b"1");
+    assert_eq!((node.received(), node.fake.connections()), (5, 4));
 }
 
 #[test]

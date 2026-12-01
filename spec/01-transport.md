@@ -1035,8 +1035,12 @@ listener.
     TR-104's;
   - a request that could not be written whole is sent again on another connection, whatever the method: a node
     cannot run a request it did not get whole;
+  - a method that is not read-only, and is none of those the node parks (TR-101), which change nothing, MUST have
+    a new connection, never a pooled one. A pooled connection that ends
+    with no reply may have been closed while it was idle, or by a node that ran the call and then died, and
+    nothing tells the two apart; the first build sent such a call again on another connection;
   - a pooled connection that ends or is reset before one byte of a reply has come is taken as closed while it
-    was idle: the request is sent again on another connection, whatever the method (`ClosedBeforeReply` of
+    was idle: the request, one that changes nothing, is sent again on another connection (`ClosedBeforeReply` of
     `rbw_http::ReplyParser`); this and the case before it together at most `NODE_POOL_MAX` + 2 times for one
     call, after which it answers as lost;
   - a request that was written and whose reply did not come whole, the connection having ended or broken inside

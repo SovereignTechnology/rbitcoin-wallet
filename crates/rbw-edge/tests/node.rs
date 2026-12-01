@@ -571,8 +571,8 @@ fn the_nodes_503_is_waited_out() {
 
 /// TR-103 and TR-106: each way a node can fail to answer a call that was sent, and that the edge
 /// serves the next call after each. A call that only reads is sent again once; any other is
-/// answered `-1`, since it may have run. A pooled connection that was closed while idle is not
-/// a lost call: the request goes again on a new one.
+/// answered `-1`, since it may have run, and reaches the node once. A pooled connection that was
+/// closed while idle is not a lost call, so only reads go on one.
 #[test]
 fn a_reply_that_does_not_come_is_answered() {
     let node = Node::regtest();
@@ -595,17 +595,16 @@ fn a_reply_that_does_not_come_is_answered() {
     };
     recover();
 
-    // Closed before a reply. The first try is on the pooled connection, which counts as a
-    // connection that was closed while idle; the second is on a new one.
+    // Closed before a reply, with a connection in the pool: the node has the call, and may have run
+    // it, so it is not sent again.
+    let connections = node.fake.connections();
     node.fake.inject(Fault::CloseBeforeReply, 1);
-    assert_reply(&rpc(addr, &send), 200, sent);
-    assert_eq!(node_bodies(&node.fake, "sendrawtransaction").len(), 2);
-    recover();
-    node.fake.inject(Fault::CloseBeforeReply, 2);
     assert_reply(&rpc(addr, &send), 500, &lost);
-    assert_eq!(node_bodies(&node.fake, "sendrawtransaction").len(), 2);
+    assert_eq!(node_bodies(&node.fake, "sendrawtransaction").len(), 1);
+    assert_eq!(node.fake.connections(), connections + 1);
     recover();
-    // A call that only reads is sent once more after that.
+    // A call that only reads: the first try is on the pooled connection, which counts as closed while
+    // it was idle; the second is on a new one, and it is sent once more after that.
     node.fake.inject(Fault::CloseBeforeReply, 2);
     assert_reply(&rpc(addr, &read), 200, count);
     assert_eq!(node_bodies(&node.fake, "getblockcount").len(), 3);
@@ -627,9 +626,15 @@ fn a_reply_that_does_not_come_is_answered() {
     // and goes on a new one.
     let connections = node.fake.connections();
     node.fake.inject(Fault::CloseAfterReply, 1);
-    assert_reply(&rpc(addr, &send), 200, sent);
-    assert_reply(&rpc(addr, &send), 200, sent);
+    assert_reply(&rpc(addr, &read), 200, count);
+    assert_reply(&rpc(addr, &read), 200, count);
     assert_eq!(node.fake.connections(), connections + 1);
+    recover();
+    // A dead connection in the pool is nothing to a call that may change something.
+    node.fake.inject(Fault::CloseAfterReply, 1);
+    assert_reply(&rpc(addr, &read), 200, count);
+    assert_reply(&rpc(addr, &send), 200, sent);
+    assert_eq!(node_bodies(&node.fake, "sendrawtransaction").len(), 1);
     recover();
 
     // No reply in time (TR-106's timeout; `common::test_link::REPLY_TIMEOUT`), from a node that

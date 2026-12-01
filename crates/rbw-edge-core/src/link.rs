@@ -18,7 +18,10 @@
 //!   `Credentials` (TR-105);
 //! * a connect that failed for another reason: tried twice more, then `NotServing`;
 //! * a request that could not be written, or a pooled connection that turns out to be closed:
-//!   sent again on a new connection;
+//!   sent again on a new connection. A pooled connection that ends with no reply may have been
+//!   closed while it was idle, or by a node that ran the call and then died, and nothing tells the
+//!   two apart: only a read-only call, and one that waits at the node, goes on a pooled connection,
+//!   any other has a new one;
 //! * the connection lost after the request was written, or no reply within
 //!   [`LinkLimits::reply_timeout`]: a read-only call is sent again once, any other is `Lost`: it
 //!   may have run (TR-103);
@@ -445,15 +448,23 @@ impl Inner {
         }
     }
 
-    /// One request and its reply on one connection. A connection goes back to the pool only after
-    /// a whole reply that says it stays open and has nothing behind it.
+    /// One request and its reply on one connection, a pooled one only for a call that changes nothing.
+    /// A connection goes back to the pool only after a whole reply that says it stays open and has
+    /// nothing behind it.
     fn round_trip(
         &self,
         body: &[u8],
+        read_only: bool,
         long_poll: bool,
         permit: &mut Permit<'_>,
     ) -> Result<ReceivedReply, Trip> {
-        let (mut stream, reused) = self.checkout().map_err(|error| match error.kind() {
+        // The calls the node parks change nothing either.
+        let connection = if read_only || long_poll {
+            self.checkout()
+        } else {
+            self.connect().map(|stream| (stream, false))
+        };
+        let (mut stream, reused) = connection.map_err(|error| match error.kind() {
             ErrorKind::ConnectionRefused | ErrorKind::NotFound => Trip::Absent,
             _ => Trip::NoConnection,
         })?;
@@ -473,7 +484,8 @@ impl Inner {
         let mut buf = vec![0u8; RECV_BUFFER_SIZE];
         let mut received = false;
         let started = Instant::now();
-        // A pooled connection that ends with nothing read was closed while it was idle.
+        // A pooled connection that ends with nothing read is taken as closed while it was idle. The
+        // node may have run the call all the same, which one that changes nothing does not mind.
         let ended = |received: bool| {
             if reused && !received {
                 Trip::NotSent
@@ -544,7 +556,7 @@ impl Inner {
         let mut not_sent = 0usize;
         let mut no_connection = 0usize;
         loop {
-            let reply = match self.round_trip(&body, call.long_poll, permit) {
+            let reply = match self.round_trip(&body, call.read_only, call.long_poll, permit) {
                 Ok(reply) => reply,
                 Err(Trip::NoConnection) if no_connection < CONNECT_RETRIES => {
                     no_connection = no_connection.saturating_add(1);

@@ -227,15 +227,18 @@ impl Inner {
         stream.flush()
     }
 
-    /// One request and its reply on the lane's connection. The connection stays with the lane only after
-    /// a whole reply that says it stays open and has nothing behind it.
+    /// One request and its reply on the lane's connection, a kept one only for a request that is
+    /// read-only: one that ends with no reply may have been closed while it was idle, or by a node that
+    /// ran the call and then died. The connection stays with the lane only after a whole reply that says
+    /// it stays open and has nothing behind it.
     fn round_trip(
         &self,
         held: &mut Held<'_>,
         body: &[u8],
+        read_only: bool,
         deadline: Option<Instant>,
     ) -> Result<ReceivedReply, Trip> {
-        let (mut stream, reused) = match held.take_stream() {
+        let (mut stream, reused) = match held.take_stream().filter(|_| read_only) {
             Some(stream) => (stream, true),
             None => (self.connect(deadline)?, false),
         };
@@ -246,7 +249,7 @@ impl Inner {
         let mut parser = ReplyParser::new(self.limits.reply_max, false);
         let mut buf = vec![0u8; RECV_BUFFER_SIZE];
         let mut received = false;
-        // A kept connection that ends with nothing read was closed while it was idle.
+        // A kept connection that ends with nothing read is taken as closed while it was idle.
         let ended = |received: bool| {
             if reused && !received {
                 Trip::NotSent
@@ -318,7 +321,7 @@ impl Inner {
         let mut no_connection = 0u32;
         let mut held = self.acquire(kind, deadline)?;
         loop {
-            let reply = match self.round_trip(&mut held, body, deadline) {
+            let reply = match self.round_trip(&mut held, body, read_only, deadline) {
                 Ok(reply) => reply,
                 Err(Trip::NoConnection) if no_connection < CONNECT_RETRIES => {
                     no_connection = no_connection.saturating_add(1);

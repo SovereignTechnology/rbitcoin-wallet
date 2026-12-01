@@ -24,7 +24,9 @@
 //! * **Refused, or no socket**: [`LinkError::NotServing`] at once. The caller backs off and tries again
 //!   (`spec/04` section 8, "Gone").
 //! * **Any other failed connect**: twice more, 50 ms apart, then [`LinkError::NotServing`].
-//! * **Not written, or a kept connection that was closed meanwhile**: sent again on a new connection.
+//! * **Not written, or a kept connection that was closed meanwhile**: sent again on a new connection. A
+//!   call that is not read-only never goes on a kept connection, since one that ends with no reply may
+//!   have been closed by a node that ran the call and then died.
 //! * **Lost after it was written**: a read-only call is sent once more; any other is
 //!   [`LinkError::Lost`]. No reply in time is [`LinkError::TimedOut`] and never sent again.
 //! * **The node's 401**: the credential file is read again and the request sent again, once; then
