@@ -19,18 +19,21 @@
 //!   D7).
 //! * `refuse_chain`: mainnet is refused (LA-143), and so is every chain when the profile file is bad.
 //! * `banner`: one `debug.log` line, [`BANNER`].
+//! * `conformance_verdicts`: the options of [`ANSWERED`] (LA-144). `-noconnect` and `connect=0` are
+//!   `no_seeds=1`, `-maxmempool=n` is `mempool_size_mb=4n`, `-acceptnonstdtxn` has no effect.
 //!
 //! It fabricates nothing (LA-142): no hook writes a file of the node's, a log line the node did not
-//! log or an answer the node did not give. The rows that need the option engine of step S22
-//! (`-connect=0`, `-addnode`, `-blocksdir`, `-maxmempool`, `-acceptnonstdtxn`) are listed in the table as
-//! pending; their hook point is [`Hooks::conformance_verdicts`], which this build does not override yet.
+//! log or an answer the node did not give. The rows for `-addnode` and `-blocksdir` are listed in the
+//! table as pending: those two are refused here too.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use rbw_args::ChainType;
-use rbw_launcher_core::{Hooks, ManagedChildren, ProductHooks, Timestamp, launcher_main};
+use rbw_args::{ArgsManager, ChainType};
+use rbw_launcher_core::{
+    Hooks, ManagedChildren, NodeConf, OptionRow, ProductHooks, Timestamp, Verdict, launcher_main,
+};
 
 /// The file beside the binary that names the test profile's `CLIENT_NAME` (decision D8): `Bitcoin Core`
 /// for a profile whose assertions are about the stock client, ours otherwise. Core's framework keeps
@@ -69,6 +72,52 @@ pub const BAD_PROFILE: &str = "The file rbw-conformance-client-name beside the l
 
 /// The line at the start of `debug.log` that makes a misplaced conformance binary visible (section 8).
 pub const BANNER: &str = "Conformance mode: this is rbw-launcher-conformance, which differs from the product as conformance/conformance-mode.toml lists";
+
+/// The options whose verdicts this build replaces: one built row of the table each (LA-144).
+pub const ANSWERED: [&str; 3] = ["-acceptnonstdtxn", "-connect", "-maxmempool"];
+
+/// The warning for `-acceptnonstdtxn`, which the product refuses: rbitcoin's own adapter ignores it
+/// (`rbitcoin:scripts/core-functional/bitcoind:162-242`).
+pub const ACCEPTNONSTDTXN: &str =
+    "-acceptnonstdtxn is accepted by the conformance build and has no effect";
+
+fn node_conf(key: &'static str, value: Vec<u8>) -> Verdict {
+    Verdict::NodeConf(NodeConf {
+        key,
+        value,
+        sensitive: false,
+    })
+}
+
+/// `-noconnect` and `connect=0`, which Core's framework writes into every `bitcoin.conf`
+/// (`core:test/functional/test_framework/util.py:556-557`): the node dials none of its seeds. With
+/// `-dnsseed=0`, which parameter interaction sets unless the user turned it on
+/// (`core:src/init.cpp:807-812`), that line is written already. Any other `-connect` is the product's.
+fn connect(args: &ArgsManager) -> Option<Vec<Verdict>> {
+    let values = args.get_args("-connect").ok()?;
+    if !args.is_arg_negated("-connect") && values != [b"0".to_vec()] {
+        return None;
+    }
+    let seeds = args.get_bool_arg_or("-dnsseed", true).ok()?;
+    let line = node_conf("no_seeds", b"1".to_vec());
+    Some(seeds.then_some(line).into_iter().collect())
+}
+
+/// `-maxmempool=n`: four times the product's number, so that `getmempoolinfo.maxmempool`, a quarter of
+/// the node's budget in weight units, is the `n` MB Core reports
+/// (`rbitcoin:scripts/core-functional/bitcoind:288-303`). What the product does not accept stays so, and
+/// without the option the node keeps its own default, as under rbitcoin's adapter.
+fn maxmempool(args: &ArgsManager, product: &[Verdict]) -> Option<Vec<Verdict>> {
+    if product
+        .iter()
+        .any(|verdict| !matches!(verdict, Verdict::NodeConf(_)))
+    {
+        return None;
+    }
+    let megabytes = args.get_int_arg("-maxmempool").ok()??;
+    let value = megabytes.checked_mul(4)?.to_string();
+    Some(vec![node_conf("mempool_size_mb", value.into_bytes())])
+}
 
 /// What [`CLIENT_NAME_FILE`] in `dir` says: our name when there is no such file, `Err` when it names no
 /// profile. The file is one of [`CLIENT_NAMES`], with or without a line feed after it.
@@ -143,6 +192,21 @@ impl Hooks for ConformanceHooks {
     fn banner(&self) -> Option<&'static str> {
         Some(BANNER)
     }
+
+    fn conformance_verdicts(
+        &self,
+        option: &'static OptionRow,
+        args: &ArgsManager,
+        product: &[Verdict],
+    ) -> Option<Vec<Verdict>> {
+        match option.name {
+            "-connect" => connect(args),
+            "-maxmempool" => maxmempool(args, product),
+            "-acceptnonstdtxn" => (!product.is_empty())
+                .then(|| vec![Verdict::Warning(ACCEPTNONSTDTXN.as_bytes().to_vec())]),
+            _ => None,
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -157,6 +221,8 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use std::collections::{BTreeMap, BTreeSet};
+
+    use rbw_launcher_core::{evaluate, evaluate_with, register_options};
 
     use super::*;
 
@@ -223,6 +289,144 @@ mod tests {
         assert!(hooks.now().secs > 1_700_000_000);
         assert_eq!(hooks.banner(), Some(BANNER));
         assert_eq!(hooks.edge_binary_name(), "rbw-edge-conformance");
+    }
+
+    /// An option, the arguments, and what they lead to in the product and in this build.
+    type Case<'a> = (&'a str, &'a [&'a str], &'a [&'a str], &'a [&'a str]);
+
+    /// What `argv` leads to for `option`, as lines: in the product, and in this build.
+    fn verdicts(option: &str, argv: &[&str]) -> (Vec<String>, Vec<String>) {
+        let mut args = ArgsManager::new();
+        register_options(&mut args).unwrap();
+        let mut full = vec!["bitcoind"];
+        full.extend_from_slice(argv);
+        args.parse_parameters(&full).unwrap();
+        let show = |findings: Vec<rbw_launcher_core::Finding>| -> Vec<String> {
+            findings
+                .into_iter()
+                .filter(|finding| finding.option.name == option)
+                .map(|finding| match finding.verdict {
+                    Verdict::NodeConf(conf) => {
+                        format!("{}={}", conf.key, String::from_utf8(conf.value).unwrap())
+                    }
+                    Verdict::Warning(text) => {
+                        format!("warning: {}", String::from_utf8(text).unwrap())
+                    }
+                    Verdict::Refused(_) => "refused".to_owned(),
+                    Verdict::Invalid(_) => "invalid".to_owned(),
+                    Verdict::CoreWarning(_) => "Core's warning".to_owned(),
+                    Verdict::Emulated(_) => "emulated".to_owned(),
+                })
+                .collect()
+        };
+        let build = hooks(Ok("rbitcoin-wallet"));
+        let ours = evaluate_with(&args, ChainType::Regtest, &|option, product| {
+            build.conformance_verdicts(option, &args, product)
+        });
+        (
+            show(evaluate(&args, ChainType::Regtest).unwrap()),
+            show(ours.unwrap()),
+        )
+    }
+
+    /// The built rows CM-010, CM-013 and CM-014 (LA-144), and that everything else is the product's.
+    #[test]
+    fn the_answered_options_are_the_rows_of_the_table() {
+        let warning = format!("warning: {ACCEPTNONSTDTXN}");
+        let cases: [Case<'_>; 18] = [
+            ("-connect", &[], &[], &[]),
+            ("-connect", &["-connect=0"], &["refused"], &["no_seeds=1"]),
+            ("-connect", &["-noconnect"], &["refused"], &["no_seeds=1"]),
+            // `-dnsseed=0` writes the line already.
+            ("-connect", &["-connect=0", "-dnsseed=0"], &["refused"], &[]),
+            (
+                "-connect",
+                &["-connect=127.0.0.1:1"],
+                &["connect=127.0.0.1:1"],
+                &["connect=127.0.0.1:1"],
+            ),
+            ("-maxmempool", &[], &[], &[]),
+            (
+                "-maxmempool",
+                &["-maxmempool=5"],
+                &["mempool_size_mb=5"],
+                &["mempool_size_mb=20"],
+            ),
+            (
+                "-maxmempool",
+                &["-maxmempool=300"],
+                &[],
+                &["mempool_size_mb=1200"],
+            ),
+            (
+                "-maxmempool",
+                &["-maxmempool=4"],
+                &["invalid"],
+                &["invalid"],
+            ),
+            (
+                "-maxmempool",
+                &["-maxmempool=-1"],
+                &["invalid"],
+                &["invalid"],
+            ),
+            (
+                "-maxmempool",
+                &["-maxmempool=0"],
+                &["refused"],
+                &["refused"],
+            ),
+            (
+                "-maxmempool",
+                &["-maxmempool=9223372036854775807"],
+                &["refused"],
+                &["refused"],
+            ),
+            ("-acceptnonstdtxn", &[], &[], &[]),
+            (
+                "-acceptnonstdtxn",
+                &["-acceptnonstdtxn=1"],
+                &["refused"],
+                &[&warning],
+            ),
+            (
+                "-acceptnonstdtxn",
+                &["-acceptnonstdtxn=0"],
+                &["refused"],
+                &[&warning],
+            ),
+            // The pending rows: as the product.
+            (
+                "-addnode",
+                &["-addnode=a.example"],
+                &["refused"],
+                &["refused"],
+            ),
+            ("-blocksdir", &["-blocksdir=/x"], &["refused"], &["refused"]),
+            ("-par", &[], &[], &[]),
+        ];
+        for (option, argv, product, conformance) in cases {
+            let (in_product, here) = verdicts(option, argv);
+            assert_eq!(in_product, product, "{option} {argv:?} in the product");
+            assert_eq!(here, conformance, "{option} {argv:?} here");
+        }
+        // No other option is answered, given or not.
+        let given: Vec<String> = rbw_launcher_core::option_table()
+            .iter()
+            .map(|row| row.name.to_owned())
+            .filter(|name| !ANSWERED.contains(&name.as_str()))
+            .collect();
+        let build = hooks(Ok("rbitcoin-wallet"));
+        let args = ArgsManager::new();
+        for name in given {
+            let row = rbw_launcher_core::find_option(&name).unwrap();
+            let product = [Verdict::Refused(Vec::new())];
+            assert_eq!(
+                build.conformance_verdicts(row, &args, &product),
+                None,
+                "{name}"
+            );
+        }
     }
 
     /// The rows of `conformance/conformance-mode.toml`, each a map of its keys to their values. The
@@ -334,6 +538,7 @@ mod tests {
             [
                 "banner",
                 "client_name",
+                "conformance_verdicts",
                 "edge_binary_name",
                 "node_conf_extra",
                 "node_environment",
@@ -349,6 +554,7 @@ mod tests {
 
         let mut ids = BTreeSet::new();
         let mut built = BTreeSet::new();
+        let mut options = BTreeSet::new();
         for row in &table {
             let id = row["id"];
             assert!(
@@ -370,6 +576,22 @@ mod tests {
                 hook.is_empty() || methods.contains(hook),
                 "{id}: no hook {hook} of {binary}"
             );
+            // A row about an option names it, and the hook answers for the built ones alone (LA-144).
+            let by_option = hook == "conformance_verdicts";
+            assert_eq!(row.contains_key("option"), by_option, "{id}");
+            if by_option {
+                let option = row["option"];
+                assert!(
+                    rbw_launcher_core::find_option(option).is_some(),
+                    "{id}: {option}"
+                );
+                assert_eq!(
+                    ANSWERED.contains(&option),
+                    row["status"] == "built",
+                    "{id}: {option}"
+                );
+                assert!(options.insert(option), "{id}: {option} twice");
+            }
             match row["status"] {
                 "built" => {
                     assert!(
@@ -382,7 +604,7 @@ mod tests {
                 "pending" => {
                     assert!(!row["step"].is_empty(), "{id}");
                     assert!(
-                        hook.is_empty() || !answered[binary].contains(hook),
+                        hook.is_empty() || by_option || !answered[binary].contains(hook),
                         "{id}: {hook} answers already"
                     );
                 }
@@ -402,8 +624,11 @@ mod tests {
             ];
             if row["status"] == "pending" {
                 want.push("step");
-                want.sort_unstable();
             }
+            if by_option {
+                want.push("option");
+            }
+            want.sort_unstable();
             assert_eq!(keys, want, "{id}");
         }
         for (binary, methods) in &answered {
@@ -414,13 +639,8 @@ mod tests {
                 );
             }
         }
-        // The rows that wait for step S22 have their hook point already (rbw-launcher-core's test
-        // `conformance_verdicts_sees_every_option_and_the_product_keeps_its_own`).
-        let s22: Vec<&str> = table
-            .iter()
-            .filter(|row| row.get("step") == Some(&"S22"))
-            .map(|row| row["hook"])
-            .collect();
-        assert_eq!(s22, ["conformance_verdicts"; 5]);
+        for option in ANSWERED {
+            assert!(options.contains(option), "{option} is answered with no row");
+        }
     }
 }

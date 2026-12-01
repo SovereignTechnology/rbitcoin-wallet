@@ -26,6 +26,10 @@ mod build {
     pub const PROFILE: Option<&str> = None;
     /// The init error with a profile file that names no profile: the file is ignored.
     pub const BAD_PROFILE: Option<&str> = None;
+    /// The init error for the framework's `connect=0`, without `Error: `: refused (spec/07 decision D21).
+    pub const CONNECT_0_REFUSED: Option<&str> = Some(
+        "-connect=0 is not supported with rbitcoin-node: the node cannot be told to connect to nobody: it has no such switch and would still dial the peers of its peers file",
+    );
 }
 
 #[path = "edge/cases.rs"]

@@ -35,7 +35,8 @@ cp "${work}/node/rbitcoin-node" "${bin}/rbitcoin-node"
 for tool in bitcoin-cli bitcoin-tx bitcoin-util; do
     cp "${work}/core-release/bin/${tool}" "${bin}/${tool}"
 done
-# The name the launcher prints is the name the tests are told to expect (profiles with client = "ours").
+# The name the launcher prints is the name the tests are told to expect (profiles with client = "ours"). For the
+# profiles with client = "core" the runner writes the file beside the launcher that makes it print that name.
 name="$("${bin}/bitcoind" -version | head -1 | sed 's/ daemon version .*//')"
 echo "client name: ${name}"
 ( cd "${bin}" && sha256sum bitcoind rbw-edge-conformance rbitcoin-node bitcoin-cli | cut -c1-80 )
@@ -49,5 +50,6 @@ if [[ $# -gt 0 ]]; then
     label="ours-named-on-v32_1"
 fi
 python3 "${here}/run_functional.py" --tree v32_1 --tree-dir "${work}/tree-v32_1" --bindir "${bin}" \
-    "${select[@]}" --client-name "${name}" --prebuild-cache --out "${work}/out-${gate}" \
+    "${select[@]}" --client-name "${name}" \
+    --client-name-file "${bin}/rbw-conformance-client-name" --prebuild-cache --out "${work}/out-${gate}" \
     --jobs "${jobs}" --timeout-factor 3 --label "${label}" --emit --emit-logs 60

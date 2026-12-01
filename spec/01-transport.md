@@ -291,7 +291,7 @@ lifecycle requests (`createwallet`, `loadwallet`, `unloadwallet`, `restorewallet
   compare (`core:src/httprpc.cpp:62-81`). The hash is compared as a string, so an upper-case hash in `-rpcauth`
   is expected never to match.
   Verified by: `rpc_users.py`; `probe:rpcauth-uppercase-hex`.
-- **TR-023 Cookie.** With `-rpcpassword` empty the edge writes a cookie: 32 random bytes as lowercase hex, file
+- **TR-023 Cookie.** With `-rpcpassword` empty the launcher writes a cookie (`07` LA-212): 32 random bytes as lowercase hex, file
   content `__cookie__:<64 hex>` with no trailing newline, written to `<path>.tmp` and renamed over `<path>`
   (`core:src/rpc/request.cpp:86-88`, `:105-151`). `<path>` is `-rpccookiefile` (default `.cookie`); a relative
   path lands in the chain's data directory: `<datadir>` on main, `<datadir>/testnet3`, `/testnet4`, `/signet`,
@@ -299,10 +299,10 @@ lifecycle requests (`createwallet`, `loadwallet`, `unloadwallet`, `restorewallet
   `core:src/chainparamsbase.cpp:40-55`). `-norpccookiefile` disables it (`core:src/rpc/request.cpp:94-96`). The
   mode comes from umask 077 (`core:src/common/system.cpp:87`; `core:src/rpc/request.cpp:113-115`);
   `-rpccookieperms=owner|group|all` gives 0600, 0640, 0644 (`core:test/functional/rpc_users.py:86-119`), and any
-  other value is the init error `Invalid -rpccookieperms=%s; must be one of 'owner', 'group', or 'all'.`
-  (`core:src/httprpc.cpp:256-262`). A write failure fails startup (`core:src/rpc/request.cpp:117-131`). At stop
+  other value is the line `Invalid -rpccookieperms=%s; must be one of 'owner', 'group', or 'all'.` in the log
+  (`core:src/httprpc.cpp:256-262`); the user sees `Unable to start HTTP server. See debug log for details.` A write failure fails startup (`core:src/rpc/request.cpp:117-131`). At stop
   the file is deleted only if this process wrote it (`core:src/rpc/server.cpp:667-677`;
-  `core:src/rpc/request.cpp:169-179`). The datadir is the edge's own Core-layout datadir, never the node's.
+  `core:src/rpc/request.cpp:169-179`). The datadir is our own Core-layout datadir, never the node's.
   Verified by: `rpc_users.py`; `probe:cookie-path-per-chain`.
 - **TR-024 rpcuser/rpcpassword.** With `-rpcpassword` set no cookie is written; the pair is stored as an entry
   with a random 16-byte hex salt, and Core's warning about plain-text credentials is logged verbatim

@@ -467,10 +467,11 @@ impl ManagedChildren {
             if !*stop && !node.watch(context)? {
                 *stop = true;
             }
-            if edge.try_exit()?.is_some() {
-                return Ok(Waited::Error(edge.unexpected_end(context)));
-            }
+            // Seen before the channel is read: what an edge said before it exited, such as its
+            // `init_error`, is read before its end is judged.
+            let gone = edge.try_exit()?.is_some();
             match edge.read(ManagedNode::POLL) {
+                Ok(None) if gone => return Ok(Waited::Error(edge.unexpected_end(context))),
                 Ok(Some(Message::StopRequested)) => *stop = true,
                 Ok(Some(Message::Warning { text })) => context.log(Level::Warning, text.as_bytes()),
                 Ok(Some(message)) => return Ok(Waited::Message(message)),

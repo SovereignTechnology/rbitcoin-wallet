@@ -29,6 +29,7 @@ LAUNCHER_MARKERS = [
     b"RBITCOIN_RPC_PACKAGE_DIALECT",
     b"Conformance mode: ",
     b"it does not run on mainnet",
+    b"accepted by the conformance build",
 ]
 EDGE_MARKERS = [b"rbw_edge_conformance"]
 # Each binary: the markers it must hold, and the ones it must not.

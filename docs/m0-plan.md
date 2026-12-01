@@ -23,7 +23,7 @@ Sources read for it: the spec, Bitcoin Core v32.1, rbitcoin's test adapter at up
    an oversized header block, a 32 MiB send backlog, HTTP versions 1.0 to 1.9 and `/rest/` paths. A general HTTP
    library answers differently in each case. Hence decision D2.
 4. **Stock `bitcoin-cli -netinfo` refuses a server that reports a version below 209900**
-   (`core:src/bitcoin-cli.cpp:519-520`). The node reports 190000 and the owner decided not to rewrite it. See D7.
+   (`core:src/bitcoin-cli.cpp:518-519`). The node reports 190000 and the owner decided not to rewrite it. See D7.
 5. **`wallet_disable.py` is green at the end of M0b with no wallet code**, so four of goal G9's tests fall in M0.
 6. **Core's test framework cannot build its 199-block cache through us** (it deletes directory entries by name),
    but it copies a cache directory that already exists. The harness pre-builds the cache in our own layout.
@@ -836,13 +836,13 @@ real node or Core's test framework.)
   process; `-v2transport=0` → warned, `=1` → nothing. Node 0's `rbw-node.conf` in a default test, through the
   conformance row: `datadir=<tmp>/node0/regtest/rbitcoin`, `network=regtest`, `rpc=1` (and `rpc_socket` when the path is too long for a socket), `health_listen=127.0.0.1:0`,
   `listen=127.0.0.1:P`, `no_discover=1`, `no_seeds=1`, `max_inbound=65`, `peer_timeout=999999999`,
-  `ua_comment=testnode0`. `the_frameworks_default_start_is_accepted_but_for_connect_0` in `tests/node.rs` starts
-  nodes 0 and 1 that way, side by side, from the framework's files and arguments rebuilt in `framework_conf` and
-  `framework_argv`.
+  `ua_comment=testnode0`. `the_frameworks_default_start_is_served_but_for_connect_0_in_the_product` (since S14 in
+  `crates/rbw-launcher/tests/edge/cases.rs`, run against both builds) starts nodes 0 and 1 that way, side by side,
+  from the framework's files and arguments rebuilt in `framework_conf` and `framework_argv`, and makes its first
+  call through the edge.
 - The one conformance row built: `-noconnect` / `connect=0`, refused by the product (D21), `no_seeds=1` in
-  conformance (`spec/07` section 8), in the example `crates/rbw-launcher/examples/conformance-rows.rs` through
-  `Hooks::conformance_verdicts`. It writes `no_seeds=1` only while `-dnsseed` is still on, since `dnsseed=0` writes
-  it already. An example is not a binary of the package, so the product never carries it.
+  conformance (`spec/07` section 8), through `Hooks::conformance_verdicts`. It writes `no_seeds=1` only while
+  `-dnsseed` is still on, since `dnsseed=0` writes it already. Since S14 it is in `rbw-launcher-conformance`.
 - What the join step (S14) needs: the edge's options are `Emulated` findings in `StartContext::findings`, and their
   values come from the `ArgsManager` after parameter interaction, which is also where the wallet process finds
   `-walletbroadcast=0` under `-blocksonly`; the port checks of `-rpcport` and `-rpcbind` from Core's
@@ -856,3 +856,34 @@ real node or Core's test framework.)
   `probe:node-peerblockfilters`, `probe:node-cluster-size-units`, `probe:node-permission-names`,
   `probe:node-prune-toggle`. This replaces what the S6 and S9 paragraph says about `later` and about parameter
   interaction.
+
+**S14 (the launcher starts the edge; the conformance binaries).**
+
+- The launcher's children are `ManagedChildren` (`crates/rbw-launcher-core/src/edge.rs`, whose module documentation
+  is the manual: the bring-up in seven steps, the running state, the stop, the two threads). `ManagedNode` stays the
+  node's half. New modules: `edge_config.rs` (Core's RPC options to `EdgeConfig`), `netaddr.rs` (`-rpcallowip` subnets
+  and the numeric addresses), `cookie.rs` (the cookie file). Product binary: `crates/rbw-launcher/src/main.rs`.
+- Order: the RPC options are checked first (Core's texts, before any child), then the node up to its health listener,
+  then the edge (`-rbwedgebin`, else beside the launcher's own executable), the two hellos, `edge_config`,
+  `listeners_bound` or `init_error`, the cookie, Core's credential lines, `init message: Done loading`. Stop: the edge
+  is sent `shutdown` and waited for without a deadline, then the node, then the cookie (only if it is still our open
+  file), the socket directory, the pid file.
+- What an edge sent before it exited is read before its end is judged, so an `init_error` is never lost to the exit
+  that follows it (`spec/07` LA-211). A stop request that comes during the bring-up, by a signal or by the `stop`
+  call, is acted on once the edge has answered, and no cookie is written then.
+- `-daemon` is not built (`spec/07` section 3.9): the launcher stays in the foreground.
+- The build identity is `rbw_ipc::BUILD_IDENTITY`: `RBW_BUILD_ID` at compile time, else the package version (LA-217).
+- Conformance binaries (D14): `rbw-launcher-conformance` and `rbw-edge-conformance`, with the table
+  `conformance/conformance-mode.toml`. Built rows: CM-001 client name (a profile file beside the binary), CM-002 edge
+  binary, CM-003 node environment, CM-004 reported version, CM-005 mainnet refused, CM-006 banner, CM-010
+  `connect=0`, CM-013 `-maxmempool`, CM-014 `-acceptnonstdtxn`. Pending: CM-011 `-addnode`, CM-012 `-blocksdir`,
+  CM-020 the node's log, CM-021 wallet log lines. The test `the_table_is_the_hooks_and_the_hooks_are_the_table` ties
+  the table to the hooks; a row about an option names it, and the hook answers for the built ones alone.
+- Separation: `tools/check-conformance-separation.py` in the gate: 9 markers absent from both product binaries and
+  present in the conformance ones, and the product's sources read no environment variable but the known ones. It reads
+  debug builds; the source check is a regular expression.
+- Tests: `crates/rbw-launcher/tests/edge/cases.rs` runs against the product and against the conformance build (each has
+  a `build` module with what its rows show); `crates/rbw-launcher/tests/node.rs` is the product's alone, with the edge
+  beside it and no listener.
+- Not run: the real `rbitcoin-node`, Core's Python tests (the first lab run, `conformance/harness/lab_gate.sh`). The
+  framework waits 60 s for an exit (risk E6).

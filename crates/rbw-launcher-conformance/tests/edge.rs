@@ -36,6 +36,8 @@ mod build {
     pub const BAD_PROFILE: Option<&str> = Some(
         "The file rbw-conformance-client-name beside the launcher must hold one line, Bitcoin Core or rbitcoin-wallet",
     );
+    /// CM-010: the framework's `connect=0` is accepted.
+    pub const CONNECT_0_REFUSED: Option<&str> = None;
 }
 
 #[path = "../../rbw-launcher/tests/edge/cases.rs"]

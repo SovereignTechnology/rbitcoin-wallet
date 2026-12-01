@@ -16,6 +16,8 @@
 #   hook         the method of that binary's Hooks trait that does it: crates/rbw-launcher-core/src/hooks.rs
 #                for rbw-launcher-conformance, crates/rbw-edge-core/src/lib.rs for rbw-edge-conformance. Empty
 #                only for a pending row whose hook does not exist yet.
+#   option       for a row about an option: its name. The hook answers option by option (LA-144), so every row of
+#                conformance_verdicts has one, and no other row does.
 #   status       "built": the hook is overridden in the binary (crates/rbw-*-conformance/src/).
 #                "pending": not built yet; `step` names the step of docs/m0-plan.md that builds it, and the
 #                binary does not override the hook for it yet.
@@ -23,7 +25,8 @@
 #
 # The test `the_table_is_the_hooks_and_the_hooks_are_the_table` in crates/rbw-launcher-conformance/src/main.rs
 # holds the table and the binaries together: every overridden hook has a built row, every row names a hook of
-# its binary's trait, and no pending row's hook is overridden.
+# its binary's trait, no pending row's hook is overridden, and conformance_verdicts answers for the options of the
+# built rows alone.
 
 [[row]]
 id = "CM-001"
@@ -95,13 +98,13 @@ status = "built"
 id = "CM-010"
 difference = "-noconnect and connect=0"
 product = "refused"
-conformance = "no_seeds=1 on the node (a fresh data directory has no peers file)"
+conformance = "no connect line, and no_seeds=1 on the node unless dnsseed=0 gives it already (a fresh data directory has no peers file)"
 needed_by = "every test: the framework writes connect=0 into each bitcoin.conf (core:test/functional/test_framework/util.py:556-557)"
 why = "decision D21 of spec/07: the node has no switch that makes it dial nobody, it still dials from its peers file, and an approximation would change who the node talks to"
 binary = "rbw-launcher-conformance"
 hook = "conformance_verdicts"
-status = "pending"
-step = "S22"
+option = "-connect"
+status = "built"
 
 [[row]]
 id = "CM-011"
@@ -112,8 +115,9 @@ needed_by = "feature_config_args.py; rbitcoin's adapter maps it the same way (rb
 why = "decision D21 of spec/07: additive peers have no node key, and the node's connect is exclusive"
 binary = "rbw-launcher-conformance"
 hook = "conformance_verdicts"
+option = "-addnode"
 status = "pending"
-step = "S22"
+step = "S26"
 
 [[row]]
 id = "CM-012"
@@ -124,8 +128,9 @@ needed_by = "feature_filelock.py:36-38, feature_blocksdir.py"
 why = "the node has no block files (spec/07 section 3)"
 binary = "rbw-launcher-conformance"
 hook = "conformance_verdicts"
+option = "-blocksdir"
 status = "pending"
-step = "S22"
+step = "S26"
 
 [[row]]
 id = "CM-013"
@@ -136,20 +141,20 @@ needed_by = "mempool_limit.py:72, :110, :186, :265, which read maxmempool of get
 why = "spec/07 section 3 maps the option to the node's own budget of n x 1,000,000 weight units"
 binary = "rbw-launcher-conformance"
 hook = "conformance_verdicts"
-status = "pending"
-step = "S22"
+option = "-maxmempool"
+status = "built"
 
 [[row]]
 id = "CM-014"
 difference = "-acceptnonstdtxn"
 product = "refused"
-conformance = "accepted, no effect"
+conformance = "accepted, no effect: one [warning] line in debug.log"
 needed_by = "the tests that pass it, such as feature_cltv.py, feature_segwit.py, mempool_truc.py and p2p_segwit.py; rbitcoin's adapter ignores it (rbitcoin:scripts/core-functional/bitcoind:162-242, as spec/07 section 8 cites it)"
 why = "the node has no such switch (spec/07 section 3)"
 binary = "rbw-launcher-conformance"
 hook = "conformance_verdicts"
-status = "pending"
-step = "S22"
+option = "-acceptnonstdtxn"
+status = "built"
 
 [[row]]
 id = "CM-020"

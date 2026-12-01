@@ -270,6 +270,7 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
 |---|---|---|
 | `-rbwmode=managed\|sidecar` | both | default `managed` |
 | `-rbwnodebin=<path>` | managed | the node binary; default `rbitcoin-node` beside the launcher executable. `PATH` is never searched |
+| `-rbwedgebin=<path>` | both | the edge binary; default `rbw-edge` beside the launcher executable (LA-209). `PATH` is never searched |
 | `-rbwnoderpcport=<port>` | managed | also open the node's TCP RPC on `127.0.0.1:<port>` for node-only clients |
 | `-rbwnode-<key>=<value>` | managed | one rbitcoin conf key from the versioned table (§4); registered only for keys the detected node version has |
 | `-rbwnoderpc=unix:<path>\|<ip>:<port>` | sidecar | where the node's RPC is |
@@ -279,10 +280,10 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
 | `-rbwforcejournal=<wallet>` | both | open this wallet although its `wallet.dat-journal` exists and is not ours, after the operator has confirmed no other program has it open (`05-wallet-file-format.md` WF-171). One wallet per use; never a default |
 | `-rbwallownetfs` | both | accept wallets on network and FUSE filesystems, where the lock test cannot see another host (`05-wallet-file-format.md` WF-174). Needed in Kata guests, whose shared directories are virtiofs |
 
-As built at step S10 of `docs/m0-plan.md`, two of these exist: `-rbwnodebin` and `-rbwnoderpcport`. Both are
-registered hidden, so that `-help` and `-help-debug` stay Core's texts until the help has its `-rbw` group
-(LA-002; §3.9), and both follow Core's precedence like any other option (LA-020). The others are not
-registered yet: on the command line they are `Invalid parameter`, in a configuration file an unknown key
+As built at steps S10 and S14 of `docs/m0-plan.md`, three of these exist: `-rbwnodebin`, `-rbwnoderpcport` and
+`-rbwedgebin`. All are registered hidden, so that `-help` and `-help-debug` stay Core's texts until the help has
+its `-rbw` group (LA-002; §3.9), and all follow Core's precedence like any other option (LA-020). The others are
+not registered yet: on the command line they are `Invalid parameter`, in a configuration file an unknown key
 (LA-022).
 
 - `-rbwnodebin`: the default is `rbitcoin-node` in the directory of the launcher's own executable as
@@ -290,6 +291,8 @@ registered yet: on the command line they are `Invalid parameter`, in a configura
   a symbolic link (LA-012), the node is looked for beside the file, not beside the link. A relative value is
   taken against the current directory, as `-datadir` is. An empty or negated value is the init error
   `-rbwnodebin must be the path of the rbitcoin-node binary`.
+- `-rbwedgebin`: found and read the same way, with the name `rbw-edge`, and `rbw-edge-conformance` in the
+  conformance build (§8). An empty or negated value is `-rbwedgebin must be the path of the rbw-edge binary`.
 - `-rbwnoderpcport`: a port from 1 to 65535, in digits only. Anything else is Core's text for a bad port,
   `Invalid port specified in -rbwnoderpcport: '<value>'` (`core:src/common/messages.cpp:150`). A negated
   option is the option left out. The address is test-bound before the node starts (LA-072).
@@ -626,17 +629,17 @@ named closes it; "open" names no step, "none" says why no step is owed.
 | Which error is reported first | The first refused or invalid value in table order, which is the order Core registers the options (LA-041). Core reports the first error it meets in its own order: `AppInitParameterInteraction` (`core:src/init.cpp:949-1228`), then `CheckHostPortOptions` (`:1600`, the checks `:1288-1335`), then `AppInitMain` (`-onlynet` `:1604-1622`, `-asmap` `:1662-1680`, `-uacomment` `:1732-1742`, the proxies `:1755-1859`, `-externalip` `:1861-1867`, the binds `:2225-2249`). A start with two bad values can name another one than Core, and a Core warning of an option earlier in the table than the failing one is still given where Core would have stopped first | open |
 | The place of the wallet's parameter interaction lines | Logged with the other `parameter interaction:` lines, right after the version line, where Core logs them later, from `AppInitParameterInteraction` (LA-047) | none: the values are Core's |
 | Core's error for `-forcednsseed=1` with `-dnsseed=0` | Accepted, with LA-041's warning for `-forcednsseed=1`. Core's error `Cannot set -forcednsseed to true when setting -dnsseed to false.` (`core:src/init.cpp:1041-1044`) is not ported; `-dnsseed=0` includes the one parameter interaction makes for `-connect` (`core:src/init.cpp:807-812`) | open |
-| The port checks of `-rpcport` and `-rpcbind` | Not made by the option table: `-rpcport` is one of `CheckHostPortOptions`'s two port options and `-rpcbind` one of its host and port options (`core:src/init.cpp:1289-1299`, `:1307`), and both are the edge's, emulated (§3.7) | S14 (the join step) |
+| The place of the port checks of `-rpcport` and `-rpcbind` | Made by the launcher when it makes the edge's configuration, before any child is started (§10b), and not by the option table: they come after every refused or invalid option of §3, where Core makes them in `CheckHostPortOptions` (`core:src/init.cpp:1289-1299`, `:1307`) | open (with the first row) |
 | The warning for more than one onion bind | `More than one onion bind address is provided. Using %s for the automatically created Tor onion service.` (`core:src/init.cpp:2281-2285`) is never given: a second `=onion` bind is refused (§3.3, `-bind`) | none: the case is refused |
 | Core's mainnet error for `-vbparams` | A well-formed value is refused with LA-041's text, where Core says `The -vbparams option may not be used on mainnet.` (`core:src/init.cpp:1190-1191`) | open |
 | D12's startup lines | Not logged: the Core defaults the node does not apply (`-natpmp=1`, `-listenonion=1`) and the one it cannot honour (`-txindex=0`) are not named at start. Only an explicit `-natpmp=1` or `-txindex=0` gets LA-041's warning | open |
 | A Tor control port that does not answer | `-torcontrol`, or an explicit `-listenonion=1`, writes `tor_control`, and a node that cannot connect to it or authenticate ends its start (§4.1, then LA-068). Core logs and retries in the background (`core:src/torcontrol.cpp:710-725`) | open |
-| Daemon mode: `-daemon`, `-daemonwait` (LA-003) | Accepted and ignored: the launcher stays in the foreground and probes no lock. The one effect is Core's own, `-printtoconsole` then defaults to 0 | S14 |
+| Daemon mode: `-daemon`, `-daemonwait` (LA-003) | Accepted and ignored: the launcher stays in the foreground and probes no lock. The one effect is Core's own, `-printtoconsole` then defaults to 0. Step S14 left it out | open |
 | Rate limiting (`-logratelimit`) | Nothing is rate-limited. `-logratelimit=0` logs Core's `Log rate limiting disabled` (`core:src/init.cpp:1550-1557`) | open |
 | Lines kept before the log file is open | Capped as in Core at 1,000,000, with Core's `Early logging buffer overflowed, %d log lines discarded.`, but a line counts as its message bytes plus 64 where Core counts the memory of the entry (`core:src/logging.cpp:378-383`, `:444-461`) | open |
 | The `libevent` category of `-debug` | Accepted, without Core's deprecation warning (§3.8) | open |
 | Mock time in log lines (`-mocktime`) | Core appends ` (mocktime: %s)` to the timestamp (`core:src/logging.cpp:322-324`); the launcher's clock is never mocked and its lines show none | open |
-| The help text of LA-002 | No `-rbw` group and no bracketed notes. Since step S10 `-rbwnodebin` and `-rbwnoderpcport` are registered, hidden; the other options of §2.4 are not (an `-rbw*` option other than these two is `Invalid parameter`). The help is Core's, byte for byte but for the two lines that name the client, its lines 1 and 3 (`core:src/bitcoind.cpp:141`, `:152`). The group needs a category of our own in `rbw-args`, whose categories are Core's | open (the group, the other options, and the bracketed notes, which step S22 did not add) |
+| The help text of LA-002 | No `-rbw` group and no bracketed notes. Since steps S10 and S14 `-rbwnodebin`, `-rbwnoderpcport` and `-rbwedgebin` are registered, hidden; the other options of §2.4 are not (an `-rbw*` option other than these three is `Invalid parameter`). The help is Core's, byte for byte but for the two lines that name the client, its lines 1 and 3 (`core:src/bitcoind.cpp:141`, `:152`). The group needs a category of our own in `rbw-args`, whose categories are Core's | open (the group, the other options, and the bracketed notes, which step S22 did not add) |
 | The thread name in log lines (`-logthreadnames`) | Core names its main thread `init` and renames it `shutoff` when `Shutdown` begins (`core:src/bitcoind.cpp:277`, `core:src/init.cpp:321`, `core:src/logging.cpp:420`). The launcher prints `[init]` on every line, the shutdown lines included | open |
 
 ## 4. The node side and managed mode
@@ -1034,16 +1037,22 @@ instead (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:146-148`).
 ## 8. Conformance mode
 
 Core's framework is pointed at `rbw-launcher-conformance` through `BITCOIND`
-(`core:test/functional/test_framework/util.py:332-357`), with `CLIENT_NAME` in `config.ini` set to ours (D1),
-and the stock Core `bitcoin-cli` as `BITCOINCLI`. rbitcoin's own adapter is the evidence of what the node needs
+(`core:test/functional/test_framework/util.py:332-357`), with `CLIENT_NAME` in `config.ini` set to ours (D1; per
+test profile by decision D8 of `docs/m0-plan.md`, the first row below), and the stock Core `bitcoin-cli` as
+`BITCOINCLI`. An installation for a test run is one directory with the conformance launcher under the name
+`bitcoind`, the stock `rbitcoin-node` and `rbw-edge-conformance`. The rows are those of
+`conformance/conformance-mode.toml`, which says which are built. rbitcoin's own adapter is the evidence of what the node needs
 under test (`rbitcoin:scripts/core-functional/bitcoind`, `rbitcoin:docs/core-functional.md:40-104`).
 
 | Difference | Product | Conformance | Needed by / why |
 |---|---|---|---|
+| `CLIENT_NAME` | `rbitcoin-wallet` (D1) | the one the file `rbw-conformance-client-name` beside the binary holds, `Bitcoin Core` or `rbitcoin-wallet`; without the file ours; any other content is an init error. A file and not a variable: the framework keeps the name in `config.ini`, which it does not hand to `bitcoind`, and neither build reads an environment variable more than the product does | `core:test/functional/interface_bitcoin_cli.py:439-442`: the stock client names itself |
+| Edge binary | `rbw-edge` | `rbw-edge-conformance` | each build starts the edge of its own kind (LA-140) |
+| The version the node reports | 190000, the node's (D7 of `docs/m0-plan.md`) | 320100: `rpc_client_version=320100` in the node's conf | stock `bitcoin-cli -netinfo` refuses less than 209900 (`core:src/bitcoin-cli.cpp:518-519`) |
 | Node environment | scrubbed (LA-062) | `RBITCOIN_RPC_WAIT_TIP_IDLE=1`, `RBITCOIN_RPC_PACKAGE_DIALECT=1` | `04` CS-065; `rbitcoin:docs/core-functional.md:66-71`, `:92-100` |
 | Node log | `rbitcoin/node.log` | node lines plus the mapped Core needles of rbitcoin's `debuglog_map.toml` appended to `debug.log` | tests that grep `debug.log` (`rbitcoin:docs/core-functional.md:286-296`) |
 | Wallet log lines with addresses | never (`06` SE-001) | Core-format lines | `06` SE-002 |
-| `-noconnect` / `connect=0` | refused (D21): the node has no key that makes it dial nobody, and without `connect` lines it dials the addresses of its `peers` file (§4.1) | no `connect` line and `no_seeds=1`, which `dnsseed=0` writes already when parameter interaction has turned `-dnsseed` off (`core:src/init.cpp:807-812`). Acceptable in a lab: a test's datadirs start empty, so the `peers` file holds only addresses the test's own nodes gave, all on loopback, and nothing is dialled outside the machine. A test that counts its peers after a restart may still see a connection Core would not make (`probe:node-noseeds-peersfile`). Answered through `Hooks::conformance_verdicts` (LA-144) | every functional test: `write_config` writes `connect=0` into every node's `bitcoin.conf` unless the test passes `disable_autoconnect=False` (`core:test/functional/test_framework/util.py:520`, `:556-557`) |
+| `-noconnect` / `connect=0` | refused (D21): the node has no key that makes it dial nobody, and without `connect` lines it dials the addresses of its `peers` file (§4.1) | no `connect` line and `no_seeds=1`, which `dnsseed=0` writes already when parameter interaction has turned `-dnsseed` off (`core:src/init.cpp:807-812`). Acceptable in a lab: a test's datadirs start empty, so the `peers` file holds only addresses the test's own nodes gave, all on loopback, and nothing is dialled outside the machine. A test that counts its peers after a restart may still see a connection Core would not make (`probe:node-noseeds-peersfile`). Answered through `Hooks::conformance_verdicts` (LA-144; built at step S14) | every functional test: `write_config` writes `connect=0` into every node's `bitcoin.conf` unless the test passes `disable_autoconnect=False` (`core:test/functional/test_framework/util.py:520`, `:556-557`) |
 | `-addnode` | refused | `connect` | the adapter does the same (`rbitcoin:scripts/core-functional/bitcoind:810-815`) |
 | `-blocksdir` | refused | existence check (Core's text) and `blocks/.lock` only | `core:test/functional/feature_filelock.py:36-38`, `feature_blocksdir.py` |
 | `-maxmempool=n` | `mempool_size_mb = n` | `4 x n` | the reported `maxmempool` equals Core's (`rbitcoin:docs/core-functional.md:77-78`) |
@@ -1066,8 +1075,8 @@ under test (`rbitcoin:scripts/core-functional/bitcoind`, `rbitcoin:docs/core-fun
   for that option, or `None` to keep them. The release build keeps the default, `None` for every option (LA-140).
   The launcher calls it at every start for every option of §3, in table order, after parameter interaction and
   after the product's verdicts are made (`evaluate_with`), so a row may start from what the product found. The
-  conformance binary (S14) answers for its rows this way; the example `crates/rbw-launcher/examples/conformance-rows.rs`
-  answers for the `connect=0` row only, for the launcher's own tests. *Verified by:* `probe:no-conformance-in-release`,
+  conformance binary answers this way for `-connect`, `-maxmempool` and `-acceptnonstdtxn`; `-addnode` and
+  `-blocksdir` are still refused there as in the product. *Verified by:* `probe:no-conformance-in-release`,
   `differential`.
 
 ## 9. `bitcoin-cli` compatibility
@@ -1212,7 +1221,9 @@ and the table of messages. Here: what the launcher does with it, and in which or
   `edge_config`, in which the bind addresses and the `-rpcallowip` subnets are already resolved: the launcher
   itself writes Core's warnings and errors about those options (`01` TR-001, TR-002); (4) the launcher waits for
   `listeners_bound` or `init_error`. On `listeners_bound` it writes the cookie (LA-212). On `init_error` it
-  prints `Error: <text>` on stderr, logs it, shuts down per LA-010 and exits 1 (LA-008, LA-011); the edge's text
+  prints `Error: <text>` on stderr, logs it, shuts down per LA-010 and exits 1 (LA-008, LA-011); the edge exits
+  as soon as it has sent it, so the launcher MUST read what is left in the channel before it takes the exit for an
+  unexpected one; the edge's text
   is the one Core shows its user, `Unable to start HTTP server. See debug log for details.`, and the reason is in
   the edge's log lines (`01` TR-001). Afterwards `node_serving` is logged (LA-067), `stop_requested` starts
   LA-010 (LA-009), and `warning` becomes one `debug.log` line at warning level with nothing on stderr (LA-007,
@@ -1236,8 +1247,9 @@ and the table of messages. Here: what the launcher does with it, and in which or
   the launcher deletes the file only if this run wrote it, which is Core's rule
   (`core:src/rpc/request.cpp:103`, `:144`, `:169-179`; `core:src/rpc/server.cpp:667-677`). The other credentials
   cross already salted: the launcher turns the `-rpcuser`/`-rpcpassword` pair into a (user, salt, hash) entry
-  itself (`01` TR-024), so that its plain text never leaves the launcher. Where `01` TR-023 says that the edge
-  writes the cookie, this requirement says who does. *Verified by:* `test/functional/rpc_users.py`,
+  itself (`01` TR-024), so that its plain text never leaves the launcher. The file is known by its open descriptor: a device and
+  inode number alone can be given out again as soon as the file is unlinked, so a cookie that another process put
+  in its place could look like ours. *Verified by:* `test/functional/rpc_users.py`,
   `probe:core-signal-shutdown` (no `.cookie` is left).
 - **LA-213** The launcher stops a child by sending `shutdown` and waiting for its exit. The end of a child's
   control channel MUST be handled as that child's exit: expected after `shutdown`, and otherwise an unexpected
@@ -1286,14 +1298,11 @@ and the table of messages. Here: what the launcher does with it, and in which or
   `docs/m0-plan.md`).
 - **LA-217** **The build identity.** The build identity in `hello` (`06` SE-018) MUST come from one place for the
   launcher and for every child, so that two binaries carry the same one exactly when they were built together.
-  Today it is the workspace's package version, which the edge takes from its own crate
-  (`rbw_edge_core::BUILD_IDENTITY`): every build of one version has the same identity, so the check tells
-  versions apart and not builds, and nothing yet makes the launcher use the same constant. Better, and to be
-  settled by the step that builds the launcher's side of the channel: one constant in `rbw-ipc`, which every
-  binary links, set when the binaries are built to the commit id of the source tree, which the release build
-  passes in and the compiler reads (the package version when nothing is passed). That value differs between
-  commits, is the same in every binary of one build, and leaves the build reproducible (`06` SE-064), which a
-  time stamp or a random value would not. *Verified by:* the launcher's spawn tests.
+  It is one constant in `rbw-ipc`, which every binary links (`rbw_ipc::BUILD_IDENTITY`, step S14): the value of
+  `RBW_BUILD_ID` when the binaries are compiled, and the workspace's package version when it is not set. A release
+  build MUST set it to the commit id of the source tree; without it the check tells versions apart and not builds.
+  That value differs between commits, is the same in every binary of one build, and leaves the build reproducible
+  (`06` SE-064), which a time stamp or a random value would not. *Verified by:* the launcher's spawn tests.
 
 **Not settled.** A child may need socket pairs to other children: from M0b the edge with `rbw-util`, and
 `rbw-util` with `rbw-chain`; from M1 each wallet process with the edge and with `rbw-chain` (`06` SE-011,
@@ -1442,7 +1451,7 @@ environment value: list environment variable names only.
 | `control-channel-stdin` | start our launcher; for each child of ours `ls -l /proc/<pid>/fd`: 0 is a socket, 1 is `/dev/null` or closed, 2 is a pipe, and nothing else is there that the launcher had open | LA-209, `06` SE-016 |
 | `no-exec-outside-launcher` | trace `execve` of every process in the tree during the full functional run (`strace -f -e trace=execve`) | LA-120 |
 | `broker-fuzz` | fuzz the broker socket's message decoder | LA-121 |
-| `no-conformance-in-release` | `strings` and symbols of the release binary contain none of §8's markers; it accepts no conformance switch | LA-140 |
+| `no-conformance-in-release` | `strings` and symbols of the release binary contain none of §8's markers; it accepts no conformance switch. Since step S14 the gate checks this on debug builds (`tools/check-conformance-separation.py`, with the dependency budgets of `tools/check-deps.sh`); a check of the release binaries themselves is still owed | LA-140 |
 
 ## Unverified
 

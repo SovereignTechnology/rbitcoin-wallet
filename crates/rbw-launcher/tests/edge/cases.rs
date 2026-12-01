@@ -37,8 +37,8 @@ use rbw_testkit::{
 use rustix::process::{Pid, Signal, kill_process};
 
 use crate::build::{
-    BAD_PROFILE, BANNER, EDGE_EXAMPLE, EDGE_NAME, LAUNCHER, MAINNET_REFUSED, NODE_CONF_EXTRA,
-    NODE_ENVIRONMENT, PROFILE,
+    BAD_PROFILE, BANNER, CONNECT_0_REFUSED, EDGE_EXAMPLE, EDGE_NAME, LAUNCHER, MAINNET_REFUSED,
+    NODE_CONF_EXTRA, NODE_ENVIRONMENT, PROFILE,
 };
 
 const CLIENT: &str = "rbitcoin-wallet";
@@ -78,13 +78,35 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
         .any(|window| window == needle)
 }
 
-/// A port nobody listens on now: the kernel's pick, released at once.
+/// A TCP port nothing listens on, for a listener the launcher is to test-bind a moment later. It is
+/// taken from below the range the kernel hands out by itself, so that no other test's listener on a
+/// port of the kernel's choosing (every fake node has one) can get it in between, and each call gives
+/// another one. Where that range cannot be read or leaves no room, it is the kernel's pick, let go of
+/// again.
 fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+    let range = fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range").unwrap_or_default();
+    let lowest_ephemeral: u16 = range
+        .split_whitespace()
+        .next()
+        .and_then(|low| low.parse().ok())
+        .unwrap_or(0);
+    const FIRST: u16 = 12_000;
+    if let Some(room) = lowest_ephemeral
+        .checked_sub(FIRST)
+        .filter(|room| *room > 2_000)
+    {
+        let start = u16::try_from(std::process::id() % u32::from(room)).unwrap_or(0);
+        for _ in 0..room {
+            let step = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let port = FIRST + (start.wrapping_add(step) % room);
+            if TcpListener::bind(("0.0.0.0", port)).is_ok() {
+                return port;
+            }
+        }
+    }
+    let listener = TcpListener::bind("0.0.0.0:0").unwrap();
+    listener.local_addr().unwrap().port()
 }
 
 /// Whether `pid` is still the process whose command line holds `marker`.
@@ -474,13 +496,17 @@ impl Sandbox {
 
     /// Starts `program` with exactly `args`, its environment empty but for `HOME`.
     fn spawn(&self, program: &Path, args: &[String], port: u16) -> Running {
+        self.spawn_in(self.net(), program, args, port)
+    }
+
+    /// [`Self::spawn`] with another chain's data directory, `net`, for what the launcher leaves there.
+    fn spawn_in(&self, net: PathBuf, program: &Path, args: &[String], port: u16) -> Running {
         let n = self.starts.get() + 1;
         self.starts.set(n);
         let (out, err) = (
             self.tmp.join(format!("launcher-{n}.out")),
             self.tmp.join(format!("launcher-{n}.err")),
         );
-        let net = self.net();
         let logged_before = fs::read(net.join("debug.log")).map_or(0, |log| log.len());
         let child = Command::new(program)
             .args(args)
@@ -1392,4 +1418,231 @@ fn mainnet_is_refused_by_the_conformance_build_only() {
             .join(STARTED_FILE_NAME)
             .exists()
     );
+}
+
+// ------------------------------------------------------------- the start Core's test framework makes
+
+/// What Core's test framework writes into `bitcoin.conf` for a node on regtest: `write_config`
+/// (`core:test/functional/test_framework/util.py:520-575`), then the lines of `extra_conf`
+/// (`append_config`, `:598-601`).
+fn framework_conf(p2p: u16, rpc: u16, disable_autoconnect: bool, extra_conf: &[&str]) -> String {
+    let mut conf = format!(
+        "regtest=1\n[regtest]\nport={p2p}\nrpcport={rpc}\nrpcservertimeout=99000\nrpcdoccheck=1\nrpcthreads=2\nfallbackfee=0.0002\nserver=1\nkeypool=1\ndiscover=0\ndnsseed=0\nfixedseeds=0\nlistenonion=0\npeertimeout=999999999\nprinttoconsole=0\nnatpmp=0\nshrinkdebugfile=0\nunsafesqlitesync=1\n"
+    );
+    if disable_autoconnect {
+        conf.push_str("connect=0\n");
+    }
+    let par = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(2);
+    conf.push_str(&format!(
+        "maxconnections=76\npar={par}\nprevoutfetchthreads=1\n"
+    ));
+    for option in extra_conf {
+        conf.push_str(&format!("{option}\n"));
+    }
+    conf
+}
+
+/// The command line Core's test framework starts node `n` with, after the program:
+/// `TestNode.__init__` (`core:test/functional/test_framework/test_node.py:143-183`), then what
+/// `TestNode.start` adds when no `-bind` is given (`:255-261`).
+fn framework_argv(
+    datadir: &Path,
+    n: u16,
+    uses_wallet: bool,
+    v2: bool,
+    binds: &[String],
+) -> Vec<String> {
+    let mut argv = vec![
+        format!("-datadir={}", datadir.display()),
+        "-logtimemicros".to_owned(),
+        "-debug".to_owned(),
+        "-debugexclude=leveldb".to_owned(),
+        "-debugexclude=rand".to_owned(),
+        format!("-uacomment=testnode{n}"),
+    ];
+    if !uses_wallet {
+        argv.push("-disablewallet".to_owned());
+    }
+    for logging in [
+        "-logthreadnames",
+        "-logsourcelocations",
+        "-loglevel=trace",
+        "-nologratelimit",
+    ] {
+        argv.push(logging.to_owned());
+    }
+    argv.push(format!("-v2transport={}", u8::from(v2)));
+    argv.extend_from_slice(binds);
+    argv
+}
+
+/// The first line of `rbw-node.conf`.
+const CONF_HEADER: &str = "# The configuration of rbitcoin-node, written by the launcher at every start. Changes made here are lost.\n";
+
+/// The lines of `rbw-node.conf` between the launcher's own four and this build's own.
+fn mapped_lines(net: &Path) -> Vec<String> {
+    let conf = read(&net.join("rbw-node.conf"));
+    let own = format!(
+        "{CONF_HEADER}datadir={}\nnetwork=regtest\nrpc=1\nhealth_listen=127.0.0.1:0\n",
+        net.join("rbitcoin").display()
+    );
+    let mapped = conf
+        .strip_prefix(&own)
+        .unwrap_or_else(|| panic!("the conf does not start with the launcher's keys:\n{conf}"));
+    let mut lines: Vec<String> = mapped.lines().map(str::to_owned).collect();
+    let extra = lines.split_off(lines.len().checked_sub(NODE_CONF_EXTRA.len()).unwrap());
+    assert_eq!(extra, NODE_CONF_EXTRA, "{conf}");
+    lines
+}
+
+/// The start of Core's test framework, with exactly its `bitcoin.conf` and its command line, and its first
+/// calls. The launcher stands beside the node and the edge under the name `bitcoind`, as the framework
+/// finds it. The product refuses one line of it, `connect=0` (spec/07 decision D21), and is up without
+/// it (`disable_autoconnect=False`, `core:test/functional/test_framework/util.py:556`); the conformance
+/// build (CM-010) takes all of it.
+#[test]
+fn the_frameworks_default_start_is_served_but_for_connect_0_in_the_product() {
+    let sandbox = Sandbox::new("framework");
+    let bin = sandbox.exec.join("bin");
+    let bitcoind = bin.join("bitcoind");
+    fs::hard_link(LAUNCHER, &bitcoind).unwrap();
+    fs::hard_link(edge_bin(), bin.join(EDGE_NAME)).unwrap();
+    let datadir = |n: u16| sandbox.tmp.join(format!("node{n}"));
+    let ports: Vec<(u16, u16, u16)> = (0..2)
+        .map(|_| (free_port(), free_port(), free_port()))
+        .collect();
+    let start = |n: u16, conf: &str, argv: &[String]| -> Running {
+        let net = datadir(n).join("regtest");
+        fs::create_dir_all(&net).unwrap();
+        fs::write(datadir(n).join("bitcoin.conf"), conf).unwrap();
+        // An earlier node's file would give this start that node's pid.
+        let _ = fs::remove_file(net.join("rbitcoin").join(STARTED_FILE_NAME));
+        NodeScript::default()
+            .on("getblockcount", Answer::result("0"))
+            .write_to(&net.join("rbitcoin"))
+            .unwrap();
+        sandbox.spawn_in(net, &bitcoind, argv, ports[usize::from(n)].1)
+    };
+    // What the framework's options become, for node `n` with the binds a test's default gives it:
+    // `bind=127.0.0.1` in the file (`bind_to_localhost_only`, test_framework.py:443-444), or the two
+    // `-bind` arguments of `TestNode.start`.
+    let expected = |n: u16, localhost_only: bool| -> Vec<String> {
+        let (p2p, _, tor) = ports[usize::from(n)];
+        let mut lines = if localhost_only {
+            vec![format!("listen=127.0.0.1:{p2p}")]
+        } else {
+            vec![
+                format!("listen=0.0.0.0:{p2p}"),
+                format!("listen=127.0.0.1:{tor}=onion"),
+            ]
+        };
+        lines.extend([
+            "no_discover=1".to_owned(),
+            "no_seeds=1".to_owned(),
+            "max_inbound=65".to_owned(),
+            "peer_timeout=999999999".to_owned(),
+            format!("ua_comment=testnode{n}"),
+        ]);
+        lines
+    };
+    // The framework's wait for the RPC server: the cookie of `<datadir>/regtest`, then `getblockcount`
+    // (`core:test/functional/test_framework/test_node.py:321-375`).
+    let served = |launcher: &mut Running| {
+        launcher.wait_ready();
+        let auth = cookie(&launcher.net);
+        let (status, body) = call(launcher.port, (&auth.0, &auth.1), "getblockcount");
+        assert_eq!(
+            (status, body.as_str()),
+            (200, "{\"result\":0,\"error\":null,\"id\":1}\n")
+        );
+    };
+
+    // `connect=0`: refused before anything is started, or taken.
+    let (p2p, rpc, _) = ports[0];
+    let conf = framework_conf(p2p, rpc, true, &["bind=127.0.0.1"]);
+    let argv = framework_argv(&datadir(0), 0, false, false, &[]);
+    if let Some(text) = CONNECT_0_REFUSED {
+        let mut launcher = start(0, &conf, &argv);
+        launcher
+            .wait_exit()
+            .failed_with(&format!("Error: {text}\n"));
+        let node_dir = datadir(0).join("regtest/rbitcoin");
+        assert!(!node_dir.join(STARTED_FILE_NAME).exists());
+    }
+    let autoconnect = CONNECT_0_REFUSED.is_none();
+
+    // Node 0 and node 1 side by side, as the framework runs them, one bound by the file and one by the
+    // command line, with and without the wallet, with `-v2transport=0` and `=1`.
+    let mut running = Vec::new();
+    for (n, localhost_only, uses_wallet, v2) in [(0u16, true, false, false), (1, false, true, true)]
+    {
+        let (p2p, rpc, tor) = ports[usize::from(n)];
+        let (extra_conf, binds): (&[&str], Vec<String>) = if localhost_only {
+            (&["bind=127.0.0.1"], Vec::new())
+        } else {
+            let binds = vec![
+                format!("-bind=0.0.0.0:{p2p}"),
+                format!("-bind=127.0.0.1:{tor}=onion"),
+            ];
+            (&[], binds)
+        };
+        let conf = framework_conf(p2p, rpc, autoconnect, extra_conf);
+        let argv = framework_argv(&datadir(n), n, uses_wallet, v2, &binds);
+        let mut launcher = start(n, &conf, &argv);
+        served(&mut launcher);
+        assert_eq!(
+            mapped_lines(&launcher.net),
+            expected(n, localhost_only),
+            "node {n}"
+        );
+        let log = launcher.log();
+        // LA-026, and decision D9: what has no effect on this node is said in the log, never on stderr.
+        assert!(
+            log.contains("parameter interaction: -bind set -> setting -listen=1\n"),
+            "{log}"
+        );
+        assert_eq!(
+            log.contains("[warning] -v2transport=0 has no effect with rbitcoin-node\n"),
+            !v2,
+            "{log}"
+        );
+        assert!(
+            log.contains(
+                "[warning] -dnsseed=0: the node's no_seeds also turns its fixed seeds off\n"
+            ),
+            "{log}"
+        );
+        assert!(!log.contains("-natpmp=0 has no effect"), "{log}");
+        running.push(launcher);
+    }
+    // The framework's stop: the `stop` call, exit status 0 and nothing on stderr
+    // (`core:test/functional/test_framework/test_node.py:493-545`).
+    for mut launcher in running {
+        let auth = cookie(&launcher.net);
+        assert_eq!(call(launcher.port, (&auth.0, &auth.1), "stop").0, 200);
+        launcher.wait_exit().stopped_cleanly();
+    }
+    // The other two pairings, on node 0's data directory again.
+    for (uses_wallet, v2) in [(false, true), (true, false)] {
+        let conf = framework_conf(p2p, rpc, autoconnect, &["bind=127.0.0.1"]);
+        let argv = framework_argv(&datadir(0), 0, uses_wallet, v2, &[]);
+        let mut launcher = start(0, &conf, &argv);
+        served(&mut launcher);
+        assert_eq!(mapped_lines(&launcher.net), expected(0, true));
+        launcher.stop().stopped_cleanly();
+    }
+    // `-connect=0` beside `-listen=1`: nobody is dialled, and the node listens (core:src/init.cpp:807-814).
+    if autoconnect {
+        let port = free_port();
+        let bind = format!("-bind=127.0.0.1:{port}");
+        let mut launcher = sandbox.start(&["-connect=0", "-listen=1", &bind]);
+        launcher.wait_ready();
+        assert_eq!(
+            mapped_lines(&sandbox.net()),
+            [format!("listen=127.0.0.1:{port}"), "no_seeds=1".to_owned()]
+        );
+        launcher.stop().stopped_cleanly();
+    }
 }
