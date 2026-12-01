@@ -480,8 +480,16 @@ impl Sandbox {
     }
 
     /// The arguments of every start: this sandbox's data directory, regtest, the log in `debug.log`
-    /// only as under Core's framework, the node and the edge, and `port` for RPC.
+    /// only as under Core's framework, the node and the edge, `port` for RPC, and no P2P listener: the
+    /// launcher would test-bind regtest's default port, which all tests share (LA-072).
     fn arguments(&self, port: u16, more: &[&str]) -> Vec<String> {
+        let mut all = self.listening(port, &["-listen=0"]);
+        all.extend(more.iter().map(|arg| (*arg).to_owned()));
+        all
+    }
+
+    /// [`Self::arguments`] without `-listen=0`: for a test that says itself where the node listens.
+    fn listening(&self, port: u16, more: &[&str]) -> Vec<String> {
         let mut all = vec![
             format!("-datadir={}", self.data().display()),
             "-regtest".to_owned(),
@@ -1637,7 +1645,9 @@ fn the_frameworks_default_start_is_served_but_for_connect_0_in_the_product() {
     if autoconnect {
         let port = free_port();
         let bind = format!("-bind=127.0.0.1:{port}");
-        let mut launcher = sandbox.start(&["-connect=0", "-listen=1", &bind]);
+        let rpc = free_port();
+        let args = sandbox.listening(rpc, &["-connect=0", "-listen=1", &bind]);
+        let mut launcher = sandbox.spawn(Path::new(LAUNCHER), &args, rpc);
         launcher.wait_ready();
         assert_eq!(
             mapped_lines(&sandbox.net()),
