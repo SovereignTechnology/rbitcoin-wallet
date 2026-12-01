@@ -305,6 +305,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rbw-rpc-util"
+version = "0.0.1"
+dependencies = [
+ "rbw-coreutil",
+ "rbw-json",
+ "rbw-keys",
+ "rbw-rpc-model",
+]
+
+[[package]]
 name = "rbw-testkit"
 version = "0.0.1"
 dependencies = [
@@ -323,6 +333,7 @@ dependencies = [
  "rbw-json",
  "rbw-keys",
  "rbw-rpc-model",
+ "rbw-rpc-util",
  "rbw-worker",
  "rustix",
 ]

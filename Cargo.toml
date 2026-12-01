@@ -17,6 +17,7 @@ members = [
     "crates/rbw-launcher-core",
     "crates/rbw-nodelink",
     "crates/rbw-rpc-model",
+    "crates/rbw-rpc-util",
     "crates/rbw-testkit",
     "crates/rbw-util",
     "crates/rbw-worker",
@@ -44,6 +45,7 @@ rbw-keys = { path = "crates/rbw-keys" }
 rbw-launcher-core = { path = "crates/rbw-launcher-core" }
 rbw-nodelink = { path = "crates/rbw-nodelink" }
 rbw-rpc-model = { path = "crates/rbw-rpc-model" }
+rbw-rpc-util = { path = "crates/rbw-rpc-util" }
 rbw-testkit = { path = "crates/rbw-testkit" }
 rbw-util = { path = "crates/rbw-util" }
 rbw-worker = { path = "crates/rbw-worker" }

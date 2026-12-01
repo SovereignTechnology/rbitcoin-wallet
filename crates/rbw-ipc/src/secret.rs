@@ -10,8 +10,8 @@ use std::fmt;
 ///
 /// What this type does not do: it does not wipe its memory when dropped, and neither do the buffers a
 /// secret passes through on its way over the control channel (the frame, the JSON tree). The workspace
-/// has no `zeroize` yet and forbids `unsafe`; without one of the two a wipe is only a hint to the
-/// optimizer. A process that receives a secret holds it for its whole life anyway
+/// forbids `unsafe`, and `zeroize`, which would wipe it, is a dependency of `rbw-keys` and not of this crate.
+/// A process that receives a secret holds it for its whole life anyway
 /// (`spec/06-security.md` section 3: the edge "holds client credentials").
 #[derive(Clone)]
 pub struct Secret(Vec<u8>);

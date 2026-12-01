@@ -26,10 +26,13 @@ The contract is Core's wallet, including its file. Three facts from the crates t
   "abandoned" or "conflicted at depth N" state; Core's wallet stores exactly those states in its file (`03b`,
   `05`).
 
-- **WE-001** The engine is built on `bitcoin` (types, script, sighash, BIP158 filter matching), `secp256k1`, and
-  `miniscript` for the inner miniscript type system and satisfaction only. Descriptor parsing and printing, PSBT,
-  the wallet-transaction model and coin selection are first-party, each a crate with its own differential and
-  fuzz tests (`09`).
+- **WE-001** The engine is built on `secp256k1` and `bitcoin_hashes`, and on first-party types for keys, scripts,
+  addresses, transactions and signature hashes (`rbw-keys`, step S19 of `docs/m0-plan.md`). The first version of
+  this requirement named the `bitcoin` crate for those: 0.32 brings second versions of `bitcoin_hashes` and
+  `secp256k1` into the tree and gives neither Core's error texts nor its edge cases. `miniscript` is wanted for the
+  inner miniscript type system and satisfaction only; 12 and 13 need `bitcoin` 0.32, so step S29 decides between
+  them and a port. Descriptor parsing and printing, PSBT, the wallet-transaction model and coin selection are
+  first-party, each a crate with its own differential and fuzz tests (`09`).
 - **WE-002** Coin selection is a port of Core's algorithms and waste metric (`03b`), not a substitute with the
   same option names: the option semantics, the effective-value rules and the bounds on fees are part of T3.
 
@@ -38,13 +41,14 @@ The contract is Core's wallet, including its file. Three facts from the crates t
 | Crate | Role | May depend on |
 |---|---|---|
 | `rbw-rpc-model` | typed requests, results and error codes of every Core RPC in the matrix; serde only | `serde`, `serde_json` |
-| `rbw-descriptor` | Core's descriptor grammar: parse, the three print forms, checksum, expansion, caches, inference | `bitcoin`, `secp256k1`, `miniscript` |
-| `rbw-psbt` | PSBT v0 and v2 with Core's field set and roles | `bitcoin` |
-| `rbw-keys` | derivation, signing with Core's grinding rule, message signing, Core's wallet encryption | `bitcoin`, `secp256k1`, RustCrypto ciphers and hashes, `zeroize` |
-| `rbw-walletdb` | Core's SQLite wallet file: container, record codecs, batches, the safety rails | `rusqlite`, `bitcoin` |
-| `rbw-coinselect` | the port of Core's selection | none beyond `bitcoin` |
+| `rbw-descriptor` | Core's descriptor grammar: parse, the three print forms, checksum, expansion, caches, inference | `rbw-keys`; `miniscript` if S29 takes it |
+| `rbw-psbt` | PSBT v0 and v2 with Core's field set and roles | `rbw-keys` |
+| `rbw-keys` | scripts, addresses, transactions, signature hashes, derivation, signing with Core's grinding rule, message signing; Core's wallet encryption with M3 | `secp256k1`, `bitcoin_hashes`, `zeroize`; a cipher crate with M3 |
+| `rbw-rpc-util` | what Core's RPC methods share that needs addresses or transactions | `rbw-keys`, `rbw-json`, `rbw-rpc-model` |
+| `rbw-walletdb` | Core's SQLite wallet file: container, record codecs, batches, the safety rails | `rusqlite`, `rbw-keys` |
+| `rbw-coinselect` | the port of Core's selection | none beyond `rbw-keys` |
 | `rbw-wallet` | the engine: one `Wallet` per loaded wallet, composing the crates above | all of the above |
-| `rbw-chain` | the node client and the shared follower process (`04` §2a); the wallet-side half that applies blocks and mempool changes is part of `rbw-wallet` | `bitcoin`, `serde_json` |
+| `rbw-chain` | the node client and the shared follower process (`04` §2a); the wallet-side half that applies blocks and mempool changes is part of `rbw-wallet` | `bitcoin_hashes`, `rbw-json` |
 | `rbw-ipc` | the three local protocols: edge to wallet process, chain process to wallet process, launcher control | `serde`, `rbw-rpc-model` |
 
 - **WE-003** No crate in this table uses an async runtime. `rbw-walletd` and `rbw-chain` are threads and blocking

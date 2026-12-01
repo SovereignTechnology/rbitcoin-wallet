@@ -287,6 +287,291 @@ fn core_signmessagewithprivkey() {
     );
 }
 
+/// An argument of the wrong type (`core:src/rpc/util.cpp:655-666`): the text is in a list of what is wrong.
+fn wrong_type(refused: RpcError, text: &str) {
+    assert_eq!(refused.code, RpcErrorCode::TypeError);
+    let message = String::from_utf8(refused.message).unwrap();
+    assert!(message.contains(text), "{message}");
+}
+
+/// `core:test/functional/rpc_rawtransaction.py:252-345` (`createrawtransaction_tests`), but for what it compares with
+/// `decoderawtransaction` and with its own framework: the transactions here are the bytes BIP144 and Core's
+/// serialization give.
+#[test]
+fn core_createrawtransaction() {
+    const TXID: &str = "1d1d4e24ed99057e84c3f80fd8fbec79ed9e1acee37da269356ecea000000000";
+    const ADDRESS: &str = "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn";
+    const ADDRESS2: &str = "2N2JD6wb56AfK4tfmM6PwdVmoYk2dCKf4Br";
+    let create = |params: &str| regtest("createrawtransaction", params);
+    let refused = |params: &str| create(params).unwrap_err();
+    let invalid = |message: &str| error(RpcErrorCode::InvalidParameter, message);
+
+    // Required parameters, and one too many.
+    for params in ["[]", "[[]]", r#"[[],{},0,false,2,3,"foo"]"#] {
+        let refused = refused(params);
+        assert_eq!(refused.code, RpcErrorCode::MiscError);
+        assert!(refused.message.starts_with(b"createrawtransaction"));
+    }
+    for version in [0, 4] {
+        assert_eq!(
+            create(&format!("[[],{{}},0,false,{version}]")),
+            invalid("Invalid parameter, version out of range(1~3)")
+        );
+    }
+    // The version is read before anything is looked at.
+    for version in ["-1", "4294967296", "1.5"] {
+        assert_eq!(
+            create(&format!(r#"[[],"foo",-1,false,{version}]"#)),
+            error(RpcErrorCode::MiscError, "JSON integer out of range")
+        );
+    }
+
+    // Inputs.
+    wrong_type(
+        refused(r#"["foo",{}]"#),
+        "JSON value of type string is not of expected type array",
+    );
+    assert_eq!(
+        create(r#"[["foo"],{}]"#),
+        error(
+            RpcErrorCode::TypeError,
+            "JSON value of type string is not of expected type object"
+        )
+    );
+    assert_eq!(
+        create("[[{}],{}]"),
+        error(
+            RpcErrorCode::TypeError,
+            "JSON value of type null is not of expected type string"
+        )
+    );
+    assert_eq!(
+        create(r#"[[{"txid":"foo"}],{}]"#),
+        invalid("txid must be of length 64 (not 3, for 'foo')")
+    );
+    let not_hex = "ZZZ7bb8b1697ea987f3b223ba7819250cae33efacb068d23dc24859824a77844";
+    assert_eq!(
+        create(&format!(r#"[[{{"txid":"{not_hex}"}}],{{}}]"#)),
+        invalid(&format!(
+            "txid must be hexadecimal string (not '{not_hex}')"
+        ))
+    );
+    for vout in ["", r#","vout":"foo""#, r#","vout":null"#] {
+        assert_eq!(
+            create(&format!(r#"[[{{"txid":"{TXID}"{vout}}}],{{}}]"#)),
+            invalid("Invalid parameter, missing vout key")
+        );
+    }
+    assert_eq!(
+        create(&format!(r#"[[{{"txid":"{TXID}","vout":-1}}],{{}}]"#)),
+        invalid("Invalid parameter, vout cannot be negative")
+    );
+    for vout in ["2147483648", "0.5", "1e0"] {
+        assert_eq!(
+            create(&format!(r#"[[{{"txid":"{TXID}","vout":{vout}}}],{{}}]"#)),
+            error(RpcErrorCode::MiscError, "JSON integer out of range")
+        );
+    }
+    for sequence in ["-1", "4294967296"] {
+        assert_eq!(
+            create(&format!(
+                r#"[[{{"txid":"{TXID}","vout":1,"sequence":{sequence}}}],{{"{ADDRESS}":1}}]"#
+            )),
+            invalid("Invalid parameter, sequence number is out of range")
+        );
+    }
+
+    // Outputs.
+    assert_eq!(
+        create(r#"[[],"foo"]"#),
+        error(
+            RpcErrorCode::TypeError,
+            "JSON value of type string is not of expected type array"
+        )
+    );
+    assert_eq!(
+        create("[[],null]"),
+        invalid("Invalid parameter, output argument must be non-null")
+    );
+    for outputs in ["{}", "[]"] {
+        // Version 2, no inputs, no outputs, lock time 0.
+        assert_eq!(
+            create(&format!("[[],{outputs}]")),
+            Ok(Value::str("02000000000000000000"))
+        );
+    }
+    for (data, text) in [
+        ("\"foo\"", "foo"),
+        ("\"\"", ""),
+        ("true", "1"),
+        ("null", ""),
+    ] {
+        assert_eq!(
+            create(&format!(r#"[[],{{"data":{data}}}]"#)),
+            invalid(&format!("Data must be hexadecimal string (not '{text}')"))
+        );
+    }
+    assert_eq!(
+        create(r#"[[],{"foo":0}]"#),
+        error(
+            RpcErrorCode::InvalidAddressOrKey,
+            "Invalid Bitcoin address: foo"
+        )
+    );
+    // The amount is read before the address is judged.
+    for name in [ADDRESS, "foo"] {
+        for (amount, text) in [
+            ("\"foo\"", "Invalid amount"),
+            ("-1", "Amount out of range"),
+            ("21000000.00000001", "Amount out of range"),
+            ("true", "Amount is not a number or string"),
+        ] {
+            assert_eq!(
+                create(&format!(r#"[[],{{"{name}":{amount}}}]"#)),
+                error(RpcErrorCode::TypeError, text)
+            );
+        }
+    }
+    for outputs in [
+        format!(r#"{{"{ADDRESS}":1,"{ADDRESS}":1}}"#),
+        format!(r#"[{{"{ADDRESS}":1}},{{"{ADDRESS}":1}}]"#),
+    ] {
+        assert_eq!(
+            create(&format!("[[],{outputs}]")),
+            invalid(&format!("Invalid parameter, duplicated address: {ADDRESS}"))
+        );
+    }
+    for outputs in [
+        r#"[{"data":"aa"},{"data":"bb"}]"#,
+        r#"{"data":"aa","data":"bb"}"#,
+    ] {
+        assert_eq!(
+            create(&format!("[[],{outputs}]")),
+            invalid("Invalid parameter, duplicate key: data")
+        );
+    }
+    for outputs in [r#"[{"a":1,"b":2}]"#, "[{}]"] {
+        assert_eq!(
+            create(&format!("[[],{outputs}]")),
+            invalid("Invalid parameter, key-value pair must contain exactly one key")
+        );
+    }
+    assert_eq!(
+        create(r#"[[],[["key-value pair1"],["2"]]]"#),
+        invalid("Invalid parameter, key-value pair not an object as expected")
+    );
+
+    // `replaceable` and the lock time.
+    let contradicts =
+        invalid("Invalid parameter combination: Sequence number(s) contradict replaceable option");
+    let with = |sequence: u32, replaceable: &str| {
+        create(&format!(
+            r#"[[{{"txid":"{TXID}","vout":0,"sequence":{sequence}}}],{{}},0,{replaceable}]"#
+        ))
+    };
+    assert_eq!(with(0xffff_fffe, "true"), contradicts);
+    for (sequence, replaceable) in [
+        (0xffff_fffd, "true"),
+        (0xffff_fffe, "false"),
+        (0xffff_fffe, "null"),
+    ] {
+        assert!(with(sequence, replaceable).is_ok());
+    }
+    assert!(create("[[],{},0,true]").is_ok());
+    wrong_type(
+        refused(r#"[[],{},"foo"]"#),
+        "JSON value of type string is not of expected type number",
+    );
+    for lock_time in ["-1", "4294967296"] {
+        assert_eq!(
+            create(&format!("[[],{{}},{lock_time}]")),
+            invalid("Invalid parameter, locktime out of range")
+        );
+    }
+    wrong_type(
+        refused(r#"[[],{},0,"foo"]"#),
+        "JSON value of type string is not of expected type bool",
+    );
+
+    // The bytes. The address pays to a key hash, the other to a script hash; 99 BTC is 0x24e160300.
+    let reversed: String = (0..32).rev().map(|i| &TXID[2 * i..2 * i + 2]).collect();
+    let script = |address: &str| {
+        let info = regtest("validateaddress", &format!("[\"{address}\"]")).unwrap();
+        info.find_value("scriptPubKey")
+            .get_str()
+            .unwrap()
+            .to_owned()
+    };
+    let (one, two) = (script(ADDRESS), script(ADDRESS2));
+    assert_eq!((one.len(), two.len()), (50, 46));
+    let first = format!("0003164e0200000019{one}");
+    let second = format!("0003164e0200000017{two}");
+    let bytes = |version: u8, sequence: &str, outputs: &[&str], lock_time: &str| {
+        Ok(Value::str(format!(
+            "0{version}00000001{reversed}0900000000{sequence}0{}{}{lock_time}",
+            outputs.len(),
+            outputs.concat()
+        )))
+    };
+    let inputs = format!(r#"[{{"txid":"{TXID}","vout":9}}]"#);
+    for outputs in [
+        format!(r#"{{"{ADDRESS}":99}}"#),
+        format!(r#"[{{"{ADDRESS}":"99.00000000"}}]"#),
+    ] {
+        assert_eq!(
+            create(&format!("[{inputs},{outputs}]")),
+            bytes(2, "fdffffff", &[&first], "00000000")
+        );
+    }
+    // Two outputs and data, in the order given; the data's text can be a number.
+    for outputs in [
+        format!(r#"{{"{ADDRESS}":99,"{ADDRESS2}":99,"data":"99"}}"#),
+        format!(r#"[{{"{ADDRESS}":99}},{{"{ADDRESS2}":99}},{{"data":99}}]"#),
+    ] {
+        assert_eq!(
+            create(&format!("[{inputs},{outputs}]")),
+            bytes(
+                2,
+                "fdffffff",
+                &[&first, &second, "0000000000000000036a0199"],
+                "00000000"
+            )
+        );
+    }
+    // Versions, sequence numbers and lock times; by name.
+    for version in 1..=3u8 {
+        for (replaceable, lock_time, sequence, lock_bytes) in [
+            ("true", "0", "fdffffff", "00000000"),
+            ("null", "17", "fdffffff", "11000000"),
+            ("false", "0", "ffffffff", "00000000"),
+            ("false", "17", "feffffff", "11000000"),
+            ("false", "4294967295", "feffffff", "ffffffff"),
+        ] {
+            assert_eq!(
+                create(&format!(
+                    r#"{{"outputs":{{"{ADDRESS}":99}},"version":{version},"inputs":{inputs},"locktime":{lock_time},"replaceable":{replaceable}}}"#
+                )),
+                bytes(version, sequence, &[&first], lock_bytes)
+            );
+        }
+    }
+    // A sequence number of one's own; one that is no number is passed over.
+    for (own, sequence) in [
+        ("1000", "e8030000"),
+        ("4294967294", "feffffff"),
+        ("0", "00000000"),
+        ("\"7\"", "fdffffff"),
+        ("null", "fdffffff"),
+    ] {
+        assert_eq!(
+            create(&format!(
+                r#"[[{{"txid":"{TXID}","vout":9,"sequence":{own}}}],{{"{ADDRESS}":99}}]"#
+            )),
+            bytes(2, sequence, &[&first], "00000000")
+        );
+    }
+}
+
 /// Every method of the list has a handler, and nothing else is answered, whatever the edge sends.
 #[test]
 fn the_list_is_what_is_answered() {

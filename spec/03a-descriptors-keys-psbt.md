@@ -11,6 +11,8 @@ at the RPC level, signing, PSBT, and the external-signer protocol. The other hal
   (`core:CMakeLists.txt:30-34`). Citations are `core:<path>:<line>` against that tree.
 - **Crates.** `bitcoin-0.32.102`, `miniscript-12.3.8`, `secp256k1-0.29.1` (the version `bitcoin` 0.32 depends on,
   `crate:bitcoin-0.32.102/Cargo.toml:239-240`), `secp256k1-0.30.0`. Citations are `crate:<name>/<path>:<line>`.
+  These are the crates that were compared when this document was written. What is built since step S19 is
+  `rbw-keys`, on `secp256k1-0.33.1` and without `bitcoin` (`03` WE-001).
 - **Requirements** are `WK-NNN`, where the hundreds digit is the section. MUST, SHOULD and MAY are used as in
   RFC 2119. "Byte-equal" means the same bytes or the same JSON text as Core 32.1 for the same inputs.
 - **Verified by** is one of: an existing Core functional test (`test/functional/<name>.py` at the tag), a unit-test
@@ -335,9 +337,9 @@ checksum, all five string forms, `DescriptorCache`, expansion, inference, and th
 (`ScriptSize`, `MaxSatisfactionWeight`, `MaxSatisfactionElems`). We reuse `miniscript` only for what sits inside a
 `wsh()` or `tr()` leaf: fragment typing, the sanity checks, satisfaction and witness building, and script
 encoding. Our parser hands miniscript text to the crate with keys replaced by our own key type, and our printer
-walks the crate's `Terminal` tree itself so that the fragment spelling and key form follow Core. `bitcoin` 0.32 is
-reused for transactions, scripts, addresses, BIP32 arithmetic and sighash computation, but not for PSBT or message
-verification. `secp256k1` 0.29.1 is reused for all curve operations.
+walks the crate's `Terminal` tree itself so that the fragment spelling and key form follow Core. Transactions,
+scripts, addresses, BIP32, signature hashes and message verification are in `rbw-keys`, PSBT is in `rbw-psbt`, and
+`secp256k1` 0.33.1 is used for all curve operations (`03` WE-001).
 
 | Id | Requirement | Verified by |
 |---|---|---|
@@ -634,7 +636,9 @@ The `secp256k1` crate, identical in 0.29.1 and 0.30.0 (`crate:secp256k1-0.29.1/s
 | accept test | compact `[0] < 0x80` | `compact[0] < 0x80` (`mod.rs:405-416`) | DER length `<= 71 - n` (`mod.rs:339-347`, `418-431`) |
 
 `sign_ecdsa_low_r` and Core run the same sequence of nonces and stop on the same test, so they give the same
-signature. `sign_ecdsa_grind_r` stops on DER length, which also accepts a high R paired with a short S, so it can
+signature. (0.33.1, the version in use, has the same functions, `crate:secp256k1-0.33.1/src/ecdsa/mod.rs:247-295`
+and `:400-416`. `rbw-keys` does not call the second two: it runs Core's loop itself and verifies the signature
+afterwards, as Core does.) `sign_ecdsa_grind_r` stops on DER length, which also accepts a high R paired with a short S, so it can
 stop earlier on a signature Core would reject and reroll.
 
 ### 6.2 Schnorr

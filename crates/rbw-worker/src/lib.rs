@@ -40,7 +40,12 @@
 
 /// The methods `rbw-util` answers, in the order of the method table: what the edge sends it, and what it has a
 /// handler for.
-pub const UTIL_METHODS: &[&str] = &["signmessagewithprivkey", "validateaddress", "verifymessage"];
+pub const UTIL_METHODS: &[&str] = &[
+    "createrawtransaction",
+    "signmessagewithprivkey",
+    "validateaddress",
+    "verifymessage",
+];
 
 mod client;
 mod frame;

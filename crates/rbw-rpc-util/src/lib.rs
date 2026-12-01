@@ -1,0 +1,24 @@
+//! What Core's RPC methods share and what needs addresses or transactions: the parts of `core:src/rpc/util.cpp` and
+//! `core:src/rpc/rawtransaction_util.cpp` for `rbw-util` and for the wallet processes. The parts that need neither are
+//! in `rbw-rpc-model`, which the edge links too.
+//!
+//! An error's message can hold a parameter: a transaction id, an address. It goes to the client that sent it, as in
+//! Core, and into no log.
+
+mod args;
+mod describe;
+mod transaction;
+
+pub use args::{get_error, parse_hash, parse_hash_member, parse_hex, type_error};
+pub use describe::describe_address;
+pub use transaction::{
+    MAX_BIP125_RBF_SEQUENCE, Output, add_inputs, add_outputs, construct_transaction,
+    normalize_outputs, parse_outputs, signals_opt_in_rbf,
+};
+
+use rbw_json::Value;
+
+/// Sets one member of a new object. The object is one, the only thing `push_kv` checks.
+pub fn put(object: &mut Value, key: &str, value: Value) {
+    let _ = object.push_kv(key, value);
+}

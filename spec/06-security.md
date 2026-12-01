@@ -314,9 +314,9 @@ step S16 is built.
 
 - **SE-050** First-party crates are `#![forbid(unsafe_code)]`. The containment calls come from vetted crates, or
   from one small first-party crate that is the only place `unsafe` is permitted, reviewed line by line.
-- **SE-051** Limits of zeroing are documented, not hidden: the key types of the libraries in use are `Copy`
-  (`crate:secp256k1-0.29.1/src/key.rs:57-58`, `crate:bitcoin-0.32.102/src/bip32.rs:72-74`), so copies can remain
-  on the stack and in registers after the owning value is cleared.
+- **SE-051** Limits of zeroing are documented, not hidden: the key type of `secp256k1` is `Copy`
+  (`crate:secp256k1-0.33.1/src/key/secret.rs:56`), so copies can remain on the stack and in registers after the
+  owning value is cleared. The key types of `rbw-keys` are not `Copy` and are overwritten when they are dropped.
 - **SE-053** Core accepts wallet names that are absolute paths, writes `backupwallet` to any destination and
   reads `restorewallet` from any source (`05` §1). All three work as in Core without widening any wallet
   process: a wallet at any path gets its own process confined to that path's folder (SE-014); a backup is
@@ -333,8 +333,9 @@ step S16 is built.
   section or `.cargo/config.toml`.
 - **SE-061** Each binary has a dependency budget: an explicit list of permitted crates, enforced in CI by
   `cargo deny` bans plus a check of `cargo tree`. Adding a crate to `rbw-walletd` is a reviewed change.
-  Expected: `bitcoin`, `secp256k1`, `miniscript` (inner use only), `rusqlite` over a trimmed SQLite build, RustCrypto
-  `aes`/`cbc`/`sha2`, `serde`, `serde_json`, `zeroize`, and the containment crates. No async runtime.
+  Expected: what `rbw-keys` links (`secp256k1`, `bitcoin_hashes`, `zeroize`; `deps/rbw-keys.allow`), `miniscript`
+  for inner use only if step S29 takes it, `rusqlite` over a trimmed SQLite build, a cipher crate with M3, and the
+  containment crates. No async runtime.
   `rbw-edge` links three third-party crates as built at step S11 of `docs/m0-plan.md`: `rustix`, for the `poll`
   call and for the listening socket's own calls, and with it `bitflags` and `linux-raw-sys`. Its list is
   `deps/rbw-edge.allow`, which `tools/check-deps.sh` compares with `cargo tree`. It has no async runtime either,

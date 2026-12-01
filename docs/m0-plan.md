@@ -85,7 +85,7 @@ Three gates. Each step is one merge request of at most about 1,500 hand-written 
 | S16 | E | `rbw-sandbox` | landlock, seccomp, not-dumpable; says so when unavailable | negative tests inside the confined process |
 | S17 | E | `rbw-nodelink`, `rbw-chain` | blocking node client; block, header, tip, coin and tx queries; raw-block cache; tip and warning events | against the fake node |
 | S18 | E | `rbw-worker`, `rbw-util` | worker protocol and runtime, edge routing, `validateaddress`, `verifymessage`, `signmessagewithprivkey` | Core's `key_io_valid.json`, `key_io_invalid.json` |
-| S19 | C | `rbw-keys`, `rbw-util` | WIF, low-R ECDSA, legacy and segwit v0 sighash, `createrawtransaction`, `signrawtransactionwithkey`, `combinerawtransaction` | `sighash.json` |
+| S19 | C | `rbw-keys`, `rbw-util` | WIF, low-R ECDSA, legacy and segwit v0 sighash, `createrawtransaction`; `signrawtransactionwithkey` and `combinerawtransaction` with the signing of S31 and S33 | `sighash.json` |
 | S20 | C | `rbw-descriptor`, `rbw-util` | checksum, the simple descriptor forms, `createmultisig`, `deriveaddresses` (slice) | matching `descriptor_tests.cpp` cases |
 | S21 | E | `rbw-util`, `rbw-chain` | `scantxoutset` by block scan, `gettxoutproof`, `verifytxoutproof`, `syncwithvalidationinterfacequeue` | `pmt_tests`, `merkleblock_tests` vectors |
 | S22 | L | `rbw-launcher` | the remaining option dispositions and Core's value checks | one test per refused and mapped row |
@@ -953,6 +953,15 @@ real node or Core's test framework.)
   `CheckTransaction`. Weaker than it could be (SE-051): memory is not locked, libsecp256k1's values and the hash
   engines are not wiped, and that a dropped key is overwritten is not seen by a test.
 - Not run: the RPCs of S18 to S20 against this crate, and Core's Python tests of them.
+
+**S19, `createrawtransaction`.** Written and linted, not yet run in the gate.
+
+- `ConstructTransaction`, `AddInputs`, `AddOutputs`, `NormalizeOutputs` and `ParseOutputs` are in `rbw-rpc-util`, with
+  `ParseHashV`, `ParseHexV` and `DescribeAddress`: `createpsbt` (S34) and the wallet's `send`, `fundrawtransaction` and
+  `walletcreatefundedpsbt` call the same functions in Core. The crate is apart from `rbw-rpc-model` because that one is
+  linked into the edge, which has no key code.
+- Tests: `createrawtransaction_tests` of `rpc_rawtransaction.py`, with the transactions compared as bytes.
+- Not run: that script (it is in G-c, for `getrawtransaction`'s sake).
 
 **S18 (`rbw-worker`, `rbw-util`, the edge's route to it).** Written and linted, not yet run in the gate.
 

@@ -2,12 +2,14 @@
 
 use rbw_coreutil::hex_str;
 use rbw_json::Value;
-use rbw_keys::destination::{Destination, script_for_destination};
+use rbw_keys::destination::script_for_destination;
 use rbw_keys::key::randomize_context;
 use rbw_keys::key_io::{decode_destination, decode_secret, encode_destination};
 use rbw_keys::signmessage::{MessageVerification, message_sign, message_verify};
+use rbw_keys::transaction::{CURRENT_VERSION, encode_hex_tx};
 use rbw_keys::{AddressParams, SignError};
 use rbw_rpc_model::{RpcError, RpcErrorCode, method};
+use rbw_rpc_util::{construct_transaction, describe_address, get_error, put, type_error};
 use rbw_worker::{Call, Handler, UTIL_METHODS};
 use rustix::rand::{GetRandomFlags, getrandom};
 
@@ -44,6 +46,7 @@ impl Handler for Util {
             })?;
         let params = method.prepare(&params)?;
         let result = match method.name {
+            "createrawtransaction" => self.create_raw_transaction(&params),
             "signmessagewithprivkey" => self.sign_message_with_priv_key(&params),
             "validateaddress" => self.validate_address(&params),
             "verifymessage" => self.verify_message(&params),
@@ -64,18 +67,38 @@ impl Handler for Util {
 
 /// A string parameter. `Method::prepare` has found it to be one; the bytes of a JSON string are UTF-8.
 fn text(params: &Value, index: usize) -> Result<&str, RpcError> {
-    params
-        .at(index)
-        .get_str()
-        .map_err(|e| RpcError::new(RpcErrorCode::MiscError, e.to_string()))
+    params.at(index).get_str().map_err(get_error)
 }
 
-/// Sets one member of a new object. The object is one, the only thing `push_kv` checks.
-fn put(object: &mut Value, key: &str, value: Value) {
-    let _ = object.push_kv(key, value);
+/// The boolean at `index`, `None` when it is not given.
+fn boolean(params: &Value, index: usize) -> Result<Option<bool>, RpcError> {
+    let value = params.at(index);
+    if value.is_null() {
+        return Ok(None);
+    }
+    value.get_bool().map(Some).map_err(type_error)
 }
 
 impl Util {
+    /// `createrawtransaction` (`core:src/rpc/rawtransaction.cpp:422-431`).
+    fn create_raw_transaction(&self, params: &Value) -> Result<Value, RpcError> {
+        let rbf = boolean(params, 3)?;
+        // `self.Arg<uint32_t>("version")`, and `DEFAULT_RAWTX_VERSION` (`:82`).
+        let version = match params.at(4) {
+            version if version.is_null() => CURRENT_VERSION,
+            version => version.get_int::<u32>().map_err(get_error)?,
+        };
+        let transaction = construct_transaction(
+            params.at(0),
+            params.at(1),
+            params.at(2),
+            rbf,
+            version,
+            self.params,
+        )?;
+        Ok(Value::str(encode_hex_tx(&transaction)))
+    }
+
     /// `validateaddress` (`core:src/rpc/output_script.cpp:66-96`).
     fn validate_address(&self, params: &Value) -> Result<Value, RpcError> {
         let mut result = Value::object();
@@ -137,31 +160,5 @@ impl Util {
         let signature =
             message_sign(&key, text(params, 1)?).map_err(|_: SignError| error("Sign failed"))?;
         Ok(Value::str(signature))
-    }
-}
-
-/// `DescribeAddress` (`core:src/rpc/util.cpp:273-355`), into the members of `result`.
-fn describe_address(result: &mut Value, destination: &Destination) {
-    let mut describe = |is_script: Option<bool>, witness: Option<Option<(u8, &[u8])>>| {
-        if let Some(is_script) = is_script {
-            put(result, "isscript", Value::bool(is_script));
-        }
-        put(result, "iswitness", Value::bool(witness.is_some()));
-        if let Some(Some((version, program))) = witness {
-            put(result, "witness_version", Value::int(version.into()));
-            put(result, "witness_program", Value::str(hex_str(program)));
-        }
-    };
-    match destination {
-        Destination::None(_) | Destination::PubKey(_) => {}
-        Destination::PubKeyHash(_) => describe(Some(false), None),
-        Destination::ScriptHash(_) => describe(Some(true), None),
-        Destination::WitnessV0KeyHash(hash) => describe(Some(false), Some(Some((0, hash)))),
-        Destination::WitnessV0ScriptHash(hash) => describe(Some(true), Some(Some((0, hash)))),
-        Destination::WitnessV1Taproot(key) => describe(Some(true), Some(Some((1, &key.0)))),
-        Destination::PayToAnchor => describe(Some(true), Some(None)),
-        Destination::WitnessUnknown(unknown) => {
-            describe(None, Some(Some((unknown.version(), unknown.program()))))
-        }
     }
 }
