@@ -12,7 +12,10 @@ use rbw_keys::signmessage::{MessageVerification, message_sign, message_verify};
 use rbw_keys::transaction::{CURRENT_VERSION, encode_hex_tx};
 use rbw_keys::{AddressParams, SignError, Transaction};
 use rbw_rpc_model::{RpcError, RpcErrorCode, method};
-use rbw_rpc_util::{construct_transaction, describe_address, get_error, put, type_error};
+use rbw_rpc_util::{
+    ExternalSigner, construct_transaction, describe_address, get_error, put, type_error,
+};
+use rbw_signerlink::Signer;
 use rbw_worker::{CONVERTED_METHODS, Call, Handler, UTIL_METHODS};
 use rustix::rand::{GetRandomFlags, getrandom};
 
@@ -27,6 +30,8 @@ pub struct Util<C> {
     pub(crate) tx_index: bool,
     pub(crate) scans: Scans,
     pub(crate) filter_scans: Scans,
+    /// `None` without `-signer`.
+    signer: Option<Box<dyn Signer>>,
     /// Core's `!IsRPCRunning()`.
     interrupted: AtomicBool,
 }
@@ -40,8 +45,16 @@ impl<C: ChainSource> Util<C> {
             tx_index,
             scans: Scans::default(),
             filter_scans: Scans::default(),
+            signer: None,
             interrupted: AtomicBool::new(false),
         }
+    }
+
+    /// The same with a way to the external signer of `-signer`.
+    #[must_use]
+    pub fn with_signer(mut self, signer: Box<dyn Signer>) -> Self {
+        self.signer = Some(signer);
+        self
     }
 
     /// What answers for the chain.
@@ -95,6 +108,7 @@ impl<C: ChainSource> Handler for Util<C> {
             "decodepsbt" => self.decode_psbt(&params),
             "deriveaddresses" => self.derive_addresses(&params),
             "descriptorprocesspsbt" => self.descriptor_process_psbt(&params),
+            "enumeratesigners" => self.enumerate_signers(),
             "finalizepsbt" => psbt::finalize_psbt(&params),
             "generateblock" => self.generate_block(&params),
             "generatetodescriptor" => self.generate_to_descriptor(&params),
@@ -187,6 +201,27 @@ impl<C: ChainSource> Util<C> {
     /// `createrawtransaction` (`core:src/rpc/rawtransaction.cpp:422-431`).
     fn create_raw_transaction(&self, params: &Value) -> Result<Value, RpcError> {
         Ok(Value::str(encode_hex_tx(&self.construct(params)?)))
+    }
+
+    /// `enumeratesigners` (`core:src/rpc/external_signer.cpp:45-66`). Here as in Core every exception is of one code.
+    fn enumerate_signers(&self) -> Result<Value, RpcError> {
+        let error = |text: Vec<u8>| RpcError::new(RpcErrorCode::MiscError, text);
+        let Some(link) = self.signer.as_deref() else {
+            let text = "Error: restart bitcoind with -signer=<cmd>";
+            return Err(error(text.as_bytes().to_vec()));
+        };
+        let signers =
+            ExternalSigner::enumerate(link).map_err(|exception| error(exception.what()))?;
+        let mut list = Value::array();
+        for signer in &signers {
+            let mut one = Value::object();
+            put(&mut one, "fingerprint", Value::str(signer.fingerprint()));
+            put(&mut one, "name", Value::str(signer.name()));
+            let _ = list.push(one);
+        }
+        let mut result = Value::object();
+        put(&mut result, "signers", list);
+        Ok(result)
     }
 
     /// `validateaddress` (`core:src/rpc/output_script.cpp:66-96`).

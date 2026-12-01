@@ -10,6 +10,7 @@ use rbw_json::Value;
 use rbw_keys::AddressParams;
 use rbw_keys::params::{MAIN, REGTEST};
 use rbw_rpc_model::{RpcError, RpcErrorCode};
+use rbw_signerlink::{AskError, Reply, Request};
 use rbw_util::Util;
 use rbw_worker::{CONVERTED_METHODS, Call, Handler, UTIL_METHODS};
 
@@ -600,6 +601,59 @@ fn the_list_is_what_is_answered() {
             "{name}"
         );
     }
+}
+
+/// `core:src/rpc/external_signer.cpp:45-66`, `core:test/functional/rpc_signer.py:60-110`. What a list has to be is in the tests
+/// of `rbw_rpc_util`.
+#[test]
+fn enumeratesigners() {
+    let misc = |message: &[u8]| Err(RpcError::new(RpcErrorCode::MiscError, message));
+    assert_eq!(
+        regtest("enumeratesigners", "[]"),
+        misc(b"Error: restart bitcoind with -signer=<cmd>")
+    );
+    let with = |reply: Result<Reply, AskError>| {
+        let signer = move |request: &Request| {
+            assert!(*request == Request::Enumerate);
+            reply.clone()
+        };
+        let util = util(&REGTEST).with_signer(Box::new(signer));
+        call_on(&util, "enumeratesigners", "[]")
+    };
+    let line = |line: &str| {
+        with(Ok(Reply::Enumerated {
+            command: b"mock \xff.py".to_vec(),
+            line: line.into(),
+        }))
+    };
+    assert_eq!(
+        line(
+            r#"[{"fingerprint":"00000001","type":"trezor","model":"trezor_t"},{"fingerprint":"00000001","type":"trezor","model":"trezor_t"},{"fingerprint":"00000002","type":"trezor","model":"trezor_one"}]"#
+        ),
+        Ok(json(
+            r#"{"signers":[{"fingerprint":"00000001","name":"trezor_t"},{"fingerprint":"00000002","name":"trezor_one"}]}"#
+        ))
+    );
+    assert_eq!(line("[]"), Ok(json(r#"{"signers":[]}"#)));
+    // Each exception has the one code, that of a wrong type too.
+    assert_eq!(
+        line(r#"[{"error":"fingerprint not found"}]"#),
+        misc(b"'mock \xff.py' error: fingerprint not found")
+    );
+    assert_eq!(
+        line(r#"[{"fingerprint":1}]"#),
+        misc(b"JSON value of type number is not of expected type string")
+    );
+    assert_eq!(line("{}x"), misc(b"Unable to parse JSON: {}x"));
+    let failure = b"RunCommandParseJSON error: process(mock \xff.py enumerate) returned 2: \n";
+    assert_eq!(with(Ok(Reply::Failed(failure.to_vec()))), misc(failure));
+    assert_eq!(
+        with(Err(AskError::Gone)),
+        misc(b"The external signer cannot be reached")
+    );
+    // Parameters there are none.
+    let refused = regtest("enumeratesigners", "[1]").unwrap_err();
+    assert!(refused.message.starts_with(b"enumeratesigners"));
 }
 
 #[test]

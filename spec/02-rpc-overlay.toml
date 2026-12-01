@@ -59,7 +59,7 @@ echo                             = { owner = "proxy", milestone = "M0", spec = "
 echoipc                          = { owner = "node-absent" }
 echojson                         = { owner = "proxy", milestone = "M0", spec = "01" }
 encryptwallet                    = { owner = "wallet", milestone = "M3", spec = "03a" }
-enumeratesigners                 = { owner = "wallet", milestone = "M3", spec = "03a" }
+enumeratesigners                 = { owner = "gapfill", milestone = "M3", spec = "03a", note = "rbw-util has the launcher's exec broker run the signer (`07` LA-121)" }
 estimaterawfee                   = { owner = "proxy", milestone = "M0", spec = "01" }
 estimatesmartfee                 = { owner = "proxy", milestone = "M0", spec = "01" }
 exportasmap                      = { owner = "node-absent" }

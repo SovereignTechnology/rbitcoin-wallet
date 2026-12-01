@@ -10,8 +10,8 @@ Bitcoin Core `/Satoshi:32.1.0/` (version 320100); rbitcoin `0e2d21f19`.
 
 | Owner | Meaning | Methods |
 |---|---|---|
-| `wallet` | answered by `rbw-walletd` | 60 |
-| `gapfill` | the node lacks it; answered by the front (tier T2) | 26 |
+| `wallet` | answered by `rbw-walletd` | 59 |
+| `gapfill` | the node lacks it; answered by the front (tier T2) | 27 |
 | `local` | the node has it, but the front answers itself and never forwards | 4 |
 | `rewrite` | forwarded; named reply fields replaced (`01-transport.md` TR-086) | 0 |
 | `proxy-observed` | as proxy; the reply is held until the wallet has processed the effect | 11 |
@@ -52,7 +52,6 @@ Total: 176 methods.
 | `createwalletdescriptor` | wallet | absent | M3 | 03a |  |  |  |
 | `derivehdkey` | wallet | absent | M3 | 03a |  |  |  |
 | `encryptwallet` | wallet | absent | M3 | 03a |  |  |  |
-| `enumeratesigners` | signer | absent | M3 | 03a |  |  |  |
 | `exportwatchonlywallet` | wallet | absent | M2 | 03a |  |  |  |
 | `fundrawtransaction` | rawtransactions | absent | M1 | 03b |  | lndminer |  |
 | `getaddressesbylabel` | wallet | absent | M1 | 03b |  | jmcs |  |
@@ -118,6 +117,7 @@ Total: 176 methods.
 | `decodepsbt` | rawtransactions | absent | M0 | 03a |  |  |  |
 | `deriveaddresses` | util | absent | M0 | 03a |  |  |  |
 | `descriptorprocesspsbt` | rawtransactions | absent | M0 | 03a |  |  |  |
+| `enumeratesigners` | signer | absent | M3 | 03a |  |  | rbw-util has the launcher's exec broker run the signer (`07` LA-121) |
 | `finalizepsbt` | rawtransactions | absent | M0 | 03a |  | rln |  |
 | `getdescriptoractivity` | blockchain | absent | M2 | 04 |  |  |  |
 | `getdescriptorinfo` | util | absent | M0 | 03a |  | jmng |  |

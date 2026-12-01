@@ -518,10 +518,11 @@ help_sha256 = "bf35e6b26c1eaa6dd46fb7d1c85a93243869a7c21f13611978b9b1c8c245a0b9"
 [[rpc]]
 name = "enumeratesigners"
 category = "signer"
-owner = "wallet"
+owner = "gapfill"
 node = "absent"
 milestone = "M3"
 spec = "03a"
+note = "rbw-util has the launcher's exec broker run the signer (`07` LA-121)"
 usage = "enumeratesigners"
 result_fields = ["signers"]
 result_variants = 1

@@ -18,6 +18,7 @@ rbw-keys.workspace = true
 rbw-psbt.workspace = true
 rbw-rpc-model.workspace = true
 rbw-sign.workspace = true
+rbw-signerlink.workspace = true
 
 [dev-dependencies]
 rbw-script.workspace = true

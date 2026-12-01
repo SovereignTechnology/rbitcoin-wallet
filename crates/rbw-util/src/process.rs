@@ -1,5 +1,5 @@
-//! The life of the process: hello, configuration, the links to the edge and to `rbw-chain`, and the calls until it is
-//! told to stop.
+//! The life of the process: hello, configuration, the links to the edge, to `rbw-chain` and, with `-signer`, to the launcher, and
+//! the calls until it is told to stop.
 
 use std::fmt::Display;
 use std::net::Shutdown;
@@ -12,6 +12,7 @@ use rbw_chainlink::ChainClient;
 use rbw_ipc::child::{control_channel, install_panic_hook, own_error};
 use rbw_ipc::{Hello, LinkReader, MAX_FRAME_LEN, Message, RecvError, Role, write_message};
 use rbw_keys::AddressParams;
+use rbw_signerlink::SignerClient;
 use rbw_worker::serve;
 
 use crate::rpc::Util;
@@ -85,7 +86,13 @@ fn run_until_told(build: &str) -> Result<(), String> {
         return Ok(());
     };
     let chain = ChainClient::new(chain).map_err(|e| format!("link to rbw-chain: {e}"))?;
-    let util = Util::new(params, chain, config.tx_index);
+    let mut util = Util::new(params, chain, config.tx_index);
+    if config.signer {
+        let Some(signer) = link_to(Role::Launcher)? else {
+            return Ok(());
+        };
+        util = util.with_signer(Box::new(SignerClient::new(signer)));
+    }
 
     let threads = usize::try_from(config.threads)
         .ok()

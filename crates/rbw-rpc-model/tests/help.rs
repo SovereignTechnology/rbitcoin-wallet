@@ -27,9 +27,9 @@ fn all(_: &Method) -> bool {
 }
 
 /// What the edge serves before M1 (`docs/m0-plan.md`, design note 3.3): everything but the wallet's
-/// methods and the ones neither the node nor the front has.
+/// methods, the external signer's and the ones neither the node nor the front has.
 fn before_m1(m: &Method) -> bool {
-    !matches!(m.owner, Owner::Wallet | Owner::NodeAbsent)
+    !matches!(m.owner, Owner::Wallet | Owner::NodeAbsent) && m.category != "signer"
 }
 
 fn text(bytes: Vec<u8>) -> String {

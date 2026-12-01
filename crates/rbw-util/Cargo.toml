@@ -21,6 +21,7 @@ rbw-psbt.workspace = true
 rbw-rpc-model.workspace = true
 rbw-rpc-util.workspace = true
 rbw-sign.workspace = true
+rbw-signerlink.workspace = true
 rbw-worker.workspace = true
 # getrandom(2), for the seed of libsecp256k1's blinding (`rbw_keys::key::randomize_context`).
 rustix = { workspace = true, features = ["rand"] }

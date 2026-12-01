@@ -408,6 +408,7 @@ dependencies = [
  "rbw-rpc-model",
  "rbw-script",
  "rbw-sign",
+ "rbw-signerlink",
 ]
 
 [[package]]
@@ -479,6 +480,7 @@ dependencies = [
  "rbw-rpc-model",
  "rbw-rpc-util",
  "rbw-sign",
+ "rbw-signerlink",
  "rbw-worker",
  "rustix",
 ]

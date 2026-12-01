@@ -13,6 +13,7 @@ use rbw_ipc::{
     BUILD_IDENTITY, CHILD_FRAME_LIMIT, Chain, Hello, Message, MessageReader, PROTOCOL_VERSION,
     RecvError, Role, UtilConfig, write_message, write_worker_link,
 };
+use rbw_signerlink::{Received, Request, RequestReader, reply_frame};
 use rbw_worker::{Call, CallError, Client, Reply};
 
 /// Long enough that a loaded machine does not trip it, short enough that a hang fails the test.
@@ -99,10 +100,15 @@ impl Process {
 }
 
 fn config(chain: Chain, threads: u32) -> Message {
+    configured(chain, threads, /* signer */ false)
+}
+
+fn configured(chain: Chain, threads: u32, signer: bool) -> Message {
     Message::UtilConfig(UtilConfig {
         chain,
         threads,
         tx_index: false,
+        signer,
     })
 }
 
@@ -176,6 +182,60 @@ fn it_asks_the_chain() {
             message: b"rbw-chain has stopped".to_vec()
         })
     );
+}
+
+/// With `-signer` the launcher runs it, and is asked on a link of its own. While it runs, other calls are answered.
+#[test]
+fn it_asks_the_launcher_for_the_signer() {
+    let mut process = Process::start();
+    process.greet();
+    process.send(&configured(Chain::Regtest, 2, true));
+    let edge = Client::new(process.link(Role::Edge)).unwrap();
+    drop(process.link(Role::Chain));
+    let mut signer = process.link(Role::Launcher);
+    let asked = {
+        let edge = edge.clone();
+        std::thread::spawn(move || edge.call(&call("enumeratesigners", "[]")))
+    };
+    let mut reader = RequestReader::new();
+    loop {
+        match reader.read(&mut signer).unwrap() {
+            Received::Request(request) => break assert!(request == Request::Enumerate),
+            Received::End => panic!("the process is gone"),
+            Received::Part | Received::Nothing => {}
+        }
+    }
+    let reply = edge.call(&call("validateaddress", "[\"x\"]"));
+    assert!(matches!(reply, Ok(Reply::Result(_))), "{reply:?}");
+    assert!(!asked.is_finished());
+    let frame = reply_frame(&rbw_signerlink::Reply::Enumerated {
+        command: b"mock".to_vec(),
+        line: br#"[{"fingerprint":"00000001","model":"m"}]"#.to_vec(),
+    });
+    std::io::Write::write_all(&mut signer, &frame.unwrap()).unwrap();
+    assert_eq!(
+        asked.join().unwrap(),
+        Ok(Reply::Result(
+            br#"{"signers":[{"fingerprint":"00000001","name":"m"}]}"#.to_vec()
+        ))
+    );
+
+    // The launcher's end goes away while it is asked: the call ends, and the process with it.
+    let asked = {
+        let edge = edge.clone();
+        std::thread::spawn(move || edge.call(&call("enumeratesigners", "[]")))
+    };
+    while !matches!(reader.read(&mut signer), Ok(Received::Request(_))) {}
+    process.send(&Message::Shutdown);
+    drop(signer);
+    assert_eq!(
+        asked.join().unwrap(),
+        Ok(Reply::Error {
+            code: -1,
+            message: b"The external signer cannot be reached".to_vec()
+        })
+    );
+    assert_eq!(process.end(), (true, String::new()));
 }
 
 /// The chain is the launcher's word: a key of another chain is none.

@@ -11,7 +11,7 @@ use crate::table::{Arg, ArgKind, Method, Milestone, Owner};
 pub(crate) const REPO_INPUTS: &[(&str, &str)] = &[
     ("conformance/probes/core-32.1/results/help.json", "fc85fda91517190f52424aaa3906c5f4addf61e5cfbdbcd85becc78923b2335a"),
     ("conformance/probes/core-32.1/results/openrpc.json", "d68a9f1c970f71f27e95546a6f06aa180b8fa83ac5e94540f88ecf0526098c24"),
-    ("spec/02-rpc-overlay.toml", "691472122b7ee01be9fa5fa57d37795de7c605621b459881472df5de0cbbef02"),
+    ("spec/02-rpc-overlay.toml", "0b42943b79cb47750ae7ca90819db1ed3725a83a5f6aaf5aaa9ae889695ca8f1"),
 ];
 
 /// sha256 of each file of Bitcoin Core v32.1 the generator read, by path from the checkout's root.
@@ -432,7 +432,7 @@ pub(crate) static METHODS: [Method; 176] = [
     Method {
         name: "enumeratesigners",
         category: "signer",
-        owner: Owner::Wallet,
+        owner: Owner::Gapfill,
         milestone: Some(Milestone::M3),
         args: &[],
         help: "enumeratesigners\n\nReturns a list of external signers from -signer. Signers with duplicate master key fingerprints are skipped.\n\nResult:\n{                               (json object)\n  \"signers\" : [                 (json array)\n    {                           (json object)\n      \"fingerprint\" : \"hex\",    (string) Master key fingerprint\n      \"name\" : \"str\"            (string) Device name, the model returned by the signer\n    },\n    ...\n  ]\n}\n\nExamples:\n> bitcoin-cli enumeratesigners \n> curl --user myusername --data-binary '{\"jsonrpc\": \"2.0\", \"id\": \"curltest\", \"method\": \"enumeratesigners\", \"params\": []}' -H 'content-type: application/json' http://127.0.0.1:8332/\n",
