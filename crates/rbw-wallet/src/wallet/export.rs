@@ -142,7 +142,7 @@ fn write(st: &Storage, state: &State, destination: &Path, settings: Settings) ->
     written
 }
 
-/// `WalletDescInfo` (`core:src/wallet/walletutil.h`), with the managers' own form of a descriptor.
+/// `WalletDescInfo` (`core:src/wallet/export.h:19-27`), with the managers' own form of a descriptor.
 struct Exported {
     text: SecretString,
     descriptor: WalletDescriptor,

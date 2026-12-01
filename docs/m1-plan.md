@@ -32,7 +32,8 @@ The edge answers `listwallets` from its table. `listwalletdir` is the launcher's
    `wallet_start {id, name, purpose}`.
 2. The launcher resolves the name (LA-202) and starts an `rbw-walletd`. What it found travels in `wallet_config`: the
    folder, or the error Core's `MakeWalletDatabase` or `LoadWallet` would give. Core's other checks come before that
-   one, so the process runs Core's function and reaches the launcher's answer where Core reaches the disk.
+   one, so the process runs Core's function and reaches the launcher's answer where Core reaches the disk. For
+   `restorewallet` it also holds `restore_to`, the place Core joins of the wallet directory and the name.
 3. The launcher gives the edge its end of the pair: `wallet_started {id, name}`, then `worker_link`. Or
    `wallet_start_failed {id, text}` when no process could be started.
 4. The edge sends the call to the process. Only the process sees a passphrase.
@@ -167,3 +168,59 @@ up to 30000. Our own: the keypool (new, reserved, returned and used addresses, a
 a range), caches written, loaded and upgraded, encryption and what a wrong or a broken key does, updates of a descriptor,
 what is left after a write that fails, and a `wallet.dat` with nine keys that is encrypted, vacuumed, closed and loaded twice. What
 the functional tests of the keypool check through RPCs waits for `rbw-wallet`.
+
+## 6. W7b: the wallet RPCs that create no transaction
+
+`signrawtransactionwithwallet`, `walletprocesspsbt`, `simulaterawtransaction`, `importprunedfunds`, `removeprunedfunds`,
+`restorewallet`, `addhdkey`, `derivehdkey`, `exportwatchonlywallet`.
+
+**What is where.** `rbw_wallet::rpc::sign`: the two that sign, and `findCoins` for the inputs of a transaction. `rpc::backup`:
+`importprunedfunds`, `removeprunedfunds`, `restorewallet`. `rpc::wallet`: `simulaterawtransaction`, `addhdkey`, `derivehdkey`,
+`exportwatchonlywallet`. `wallet::restore`: `RestoreWallet`. `wallet::export`: `core:src/wallet/export.cpp`.
+`rbw_walletdb::rails::restore`: what `RestoreWallet` does with files. `rbw_rpc_util::merkleblock`: `CMerkleBlock`, which was in
+`rbw-util`; both link it now.
+
+**`restorewallet` across the crates.** The edge asks for a process with the purpose `restore` and the name, and hands the call
+on. The launcher resolves the name (LA-202) and adds `restore_to`; the protocol is 7. A name it finds nothing wrong with is
+`Folder` there too, whether or not there is a folder. The process looks at what Core looks at first (no name, no backup, a
+file where the wallet would be), reaches the launcher's answer, copies the backup byte for byte, and loads the copy as it
+loads any file another program wrote: header, audit on a copy (WF-170, WF-173), then SQLite. A sidecar of a wallet that was
+at that path is removed before the copy, so the records are always audited. When the wallet cannot be loaded the file, its
+journal, its sidecar, the copy of the audit and the folder that was made go; what was in the folder before stays.
+
+**`exportwatchonlywallet`.** The wallet is made in memory, as Core's, with `Wallet::create_new` and a chain without blocks, and
+written with `Database::backup`. Nothing of it can ask the node or stop what the first wallet is told.
+
+**Where it differs from Core.**
+
+1. The wallet process reads the backup of `restorewallet` and writes the file of `exportwatchonlywallet`, as it writes the one
+   of `backupwallet`. LA-205 and SE-053 have the launcher copy them; LA-203 says that it never sees a parameter. A process that
+   is confined to its folder can do neither. The spec was not changed for this: one of the two has to be.
+2. `restorewallet` says what is wrong with the name, or that the wallet is loading, before it copies (WF-007). Core copies
+   first and takes the copy away. The order of the texts is the same.
+3. The restored file is its owner's alone (0600), where Core's has the mode of the backup. A copy that is not whole is
+   removed. A `wallet.dat-journal` without a `wallet.dat` is refused (WF-171), whatever `-rbwforcejournal` says.
+4. An exception in Core's `RestoreWallet` leaves the status unset; its code here is -4. An error while something is removed
+   is logged, and the caller gets the reason there is no wallet. Core throws it.
+5. The name of a loaded wallet whose file is gone is -35 before anything is made. A name that is not UTF-8 is refused, as for
+   `createwallet`.
+6. `exportwatchonlywallet` makes a file of its own for its owner alone and follows no link. A failure removes that file and no
+   other that has its name by then. A write into the wallet in memory that fails is the commit's error; Core looks at two of
+   them. The locked coins are copied after the transactions: in Core a coin that is locked and was the input of an abandoned
+   transaction is unlocked inside the transaction of the database, and the call never ends.
+7. `addhdkey` and `derivehdkey` hold the wallet's lock from the check that it is unlocked on. Core lets go between.
+8. `addhdkey` makes no key on `main`, and takes none (`spec/10` M1). `derivehdkey` finds none there.
+9. Assertions and `CHECK_NONFATAL` are errors of ours: a PSBT that is complete and has no transaction, a position in a block that does
+   not fit, a descriptor of the export that does not parse, an active one without a type, an `unused()` without its key.
+10. A PSBT that cannot be written as base64 is what the stream throws in Core, with our text for the key.
+
+**Tests.** `psbt_updater_test` of `psbt_wallet_tests.cpp`. From the functional tests: `wallet_signrawtransactionwithwallet.py`,
+the part of `rpc_psbt.py` that is `walletprocesspsbt` and needs nothing that spends, `wallet_importprunedfunds.py`,
+`wallet_simulaterawtx.py`, the restores of `wallet_backup.py`, `wallet_derivehdkey.py`, `test_addhdkey` of `wallet_hd.py`, and
+`wallet_exported_watchonly.py` without its sends. `wallet_multiwallet.py` and `wallet_createwallet.py` call no
+`restorewallet`. Our own: hostile and half files for `restorewallet` in `rbw-walletdb`, the messages in `rbw-ipc`, the call through
+the edge, and through a launcher with its stand-in for the engine; a blank wallet of the main chain; that the wallet that
+exports still hears of the chain, and that its file holds no key record.
+
+**Not built.** `migratewallet`, `enumeratesigners`, `walletdisplayaddress`. The edge and launcher tests of `restorewallet` end at a
+stand-in: the whole path, from a client to a file, is for the conformance runs of W8.
