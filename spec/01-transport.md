@@ -811,15 +811,16 @@ start on a steady clock (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:385-38
   not a Core 32.1 method, is `node-absent`, or is outside the listener's profile set answers -32601 `Method not
   found` from the edge and is never forwarded. (The node's own text for many unsupported Core names is
   `<method> is not supported (see docs/rpc.md)`, `rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:704-830`.)
-  As built at steps S12 and S13 of `docs/m0-plan.md`, the edge's table is the owner column and eight names
+  As built at steps S12, S13 and S18 of `docs/m0-plan.md`, the edge's table is the owner column and eleven names
   (`route` in `crates/rbw-edge-core/src/rpc.rs`):
 
   | Methods | Owner in the overlay | Answer today |
   |---|---|---|
   | `help`, `getrpcinfo`, `stop` | `local` | the edge (TR-072 to TR-074) |
   | `getopenrpcinfo`, `rpc.discover`, `getzmqnotifications`, `syncwithvalidationinterfacequeue` | `gapfill` | the edge: these four need nothing but the edge. TR-075; an empty list, there being no notifier (`core:src/zmq/zmqrpc.cpp:23-58`); `null` (`04` CS-062, where a wallet later puts its barrier) |
-  | the other 22 | `gapfill` | -32601 until `rbw-util` answers them (steps S19 to S21 and S30 to S35 of `docs/m0-plan.md` for those of M0) |
-  | `validateaddress` | `local` | -32601 until `rbw-util` answers it (step S18; TR-086) |
+  | `validateaddress` | `local` | `rbw-util` (TR-086) |
+  | `signmessagewithprivkey`, `verifymessage` | `gapfill` | `rbw-util` |
+  | the other 20 | `gapfill` | -32601 until `rbw-util` answers them (steps S19 to S21 and S30 to S35 of `docs/m0-plan.md` for those of M0) |
   | 60 methods | `wallet` | -32601 until M1, on `/` and on `/wallet/<name>` |
   | 54 and 10 methods | `proxy`, `proxy-observed` | forwarded (TR-082); nothing observes yet, there being no wallet |
   | `generatetodescriptor` | `proxy-observed` | -32601 until its descriptor is converted (TR-081) |
@@ -829,6 +830,13 @@ start on a steady clock (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:385-38
   looked at, `help` neither lists nor knows it (TR-073), it is not in the OpenRPC document (TR-075), and a call
   of it makes no entry in `active_commands` (TR-074). `uptime` is `proxy` and forwarded (the paragraph after
   TR-077).
+  A call for `rbw-util` passes the same checks up to the method table (warmup, whitelist, envelope) and has an
+  entry in `active_commands` while it runs. Its `params` are handed over as the bytes the client sent, `[]` for
+  none, and the edge reads nothing in them, not even their names or their number: they can be private keys (`06`
+  SE-010, SE-013). `rbw-util` applies TR-040 to TR-042 and answers; its result's bytes, or its error's code and
+  message, go into the client's reply under the client's own id and version. In a batch and in `help` these
+  methods are like the edge's own. The launcher always runs `rbw-util` (`07` LA-218); an edge that was told there
+  is none answers -32601 for its methods.
 
   **Before M1: wallet methods and wallet paths.** The edge registers `/wallet/` (TR-007) and decodes the name
   (TR-050), which nothing reads yet. A method that is not the wallet's answers there as on `/` (TR-054). A wallet
@@ -915,8 +923,8 @@ start on a steady clock (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:385-38
   processed the effect (`04-chain-sync.md` CS-061); `syncwithvalidationinterfacequeue` is answered by the front
   (CS-062).
   As built at steps S12 and S13 of `docs/m0-plan.md`: the rows `help`, `getrpcinfo` and `stop` are built.
-  `validateaddress` is not: it needs address decoding, which is `rbw-util`'s (step S18), and answers -32601 until
-  then (TR-080). The `proxy-observed` calls are forwarded with no hold, there being no wallet to wait for (the
+  `validateaddress` needs address decoding, which is `rbw-util`'s (step S18); the edge hands it over unread
+  (TR-080). The `proxy-observed` calls are forwarded with no hold, there being no wallet to wait for (the
   hold is CS-061's, M1), `generatetodescriptor` excepted (TR-081).
   Verified by: `differential`; `probe:getnetworkinfo-fields`.
 

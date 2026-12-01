@@ -111,7 +111,8 @@ cookie authentication, and connects test peers over P2P. Our launcher is that `b
   (the script at one test tree asserts what only that Core version does; the other tree's copy runs, CF-026),
   `core-tool` (tests one of Core's own tools that this project does not replace: `bitcoin-tx`, `bitcoin-util`,
   `bitcoin-chainstate`, the signet miner and the like),
-  `harness` (framework self-tests), `gui`.
+  `harness` (framework self-tests, and a script that runs on mainnet, which the conformance build refuses: `07`
+  LA-143), `gui`.
 
 - **CF-025** **The node's `no-wallet` list (goal G9).** rbitcoin's inventory skips 73 of Core's tests with the
   one reason `no-wallet` (`rbitcoin:scripts/core-functional/inventory.toml`, read at upstream/master `46d5be660`).

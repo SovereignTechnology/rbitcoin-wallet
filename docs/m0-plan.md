@@ -84,7 +84,7 @@ Three gates. Each step is one merge request of at most about 1,500 hand-written 
 |---|---|---|---|---|
 | S16 | E | `rbw-sandbox` | landlock, seccomp, not-dumpable; says so when unavailable | negative tests inside the confined process |
 | S17 | E | `rbw-nodelink`, `rbw-chain` | blocking node client; block, header, tip, coin and tx queries; raw-block cache; tip and warning events | against the fake node |
-| S18 | E | `rbw-worker`, `rbw-util` | worker protocol and runtime, edge routing, `validateaddress` | Core's `key_io_valid.json`, `key_io_invalid.json` |
+| S18 | E | `rbw-worker`, `rbw-util` | worker protocol and runtime, edge routing, `validateaddress`, `verifymessage`, `signmessagewithprivkey` | Core's `key_io_valid.json`, `key_io_invalid.json` |
 | S19 | C | `rbw-keys`, `rbw-util` | WIF, low-R ECDSA, legacy and segwit v0 sighash, `createrawtransaction`, `signrawtransactionwithkey`, `combinerawtransaction` | `sighash.json` |
 | S20 | C | `rbw-descriptor`, `rbw-util` | checksum, the simple descriptor forms, `createmultisig`, `deriveaddresses` (slice) | matching `descriptor_tests.cpp` cases |
 | S21 | E | `rbw-util`, `rbw-chain` | `scantxoutset` by block scan, `gettxoutproof`, `verifytxoutproof`, `syncwithvalidationinterfacequeue` | `pmt_tests`, `merkleblock_tests` vectors |
@@ -108,7 +108,7 @@ Library work; it can start right after S2, beside everything above.
 | S28 | `rbw-descriptor` | `tr`, `rawtr`, `multi_a`, `sortedmulti_a`, `musig`; cache; expansion | same |
 | S29 | `rbw-descriptor` | miniscript bridge with Core's texts, inference | `miniscript_tests` vectors |
 | S30 | `rbw-util`, edge | `getdescriptorinfo`, full `deriveaddresses`, descriptor conversion for `generate*` | Core's scripts |
-| S31 | `rbw-keys`, `rbw-util` | signing for legacy, segwit v0 and taproot key path; message sign and verify | `bip341_wallet_vectors.json` |
+| S31 | `rbw-keys`, `rbw-util` | signing for legacy, segwit v0 and taproot key path (message sign and verify came with S18) | `bip341_wallet_vectors.json` |
 | S32 | `rbw-psbt` | v0 and v2 model, parse, serialize | `rpc_psbt.json` |
 | S33 | `rbw-psbt` | merge, sign input, finalize, analyze | `psbt_tests.cpp` cases |
 | S34 | `rbw-util` | `createpsbt`, `converttopsbt`, `decodepsbt`, `combinepsbt`, `joinpsbts`, `finalizepsbt` | `rpc_psbt.json` roles |
@@ -204,8 +204,8 @@ approved earlier, or are his by nature; the rest are engineering choices recorde
   tests.
 - S14: `07-launcher.md` (the conformance-mode rows; the edge's conformance binary). That the launcher writes the
   cookie landed with S8 (LA-212).
-- S16 to S18: `00-overview.md` and `06-security.md` (`rbw-util` in the picture, the process table and the
-  confinement table; the edge's filesystem access is already down to the node's token file, with S8);
+- S16 to S18: `00-overview.md` and `06-security.md` (landed with S18: `rbw-util` in the picture, the process table
+  and the confinement table; the edge's filesystem access is already down to the node's token file, with S8);
   `03-wallet-engine.md` section 2 (the new crates; `rbw-rpc-model` is no longer "serde only").
 - S21: `04-chain-sync.md` (block-scan strategy for `scantxoutset`; a minimal `rbw-chain` from M0b).
 - S23, S24: `07-launcher.md` (`-rest`, the signet magic line as product behaviour).
@@ -374,8 +374,7 @@ at the pin, and hyper 1.12.0 and axum 0.8.9 from its lockfile. Nothing was compa
   differs between two commits of one version, so S9 has to pick its source.
 - `rbw-ipc` passes no descriptors (`SCM_RIGHTS`): `std` has no stable call for it. Pairs between children
   (M0b: the edge with `rbw-util`, `rbw-util` with `rbw-chain`; M1: each wallet process) cannot be inherited by
-  number under D22, so the step that first needs one (S17 or S18) brings descriptor passing through a vetted
-  crate, or one of the other ways listed in `spec/07` section 10b.
+  number under D22. Since S18 they are passed over the control channel, through `rustix` (`spec/06` SE-023).
 - How another crate gets the fake node as a process: the dev-dependency `rbw-testkit` (which changes
   `Cargo.lock`), and a file `examples/<package>-fake-node.rs` whose `main` is `rbw_testkit::fake_node_main()`.
   Its tests call `fake_node_binary!()`, then `install_fake_node`. Cargo builds a tested package's examples
@@ -954,3 +953,28 @@ real node or Core's test framework.)
   `CheckTransaction`. Weaker than it could be (SE-051): memory is not locked, libsecp256k1's values and the hash
   engines are not wiped, and that a dropped key is overwritten is not seen by a test.
 - Not run: the RPCs of S18 to S20 against this crate, and Core's Python tests of them.
+
+**S18 (`rbw-worker`, `rbw-util`, the edge's route to it).** Written and linted, not yet run in the gate.
+
+- The path of a call. The edge (`Route::Util` in `rpc.rs`) copies `params` unread into a `rbw_worker::Call` and waits
+  in `Client::call`; `rbw-util` runs `rbw_worker::serve` on `-rpcthreads` threads with the handler `Util`
+  (`crates/rbw-util/src/rpc.rs`). The list of its methods is `rbw_worker::UTIL_METHODS`, which both ends read. A new
+  method is a name there, an arm in `Util::call` and its function: the edge, `help` and the OpenRPC document follow.
+  The crate documentation of `rbw-worker` has the frame and what each end may assume of the other.
+- Three methods: `validateaddress`, `verifymessage`, `signmessagewithprivkey`. The last two were S31's; they need
+  nothing but `rbw-keys`, where message signing is `signmessage.rs`. `Method::prepare` (named arguments, count, types)
+  runs in `rbw-util`, the same code the edge runs for its own methods.
+- The pair between two children reaches them by `SCM_RIGHTS` on the control channel, as the message `worker_link`
+  (`spec/06` SE-023): `rbw_ipc::write_worker_link`, `LinkReader`. Protocol 3. The launcher keeps no copy of either end.
+  M1's wallet processes get theirs the same way.
+- The launcher's children are `OwnChild`s now (`own_child.rs`: start, hello, log lines, watch, stop), with `edge.rs` for
+  what is said to each and in which order. `rbw-util` comes first and goes last (LA-218, LA-010). The end of either is
+  the end of the launcher. Every text that named the edge is the same with the child's name.
+- What a child does with its standard input, its log lines and its panics is `rbw_ipc::child`, used by both.
+- Tests: the frames and both ends of `rbw-worker` against a misbehaving other end; the 35 addresses of Core's
+  `rpc_validateaddress.py` on main, generated from the script, and the ones of `rpc_invalid_address_message.py` on
+  regtest; Core's message vectors (`core:src/test/util_tests.cpp`); the process with a played launcher and edge; the
+  edge with a played `rbw-util`; the launcher with the real three. `rpc_invalid_address_message.py` is in G-b now;
+  `rpc_validateaddress.py` cannot be run, since it is on mainnet (LA-143).
+- Not built: the confinement (S16); a deadline for a call (a call waits for as long as it runs, as in Core); a process
+  that is restarted after it died. Not run: Core's Python tests; anything on the fleet.

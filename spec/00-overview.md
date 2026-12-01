@@ -153,6 +153,8 @@ stay in the contract because Core's own tests and Bitcoin-Qt parity need them; t
    |    one process per loaded wallet, confined to that wallet's   +---------------------+
    |    own folder: wallet file, engine, keys, signing.
    |    no network, never listens, never runs a program.
+   |   rbw-util is one more process of that kind, without a wallet and without a folder: it answers
+   |    the RPCs that need keys, addresses or descriptors and no wallet.
 +--v-------------------------------------------------------------------------------------+
 | rbw-launcher: parent of all. Core flags, bitcoin.conf, settings.json. Starts the node  |
 | (managed) or attaches to one (sidecar). Starts and stops one wallet process per wallet.|
@@ -162,8 +164,9 @@ stay in the contract because Core's own tests and Bitcoin-Qt parity need them; t
 
 | Process | Holds | Never |
 |---|---|---|
-| `rbw-edge` | listening sockets, RPC credentials of clients, a node link for proxied calls, one socket to each loaded wallet's process | wallet data, descriptors, addresses, keys |
+| `rbw-edge` | listening sockets, RPC credentials of clients, a node link for proxied calls, one socket to `rbw-util` and one to each loaded wallet's process | wallet data, descriptors, addresses, keys |
 | `rbw-chain` | the node link used to follow the chain; a cache of recent blocks, filters and mempool transactions | wallet data, descriptors, scripts, keys. It learns only the outpoints, txids and block ranges wallet processes ask about |
+| `rbw-util` | the parameters of the call in progress, a private key among them when the method takes one | a network socket of any kind; a file; a listening socket; an external command; anything from one call to the next |
 | `rbw-walletd`, one per loaded wallet | that wallet's files, its engine, its key material | a network socket of any kind; a file outside its own wallet folder; a listening socket; an external command |
 | `rbw-launcher` | configuration, child processes, the node's conf file in managed mode, wallet names and paths, `settings.json` | parses the parameters of wallet methods; holds keys |
 | `rbw-gui` | RPC credentials, a passphrase in transit | keys; wallet files; a private interface to the wallet |
@@ -204,6 +207,6 @@ another wallet or the rest of the disk, and a crash takes down one wallet only.
 - **Secret-grade data.** In this project extended public keys, descriptors and addresses are treated like
   secrets: an xpub exposes a whole wallet and cannot be rotated. They are never logged, never placed in argv or
   environment variables, and never appear in this specification. Examples use placeholders (`<xpub>`, `<addr>`).
-- **Words.** "The front" means `rbw-edge`, `rbw-chain` and the wallet processes as seen by a client. "Managed mode": the launcher
+- **Words.** "The front" means `rbw-edge`, `rbw-chain`, `rbw-util` and the wallet processes as seen by a client. "Managed mode": the launcher
   starts the node. "Sidecar mode": the launcher attaches to a node something else runs. "Strict" and "compat" are
   the two response profiles of `01-transport.md`.

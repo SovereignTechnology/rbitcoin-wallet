@@ -1772,8 +1772,9 @@ upstream = "rpc-dialect"
 trees = ["v32_1", "nodepin"]
 same = true
 status = "skip"
-reason = "node-dialect"
-note = "upstream skip: rpc-dialect: node validateaddress subset (isvalid only; no error / error_locations)"
+reason = "not-yet"
+gate = "G-b"
+note = "rbw-util answers validateaddress in the node's place (S18); without a wallet the script calls nothing else"
 
 [[test]]
 name = "rpc_invalidateblock.py"
@@ -1963,8 +1964,8 @@ upstream = "rpc-dialect"
 trees = ["v32_1", "nodepin"]
 same = false
 status = "skip"
-reason = "node-dialect"
-note = "upstream skip: rpc-dialect: node happy-path subset (isvalid only; no error / error_locations)"
+reason = "harness"
+note = "runs on mainnet, which the conformance build refuses (LA-143). Its cases are the vectors of crates/rbw-util/tests/core_validateaddress, run against rbw-util on main"
 
 [[test]]
 name = "rpc_whitelist.py"
