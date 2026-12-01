@@ -1487,10 +1487,8 @@ fn validation_weight() {
     assert_eq!(run("CHECKSIG", &[good, key], Some(50)), (Ok(()), Some(0)));
     assert_eq!(run("CHECKSIG", &[good, key], Some(49)), (error, Some(-1)));
     assert_eq!(run("CHECKSIG", &[good, key], Some(0)), (error, Some(-50)));
-    assert_eq!(
-        run("CHECKSIGADD", &[good, &[], key], Some(50)),
-        (Ok(()), Some(0))
-    );
+    // `CHECKSIGADD`, whose name Core's parser of scripts does not know.
+    assert_eq!(run("0xba", &[good, &[], key], Some(50)), (Ok(()), Some(0)));
     assert_eq!(
         run("CHECKSIGVERIFY", &[good, key], Some(51)),
         (Ok(()), Some(1))

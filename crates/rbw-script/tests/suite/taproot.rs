@@ -379,7 +379,8 @@ impl Signed {
 fn signatures_in_tapscript() {
     let mut rng = Rng::new(13);
     let none = u32::MAX;
-    for script in ["KEY CHECKSIG", "KEY CHECKSIGVERIFY 1", "0 KEY CHECKSIGADD"] {
+    // 0xba is `CHECKSIGADD`, whose name Core's parser of scripts does not know.
+    for script in ["KEY CHECKSIG", "KEY CHECKSIGVERIFY 1", "0 KEY 0xba"] {
         let leaf = Signed::new(&mut rng, script);
         let good = leaf.sign(none, None);
         assert_eq!(leaf.verify(from_ref(&good), None), Ok(()), "{script}");

@@ -170,6 +170,10 @@ fn op_count_of_multisig() {
             assert_eq!(result, expected, "{nops} {keys}");
         }
     }
+    // They are added before the rest of the stack is looked at.
+    let script = Script::from([repeated(OP_NOP, 181), vec![OP_CHECKMULTISIG]].concat());
+    let (_, result) = run(&script, &[&[20]], NONE, SigVersion::Base);
+    assert_eq!(result, Err(ScriptError::OpCount));
     // The number of keys is checked before it is added.
     let script = Script::from([repeated(OP_NOP, 200), vec![OP_CHECKMULTISIG]].concat());
     let (_, result) = run(&script, &[&[21]], NONE, SigVersion::Base);

@@ -15,7 +15,7 @@ use crate::vectors::hex;
 /// A stack.
 pub type Stack = Vec<Vec<u8>>;
 
-/// `ParseOpCode` (`core:src/core_io.cpp:51-88`).
+/// `ParseOpCode` (`core:src/core_io.cpp:51-88`). Its highest opcode is `OP_NOP10`.
 fn parse_opcode(name: &str) -> u8 {
     (0..=MAX_OPCODE)
         .filter(|opcode| *opcode >= OP_NOP || *opcode == OP_RESERVED)
