@@ -433,6 +433,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rbw-signerlink"
+version = "0.0.1"
+dependencies = [
+ "rbw-coreutil",
+]
+
+[[package]]
 name = "rbw-spkm"
 version = "0.0.1"
 dependencies = [
