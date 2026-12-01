@@ -11,7 +11,7 @@ use rbw_keys::transaction::{CURRENT_VERSION, encode_hex_tx};
 use rbw_keys::{AddressParams, SignError};
 use rbw_rpc_model::{RpcError, RpcErrorCode, method};
 use rbw_rpc_util::{construct_transaction, describe_address, get_error, put, type_error};
-use rbw_worker::{Call, Handler, UTIL_METHODS};
+use rbw_worker::{CONVERTED_METHODS, Call, Handler, UTIL_METHODS};
 use rustix::rand::{GetRandomFlags, getrandom};
 
 /// The handler of the process.
@@ -31,6 +31,11 @@ impl<C: ChainSource> Util<C> {
             tx_index,
         }
     }
+
+    /// The chain's, for addresses and keys.
+    pub(crate) fn params(&self) -> &'static AddressParams {
+        self.params
+    }
 }
 
 impl<C: ChainSource> Handler for Util<C> {
@@ -39,7 +44,9 @@ impl<C: ChainSource> Handler for Util<C> {
     fn call(&self, call: &Call) -> Result<Vec<u8>, RpcError> {
         let not_found = || RpcError::new(RpcErrorCode::MethodNotFound, "Method not found");
         let method = method(&call.method)
-            .filter(|method| UTIL_METHODS.contains(&method.name))
+            .filter(|method| {
+                UTIL_METHODS.contains(&method.name) || CONVERTED_METHODS.contains(&method.name)
+            })
             .ok_or_else(not_found)?;
         // The edge sends what its scanner found to be an array or an object (`core:src/rpc/request.cpp:249-256`).
         let params = Value::read(&call.params)
@@ -53,7 +60,12 @@ impl<C: ChainSource> Handler for Util<C> {
             })?;
         let params = method.prepare(&params)?;
         let result = match method.name {
+            "createmultisig" => self.create_multisig(&params),
             "createrawtransaction" => self.create_raw_transaction(&params),
+            "deriveaddresses" => self.derive_addresses(&params),
+            "generateblock" => self.generate_block(&params),
+            "generatetodescriptor" => self.generate_to_descriptor(&params),
+            "getdescriptorinfo" => self.get_descriptor_info(&params),
             "gettxoutproof" => self.get_tx_out_proof(&params),
             "signmessagewithprivkey" => self.sign_message_with_priv_key(&params),
             "validateaddress" => self.validate_address(&params),
@@ -75,7 +87,7 @@ impl<C: ChainSource> Handler for Util<C> {
 }
 
 /// A string parameter. `Method::prepare` has found it to be one; the bytes of a JSON string are UTF-8.
-fn text(params: &Value, index: usize) -> Result<&str, RpcError> {
+pub(crate) fn text(params: &Value, index: usize) -> Result<&str, RpcError> {
     params.at(index).get_str().map_err(get_error)
 }
 

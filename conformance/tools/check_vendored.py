@@ -23,6 +23,7 @@ CORE_COMMIT = "f0de87f040621468b956f01f526a43a010310501"
 
 # Directory below tests/data/core-32.1/ -> directory in the Core tree it was copied from.
 SOURCES = {
+    "functional-data": "test/functional/data",
     "test-data": "src/test/data",
     "univalue": "src/univalue/test",
 }

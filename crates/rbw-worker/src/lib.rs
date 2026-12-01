@@ -41,13 +41,21 @@
 /// The methods `rbw-util` answers, in the order of the method table: what the edge sends it, and what it has a
 /// handler for.
 pub const UTIL_METHODS: &[&str] = &[
+    "createmultisig",
     "createrawtransaction",
+    "deriveaddresses",
+    "getdescriptorinfo",
     "gettxoutproof",
     "signmessagewithprivkey",
     "validateaddress",
     "verifymessage",
     "verifytxoutproof",
 ];
+
+/// The methods the node answers and `rbw-util` prepares: each can carry a descriptor, which is never sent to the node
+/// (`spec/01-transport.md` TR-081). The result of a call is the JSON text of an array, the positional parameters to
+/// ask the node with, in which the descriptor's script stands in its place.
+pub const CONVERTED_METHODS: &[&str] = &["generateblock", "generatetodescriptor"];
 
 mod client;
 mod frame;

@@ -354,7 +354,7 @@ step S16 is built.
   `deps/rbw-edge.allow`, which `tools/check-deps.sh` compares with `cargo tree`. It has no async runtime either,
   no `hyper` and no `tokio`: the approved plan named those two, and decisions D2 and D23 of `docs/m0-plan.md`
   replace them with a port of Core's own server on plain threads. Nothing else without a recorded reason.
-  `rbw-util` links `rbw-keys` and with it libsecp256k1, `zeroize` and `bitcoin_hashes`, and `rustix` for the
+  `rbw-util` links `rbw-keys` and `rbw-descriptor` and with them libsecp256k1, `zeroize` and `bitcoin_hashes`, and `rustix` for the
   descriptor of SE-023 and for random bytes (`deps/rbw-util.allow`). The edge links none of the first two.
   `rbw-chain` links `bitcoin_hashes` and `rustix` (`deps/rbw-chain.allow`) and no key code; the questions it answers
   are a crate of their own, `rbw-chainlink`, so that `rbw-util` links no node client.

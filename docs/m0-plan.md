@@ -1021,3 +1021,18 @@ real node or Core's test framework.)
   node of `rbw-testkit` gives several canned answers to one method in turn.
 - Not built: `scantxoutset` (it needs `rbw-descriptor`, S20, and a way to end a scan that runs when the launcher stops).
   Not run: `rpc_txoutproof.py`, `feature_notifications.py`; anything against the real node.
+
+**S20 and S30, the RPCs.** Written and linted, not yet run in the gate.
+
+- `createmultisig`, `deriveaddresses` and `getdescriptorinfo` are `crates/rbw-util/src/output_script.rs`. What Core has
+  for them in `core:src/rpc/util.cpp` and the wallet's RPCs call too (`HexToPubKey`, `AddAndGetMultisigDestination`,
+  `ParseDescriptorRange`, `EvalDescriptorStringOrObject`) is `rbw_rpc_util::descriptor`, over `rbw-descriptor`.
+- `generatetodescriptor`, and `generateblock` with a descriptor, are forwarded with the descriptor's script in its place
+  (`crates/rbw-util/src/mining.rs`; `Route::Convert` and `forward_converted` in the edge; `spec/01` TR-081). The methods
+  are `rbw_worker::CONVERTED_METHODS`. Core's test framework mines nearly all its blocks with the first.
+- Miniscript is refused in all five with a text of ours until S29.
+- Tests: what `rpc_deriveaddresses.py`, `rpc_getdescriptorinfo.py`, `rpc_generate.py` and, without its transactions,
+  `rpc_createmultisig.py` ask, with the BIP67 vectors of the last copied under `crates/rbw-util/tests/data/core-32.1`;
+  the edge with a played `rbw-util`.
+- Not run: those four scripts. `rpc_createmultisig.py` also needs `signrawtransactionwithkey` and
+  `combinerawtransaction` (S31).

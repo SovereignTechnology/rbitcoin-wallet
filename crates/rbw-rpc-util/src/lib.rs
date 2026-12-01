@@ -2,15 +2,20 @@
 //! `core:src/rpc/rawtransaction_util.cpp` for `rbw-util` and for the wallet processes. The parts that need neither are
 //! in `rbw-rpc-model`, which the edge links too.
 //!
-//! An error's message can hold a parameter: a transaction id, an address. It goes to the client that sent it, as in
+//! An error's message can hold a parameter: a transaction id, an address, a descriptor with its keys. It goes to the client that sent it, as in
 //! Core, and into no log.
 
 mod args;
 mod describe;
+mod descriptor;
 mod transaction;
 
 pub use args::{get_error, parse_hash, parse_hash_member, parse_hex, type_error};
 pub use describe::describe_address;
+pub use descriptor::{
+    add_and_get_multisig_destination, descriptor_error, eval_descriptor_string_or_object,
+    hex_to_pub_key, parse_descriptor_range, parse_output_type,
+};
 pub use transaction::{
     MAX_BIP125_RBF_SEQUENCE, Output, add_inputs, add_outputs, construct_transaction,
     normalize_outputs, parse_outputs, signals_opt_in_rbf,

@@ -229,15 +229,11 @@ fn the_routing_table() {
     }
     assert_eq!(by_route(|r| r == Route::Wallet).len(), 60);
     assert_eq!(by_route(|r| r == Route::Util), UTIL_METHODS);
+    assert_eq!(by_route(|r| r == Route::Convert), ["generatetodescriptor"]);
     // Not answered: the node lacks them, or what will answer them is not built.
     let nobody = by_route(|r| r == Route::NotFound);
-    assert_eq!(nobody.len(), 176 - 7 - 64 - 60 - UTIL_METHODS.len());
-    for name in [
-        "generatetodescriptor",
-        "createmultisig",
-        "scantxoutset",
-        "gettxoutsetinfo",
-    ] {
+    assert_eq!(nobody.len(), 176 - 7 - 64 - 60 - UTIL_METHODS.len() - 1);
+    for name in ["combinerawtransaction", "scantxoutset", "gettxoutsetinfo"] {
         assert!(nobody.contains(&name), "{name}");
     }
     for m in rbw_rpc_model::methods() {
@@ -245,7 +241,7 @@ fn the_routing_table() {
             assert_eq!(
                 served(m, util),
                 matches!(route(m), Route::Local(_) | Route::Forward)
-                    || (util && route(m) == Route::Util),
+                    || (util && matches!(route(m), Route::Util | Route::Convert)),
                 "{}",
                 m.name
             );
@@ -1418,9 +1414,9 @@ fn forwarded_parameters_are_the_clients_bytes() {
     );
 }
 
-/// TR-081: a descriptor is never forwarded. `generatetodescriptor` is answered by nobody until
-/// the front converts its descriptor itself, and `generateblock` reaches the node with an
-/// address only (`core:src/rpc/mining.cpp:336-342`).
+/// TR-081: a descriptor is never forwarded. Without `rbw-util` `generatetodescriptor` is answered by
+/// nobody, and `generateblock` reaches the node with an address only
+/// (`core:src/rpc/mining.cpp:336-342`).
 #[test]
 fn a_descriptor_never_reaches_the_node() {
     let f = Fixture::new();
@@ -1436,7 +1432,7 @@ fn a_descriptor_never_reaches_the_node() {
                 500,
                 error_body_v1(
                     -1,
-                    "generateblock: a descriptor as output is not supported yet",
+                    "generateblock: a descriptor as output needs rbw-util",
                     ",\"id\":1"
                 )
             ),
@@ -1455,6 +1451,91 @@ fn a_descriptor_never_reaches_the_node() {
     assert_eq!(
         f.forwarded(r#"{"method":"generatetoaddress","params":[1,"bcrt1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqdku202"]}"#),
         r#"[1,"bcrt1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqdku202"]"#
+    );
+}
+
+/// TR-081, CS-084: with `rbw-util` the node gets the parameters it makes of the client's, which is asked as for
+/// a method of its own; and nothing when it refuses them or answers with what is no list.
+#[test]
+fn the_node_gets_what_rbw_util_makes_of_a_descriptor() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let f = Fixture::with_util({
+        let seen = Arc::clone(&seen);
+        move |call: &Call| {
+            lock(&seen).push((call.method.clone(), call.params.clone()));
+            match call.params.as_slice() {
+                b"[\"no\"]" => Err(RpcError::new(RpcErrorCode::InvalidAddressOrKey, "no")),
+                b"[\"object\"]" => Ok(b"{}".to_vec()),
+                b"[\"half\"]" => Ok(b"[1".to_vec()),
+                b"[\"more\"]" => Ok(b"[1],\"method\":\"stop\"".to_vec()),
+                _ => Ok(b"[1,\"raw(51)\"]".to_vec()),
+            }
+        }
+    });
+    let asked = || std::mem::take(&mut *lock(&seen));
+    let node = || f.calls();
+    let converted = "[1,\"raw(51)\"]".to_owned();
+
+    let (status, _) =
+        f.post(r#"{"method":"generatetodescriptor","params":[ 1, "wpkh(\u0061)" ],"id":1}"#);
+    assert_eq!(status, 200);
+    assert_eq!(
+        asked(),
+        [(
+            b"generatetodescriptor".to_vec(),
+            b"[ 1, \"wpkh(\\u0061)\" ]".to_vec()
+        )]
+    );
+    assert_eq!(
+        node(),
+        [("generatetodescriptor".to_owned(), converted.clone())]
+    );
+
+    // `generateblock` has an address or a descriptor, and an address goes as it is.
+    f.post(
+        r#"{"method":"generateblock","params":{"transactions":[],"output":"combo(02)"},"id":1}"#,
+    );
+    assert_eq!(
+        asked(),
+        [(
+            b"generateblock".to_vec(),
+            br#"{"transactions":[],"output":"combo(02)"}"#.to_vec()
+        )]
+    );
+    assert_eq!(node(), [("generateblock".to_owned(), converted)]);
+    f.post(r#"{"method":"generateblock","params":["bcrt1q",[]],"id":1}"#);
+    assert!(asked().is_empty());
+    assert_eq!(
+        node(),
+        [("generateblock".to_owned(), "[\"bcrt1q\",[]]".to_owned())]
+    );
+
+    for (params, code, message) in [
+        ("[\"no\"]", -5, "no"),
+        ("[\"object\"]", -32603, "Unexpected answer from rbw-util"),
+        ("[\"half\"]", -32603, "Unexpected answer from rbw-util"),
+        ("[\"more\"]", -32603, "Unexpected answer from rbw-util"),
+    ] {
+        let body = format!(r#"{{"method":"generatetodescriptor","params":{params},"id":1}}"#);
+        assert_eq!(
+            f.post(&body),
+            (500, error_body_v1(code, message, ",\"id\":1")),
+            "{params}"
+        );
+    }
+    assert!(node().is_empty());
+
+    // Listed with the others; and a node that is not serving is asked last.
+    let help = f.post(r#"{"method":"help","params":["generatetodescriptor"],"id":1}"#);
+    assert!(
+        help.1.contains("generatetodescriptor num_blocks"),
+        "{}",
+        help.1
+    );
+    *lock(&f.fault) = Some(LinkFault::NotServing);
+    assert_eq!(
+        f.post(r#"{"method":"generatetodescriptor","params":[1,"raw(51)"],"id":1}"#),
+        (500, error_body_v1(-28, "Waiting for the node", ",\"id\":1"))
     );
 }
 

@@ -142,7 +142,7 @@ fn is_long_poll(method: &Method, positional: &Value) -> bool {
     }
 }
 
-/// Whether a call that would be forwarded carries a descriptor, which is never forwarded (TR-081):
+/// Whether a call that would be forwarded carries a descriptor, which `rbw-util` turns into its script first (TR-081):
 /// `generateblock` takes an address or a descriptor as its `output`
 /// (`core:src/rpc/mining.cpp:336-342`), and every descriptor has a `(`, which no address has.
 fn carries_descriptor(method: &Method, positional: &Value) -> bool {
@@ -225,6 +225,8 @@ pub(crate) enum Route {
     Forward,
     /// `rbw-util`, with the parameters unread.
     Util,
+    /// The node, with the parameters that `rbw-util` makes of the client's, which are unread here.
+    Convert,
     /// A wallet process, of which none exists before M1.
     Wallet,
     /// Nobody: the node lacks it, or what will answer it is not built (the other `gapfill` methods,
@@ -246,9 +248,8 @@ pub(crate) fn route(method: &Method) -> Route {
         "getzmqnotifications" => Route::Local(Local::GetZmqNotifications),
         "syncwithvalidationinterfacequeue" => Route::Local(Local::SyncWithValidationInterfaceQueue),
         // Its parameter is a descriptor, and a descriptor is never forwarded (TR-081): the node
-        // can log every call with its parameters. Until the front turns the descriptor into its
-        // script (`spec/04-chain-sync.md` CS-084), nobody answers it.
-        "generatetodescriptor" => Route::NotFound,
+        // can log every call with its parameters. It gets the script (`spec/04-chain-sync.md` CS-084).
+        "generatetodescriptor" => Route::Convert,
         name if UTIL_METHODS.contains(&name) => Route::Util,
         _ => match method.owner {
             Owner::Proxy | Owner::ProxyObserved => Route::Forward,
@@ -264,7 +265,7 @@ pub(crate) fn route(method: &Method) -> Route {
 pub(crate) fn served(method: &Method, util: bool) -> bool {
     match route(method) {
         Route::Local(_) | Route::Forward => true,
-        Route::Util => util,
+        Route::Util | Route::Convert => util,
         Route::Wallet | Route::NotFound => false,
     }
 }
@@ -832,6 +833,14 @@ impl Rpc {
                 run.ran = true;
                 return call_util(util, method, params_bytes(body, jreq.params), caller);
             }
+            Route::Convert => {
+                let Some(util) = &self.util else {
+                    return method_not_found().into();
+                };
+                let _execution = self.active.enter(method.name);
+                let params = params_bytes(body, jreq.params);
+                return self.forward_converted(util, method, params, caller, run);
+            }
             Route::Local(which) => Some(which),
             Route::Forward => None,
         };
@@ -867,13 +876,16 @@ impl Rpc {
                     Err(error) => return error.into(),
                 };
                 if carries_descriptor(method, &positional) {
-                    // The edge's own text: Core runs this call, and the front will once it
-                    // converts the descriptor itself (`spec/04-chain-sync.md` CS-084).
-                    return RpcError::new(
-                        RpcErrorCode::MiscError,
-                        "generateblock: a descriptor as output is not supported yet",
-                    )
-                    .into();
+                    let Some(util) = &self.util else {
+                        // The edge's own text.
+                        return RpcError::new(
+                            RpcErrorCode::MiscError,
+                            "generateblock: a descriptor as output needs rbw-util",
+                        )
+                        .into();
+                    };
+                    let params = params_bytes(body, jreq.params);
+                    return self.forward_converted(util, method, params, caller, run);
                 }
                 let call = NodeCall {
                     method: method.name,
@@ -883,23 +895,63 @@ impl Rpc {
                 };
                 drop(positional);
                 drop(params);
-                match self.link.call(&call) {
-                    Ok(outcome) => {
-                        run.ran = true;
-                        outcome
-                    }
-                    Err(fault) => {
-                        // A call the node never took did not run; any other may have.
-                        match fault {
-                            LinkFault::Overloaded => run.overloaded = true,
-                            LinkFault::NotServing => {}
-                            _ => run.ran = true,
-                        }
-                        fault.error().into()
-                    }
-                }
+                self.forward(&call, run)
             }
         }
+    }
+
+    /// Sends a call to the node.
+    fn forward(&self, call: &NodeCall<'_>, run: &mut Run) -> Outcome {
+        match self.link.call(call) {
+            Ok(outcome) => {
+                run.ran = true;
+                outcome
+            }
+            Err(fault) => {
+                // A call the node never took did not run; any other may have.
+                match fault {
+                    LinkFault::Overloaded => run.overloaded = true,
+                    LinkFault::NotServing => {}
+                    _ => run.ran = true,
+                }
+                fault.error().into()
+            }
+        }
+    }
+
+    /// Sends a call to the node with the parameters that `rbw-util` makes of the client's: one of
+    /// [`rbw_worker::CONVERTED_METHODS`] (TR-081).
+    fn forward_converted(
+        &self,
+        util: &Client,
+        method: &Method,
+        params: Vec<u8>,
+        caller: &Caller<'_>,
+        run: &mut Run,
+    ) -> Outcome {
+        let converted = match call_util(util, method, params, caller) {
+            Outcome::Result(converted) => converted,
+            refused @ Outcome::Error(_) => {
+                run.ran = true;
+                return refused;
+            }
+        };
+        // They become a part of the request as they are, so they have to be what they are said to be.
+        if !matches!(scan_top(&converted), Ok(Top::Array(_))) {
+            run.ran = true;
+            return RpcError::new(
+                RpcErrorCode::InternalError,
+                "Unexpected answer from rbw-util",
+            )
+            .into();
+        }
+        let call = NodeCall {
+            method: method.name,
+            params: &converted,
+            long_poll: false,
+            read_only: false,
+        };
+        self.forward(&call, run)
     }
 }
 

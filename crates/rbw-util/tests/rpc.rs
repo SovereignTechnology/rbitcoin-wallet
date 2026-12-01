@@ -11,7 +11,7 @@ use rbw_keys::AddressParams;
 use rbw_keys::params::{MAIN, REGTEST};
 use rbw_rpc_model::{RpcError, RpcErrorCode};
 use rbw_util::Util;
-use rbw_worker::{Call, Handler, UTIL_METHODS};
+use rbw_worker::{CONVERTED_METHODS, Call, Handler, UTIL_METHODS};
 
 fn call_on(util: &Util<List>, method: &str, params: &str) -> Result<Value, RpcError> {
     let call = Call {
@@ -582,8 +582,8 @@ fn core_createrawtransaction() {
 /// Every method of the list has a handler, and nothing else is answered, whatever the edge sends.
 #[test]
 fn the_list_is_what_is_answered() {
-    assert!(UTIL_METHODS.is_sorted());
-    for name in UTIL_METHODS {
+    assert!(UTIL_METHODS.is_sorted() && CONVERTED_METHODS.is_sorted());
+    for name in UTIL_METHODS.iter().chain(CONVERTED_METHODS) {
         let refused = regtest(name, "[]").unwrap_err();
         assert_eq!(refused.code, RpcErrorCode::MiscError, "{name}");
     }
@@ -592,7 +592,7 @@ fn the_list_is_what_is_answered() {
         "getblockcount",
         "Validateaddress",
         "stop",
-        "createmultisig",
+        "gettxoutsetinfo",
     ] {
         assert_eq!(
             regtest(name, "[]"),

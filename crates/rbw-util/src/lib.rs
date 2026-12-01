@@ -18,6 +18,8 @@
 //! the program.
 
 mod merkleblock;
+mod mining;
+mod output_script;
 mod process;
 mod rpc;
 mod txoutproof;

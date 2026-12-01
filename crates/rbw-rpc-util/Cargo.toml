@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 rbw-coreutil.workspace = true
+rbw-descriptor.workspace = true
 rbw-json.workspace = true
 rbw-keys.workspace = true
 rbw-rpc-model.workspace = true

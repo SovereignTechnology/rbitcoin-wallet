@@ -387,8 +387,10 @@ tip (`04a` synchronisation section names the function and the RPCs that call it)
   multipath and ranged descriptors with Core's errors, expand at index 0, pick the script by Core's rule for
   `combo`; `core:src/rpc/mining.cpp:215-248`) and forwards the call with that script as `raw(<hex>)`, which the
   node accepts for `generatetodescriptor` (`rbitcoin:docs/rpc.md:187`) and, as "descriptor first, then address",
-  for `generateblock` (`rbitcoin:crates/rbitcoin-rpc/src/methods/mine.rs:404-406`). The descriptor itself never reaches the node (`01` TR-081). The
-  script does: the node has to build the block. Verified by: Core `rpc_generate.py`; `probe:node-api-log-clean`.
+  for `generateblock` (`rbitcoin:crates/rbitcoin-rpc/src/methods/mine.rs:404-406`). The descriptor itself never reaches
+  the node (`01` TR-081). The script does: the node has to build the block. `rbw-util` does the conversion
+  (`crates/rbw-util/src/mining.rs`), as `01` TR-081 says. Verified by: Core `rpc_generate.py`; `probe:node-api-log-clean`;
+  the tests of `rbw-util`.
 
 ## 10. Clock
 

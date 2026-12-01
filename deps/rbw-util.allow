@@ -15,6 +15,7 @@ bitflags
 linux-raw-sys
 rbw-chainlink
 rbw-coreutil
+rbw-descriptor
 rbw-ipc
 rbw-json
 rbw-keys

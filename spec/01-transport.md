@@ -769,8 +769,7 @@ HTTP statuses Core uses: 200, 204, 400, 401, 403, 404, 405, 413, 500, 503 (`core
   half is recorded, `getopenrpcinfo true` MUST be refused, not answered with the visible document: -1
   `getopenrpcinfo: the document with hidden commands and arguments is not available`, a text of the edge's own.
   Owed: one more call in `conformance/harness/record_core_rpc.py`, `getopenrpcinfo true`, and its file. Core's
-  test asks for that half (`core:test/functional/rpc_openrpc.py:46-50`) and for methods that will be `rbw-util`'s
-  (`createrawtransaction`, `deriveaddresses`), so it stays in the inventory as it is.
+  test asks for that half (`core:test/functional/rpc_openrpc.py:46-50`), so it stays in the inventory as it is.
   Verified by: `rpc_openrpc.py`; the edge's unit tests (the recorded document, cut down).
 - **TR-076 -deprecatedrpc.** Matched exactly against each `-deprecatedrpc` value
   (`core:src/rpc/server.cpp:716-721`) and honoured for every result the front builds (section 6.2).
@@ -811,19 +810,19 @@ start on a steady clock (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:385-38
   not a Core 32.1 method, is `node-absent`, or is outside the listener's profile set answers -32601 `Method not
   found` from the edge and is never forwarded. (The node's own text for many unsupported Core names is
   `<method> is not supported (see docs/rpc.md)`, `rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:704-830`.)
-  As built at steps S12, S13, S18, S19 and S21 of `docs/m0-plan.md`, the edge's table is the owner column and fourteen
-  names (`route` in `crates/rbw-edge-core/src/rpc.rs`):
+  As built at steps S12, S13, S18 to S21 and S30 of `docs/m0-plan.md`, the edge's table is the owner column and
+  seventeen names (`route` in `crates/rbw-edge-core/src/rpc.rs`):
 
   | Methods | Owner in the overlay | Answer today |
   |---|---|---|
   | `help`, `getrpcinfo`, `stop` | `local` | the edge (TR-072 to TR-074) |
   | `getopenrpcinfo`, `rpc.discover`, `getzmqnotifications`, `syncwithvalidationinterfacequeue` | `gapfill` | the edge: these four need nothing but the edge. TR-075; an empty list, there being no notifier (`core:src/zmq/zmqrpc.cpp:23-58`); `null` (`04` CS-062, where a wallet later puts its barrier) |
   | `validateaddress` | `local` | `rbw-util` (TR-086) |
-  | `signmessagewithprivkey`, `verifymessage`, `createrawtransaction`, `gettxoutproof`, `verifytxoutproof` | `gapfill` | `rbw-util`, which asks `rbw-chain` for what the last two need (`04` CS-085) |
-  | the other 17 | `gapfill` | -32601 until `rbw-util` answers them (steps S19 to S21 and S30 to S35 of `docs/m0-plan.md` for those of M0) |
+  | `signmessagewithprivkey`, `verifymessage`, `createrawtransaction`, `createmultisig`, `deriveaddresses`, `getdescriptorinfo`, `gettxoutproof`, `verifytxoutproof` | `gapfill` | `rbw-util`, which asks `rbw-chain` for what the last two need (`04` CS-085) |
+  | the other 14 | `gapfill` | -32601 until `rbw-util` answers them (steps S19 to S21 and S30 to S35 of `docs/m0-plan.md` for those of M0) |
   | 60 methods | `wallet` | -32601 until M1, on `/` and on `/wallet/<name>` |
   | 54 and 10 methods | `proxy`, `proxy-observed` | forwarded (TR-082); nothing observes yet, there being no wallet |
-  | `generatetodescriptor` | `proxy-observed` | -32601 until its descriptor is converted (TR-081) |
+  | `generatetodescriptor` | `proxy-observed` | forwarded with its descriptor converted by `rbw-util` (TR-081) |
   | 21 methods, and any other name | `node-absent` | -32601 |
 
   A method that answers -32601 here is, to a client, a method of a Core built without it: its parameters are not
@@ -858,13 +857,19 @@ start on a steady clock (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:385-38
   `rbitcoin:crates/rbitcoin-rpc/src/server.rs:1670-1688`). `validateaddress` is answered locally (TR-086).
   `generatetodescriptor`, and `generateblock` with a descriptor output, MUST be converted before forwarding;
   `04` owns the conversion.
-  Until the conversion exists (`04` CS-084; step S30 of `docs/m0-plan.md`) the edge MUST refuse both rather than
-  forward them. `generatetodescriptor` is answered by nobody: -32601, as in TR-080. `generateblock` is forwarded
-  only when its `output` holds no `(`, which every descriptor has and no address has
-  (`core:src/rpc/mining.cpp:336-342`); otherwise it answers -1 `generateblock: a descriptor as output is not
-  supported yet`, a text of the edge's own, and the node is not asked. `echo` and `echojson` forward whatever
-  they are given: they are Core's test methods, and what a client passes them is the client's choice.
-  Verified by: `probe:node-api-log-clean` *(edge)*; the edge's unit tests (neither call reaches the link).
+  As built at step S30 of `docs/m0-plan.md`: the edge hands a call of `generatetodescriptor` to `rbw-util` unread, as
+  one of `rbw-util`'s own (TR-080), and one of `generateblock` whose `output` holds a `(`, which every descriptor has
+  and no address has (`core:src/rpc/mining.cpp:365-376`). `rbw-util` answers with Core's error, or with the
+  positional parameters to ask the node with, and the edge forwards these after it has checked that they are a JSON
+  array and nothing else. An answer that is none is -32603 `Unexpected answer from rbw-util` and the node is not
+  asked. An edge without `rbw-util` forwards neither: `generatetodescriptor` is -32601 there, `generateblock` with a
+  descriptor is -1 `generateblock: a descriptor as output needs rbw-util`, a text of the edge's own. A descriptor with
+  miniscript is refused until it is built (step S29): -5 `Miniscript is not supported by this build`. For a descriptor
+  without a script (`unused()`) Core's check of an invariant fails, whose text names a place in Core's source; ours is
+  -1 `Internal bug detected: the descriptor has no script`. `echo` and `echojson` forward whatever they are given:
+  they are Core's test methods, and what a client passes them is the client's choice.
+  Verified by: `rpc_generate.py`; `probe:node-api-log-clean` *(edge)*; the edge's unit tests (what reaches the link,
+  with `rbw-util` and without); the tests of `rbw-util`.
 - **TR-082 Forwarded item framing.** Each forwarded item is sent alone as
   `{"jsonrpc":"2.0","id":<link id>,"method":...,"params":[...]}` with `POST /` on the node link. The edge rebuilds
   the client's reply (TR-033) with the client's id and version around the node's `result` or `error` value
@@ -925,7 +930,7 @@ start on a steady clock (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:385-38
   As built at steps S12 and S13 of `docs/m0-plan.md`: the rows `help`, `getrpcinfo` and `stop` are built.
   `validateaddress` needs address decoding, which is `rbw-util`'s (step S18); the edge hands it over unread
   (TR-080). The `proxy-observed` calls are forwarded with no hold, there being no wallet to wait for (the
-  hold is CS-061's, M1), `generatetodescriptor` excepted (TR-081).
+  hold is CS-061's, M1).
   Verified by: `differential`; `probe:getnetworkinfo-fields`.
 
 ### 6.2 Profiles
@@ -1398,7 +1403,8 @@ Not normative until the named probe or a source read settles it.
 - Whether the node's 16 work-queue slots are shared by the unix and TCP listeners.
 - The node's `warnings` form (string or array) in `getblockchaininfo` and `getnetworkinfo`.
 - How the node reads interior `null` arguments, per method.
-- Whether the node accepts `generatetodescriptor` and what its `--api-log` line holds for it.
+- What the node's `--api-log` line holds for `generatetodescriptor`. (That it accepts the call is read, not run:
+  `rbitcoin:crates/rbitcoin-rpc/src/methods/mine.rs:236-247`.)
 - Core's response header order, header-name case handling, the HEAD 405 body, and connection persistence after
   401 (`probe:response-headers`, `probe:header-name-case`, `probe:head-put-405`, `probe:401-headers`).
 - The release-build answer to a version 2 envelope error, and to a malformed version 2 notification
