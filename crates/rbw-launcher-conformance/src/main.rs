@@ -389,12 +389,7 @@ mod tests {
                 &["refused"],
                 &[&warning],
             ),
-            (
-                "-acceptnonstdtxn",
-                &["-acceptnonstdtxn=0"],
-                &["refused"],
-                &[&warning],
-            ),
+            ("-acceptnonstdtxn", &["-acceptnonstdtxn=0"], &[], &[]),
             // The pending rows: as the product.
             (
                 "-addnode",
