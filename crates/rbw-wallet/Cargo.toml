@@ -21,10 +21,14 @@ rbw-ipc.workspace = true
 rbw-json.workspace = true
 # Keys, addresses, scripts, transactions.
 rbw-keys.workspace = true
+# The PSBT that a wallet signs.
+rbw-psbt.workspace = true
 # The table of methods, errors, amounts.
 rbw-rpc-model.workspace = true
 # What RPC methods share.
 rbw-rpc-util.workspace = true
+# Why an input is not signed.
+rbw-sign.workspace = true
 # Key managers, wallet encryption.
 rbw-spkm.workspace = true
 # The wallet file.

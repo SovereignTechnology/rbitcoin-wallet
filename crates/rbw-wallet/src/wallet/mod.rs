@@ -41,6 +41,7 @@ mod crypt;
 pub mod keys;
 mod options;
 pub mod scan;
+mod sign;
 mod sync;
 mod txs;
 
@@ -48,6 +49,7 @@ pub use create::{CreateOptions, Failure, FileOptions, Status};
 pub use keys::{HdKeyFilter, Manager};
 pub use options::{Options, WalletArgs, fee_rate_string, format_money, parse_money};
 pub use scan::{RescanReserver, ScanResult, ScanStatus};
+pub use sign::Filled;
 pub use txs::{SpendType, UpdateTx};
 
 /// `COINBASE_MATURITY` (`core:src/consensus/consensus.h:19`).
