@@ -2,7 +2,7 @@
 //! `docs/m0-plan.md`. Never a dependency of a product binary: only ever a `[dev-dependencies]` entry.
 //!
 //! * [`FakeNode`]: the node's JSON-RPC endpoint in the test's own process, on a unix socket or on TCP
-//!   with a Bearer token. Scripted per method ([`Answer`], or a closure), recording every request
+//!   with a Bearer token or a cookie. Scripted per method ([`Answer`], or a closure), recording every request
 //!   ([`RecordedRequest`]), with faults for one method or for the next N requests ([`Fault`]).
 //! * [`FakeHealth`]: the node's health listener, `/healthz`, `/readyz` and `/progress`, with answers
 //!   the test sets, publishing its address in `run/health.addr` as the node does.
@@ -31,7 +31,8 @@
 //! * 503 `Work queue depth exceeded\n` as `text/plain`, connection kept; 401 `Unauthorized\n` with
 //!   `www-authenticate: Bearer realm="jsonrpc"` and `connection: close`, connection closed; 404 off
 //!   `/`; 405 with `allow: POST` for another method;
-//! * the token rule on TCP and none on the unix socket.
+//! * the token rule on TCP and none on the unix socket; with [`FakeNode::set_cookie`] the cookie as HTTP
+//!   Basic beside it, and the 401's challenge then `Basic`.
 //!
 //! What they do not reproduce: the node re-serializes `id` and writes results with sorted keys, where
 //! the fake copies `id` from the request and sends a canned result as given; the node reads JSON with

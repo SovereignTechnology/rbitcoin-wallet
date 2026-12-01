@@ -199,7 +199,10 @@ struct Shared {
     accepting: AtomicBool,
     /// `None` while the listener is closed.
     listener: Mutex<Option<Listener>>,
-    connections: Mutex<Vec<JoinHandle<()>>>,
+    /// The connections' threads, each with the value of `epoch` when it was accepted.
+    connections: Mutex<Vec<(u64, JoinHandle<()>)>>,
+    /// Goes up with each [`Server::close_connections`]: a connection of an earlier one ends.
+    epoch: AtomicU64,
     accepted: AtomicU64,
     handler: Arc<dyn Handler>,
 }
@@ -226,6 +229,7 @@ impl Server {
             accepting: AtomicBool::new(!held),
             listener: Mutex::new(Some(listener)),
             connections: Mutex::new(Vec::new()),
+            epoch: AtomicU64::new(0),
             accepted: AtomicU64::new(0),
             handler,
         });
@@ -270,6 +274,27 @@ impl Server {
         Ok(())
     }
 
+    /// Ends every connection that is open, whatever it is doing, and joins its thread. The listener
+    /// stays as it is.
+    pub(crate) fn close_connections(&self) {
+        let epoch = self
+            .shared
+            .epoch
+            .fetch_add(1, Ordering::SeqCst)
+            .saturating_add(1);
+        let ending: Vec<_> = {
+            let mut connections = lock(&self.shared.connections);
+            let (old, new) = std::mem::take(&mut *connections)
+                .into_iter()
+                .partition(|(of, _)| *of < epoch);
+            *connections = new;
+            old
+        };
+        for (_, connection) in ending {
+            let _ = connection.join();
+        }
+    }
+
     /// Stops accepting, ends every connection and joins every thread. Safe to call twice.
     pub(crate) fn stop(&mut self) {
         self.shared.stop.store(true, Ordering::SeqCst);
@@ -277,7 +302,7 @@ impl Server {
             let _ = accept.join();
         }
         let connections = std::mem::take(&mut *lock(&self.shared.connections));
-        for connection in connections {
+        for (_, connection) in connections {
             let _ = connection.join();
         }
     }
@@ -306,14 +331,15 @@ fn accept_loop(shared: &Arc<Shared>) {
             .accepted
             .fetch_add(1, Ordering::SeqCst)
             .saturating_add(1);
+        let epoch = shared.epoch.load(Ordering::SeqCst);
         let for_thread = Arc::clone(shared);
         let spawned = thread::Builder::new()
             .name("fake-conn".into())
-            .spawn(move || connection(&for_thread, id, stream));
+            .spawn(move || connection(&for_thread, epoch, id, stream));
         if let Ok(handle) = spawned {
             let mut connections = lock(&shared.connections);
-            connections.retain(|handle| !handle.is_finished());
-            connections.push(handle);
+            connections.retain(|(_, handle)| !handle.is_finished());
+            connections.push((epoch, handle));
         }
     }
     *lock(&shared.listener) = None;
@@ -333,19 +359,26 @@ fn asks_to_close(request: &Request) -> bool {
     }
 }
 
-/// Serves one connection until it ends or the server stops.
-fn connection(shared: &Shared, id: u64, mut stream: Stream) {
+impl Shared {
+    /// Whether a connection accepted at `epoch` is to end.
+    fn ending(&self, epoch: u64) -> bool {
+        self.stop.load(Ordering::SeqCst) || self.epoch.load(Ordering::SeqCst) != epoch
+    }
+}
+
+/// Serves one connection until it ends, is closed or the server stops.
+fn connection(shared: &Shared, epoch: u64, id: u64, mut stream: Stream) {
     if stream.prepare().is_err() {
         return;
     }
     let mut http = Connection::new();
     let mut chunk = vec![0u8; rbw_http::RECV_BUFFER_SIZE];
-    while !shared.stop.load(Ordering::SeqCst) {
+    while !shared.ending(epoch) {
         match http.try_read_request(0, unix_now()) {
             ReadOutcome::Complete(request) => {
                 let last = asks_to_close(&request);
                 let plan = shared.handler.handle(id, request);
-                if !execute(shared, &mut stream, &plan) || last {
+                if !execute(shared, epoch, &mut stream, &plan) || last {
                     break;
                 }
                 http.reply_queued(true);
@@ -369,8 +402,8 @@ fn connection(shared: &Shared, id: u64, mut stream: Stream) {
 }
 
 /// Carries out `plan`. False when the connection is to be closed.
-fn execute(shared: &Shared, stream: &mut Stream, plan: &Plan) -> bool {
-    let stopping = || shared.stop.load(Ordering::SeqCst);
+fn execute(shared: &Shared, epoch: u64, stream: &mut Stream, plan: &Plan) -> bool {
+    let stopping = || shared.ending(epoch);
 
     if let Some(until) = Instant::now().checked_add(plan.wait) {
         loop {

@@ -632,6 +632,49 @@ fn the_bearer_token_is_enforced_on_tcp() {
     );
 }
 
+#[test]
+fn a_cookie_is_taken_beside_the_token() {
+    let node = FakeNode::tcp("t0ken").unwrap();
+    node.on("ok", Answer::result("1"));
+    node.set_cookie("user:pass word");
+    let addr = node.tcp_addr().unwrap();
+
+    // "user:pass word"; the scheme in any case, the credentials trimmed; the token still works.
+    let mut client = Client::tcp(addr);
+    for authorization in [
+        "Basic dXNlcjpwYXNzIHdvcmQ=",
+        "basic  dXNlcjpwYXNzIHdvcmQ= ",
+        "Bearer t0ken",
+    ] {
+        let exchange = client.call_with_token(&v2(1, "ok"), authorization).unwrap();
+        assert_eq!(exchange.reply.status, 200, "{authorization}");
+    }
+    // "user:passwork", no base64, the cookie as a token, the token as a cookie, nothing: refused, and
+    // the challenge names the scheme the node then wants.
+    for authorization in [
+        Some("Basic dXNlcjpwYXNzd29yaw=="),
+        Some("Basic !!"),
+        Some("Bearer user:pass word"),
+        Some("Basic dDBrZW4="),
+        None,
+    ] {
+        let mut client = Client::tcp(addr);
+        client.send(&post("/", v2(1, "ok").as_bytes(), authorization));
+        let exchange = client.read_reply().unwrap();
+        assert_eq!(
+            exchange.head(),
+            "HTTP/1.1 401 Unauthorized\n\
+             content-type: text/plain; charset=utf-8\n\
+             www-authenticate: Basic realm=\"jsonrpc\"\n\
+             connection: close\n\
+             content-length: 13\n\
+             date: <date>",
+            "{authorization:?}"
+        );
+        assert!(client.is_closed(), "{authorization:?}");
+    }
+}
+
 /// The reply every fault test scripts: `ok` answers 1 and counts its calls.
 fn counting_node() -> (TempDir, FakeNode, Arc<AtomicU64>) {
     let (dir, node) = unix_node();
@@ -965,6 +1008,33 @@ fn fault_connections_are_refused() {
             .body(),
         OK_BODY
     );
+}
+
+#[test]
+fn open_connections_can_be_closed() {
+    let (_dir, node, _calls) = counting_node();
+    let mut idle = Client::to(&node);
+    assert_eq!(idle.call(&v2(1, "ok")).unwrap().body(), OK_BODY);
+    // One that hangs and one whose reply is due in an hour.
+    node.inject(Fault::Hang, 1);
+    let mut hanging = Client::to(&node);
+    hanging.send(&post("/", v2(1, "ok").as_bytes(), None));
+    wait_until("the hanging call is there", || node.requests().len() == 2);
+    node.inject(Fault::Delay(Duration::from_secs(3600)), 1);
+    let mut waiting = Client::to(&node);
+    waiting.send(&post("/", v2(1, "ok").as_bytes(), None));
+    wait_until("the delayed call is there", || node.requests().len() == 3);
+
+    node.close_connections();
+    for client in [&mut idle, &mut hanging, &mut waiting] {
+        assert!(client.is_closed());
+    }
+    // The listener stayed: a new connection is served, and a second round has only that one to close.
+    let mut client = Client::to(&node);
+    assert_eq!(client.call(&v2(1, "ok")).unwrap().body(), OK_BODY);
+    node.close_connections();
+    assert!(client.is_closed());
+    node.close_connections();
 }
 
 #[test]

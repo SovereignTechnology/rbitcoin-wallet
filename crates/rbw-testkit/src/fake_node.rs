@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use rbw_coreutil::decode_base64;
 use rbw_http::{Headers, Request, RequestMethod};
 use rbw_json::{Member, Top, VType, Value, scan_members, scan_top};
 
@@ -33,7 +34,8 @@ pub enum Fault {
     /// (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1014-1023`).
     WorkQueueFull,
     /// The node's answer to a missing or wrong token: 401, `Unauthorized\n`, `www-authenticate:
-    /// Bearer realm="jsonrpc"`, `connection: close`, and the connection closed
+    /// Bearer realm="jsonrpc"` (`Basic` when a cookie is set, [`FakeNode::set_cookie`]),
+    /// `connection: close`, and the connection closed
     /// (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:620-648`).
     Unauthorized,
     /// Any status with a `text/plain` body, connection kept: the node's 404, 405, 413.
@@ -133,6 +135,8 @@ struct State {
     style: ReplyStyle,
     /// The Bearer token a request must carry; `None` on a unix socket.
     token: Option<String>,
+    /// The cookie, `username:password`, a TCP request may carry instead.
+    cookie: Option<String>,
     counts: HashMap<String, u64>,
     recorded: Vec<RecordedRequest>,
 }
@@ -446,10 +450,11 @@ impl Core {
     }
 }
 
-/// Whether the request carries the token, by the node's rule: scheme in any case, one space, the
-/// credentials trimmed (`rbitcoin:crates/rbitcoin-rpc/src/auth.rs:269-278`,
+/// Whether the request carries the token, or the cookie if there is one, by the node's rule: scheme in
+/// any case, one space, the credentials trimmed; a Bearer header is judged by the token alone
+/// (`rbitcoin:crates/rbitcoin-rpc/src/auth.rs:268-289`,
 /// `rbitcoin:crates/rbitcoin-rpc/src/server.rs:1702-1716`).
-fn authorized(request: &Request, token: &str) -> bool {
+fn authorized(request: &Request, token: &str, cookie: Option<&str>) -> bool {
     let Some(header) = request
         .header(b"Authorization")
         .and_then(|value| std::str::from_utf8(value).ok())
@@ -459,12 +464,18 @@ fn authorized(request: &Request, token: &str) -> bool {
     let Some((scheme, credentials)) = header.trim().split_once(' ') else {
         return false;
     };
-    scheme.eq_ignore_ascii_case("Bearer") && !token.is_empty() && credentials.trim() == token
+    if scheme.eq_ignore_ascii_case("Bearer") {
+        return !token.is_empty() && credentials.trim() == token;
+    }
+    scheme.eq_ignore_ascii_case("Basic")
+        && cookie.is_some_and(|cookie| {
+            decode_base64(credentials.trim()).is_some_and(|sent| sent == cookie.as_bytes())
+        })
 }
 
 /// The reply that a fault is, for the faults that are one: the node's 503 and 401, any other status,
-/// a body that is not JSON.
-fn own_reply(fault: &Fault) -> Option<(Parts, Then)> {
+/// a body that is not JSON. `cookie` says whether one is set, which decides the 401's challenge.
+fn own_reply(fault: &Fault, cookie: bool) -> Option<(Parts, Then)> {
     match fault {
         Fault::WorkQueueFull => Some((
             Parts::text(503, b"Work queue depth exceeded\n"),
@@ -472,9 +483,12 @@ fn own_reply(fault: &Fault) -> Option<(Parts, Then)> {
         )),
         Fault::Unauthorized => {
             let mut parts = Parts::text(401, b"Unauthorized\n");
-            parts
-                .headers
-                .push(("www-authenticate", "Bearer realm=\"jsonrpc\""));
+            let challenge = if cookie {
+                "Basic realm=\"jsonrpc\""
+            } else {
+                "Bearer realm=\"jsonrpc\""
+            };
+            parts.headers.push(("www-authenticate", challenge));
             parts.headers.push(("connection", "close"));
             Some((parts, Then::Close))
         }
@@ -487,9 +501,9 @@ fn own_reply(fault: &Fault) -> Option<(Parts, Then)> {
 impl Handler for Core {
     fn handle(&self, connection: u64, mut request: Request) -> Plan {
         self.record(connection, &request);
-        let (style, token) = {
+        let (style, token, cookie) = {
             let state = lock(&self.state);
-            (state.style, state.token.clone())
+            (state.style, state.token.clone(), state.cookie.clone())
         };
         let now = unix_now();
         let render = |parts: &Parts, request: &mut Request| {
@@ -505,8 +519,8 @@ impl Handler for Core {
 
         // The node checks the token before anything else, and a request refused there uses up no
         // fault.
-        if token.is_some_and(|token| !authorized(&request, &token))
-            && let Some((parts, then)) = own_reply(&Fault::Unauthorized)
+        if token.is_some_and(|token| !authorized(&request, &token, cookie.as_deref()))
+            && let Some((parts, then)) = own_reply(&Fault::Unauthorized, cookie.is_some())
         {
             return Plan::send_then(render(&parts, &mut request), then);
         }
@@ -531,7 +545,7 @@ impl Handler for Core {
         let Some(fault) = queued.or(named) else {
             return Plan::send(reply);
         };
-        if let Some((parts, then)) = own_reply(&fault) {
+        if let Some((parts, then)) = own_reply(&fault, cookie.is_some()) {
             return Plan::send_then(render(&parts, &mut request), then);
         }
         let mut plan = Plan::send(reply);
@@ -573,6 +587,7 @@ impl FakeNode {
                 faults: VecDeque::new(),
                 style: ReplyStyle::default(),
                 token: token.map(str::to_owned),
+                cookie: None,
                 counts: HashMap::new(),
                 recorded: Vec::new(),
             }),
@@ -699,6 +714,14 @@ impl FakeNode {
         self
     }
 
+    /// Takes this cookie, `username:password`, as HTTP Basic on TCP beside the token, as a node started
+    /// with a cookie file does (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1702-1716`). Without this call
+    /// there is none. Nothing changes on a unix socket, which asks for no credential.
+    pub fn set_cookie(&self, cookie: &str) -> &Self {
+        lock(&self.core.state).cookie = Some(cookie.to_owned());
+        self
+    }
+
     /// Every request received so far, in order of arrival.
     pub fn requests(&self) -> Vec<RecordedRequest> {
         lock(&self.core.state).recorded.clone()
@@ -724,6 +747,14 @@ impl FakeNode {
     /// that died; remove it to get "no such file" instead.
     pub fn close_listener(&self) {
         self.server.close_listener();
+    }
+
+    /// Ends every connection that is open, whatever it is doing: a call being answered gets no reply, or
+    /// no more of one. When this returns they are closed. With [`FakeNode::close_listener`] before it, this
+    /// is a node that went away. A scripted closure that is running is waited for, so it must not be the
+    /// caller.
+    pub fn close_connections(&self) {
+        self.server.close_connections();
     }
 
     /// Listens again, at the same path or on the same port.
