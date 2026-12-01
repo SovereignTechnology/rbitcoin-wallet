@@ -261,6 +261,24 @@ impl PlayedChain {
         inner.blocks.get_mut(&hash).unwrap().pruned = true;
     }
 
+    /// A block that is known and in no chain.
+    pub(crate) fn add_block(&self, time: i64) -> BlockHash {
+        let mut inner = self.lock();
+        inner.made += 1;
+        let hash = BlockHash(hash256(&inner.made.to_be_bytes()));
+        let block = Block {
+            hash,
+            prev: None,
+            height: 0,
+            time,
+            max_time: time,
+            txs: Arc::new(Vec::new()),
+            pruned: false,
+        };
+        inner.blocks.insert(hash, block);
+        hash
+    }
+
     /// The transaction comes into the mempool.
     pub(crate) fn add_to_mempool(&self, tx: &Transaction) {
         let mut inner = self.lock();
@@ -651,11 +669,7 @@ impl Chain for PlayedChain {
     }
 
     fn handle_notifications(&self, wallet: &Arc<Wallet>) -> Result<(), ChainError> {
-        let mut inner = self.ask()?;
-        if inner.wallets.is_empty() {
-            inner.events.clear();
-        }
-        inner.wallets.push(Arc::downgrade(wallet));
+        self.ask()?.wallets.push(Arc::downgrade(wallet));
         Ok(())
     }
 

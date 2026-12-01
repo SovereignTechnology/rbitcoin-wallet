@@ -1,0 +1,473 @@
+//! Opening, closing, and passphrases.
+
+use std::sync::atomic::Ordering;
+
+use rbw_keys::{key_io, params};
+
+use super::{
+    Fixture, call_on, combo, done, js, json, key, len, new_address, refused, st, string, text,
+};
+
+#[test]
+fn create_unload_load() {
+    let fixture = Fixture::new();
+    let process = fixture.process();
+    let none = "-18: No wallet is loaded. Load a wallet using loadwallet or create a new one with createwallet. (Note: A default wallet is no longer automatically created)";
+    assert_eq!(refused(&process, "getwalletinfo", "[]"), none);
+    assert_eq!(
+        call_on(&process, Some("w"), "getwalletinfo", "[]")
+            .map(|_| ())
+            .unwrap_err()
+            .to_string(),
+        "-18: Requested wallet does not exist or is not loaded"
+    );
+    assert_eq!(
+        text(&process, "createwallet", r#"["w"]"#),
+        r#"{"name":"w"}"#
+    );
+    assert_eq!(fixture.launcher.told(), ["opened None"]);
+    assert_eq!(
+        refused(&process, "loadwallet", r#"["w"]"#),
+        "-35: Wallet \"w\" is already loaded."
+    );
+    let (address, _) = new_address(&process, "a label");
+    let info = done(&process, "getwalletinfo", "[]");
+    let keys: Vec<&str> = info
+        .get_keys()
+        .unwrap()
+        .iter()
+        .map(|key| std::str::from_utf8(key).unwrap())
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "walletname",
+            "walletversion",
+            "format",
+            "txcount",
+            "keypoolsize",
+            "keypoolsize_hd_internal",
+            "private_keys_enabled",
+            "avoid_reuse",
+            "scanning",
+            "descriptors",
+            "external_signer",
+            "blank",
+            "birthtime",
+            "flags",
+            "lastprocessedblock",
+        ]
+    );
+    assert_eq!(js(&info, "walletversion"), "169900");
+    // Four kinds of ten, one handed out.
+    assert_eq!(js(&info, "keypoolsize"), "39");
+    assert_eq!(js(&info, "keypoolsize_hd_internal"), "40");
+    assert_eq!(
+        js(&info, "flags"),
+        r#"["last_hardened_xpub_cached","descriptor_wallet"]"#
+    );
+
+    assert_eq!(
+        refused(&process, "unloadwallet", "[]"),
+        "-8: Either the RPC endpoint wallet or the wallet name parameter must be provided"
+    );
+    assert_eq!(
+        refused(&process, "unloadwallet", r#"["other"]"#),
+        "-18: Requested wallet does not exist or is not loaded"
+    );
+    assert_eq!(
+        call_on(&process, Some("w"), "unloadwallet", r#"["other"]"#)
+            .map(|_| ())
+            .unwrap_err()
+            .to_string(),
+        "-8: The RPC endpoint wallet and the wallet name parameter specify different wallets"
+    );
+    assert_eq!(text(&process, "unloadwallet", r#"["w",true]"#), "{}");
+    assert_eq!(fixture.launcher.told(), ["closed Some(true)"]);
+    assert_eq!(refused(&process, "getwalletinfo", "[]"), none);
+    assert_eq!(
+        refused(&process, "createwallet", r#"["w"]"#),
+        format!(
+            "-4: Wallet file verification failed. Failed to create database path '{}'. Database already exists.",
+            fixture.dir.path().join("w").display()
+        )
+    );
+
+    // Another process finds what it had.
+    process.stop();
+    let process = fixture.process();
+    assert_eq!(text(&process, "loadwallet", r#"["w"]"#), r#"{"name":"w"}"#);
+    assert_eq!(
+        text(&process, "getaddressesbylabel", r#"["a label"]"#),
+        format!(r#"{{"{address}":{{"purpose":"receive"}}}}"#)
+    );
+    let again = done(&process, "getwalletinfo", "[]");
+    assert_eq!(json(&again), json(&info));
+    process.stop();
+    process.stop();
+
+    // At the start.
+    let process = fixture.process();
+    process.open().unwrap();
+    assert_eq!(text(&process, "listlabels", "[]"), r#"["a label"]"#);
+    process.stop();
+}
+
+#[test]
+fn settings_that_are_not_written() {
+    let fixture = Fixture::new();
+    fixture.launcher.read_only.store(true, Ordering::Relaxed);
+    let process = fixture.process();
+    assert_eq!(
+        text(
+            &process,
+            "createwallet",
+            r#"{"wallet_name":"w","load_on_startup":true}"#
+        ),
+        r#"{"name":"w","warnings":["Wallet load on startup setting could not be updated, so wallet may not be loaded next node startup."]}"#
+    );
+    assert_eq!(
+        text(&process, "unloadwallet", r#"["w",false]"#),
+        r#"{"warnings":["Wallet load on startup setting could not be updated, so wallet may still be loaded next node startup."]}"#
+    );
+}
+
+#[test]
+fn a_wallet_that_is_not_there() {
+    let fixture = Fixture::new();
+    let process = fixture.process();
+    let path = fixture.dir.path().join("w");
+    assert_eq!(
+        refused(&process, "loadwallet", r#"["w"]"#),
+        format!(
+            "-18: Wallet file verification failed. Failed to load database path '{}'. Path does not exist.",
+            path.display()
+        )
+    );
+    assert!(process.open().is_err());
+}
+
+#[test]
+fn arguments_of_createwallet() {
+    let fixture = Fixture::new();
+    let process = fixture.process();
+    assert_eq!(
+        refused(
+            &process,
+            "createwallet",
+            r#"["w",false,false,"",false,false]"#
+        ),
+        "-4: descriptors argument must be set to \"true\"; it is no longer possible to create a legacy wallet."
+    );
+    assert_eq!(
+        refused(
+            &process,
+            "createwallet",
+            r#"{"wallet_name":"w","external_signer":true}"#
+        ),
+        "-4: Compiled without external signing support (required for external signing)"
+    );
+    assert_eq!(
+        refused(&process, "createwallet", r#"["w",true,false,"pass"]"#),
+        "-4: Passphrase provided but private keys are disabled. A passphrase is only used to encrypt private keys, so cannot be used for wallets with private keys disabled."
+    );
+    assert_eq!(
+        text(&process, "createwallet", r#"["w",false,true,"",true]"#),
+        r#"{"name":"w","warnings":["Empty string given as passphrase, wallet will not be encrypted."]}"#
+    );
+    let info = done(&process, "getwalletinfo", "[]");
+    assert_eq!(js(&info, "blank"), "true");
+    assert_eq!(js(&info, "avoid_reuse"), "true");
+    assert_eq!(js(&info, "keypoolsize"), "0");
+    assert_eq!(
+        refused(&process, "getnewaddress", "[]"),
+        "-4: Error: This wallet has no available keys"
+    );
+}
+
+#[test]
+fn passphrases() {
+    let fixture = Fixture::new();
+    let process = fixture.wallet();
+    let (address, _) = new_address(&process, "");
+    for (method, params) in [
+        ("walletpassphrase", r#"["pass",10]"#),
+        ("walletpassphrasechange", r#"["pass","other"]"#),
+        ("walletlock", "[]"),
+    ] {
+        assert_eq!(
+            refused(&process, method, params),
+            format!("-15: Error: running with an unencrypted wallet, but {method} was called.")
+        );
+    }
+    assert_eq!(
+        refused(&process, "encryptwallet", r#"[""]"#),
+        "-8: passphrase cannot be empty"
+    );
+    let before = done(&process, "listdescriptors", "[]");
+    assert_eq!(
+        string(&process, "encryptwallet", r#"["pass"]"#),
+        "wallet encrypted; The keypool has been flushed and a new HD seed was generated. You need to make a new backup with the backupwallet RPC."
+    );
+    assert_eq!(
+        refused(&process, "encryptwallet", r#"["pass"]"#),
+        "-15: Error: running with an encrypted wallet, but encryptwallet was called."
+    );
+    // The new seed's descriptors are active, the others are kept.
+    let after = done(&process, "listdescriptors", "[]");
+    assert_eq!(len(super::at(&before, "descriptors")), 8);
+    assert_eq!(len(super::at(&after, "descriptors")), 16);
+    assert_eq!(
+        js(
+            &done(&process, "getaddressinfo", &format!("[{address:?}]")),
+            "ismine"
+        ),
+        "true"
+    );
+    assert_eq!(
+        js(&done(&process, "getwalletinfo", "[]"), "unlocked_until"),
+        "0"
+    );
+
+    let locked = "-13: Error: Please enter the wallet passphrase with walletpassphrase first.";
+    for (method, params) in [
+        ("listdescriptors", "[true]"),
+        ("gethdkeys", r#"[{"private":true}]"#),
+        ("keypoolrefill", "[]"),
+        ("createwalletdescriptor", r#"["bech32m"]"#),
+        ("importdescriptors", "[[]]"),
+        ("rescanblockchain", "[]"),
+        ("signmessage", r#"["","x"]"#),
+    ] {
+        assert_eq!(refused(&process, method, params), locked, "{method}");
+    }
+
+    assert_eq!(
+        refused(&process, "walletpassphrase", r#"["wrong",10]"#),
+        "-14: Error: The wallet passphrase entered was incorrect."
+    );
+    assert!(
+        refused(&process, "walletpassphrase", r#"["pass\u0000x",10]"#).starts_with(
+            "-14: Error: The wallet passphrase entered is incorrect. It contains a null character"
+        )
+    );
+    assert_eq!(
+        refused(&process, "walletpassphrase", r#"["",10]"#),
+        "-8: passphrase cannot be empty"
+    );
+    assert_eq!(
+        refused(&process, "walletpassphrase", r#"["pass",-10]"#),
+        "-8: Timeout cannot be negative."
+    );
+    assert_eq!(text(&process, "walletpassphrase", r#"["pass",10]"#), "null");
+    assert_eq!(
+        js(&done(&process, "getwalletinfo", "[]"), "unlocked_until"),
+        (super::NOW + 10).to_string()
+    );
+    done(&process, "keypoolrefill", "[]");
+    // The steady clock, not the time of day.
+    fixture.host.now.fetch_add(100, Ordering::Relaxed);
+    fixture.host.steady.store(9_999, Ordering::Relaxed);
+    process.tick().unwrap();
+    done(&process, "keypoolrefill", "[]");
+    fixture.host.steady.store(10_000, Ordering::Relaxed);
+    process.tick().unwrap();
+    assert_eq!(refused(&process, "keypoolrefill", "[]"), locked);
+    assert_eq!(
+        js(&done(&process, "getwalletinfo", "[]"), "unlocked_until"),
+        "0"
+    );
+
+    done(&process, "walletpassphrase", r#"["pass",100]"#);
+    done(&process, "walletlock", "[]");
+    assert_eq!(refused(&process, "keypoolrefill", "[]"), locked);
+
+    // A timeout is a hundred million seconds at most.
+    done(&process, "walletpassphrase", r#"["pass",100000001]"#);
+    assert_eq!(
+        js(&done(&process, "getwalletinfo", "[]"), "unlocked_until"),
+        (super::NOW + 100 + 100_000_000).to_string()
+    );
+    done(&process, "walletlock", "[]");
+
+    assert_eq!(
+        refused(&process, "walletpassphrasechange", r#"["wrong","other"]"#),
+        "-14: Error: The wallet passphrase entered was incorrect."
+    );
+    assert_eq!(
+        refused(&process, "walletpassphrasechange", r#"["pass",""]"#),
+        "-8: passphrase cannot be empty"
+    );
+    done(&process, "walletpassphrasechange", r#"["pass","other"]"#);
+    assert_eq!(refused(&process, "keypoolrefill", "[]"), locked);
+    done(&process, "unloadwallet", r#"["w"]"#);
+    done(&process, "loadwallet", r#"["w"]"#);
+    assert_eq!(refused(&process, "keypoolrefill", "[]"), locked);
+    assert!(refused(&process, "walletpassphrase", r#"["pass",10]"#).starts_with("-14:"));
+    done(&process, "walletpassphrase", r#"["other",10]"#);
+    done(&process, "keypoolrefill", "[]");
+    process.stop();
+}
+
+#[test]
+fn born_encrypted() {
+    let fixture = Fixture::new();
+    let process = fixture.process();
+    assert_eq!(
+        text(&process, "createwallet", r#"["w",false,false,"pass"]"#),
+        r#"{"name":"w"}"#
+    );
+    // There is one seed only.
+    assert_eq!(
+        len(super::at(
+            &done(&process, "listdescriptors", "[]"),
+            "descriptors"
+        )),
+        8
+    );
+    assert!(refused(&process, "listdescriptors", "[true]").starts_with("-13:"));
+    new_address(&process, "");
+    done(&process, "walletpassphrase", r#"["pass",10]"#);
+    let private = done(&process, "listdescriptors", "[true]");
+    assert!(st(&private, "descriptors.0.desc").contains("tprv"));
+}
+
+/// `spec/10` M1: a private key does not come into a wallet of the main chain.
+#[test]
+fn no_private_keys_on_main() {
+    let fixture = Fixture::on(&params::MAIN);
+    let process = fixture.process();
+    let refusal = "Private keys are not created or imported on the main chain by this version";
+    assert_eq!(
+        refused(&process, "createwallet", r#"["w"]"#),
+        format!("-4: {refusal}")
+    );
+    assert_eq!(
+        refused(&process, "createwallet", r#"["w",false,false,"pass"]"#),
+        format!("-4: {refusal}")
+    );
+    assert!(!fixture.dir.path().join("w").join("wallet.dat").exists());
+    done(&process, "createwallet", r#"["w",false,true]"#);
+    let private = format!(
+        "combo({})",
+        key_io::encode_secret(&key(5), &params::MAIN).expose()
+    );
+    let private = super::with_checksum(&private);
+    let result = done(
+        &process,
+        "importdescriptors",
+        &format!(r#"[[{{"desc":"{private}","timestamp":"now"}}]]"#),
+    );
+    assert_eq!(js(&result, "0.success"), "false");
+    assert_eq!(js(&result, "0.error.code"), "-4");
+    assert_eq!(st(&result, "0.error.message"), refusal);
+    done(&process, "unloadwallet", r#"["w"]"#);
+
+    // Watching is fine.
+    let mut config = fixture.config();
+    config.file.place = rbw_ipc::WalletPlace::Folder(fixture.dir.path().join("watch"));
+    let process = fixture.process_with(config);
+    done(&process, "createwallet", r#"["w",true]"#);
+    let public = super::with_checksum(&format!(
+        "pkh({})",
+        rbw_coreutil::hex_str(key(5).pub_key().as_bytes())
+    ));
+    let result = done(
+        &process,
+        "importdescriptors",
+        &format!(r#"[[{{"desc":"{public}","timestamp":"now"}}]]"#),
+    );
+    assert_eq!(js(&result, "0.success"), "true");
+    process.stop();
+}
+
+/// SE-001: what the log is given as public has none of what is secret.
+#[test]
+fn the_log_has_no_secrets() {
+    let fixture = Fixture::new();
+    let process = fixture.process();
+    done(
+        &process,
+        "createwallet",
+        r#"["w",false,false,"a passphrase"]"#,
+    );
+    let (address, script) = new_address(&process, "a label");
+    done(&process, "walletpassphrase", r#"["a passphrase",100]"#);
+    let private = super::with_checksum(&combo(&key(5)));
+    done(
+        &process,
+        "importdescriptors",
+        &format!(r#"[[{{"desc":"{private}","timestamp":0,"label":"a label"}}]]"#),
+    );
+    fixture.chain.mine(&script, &[]);
+    fixture.chain.deliver();
+    let descriptors = done(&process, "listdescriptors", "[true]");
+    done(
+        &process,
+        "walletpassphrasechange",
+        r#"["a passphrase","another one"]"#,
+    );
+    done(&process, "unloadwallet", r#"["w"]"#);
+    done(&process, "loadwallet", r#"["w"]"#);
+    process.stop();
+
+    let log = fixture.lines.public();
+    assert!(log.contains("[w] "));
+    for secret in [
+        "a passphrase",
+        "another one",
+        "a label",
+        address.as_str(),
+        &rbw_coreutil::hex_str(script.as_bytes()),
+        &rbw_coreutil::hex_str(key(5).pub_key().as_bytes()),
+        "tprv",
+        "tpub",
+        "combo(",
+        "wpkh(",
+    ] {
+        assert!(!log.contains(secret), "{secret}");
+    }
+    for descriptor in super::at(&descriptors, "descriptors").get_values().unwrap() {
+        assert!(!log.contains(&st(descriptor, "desc")));
+    }
+}
+
+#[test]
+fn a_node_that_is_away() {
+    let fixture = Fixture::new();
+    let process = fixture.wallet();
+    fixture.chain.away.store(true, Ordering::Relaxed);
+    assert_eq!(
+        refused(&process, "getbalance", "[]"),
+        "-28: The node does not answer"
+    );
+    // What does not ask the node is answered.
+    new_address(&process, "");
+    assert_eq!(text(&process, "unloadwallet", r#"["w"]"#), "{}");
+    assert!(refused(&process, "loadwallet", r#"["w"]"#).contains("The node does not answer"));
+    fixture.chain.away.store(false, Ordering::Relaxed);
+    done(&process, "loadwallet", r#"["w"]"#);
+}
+
+#[test]
+fn what_is_not_there() {
+    let fixture = Fixture::new();
+    let process = fixture.wallet();
+    assert_eq!(
+        refused(&process, "getblockcount", "[]"),
+        "-32601: Method not found"
+    );
+    assert_eq!(
+        refused(&process, "nothing", "[]"),
+        "-32601: Method not found"
+    );
+    assert_eq!(
+        refused(&process, "getbalance", "1"),
+        "-32600: Params must be an array or object"
+    );
+    process.set_broken();
+    assert_eq!(
+        refused(&process, "getbalance", "[]"),
+        "-4: The wallet has to be loaded again: what is in memory is not what is in its file"
+    );
+}

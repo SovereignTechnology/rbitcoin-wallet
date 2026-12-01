@@ -151,7 +151,7 @@ impl Process {
             .any(|one| one == name.as_bytes())
     }
 
-    fn environment(&self) -> Environment {
+    pub(crate) fn environment(&self) -> Environment {
         Environment {
             name: self.config.wallet.clone(),
             chain: Arc::clone(&self.chain),

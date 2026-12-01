@@ -11,8 +11,9 @@ pub mod transaction;
 pub mod wallet;
 
 #[cfg(test)]
-#[allow(dead_code)]
 mod played;
+#[cfg(test)]
+mod tests;
 
 pub use error::WalletError;
 pub use process::{Launcher, Process, ProcessConfig};

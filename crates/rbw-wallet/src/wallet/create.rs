@@ -653,6 +653,12 @@ fn load_options(env: &Environment) -> LoadOptions {
 }
 
 impl Storage {
+    /// The database, for another wallet.
+    #[cfg(test)]
+    pub(crate) fn into_store(self) -> Store {
+        self.store
+    }
+
     /// Closes the file.
     fn close(self) -> Result<(), DatabaseError> {
         match self.store {
@@ -675,7 +681,7 @@ impl State {
 
     /// `PopulateWalletFromDB` (`core:src/wallet/wallet.cpp:2408-2454`) and `WalletBatch::LoadWallet` (`core:src/wallet/walletdb.cpp:1129-1226`),
     /// over `rbw_walletdb::load`. Core asserts that nothing is loaded yet.
-    fn populate_from_db(&mut self, st: &Storage) -> Result<DbErrors, WalletError> {
+    pub(crate) fn populate_from_db(&mut self, st: &Storage) -> Result<DbErrors, WalletError> {
         if !self.managers.is_empty() || st.flags() != 0 {
             return Err(WalletError::internal("The wallet is loaded already"));
         }
