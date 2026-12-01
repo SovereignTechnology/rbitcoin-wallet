@@ -454,6 +454,26 @@ impl Inner {
         }
     }
 
+    /// What spends the coins of a transaction leaves the mempool, and what spends that.
+    fn replace(&mut self, tx: &Transaction) {
+        let mut gone: BTreeSet<OutPoint> = tx.inputs.iter().map(|input| input.prevout).collect();
+        loop {
+            let found = self
+                .mempool
+                .iter()
+                .position(|one| one.inputs.iter().any(|input| gone.contains(&input.prevout)));
+            let Some(index) = found else {
+                return;
+            };
+            let old = self.mempool.remove(index);
+            for index in 0..u32::try_from(old.outputs.len()).unwrap() {
+                gone.insert(out(&old, index));
+            }
+            self.events
+                .push_back(Event::Removed(old, RemovalReason::Replaced));
+        }
+    }
+
     fn mini_miner(&self, outpoints: &[OutPoint]) -> MiniMiner {
         let entries = self.entries();
         let wanted: BTreeSet<Txid> = outpoints
@@ -746,6 +766,7 @@ impl Chain for PlayedChain {
         let txid = tx.txid();
         inner.broadcast.push((txid, broadcast));
         if !inner.mempool.iter().any(|one| one.txid() == txid) {
+            inner.replace(tx);
             inner.mempool.push(tx.clone());
             inner.events.push_back(Event::Added(tx.clone()));
         }

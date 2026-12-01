@@ -5,6 +5,7 @@ mod mini_miner;
 mod process;
 mod rpc;
 mod spend_rpc;
+mod spend_tests;
 mod sync;
 
 use std::path::{Path, PathBuf};

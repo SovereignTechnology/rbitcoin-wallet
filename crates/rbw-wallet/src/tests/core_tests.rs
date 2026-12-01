@@ -23,7 +23,7 @@ use crate::wallet::scan::{
 use crate::wallet::{Options, Wallet};
 
 /// `TestChain100Setup`: a hundred blocks that pay the first key.
-fn chain_100() -> (Arc<PlayedChain>, Arc<PlayedHost>, Key) {
+pub(super) fn chain_100() -> (Arc<PlayedChain>, Arc<PlayedHost>, Key) {
     let chain = PlayedChain::new(0);
     let coinbase_key = key(1);
     for _ in 0..100 {
@@ -39,7 +39,7 @@ fn simple_spend(from: &Transaction, index: u32, script: &Script) -> Transaction 
     tx(&[out(from, index)], &[(value, script.clone())])
 }
 
-fn scan(wallet: &Wallet, start: BlockHash, height: i32, save: bool) -> ScanResult {
+pub(super) fn scan(wallet: &Wallet, start: BlockHash, height: i32, save: bool) -> ScanResult {
     let mut reserver = RescanReserver::new(wallet.shared());
     assert!(reserver.reserve(false));
     scan_for_wallet_transactions(

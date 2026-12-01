@@ -9,7 +9,7 @@ use std::fmt;
 use rbw_coinselect::FeeRate;
 use rbw_keys::sighash::PrecomputedTransactionData;
 use rbw_keys::{
-    Destination, OutPoint, Script, Transaction, TxOut, Txid, XOnlyPubKey, extract_destination,
+    Destination, OutPoint, Script, Transaction, TxIn, TxOut, Txid, XOnlyPubKey, extract_destination,
 };
 use rbw_psbt::{PartiallySignedTransaction, PsbtVersion};
 use rbw_script::{
@@ -98,7 +98,7 @@ impl fmt::Debug for Bump {
 
 /// `SignatureWeightChecker` with its `SignatureWeights` (`core:src/wallet/feebumper.h:75-122`): how much larger the signatures could be.
 struct SignatureWeightChecker<'a> {
-    checker: TransactionSignatureChecker<'a>,
+    checker: &'a dyn SignatureChecker,
     missing: Cell<i64>,
 }
 
@@ -149,29 +149,22 @@ impl SignatureChecker for SignatureWeightChecker<'_> {
     }
 }
 
-/// The weight that a signed input has at most (`core:src/wallet/feebumper.cpp:218-232`).
-pub(crate) fn largest_input_weight(
-    tx: &Transaction,
-    index: usize,
-    spent: &TxOut,
-    data: &PrecomputedTransactionData,
-) -> i64 {
-    let Some(input) = tx.inputs.get(index) else {
-        return 0;
-    };
+/// The weight that a signed input has at most (`core:src/wallet/feebumper.cpp:218-232`), and whether its scripts are right, which
+/// is not the question.
+fn largest_weight(input: &TxIn, spent: &Script, checker: &dyn SignatureChecker) -> (bool, i64) {
     let checker = SignatureWeightChecker {
-        checker: TransactionSignatureChecker::new(tx, index, spent.value, Some(data)),
+        checker,
         missing: Cell::new(0),
     };
-    // Whether it is valid is not the question.
-    let _ = verify_script(
+    let verified = verify_script(
         &input.script_sig,
-        &spent.script_pub_key,
+        spent,
         &input.witness,
         VerifyFlags::STANDARD,
         &checker,
     );
-    input_weight(input).saturating_add(checker.missing.get())
+    let weight = input_weight(input).saturating_add(checker.missing.get());
+    (verified.is_ok(), weight)
 }
 
 /// `AllInputsMine` (`core:src/wallet/receive.cpp:12-30`).
@@ -410,7 +403,8 @@ pub fn create_rate_bump_transaction(
         .ok_or_else(|| WalletError::internal("The spent outputs are not those of the inputs"))?;
     for (index, (input, spent)) in tx.inputs.iter().zip(&spent).enumerate() {
         if new_control.is_external_selected(&input.prevout) {
-            let weight = largest_input_weight(tx, index, spent, &data);
+            let checker = TransactionSignatureChecker::new(tx, index, spent.value, Some(&data));
+            let (_, weight) = largest_weight(input, &spent.script_pub_key, &checker);
             new_control.set_input_weight(input.prevout, weight);
         }
     }
@@ -517,4 +511,72 @@ pub fn commit_transaction(
     } else {
         vec!["Created new bumpfee transaction but could not mark the original transaction as replaced".to_owned()]
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use rbw_coreutil::try_parse_hex;
+    use rbw_sign::DummySignatureChecker;
+
+    use super::*;
+
+    fn bytes(hex: &str) -> Vec<u8> {
+        try_parse_hex(hex).unwrap()
+    }
+
+    fn check(script_sig: &str, witness: &[&str], spent: &str, expected: i64) {
+        let input = TxIn {
+            script_sig: Script::from(bytes(script_sig)),
+            witness: witness.iter().map(|item| bytes(item)).collect(),
+            ..TxIn::default()
+        };
+        let spent = Script::from(bytes(spent));
+        assert_eq!(
+            largest_weight(&input, &spent, &DummySignatureChecker),
+            (true, expected)
+        );
+    }
+
+    /// `core:src/wallet/test/feebumper_tests.cpp:42-52`.
+    #[test]
+    fn external_max_weight_test() {
+        // P2PKH.
+        check(
+            "453042021f03c8957c5ce12940ee6e3333ecc3f633d9a1ac53a55b3ce0351c617fa96abe021f0dccdcce3ef45a63998be9ec748b561baf077b8e862941d0cd5ec08f5afe68012102fccfeb395f0ecd3a77e7bc31c3bc61dc987418b18e395d441057b42ca043f22c",
+            &[],
+            "76a914f60dcfd3392b28adc7662669603641f578eed72d88ac",
+            593,
+        );
+        // P2SH-P2WPKH.
+        check(
+            "160014001dca1b22c599b5a56a87c78417ad2ff39552f1",
+            &[
+                "3042021f5443c58eaf45f3e5ef46f8516f966b334a7d497cedda4edb2b9fad57c90c3b021f63a77cb56cde848e2e2dd20b487eec2f53101f634193786083f60b4d23a82301",
+                "026cfe86116f161057deb240201d6b82ebd4f161e0200d63dc9aca65a1d6b38bb7",
+            ],
+            "a9147c8ab5ad7708b97ccb6b483d57aba48ee85214df87",
+            364,
+        );
+        // P2WPKH.
+        check(
+            "",
+            &[
+                "3042021f0f8906f0394979d5b737134773e5b88bf036c7d63542301d600ab677ba5a59021f0e9fe07e62c113045fa1c1532e2914720e8854d189c4f5b8c88f57956b704401",
+                "0359edba11ed1a0568094a6296a16c4d5ee4c8cfe2f5e2e6826871b5ecf8188f79",
+            ],
+            "00149961a78658030cc824af4c54fbf5294bec0cabdd",
+            272,
+        );
+        // P2WSH HTLC.
+        check(
+            "",
+            &[
+                "3042021f5c4c29e6b686aae5b6d0751e90208592ea96d26bc81d78b0d3871a94a21fa8021f74dc2f971e438ccece8699c8fd15704c41df219ab37b63264f2147d15c34d801",
+                "01",
+                "6321024cf55e52ec8af7866617dc4e7ff8433758e98799906d80e066c6f32033f685f967029000b275210214827893e2dcbe4ad6c20bd743288edad21100404eb7f52ccd6062fd0e7808f268ac",
+            ],
+            "002089e84892873c679b1129edea246e484fd914c2601f776d4f2f4a001eb8059703",
+            318,
+        );
+    }
 }
