@@ -455,8 +455,19 @@ mod tests {
 
     #[test]
     fn tables() {
-        // The example in Core's comment (`core:src/bech32.cpp:268-271`).
-        assert!(SYNDROME_CONSTS.contains(&0x31ed_d3c4));
+        // The three values of a power of x. (The example in Core's comment, 0x31edd3c4 at `core:src/bech32.cpp:268-271`,
+        // is not one of the 25 constants.)
+        let powers = |n: usize| {
+            [997, 998, 999].iter().rev().fold(0, |acc, j| {
+                (acc << 10) | u32::from(GF1024.exp[j * n % 1023])
+            })
+        };
+        for k in 0..6 {
+            assert_eq!(syndrome(1 << (5 * k)), powers(k), "{k}");
+        }
+        // The generator has the roots e^997, e^998 and e^999 (`core:src/bech32.cpp:159-168`): the remainder of x^6, the
+        // first constant of `PolyMod`, has the values of x^6.
+        assert_eq!(syndrome(0x3b6a_57b2), powers(6));
         assert_eq!(
             CHARSET_REV.iter().filter(|&&v| v != 0xff).count(),
             23 * 2 + 9

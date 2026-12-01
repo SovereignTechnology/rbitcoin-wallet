@@ -439,7 +439,8 @@ mod tests {
             (65535, &[0x4d, 0xff, 0xff]),
             (65536, &[0x4e, 0, 0, 1, 0]),
         ] {
-            let data = vec![7; len];
+            // Not a byte that has an opcode of its own.
+            let data = vec![0x77; len];
             let script = Script::new().data(&data);
             assert!(script.as_bytes().starts_with(head));
             assert_eq!(script.len(), head.len() + len);
