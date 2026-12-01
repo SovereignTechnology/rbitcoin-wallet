@@ -2,8 +2,8 @@
 # Per-binary dependency budget (spec/06 SE-061): the normal dependency tree of each binary must equal its
 # allow-list in deps/<bin>.allow (one crate name per line, sorted). A crate that appears without a reviewed
 # line there fails the gate. With no allow-list files (no binaries yet) this checks nothing. A library that has an
-# allow-list is checked the same way: `rbw-keys` and `rbw-descriptor`, so that what handles private keys grows only by
-# review.
+# allow-list is checked the same way: `rbw-keys`, `rbw-descriptor` and `rbw-walletdb`, so that what handles private keys
+# grows only by review, and `rbw-walletdir`, which must stay free of SQLite.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

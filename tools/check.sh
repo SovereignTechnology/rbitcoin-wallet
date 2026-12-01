@@ -5,6 +5,8 @@
 #   kata-run --net --cwd <checkout> -- bash tools/check.sh quick <crate>...    fmt, then clippy and tests of the named crates
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# How the bundled SQLite is built (spec/05 WF-028).
+source tools/sqlite-flags.sh
 
 mode="${1:-ci}"
 shift || true
@@ -43,12 +45,14 @@ quick)
     [[ $# -gt 0 ]] || { echo "usage: tools/check.sh quick <crate>..." >&2; exit 2; }
     step "fmt"
     cargo fmt --all -- --check
+    failed=0
     for crate in "$@"; do
         step "clippy ${crate}"
         cargo clippy --locked -p "${crate}" --all-targets -- -D warnings
         step "test ${crate}"
-        cargo test --locked -p "${crate}"
+        cargo test --locked --no-fail-fast -p "${crate}" || failed=1
     done
+    [[ "${failed}" == 0 ]]
     ;;
 *)
     echo "usage: tools/check.sh ci | quick <crate>..." >&2

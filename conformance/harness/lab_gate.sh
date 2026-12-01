@@ -26,6 +26,8 @@ python3 "${here}/fetch.py" --dest "${work}" --release --tree v32_1
 bash "${here}/build_node.sh" "${work}"
 
 echo "== building our conformance binaries"
+# How the bundled SQLite is built, when a binary has one (spec/05 WF-028).
+source "${root}/tools/sqlite-flags.sh"
 ( cd "${root}" && CARGO_TARGET_DIR="${work}/target" cargo build --locked --release \
     -p rbw-launcher-conformance -p rbw-edge-conformance -p rbw-util -p rbw-chain 2>&1 | tail -2 )
 bin="${work}/bin"
