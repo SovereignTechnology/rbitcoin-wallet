@@ -74,7 +74,7 @@ pub use frame::{
 pub use link::{LinkReader, write_worker_link};
 pub use message::{
     AuthEntry, BlockHashText, Chain, ChainConfig, EdgeConfig, Hello, HelloMismatch, Limits,
-    LogCategory, LogLevel, Message, NodeLink, PROTOCOL_VERSION, Role, Subnet, UtilConfig,
+    LogCategory, LogLevel, Message, NodeLink, PROTOCOL_VERSION, Role, Subnet, TxidText, UtilConfig,
     WhitelistEntry,
 };
 pub use secret::Secret;

@@ -23,7 +23,7 @@ use crate::wire::{self, Fields, Obj, display_value, path_value};
 /// The version of this protocol: the frame, the set of messages and their fields. A change to any of
 /// them raises it. [`Message::Hello`] is the exception: its encoding never changes, so that two builds
 /// can always tell each other apart.
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 
 /// Which program a process is (`docs/m0-plan.md` section 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -363,16 +363,42 @@ pub struct ChainConfig {
     pub node: NodeLink,
 }
 
+fn hash_text(text: &str) -> Option<String> {
+    let digit = |c: u8| matches!(c, b'0'..=b'9' | b'a'..=b'f');
+    (text.len() == 64 && text.bytes().all(digit)).then(|| text.to_owned())
+}
+
 /// A block's hash as text: 64 lowercase hex digits, and nothing else can be one. What the launcher puts
-/// into an operator's command comes out of this type (`spec/07` LA-121).
+/// into an operator's command comes out of this type and [`TxidText`] (`spec/07` LA-121).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockHashText(String);
 
 impl BlockHashText {
     /// `text`, if it is a hash.
     pub fn new(text: &str) -> Option<Self> {
-        let digit = |c: u8| matches!(c, b'0'..=b'9' | b'a'..=b'f');
-        (text.len() == 64 && text.bytes().all(digit)).then(|| Self(text.to_owned()))
+        hash_text(text).map(Self)
+    }
+
+    /// The text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A transaction's id as text, as [`BlockHashText`]. `Debug` does not show it: it is a wallet's.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TxidText(String);
+
+impl std::fmt::Debug for TxidText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TxidText(<redacted>)")
+    }
+}
+
+impl TxidText {
+    /// `text`, if it is an id.
+    pub fn new(text: &str) -> Option<Self> {
+        hash_text(text).map(Self)
     }
 
     /// The text.
@@ -525,6 +551,14 @@ pub enum Message {
         /// As in [`Message::WalletOpened`].
         load_on_startup: Option<bool>,
     },
+    /// **Wallet to launcher**, when `-walletnotify` is set: a transaction came in or changed
+    /// (`core:src/wallet/wallet.cpp:1172-1199`). The launcher makes the command and runs it.
+    WalletTransaction {
+        /// The transaction.
+        txid: TxidText,
+        /// The block it is in, and its height.
+        block: Option<(BlockHashText, u32)>,
+    },
     /// **Launcher to wallet**: the answer to [`Message::WalletOpened`] and [`Message::WalletClosed`].
     SettingsUpdated {
         /// Whether the file could be written, or did not have to be.
@@ -541,7 +575,7 @@ pub enum Message {
 
 impl Message {
     /// The `type` tag of every message, in the order of the variants.
-    pub const TAGS: [&'static str; 24] = [
+    pub const TAGS: [&'static str; 25] = [
         "hello",
         "edge_config",
         "util_config",
@@ -564,6 +598,7 @@ impl Message {
         "warmup_finished",
         "wallet_opened",
         "wallet_closed",
+        "wallet_transaction",
         "settings_updated",
         "warning",
     ];
@@ -593,6 +628,7 @@ impl Message {
             Self::WarmupFinished => "warmup_finished",
             Self::WalletOpened { .. } => "wallet_opened",
             Self::WalletClosed { .. } => "wallet_closed",
+            Self::WalletTransaction { .. } => "wallet_transaction",
             Self::SettingsUpdated { .. } => "settings_updated",
             Self::Warning { .. } => "warning",
         }
@@ -651,6 +687,15 @@ impl Message {
             Self::WalletOpened { load_on_startup } | Self::WalletClosed { load_on_startup } => {
                 obj.put("load_on_startup", opt_flag_value(*load_on_startup))
             }
+            Self::WalletTransaction { txid, block } => obj.text("txid", txid.as_str()).put(
+                "block",
+                block.as_ref().map_or(Value::NULL, |(hash, height)| {
+                    Obj::new()
+                        .text("hash", hash.as_str())
+                        .uint("height", *height)
+                        .done()
+                }),
+            ),
             Self::SettingsUpdated { ok } => obj.flag("ok", *ok),
             Self::ListenersBound { addrs } => obj.list("addrs", addrs, display_value),
             Self::ChainTip {
@@ -741,6 +786,18 @@ impl Message {
             },
             "wallet_closed" => Self::WalletClosed {
                 load_on_startup: read_opt_flag(&mut f, "load_on_startup")?,
+            },
+            "wallet_transaction" => Self::WalletTransaction {
+                txid: f.parsed("txid", TxidText::new)?,
+                block: f.opt("block", |value, field| {
+                    let mut block = Fields::new(value, field)?;
+                    let read = (
+                        block.parsed("hash", BlockHashText::new)?,
+                        block.uint("height")?,
+                    );
+                    block.finish()?;
+                    Ok(read)
+                })?,
             },
             "settings_updated" => Self::SettingsUpdated { ok: f.flag("ok")? },
             "warning" => Self::Warning {

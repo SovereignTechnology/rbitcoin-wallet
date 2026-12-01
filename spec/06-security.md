@@ -237,6 +237,7 @@ added `chain_config`, `chain_tip`, `chain_warning` and the field `tx_index` of `
 | `wallet_dir_query`, `wallet_dir_answer` | edge to launcher and back | `listwalletdir`: a number, and the names with whether each is a Berkeley DB file (`07` LA-202) |
 | `warmup_finished` | launcher to edge, once, when there are wallets | the wallets of the startup are open: the edge's warmup is over (`01` TR-070) |
 | `wallet_opened`, `wallet_closed` | wallet process to launcher, once each | the wallet is open; nothing of it is open any more, because of `unloadwallet` or because a call that was to open it failed, and the process ends. What the call said of opening it at startup |
+| `wallet_transaction` | wallet process to launcher, when `-walletnotify` is set | a transaction of the wallet came in or changed: its txid, and the block it is in with its height or none (`07` LA-121). The launcher makes the command and knows the wallet's name |
 | `settings_updated` | launcher to wallet process, after each of the two | whether `settings.json` is as the call wanted it |
 | `listeners_bound` | edge to launcher, once | the addresses actually bound, with the kernel's port where 0 was asked; the launcher then writes the cookie file (`07` LA-212). The edge's own warmup is over before it sends this (`01` TR-070), and `node_serving` never comes before it |
 | `init_error` | child to launcher | start-up failed; the text is Core's message without the `Error: ` prefix; the launcher prints it, shuts down and exits 1 (`07` LA-008, LA-011) |

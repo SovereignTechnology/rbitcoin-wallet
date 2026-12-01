@@ -31,8 +31,8 @@ use std::time::{Duration, Instant};
 
 use rbw_args::{ChainType, SettingsAction, SettingsValue};
 use rbw_ipc::{
-    BUILD_IDENTITY, EdgeConfig, Hello, Message, RecvError, Role, WalletConfig, WalletDirEntry,
-    WalletOption, WalletPlace, WalletPurpose, WalletStatus,
+    BUILD_IDENTITY, BlockHashText, EdgeConfig, Hello, Message, RecvError, Role, TxidText,
+    WalletConfig, WalletDirEntry, WalletOption, WalletPlace, WalletPurpose, WalletStatus,
 };
 use rbw_walletdir::dir::{
     DatabaseOptions, Format, examine, get_wallet_dir, get_wallet_path, is_same_path,
@@ -45,6 +45,7 @@ use rbw_walletdir::{log as walletdir_log, log::LogLine};
 
 use crate::files::sys_error_string;
 use crate::log::Level;
+use crate::notify::{Commands, wallet_command};
 use crate::own_child::{OwnChild, own_binary};
 use crate::start::StartContext;
 
@@ -56,6 +57,9 @@ const MAX_WALLETS: usize = 256;
 
 /// How long a process may take for its hello (LA-210).
 const HELLO_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How many messages of one process are read in one turn: a rescan can have more to say than commands are started.
+const MESSAGES: usize = 64;
 
 /// How long a process whose control channel has ended may take to exit before it is killed.
 const EXIT_AFTER_CLOSE: Duration = Duration::from_secs(10);
@@ -160,6 +164,10 @@ pub(crate) struct Wallets {
     network: MessageStart,
     common: Common,
     children: Vec<WalletChild>,
+    /// `-walletnotify`.
+    notify: Vec<u8>,
+    /// The commands of `-walletnotify` that run and are not waited for.
+    commands: Commands,
     /// The wallets of the startup that are not started yet.
     queue: VecDeque<Vec<u8>>,
     /// Whether `warmup_finished` was sent.
@@ -270,6 +278,8 @@ impl Wallets {
             network: network(context)?,
             common: Common::read(context, config)?,
             children: Vec::new(),
+            notify: context.args.get_arg_or("-walletnotify", "").map_err(fail)?,
+            commands: Commands::default(),
             queue: VecDeque::new(),
             warm: false,
         };
@@ -542,6 +552,9 @@ impl Wallets {
     ) -> Result<(), Vec<u8>> {
         let mut kept = Vec::with_capacity(self.children.len());
         let mut outcome = Ok(());
+        for line in self.commands.reap() {
+            context.log(Level::Warning, &line);
+        }
         for mut one in std::mem::take(&mut self.children) {
             one.child.log_lines(context);
             if outcome.is_ok() {
@@ -559,7 +572,7 @@ impl Wallets {
 
     /// What one process says. `false` when it is gone and needs no more.
     fn hear(
-        &self,
+        &mut self,
         context: &mut StartContext<'_>,
         edge: &mut OwnChild,
         chain: &mut OwnChild,
@@ -570,7 +583,8 @@ impl Wallets {
             Ok(status) => status.is_some(),
             Err(text) => return one.failed(context, edge, &text).map(|()| false),
         };
-        loop {
+        let at_most = if gone { usize::MAX } else { MESSAGES };
+        for _ in 0..at_most {
             match one.child.read_ready() {
                 Ok(None) => break,
                 Ok(Some(message)) => {
@@ -613,7 +627,7 @@ impl Wallets {
 
     /// One message of a process. The outer error ends the launcher, the inner one the process.
     fn said(
-        &self,
+        &mut self,
         context: &mut StartContext<'_>,
         edge: &mut OwnChild,
         chain: &mut OwnChild,
@@ -662,7 +676,28 @@ impl Wallets {
                 one.stage = Stage::Closed;
                 Ok(settings(context, one, load_on_startup))
             }
+            (
+                Message::WalletTransaction { txid, block },
+                Stage::Configured { .. } | Stage::Open | Stage::Closed,
+            ) => {
+                self.notified(context, &one.name, &txid, block.as_ref());
+                Ok(Ok(()))
+            }
             (other, _) => Ok(Err(one.child.unexpected(&other))),
+        }
+    }
+
+    /// A transaction of a wallet came in or changed (LA-123).
+    fn notified(
+        &mut self,
+        context: &mut StartContext<'_>,
+        wallet: &[u8],
+        txid: &TxidText,
+        block: Option<&(BlockHashText, u32)>,
+    ) {
+        let command = wallet_command(&self.notify, txid, block, wallet);
+        if let Some(line) = self.commands.start(command) {
+            context.log(Level::Warning, &line);
         }
     }
 
@@ -734,10 +769,15 @@ impl Wallets {
 
     /// While the edge stops: what a call that is not answered yet waits for.
     pub(crate) fn settle(&mut self, context: &mut StartContext<'_>) {
-        for one in &mut self.children {
+        let mut children = std::mem::take(&mut self.children);
+        for one in &mut children {
             one.child.log_lines(context);
             while let Ok(Some(message)) = one.child.read_ready() {
                 let load_on_startup = match (message, &one.stage) {
+                    (Message::WalletTransaction { txid, block }, _) => {
+                        self.notified(context, &one.name, &txid, block.as_ref());
+                        continue;
+                    }
                     (
                         Message::WalletOpened { load_on_startup },
                         Stage::Configured { edge_end: None },
@@ -760,6 +800,7 @@ impl Wallets {
                 let _ = settings(context, one, load_on_startup);
             }
         }
+        self.children = children;
     }
 
     /// LA-207: they close their wallets and exit. All are asked, and then each is waited for.

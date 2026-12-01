@@ -9,9 +9,9 @@ use std::path::PathBuf;
 use rbw_ipc::{
     AuthEntry, BlockHashText, CHILD_FRAME_LIMIT, Chain, ChainConfig, DecodeError, Decoder,
     EdgeConfig, EncodeError, HEADER_LEN, Hello, HelloMismatch, Limits, LogCategory, LogLevel,
-    MAX_FRAME_LEN, Message, NodeLink, PROTOCOL_VERSION, Problem, Role, Secret, Subnet, UtilConfig,
-    WalletConfig, WalletDirEntry, WalletOption, WalletPlace, WalletPurpose, WalletStatus,
-    WhitelistEntry,
+    MAX_FRAME_LEN, Message, NodeLink, PROTOCOL_VERSION, Problem, Role, Secret, Subnet, TxidText,
+    UtilConfig, WalletConfig, WalletDirEntry, WalletOption, WalletPlace, WalletPurpose,
+    WalletStatus, WhitelistEntry,
 };
 
 /// Texts that stand for secrets in the samples. None of them, plain or as hex, may show in `{:?}`.
@@ -242,6 +242,14 @@ fn samples() -> Vec<Message> {
         },
         Message::WalletClosed {
             load_on_startup: Some(true),
+        },
+        Message::WalletTransaction {
+            txid: TxidText::new(HASH).unwrap(),
+            block: None,
+        },
+        Message::WalletTransaction {
+            txid: TxidText::new(HASH).unwrap(),
+            block: Some((BlockHashText::new(HASH).unwrap(), 840_000)),
         },
         Message::SettingsUpdated { ok: true },
         Message::SettingsUpdated { ok: false },
@@ -1163,6 +1171,23 @@ fn a_hash_is_64_lowercase_hex_digits() {
         assert_eq!(BlockHashText::new(&bad), None, "{bad}");
         assert_eq!(
             of(&bad).unwrap_err(),
+            field("hash", Problem::BadValue),
+            "{bad}"
+        );
+        assert_eq!(TxidText::new(&bad), None, "{bad}");
+        let transaction = |txid: &str, hash: &str| {
+            decode(&format!(
+                r#"{{"type":"wallet_transaction","txid":"{txid}","block":{{"hash":"{hash}","height":1}}}}"#
+            ))
+        };
+        assert!(transaction(HASH, HASH).is_ok());
+        assert_eq!(
+            transaction(&bad, HASH).unwrap_err(),
+            field("txid", Problem::BadValue),
+            "{bad}"
+        );
+        assert_eq!(
+            transaction(HASH, &bad).unwrap_err(),
             field("hash", Problem::BadValue),
             "{bad}"
         );

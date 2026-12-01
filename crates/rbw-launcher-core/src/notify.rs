@@ -1,6 +1,6 @@
 //! The shell commands an operator configures, run as Core's `runCommand` runs them
 //! (`core:src/common/system.cpp:48-55`; `spec/07-launcher.md` section 7, LA-120 to LA-127):
-//! `-startupnotify`, `-shutdownnotify`, `-blocknotify` and `-alertnotify`. [`crate::exec`] starts them; here is
+//! `-startupnotify`, `-shutdownnotify`, `-blocknotify`, `-alertnotify` and `-walletnotify`. [`crate::exec`] starts them; here is
 //! what they are made of, what is waited for and what is logged.
 //!
 //! Core gives each command a thread that waits for it. The launcher has no such threads: it starts the
@@ -12,7 +12,7 @@ use std::process::Child;
 use std::time::Duration;
 
 use rbw_coreutil::{SafeChars, sanitize_string};
-use rbw_ipc::BlockHashText;
+use rbw_ipc::{BlockHashText, TxidText};
 
 use crate::exec;
 
@@ -23,13 +23,18 @@ const POLL: Duration = Duration::from_millis(5);
 /// had exited with 127.
 const NOT_STARTED: i32 = 127 << 8;
 
-/// Core's `ReplaceAll` of `%s` (`core:src/util/string.cpp:14`), on the bytes an option is: every `%s`, left to
-/// right, and not in what was put in.
+/// Core's `ReplaceAll` of `%s`.
 fn fill(template: &[u8], text: &[u8]) -> Vec<u8> {
+    replace_all(template, b"%s", text)
+}
+
+/// Core's `ReplaceAll` (`core:src/util/string.cpp:14`), on the bytes an option is: every `what`, left to right, and not in
+/// what was put in.
+fn replace_all(template: &[u8], what: &[u8], text: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(template.len().saturating_add(text.len()));
     let mut rest = template;
     while let Some((first, tail)) = rest.split_first() {
-        if let Some(after) = rest.strip_prefix(b"%s") {
+        if let Some(after) = rest.strip_prefix(what) {
             out.extend_from_slice(text);
             rest = after;
         } else {
@@ -50,6 +55,38 @@ pub(crate) fn block_command(template: &[u8], hash: &BlockHashText) -> Vec<u8> {
 pub(crate) fn alert_command(template: &[u8], text: &str) -> Vec<u8> {
     let safe = format!("'{}'", sanitize_string(text, SafeChars::Default));
     fill(template, safe.as_bytes())
+}
+
+/// `ShellEscape` (`core:src/common/system.cpp:39-44`).
+fn shell_escape(text: &[u8]) -> Vec<u8> {
+    let mut out = vec![b'\''];
+    for byte in text {
+        if *byte == b'\'' {
+            out.extend_from_slice(b"'\"'\"'");
+        } else {
+            out.push(*byte);
+        }
+    }
+    out.push(b'\'');
+    out
+}
+
+/// The command of `-walletnotify` for a transaction of a wallet (`core:src/wallet/wallet.cpp:1172-1199`), in Core's order: what
+/// looks like one of them in a wallet's name stays what it is.
+pub(crate) fn wallet_command(
+    template: &[u8],
+    txid: &TxidText,
+    block: Option<&(BlockHashText, u32)>,
+    wallet: &[u8],
+) -> Vec<u8> {
+    let (hash, height) = match block {
+        Some((hash, height)) => (hash.as_str(), height.to_string()),
+        None => ("unconfirmed", "-1".to_owned()),
+    };
+    let command = replace_all(template, b"%s", txid.as_str().as_bytes());
+    let command = replace_all(&command, b"%b", hash.as_bytes());
+    let command = replace_all(&command, b"%h", height.as_bytes());
+    replace_all(&command, b"%w", &shell_escape(wallet))
 }
 
 /// A command that was started and not yet seen to end.
@@ -197,6 +234,30 @@ mod tests {
         assert_eq!(
             block_command(b"\xff%s\xff", &hash),
             [b"\xff", text.as_bytes(), b"\xff"].concat()
+        );
+    }
+
+    #[test]
+    fn a_wallets_transaction_in_cores_order() {
+        let txid = TxidText::new(&"0e".repeat(32)).unwrap();
+        let hash = BlockHashText::new(&"0f".repeat(32)).unwrap();
+        let of = |template: &str, block: Option<&(BlockHashText, u32)>, wallet: &str| {
+            let command = wallet_command(template.as_bytes(), &txid, block, wallet.as_bytes());
+            String::from_utf8(command).unwrap()
+        };
+        let (id, block) = ("0e".repeat(32), "0f".repeat(32));
+        assert_eq!(
+            of("echo %s %b %h %w", None, ""),
+            format!("echo {id} unconfirmed -1 ''")
+        );
+        assert_eq!(
+            of("echo %w%h%b%s%s", Some(&(hash, 840_000)), "a b"),
+            format!("echo 'a b'840000{block}{id}{id}")
+        );
+        // A name is put in last, and nothing in it is one of the others or leaves its quotes.
+        assert_eq!(
+            of("%w", None, "it's %s %b %h %w $1 \\1 `id`"),
+            "'it'\"'\"'s %s %b %h %w $1 \\1 `id`'"
         );
     }
 

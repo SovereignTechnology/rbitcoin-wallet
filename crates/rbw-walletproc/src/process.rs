@@ -12,8 +12,8 @@ use std::thread;
 use rbw_chainlink::ChainClient;
 use rbw_ipc::child::{control_channel, install_panic_hook, own_error};
 use rbw_ipc::{
-    Hello, LinkReader, MAX_FRAME_LEN, Message, RecvError, Role, WalletConfig, WalletPurpose,
-    write_message,
+    BlockHashText, Hello, LinkReader, MAX_FRAME_LEN, Message, RecvError, Role, TxidText,
+    WalletConfig, WalletPurpose, write_message,
 };
 use rbw_rpc_model::RpcError;
 use rbw_worker::{Call, Handler, serve};
@@ -76,6 +76,22 @@ impl Launcher {
         self.say(&Message::Warning {
             text: text.to_owned(),
         });
+    }
+
+    /// `-walletnotify`: a transaction came in or changed, and the block it is in with its height. Both are text as users see
+    /// it; what is none is not said.
+    pub fn transaction(&self, txid: &str, block: Option<(&str, u32)>) {
+        let Some(txid) = TxidText::new(txid) else {
+            return;
+        };
+        let block = match block {
+            None => None,
+            Some((hash, height)) => match BlockHashText::new(hash) {
+                Some(hash) => Some((hash, height)),
+                None => return,
+            },
+        };
+        self.say(&Message::WalletTransaction { txid, block });
     }
 
     fn told(&self) -> Told {
