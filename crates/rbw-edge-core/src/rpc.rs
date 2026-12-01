@@ -30,7 +30,8 @@
 //! version 1 reply. What the link cannot deliver is answered as section 6.3 says ([`LinkFault`]).
 //!
 //! A call for `rbw-util` goes to it as the client wrote it: its parameters can be private keys, and nothing
-//! here reads them (TR-080, `spec/06-security.md` SE-013). That process applies the rules for arguments.
+//! here reads them (TR-080, `spec/06-security.md` SE-013). That process applies the rules for arguments. A wallet's calls
+//! are the module [`wallets`]'s.
 //!
 //! # What a request can cost
 //!
@@ -59,6 +60,7 @@ use crate::dispatch::{HandlerError, Handlers, HttpRequest};
 use crate::envelope::{Caller, ErrorObject, JsonRequest, Outcome, Params, Version, error_status};
 use crate::local::{self, ActiveCommands, Local, LocalContext, Warmup};
 use crate::log::{Category, Log};
+use crate::wallets::{self, WalletCall, Wallets};
 
 /// WWW-Authenticate to present with 401 Unauthorized response (`core:src/httprpc.cpp:33`).
 const WWW_AUTH_HEADER_DATA: &str = "Basic realm=\"jsonrpc\"";
@@ -227,7 +229,7 @@ pub(crate) enum Route {
     Util,
     /// The node, with the parameters that `rbw-util` makes of the client's, which are unread here.
     Convert,
-    /// A wallet process, of which none exists before M1.
+    /// A wallet's process, or the table of wallets.
     Wallet,
     /// Nobody: the node lacks it, or what will answer it is not built (the other `gapfill` methods,
     /// `rbw-util`'s or `rbw-chain`'s).
@@ -253,33 +255,30 @@ pub(crate) fn route(method: &Method) -> Route {
         name if UTIL_METHODS.contains(&name) => Route::Util,
         _ => match method.owner {
             Owner::Proxy | Owner::ProxyObserved => Route::Forward,
-            Owner::Wallet => Route::Wallet,
+            Owner::Wallet if wallets::built(method) => Route::Wallet,
             // A `rewrite` method must not be forwarded without its rewrite, and none exists.
-            Owner::Gapfill | Owner::Local | Owner::Rewrite | Owner::NodeAbsent => Route::NotFound,
+            Owner::Wallet | Owner::Gapfill | Owner::Local | Owner::Rewrite | Owner::NodeAbsent => {
+                Route::NotFound
+            }
         },
     }
 }
 
 /// Whether this listener answers a method with anything but `Method not found`: the set `help`
-/// lists and knows (TR-073) and the OpenRPC document holds (TR-075). `util`: whether `rbw-util` runs.
-pub(crate) fn served(method: &Method, util: bool) -> bool {
+/// lists and knows (TR-073) and the OpenRPC document holds (TR-075). `util`: whether `rbw-util` runs; `wallets`: whether
+/// there are wallet processes.
+pub(crate) fn served(method: &Method, util: bool, wallets: bool) -> bool {
     match route(method) {
         Route::Local(_) | Route::Forward => true,
         Route::Util | Route::Convert => util,
-        Route::Wallet | Route::NotFound => false,
+        Route::Wallet => wallets,
+        Route::NotFound => false,
     }
 }
 
 /// `JSONRPCError(RPC_METHOD_NOT_FOUND, "Method not found")` (`core:src/rpc/server.cpp:876`).
 fn method_not_found() -> RpcError {
     RpcError::new(RpcErrorCode::MethodNotFound, "Method not found")
-}
-
-/// What a wallet method answers while no wallet process exists: what a Core built without a wallet
-/// answers, whose table does not have the method (`core:src/rpc/server.cpp:869-876`). `_wallet` is
-/// the name the path gave (TR-050); from M1 it is resolved here (TR-051).
-fn wallet_not_built(_wallet: Option<&[u8]>) -> RpcError {
-    method_not_found()
 }
 
 /// The wallet a request-target names: Core's `GetWalletNameFromJSONRPCRequest`
@@ -473,6 +472,9 @@ pub(crate) struct Rpc {
     link: Box<dyn NodeLink>,
     /// The link to `rbw-util`; `None` when the launcher runs none.
     util: Option<Client>,
+    /// The wallets; `None` with `-disablewallet`, when the table of methods has none of theirs
+    /// (`core:src/rpc/server.cpp:869-876`).
+    wallets: Option<Arc<Wallets>>,
     control: Control,
     /// Whether `stop_requested` went to the launcher: it is sent once.
     stop_sent: AtomicBool,
@@ -486,6 +488,7 @@ impl Rpc {
         config: &EdgeConfig,
         link: Box<dyn NodeLink>,
         util: Option<Client>,
+        wallets: Option<Arc<Wallets>>,
         control: Control,
     ) -> Self {
         Self {
@@ -500,13 +503,13 @@ impl Rpc {
             batch_reply_max: BATCH_REPLY_MAX,
             link,
             util,
+            wallets,
             control,
             stop_sent: AtomicBool::new(false),
         }
     }
 
-    /// Port of `SetRPCWarmupFinished` (`core:src/rpc/server.cpp:701-706`). The edge has nothing to
-    /// load before M1, so its warmup ends just before its listeners are reported (TR-070).
+    /// Port of `SetRPCWarmupFinished` (`core:src/rpc/server.cpp:701-706`), TR-070.
     pub(crate) fn warmup_finished(&self) {
         self.warmup.finish();
     }
@@ -514,7 +517,7 @@ impl Rpc {
     /// The log lines of Core's `InterruptHTTPRPC` and `InterruptRPC` (`core:src/httprpc.cpp:353-356`,
     /// `core:src/rpc/server.cpp:656-665`), which Core runs after `InterruptHTTPServer`
     /// (`core:src/init.cpp:294-296`). Requests in flight are finished, as Core finishes them; a long
-    /// poll at the node is ended and answered (TR-016), and so is a call of `rbw-util` that takes long.
+    /// poll at the node is ended and answered (TR-016), and so is a call of `rbw-util` or of a wallet that takes long.
     pub(crate) fn interrupt(&self, log: &Log) {
         log.debug(Category::Rpc, || "Interrupting HTTP RPC server");
         log.debug(Category::Rpc, || "Interrupting RPC");
@@ -522,6 +525,9 @@ impl Rpc {
         self.interrupt_link();
         if let Some(util) = &self.util {
             util.interrupt();
+        }
+        if let Some(wallets) = &self.wallets {
+            wallets.interrupt();
         }
     }
 
@@ -827,7 +833,18 @@ impl Rpc {
         };
         let which = match route(method) {
             Route::NotFound => return method_not_found().into(),
-            Route::Wallet => return wallet_not_built(caller.wallet).into(),
+            Route::Wallet => {
+                let Some(wallets) = &self.wallets else {
+                    return method_not_found().into();
+                };
+                let _execution = self.active.enter(method.name);
+                run.ran = true;
+                return wallets.call(WalletCall {
+                    method,
+                    params: params_bytes(body, jreq.params),
+                    caller,
+                });
+            }
             Route::Util => {
                 let Some(util) = &self.util else {
                     return method_not_found().into();
@@ -864,8 +881,8 @@ impl Rpc {
                     openrpc: &self.openrpc,
                 };
                 run.ran = true;
-                let util = self.util.is_some();
-                match local::run(which, &positional, &context, |m| served(m, util)) {
+                let (util, wallets) = (self.util.is_some(), self.wallets.is_some());
+                match local::run(which, &positional, &context, |m| served(m, util, wallets)) {
                     Ok((result, stopping)) => {
                         run.stop |= stopping;
                         Outcome::Result(result)
@@ -960,7 +977,7 @@ impl Rpc {
 
 /// Port of `StartHTTPRPC` (`core:src/httprpc.cpp:339-351`): the handler for `/`, exactly, and for
 /// every target under `/wallet/`. Core registers the second only when built with a wallet; the
-/// edge always does (TR-007), and a wallet method there answers as [`wallet_not_built`] says.
+/// edge always does (TR-007).
 pub(crate) fn start_http_rpc(handlers: &mut Handlers, rpc: &Arc<Rpc>, log: &Log) {
     // `StartRPC` (`core:src/rpc/server.cpp:650-654`), which Core runs just before.
     log.debug(Category::Rpc, || "Starting RPC");

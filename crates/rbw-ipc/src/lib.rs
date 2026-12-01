@@ -64,6 +64,7 @@ mod frame;
 mod link;
 mod message;
 mod secret;
+mod wallet;
 mod wire;
 
 pub use channel::{MessageReader, RecvError, SendError, write_message};
@@ -77,6 +78,9 @@ pub use message::{
     WhitelistEntry,
 };
 pub use secret::Secret;
+pub use wallet::{
+    WalletConfig, WalletDirEntry, WalletOption, WalletPlace, WalletPurpose, WalletStatus,
+};
 
 /// The build identity a binary puts in its `hello` and expects in its peer's
 /// (`spec/06-security.md` SE-018; `spec/07-launcher.md` LA-217). It is here, in the one crate every

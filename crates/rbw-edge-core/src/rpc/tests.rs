@@ -10,6 +10,8 @@ use std::sync::Mutex;
 
 use rbw_ipc::{Chain, Limits, MessageReader, NodeLink as NodeLinkConfig, WhitelistEntry};
 
+use rbw_worker::WALLET_METHODS;
+
 use super::*;
 use crate::pool::lock;
 
@@ -91,6 +93,7 @@ fn config(whitelist: &[(&str, &[&str])], whitelist_default: bool) -> EdgeConfig 
         },
         node_health: None,
         util: false,
+        wallets: false,
         log: Vec::new(),
         log_path: PathBuf::from("/data/regtest/debug.log"),
         log_ips: false,
@@ -131,6 +134,7 @@ impl Fixture {
             &config(whitelist, whitelist_default),
             Box::new(link),
             util,
+            None,
             Control::new(edge_end),
         );
         rpc.warmup_finished();
@@ -227,21 +231,28 @@ fn the_routing_table() {
     ] {
         assert!(forwarded.contains(&name), "{name}");
     }
-    assert_eq!(by_route(|r| r == Route::Wallet).len(), 60);
+    assert_eq!(
+        by_route(|r| r == Route::Wallet).len(),
+        WALLET_METHODS.len() + 2
+    );
     assert_eq!(by_route(|r| r == Route::Util), UTIL_METHODS);
     assert_eq!(by_route(|r| r == Route::Convert), ["generatetodescriptor"]);
     // Not answered: the node lacks them, or what will answer them is not built.
     let nobody = by_route(|r| r == Route::NotFound);
-    assert_eq!(nobody.len(), 176 - 7 - 64 - 60 - UTIL_METHODS.len() - 1);
+    assert_eq!(
+        nobody.len(),
+        176 - 7 - 64 - UTIL_METHODS.len() - 1 - WALLET_METHODS.len() - 2
+    );
     for name in ["combinerawtransaction", "scanblocks", "gettxoutsetinfo"] {
         assert!(nobody.contains(&name), "{name}");
     }
     for m in rbw_rpc_model::methods() {
-        for util in [false, true] {
+        for (util, wallets) in [(false, false), (true, false), (false, true), (true, true)] {
             assert_eq!(
-                served(m, util),
+                served(m, util, wallets),
                 matches!(route(m), Route::Local(_) | Route::Forward)
-                    || (util && matches!(route(m), Route::Util | Route::Convert)),
+                    || (util && matches!(route(m), Route::Util | Route::Convert))
+                    || (wallets && route(m) == Route::Wallet),
                 "{}",
                 m.name
             );
@@ -947,6 +958,7 @@ fn warmup_comes_before_the_method() {
     let rpc = Rpc::new(
         &config(&[("carol", &["help"])], false),
         Box::new(link),
+        None,
         None,
         Control::new(edge_end),
     );
@@ -1826,7 +1838,7 @@ fn the_local_methods() {
         }
         let name = line.split(' ').next().unwrap();
         assert!(
-            rbw_rpc_model::method(name).is_some_and(|m| served(m, false)),
+            rbw_rpc_model::method(name).is_some_and(|m| served(m, false, false)),
             "{name}"
         );
         let text = result(&format!(
@@ -1845,7 +1857,7 @@ fn the_local_methods() {
     for row in dump.values() {
         let name = row.at(0).get_str().unwrap();
         assert!(
-            rbw_rpc_model::method(name).is_some_and(|m| served(m, false)),
+            rbw_rpc_model::method(name).is_some_and(|m| served(m, false, false)),
             "{name}"
         );
     }
@@ -1863,7 +1875,7 @@ fn the_local_methods() {
     for entry in doc.find_value("methods").values() {
         let name = entry.find_value("name").get_str().unwrap();
         assert!(
-            rbw_rpc_model::method(name).is_some_and(|m| served(m, false)),
+            rbw_rpc_model::method(name).is_some_and(|m| served(m, false, false)),
             "{name}"
         );
     }

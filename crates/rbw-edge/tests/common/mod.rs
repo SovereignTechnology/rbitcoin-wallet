@@ -85,6 +85,7 @@ pub fn config() -> EdgeConfig {
         },
         node_health: None,
         util: false,
+        wallets: false,
         log: ["http", "rpc"]
             .into_iter()
             .map(|name| LogCategory {

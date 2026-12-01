@@ -10,6 +10,7 @@ use rbw_ipc::{
     AuthEntry, BlockHashText, CHILD_FRAME_LIMIT, Chain, ChainConfig, DecodeError, Decoder,
     EdgeConfig, EncodeError, HEADER_LEN, Hello, HelloMismatch, Limits, LogCategory, LogLevel,
     MAX_FRAME_LEN, Message, NodeLink, PROTOCOL_VERSION, Problem, Role, Secret, Subnet, UtilConfig,
+    WalletConfig, WalletDirEntry, WalletOption, WalletPlace, WalletPurpose, WalletStatus,
     WhitelistEntry,
 };
 
@@ -70,6 +71,7 @@ fn full_config() -> EdgeConfig {
         },
         node_health: Some(addr("127.0.0.1:40001")),
         util: true,
+        wallets: true,
         log: vec![
             LogCategory {
                 name: "http".into(),
@@ -108,6 +110,7 @@ fn bare_config() -> EdgeConfig {
         },
         node_health: None,
         util: false,
+        wallets: false,
         log: Vec::new(),
         log_path: PathBuf::from("/d/debug.log"),
         log_ips: false,
@@ -165,6 +168,81 @@ fn samples() -> Vec<Message> {
         },
         Message::WorkerLink { peer: Role::Util },
         Message::WorkerLink { peer: Role::Edge },
+        Message::WorkerLink { peer: Role::Wallet },
+        Message::WalletConfig(Box::new(WalletConfig {
+            chain: Chain::Regtest,
+            client_name: "Bitcoin Core".into(),
+            wallet: b"w \xff/1".to_vec(),
+            purpose: WalletPurpose::Create,
+            place: WalletPlace::Folder("/d/regtest/wallets/w".into()),
+            threads: 16,
+            options: vec![WalletOption {
+                name: "-fallbackfee".into(),
+                value: b"0.0002".to_vec(),
+            }],
+            deprecated_rpc: vec![b"bip125".to_vec()],
+            log: Vec::new(),
+        })),
+        Message::WalletConfig(Box::new(WalletConfig {
+            chain: Chain::Main,
+            client_name: String::new(),
+            wallet: Vec::new(),
+            purpose: WalletPurpose::Startup,
+            place: WalletPlace::Refused {
+                status: WalletStatus::NotFound,
+                text: "Failed to load database path '/d'. Path does not exist.".into(),
+            },
+            threads: 1,
+            options: Vec::new(),
+            deprecated_rpc: Vec::new(),
+            log: Vec::new(),
+        })),
+        Message::WalletStart {
+            id: u64::MAX,
+            wallet: b"w".to_vec(),
+            purpose: WalletPurpose::Load,
+        },
+        Message::WalletStarted {
+            id: 0,
+            wallet: Vec::new(),
+        },
+        Message::WalletStartFailed {
+            id: 7,
+            text: "Unable to start rbw-walletd".into(),
+        },
+        Message::WalletGone {
+            wallet: b"\x00".to_vec(),
+        },
+        Message::WalletDirQuery { id: 1 },
+        Message::WalletDirAnswer {
+            id: 1,
+            wallets: vec![
+                WalletDirEntry {
+                    name: Vec::new(),
+                    legacy: true,
+                },
+                WalletDirEntry {
+                    name: b"a/b".to_vec(),
+                    legacy: false,
+                },
+            ],
+        },
+        Message::WalletDirAnswer {
+            id: 2,
+            wallets: Vec::new(),
+        },
+        Message::WarmupFinished,
+        Message::WalletOpened {
+            load_on_startup: None,
+        },
+        Message::WalletOpened {
+            load_on_startup: Some(false),
+        },
+        Message::WalletClosed {
+            load_on_startup: Some(true),
+        },
+        Message::SettingsUpdated { ok: true },
+        Message::SettingsUpdated { ok: false },
         Message::Shutdown,
         Message::ListenersBound {
             addrs: vec![addr("127.0.0.1:8332"), addr("[::1]:8332")],
@@ -311,7 +389,7 @@ fn the_bytes_are_the_documented_ones() {
             r#""limits":{"rpc_threads":1,"rpc_work_queue":1,"rpc_server_timeout":0,"#,
             r#""rpc_max_connections":1},"#,
             r#""node":{"kind":"tcp","addr":"127.0.0.1:8332","token_file":"2f6e6f64652f7270632e746f6b656e"},"#,
-            r#""node_health":null,"util":false,"log":[],"log_path":"2f642f64656275672e6c6f67","log_ips":false}"#
+            r#""node_health":null,"util":false,"wallets":false,"log":[],"log_path":"2f642f64656275672e6c6f67","log_ips":false}"#
         )
     );
 }

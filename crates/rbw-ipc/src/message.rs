@@ -14,12 +14,16 @@ use rbw_json::Value;
 
 use crate::frame::{DecodeError, EncodeError, Problem, decode_one, encode_frame};
 use crate::secret::Secret;
+use crate::wallet::{
+    WalletConfig, WalletDirEntry, WalletPurpose, dir_entry_value, opt_flag_value, read_dir_entry,
+    read_opt_flag, read_wallet_config, wallet_config_fields,
+};
 use crate::wire::{self, Fields, Obj, display_value, path_value};
 
 /// The version of this protocol: the frame, the set of messages and their fields. A change to any of
 /// them raises it. [`Message::Hello`] is the exception: its encoding never changes, so that two builds
 /// can always tell each other apart.
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// Which program a process is (`docs/m0-plan.md` section 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,7 +93,7 @@ impl Chain {
         }
     }
 
-    fn parse(name: &str) -> Option<Self> {
+    pub(crate) fn parse(name: &str) -> Option<Self> {
         [
             Self::Main,
             Self::Test,
@@ -321,6 +325,9 @@ pub struct EdgeConfig {
     /// Whether `rbw-util` runs: the next message is then the [`Message::WorkerLink`] to it, and the
     /// methods it answers are served. False in tests alone.
     pub util: bool,
+    /// Whether there are wallet processes, which `-disablewallet` turns off. The wallet methods are then served, and the
+    /// edge is in warmup until [`Message::WarmupFinished`].
+    pub wallets: bool,
     /// The logging categories that are on.
     pub log: Vec<LogCategory>,
     /// The path of the launcher's `debug.log` as Core reports it in `getrpcinfo.logpath`
@@ -396,13 +403,18 @@ pub enum Message {
     /// then on and answers the questions that come on each [`Message::WorkerLink`]; it has nothing to
     /// answer here.
     ChainConfig(ChainConfig),
+    /// **Launcher to wallet**, once, right after the hellos. The [`Message::WorkerLink`] to chain follows, and the one
+    /// to the edge. The process opens its wallet, at once or when it is asked to, and answers with
+    /// [`Message::WalletOpened`], or with [`Message::InitError`] if nobody asked.
+    WalletConfig(Box<WalletConfig>),
     /// **Launcher to a child**, with a descriptor: the child's end of a socket pair whose other end
     /// the launcher hands to `peer` in the same way. Sent with
     /// [`write_worker_link`](crate::write_worker_link) and read with
     /// [`LinkReader`](crate::LinkReader), never without its descriptor. The edge gets the one to
     /// util right after [`Message::EdgeConfig`] and binds nothing before it has it; util gets the one
     /// to the edge right after [`Message::UtilConfig`], and then the one to chain; chain gets one for
-    /// each process that asks it, at any time after [`Message::ChainConfig`].
+    /// each process that asks it, at any time after [`Message::ChainConfig`]. A wallet process gets the one to chain
+    /// and then the one to the edge; the edge gets its end right after [`Message::WalletStarted`].
     WorkerLink {
         /// The program at the other end.
         peer: Role,
@@ -453,6 +465,71 @@ pub enum Message {
         /// The node's text.
         text: String,
     },
+    /// **Edge to launcher**: a client called `createwallet` or `loadwallet` (`spec/07-launcher.md` LA-203). The launcher
+    /// starts a wallet process and answers with [`Message::WalletStarted`] or [`Message::WalletStartFailed`].
+    WalletStart {
+        /// The edge's number for this request, which the answer repeats. Not 0.
+        id: u64,
+        /// The wallet's name, as the client gave it.
+        wallet: Vec<u8>,
+        /// Create or load.
+        purpose: WalletPurpose,
+    },
+    /// **Launcher to edge**: the process runs, and the [`Message::WorkerLink`] to it is the next message. For a wallet
+    /// opened at startup it is open already; otherwise the edge sends the client's call to it.
+    WalletStarted {
+        /// The number of the request; 0 for a wallet opened at startup.
+        id: u64,
+        /// The wallet's name.
+        wallet: Vec<u8>,
+    },
+    /// **Launcher to edge**: no process could be started. The text is for the client and the log.
+    WalletStartFailed {
+        /// The number of the request.
+        id: u64,
+        /// Why.
+        text: String,
+    },
+    /// **Launcher to edge**: the process of a wallet ended and nobody had asked it to (LA-206). The edge takes the wallet
+    /// off its table.
+    WalletGone {
+        /// The wallet's name.
+        wallet: Vec<u8>,
+    },
+    /// **Edge to launcher**: a client called `listwalletdir`.
+    WalletDirQuery {
+        /// The edge's number for this request. Not 0.
+        id: u64,
+    },
+    /// **Launcher to edge**: the wallets in the wallet directory (`core:src/wallet/db.cpp:24-71`).
+    WalletDirAnswer {
+        /// The number of the request.
+        id: u64,
+        /// In Core's order.
+        wallets: Vec<WalletDirEntry>,
+    },
+    /// **Launcher to edge**, once, with [`EdgeConfig::wallets`]: every wallet that is opened at startup is open. The edge
+    /// ends its warmup (`core:src/init.cpp:2409`).
+    WarmupFinished,
+    /// **Wallet to launcher**, once: the wallet is open. The launcher brings the `wallet` list of `settings.json` up to
+    /// date and answers with [`Message::SettingsUpdated`].
+    WalletOpened {
+        /// What the call says about opening the wallet at startup; nothing leaves the list as it is
+        /// (`core:src/wallet/wallet.cpp:119-132`).
+        load_on_startup: Option<bool>,
+    },
+    /// **Wallet to launcher**, once: the wallet is closed because a client called `unloadwallet`. The launcher frees its
+    /// name, brings the list up to date and answers with [`Message::SettingsUpdated`]; the process exits after it has
+    /// answered the call.
+    WalletClosed {
+        /// As in [`Message::WalletOpened`].
+        load_on_startup: Option<bool>,
+    },
+    /// **Launcher to wallet**: the answer to [`Message::WalletOpened`] and [`Message::WalletClosed`].
+    SettingsUpdated {
+        /// Whether the file could be written, or did not have to be.
+        ok: bool,
+    },
     /// **Child to launcher**: a warning. The launcher writes it to `debug.log` as a warning line;
     /// nothing goes to its stderr (LA-007). Ordinary log lines do not travel here: they are the
     /// child's stderr.
@@ -464,11 +541,12 @@ pub enum Message {
 
 impl Message {
     /// The `type` tag of every message, in the order of the variants.
-    pub const TAGS: [&'static str; 13] = [
+    pub const TAGS: [&'static str; 24] = [
         "hello",
         "edge_config",
         "util_config",
         "chain_config",
+        "wallet_config",
         "worker_link",
         "shutdown",
         "listeners_bound",
@@ -477,6 +555,16 @@ impl Message {
         "stop_requested",
         "chain_tip",
         "chain_warning",
+        "wallet_start",
+        "wallet_started",
+        "wallet_start_failed",
+        "wallet_gone",
+        "wallet_dir_query",
+        "wallet_dir_answer",
+        "warmup_finished",
+        "wallet_opened",
+        "wallet_closed",
+        "settings_updated",
         "warning",
     ];
 
@@ -487,6 +575,7 @@ impl Message {
             Self::EdgeConfig(_) => "edge_config",
             Self::UtilConfig(_) => "util_config",
             Self::ChainConfig(_) => "chain_config",
+            Self::WalletConfig(_) => "wallet_config",
             Self::WorkerLink { .. } => "worker_link",
             Self::Shutdown => "shutdown",
             Self::ListenersBound { .. } => "listeners_bound",
@@ -495,6 +584,16 @@ impl Message {
             Self::StopRequested => "stop_requested",
             Self::ChainTip { .. } => "chain_tip",
             Self::ChainWarning { .. } => "chain_warning",
+            Self::WalletStart { .. } => "wallet_start",
+            Self::WalletStarted { .. } => "wallet_started",
+            Self::WalletStartFailed { .. } => "wallet_start_failed",
+            Self::WalletGone { .. } => "wallet_gone",
+            Self::WalletDirQuery { .. } => "wallet_dir_query",
+            Self::WalletDirAnswer { .. } => "wallet_dir_answer",
+            Self::WarmupFinished => "warmup_finished",
+            Self::WalletOpened { .. } => "wallet_opened",
+            Self::WalletClosed { .. } => "wallet_closed",
+            Self::SettingsUpdated { .. } => "settings_updated",
             Self::Warning { .. } => "warning",
         }
     }
@@ -530,8 +629,29 @@ impl Message {
             Self::ChainConfig(config) => obj
                 .text("chain", config.chain.name())
                 .put("node", node_link_value(&config.node)),
+            Self::WalletConfig(config) => wallet_config_fields(obj, config),
             Self::WorkerLink { peer } => obj.text("peer", peer.name()),
-            Self::Shutdown | Self::NodeServing | Self::StopRequested => obj,
+            Self::Shutdown | Self::NodeServing | Self::StopRequested | Self::WarmupFinished => obj,
+            Self::WalletStart {
+                id,
+                wallet,
+                purpose,
+            } => obj
+                .uint("id", *id)
+                .bytes("wallet", wallet)
+                .text("purpose", purpose.name()),
+            Self::WalletStarted { id, wallet } => obj.uint("id", *id).bytes("wallet", wallet),
+            Self::WalletStartFailed { id, text } => obj.uint("id", *id).text("text", text),
+            Self::WalletGone { wallet } => obj.bytes("wallet", wallet),
+            Self::WalletDirQuery { id } => obj.uint("id", *id),
+            Self::WalletDirAnswer { id, wallets } => {
+                obj.uint("id", *id)
+                    .list("wallets", wallets, dir_entry_value)
+            }
+            Self::WalletOpened { load_on_startup } | Self::WalletClosed { load_on_startup } => {
+                obj.put("load_on_startup", opt_flag_value(*load_on_startup))
+            }
+            Self::SettingsUpdated { ok } => obj.flag("ok", *ok),
             Self::ListenersBound { addrs } => obj.list("addrs", addrs, display_value),
             Self::ChainTip {
                 hash,
@@ -573,6 +693,7 @@ impl Message {
                 chain: f.parsed("chain", Chain::parse)?,
                 node: read_node_link(&mut f)?,
             }),
+            "wallet_config" => Self::WalletConfig(Box::new(read_wallet_config(&mut f)?)),
             "worker_link" => Self::WorkerLink {
                 peer: f.parsed("peer", Role::parse)?,
             },
@@ -593,6 +714,35 @@ impl Message {
             "chain_warning" => Self::ChainWarning {
                 text: f.text("text")?,
             },
+            "wallet_start" => Self::WalletStart {
+                id: f.uint("id")?,
+                wallet: f.bytes("wallet")?,
+                purpose: f.parsed("purpose", WalletPurpose::parse)?,
+            },
+            "wallet_started" => Self::WalletStarted {
+                id: f.uint("id")?,
+                wallet: f.bytes("wallet")?,
+            },
+            "wallet_start_failed" => Self::WalletStartFailed {
+                id: f.uint("id")?,
+                text: f.text("text")?,
+            },
+            "wallet_gone" => Self::WalletGone {
+                wallet: f.bytes("wallet")?,
+            },
+            "wallet_dir_query" => Self::WalletDirQuery { id: f.uint("id")? },
+            "wallet_dir_answer" => Self::WalletDirAnswer {
+                id: f.uint("id")?,
+                wallets: f.list("wallets", read_dir_entry)?,
+            },
+            "warmup_finished" => Self::WarmupFinished,
+            "wallet_opened" => Self::WalletOpened {
+                load_on_startup: read_opt_flag(&mut f, "load_on_startup")?,
+            },
+            "wallet_closed" => Self::WalletClosed {
+                load_on_startup: read_opt_flag(&mut f, "load_on_startup")?,
+            },
+            "settings_updated" => Self::SettingsUpdated { ok: f.flag("ok")? },
             "warning" => Self::Warning {
                 text: f.text("text")?,
             },
@@ -610,14 +760,17 @@ fn socket_addr(value: &Value, field: &'static str) -> Result<SocketAddr, DecodeE
     wire::parsed(value, field, |text| text.parse().ok())
 }
 
-fn log_category_value(category: &LogCategory) -> Value {
+pub(crate) fn log_category_value(category: &LogCategory) -> Value {
     Obj::new()
         .text("name", &category.name)
         .text("level", category.level.name())
         .done()
 }
 
-fn read_log_category(value: &Value, field: &'static str) -> Result<LogCategory, DecodeError> {
+pub(crate) fn read_log_category(
+    value: &Value,
+    field: &'static str,
+) -> Result<LogCategory, DecodeError> {
     let mut c = Fields::new(value, field)?;
     let category = LogCategory {
         name: c.text("name")?,
@@ -709,6 +862,7 @@ fn edge_config_fields(obj: Obj, config: &EdgeConfig) -> Obj {
                 .map_or(Value::NULL, display_value),
         )
         .flag("util", config.util)
+        .flag("wallets", config.wallets)
         .list("log", &config.log, log_category_value)
         .put("log_path", path_value(&config.log_path))
         .flag("log_ips", config.log_ips)
@@ -768,6 +922,7 @@ fn read_edge_config(f: &mut Fields<'_>) -> Result<EdgeConfig, DecodeError> {
 
     let node_health = f.opt("node_health", socket_addr)?;
     let util = f.flag("util")?;
+    let wallets = f.flag("wallets")?;
     let log = f.list("log", read_log_category)?;
     let log_path = f.path("log_path")?;
     let log_ips = f.flag("log_ips")?;
@@ -785,6 +940,7 @@ fn read_edge_config(f: &mut Fields<'_>) -> Result<EdgeConfig, DecodeError> {
         node,
         node_health,
         util,
+        wallets,
         log,
         log_path,
         log_ips,

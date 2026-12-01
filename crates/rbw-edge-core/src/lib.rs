@@ -126,6 +126,7 @@ mod pool;
 mod rpc;
 mod sendbuf;
 mod server;
+mod wallets;
 
 use std::os::unix::net::UnixStream;
 use std::process::ExitCode;
@@ -148,6 +149,7 @@ use crate::log::{PROGRAM, own_error};
 use crate::pool::lock;
 use crate::rpc::{Rpc, start_http_rpc};
 use crate::server::Server;
+use crate::wallets::Wallets;
 
 /// The build identity the edge puts in its `hello` and expects in the launcher's
 /// (`spec/06-security.md` SE-018): the one constant of `rbw-ipc`, which the launcher takes too
@@ -292,6 +294,9 @@ fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
         };
         util = Some(Client::new(stream).map_err(|e| fault("link to rbw-util", &e))?);
     }
+    let wallets = config
+        .wallets
+        .then(|| Arc::new(Wallets::new(control.clone())));
     ctx.log.set_categories(&config.log);
     let link = Link::new(
         &config,
@@ -305,6 +310,7 @@ fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
         &config,
         Box::new(link.clone()),
         util,
+        wallets.clone(),
         control.clone(),
     ));
 
@@ -335,10 +341,12 @@ fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
     }
     drop(config);
 
-    // The edge loads nothing before it serves (`spec/01-transport.md` TR-070), so its warmup ends
-    // here, before its listeners are reported: a launcher that has read `listeners_bound` never
-    // meets the edge's own `-28`.
-    rpc.warmup_finished();
+    // Without wallets nothing is loaded before the edge serves (`spec/01-transport.md` TR-070), and its
+    // warmup ends here, before its listeners are reported: a launcher that has read `listeners_bound`
+    // never meets the edge's own `-28`. With wallets the launcher says when those of the startup are open.
+    if wallets.is_none() {
+        rpc.warmup_finished();
+    }
     let mut outcome = control
         .send(&Message::ListenersBound { addrs })
         .map_err(|e| e.to_string());
@@ -351,12 +359,7 @@ fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
             .map_err(|e| fault("cannot start a thread", &e));
     }
     if outcome.is_ok() {
-        outcome = match reader.read_message(None).map(|(message, _)| message) {
-            // The end of the channel means the launcher is gone, and is handled as `shutdown`.
-            Ok(Message::Shutdown) | Err(RecvError::Closed) => Ok(()),
-            Ok(other) => Err(unexpected(&other)),
-            Err(error) => Err(error.to_string()),
-        };
+        outcome = until_shutdown(&mut reader, &rpc, wallets.as_deref());
     }
     match server {
         Some(server) => {
@@ -370,4 +373,55 @@ fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
         None => rpc.interrupt_link(),
     }
     outcome
+}
+
+/// Reads what the launcher says until it says `shutdown`: what there is to say is about the wallets.
+fn until_shutdown(
+    reader: &mut LinkReader,
+    rpc: &Rpc,
+    wallets: Option<&Wallets>,
+) -> Result<(), String> {
+    let unexpected =
+        |message: &Message| Err(format!("control channel: unexpected {}", message.tag()));
+    loop {
+        let message = match reader.read_message(None) {
+            Ok((message, None)) => message,
+            Ok((message, Some(_))) => return unexpected(&message),
+            // The end of the channel means the launcher is gone, and is handled as `shutdown`.
+            Err(RecvError::Closed) => return Ok(()),
+            Err(error) => return Err(error.to_string()),
+        };
+        match (message, wallets) {
+            (Message::Shutdown, _) => return Ok(()),
+            (Message::WarmupFinished, Some(_)) => rpc.warmup_finished(),
+            (Message::WalletStarted { id, wallet }, Some(wallets)) => {
+                // The socket to the process is the next message (SE-023).
+                let stream = match reader.read_message(None) {
+                    Ok((Message::WorkerLink { peer: Role::Wallet }, Some(stream))) => stream,
+                    Ok((other, _)) => return unexpected(&other),
+                    Err(error) => return Err(error.to_string()),
+                };
+                match Client::new(stream) {
+                    Ok(client) => wallets.started(id, wallet, client),
+                    Err(error) => {
+                        wallets.start_failed(id, format!("link to rbw-walletd: {error}"));
+                    }
+                }
+            }
+            (Message::WalletStartFailed { id, text }, Some(wallets)) => {
+                wallets.start_failed(id, text);
+            }
+            (Message::WalletGone { wallet }, Some(wallets)) => wallets.gone(&wallet),
+            (
+                Message::WalletDirAnswer {
+                    id,
+                    wallets: entries,
+                },
+                Some(wallets),
+            ) => {
+                wallets.dir_answer(id, entries);
+            }
+            (other, _) => return unexpected(&other),
+        }
+    }
 }

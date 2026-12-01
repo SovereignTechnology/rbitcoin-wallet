@@ -1,0 +1,241 @@
+//! What the messages about wallet processes carry (`docs/m1-plan.md` section 1).
+
+use std::path::PathBuf;
+
+use rbw_json::Value;
+
+use crate::frame::{DecodeError, Problem};
+use crate::message::{Chain, LogCategory, log_category_value, read_log_category};
+use crate::wire::{self, Fields, Obj, path_value};
+
+/// What a wallet process is started for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WalletPurpose {
+    /// `createwallet`: the call follows on the link to the edge.
+    Create,
+    /// `loadwallet`: the call follows on the link to the edge.
+    Load,
+    /// The wallet is opened without a call (`core:src/wallet/load.cpp:123-162`).
+    Startup,
+}
+
+impl WalletPurpose {
+    /// The name on the wire.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Create => "create",
+            Self::Load => "load",
+            Self::Startup => "startup",
+        }
+    }
+
+    pub(crate) fn parse(name: &str) -> Option<Self> {
+        [Self::Create, Self::Load, Self::Startup]
+            .into_iter()
+            .find(|purpose| purpose.name() == name)
+    }
+}
+
+/// The part of Core's `DatabaseStatus` that the launcher can find (`core:src/wallet/db.h:180-194`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WalletStatus {
+    /// `FAILED_BAD_PATH`
+    BadPath,
+    /// `FAILED_BAD_FORMAT`
+    BadFormat,
+    /// `FAILED_LEGACY_DISABLED`
+    LegacyDisabled,
+    /// `FAILED_ALREADY_LOADED`
+    AlreadyLoaded,
+    /// `FAILED_ALREADY_EXISTS`
+    AlreadyExists,
+    /// `FAILED_NOT_FOUND`
+    NotFound,
+    /// `FAILED_LOAD`
+    Load,
+}
+
+impl WalletStatus {
+    const ALL: [Self; 7] = [
+        Self::BadPath,
+        Self::BadFormat,
+        Self::LegacyDisabled,
+        Self::AlreadyLoaded,
+        Self::AlreadyExists,
+        Self::NotFound,
+        Self::Load,
+    ];
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::BadPath => "bad_path",
+            Self::BadFormat => "bad_format",
+            Self::LegacyDisabled => "legacy_disabled",
+            Self::AlreadyLoaded => "already_loaded",
+            Self::AlreadyExists => "already_exists",
+            Self::NotFound => "not_found",
+            Self::Load => "load",
+        }
+    }
+
+    fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|status| status.name() == name)
+    }
+}
+
+/// Where a wallet is, as the launcher resolved its name (`spec/07-launcher.md` LA-202).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WalletPlace {
+    /// Its folder. For [`WalletPurpose::Create`] there is no wallet in it, and perhaps no folder.
+    Folder(PathBuf),
+    /// There is no wallet to open or to make: what Core finds when it looks.
+    Refused {
+        /// Core's status.
+        status: WalletStatus,
+        /// Core's error.
+        text: String,
+    },
+}
+
+/// An option of the launcher's command line or configuration, as `rbw-walletd` gets it: Core's name with its dash,
+/// and what `GetArg` gives for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WalletOption {
+    /// Such as `-fallbackfee`.
+    pub name: String,
+    /// Its value. An option that was negated is `0`.
+    pub value: Vec<u8>,
+}
+
+/// Everything `rbw-walletd` is told at start. It reads no option or environment variable, and no file but those of
+/// its wallet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WalletConfig {
+    /// The chain the launcher runs.
+    pub chain: Chain,
+    /// `CLIENT_NAME`, for the texts Core builds from it.
+    pub client_name: String,
+    /// The wallet's name, bytes as in the call or the option.
+    pub wallet: Vec<u8>,
+    /// What for.
+    pub purpose: WalletPurpose,
+    /// Where it is.
+    pub place: WalletPlace,
+    /// How many calls run at once: the edge's `-rpcthreads`.
+    pub threads: u32,
+    /// The wallet options that are set, and those of the node the wallet reads.
+    pub options: Vec<WalletOption>,
+    /// `-deprecatedrpc`.
+    pub deprecated_rpc: Vec<Vec<u8>>,
+    /// The logging categories that are on.
+    pub log: Vec<LogCategory>,
+}
+
+/// One entry of `listwalletdir`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WalletDirEntry {
+    /// The wallet's path under the wallet directory.
+    pub name: Vec<u8>,
+    /// Whether it is a Berkeley DB file.
+    pub legacy: bool,
+}
+
+pub(crate) fn wallet_config_fields(obj: Obj, config: &WalletConfig) -> Obj {
+    let place = match &config.place {
+        WalletPlace::Folder(path) => Obj::new()
+            .text("kind", "folder")
+            .put("path", path_value(path)),
+        WalletPlace::Refused { status, text } => Obj::new()
+            .text("kind", "refused")
+            .text("status", status.name())
+            .text("text", text),
+    };
+    obj.text("chain", config.chain.name())
+        .text("client_name", &config.client_name)
+        .bytes("wallet", &config.wallet)
+        .text("purpose", config.purpose.name())
+        .put("place", place.done())
+        .uint("threads", config.threads)
+        .list("options", &config.options, |option| {
+            Obj::new()
+                .text("name", &option.name)
+                .bytes("value", &option.value)
+                .done()
+        })
+        .list("deprecated_rpc", &config.deprecated_rpc, |name| {
+            Value::str(wire::hex(name))
+        })
+        .list("log", &config.log, log_category_value)
+}
+
+pub(crate) fn read_wallet_config(f: &mut Fields<'_>) -> Result<WalletConfig, DecodeError> {
+    let chain = f.parsed("chain", Chain::parse)?;
+    let client_name = f.text("client_name")?;
+    let wallet = f.bytes("wallet")?;
+    let purpose = f.parsed("purpose", WalletPurpose::parse)?;
+    let mut p = f.object("place")?;
+    let place = match p.text("kind")?.as_str() {
+        "folder" => WalletPlace::Folder(p.path("path")?),
+        "refused" => WalletPlace::Refused {
+            status: p.parsed("status", WalletStatus::parse)?,
+            text: p.text("text")?,
+        },
+        _ => return Err(DecodeError::field("kind", Problem::BadValue)),
+    };
+    p.finish()?;
+    Ok(WalletConfig {
+        chain,
+        client_name,
+        wallet,
+        purpose,
+        place,
+        threads: f.uint("threads")?,
+        options: f.list("options", |value, field| {
+            let mut o = Fields::new(value, field)?;
+            let option = WalletOption {
+                name: o.text("name")?,
+                value: o.bytes("value")?,
+            };
+            o.finish()?;
+            Ok(option)
+        })?,
+        deprecated_rpc: f.list("deprecated_rpc", wire::bytes)?,
+        log: f.list("log", read_log_category)?,
+    })
+}
+
+pub(crate) fn dir_entry_value(entry: &WalletDirEntry) -> Value {
+    Obj::new()
+        .bytes("name", &entry.name)
+        .flag("legacy", entry.legacy)
+        .done()
+}
+
+pub(crate) fn read_dir_entry(
+    value: &Value,
+    field: &'static str,
+) -> Result<WalletDirEntry, DecodeError> {
+    let mut e = Fields::new(value, field)?;
+    let entry = WalletDirEntry {
+        name: e.bytes("name")?,
+        legacy: e.flag("legacy")?,
+    };
+    e.finish()?;
+    Ok(entry)
+}
+
+/// `load_on_startup`, three values.
+pub(crate) fn opt_flag_value(flag: Option<bool>) -> Value {
+    flag.map_or(Value::NULL, Value::bool)
+}
+
+pub(crate) fn read_opt_flag(
+    f: &mut Fields<'_>,
+    key: &'static str,
+) -> Result<Option<bool>, DecodeError> {
+    f.opt(key, |value, field| {
+        value
+            .get_bool()
+            .map_err(|_| DecodeError::field(field, Problem::WrongType))
+    })
+}
