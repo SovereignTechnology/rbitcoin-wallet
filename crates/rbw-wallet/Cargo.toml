@@ -29,6 +29,8 @@ rbw-psbt.workspace = true
 rbw-rpc-model.workspace = true
 # What RPC methods share.
 rbw-rpc-util.workspace = true
+# How large the signatures of an input are.
+rbw-script.workspace = true
 # Why an input is not signed.
 rbw-sign.workspace = true
 # Key managers, wallet encryption.

@@ -5,6 +5,7 @@
 pub mod chain;
 pub mod coincontrol;
 pub mod error;
+pub mod feebumper;
 pub mod fees;
 pub mod mini_miner;
 pub mod policy;

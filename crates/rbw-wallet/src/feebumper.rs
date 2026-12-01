@@ -1,0 +1,520 @@
+//! A transaction instead of another, that pays more (`core:src/wallet/feebumper.h`, `core:src/wallet/feebumper.cpp`).
+//!
+//! Not here: `TransactionCanBeBumped`, which only the GUI asks.
+
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+use rbw_coinselect::FeeRate;
+use rbw_keys::sighash::PrecomputedTransactionData;
+use rbw_keys::{
+    Destination, OutPoint, Script, Transaction, TxOut, Txid, XOnlyPubKey, extract_destination,
+};
+use rbw_psbt::{PartiallySignedTransaction, PsbtVersion};
+use rbw_script::{
+    ExecutionData, ScriptError, SigVersion, SignatureChecker, TransactionSignatureChecker,
+    VerifyFlags, verify_script,
+};
+use rbw_sign::finalize_and_extract_psbt;
+use rbw_spkm::PsbtFillOptions;
+use rbw_walletdb::flags::WalletFlags;
+
+use crate::chain::ChainError;
+use crate::coincontrol::CoinControl;
+use crate::error::WalletError;
+use crate::fees::{minimum_fee_rate, required_fee};
+use crate::policy::{SCALE, input_weight, int, virtual_size_of};
+use crate::spend::{Recipient, SpendError, create_transaction, maximum_signed_tx_size};
+use crate::transaction::WalletTx;
+use crate::wallet::{CommitDetails, State, Storage, format_money};
+
+/// `WALLET_INCREMENTAL_RELAY_FEE` (`core:src/wallet/wallet.h:124`).
+const WALLET_INCREMENTAL_RELAY_FEE: FeeRate = FeeRate::from_sat_per_kvb(5000);
+
+/// `feebumper::Result` without `OK` (`core:src/wallet/feebumper.h:22-30`). Nothing answers `INVALID_REQUEST`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// `INVALID_ADDRESS_OR_KEY`.
+    InvalidAddressOrKey,
+    /// `INVALID_PARAMETER`.
+    InvalidParameter,
+    /// `WALLET_ERROR`.
+    WalletError,
+    /// `MISC_ERROR`.
+    MiscError,
+}
+
+/// Why a transaction is not bumped.
+#[derive(Clone, PartialEq, Eq)]
+pub enum BumpError {
+    /// Core's result and its first text.
+    Refused(Refusal, String),
+    /// Something below.
+    Wallet(WalletError),
+}
+
+impl fmt::Debug for BumpError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused(refusal, _) => write!(f, "Refused({refusal:?}, <redacted>)"),
+            Self::Wallet(_) => f.write_str("Wallet(<redacted>)"),
+        }
+    }
+}
+
+impl From<WalletError> for BumpError {
+    fn from(error: WalletError) -> Self {
+        Self::Wallet(error)
+    }
+}
+
+impl From<ChainError> for BumpError {
+    fn from(error: ChainError) -> Self {
+        Self::Wallet(error.into())
+    }
+}
+
+fn refused<T>(refusal: Refusal, text: impl Into<String>) -> Result<T, BumpError> {
+    Err(BumpError::Refused(refusal, text.into()))
+}
+
+/// A replacement that is not signed.
+#[derive(Clone)]
+pub struct Bump {
+    /// `mtx`.
+    pub tx: Transaction,
+    /// `old_fee`.
+    pub old_fee: i64,
+    /// `new_fee`.
+    pub new_fee: i64,
+}
+
+impl fmt::Debug for Bump {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Bump(<redacted>)")
+    }
+}
+
+/// `SignatureWeightChecker` with its `SignatureWeights` (`core:src/wallet/feebumper.h:75-122`): how much larger the signatures could be.
+struct SignatureWeightChecker<'a> {
+    checker: TransactionSignatureChecker<'a>,
+    missing: Cell<i64>,
+}
+
+impl SignatureChecker for SignatureWeightChecker<'_> {
+    fn check_ecdsa_signature(
+        &self,
+        signature: &[u8],
+        pub_key: &[u8],
+        script_code: &Script,
+        sig_version: SigVersion,
+    ) -> bool {
+        /// The largest signature.
+        const LARGEST: i64 = 72;
+        let valid =
+            self.checker
+                .check_ecdsa_signature(signature, pub_key, script_code, sig_version);
+        if valid {
+            let size = i64::try_from(signature.len()).unwrap_or(LARGEST);
+            let scale = match sig_version {
+                SigVersion::Base => i64::from(SCALE),
+                SigVersion::WitnessV0 => 1,
+                // Core asserts that it is neither. Taproot has no such signatures.
+                SigVersion::Taproot | SigVersion::Tapscript => 0,
+            };
+            let missing = LARGEST.saturating_sub(size).saturating_mul(scale);
+            self.missing.set(self.missing.get().saturating_add(missing));
+        }
+        valid
+    }
+
+    fn check_schnorr_signature(
+        &self,
+        signature: &[u8],
+        pub_key: &XOnlyPubKey,
+        sig_version: SigVersion,
+        execution_data: &ExecutionData,
+    ) -> Result<(), Option<ScriptError>> {
+        self.checker
+            .check_schnorr_signature(signature, pub_key, sig_version, execution_data)
+    }
+
+    fn check_lock_time(&self, lock_time: i64) -> bool {
+        self.checker.check_lock_time(lock_time)
+    }
+
+    fn check_sequence(&self, sequence: i64) -> bool {
+        self.checker.check_sequence(sequence)
+    }
+}
+
+/// The weight that a signed input has at most (`core:src/wallet/feebumper.cpp:218-232`).
+pub(crate) fn largest_input_weight(
+    tx: &Transaction,
+    index: usize,
+    spent: &TxOut,
+    data: &PrecomputedTransactionData,
+) -> i64 {
+    let Some(input) = tx.inputs.get(index) else {
+        return 0;
+    };
+    let checker = SignatureWeightChecker {
+        checker: TransactionSignatureChecker::new(tx, index, spent.value, Some(data)),
+        missing: Cell::new(0),
+    };
+    // Whether it is valid is not the question.
+    let _ = verify_script(
+        &input.script_sig,
+        &spent.script_pub_key,
+        &input.witness,
+        VerifyFlags::STANDARD,
+        &checker,
+    );
+    input_weight(input).saturating_add(checker.missing.get())
+}
+
+/// `AllInputsMine` (`core:src/wallet/receive.cpp:12-30`).
+fn all_inputs_mine(st: &Storage, state: &State, tx: &Transaction) -> bool {
+    tx.inputs.iter().all(|input| {
+        state
+            .output(&input.prevout)
+            .is_some_and(|output| st.is_mine(&output.script_pub_key))
+    })
+}
+
+/// `PreconditionChecks` (`core:src/wallet/feebumper.cpp:22-58`).
+fn precondition_checks(
+    st: &Storage,
+    state: &State,
+    wtx: &WalletTx,
+    require_mine: bool,
+) -> Result<(), BumpError> {
+    let txid = wtx.txid();
+    if state.has_wallet_spend(wtx.tx(), &txid) {
+        return refused(
+            Refusal::InvalidParameter,
+            "Transaction has descendants in the wallet",
+        );
+    }
+    if st.chain.has_descendants_in_mempool(&txid)? {
+        return refused(
+            Refusal::InvalidParameter,
+            "Transaction has descendants in the mempool",
+        );
+    }
+    if state.depth(wtx) != 0 {
+        return refused(
+            Refusal::WalletError,
+            "Transaction has been mined, or is conflicted with a mined transaction",
+        );
+    }
+    if let Some(by) = wtx.replaced_by {
+        return refused(
+            Refusal::WalletError,
+            format!("Cannot bump transaction {txid} which was already bumped by transaction {by}"),
+        );
+    }
+    if require_mine && !all_inputs_mine(st, state, wtx.tx()) {
+        return refused(
+            Refusal::WalletError,
+            "Transaction contains inputs that don't belong to this wallet",
+        );
+    }
+    Ok(())
+}
+
+/// `CheckFeeRate` (`core:src/wallet/feebumper.cpp:60-118`).
+fn check_fee_rate(
+    st: &Storage,
+    tx: &Transaction,
+    new_rate: FeeRate,
+    max_size: i32,
+    old_fee: i64,
+) -> Result<(), BumpError> {
+    let mempool_min = FeeRate::from_sat_per_kvb(st.chain.mempool_min_fee()?);
+    if new_rate.sat_per_kvb() < mempool_min.sat_per_kvb() {
+        return refused(
+            Refusal::WalletError,
+            format!(
+                "New fee rate ({}) is lower than the minimum fee rate ({}) to get into the mempool -- ",
+                format_money(new_rate.sat_per_kvb()),
+                format_money(mempool_min.sat_per_kvb())
+            ),
+        );
+    }
+    let reused: Vec<OutPoint> = tx.inputs.iter().map(|input| input.prevout).collect();
+    let Some(bump_fee) = st.chain.combined_bump_fee(&reused, new_rate)? else {
+        return refused(
+            Refusal::WalletError,
+            "Failed to calculate bump fees, because unconfirmed UTXOs depend on an enormous cluster of unconfirmed transactions.",
+        );
+    };
+    let new_total = new_rate.fee(max_size).saturating_add(bump_fee);
+    let incremental = FeeRate::from_sat_per_kvb(st.chain.relay_incremental_fee()?).fee(max_size);
+    let min_total = old_fee.saturating_add(incremental);
+    if new_total < min_total {
+        return refused(
+            Refusal::InvalidParameter,
+            format!(
+                "Insufficient total fee {}, must be at least {} (oldFee {} + incrementalFee {})",
+                format_money(new_total),
+                format_money(min_total),
+                format_money(old_fee),
+                format_money(incremental)
+            ),
+        );
+    }
+    let required = required_fee(st, max_size)?;
+    if new_total < required {
+        return refused(
+            Refusal::InvalidParameter,
+            format!(
+                "Insufficient total fee (cannot be less than required fee {})",
+                format_money(required)
+            ),
+        );
+    }
+    if new_total > st.args.max_tx_fee {
+        return refused(
+            Refusal::WalletError,
+            format!(
+                "Specified or calculated fee {} is too high (cannot be higher than -maxtxfee {})",
+                format_money(new_total),
+                format_money(st.args.max_tx_fee)
+            ),
+        );
+    }
+    Ok(())
+}
+
+/// `EstimateFeeRate` (`core:src/wallet/feebumper.cpp:120-145`): the old rate, one satoshi more as that was rounded down, and what the
+/// node wants on top or will perhaps want one day. The wallet's own minimum if that is more.
+fn estimate_fee_rate(
+    st: &Storage,
+    old: &Transaction,
+    old_fee: i64,
+    coin_control: &CoinControl,
+) -> Result<FeeRate, ChainError> {
+    let mut rate = FeeRate::from_fee(old_fee, int(virtual_size_of(old)));
+    rate += FeeRate::from_sat_per_kvb(1);
+    let incremental = FeeRate::from_sat_per_kvb(st.chain.relay_incremental_fee()?);
+    rate += if incremental < WALLET_INCREMENTAL_RELAY_FEE {
+        WALLET_INCREMENTAL_RELAY_FEE
+    } else {
+        incremental
+    };
+    let minimum = minimum_fee_rate(st, coin_control)?.fee_rate;
+    Ok(if rate < minimum { minimum } else { rate })
+}
+
+/// The outputs of the replacement: the recipients, and where the change goes (`core:src/wallet/feebumper.cpp:248-279`).
+fn recipients_of(
+    state: &State,
+    st: &Storage,
+    outputs: &[TxOut],
+    original_change_index: Option<usize>,
+    coin_control: &mut CoinControl,
+) -> Result<Vec<Recipient>, BumpError> {
+    let mut recipients = Vec::new();
+    let mut value = 0i64;
+    for (index, output) in outputs.iter().enumerate() {
+        let (_, destination) = extract_destination(&output.script_pub_key);
+        let is_change = match original_change_index {
+            Some(change) => change == index,
+            None => state.output_is_change(st, output),
+        };
+        if is_change {
+            coin_control.change_destination = destination;
+        } else {
+            recipients.push(Recipient {
+                destination,
+                amount: output.value,
+                subtract_fee: false,
+            });
+        }
+        value = value.saturating_add(output.value);
+    }
+    if recipients.is_empty() {
+        // "that we are sending coins to a change address"
+        let change = std::mem::take(&mut coin_control.change_destination);
+        if matches!(change, Destination::None(_)) {
+            return refused(
+                Refusal::InvalidParameter,
+                "Unable to create transaction. Transaction must have at least one recipient",
+            );
+        }
+        recipients.push(Recipient {
+            destination: change,
+            amount: value,
+            subtract_fee: true,
+        });
+    }
+    Ok(recipients)
+}
+
+/// `CreateRateBumpTransaction` (`core:src/wallet/feebumper.cpp:160-330`). No `outputs` are those of the transaction itself.
+pub fn create_rate_bump_transaction(
+    st: &Storage,
+    state: &State,
+    txid: &Txid,
+    coin_control: &CoinControl,
+    require_mine: bool,
+    outputs: &[TxOut],
+    original_change_index: Option<u32>,
+) -> Result<Bump, BumpError> {
+    if !outputs.is_empty() && original_change_index.is_some() {
+        return refused(
+            Refusal::InvalidParameter,
+            "The options 'outputs' and 'original_change_index' are incompatible. You can only either specify a new set of outputs, or designate a change output to be recycled.",
+        );
+    }
+    let mut new_control = coin_control.clone();
+    let Some(wtx) = state.wallet_tx(txid) else {
+        return refused(
+            Refusal::InvalidAddressOrKey,
+            "Invalid or non-wallet transaction id",
+        );
+    };
+    let tx = wtx.tx();
+    let change_index =
+        original_change_index.map(|index| usize::try_from(index).unwrap_or(usize::MAX));
+    if change_index.is_some_and(|index| index >= tx.outputs.len()) {
+        return refused(Refusal::InvalidParameter, "Change position is out of range");
+    }
+
+    // The coins it spends, which the replacement spends as well.
+    let prevouts: BTreeSet<OutPoint> = tx.inputs.iter().map(|input| input.prevout).collect();
+    let prevouts: Vec<OutPoint> = prevouts.into_iter().collect();
+    let found = st.chain.find_coins(&prevouts)?;
+    let coins: BTreeMap<OutPoint, _> = prevouts.into_iter().zip(found).collect();
+    let mut input_value = 0i64;
+    let mut spent = Vec::with_capacity(tx.inputs.len());
+    for input in &tx.inputs {
+        let Some(Some(coin)) = coins.get(&input.prevout) else {
+            let OutPoint { txid, index } = input.prevout;
+            return refused(
+                Refusal::MiscError,
+                format!("{txid}:{index} is already spent"),
+            );
+        };
+        let mine = state.is_mine_output(st, &input.prevout);
+        let preset = new_control.select(input.prevout);
+        if !mine {
+            preset.output = Some(coin.out.clone());
+        }
+        input_value = input_value.saturating_add(coin.out.value);
+        spent.push(coin.out.clone());
+    }
+    let data = PrecomputedTransactionData::new(tx, spent.clone(), true)
+        .ok_or_else(|| WalletError::internal("The spent outputs are not those of the inputs"))?;
+    for (index, (input, spent)) in tx.inputs.iter().zip(&spent).enumerate() {
+        if new_control.is_external_selected(&input.prevout) {
+            let weight = largest_input_weight(tx, index, spent, &data);
+            new_control.set_input_weight(input.prevout, weight);
+        }
+    }
+    precondition_checks(st, state, wtx, require_mine)?;
+
+    let old_fee = input_value.saturating_sub(crate::spend::output_value(tx));
+    let new_outputs = if outputs.is_empty() {
+        &tx.outputs
+    } else {
+        outputs
+    };
+    let recipients = recipients_of(state, st, new_outputs, change_index, &mut new_control)?;
+
+    if let Some(rate) = coin_control.fee_rate {
+        // Without scripts and witnesses: the dummy signer wants none at foreign inputs.
+        let mut unsigned = tx.clone();
+        for input in &mut unsigned.inputs {
+            input.script_sig = Script::new();
+            input.witness.clear();
+        }
+        unsigned.outputs = new_outputs.to_vec();
+        // Core's size that is not known.
+        let max_size = maximum_signed_tx_size(st, state, &unsigned, Some(&new_control))?
+            .map_or(-1, |size| int(size.virtual_size));
+        check_fee_rate(st, &unsigned, rate, max_size, old_fee)?;
+    } else {
+        new_control.fee_rate = Some(estimate_fee_rate(st, tx, old_fee, &new_control)?);
+    }
+
+    // "bip125 doesn't require all the inputs in the replaced transaction to be used in the replacement transaction, but it's
+    // very important for wallets to make sure that happens". They are selected already.
+    for input in &tx.inputs {
+        new_control.select(input.prevout);
+    }
+    new_control.allow_other_inputs = true;
+    // "We cannot source new unconfirmed inputs(bip125 rule 2)"
+    new_control.min_depth = 1;
+
+    match create_transaction(st, state, &recipients, None, &new_control, false) {
+        Ok(created) => Ok(Bump {
+            tx: created.tx,
+            old_fee,
+            new_fee: created.fee,
+        }),
+        Err(SpendError::Refused(text)) => refused(
+            Refusal::WalletError,
+            format!("Unable to create transaction. {text}"),
+        ),
+        Err(SpendError::Wallet(error)) => Err(error.into()),
+    }
+}
+
+/// `SignTransaction` (`core:src/wallet/feebumper.cpp:332-350`).
+pub fn sign_transaction(st: &Storage, state: &State, tx: &mut Transaction) -> bool {
+    if !st.is_flag_set(WalletFlags::EXTERNAL_SIGNER) {
+        return state.sign_own_transaction(st, tx);
+    }
+    let mut psbt = PartiallySignedTransaction::new(tx, PsbtVersion::V2);
+    let fill = |sign| PsbtFillOptions {
+        sign,
+        sighash_type: None,
+        finalize: true,
+        bip32_derivs: !sign,
+    };
+    let _ = state.fill_psbt(st, &mut psbt, &fill(false));
+    if state.fill_psbt(st, &mut psbt, &fill(true)).is_err() {
+        return false;
+    }
+    match finalize_and_extract_psbt(&mut psbt) {
+        Some(signed) => {
+            *tx = signed;
+            true
+        }
+        None => false,
+    }
+}
+
+/// `CommitTransaction` (`core:src/wallet/feebumper.cpp:352-381`): what went wrong with the mark of the old transaction, if anything did.
+pub fn commit_transaction(
+    st: &Storage,
+    state: &mut State,
+    txid: &Txid,
+    tx: &Transaction,
+) -> Result<Vec<String>, BumpError> {
+    let Some(old) = state.wallet_tx(txid) else {
+        return refused(Refusal::MiscError, "Invalid or non-wallet transaction id");
+    };
+    precondition_checks(st, state, old, false)?;
+    let details = CommitDetails {
+        replaces: Some(*txid),
+        comment: old.comment.clone(),
+        comment_to: old.comment_to.clone(),
+        messages: old.messages.clone(),
+        payment_requests: old.payment_requests.clone(),
+    };
+    state.commit_transaction(st, tx, &details)?;
+    // Core's chain always answers. What is committed stays so, and only the mark is missing.
+    let marked = match state.mark_replaced(st, txid, &tx.txid()) {
+        Err(WalletError::Chain(_)) => false,
+        marked => marked?,
+    };
+    Ok(if marked {
+        Vec::new()
+    } else {
+        vec!["Created new bumpfee transaction but could not mark the original transaction as replaced".to_owned()]
+    })
+}

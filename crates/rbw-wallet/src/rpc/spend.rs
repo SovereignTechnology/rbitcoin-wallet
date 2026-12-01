@@ -11,16 +11,16 @@ use rbw_descriptor::{FlatSigningProvider, OutputType, ScriptId, parse};
 use rbw_json::{VType, Value};
 use rbw_keys::transaction::{MAX_SEQUENCE_NONFINAL, decode_hex_tx, encode_hex_tx};
 use rbw_keys::{
-    AddressParams, Destination, OutPoint, Script, Transaction, TxIn, Txid, extract_destination,
-    key_io, script_for_destination,
+    AddressParams, Destination, OutPoint, Script, Transaction, TxIn, TxOut, Txid,
+    extract_destination, key_io, script_for_destination,
 };
 use rbw_psbt::{PartiallySignedTransaction, PsbtVersion};
 use rbw_rpc_model::{
     RpcErrorCode, amount_from_value, amount_from_value_decimals, value_from_amount,
 };
 use rbw_rpc_util::{
-    MAX_BIP125_RBF_SEQUENCE, construct_transaction, hex_to_pub_key, normalize_outputs,
-    parse_hash_member, parse_outputs, put,
+    MAX_BIP125_RBF_SEQUENCE, add_outputs, construct_transaction, hex_to_pub_key, normalize_outputs,
+    parse_hash, parse_hash_member, parse_outputs, put,
 };
 use rbw_sign::finalize_and_extract_psbt;
 use rbw_spkm::PsbtFillOptions;
@@ -28,11 +28,13 @@ use rbw_walletdb::flags::WalletFlags;
 
 use super::util::{
     avoid_reuse_flag, confirm_target, ensure_unlocked, flag, number, optional_flag, psbt_error,
-    push, type_check_object,
+    push, strings, type_check_object,
 };
 use super::{Fail, Outcome, Request, error};
+use crate::chain::Chain;
 use crate::coincontrol::{CoinControl, DEFAULT_WALLET_TX_VERSION, FeeEstimateMode};
 use crate::error::WalletError;
+use crate::feebumper::{self, BumpError, Refusal};
 use crate::fees::{FeeReason, minimum_fee_rate};
 use crate::policy::{MAX_STANDARD_TX_WEIGHT, TRUC_CHILD_MAX_WEIGHT, TRUC_MAX_WEIGHT, int, is_dust};
 use crate::spend::{
@@ -40,7 +42,7 @@ use crate::spend::{
     create_transaction, discourage_fee_sniping, fund_transaction, maximum_signed_tx_size,
     output_value, random_context,
 };
-use crate::wallet::{CommitDetails, State, Storage, TRUC_VERSION};
+use crate::wallet::{CommitDetails, State, Storage, TRUC_VERSION, Wallet};
 
 /// A refusal of the wallet, with this code.
 fn spend_error(code: RpcErrorCode, failed: SpendError) -> Fail {
@@ -186,7 +188,7 @@ fn prevent_outdated_options(options: &Value) -> Result<(), Fail> {
 
 /// `SetFeeEstimateMode` (`core:src/wallet/rpc/spend.cpp:218-240`).
 fn set_fee_estimate_mode(
-    st: &Storage,
+    chain: &dyn Chain,
     coin_control: &mut CoinControl,
     target: &Value,
     mode: &Value,
@@ -218,7 +220,7 @@ fn set_fee_estimate_mode(
             })?;
     }
     if !target.is_null() {
-        let most = st.chain.maximum_fee_estimation_target_blocks()?;
+        let most = chain.maximum_fee_estimation_target_blocks()?;
         coin_control.confirm_target = Some(confirm_target(target, most)?);
     }
     Ok(())
@@ -286,7 +288,7 @@ pub(super) fn send_to_address(request: &Request<'_>) -> Outcome {
     // "We also enable partial spend avoidance if reuse avoidance is set."
     coin_control.avoid_partial_spends |= coin_control.avoid_address_reuse;
     set_fee_estimate_mode(
-        st,
+        st.chain.as_ref(),
         &mut coin_control,
         request.param(6),
         request.param(7),
@@ -329,7 +331,7 @@ pub(super) fn send_many(request: &Request<'_>) -> Outcome {
         coin_control.signal_bip125_rbf = Some(replaceable);
     }
     set_fee_estimate_mode(
-        st,
+        st.chain.as_ref(),
         &mut coin_control,
         request.param(6),
         request.param(7),
@@ -562,7 +564,7 @@ fn read_fund_options(
         set_max_depth(value("maxconf"), coin_control)?;
     }
     set_fee_estimate_mode(
-        st,
+        st.chain.as_ref(),
         coin_control,
         value("conf_target"),
         value("estimate_mode"),
@@ -952,7 +954,7 @@ pub(super) fn send_all(request: &Request<'_>) -> Outcome {
     let (st, state) = guard.split();
     let mut coin_control = CoinControl::new(&st.args);
     set_fee_estimate_mode(
-        st,
+        st.chain.as_ref(),
         &mut coin_control,
         value("conf_target"),
         value("estimate_mode"),
@@ -1123,4 +1125,175 @@ fn psbt_version(value: &Value) -> Result<PsbtVersion, Fail> {
         0 => Ok(PsbtVersion::V0),
         _ => Err(invalid("The PSBT version can only be 2 or 0")),
     }
+}
+
+/// Why a transaction is not bumped (`core:src/wallet/rpc/spend.cpp:1117-1133`).
+fn bump_error(failed: BumpError) -> Fail {
+    match failed {
+        BumpError::Refused(refusal, text) => error(
+            match refusal {
+                Refusal::InvalidAddressOrKey => RpcErrorCode::InvalidAddressOrKey,
+                Refusal::InvalidParameter => RpcErrorCode::InvalidParameter,
+                Refusal::WalletError => RpcErrorCode::WalletError,
+                Refusal::MiscError => RpcErrorCode::MiscError,
+            },
+            text,
+        ),
+        BumpError::Wallet(failed) => failed.into(),
+    }
+}
+
+/// What `bumpfee` is told.
+struct BumpOptions {
+    coin_control: CoinControl,
+    outputs: Vec<TxOut>,
+    original_change_index: Option<u32>,
+    version: PsbtVersion,
+}
+
+/// The options of `bumpfee` (`core:src/wallet/rpc/spend.cpp:1046-1101`).
+fn bump_options(wallet: &Wallet, options: &Value) -> Result<BumpOptions, Fail> {
+    let mut own = BumpOptions {
+        coin_control: CoinControl::new(&wallet.args),
+        outputs: Vec::new(),
+        original_change_index: None,
+        version: PsbtVersion::V2,
+    };
+    own.coin_control.signal_bip125_rbf = Some(true);
+    if options.is_null() {
+        return Ok(own);
+    }
+    let value = |name: &str| options.find_value(name);
+    let given = |name: &str| options.exists(name);
+    type_check_object(
+        options,
+        &[
+            ("confTarget", Some(VType::Num)),
+            ("conf_target", Some(VType::Num)),
+            ("fee_rate", None),
+            ("replaceable", Some(VType::Bool)),
+            ("estimate_mode", Some(VType::Str)),
+            ("outputs", None),
+            ("original_change_index", Some(VType::Num)),
+            ("psbt_version", Some(VType::Num)),
+        ],
+        true,
+        true,
+    )?;
+    if given("confTarget") && given("conf_target") {
+        return Err(invalid(
+            "confTarget and conf_target options should not both be set. Use conf_target (confTarget is deprecated).",
+        ));
+    }
+    let target = either(options, "confTarget", "conf_target").unwrap_or(value("conf_target"));
+    if given("replaceable") {
+        own.coin_control.signal_bip125_rbf = Some(value("replaceable").get_bool()?);
+    }
+    set_fee_estimate_mode(
+        wallet.chain.as_ref(),
+        &mut own.coin_control,
+        target,
+        value("estimate_mode"),
+        value("fee_rate"),
+        false,
+    )?;
+    let outputs = value("outputs");
+    if !outputs.is_null() {
+        if outputs.is_array() && outputs.is_empty() {
+            return Err(invalid(
+                "Invalid parameter, output argument cannot be an empty array",
+            ));
+        }
+        let mut tx = Transaction::default();
+        add_outputs(&mut tx, outputs, wallet.params)?;
+        own.outputs = tx.outputs;
+    }
+    if given("original_change_index") {
+        own.original_change_index = Some(value("original_change_index").get_int::<u32>()?);
+    }
+    if given("psbt_version") {
+        own.version = match value("psbt_version").get_int::<u32>()? {
+            2 => PsbtVersion::V2,
+            0 => PsbtVersion::V0,
+            _ => return Err(invalid("The PSBT version can only be 2 or 0")),
+        };
+    }
+    Ok(own)
+}
+
+/// `bumpfee_helper` (`core:src/wallet/rpc/spend.cpp:962-1175`).
+fn bump_fee_or_psbt(request: &Request<'_>, want_psbt: bool) -> Outcome {
+    let wallet = request.wallet()?;
+    let refused = |text: &str| error(RpcErrorCode::WalletError, text);
+    let external_signer = wallet.is_flag_set(WalletFlags::EXTERNAL_SIGNER);
+    if wallet.is_flag_set(WalletFlags::DISABLE_PRIVATE_KEYS) && !external_signer && !want_psbt {
+        return Err(refused(
+            "bumpfee is not available with wallets that have private keys disabled. Use psbtbumpfee instead.",
+        ));
+    }
+    let txid = Txid(parse_hash(request.param(0), "txid")?);
+    let options = bump_options(&wallet, request.param(1))?;
+    wallet.block_until_synced_to_current_chain()?;
+
+    let mut guard = wallet.lock();
+    let (st, state) = guard.split();
+    ensure_unlocked(st)?;
+    let mut bump = feebumper::create_rate_bump_transaction(
+        st,
+        state,
+        &txid,
+        &options.coin_control,
+        !want_psbt,
+        &options.outputs,
+        options.original_change_index,
+    )
+    .map_err(bump_error)?;
+
+    let mut result = Value::object();
+    let mut errors = Vec::new();
+    if want_psbt {
+        let mut psbt = PartiallySignedTransaction::new(&bump.tx, options.version);
+        let fill = PsbtFillOptions {
+            sign: false,
+            sighash_type: None,
+            finalize: true,
+            bip32_derivs: true,
+        };
+        match state.fill_psbt(st, &mut psbt, &fill) {
+            Ok(filled) if !filled.complete => {}
+            _ => return Err(WalletError::internal("A PSBT that is not signed is complete").into()),
+        }
+        put(&mut result, "psbt", psbt_text(&psbt)?);
+    } else {
+        if !feebumper::sign_transaction(st, state, &mut bump.tx) {
+            return Err(refused(if external_signer {
+                "Transaction incomplete. Try psbtbumpfee instead."
+            } else {
+                "Can't sign transaction."
+            }));
+        }
+        errors =
+            feebumper::commit_transaction(st, state, &txid, &bump.tx).map_err(
+                |failed| match failed {
+                    BumpError::Refused(_, text) => refused(&text),
+                    BumpError::Wallet(failed) => failed.into(),
+                },
+            )?;
+        let txid = Value::str(bump.tx.txid().to_string());
+        put(&mut result, "txid", txid);
+    }
+    put(&mut result, "origfee", value_from_amount(bump.old_fee));
+    put(&mut result, "fee", value_from_amount(bump.new_fee));
+    put(&mut result, "errors", strings(errors));
+    Ok(result)
+}
+
+/// `bumpfee` (`core:src/wallet/rpc/spend.cpp:1177`).
+pub(super) fn bump_fee(request: &Request<'_>) -> Outcome {
+    bump_fee_or_psbt(request, false)
+}
+
+/// `psbtbumpfee` (`core:src/wallet/rpc/spend.cpp:1178`).
+pub(super) fn psbt_bump_fee(request: &Request<'_>) -> Outcome {
+    bump_fee_or_psbt(request, true)
 }

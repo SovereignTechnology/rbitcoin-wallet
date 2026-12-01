@@ -488,6 +488,7 @@ dependencies = [
  "rbw-psbt",
  "rbw-rpc-model",
  "rbw-rpc-util",
+ "rbw-script",
  "rbw-sign",
  "rbw-spkm",
  "rbw-walletdb",

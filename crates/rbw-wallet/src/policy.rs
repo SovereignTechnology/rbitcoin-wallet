@@ -2,7 +2,7 @@
 
 use rbw_coinselect::{FeeRate, WITNESS_SCALE_FACTOR};
 use rbw_keys::serialize::SizeCounter;
-use rbw_keys::{Script, Transaction, TxOut};
+use rbw_keys::{Script, Transaction, TxIn, TxOut};
 use rbw_sign::{transaction_weight, virtual_transaction_size};
 
 /// `MAX_STANDARD_TX_WEIGHT` (`core:src/policy/policy.h:38`).
@@ -66,6 +66,23 @@ pub fn virtual_size_of(transaction: &Transaction) -> i64 {
     virtual_size(transaction_weight(transaction))
 }
 
+/// `GetTransactionInputWeight` (`core:src/consensus/validation.h:147-151`).
+pub fn input_weight(input: &TxIn) -> i64 {
+    let item = |len: usize| {
+        let len = count(len);
+        size_of_compact_size(len).saturating_add(i64::try_from(len).unwrap_or(i64::MAX))
+    };
+    // The previous output and the sequence number.
+    let base = item(input.script_sig.as_bytes().len()).saturating_add(36 + 4);
+    let items = size_of_compact_size(count(input.witness.len()));
+    let witness = input
+        .witness
+        .iter()
+        .fold(items, |sum, one| sum.saturating_add(item(one.len())));
+    base.saturating_mul(i64::from(SCALE))
+        .saturating_add(witness)
+}
+
 /// `GetDustThreshold` (`core:src/policy/policy.cpp:27-64`).
 pub fn dust_threshold(output: &TxOut, dust_relay_fee: FeeRate) -> i64 {
     if output.script_pub_key.is_unspendable() {
@@ -102,6 +119,17 @@ mod tests {
     use rbw_keys::opcode::OP_RETURN;
 
     use super::*;
+
+    /// What `core:src/wallet/rpc/spend.cpp:659-662` expects.
+    #[test]
+    fn weight_of_an_input() {
+        let mut input = TxIn::default();
+        assert_eq!(input_weight(&input), 165);
+        input.witness = vec![vec![0; 72], vec![0; 33]];
+        assert_eq!(input_weight(&input), 164 + 1 + 73 + 34);
+        input.script_sig = Script::from(vec![0; 23]);
+        assert_eq!(input_weight(&input), 164 + 92 + 1 + 73 + 34);
+    }
 
     /// The numbers in the comment of `core:src/policy/policy.cpp:33-42`.
     #[test]
