@@ -882,6 +882,77 @@ fn private_keys_on_the_main_chain() {
     assert!(matches!(refused, Err(SpkmError::Internal(_))));
 }
 
+/// `core:src/wallet/external_signer_scriptpubkeyman.cpp:29-52`.
+#[test]
+fn descriptors_of_an_external_signer() {
+    let wallet = TestWallet::new();
+    let make = |text: &str| {
+        let (descriptor, _) = wallet.parse(text, (0, 0));
+        let mut batch = wallet.batch();
+        batch.txn_begin().expect("a transaction");
+        let made = DescriptorScriptPubKeyMan::create_for_external_signer(
+            &wallet,
+            &mut batch,
+            4,
+            Arc::clone(descriptor.descriptor()),
+            1_700_000_000,
+        );
+        if made.is_ok() {
+            batch.txn_commit().expect("committed");
+        }
+        made
+    };
+    let text = format!("wpkh([01020304/84h/1h/0h]{}/0/*)", xpub(&master(1)));
+    // Where Core asserts.
+    for flags in [
+        0,
+        WalletFlags::DESCRIPTORS,
+        WalletFlags::EXTERNAL_SIGNER,
+        WalletFlags::DISABLE_PRIVATE_KEYS | WalletFlags::EXTERNAL_SIGNER,
+    ] {
+        wallet.flags.set(flags);
+        assert!(matches!(make(&text), Err(SpkmError::Internal(_))));
+    }
+    assert!(wallet.records().is_empty());
+
+    wallet.flags.set(
+        WalletFlags::DESCRIPTORS
+            | WalletFlags::DISABLE_PRIVATE_KEYS
+            | WalletFlags::EXTERNAL_SIGNER
+            | WalletFlags::BLANK,
+    );
+    let manager = make(&text).expect("made");
+    assert_eq!(wallet.flags.get() & WalletFlags::BLANK, 0);
+    assert_eq!(manager.get_script_pub_keys().len(), 4);
+    let descriptor = manager.get_wallet_descriptor();
+    assert_eq!(
+        (descriptor.creation_time, descriptor.next()),
+        (1_700_000_000, 0)
+    );
+    assert_eq!((descriptor.start(), descriptor.end()), (0, 4));
+    assert!(!manager.have_private_keys());
+    // What is in the file is what a load makes of it, but for the flag that says whose it is.
+    let loaded = {
+        let mut loading = wallet.flags.get();
+        loading &= !WalletFlags::EXTERNAL_SIGNER;
+        wallet.flags.set(loading);
+        wallet.write_flags();
+        wallet.load(4)
+    };
+    assert_eq!(loaded.keys().collect::<Vec<_>>(), [&manager.get_id()]);
+    assert_eq!(wallet.count(RecordType::WalletDescriptorKey), 0);
+
+    // A private key the signer tells is not kept. One without a range has one script, with three there are three.
+    wallet
+        .flags
+        .set(wallet.flags.get() | WalletFlags::EXTERNAL_SIGNER);
+    let secret = make(&format!("wpkh({}/1/*)", xprv(&master(2)))).expect("made");
+    assert!(!secret.have_private_keys());
+    assert_eq!(wallet.count(RecordType::WalletDescriptorKey), 0);
+    let fixed = make(&format!("wpkh({}/1/1)", xpub(&master(3)))).expect("made");
+    assert_eq!(fixed.get_script_pub_keys().len(), 1);
+}
+
 #[test]
 fn updates() {
     let wallet = TestWallet::new();

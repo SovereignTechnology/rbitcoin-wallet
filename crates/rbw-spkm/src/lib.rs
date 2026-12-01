@@ -14,9 +14,11 @@
 //!
 //! # What is not built
 //!
-//! * `ExternalSignerScriptPubKeyMan`. It is another type that implements [`ScriptPubKeyMan`]: it has a
-//!   [`DescriptorScriptPubKeyMan`] and answers with it, but for `FillPSBT`.
 //! * `LegacyDataSPKM`, migration.
+//!
+//! `ExternalSignerScriptPubKeyMan` is no type of its own. It differs from a [`DescriptorScriptPubKeyMan`] in how it is made, which is
+//! [`DescriptorScriptPubKeyMan::create_for_external_signer`], and in `FillPSBT`. The wallet knows which of its managers
+//! are of a signer, and asks the signer itself (`rbw_wallet`, `wallet/signer.rs`).
 //!
 //! # Secrets
 //!

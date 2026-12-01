@@ -3,12 +3,13 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use rbw_coinselect::FeeRate;
 use rbw_keys::hash::hash256;
 use rbw_keys::transaction::{MAX_SEQUENCE_NONFINAL, OutPoint};
 use rbw_keys::{Script, Transaction, TxIn, TxOut, Txid};
+use rbw_signerlink::Signer;
 use rbw_walletdb::records::Locator;
 use rbw_walletdb::wallet_tx::BlockHash;
 
@@ -982,6 +983,10 @@ pub(crate) struct PlayedHost {
     pub(crate) step: AtomicU64,
     counter: AtomicU64,
     notified: Mutex<Vec<Notified>>,
+    /// The external signer.
+    pub(crate) signer: OnceLock<Box<dyn Signer>>,
+    /// Whether it may answer with any transaction.
+    pub(crate) any_transaction: AtomicBool,
 }
 
 impl PlayedHost {
@@ -992,6 +997,8 @@ impl PlayedHost {
             step: AtomicU64::new(0),
             counter: AtomicU64::new(0),
             notified: Mutex::new(Vec::new()),
+            signer: OnceLock::new(),
+            any_transaction: AtomicBool::new(false),
         })
     }
 
@@ -1020,5 +1027,13 @@ impl Host for PlayedHost {
 
     fn wallet_notify(&self, txid: &Txid, block: Option<(BlockHash, i32)>) {
         self.notified.lock().unwrap().push((*txid, block));
+    }
+
+    fn signer(&self) -> Option<&dyn Signer> {
+        self.signer.get().map(AsRef::as_ref)
+    }
+
+    fn signer_any_transaction(&self) -> bool {
+        self.any_transaction.load(Ordering::Relaxed)
     }
 }

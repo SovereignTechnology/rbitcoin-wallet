@@ -33,6 +33,8 @@ rbw-rpc-util.workspace = true
 rbw-script.workspace = true
 # Why an input is not signed.
 rbw-sign.workspace = true
+# What an external signer is asked.
+rbw-signerlink.workspace = true
 # Key managers, wallet encryption.
 rbw-spkm.workspace = true
 # The wallet file.

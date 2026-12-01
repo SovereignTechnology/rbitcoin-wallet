@@ -73,6 +73,8 @@ fn process(dir: &Path, node: &Arc<PlayedNode>, options: &[(&str, &str)]) -> Wall
         allow_network_fs: true,
         force_journal: false,
         threads: 1,
+        signer: false,
+        signer_any_transaction: false,
         options: options
             .iter()
             .chain(&[("-keypool", "5")])

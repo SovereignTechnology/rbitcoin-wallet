@@ -12,6 +12,7 @@ mod restore;
 mod rpc;
 mod send_rpc;
 mod sign;
+mod signer;
 mod spend_rpc;
 mod spend_tests;
 mod sync;

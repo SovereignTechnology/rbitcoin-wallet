@@ -7,10 +7,11 @@ use rbw_keys::{OutPoint, Transaction, TxOut};
 use rbw_psbt::{
     PartiallySignedTransaction, PsbtError, precompute_psbt_data, remove_unnecessary_transactions,
 };
+use rbw_rpc_util::SignerError;
 use rbw_sign::{InputError, psbt_input_signed_and_verified};
 use rbw_spkm::{PsbtFillOptions, ScriptPubKeyMan};
 
-use super::{State, Storage};
+use super::{State, Storage, signer};
 
 /// What `FillPSBT` answers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +20,27 @@ pub struct Filled {
     pub complete: bool,
     /// `n_signed`: how many inputs the managers signed now, or could have.
     pub signed: usize,
+}
+
+/// Why `FillPSBT` did not fill.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FillError {
+    /// What it answers.
+    Psbt(PsbtError),
+    /// What it throws: an exception of the external signer's.
+    Signer(SignerError),
+}
+
+impl From<PsbtError> for FillError {
+    fn from(error: PsbtError) -> Self {
+        Self::Psbt(error)
+    }
+}
+
+impl From<SignerError> for FillError {
+    fn from(error: SignerError) -> Self {
+        Self::Signer(error)
+    }
 }
 
 impl State {
@@ -59,7 +81,7 @@ impl State {
         st: &Storage,
         psbt: &mut PartiallySignedTransaction,
         options: &PsbtFillOptions,
-    ) -> Result<Filled, PsbtError> {
+    ) -> Result<Filled, FillError> {
         for input in &mut psbt.inputs {
             // "If we have no utxo, grab it from the wallet." What signs takes the smaller one if that is enough.
             if !input.is_signed()
@@ -72,6 +94,10 @@ impl State {
         let data = precompute_psbt_data(psbt).ok_or(PsbtError::InvalidTx)?;
         let mut signed = 0_usize;
         for manager in self.all_script_pub_key_mans() {
+            if options.sign && self.is_of_signer(&manager) {
+                signer::sign(st, psbt, options.finalize)?;
+                continue;
+            }
             signed = signed.saturating_add(manager.fill_psbt(st, psbt, &data, options)?);
         }
         remove_unnecessary_transactions(psbt);

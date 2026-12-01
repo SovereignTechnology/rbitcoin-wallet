@@ -364,9 +364,11 @@ impl State {
         Ok(())
     }
 
-    /// `SetupWalletGeneration` (`core:src/wallet/wallet.cpp:3726-3736`), with `SetupDescriptorScriptPubKeyMans` (`:3677-3686`). A wallet of an
-    /// external signer is refused before.
+    /// `SetupWalletGeneration` (`core:src/wallet/wallet.cpp:3726-3736`), with `SetupDescriptorScriptPubKeyMans` (`:3676-3686`).
     pub(crate) fn setup_wallet_generation(&mut self, st: &Storage) -> Result<(), WalletError> {
+        if st.is_flag_set(WalletFlags::EXTERNAL_SIGNER) {
+            return self.setup_signer_script_pub_key_mans(st);
+        }
         if st.is_flag_set(WalletFlags::BLANK) || st.is_flag_set(WalletFlags::DISABLE_PRIVATE_KEYS) {
             return Ok(());
         }

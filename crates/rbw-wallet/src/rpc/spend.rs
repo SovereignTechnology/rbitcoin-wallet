@@ -20,7 +20,7 @@ use rbw_rpc_model::{
 };
 use rbw_rpc_util::{
     MAX_BIP125_RBF_SEQUENCE, add_outputs, construct_transaction, encode_psbt, hex_to_pub_key,
-    normalize_outputs, parse_hash, parse_hash_member, parse_outputs, psbt_error, put,
+    normalize_outputs, parse_hash, parse_hash_member, parse_outputs, put,
 };
 use rbw_sign::finalize_and_extract_psbt;
 use rbw_spkm::PsbtFillOptions;
@@ -726,9 +726,7 @@ fn finish_transaction(
     };
     // Core does not look at the first answer either.
     let _ = state.fill_psbt(st, &mut psbt, &fill(false));
-    state
-        .fill_psbt(st, &mut psbt, &fill(true))
-        .map_err(psbt_error)?;
+    state.fill_psbt(st, &mut psbt, &fill(true))?;
     let signed = finalize_and_extract_psbt(&mut psbt);
 
     let mut result = Value::object();
@@ -1102,7 +1100,7 @@ pub(super) fn wallet_create_funded_psbt(request: &Request<'_>) -> Outcome {
         finalize: true,
         bip32_derivs: flag(request.param(4), true)?,
     };
-    state.fill_psbt(st, &mut psbt, &fill).map_err(psbt_error)?;
+    state.fill_psbt(st, &mut psbt, &fill)?;
     let mut result = Value::object();
     put(&mut result, "psbt", encode_psbt(&psbt)?);
     put(&mut result, "fee", value_from_amount(created.fee));
@@ -1257,7 +1255,7 @@ fn bump_fee_or_psbt(request: &Request<'_>, want_psbt: bool) -> Outcome {
         }
         put(&mut result, "psbt", encode_psbt(&psbt)?);
     } else {
-        if !feebumper::sign_transaction(st, state, &mut bump.tx) {
+        if !feebumper::sign_transaction(st, state, &mut bump.tx)? {
             return Err(refused(if external_signer {
                 "Transaction incomplete. Try psbtbumpfee instead."
             } else {

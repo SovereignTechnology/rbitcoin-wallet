@@ -11,6 +11,7 @@ use rbw_json::Value;
 use rbw_keys::AddressParams;
 use rbw_rpc_model::{Method, RpcError, RpcErrorCode, method};
 use rbw_rpc_util::get_error;
+use rbw_signerlink::Signer;
 use rbw_wallet::process::{self, Process, ProcessConfig};
 use rbw_wallet::wallet::FileOptions;
 use rbw_wallet::{WalletError, rpc};
@@ -132,13 +133,16 @@ pub fn make(setup: Setup) -> Result<Engine<rbw_chainlink::ChainClient>, String> 
         config,
         chain,
         launcher,
+        signer,
     } = setup;
     let clock = Arc::new(Clock::new(mock_time(&config)));
-    let host = Arc::new(Host::new(
+    let host = Host::new(
         &config,
         Arc::clone(&clock),
         Arc::<rbw_walletproc::Launcher>::clone(&launcher),
-    ));
+    );
+    let signer = signer.map(|signer| Box::new(signer) as Box<dyn Signer>);
+    let host = Arc::new(host.with_signer(signer));
     let to_launcher = Arc::new(ToLauncher(launcher));
     Engine::start(
         process_config(&config)?,

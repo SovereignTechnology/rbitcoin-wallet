@@ -5,7 +5,7 @@ use rbw_keys::transaction::{decode_hex_tx, encode_hex_tx};
 use rbw_keys::{OutPoint, Transaction};
 use rbw_rpc_model::RpcErrorCode;
 use rbw_rpc_util::{
-    decode_psbt, encode_psbt, parse_prevouts, parse_sighash_string, psbt_error, put,
+    decode_psbt, encode_psbt, parse_prevouts, parse_sighash_string, put,
     sign_transaction_result_to_json,
 };
 use rbw_sign::{Coins, finalize_and_extract_psbt};
@@ -76,9 +76,7 @@ pub(super) fn wallet_process_psbt(request: &Request<'_>) -> Outcome {
     if options.sign {
         ensure_unlocked(st)?;
     }
-    let filled = state
-        .fill_psbt(st, &mut psbt, &options)
-        .map_err(psbt_error)?;
+    let filled = state.fill_psbt(st, &mut psbt, &options)?;
 
     let text = encode_psbt(&psbt)?;
     let mut result = Value::object();

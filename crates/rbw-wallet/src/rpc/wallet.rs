@@ -208,9 +208,7 @@ pub(super) fn create_wallet(request: &Request<'_>) -> Outcome {
         ));
     }
     if flag(request.param(7), false)? {
-        return Err(refused(
-            "Compiled without external signing support (required for external signing)",
-        ));
+        flags |= WalletFlags::EXTERNAL_SIGNER;
     }
     let load_on_startup = optional_flag(request.param(6))?;
     let options = CreateOptions {

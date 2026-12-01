@@ -446,5 +446,5 @@ fn psbt_updater_test() {
     assert!(fill(&mut signed, true).unwrap().complete);
 
     psbt.inputs[0].prev_out = 2;
-    assert_eq!(fill(&mut psbt, true), Err(PsbtError::MissingInputs));
+    assert_eq!(fill(&mut psbt, true), Err(PsbtError::MissingInputs.into()));
 }

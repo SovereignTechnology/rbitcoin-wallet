@@ -1,11 +1,12 @@
 //! `DescriptorScriptPubKeyMan` (`core:src/wallet/scriptpubkeyman.h:270-408`, `core:src/wallet/scriptpubkeyman.cpp:832-1676`).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rbw_descriptor::signing_provider::SigningProvider;
 use rbw_descriptor::{
-    DescriptorCache, FlatSigningProvider, MuSig2SecNonces, OutputType, key_for_destination,
+    Descriptor, DescriptorCache, FlatSigningProvider, MuSig2SecNonces, OutputType,
+    key_for_destination,
 };
 use rbw_keys::sighash::PrecomputedTransactionData;
 use rbw_keys::signature_data::SignatureData;
@@ -832,6 +833,38 @@ impl DescriptorScriptPubKeyMan {
             }
             if storage.has_encryption_keys() {
                 state.decryption_thoroughly_checked = true;
+            }
+            // Core does not look whether there was enough to make scripts.
+            state.top_up(own.id, storage, batch, 0)?;
+            storage.unset_blank_wallet_flag(batch)?;
+        }
+        Ok(own)
+    }
+
+    /// `ExternalSignerScriptPubKeyMan::CreateNew` (`core:src/wallet/external_signer_scriptpubkeyman.cpp:29-52`): the manager of a descriptor
+    /// that an external signer gave. The caller has begun a transaction. `creation_time` is the time now.
+    ///
+    /// The wallet has to have the flags `DESCRIPTORS` and `EXTERNAL_SIGNER`, where Core asserts.
+    pub fn create_for_external_signer(
+        storage: &dyn WalletStorage,
+        batch: &mut WalletBatch<'_>,
+        keypool_size: i64,
+        descriptor: Arc<Descriptor>,
+        creation_time: u64,
+    ) -> Result<Self, SpkmError> {
+        let descriptor = WalletDescriptor::new(descriptor, creation_time, 0, 0, 0);
+        let own = Self::new(descriptor, keypool_size);
+        {
+            let mut state = own.lock();
+            if !storage.is_wallet_flag_set(WalletFlags::DESCRIPTORS)
+                || !storage.is_wallet_flag_set(WalletFlags::EXTERNAL_SIGNER)
+            {
+                return Err(SpkmError::Internal(
+                    "a descriptor of a signer for a wallet that has none",
+                ));
+            }
+            if state.write(own.id, batch).is_err() {
+                return Err(SpkmError::exception("CreateNew: writing descriptor failed"));
             }
             // Core does not look whether there was enough to make scripts.
             state.top_up(own.id, storage, batch, 0)?;

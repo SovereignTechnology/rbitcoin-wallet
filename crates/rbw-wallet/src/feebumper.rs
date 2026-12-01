@@ -27,7 +27,7 @@ use crate::fees::{minimum_fee_rate, required_fee};
 use crate::policy::{SCALE, input_weight, int, virtual_size_of};
 use crate::spend::{Recipient, SpendError, create_transaction, maximum_signed_tx_size};
 use crate::transaction::WalletTx;
-use crate::wallet::{CommitDetails, State, Storage, format_money};
+use crate::wallet::{CommitDetails, FillError, State, Storage, format_money};
 
 /// `WALLET_INCREMENTAL_RELAY_FEE` (`core:src/wallet/wallet.h:124`).
 const WALLET_INCREMENTAL_RELAY_FEE: FeeRate = FeeRate::from_sat_per_kvb(5000);
@@ -457,10 +457,14 @@ pub fn create_rate_bump_transaction(
     }
 }
 
-/// `SignTransaction` (`core:src/wallet/feebumper.cpp:332-350`).
-pub fn sign_transaction(st: &Storage, state: &State, tx: &mut Transaction) -> bool {
+/// `SignTransaction` (`core:src/wallet/feebumper.cpp:332-350`). An external signer's exception is an error.
+pub fn sign_transaction(
+    st: &Storage,
+    state: &State,
+    tx: &mut Transaction,
+) -> Result<bool, WalletError> {
     if !st.is_flag_set(WalletFlags::EXTERNAL_SIGNER) {
-        return state.sign_own_transaction(st, tx);
+        return Ok(state.sign_own_transaction(st, tx));
     }
     let mut psbt = PartiallySignedTransaction::new(tx, PsbtVersion::V2);
     let fill = |sign| PsbtFillOptions {
@@ -470,16 +474,18 @@ pub fn sign_transaction(st: &Storage, state: &State, tx: &mut Transaction) -> bo
         bip32_derivs: !sign,
     };
     let _ = state.fill_psbt(st, &mut psbt, &fill(false));
-    if state.fill_psbt(st, &mut psbt, &fill(true)).is_err() {
-        return false;
+    match state.fill_psbt(st, &mut psbt, &fill(true)) {
+        Ok(_) => {}
+        Err(FillError::Psbt(_)) => return Ok(false),
+        Err(FillError::Signer(error)) => return Err(error.into()),
     }
-    match finalize_and_extract_psbt(&mut psbt) {
+    Ok(match finalize_and_extract_psbt(&mut psbt) {
         Some(signed) => {
             *tx = signed;
             true
         }
         None => false,
-    }
+    })
 }
 
 /// `CommitTransaction` (`core:src/wallet/feebumper.cpp:352-381`): what went wrong with the mark of the old transaction, if anything did.

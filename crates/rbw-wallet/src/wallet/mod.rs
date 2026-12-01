@@ -45,6 +45,7 @@ mod options;
 mod restore;
 pub mod scan;
 mod sign;
+mod signer;
 mod sync;
 mod txs;
 
@@ -53,7 +54,7 @@ pub use create::{CreateOptions, Failure, FileOptions, Status};
 pub use keys::{HdKeyFilter, Manager};
 pub use options::{Options, WalletArgs, fee_rate_string, format_money, parse_money};
 pub use scan::{RescanReserver, ScanResult, ScanStatus};
-pub use sign::Filled;
+pub use sign::{FillError, Filled};
 pub use txs::{SpendType, UpdateTx};
 
 /// `COINBASE_MATURITY` (`core:src/consensus/consensus.h:19`).
@@ -349,6 +350,8 @@ pub struct State {
     pub address_book: BTreeMap<Destination, book::AddressBookData>,
     /// `m_spk_managers`.
     managers: BTreeMap<DescriptorId, Manager>,
+    /// Which of them are `ExternalSignerScriptPubKeyMan`.
+    of_signer: BTreeSet<DescriptorId>,
     /// `m_external_spk_managers`.
     external: BTreeMap<OutputType, DescriptorId>,
     /// `m_internal_spk_managers`.
@@ -476,6 +479,7 @@ impl Wallet {
             txos: BTreeMap::new(),
             address_book: BTreeMap::new(),
             managers: BTreeMap::new(),
+            of_signer: BTreeSet::new(),
             external: BTreeMap::new(),
             internal: BTreeMap::new(),
             locked_coins: BTreeMap::new(),

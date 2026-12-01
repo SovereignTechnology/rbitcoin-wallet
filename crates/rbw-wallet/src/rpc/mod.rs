@@ -13,13 +13,14 @@ mod wallet;
 
 use rbw_json::{GetError, TypeError, Value};
 use rbw_rpc_model::{RpcError, RpcErrorCode, method};
-use rbw_rpc_util::{get_error, type_error};
+use rbw_rpc_util::{get_error, psbt_error, type_error};
 use rbw_spkm::SpkmError;
 use rbw_worker::Call;
 
 use crate::chain::ChainError;
 use crate::error::WalletError;
 use crate::process::{InUse, Process};
+use crate::wallet::FillError;
 
 /// Why a method gives no result.
 pub(crate) enum Fail {
@@ -50,6 +51,16 @@ impl From<ChainError> for Fail {
 impl From<SpkmError> for Fail {
     fn from(error: SpkmError) -> Self {
         Self::Wallet(error.into())
+    }
+}
+
+impl From<FillError> for Fail {
+    /// `JSONRPCPSBTError` of what `FillPSBT` answers.
+    fn from(error: FillError) -> Self {
+        match error {
+            FillError::Psbt(error) => Self::Rpc(psbt_error(error)),
+            FillError::Signer(error) => Self::Wallet(error.into()),
+        }
     }
 }
 
@@ -164,6 +175,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("simulaterawtransaction", wallet::simulate_raw_transaction),
     ("unloadwallet", wallet::unload_wallet),
     ("walletcreatefundedpsbt", spend::wallet_create_funded_psbt),
+    ("walletdisplayaddress", addresses::wallet_display_address),
     ("walletlock", encrypt::wallet_lock),
     ("walletpassphrase", encrypt::wallet_passphrase),
     ("walletpassphrasechange", encrypt::wallet_passphrase_change),
@@ -226,6 +238,7 @@ fn wallet_error(process: &Process, error: WalletError) -> RpcError {
         }
         WalletError::PrivateKeysRefused => RpcErrorCode::WalletError,
         WalletError::Chain(_) => RpcErrorCode::InWarmup,
+        WalletError::Signer(error) => return error.clone().into_rpc_error(),
     };
     RpcError::new(code, error.to_string())
 }

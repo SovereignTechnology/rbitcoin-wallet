@@ -10,6 +10,7 @@ use rbw_coreutil::locale_independent_atoi;
 use rbw_ipc::child::own_error;
 use rbw_ipc::{LogCategory, WalletConfig};
 use rbw_keys::Txid;
+use rbw_signerlink::Signer;
 use rbw_wallet::chain;
 use rbw_walletdb::log::{Level as EngineLevel, Log};
 use rbw_walletdb::wallet_tx::BlockHash;
@@ -91,6 +92,9 @@ pub struct Host {
     notify: Option<Arc<dyn Notify>>,
     /// The categories of which `LogDebug` lines are logged.
     debug: HashSet<String>,
+    /// The external signer. It is not in the configuration but on a link.
+    signer: Option<Box<dyn Signer>>,
+    signer_any_transaction: bool,
 }
 
 impl fmt::Debug for Host {
@@ -126,7 +130,15 @@ impl Host {
                 .iter()
                 .map(|LogCategory { name, .. }| name.clone())
                 .collect(),
+            signer: None,
+            signer_any_transaction: config.signer_any_transaction,
         }
+    }
+
+    /// The same with an external signer.
+    pub fn with_signer(mut self, signer: Option<Box<dyn Signer>>) -> Self {
+        self.signer = signer;
+        self
     }
 }
 
@@ -171,6 +183,14 @@ impl chain::Host for Host {
                 .map(|(hash, height)| (hash.as_str(), *height)),
         );
     }
+
+    fn signer(&self) -> Option<&dyn Signer> {
+        self.signer.as_deref()
+    }
+
+    fn signer_any_transaction(&self) -> bool {
+        self.signer_any_transaction
+    }
 }
 
 impl node::Process for Host {
@@ -203,6 +223,7 @@ mod tests {
     use std::sync::Mutex;
 
     use rbw_ipc::{Chain, LogLevel, WalletOption, WalletPlace, WalletPurpose};
+    use rbw_signerlink::{Reply, Request};
     use rbw_wallet::chain::Host as _;
 
     use super::*;
@@ -232,6 +253,8 @@ mod tests {
             allow_network_fs: false,
             force_journal: false,
             threads: 1,
+            signer: false,
+            signer_any_transaction: false,
             options: options
                 .iter()
                 .map(|(name, value)| WalletOption {
@@ -294,5 +317,23 @@ mod tests {
             *told.0.lock().unwrap(),
             [(id.clone(), None), (id, Some((block, 7)))]
         );
+    }
+
+    /// `-signer` is a link, not an option, and what the conformance build lets a signer do is the launcher's word.
+    #[test]
+    fn the_signer_is_what_the_launcher_gave() {
+        let clock = Arc::new(Clock::new(0));
+        let mut config = config(&[("-signer", "a command")]);
+        let host = Host::new(&config, Arc::clone(&clock), Arc::<Told>::default());
+        assert!(host.signer().is_none());
+        assert!(!host.signer_any_transaction());
+        let failed = Reply::Failed(b"text".to_vec());
+        let reply = failed.clone();
+        let signer = move |_: &Request| Ok(reply.clone());
+        let host = host.with_signer(Some(Box::new(signer)));
+        assert!(host.signer().unwrap().ask(&Request::Enumerate) == Ok(failed));
+        config.signer_any_transaction = true;
+        let host = Host::new(&config, clock, Arc::<Told>::default());
+        assert!(host.signer_any_transaction());
     }
 }

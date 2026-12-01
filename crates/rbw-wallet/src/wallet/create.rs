@@ -656,7 +656,7 @@ pub(super) fn read_best_block(st: &Storage) -> Result<Option<Locator>, WalletErr
 fn load_options(env: &Environment) -> LoadOptions {
     LoadOptions {
         wallet_name: String::from_utf8_lossy(&env.name).into_owned(),
-        external_signer: false,
+        external_signer: true,
     }
 }
 
@@ -735,6 +735,9 @@ impl State {
         for manager in check.into_managers().into_values() {
             st.top_up_callback(&manager.get_script_pub_keys(), manager.get_id());
             self.add_script_pub_key_man(st, manager);
+        }
+        if st.is_flag_set(WalletFlags::EXTERNAL_SIGNER) {
+            self.mark_all_of_signer();
         }
         self.take_address_book(st.params, loaded);
         for ((record, internal), id) in &loaded.active {

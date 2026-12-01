@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use rbw_rpc_util::SignerError;
 use rbw_spkm::SpkmError;
 use rbw_walletdb::error::DatabaseError;
 use rbw_walletdb::sqlite::BatchError;
@@ -24,6 +25,8 @@ pub enum WalletError {
     Chain(ChainError),
     /// The wallet file could not be written where Core does not look.
     Database(String),
+    /// An exception of Core's on the way to an external signer and back.
+    Signer(SignerError),
 }
 
 impl WalletError {
@@ -40,6 +43,7 @@ impl fmt::Display for WalletError {
             Self::Internal(text) | Self::Fatal(text) => write!(f, "Internal error: {text}"),
             Self::PrivateKeysRefused => f.write_str(SpkmError::PrivateKeysRefused.message()),
             Self::Chain(error) => error.fmt(f),
+            Self::Signer(error) => f.write_str(&String::from_utf8_lossy(&error.what())),
         }
     }
 }
@@ -53,6 +57,7 @@ impl fmt::Debug for WalletError {
             Self::PrivateKeysRefused => "PrivateKeysRefused",
             Self::Chain(_) => "Chain",
             Self::Database(_) => "Database(<redacted>)",
+            Self::Signer(_) => "Signer(<redacted>)",
         })
     }
 }
@@ -62,6 +67,12 @@ impl std::error::Error for WalletError {}
 impl From<ChainError> for WalletError {
     fn from(error: ChainError) -> Self {
         Self::Chain(error)
+    }
+}
+
+impl From<SignerError> for WalletError {
+    fn from(error: SignerError) -> Self {
+        Self::Signer(error)
     }
 }
 

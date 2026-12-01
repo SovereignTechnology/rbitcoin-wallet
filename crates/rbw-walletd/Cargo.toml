@@ -26,6 +26,8 @@ rbw-keys.workspace = true
 # Methods and errors.
 rbw-rpc-model.workspace = true
 rbw-rpc-util.workspace = true
+# What an external signer is asked.
+rbw-signerlink.workspace = true
 # The engine.
 rbw-wallet.workspace = true
 # The hashes and the locator of the wallet file.

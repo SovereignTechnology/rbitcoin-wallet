@@ -165,7 +165,7 @@ fn arguments_of_createwallet() {
             "createwallet",
             r#"{"wallet_name":"w","external_signer":true}"#
         ),
-        "-4: Compiled without external signing support (required for external signing)"
+        "-4: Private keys must be disabled when using an external signer"
     );
     assert_eq!(
         refused(&process, "createwallet", r#"["w",true,false,"pass"]"#),

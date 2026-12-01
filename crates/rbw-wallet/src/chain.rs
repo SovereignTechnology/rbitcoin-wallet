@@ -17,6 +17,7 @@ use std::sync::Arc;
 use rbw_coinselect::FeeRate;
 use rbw_keys::transaction::OutPoint;
 use rbw_keys::{Transaction, TxOut, Txid};
+use rbw_signerlink::Signer;
 use rbw_walletdb::records::Locator;
 use rbw_walletdb::wallet_tx::BlockHash;
 
@@ -356,7 +357,7 @@ pub trait Chain: Send + Sync {
     }
 }
 
-/// What the wallet takes from its process: clocks, random bytes, and `-walletnotify`.
+/// What the wallet takes from its process: clocks, random bytes, `-walletnotify` and `-signer`.
 pub trait Host: Send + Sync {
     /// `GetTime`, the mockable clock, in seconds (`spec/04a` CC-701).
     fn time(&self) -> i64;
@@ -375,4 +376,14 @@ pub trait Host: Send + Sync {
     /// `-walletnotify` (`core:src/wallet/wallet.cpp:1173-1199`), when it is set: a transaction came in or changed, and the
     /// block it is in. Core's command is the launcher's, which makes it and runs it.
     fn wallet_notify(&self, txid: &Txid, block: Option<(BlockHash, i32)>);
+
+    /// The external signer, when `-signer` is set. The launcher runs it (`spec/07` LA-121).
+    fn signer(&self) -> Option<&dyn Signer> {
+        None
+    }
+
+    /// Whether a signer may answer with the PSBT of another transaction, as Core lets it. Never in the product (`spec/06` SE-033).
+    fn signer_any_transaction(&self) -> bool {
+        false
+    }
 }

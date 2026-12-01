@@ -315,6 +315,20 @@ pub(super) fn get_addresses_by_label(request: &Request<'_>) -> Outcome {
     Ok(result)
 }
 
+/// `walletdisplayaddress` (`core:src/wallet/rpc/addresses.cpp:680-718`).
+pub(super) fn wallet_display_address(request: &Request<'_>) -> Outcome {
+    let wallet = request.wallet()?;
+    let guard = wallet.lock();
+    let (st, state) = (&guard.storage, &guard.state);
+    let address = destination(st, request.param(0), "Invalid address")?;
+    state
+        .display_address(st, &address)?
+        .map_err(|text| error(RpcErrorCode::MiscError, text))?;
+    let mut result = Value::object();
+    put(&mut result, "address", request.param(0).clone());
+    Ok(result)
+}
+
 /// `listlabels` (`core:src/wallet/rpc/addresses.cpp:623-674`).
 pub(super) fn list_labels(request: &Request<'_>) -> Outcome {
     let wallet = request.wallet()?;
