@@ -71,6 +71,7 @@ impl From<DatabaseStatus> for Status {
             DatabaseStatus::FailedVerify => Self::Verify,
             DatabaseStatus::FailedEncrypt => Self::Encrypt,
             DatabaseStatus::FailedInvalidBackupFile => Self::InvalidBackupFile,
+            DatabaseStatus::FailedNewUnnamed => Self::NewUnnamed,
         }
     }
 }
