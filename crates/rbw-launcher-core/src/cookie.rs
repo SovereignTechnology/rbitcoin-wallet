@@ -12,7 +12,7 @@
 //! (`core:src/rpc/request.cpp:135-143`); here the temporary file is given its final mode while it is
 //! still empty, so the cookie appears under its name with the mode it is meant to have.
 
-use std::fs::{self, OpenOptions, Permissions};
+use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -73,11 +73,15 @@ pub struct CookieFile {
 
 /// The cookie file this process wrote: Core's `g_generated_cookie` (`core:src/rpc/request.cpp:103`),
 /// with the file's identity, so that only this very file is ever deleted.
-#[derive(Debug, PartialEq, Eq)]
+///
+/// The identity is the open file itself. A device and an inode number alone are not one: a file system
+/// may give the number of an unlinked file to the next file it makes, so a cookie that another process
+/// put in this one's place could look like it. While the descriptor is open the number is taken. It is
+/// closed on exec, as every file std opens is, so no child of the launcher has it.
+#[derive(Debug)]
 pub struct WrittenCookie {
     path: PathBuf,
-    device: u64,
-    inode: u64,
+    file: File,
 }
 
 fn text(parts: &[&[u8]]) -> Vec<u8> {
@@ -127,10 +131,8 @@ impl CookieFile {
             }
             let content = [COOKIE_PREFIX, self.password.expose()].concat();
             let written = file.write_all(&content).and_then(|()| file.flush());
-            // The file as this process made it, taken from the descriptor and not by its name: its
-            // identity for the deletion, its mode for Core's line.
-            let identity = written.and_then(|()| file.metadata());
-            let meta = identity.map_err(|error| {
+            // The mode for Core's line, taken from the descriptor and not by the file's name.
+            let meta = written.and_then(|()| file.metadata()).map_err(|error| {
                 let reason = sys_error_string(&error);
                 text(&[
                     b"Unable to write cookie authentication file ",
@@ -147,11 +149,10 @@ impl CookieFile {
                     path,
                 ])
             })?;
-            Ok((meta.dev(), meta.ino(), meta.permissions().mode() & 0o777))
+            Ok(meta.permissions().mode() & 0o777)
         })();
-        drop(file);
-        let (device, inode, used) = match written {
-            Ok(identity) => identity,
+        let used = match written {
+            Ok(used) => used,
             Err(warning) => {
                 let _ = fs::remove_file(&self.tmp);
                 return Err(warning);
@@ -166,8 +167,7 @@ impl CookieFile {
         ];
         let written = WrittenCookie {
             path: self.path.clone(),
-            device,
-            inode,
+            file,
         };
         Ok((written, lines))
     }
@@ -184,8 +184,11 @@ impl WrittenCookie {
     /// it. A file that is gone, or that is another file by now, is left alone. An error is the text
     /// of Core's warning, `Unable to remove random auth cookie file %s: %s`.
     pub fn delete(self) -> Result<(), Vec<u8>> {
-        let same = fs::symlink_metadata(&self.path)
-            .is_ok_and(|meta| (meta.dev(), meta.ino()) == (self.device, self.inode));
+        let identity = |meta: &fs::Metadata| (meta.dev(), meta.ino());
+        let same = match (self.file.metadata(), fs::symlink_metadata(&self.path)) {
+            (Ok(ours), Ok(there)) => identity(&ours) == identity(&there),
+            _ => false,
+        };
         if !same {
             return Ok(());
         }
@@ -318,12 +321,33 @@ mod tests {
     fn a_cookie_that_is_another_file_by_now_is_left_alone() {
         let dir = Dir::new("other");
         let cookie = dir.cookie(None);
-        let (written, _) = cookie.write().unwrap();
-        // Another process wrote its own cookie at the same place.
-        fs::remove_file(&cookie.path).unwrap();
-        fs::write(&cookie.path, "__cookie__:theirs").unwrap();
-        written.delete().unwrap();
-        assert_eq!(string(fs::read(&cookie.path).unwrap()), "__cookie__:theirs");
+        // Another process wrote its own cookie at the same place: after removing this one, where a
+        // file system may give the new file the old one's inode number, or with a rename over it. A gate
+        // run failed here while only the number was remembered.
+        for round in 0..200 {
+            let (written, _) = cookie.write().unwrap();
+            let ours = written.file.metadata().unwrap();
+            if round % 2 == 0 {
+                fs::remove_file(&cookie.path).unwrap();
+                fs::write(&cookie.path, "__cookie__:theirs").unwrap();
+            } else {
+                let theirs = dir.0.join("theirs");
+                fs::write(&theirs, "__cookie__:theirs").unwrap();
+                fs::rename(&theirs, &cookie.path).unwrap();
+            }
+            let there = fs::metadata(&cookie.path).unwrap();
+            assert_ne!(
+                (ours.dev(), ours.ino()),
+                (there.dev(), there.ino()),
+                "round {round}: the number of an open file was given out again"
+            );
+            written.delete().unwrap();
+            let left = fs::read(&cookie.path);
+            assert_eq!(
+                string(left.unwrap_or_else(|e| panic!("round {round}: {e}"))),
+                "__cookie__:theirs"
+            );
+        }
         // And one that is gone is no error.
         let (written, _) = cookie.write().unwrap();
         fs::remove_file(&cookie.path).unwrap();
