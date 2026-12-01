@@ -1109,3 +1109,45 @@ real node or Core's test framework.)
   `wallet_coinsresult_test`). A part of `SelectCoins` is in `tests/suite/coinselector.rs`, for the tests alone.
 - Not run: a comparison with Core's compiled code. The differential test of WT-401 needs a harness that links Core, as
   `bitcoind` takes no seed for a wallet's random numbers and the order of the inputs has a context of its own.
+
+**S32 (`rbw-psbt`).**
+
+- `crates/rbw-psbt` is Core's `src/psbt.{h,cpp}` without what signs: the model of versions 0 and 2, reading, writing,
+  merging, adding inputs and outputs, the lock time, the unsigned transaction, and the copying between a PSBT and
+  `SignatureData`. It has the part of S33 that needs no signing provider. Nothing links it yet. The table in
+  `src/lib.rs` says what is where.
+- Own types. The `bitcoin` crate's PSBT refuses version 2 and has no MuSig2 fields (spec/03a 7.8). No third-party
+  crate comes in: `deps/rbw-psbt.allow` is the list of `rbw-keys` and the crate itself. Spec/03 names `bitcoin` as its
+  dependency and spec/03a 7.9 says it converts to `bitcoin::Transaction`: neither is what was built.
+- Containers are ordered as Core's are, and where Core keeps a null value (an amount of -1, an empty script, a key of
+  zeros) the field here has it too. A record of an unknown type is kept. `TapTree` and `GlobalXpub` can only be made
+  from what Core can write.
+- The text of an error is that of `e.what()`, as `DecodeRawPSBT` returns it: libstdc++ puts `: iostream error` behind
+  the text of a `std::ios_base::failure`. The functional tests do not pin it, as they look for a part of the text.
+  Spec/03a 7.3 does not say it. `DecodeError` adds it in one place; `ParseError` is the text alone.
+- The error for a duplicate key holds the key in hex, as Core's does. It is the only one that holds input. It goes to
+  the caller who sent the PSBT and is never logged; `Debug` leaves it out (SE-001).
+- `rbw-keys` got `taproot_builder`, `signature_data`, and two functions that became public (`TxOut::unserialize`,
+  `serialize::write_length`).
+- For S33: implement `InputSigner` (`src/analysis.rs`) for `PSBTInputSignedAndVerified` and `SignPSBTInput`; then
+  `FinalizePSBT`, `UpdatePSBTOutput` and the first half of `FinalizeAndExtractPSBT`. `tx_with_final_scripts` is the
+  second half and checks nothing: call it after a `FinalizePSBT` that returned true. `PsbtInput::utxo` hashes the
+  previous transaction each time, which Core has at hand, and `unsigned_tx` copies: keep what they return instead of
+  asking again. `SignatureData::merge` takes no taproot and no MuSig2 data, as Core's does.
+- For S34 and S35: `combine_psbts` of no PSBT is `None`; `combinepsbt` has its own text for that. `CFeeRate` of
+  `analyzepsbt` is made of `fee` and `estimated_vsize` there. `decodepsbt` of a hash type that has no name is an empty
+  text. Limit the size of a PSBT at the RPC. An output of 10 bytes is an object of some 250, and a leaf of a script
+  tree that takes 3 bytes becomes a control block of up to 4 kB in `PsbtOutput::fill_signature_data`. Core pays the
+  second when it reads the PSBT; here reading looks at the depths alone.
+- What is not as in Core, and cannot be seen in its answers: that a version 0 was stated is not remembered; two inputs
+  are equal when their previous transactions are, and not when the pointers are; a `TaprootBuilder` with omitted
+  leaves gives no tree where Core would give a part of one.
+- Tests: `tests/suite`, with `rpc_psbt.json` under `tests/data/core-32.1/functional-data` (`PROVENANCE.md`, a sha256
+  check, a row in `check_vendored.py`). All its valid and invalid PSBTs, its creator, combiner and extractor; the
+  PSBTs of its signer and finalizer are read and written and not signed. Ported: the cases of `psbt_tests.cpp` without
+  a signing provider, the parts of `rpc_psbt.py` on combining and analyzing without a wallet, the assertions of the
+  fuzz target. Ours: each field and each error text byte by byte, `canonical.rs` as a second statement of the order of
+  records, merging as a union of records, changed bytes and records, truncations, secrecy.
+- Not built: whatever needs the script interpreter, a signing provider or a finalizer, `PSBTFillOptions`,
+  `GetTransactionSigOpCost`, and the RPCs. `MAX_FILE_SIZE_PSBT` is the GUI's and is left out.
+- Not run: the differential against the Core binary and the fuzzer (S36), and Core's Python tests of the PSBT RPCs.
