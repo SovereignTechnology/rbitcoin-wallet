@@ -312,18 +312,21 @@ fn check_expansion(
     for &position in positions {
         let (scripts, out, cache) = expand(private, position, keys).expect(what);
         assert!(out.keys.is_empty(), "{what}");
-        // Without private keys: exactly when nothing is hardened.
-        let alone = expand(public, position, &none);
-        assert_eq!(alone.is_some(), private.can_self_expand(), "{what}");
-        if let Some((alone, alone_out, alone_cache)) = alone {
-            assert!(alone == scripts && same(&alone_out, &out), "{what}");
-            assert!(alone_cache == cache, "{what}");
+        // Without private keys: exactly when nothing is hardened. What is put out is the same only for the same text: in
+        // `tr()` a private key stands for its public key, and the 32 bytes of that for the one with an even coordinate.
+        for (descriptor, same_text) in [(private, true), (public, false)] {
+            let alone = expand(descriptor, position, &none);
+            assert_eq!(alone.is_some(), private.can_self_expand(), "{what}");
+            if let Some((alone, alone_out, alone_cache)) = alone {
+                assert!(alone == scripts && alone_cache == cache, "{what}");
+                assert!(!same_text || same(&alone_out, &out), "{what}");
+            }
+            // From the cache.
+            let mut cached_out = FlatSigningProvider::new();
+            let cached = descriptor.expand_from_cache(position, &cache, &mut cached_out);
+            assert!(cached.as_ref() == Some(&scripts), "{what}");
+            assert!(!same_text || same(&cached_out, &out), "{what}");
         }
-        // From the cache.
-        let mut cached_out = FlatSigningProvider::new();
-        let cached = public.expand_from_cache(position, &cache, &mut cached_out);
-        assert!(cached.as_ref() == Some(&scripts), "{what}");
-        assert!(same(&cached_out, &out), "{what}");
         merged.merge_and_diff(&cache).expect(what);
 
         if let Some(size) = private.script_size() {

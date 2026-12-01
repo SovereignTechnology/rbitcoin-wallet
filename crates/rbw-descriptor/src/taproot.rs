@@ -161,9 +161,9 @@ impl<'a> Tree<'a> {
 /// `InferTaprootTree` (`core:src/script/signingprovider.cpp:502-635`): the leaves of the tree of an output, from left to right.
 /// `None` when the data is not that of the output, or is not the whole tree.
 ///
-/// A tree of two identical subtrees, each of two identical subtrees, and so on, is described by one control block and has
-/// two to the power of its depth leaves, up to 2^128. Core answers all of them. Here the answer is `None` above
-/// [`MAX_INFERRED_LEAVES`].
+/// Two identical subtrees have the same control blocks. A tree of two of them, each of one more leaf and a tree of two of
+/// them, and so on, doubles its leaves with every two levels: the spend data of a few hundred kilobytes stands for up to 2^65
+/// leaves. Core answers all of them. Here the answer is `None` above [`MAX_INFERRED_LEAVES`].
 pub fn infer_taproot_tree<'a>(
     spend_data: &'a TaprootSpendData,
     output: &XOnlyPubKey,

@@ -101,8 +101,11 @@ fn builder() {
             (2, 0xc0, LeafScript(script_2.as_bytes().to_vec())),
         ]
     );
-    // Nothing can follow a whole tree, and no leaf an odd version.
+    // Nothing can follow a whole tree, and no leaf has an odd version. A leaf that is too deep is seen when its sibling
+    // comes.
     assert!(!builder.clone().add(0, b"", 0xc0, true).is_valid());
+    builder.add(1, b"", 0xc0, true);
+    assert!(builder.is_valid() && !builder.is_complete());
     assert!(!builder.add(1, b"", 0xc0, true).is_valid());
     assert!(!TaprootBuilder::new().add(0, b"", 0xc1, true).is_valid());
     assert!(!TaprootBuilder::new().add(129, b"", 0xc0, true).is_valid());
@@ -290,48 +293,105 @@ fn incomplete_or_foreign_data_is_not_inferred() {
     assert!(infer_taproot_tree(&data, &output).unwrap().is_empty());
 }
 
-/// Spend data of a full tree of one script: one control block for two to the power of `depth` leaves.
-fn doubled(depth: usize) -> (TaprootSpendData, XOnlyPubKey) {
+/// Spend data of leaves with their Merkle branches.
+fn spend_data(
+    leaves: Vec<(Vec<u8>, Vec<[u8; 32]>)>,
+    merkle_root: [u8; 32],
+) -> (TaprootSpendData, XOnlyPubKey) {
     let internal_key = x_only(3);
+    let (output, parity) = internal_key.create_tap_tweak(Some(&merkle_root)).unwrap();
+    let mut data = TaprootSpendData {
+        internal_key,
+        merkle_root,
+        scripts: BTreeMap::new(),
+    };
+    for (script, branch) in leaves {
+        let mut control = vec![LEAF_TAPSCRIPT | u8::from(parity)];
+        control.extend_from_slice(&internal_key.0);
+        control.extend(branch.iter().flatten());
+        data.scripts.insert(
+            (LeafScript(script), LEAF_TAPSCRIPT),
+            BTreeSet::from([ControlBlock(control)]),
+        );
+    }
+    (data, output)
+}
+
+/// A full tree of one script: one control block for two to the power of `depth` leaves.
+fn one_script(depth: usize) -> (TaprootSpendData, XOnlyPubKey) {
     let mut hash = tapleaf_hash(LEAF_TAPSCRIPT, b"same");
-    let mut control = vec![LEAF_TAPSCRIPT];
-    control.extend_from_slice(&internal_key.0);
+    let mut branch = Vec::new();
     for _ in 0..depth {
-        control.extend_from_slice(&hash);
+        branch.push(hash);
         hash = tapbranch_hash(&hash, &hash);
     }
-    let (output, parity) = internal_key.create_tap_tweak(Some(&hash)).unwrap();
-    control[0] |= u8::from(parity);
-    let data = TaprootSpendData {
-        internal_key,
-        merkle_root: hash,
-        scripts: BTreeMap::from([(
-            (LeafScript(b"same".to_vec()), LEAF_TAPSCRIPT),
-            BTreeSet::from([ControlBlock(control)]),
-        )]),
-    };
-    (data, output)
+    spend_data(vec![(b"same".to_vec(), branch)], hash)
+}
+
+/// A tree of two equal subtrees, each of one more leaf and a tree of two equal subtrees, and so on: one control block for each
+/// level, and 3 * 2^levels - 2 leaves.
+fn doubled(levels: u8) -> (TaprootSpendData, XOnlyPubKey) {
+    let mut hash = tapleaf_hash(LEAF_TAPSCRIPT, b"same");
+    let mut leaves = vec![(b"same".to_vec(), Vec::new())];
+    for level in 0..levels {
+        let script = vec![level];
+        let leaf = tapleaf_hash(LEAF_TAPSCRIPT, &script);
+        for (_, branch) in &mut leaves {
+            branch.push(leaf);
+        }
+        leaves.push((script, vec![hash]));
+        let subtree = tapbranch_hash(&hash, &leaf);
+        for (_, branch) in &mut leaves {
+            branch.push(subtree);
+        }
+        hash = tapbranch_hash(&subtree, &subtree);
+    }
+    spend_data(leaves, hash)
 }
 
 #[test]
 fn equal_subtrees_are_counted_and_bounded() {
-    for depth in [0, 1, 2, 5, 10] {
-        let (data, output) = doubled(depth);
+    for levels in [0, 1, 2, 3, 7, 13] {
+        let (data, output) = doubled(levels);
         let leaves = infer_taproot_tree(&data, &output).unwrap();
-        assert_eq!(leaves.len(), 1 << depth);
-        assert!(leaves.iter().all(|leaf| leaf.depth == depth));
+        assert_eq!(leaves.len(), 3 * (1 << levels) - 2);
+        // The leaves fill the tree.
+        let depth = 2 * usize::from(levels);
+        let parts = leaves
+            .iter()
+            .map(|leaf| 1_u64 << (depth - leaf.depth))
+            .sum::<u64>();
+        assert_eq!(parts, 1 << depth);
     }
-    // Core would make 2^128 leaves.
-    for depth in [16, 64, 128] {
-        let (data, output) = doubled(depth);
+    // Core would make up to 2^65 leaves.
+    for levels in [14, 32, 64] {
+        let (data, output) = doubled(levels);
         assert!(infer_taproot_tree(&data, &output).is_none());
+    }
+}
+
+/// As in Core, a tree is not inferred when one of two equal subtrees consists of two equal subtrees itself: the hash of the one
+/// that is explored is not known, and so it is not seen that its own two are equal (`core:src/script/signingprovider.cpp:557-570`,
+/// `core:src/script/signingprovider.cpp:601-602`).
+#[test]
+fn equal_subtrees_of_equal_subtrees() {
+    for (depth, leaves) in [
+        (0, Some(1)),
+        (1, Some(2)),
+        (2, None),
+        (5, None),
+        (128, None),
+    ] {
+        let (data, output) = one_script(depth);
+        let inferred = infer_taproot_tree(&data, &output);
+        assert_eq!(inferred.map(|list| list.len()), leaves);
     }
 }
 
 #[test]
 fn spend_data_merge() {
-    let (one, _) = doubled(1);
-    let (two, _) = doubled(2);
+    let (one, _) = one_script(1);
+    let (two, _) = one_script(2);
     let mut all = TaprootSpendData::default();
     all.merge(one.clone());
     assert!(all == one);
