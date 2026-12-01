@@ -1,6 +1,6 @@
-//! The product's children: the node, the edge in front of it, and `rbw-util`, which answers the RPCs the edge
-//! hands it (`spec/07-launcher.md` section 10b, LA-209 to LA-217; LA-008 to LA-010, LA-067; steps S14 and S18
-//! of `docs/m0-plan.md`). [`ManagedChildren`] is the [`Children`] of the product binary and of the
+//! The product's children: the node, the edge in front of it, `rbw-util`, which answers the RPCs the edge
+//! hands it, and `rbw-chain`, which follows the node for the others (`spec/07-launcher.md` section 10b, LA-209
+//! to LA-218; LA-008 to LA-010, LA-067; steps S14, S18 and S21 of `docs/m0-plan.md`). [`ManagedChildren`] is the [`Children`] of the product binary and of the
 //! conformance binary.
 //!
 //! # Bring-up (LA-211)
@@ -9,15 +9,17 @@
 //!    `AppInitServers` before it loads anything (`core:src/init.cpp:1633-1637`). An error stops the
 //!    start with Core's text; Core's warnings about `-rpcbind` and `-rpcallowip` are logged.
 //! 2. The node, as [`ManagedNode::start`] does it, up to its health listener (LA-064, LA-067).
-//! 3. `rbw-util` and then the edge. The binaries: `-rbwutilbin`, else `rbw-util` beside the launcher's own
-//!    executable; `-rbwedgebin`, else [`Hooks::edge_binary_name`](crate::Hooks::edge_binary_name) there.
+//! 3. `rbw-chain`, `rbw-util` and then the edge, each before the one that asks it. The binaries: `-rbwchainbin`
+//!    and `-rbwutilbin`, else `rbw-chain` and `rbw-util` beside the launcher's own executable; `-rbwedgebin`,
+//!    else [`Hooks::edge_binary_name`](crate::Hooks::edge_binary_name) there.
 //!    For each a socket pair, the child started with its end as its standard input and a pipe as its
 //!    standard error (LA-209), in a process group of its own (LA-215).
 //! 4. To each, when it is started: the launcher's `hello`, then the child's, checked for the protocol, the
 //!    role and this build's identity, `rbw_ipc::BUILD_IDENTITY` (LA-210, LA-217).
-//! 5. `util_config`; `edge_config`, with the node's socket and health address (LA-067). To each a
-//!    `worker_link` right after it, with its end of a second socket pair, the one between the two
-//!    (`06` SE-023). The launcher keeps no copy of either end.
+//! 5. `chain_config`, with the node's socket; `util_config`; `edge_config`, with the node's socket and health
+//!    address (LA-067). To each a `worker_link` right after it, with its end of a socket pair: the one between
+//!    the edge and `rbw-util`, and the one between that and `rbw-chain` (`06` SE-023). The launcher keeps no
+//!    copy of any end.
 //! 6. `listeners_bound` or `init_error` from the edge. On `init_error` its text is the init error (LA-011).
 //! 7. The cookie file (LA-212) and Core's lines about the credentials (`core:src/httprpc.cpp:248-337`).
 //! 8. `-startupnotify` (decision D16, LA-124): the edge's warmup is over. The command is looked at again from
@@ -33,11 +35,12 @@
 //!
 //! # Running
 //!
-//! Every [`ManagedNode::POLL`] the launcher logs what the edge and `rbw-util` wrote to their standard errors
-//! (LA-214), looks at the signals and the node ([`ManagedNode::watch`]), at the exits of the two, and reads
+//! Every [`ManagedNode::POLL`] the launcher logs what its own children wrote to their standard errors
+//! (LA-214), looks at the signals and the node ([`ManagedNode::watch`]), at the exits of the three, and reads
 //! their control channels, the edge's for that long: `node_serving` is logged and ends the relay of the node's `Error:` lines
 //! (LA-066, LA-067); `stop_requested` is a request to shut down like SIGTERM (LA-009); `warning` is
-//! one `debug.log` line (LA-007). The end of one of the two or of its channel, a frame that cannot be decoded
+//! one `debug.log` line (LA-007). `chain_tip` and `chain_warning` from `rbw-chain` start `-blocknotify` and
+//! `-alertnotify` (LA-124). The end of one of the three or of its channel, a frame that cannot be decoded
 //! and a message out of place are an unexpected child exit (LA-008, LA-210, LA-213). `rbw-util` has nothing to
 //! send but a `warning`.
 //!
@@ -49,37 +52,37 @@
 //!
 //! # Stopping (LA-010)
 //!
-//! [`Children::stop`]: (2) the edge is sent `shutdown` and waited for, and then `rbw-util`, which the calls the
-//! edge still finishes may need; (4) the node is stopped
+//! [`Children::stop`]: (2) the edge is sent `shutdown` and waited for, then `rbw-util`, which the calls the
+//! edge still finishes may need, then `rbw-chain`, which those of `rbw-util` may; (4) the node is stopped
 //! ([`ManagedNode::stop_with`], LA-069); (5) the cookie file is deleted if this run wrote it and it is
 //! still that file (`core:src/rpc/request.cpp:169-179`); then the socket directory. The edge is waited
 //! for without a deadline, as the node is: after `shutdown` it runs Core's stop, which waits for the
 //! calls its workers have and then up to 30 s for its clients (LA-216, `core:src/httpserver.cpp:1432`);
 //! killing it would cut a reply a client is owed, and a supervisor's own timeout is the supervisor's
-//! business (LA-069). `rbw-util` finishes the calls it runs and is waited for in the same way. A wait is logged
-//! every ten seconds. A child's exit status after `shutdown` decides whether its stop completed (LA-008,
+//! business (LA-069). `rbw-util` finishes the calls it runs and is waited for in the same way; `rbw-chain` ends
+//! those it has at the node. A wait is logged every ten seconds. A child's exit status after `shutdown` decides whether its stop completed (LA-008,
 //! LA-216).
 //!
 //! # Threads
 //!
-//! Three. The main thread, the one the node was started from (its parent-death signal follows that
+//! Four. The main thread, the one the node was started from (its parent-death signal follows that
 //! thread, LA-070), owns everything: the node, the processes and control channels of the others, the log, the
-//! cookie. The threads `rbw-edge-stderr` and `rbw-util-stderr` own the read end of their child's standard
-//! error and nothing else: each reads lines without pause for as long as the child lives (LA-214) and hands
+//! cookie. The threads `rbw-chain-stderr`, `rbw-util-stderr` and `rbw-edge-stderr` own the read end of their
+//! child's standard error and nothing else: each reads lines without pause for as long as the child lives (LA-214) and hands
 //! them to the main thread over a channel; it ends at the end of the pipe, which is the child's exit, and is
 //! joined in [`Children::stop`], or as soon as the child is found gone. No lock is held anywhere.
 
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
-use rbw_ipc::{BUILD_IDENTITY, Hello, Message, RecvError, Role, UtilConfig};
+use rbw_ipc::{BUILD_IDENTITY, ChainConfig, Hello, Message, RecvError, Role, UtilConfig};
 
 use crate::cookie::WrittenCookie;
 use crate::edge_config::{EdgeSetup, Entropy, HTTP_SERVER_ERROR, RpcOptionsError, rpc_options};
 use crate::files::sys_error_string;
 use crate::log::Level;
 use crate::managed::ManagedNode;
-use crate::notify::Commands;
+use crate::notify::{Commands, alert_command, block_command};
 use crate::own_child::{OwnChild, own_binary};
 use crate::start::{Children, StartContext};
 
@@ -90,13 +93,20 @@ const EDGE: &str = "rbw-edge";
 /// this name too.
 const UTIL: &str = "rbw-util";
 
-/// How long the edge may take from its start to `listeners_bound` or `init_error` (LA-210: "within a
+/// The same for the process that follows the node.
+const CHAIN: &str = "rbw-chain";
+
+/// How long the children may take from its start to `listeners_bound` or `init_error` (LA-210: "within a
 /// bounded time"). The edge loads nothing; a minute is for a loaded machine.
 pub const BRING_UP_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// How long the running state waits for a message of `rbw-util`, which has none to send: the loop is paced by
-/// the edge's channel.
+/// How long the running state waits for a message of `rbw-util`, which has none to send, and of `rbw-chain`: the
+/// loop is paced by the edge's channel.
 const GLANCE: Duration = Duration::from_millis(1);
+
+/// How many messages of `rbw-chain` are read in one turn of the loop, so that a node that connects blocks faster
+/// than commands are started keeps nothing else waiting.
+const CHAIN_MESSAGES: usize = 64;
 
 /// The line logged for `node_serving` (LA-067).
 const SERVING_LINE: &[u8] = b"The edge reports that the node serves";
@@ -106,6 +116,7 @@ const SERVING_LINE: &[u8] = b"The edge reports that the node serves";
 #[derive(Debug, Default)]
 pub struct ManagedChildren {
     node: ManagedNode,
+    chain: Option<OwnChild>,
     util: Option<OwnChild>,
     edge: Option<OwnChild>,
     cookie: Option<WrittenCookie>,
@@ -119,6 +130,27 @@ pub struct ManagedChildren {
 struct BringUp {
     deadline: Instant,
     stop: bool,
+}
+
+/// The commands that `rbw-chain`'s messages start.
+struct NotifyOptions {
+    block: Vec<u8>,
+    alert: Vec<u8>,
+}
+
+impl NotifyOptions {
+    fn read(context: &StartContext<'_>) -> Result<Self, Vec<u8>> {
+        let option = |name: &str| {
+            context
+                .args
+                .get_arg_or(name, "")
+                .map_err(|error| error.as_bytes().to_vec())
+        };
+        Ok(Self {
+            block: option("-blocknotify")?,
+            alert: option("-alertnotify")?,
+        })
+    }
 }
 
 /// The line for a child that was started.
@@ -158,14 +190,14 @@ impl ManagedChildren {
     }
 
     /// Waits for a child's next message during the bring-up, looking at the node and the signals as
-    /// [`ManagedNode::watch`] does, and at `other`, the child that was brought up before. A request to shut
+    /// [`ManagedNode::watch`] does, and at `others`, the children that were brought up before. A request to shut
     /// down, by a signal or by `stop_requested`, is noted and waited out: a client can call `stop` from the
     /// moment the edge's warmup is over, which is just before it sends `listeners_bound` (LA-009). A `warning`
     /// is logged (LA-007).
     fn wait_message(
         node: &mut ManagedNode,
         child: &mut OwnChild,
-        mut other: Option<&mut OwnChild>,
+        others: &mut [&mut OwnChild],
         context: &mut StartContext<'_>,
         bring_up: &mut BringUp,
         what: &str,
@@ -175,7 +207,7 @@ impl ManagedChildren {
             if !bring_up.stop && !node.watch(context)? {
                 bring_up.stop = true;
             }
-            if let Some(other) = other.as_deref_mut() {
+            for other in others.iter_mut() {
                 other.log_lines(context);
                 if other.try_exit()?.is_some() {
                     return Err(other.unexpected_end(context));
@@ -203,7 +235,7 @@ impl ManagedChildren {
     fn greet(
         node: &mut ManagedNode,
         child: &mut OwnChild,
-        other: Option<&mut OwnChild>,
+        others: &mut [&mut OwnChild],
         context: &mut StartContext<'_>,
         bring_up: &mut BringUp,
         role: Role,
@@ -212,7 +244,7 @@ impl ManagedChildren {
             context,
             &Message::Hello(Hello::new(Role::Launcher, BUILD_IDENTITY)),
         )?;
-        match Self::wait_message(node, child, other, context, bring_up, "its hello")? {
+        match Self::wait_message(node, child, others, context, bring_up, "its hello")? {
             Message::Hello(hello) => hello
                 .check(role, BUILD_IDENTITY)
                 .map_err(|mismatch| child.mismatch(&mismatch)),
@@ -234,34 +266,65 @@ impl ManagedChildren {
             ..
         } = setup;
         config.util = true;
+        let tx_index = context
+            .args
+            .get_bool_arg_or("-txindex", false)
+            .map_err(|error| error.as_bytes().to_vec())?;
+        let chain_program = own_binary(context.args, "-rbwchainbin", CHAIN)?;
         let util_program = own_binary(context.args, "-rbwutilbin", UTIL)?;
         let edge_program = own_binary(
             context.args,
             "-rbwedgebin",
             context.hooks.edge_binary_name(),
         )?;
-        let (edge_end, util_end) = UnixStream::pair().map_err(|error| {
-            let reason = sys_error_string(&error);
-            format!("Unable to start rbw-util: socket pair: {reason}").into_bytes()
-        })?;
+        let pair = |of: &str| {
+            UnixStream::pair().map_err(|error| {
+                let reason = sys_error_string(&error);
+                format!("Unable to start {of}: socket pair: {reason}").into_bytes()
+            })
+        };
+        let (chain_end, util_chain_end) = pair(CHAIN)?;
+        let (edge_end, util_end) = pair(UTIL)?;
         let mut bring_up = BringUp {
             deadline: Instant::now() + BRING_UP_TIMEOUT,
             stop: false,
         };
         let node = &mut self.node;
 
-        // LA-211: first the one the edge's calls go to.
+        // LA-218: first the one the others ask, and the one the edge's calls go to before the edge.
+        let chain = self.chain.insert(OwnChild::start(CHAIN, chain_program)?);
+        log_started(context, CHAIN, chain);
+        Self::greet(node, chain, &mut [], context, &mut bring_up, Role::Chain)?;
+        chain.deliver(
+            context,
+            &Message::ChainConfig(ChainConfig {
+                chain: config.chain,
+                node: config.node.clone(),
+            }),
+        )?;
+        chain.deliver_link(context, Role::Util, chain_end)?;
+        chain.configured = true;
+
         let util = self.util.insert(OwnChild::start(UTIL, util_program)?);
         log_started(context, UTIL, util);
-        Self::greet(node, util, None, context, &mut bring_up, Role::Util)?;
+        Self::greet(
+            node,
+            util,
+            &mut [&mut *chain],
+            context,
+            &mut bring_up,
+            Role::Util,
+        )?;
         util.deliver(
             context,
             &Message::UtilConfig(UtilConfig {
                 chain: config.chain,
                 threads: config.limits.rpc_threads,
+                tx_index,
             }),
         )?;
         util.deliver_link(context, Role::Edge, util_end)?;
+        util.deliver_link(context, Role::Chain, util_chain_end)?;
         util.configured = true;
 
         let edge = self.edge.insert(OwnChild::start(EDGE, edge_program)?);
@@ -269,7 +332,7 @@ impl ManagedChildren {
         Self::greet(
             node,
             edge,
-            Some(&mut *util),
+            &mut [&mut *chain, &mut *util],
             context,
             &mut bring_up,
             Role::Edge,
@@ -279,7 +342,8 @@ impl ManagedChildren {
         edge.deliver_link(context, Role::Util, edge_end)?;
         edge.configured = true;
         let what = "listeners_bound or init_error";
-        match Self::wait_message(node, edge, Some(util), context, &mut bring_up, what)? {
+        let others = &mut [chain, util];
+        match Self::wait_message(node, edge, others, context, &mut bring_up, what)? {
             Message::ListenersBound { .. } => {}
             Message::InitError { text } => {
                 // The edge exits after it: its reasons are logged before the launcher's error.
@@ -326,26 +390,69 @@ impl ManagedChildren {
         Ok(())
     }
 
+    /// One turn of the loop for what `rbw-chain` has to say: `-blocknotify` for each block that came outside the
+    /// initial download (`core:src/init.cpp:2085-2094`), `-alertnotify` for each new warning
+    /// (`core:src/node/kernel_notifications.cpp:30-47`, `:79-84`).
+    fn hear_chain(
+        chain: &mut OwnChild,
+        commands: &mut Commands,
+        hooks: &NotifyOptions,
+        context: &mut StartContext<'_>,
+    ) -> Result<(), Vec<u8>> {
+        for _ in 0..CHAIN_MESSAGES {
+            let command = match chain.read(GLANCE) {
+                Ok(None) => return Ok(()),
+                Ok(Some(Message::ChainTip {
+                    hash,
+                    initial_download,
+                    ..
+                })) => {
+                    if initial_download {
+                        continue;
+                    }
+                    block_command(&hooks.block, &hash)
+                }
+                Ok(Some(Message::ChainWarning { text })) => alert_command(&hooks.alert, &text),
+                Ok(Some(Message::Warning { text })) => {
+                    context.log(Level::Warning, text.as_bytes());
+                    continue;
+                }
+                Ok(Some(other)) => return Err(chain.unexpected(&other)),
+                Err(RecvError::Closed) => return Err(chain.unexpected_end(context)),
+                Err(error) => return Err(chain.broken(&error)),
+            };
+            if let Some(line) = commands.start(command) {
+                context.log(Level::Warning, &line);
+            }
+        }
+        Ok(())
+    }
+
     /// The running state: until shutdown is asked for, by a signal or by `stop` (`Ok`), or a child
     /// ends (`Err`).
     fn serve(&mut self, context: &mut StartContext<'_>) -> Result<(), Vec<u8>> {
-        let (Some(edge), Some(util)) = (self.edge.as_mut(), self.util.as_mut()) else {
+        let (Some(edge), Some(util), Some(chain)) =
+            (self.edge.as_mut(), self.util.as_mut(), self.chain.as_mut())
+        else {
             return Ok(());
         };
+        let hooks = NotifyOptions::read(context)?;
         loop {
             edge.log_lines(context);
             util.log_lines(context);
+            chain.log_lines(context);
             for line in self.commands.reap() {
                 context.log(Level::Warning, &line);
             }
             if !self.node.watch(context)? {
                 return Ok(());
             }
-            for child in [&mut *util, &mut *edge] {
+            for child in [&mut *chain, &mut *util, &mut *edge] {
                 if child.try_exit()?.is_some() {
                     return Err(child.unexpected_end(context));
                 }
             }
+            Self::hear_chain(chain, &mut self.commands, &hooks, context)?;
             match util.read(GLANCE) {
                 Ok(None) => {}
                 Ok(Some(Message::Warning { text })) => {
@@ -410,6 +517,7 @@ impl Children for ManagedChildren {
         };
         let edge = stop(&mut self.edge, context);
         let util = stop(&mut self.util, context);
+        let chain = stop(&mut self.chain, context);
         // LA-010 (4) and (5).
         let cookie = self.cookie.take();
         let node = self.node.stop_with(context, move |context| {
@@ -420,7 +528,9 @@ impl Children for ManagedChildren {
             }
         });
         // The last failure is the launcher's; those before it are shown here.
-        let mut failures = [edge, util, node].into_iter().filter_map(Result::err);
+        let mut failures = [edge, util, chain, node]
+            .into_iter()
+            .filter_map(Result::err);
         let Some(mut last) = failures.next() else {
             return Ok(());
         };

@@ -811,16 +811,16 @@ start on a steady clock (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:385-38
   not a Core 32.1 method, is `node-absent`, or is outside the listener's profile set answers -32601 `Method not
   found` from the edge and is never forwarded. (The node's own text for many unsupported Core names is
   `<method> is not supported (see docs/rpc.md)`, `rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:704-830`.)
-  As built at steps S12, S13 and S18 of `docs/m0-plan.md`, the edge's table is the owner column and eleven names
-  (`route` in `crates/rbw-edge-core/src/rpc.rs`):
+  As built at steps S12, S13, S18, S19 and S21 of `docs/m0-plan.md`, the edge's table is the owner column and fourteen
+  names (`route` in `crates/rbw-edge-core/src/rpc.rs`):
 
   | Methods | Owner in the overlay | Answer today |
   |---|---|---|
   | `help`, `getrpcinfo`, `stop` | `local` | the edge (TR-072 to TR-074) |
   | `getopenrpcinfo`, `rpc.discover`, `getzmqnotifications`, `syncwithvalidationinterfacequeue` | `gapfill` | the edge: these four need nothing but the edge. TR-075; an empty list, there being no notifier (`core:src/zmq/zmqrpc.cpp:23-58`); `null` (`04` CS-062, where a wallet later puts its barrier) |
   | `validateaddress` | `local` | `rbw-util` (TR-086) |
-  | `signmessagewithprivkey`, `verifymessage` | `gapfill` | `rbw-util` |
-  | the other 20 | `gapfill` | -32601 until `rbw-util` answers them (steps S19 to S21 and S30 to S35 of `docs/m0-plan.md` for those of M0) |
+  | `signmessagewithprivkey`, `verifymessage`, `createrawtransaction`, `gettxoutproof`, `verifytxoutproof` | `gapfill` | `rbw-util`, which asks `rbw-chain` for what the last two need (`04` CS-085) |
+  | the other 17 | `gapfill` | -32601 until `rbw-util` answers them (steps S19 to S21 and S30 to S35 of `docs/m0-plan.md` for those of M0) |
   | 60 methods | `wallet` | -32601 until M1, on `/` and on `/wallet/<name>` |
   | 54 and 10 methods | `proxy`, `proxy-observed` | forwarded (TR-082); nothing observes yet, there being no wallet |
   | `generatetodescriptor` | `proxy-observed` | -32601 until its descriptor is converted (TR-081) |
@@ -1006,7 +1006,7 @@ listener.
 - **TR-101 Budget.** At most `PROXY_INFLIGHT` (default 8) forwarded requests are in flight on the link; others
   wait in the edge, still holding their worker (TR-013). Wait calls (`waitforblock`, `waitforblockheight`,
   `waitfornewblock`, `getblocktemplate` with `longpollid`) stop counting once forwarded, since the node drops
-  their slot while they wait (`rbitcoin:docs/rpc.md:64`). With `rbw-walletd`'s `NODE_INFLIGHT` of 4
+  their slot while they wait (`rbitcoin:docs/rpc.md:64`). With `rbw-chain`'s `NODE_INFLIGHT` of 4
   (`04-chain-sync.md` CS-080) the front uses at most 12 of the node's 16 slots.
   As built: a call takes its place before its request is written and gives it back when its reply is read or the
   call has failed; a call that waits for a place holds its worker and nothing at the node. A wait call is known

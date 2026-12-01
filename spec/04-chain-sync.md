@@ -53,7 +53,10 @@ The follower discovers what the node can do when it attaches and again after eve
   network of every wallet it loads, and refuse a wallet of another network with Core's cross-chain error
   (`04a` startup-attach section; `05` application id). Verified by: Core `wallet_crosschain.py`.
 - **CS-003** `getblockchaininfo.pruned` and `pruneheight` MUST be re-read whenever a block fetch fails with the
-  pruned error, never cached across it.
+  pruned error, never cached across it. The node says `Block not available (pruned data)` of a block of its active
+  chain only. Of any other block whose body it does not have it says `Block not available (not fully downloaded)`
+  (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1203-1222`), a block that left the active chain and whose body
+  it pruned among them.
 
 ## 2a. Where the follower runs
 
@@ -77,6 +80,11 @@ is followed once, by one process, for all of them.
 
 Everywhere below, "the follower" is `rbw-chain` for what is fetched from the node and the wallet's own process
 for what is applied to the wallet.
+
+As built at step S21 of `docs/m0-plan.md`, `rbw-chain` is a process of the launcher's (`07` LA-218) that follows the
+node's tip with the walk of §4.2, reports tips and warnings to the launcher for its notify hooks (`07` LA-124), keeps a
+64 MiB cache of raw blocks in memory, and answers the questions of `rbw-util` (CS-085). The mempool, the filters, the
+barrier and what is sent to wallet processes unasked are M1's.
 
 ## 3. State
 
@@ -114,7 +122,10 @@ Per loaded wallet:
 
 The follower re-examines the tip when any of these happens:
 
-1. `waitforblockheight(cursor.height + 1, timeout)` returns. It costs the node no work-queue slot while it waits.
+1. `waitforblockheight(cursor.height + 1, timeout)` returns. It costs the node no work-queue slot while it waits. The
+   timeout is never 0: Core waits without limit then (`core:src/rpc/blockchain.cpp:460`, `:492-499`) and the node
+   returns at once. The node waits at most 120 s whatever it is asked
+   (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1442-1445`; `rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:20`).
 2. A short timer fires (default 2 s). This is what catches a reorg to a same-height or lower tip, which the
    height wait cannot see.
 3. The barrier runs (§7).
@@ -135,6 +146,12 @@ walk: h = best
 disconnect every block of the recent chain above the fork point, newest first
 connect the remembered blocks, oldest first
 ```
+
+The node puts a `getblockheader` reply together from several reads without a lock
+(`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:354-401`), so during a reorg its members can be of two blocks. The
+follower MUST rebuild the header's 80 bytes from the reply and hash them, take the header only if that is the hash it
+asked for, and start the walk again otherwise. Height, confirmations and chain work are not in those bytes: that a
+height is one more than the parent's is checked on every step.
 
 - **CS-020** Blocks are connected strictly in chain order, one at a time, each in one atomic wallet-file batch
   that includes every transaction change it causes. Verified by: `kill -9` during a 1,000-block catch-up, then
@@ -174,7 +191,8 @@ With `--prune-seqsigwit` the node keeps full bodies only for a recent window; `g
 - **CS-030** If catching up needs a block below `pruneheight`, the wallet MUST fail exactly as Core does on a
   pruned node: the same error text at load, the same RPC errors for `rescanblockchain` and `importdescriptors`
   with an old timestamp (`04a` startup-attach and rescan sections quote them). It MUST NOT substitute partial
-  data from another interface: Core stores the full transaction, and the pruned node cannot supply it.
+  data from another interface: Core stores the full transaction, and the pruned node cannot supply it. The node's
+  text for a pruned block that is not on the active chain is another (CS-003).
   Verified by: `differential` against a pruned Core; a lab with `--prune-seqsigwit`.
 - **CS-031** The documentation states the consequence plainly: on a pruned node the wallet must not stay offline
   longer than the node's body window, and historical rescans are impossible.
@@ -352,6 +370,18 @@ tip (`04a` synchronisation section names the function and the RPCs that call it)
   parameters (`--api-log`) thereby records which coins the wallet holds (`06` SE-001). In managed mode the launcher
   never enables that log. The optional `SHINDEX` accelerators additionally send script hashes of wallet scripts;
   they are off unless the operator turns them on with that stated.
+- **CS-085** The questions of a process without a network (`rbw-util` since step S21; a wallet process for what it asks
+  rather than is sent, CS-006) are a closed list: the best block's hash; the hash at a height; a header by
+  hash; a block by hash; a transaction by txid; the block a transaction is in; up to 1000 unspent outputs
+  (`gettxout`, with or without the mempool). They are in `rbw-chainlink`, with the bytes of each operand and answer. A
+  question's answer is of the moment it was given, and two answers can be of two chains: an asker that needs them to fit
+  checks that they do. What `rbw-chain` passes on it has hashed: a header, a block's header and a transaction are those
+  asked for, or the question fails. No question is answered before the node on the link is known to be of the
+  launcher's network (CS-002), nor after it went away until that is known again. A failure is one of a closed list
+  (not serving, overloaded, interrupted, block unknown, pruned or not available), or words that hold no text of the
+  node, no hash, txid, outpoint or height (`06` SE-015). Questions are bulk calls (CS-080), four of one asker at once.
+  Verified by: the tests of `rbw-chainlink` (frames cut at every byte, operands and answers that are too long, an
+  answer that is not of the question) and of `rbw-chain`.
 - **CS-084** `generatetodescriptor`, and `generateblock` with a descriptor output, arrive from clients with a
   descriptor. The front turns it into the single output script exactly as Core's mining RPC does (parse, refuse
   multipath and ranged descriptors with Core's errors, expand at index 0, pick the script by Core's rule for

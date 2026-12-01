@@ -19,6 +19,8 @@ rbw-launcher-core.workspace = true
 # Basic authentication, the reply parser, control frames for the stand-ins of a misbehaving edge, the fake node,
 # and signals to the processes a test started.
 rbw-coreutil.workspace = true
+# `rbw-chain`'s `main`, built here as the example `rbw-launcher-conformance-chain`, for the same reason as the edge's.
+rbw-chain.workspace = true
 # The conformance edge's `main`, built here as the example `rbw-launcher-conformance-edge` so that this crate's
 # tests can start it under `cargo test -p rbw-launcher-conformance` too.
 rbw-edge-conformance.workspace = true

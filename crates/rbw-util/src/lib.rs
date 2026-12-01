@@ -1,5 +1,5 @@
-//! `rbw-util`: the process that answers the RPCs which need keys, addresses or descriptors and no wallet
-//! (`docs/m0-plan.md` D1). Built in step S18.
+//! `rbw-util`: the process that answers the RPCs which need keys, addresses, descriptors or the chain and no wallet
+//! (`docs/m0-plan.md` D1). Built in step S18; its link to `rbw-chain` in step S21.
 //!
 //! The launcher starts it and hands it one end of a socket pair; the other end is the edge's. A call comes over
 //! it as the edge got it, with its parameters unread ([`rbw_worker`]), and this process does what Core's
@@ -7,7 +7,8 @@
 //! (`core:src/rpc/server.cpp:855-924`), the method runs, and its result or its error goes back.
 //!
 //! The process opens no file, listens on nothing, connects to nothing and runs no program; it reads its control
-//! channel, its link to the edge and the kernel's random numbers. It keeps nothing between two calls.
+//! channel, its links to the edge and to `rbw-chain` and the kernel's random numbers. It keeps nothing between two
+//! calls. What it has to know of the chain it asks `rbw-chain` ([`rbw_chainlink`]); it has no way to the node.
 //!
 //! # Secrets
 //!
@@ -16,8 +17,10 @@
 //! SE-051). Nothing of a call is logged; a panic's report holds none of its message unless that is a constant of
 //! the program.
 
+mod merkleblock;
 mod process;
 mod rpc;
+mod txoutproof;
 
 pub use process::run;
 pub use rpc::Util;

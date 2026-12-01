@@ -1,0 +1,28 @@
+# The crates the `rbw-chain` binary links (spec/06 SE-061), checked by tools/check-deps.sh against
+# `cargo tree -e normal -p rbw-chain`. The process holds no key and no wallet data, and its first input is what the
+# node answers. The third-party ones:
+#   rustix         safe system calls std lacks: recvmsg(2) with the descriptor of the link to an asker
+#                  (spec/06 SE-023)
+#   bitflags       rustix's flag types (RecvFlags)
+#   linux-raw-sys  the kernel's constants and structures for rustix, generated from its headers; rustix
+#                  makes the system calls itself on Linux and links no libc
+#   bitcoin_hashes              SHA-256: header hashes and txids are recomputed from the node's bytes
+#                               (spec/04 section 4.2)
+#   bitcoin-internals           macros and helpers of the rust-bitcoin crates; pulled in by bitcoin_hashes
+#   bitcoin-consensus-encoding  the encoder traits bitcoin_hashes implements for its hash types; pulled
+#                               in by bitcoin_hashes, not called here
+bitcoin-consensus-encoding
+bitcoin-internals
+bitcoin_hashes
+bitflags
+linux-raw-sys
+rbw-chain
+rbw-chainlink
+rbw-coreutil
+rbw-http
+rbw-ipc
+rbw-json
+rbw-nodelink
+rbw-rpc-model
+rbw-worker
+rustix

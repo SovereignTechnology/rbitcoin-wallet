@@ -17,6 +17,8 @@ rbw-launcher-core.workspace = true
 # The edge's `main`, built here as the example `rbw-launcher-edge` so that this crate's tests can start the
 # real edge under `cargo test -p rbw-launcher` too (cargo builds no other package's binaries for them).
 rbw-edge-core.workspace = true
+# `rbw-chain`'s `main`, built here as the example `rbw-launcher-chain`, for the same reason as the edge's.
+rbw-chain.workspace = true
 # Base64 for the tests' Basic authentication.
 rbw-coreutil.workspace = true
 rbw-http.workspace = true

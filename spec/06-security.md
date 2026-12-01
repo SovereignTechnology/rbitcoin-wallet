@@ -53,9 +53,9 @@ rbw-edge      network-facing. Parses HTTP and the JSON-RPC envelope, authenticat
               file: the node's token file, and that only when its node link is TCP (SE-041).
 rbw-chain     follows the node for every wallet: tip, blocks, filters, mempool. Holds the node link for that
               and a cache. Holds NO wallet data and no keys. Never listens. Never runs a command.
-rbw-util      answers the RPCs that need keys, addresses or descriptors and no wallet. Holds nothing between
-              two calls. No network, no files. Receives only authenticated requests from the edge. Never
-              listens. Never runs a command.
+rbw-util      answers the RPCs that need keys, addresses, descriptors or blocks and no wallet. Holds nothing
+              between two calls. No network, no files. Receives only authenticated requests from the edge, and
+              chain data from rbw-chain. Never listens. Never runs a command.
 rbw-walletd   one process per loaded wallet. Holds that wallet's files, its engine and its keys. Confined to
               that wallet's own folder. No network at all. Receives only authenticated requests from the edge
               and chain data from rbw-chain, over inherited socketpairs. Never listens. Never runs a command.
@@ -77,8 +77,8 @@ rbw-launcher  parent of all. Reads configuration, resolves wallet names to paths
   standard input (SE-016); the pairs to the edge and to `rbw-chain` come over it (SE-023). One thing is M1's to
   settle and is not settled here: whether the broker's messages (`07` LA-121) travel on the control channel or on
   a pair of their own. `rbw-util`, the first process of this kind (step S18 of `docs/m0-plan.md`), is held to the
-  same: no socket of its own making, no program, and no path at all. As built it has the control channel and the
-  pair to the edge.
+  same: no socket of its own making, no program, and no path at all. As built (step S21) it has the
+  control channel, the pair to the edge and the pair to `rbw-chain`.
 - **SE-014** One wallet process serves exactly one wallet (decision of 2026-11-26). The launcher starts it for
   the folder Core's rules resolve the wallet name to (`05` §1.2), wherever on disk that is, and the process is
   confined to that folder before it reads a byte of it. Consequences: any path Core accepts works; a flaw
@@ -88,7 +88,13 @@ rbw-launcher  parent of all. Reads configuration, resolves wallet names to paths
   another process). Verified by: `09` CF-048.
 - **SE-015** `rbw-chain` holds no wallet data. It sends every block and every mempool transaction to every
   wallet process and so does not learn which ones mattered; what it does learn from a wallet process (outpoints,
-  txids, block ranges) it MUST NOT log (`04` CS-007).
+  txids, block ranges) it MUST NOT log (`04` CS-007). From `rbw-util` it learns the same kind of thing, what a client
+  asked a proof or a scan for, and the rule is the same. The process exists since step S21 of `docs/m0-plan.md`. It
+  holds the node link, opens the node's token file when that link is TCP (SE-041), and its other channels are its
+  control channel and the pairs that come over it (SE-023). It asks nothing of another process: the pairs carry
+  questions one way and answers the other (`04` CS-085). No text of the node's crosses such a pair, since the node can
+  repeat in an error what it was asked; an asker gets one of a closed list of failures, or words of `rbw-chain`'s
+  own.
 - **SE-012** External commands (`-walletnotify`, `-blocknotify`, `-startupnotify`, `-shutdownnotify`,
   `-alertnotify`, `-signer`) run only in `rbw-launcher`, with the hardening of `07-launcher.md`. The wallet
   process asks; the launcher runs. The launcher is also the only process that executes any program at all.
@@ -213,18 +219,22 @@ The messages at step S8. The set grows with the steps that need more, and any ch
 raises the protocol version.
 The version is 2 since step S12 of `docs/m0-plan.md`, which added two fields to `edge_config`: `log_path` and
 `log_ips`. Step S13 added nothing to the channel; it is the first to send `node_serving`. The version is 3 since
-step S18, which added `util_config`, `worker_link` and the field `util` of `edge_config`.
+step S18, which added `util_config`, `worker_link` and the field `util` of `edge_config`, and 4 since step S21, which
+added `chain_config`, `chain_tip`, `chain_warning` and the field `tx_index` of `util_config`.
 
 | `type` | Direction | Meaning |
 |---|---|---|
 | `hello` | both, first | protocol version, role, build identity (SE-018) |
 | `edge_config` | launcher to edge, once, after the hellos | all the edge is told: the chain, `CLIENT_NAME`, the addresses to bind and the allowed subnets as the launcher resolved them, the credentials as (user, salt, hash) entries, the cookie's password, the whitelists, the four limits (`-rpcthreads`, `-rpcworkqueue`, `-rpcservertimeout`, `-rpcmaxconnections`), the node link (a unix socket path, or a TCP address and the path of the token file), the node's health address, the logging categories that are on; and, since version 2, `log_path`, the path of the launcher's debug log as Core's `getrpcinfo` reports it, which the edge answers with and never opens (`01` TR-074), and `log_ips`, whether `-logips` is on, for the peer in Core's `ThreadRPCServer` line (`01` TR-077); and, since version 3, `util`, whether `rbw-util` runs: the next message is then its `worker_link`, and without it the methods of `rbw-util` do not exist (`01` TR-080). The launcher always sends true |
-| `util_config` | launcher to `rbw-util`, once, after the hellos | the chain, and how many calls it may run at once (`-rpcthreads`) |
-| `worker_link` | launcher to child, right after the child's configuration | which child the socket that comes with it leads to: `util` for the edge, `edge` for `rbw-util` (SE-023) |
+| `util_config` | launcher to `rbw-util`, once, after the hellos | the chain, how many calls it may run at once (`-rpcthreads`), and, since version 4, whether Core would have its transaction index (`-txindex`; `01` TR-080) |
+| `chain_config` | launcher to `rbw-chain`, once, after the hellos | the chain and the node link, as in `edge_config` |
+| `worker_link` | launcher to child, right after the child's configuration | which child the socket that comes with it leads to: `util` for the edge; `edge` and then `chain` for `rbw-util`; `util` for `rbw-chain`, which takes as many as there are processes that ask, at any time (SE-023) |
 | `listeners_bound` | edge to launcher, once | the addresses actually bound, with the kernel's port where 0 was asked; the launcher then writes the cookie file (`07` LA-212). The edge's own warmup is over before it sends this (`01` TR-070), and `node_serving` never comes before it |
 | `init_error` | child to launcher | start-up failed; the text is Core's message without the `Error: ` prefix; the launcher prints it, shuts down and exits 1 (`07` LA-008, LA-011) |
 | `node_serving` | edge to launcher, each time the node starts to answer | the node answered `getblockchaininfo` on the node link and its `chain` is the launcher's (`07` LA-067). Sent by the edge's probe, which asks once a second while the node does not serve: never before `listeners_bound`; once when the node first answers; and again each time it answers after a connection to it was refused or found no socket (`01` TR-104). Never sent for a node of another chain. Nothing is sent when the node stops answering |
 | `stop_requested` | edge to launcher, at most once | a client called `stop` and its reply is written; the launcher starts its shutdown (`07` LA-009, LA-010). Sent by the worker that answered, after the reply is handed to the connection and so after `stop`'s `wait`; a second `stop` call is answered and not reported again. Core asks for its shutdown before the wait (`01` TR-072) |
+| `chain_tip` | `rbw-chain` to launcher, for each block Core would run `-blocknotify` for | the block's hash and height, and whether the node was in its initial block download (`07` LA-124) |
+| `chain_warning` | `rbw-chain` to launcher, for each warning of the node's that it did not have before | the node's text, which the launcher makes safe for a shell (`07` LA-122). One that is longer than a frame is not sent |
 | `warning` | child to launcher | one line for `debug.log` at warning level; nothing goes to the launcher's stderr (`07` LA-007) |
 | `shutdown` | launcher to child | stop: finish what is in flight and exit 0 |
 
@@ -299,7 +309,8 @@ Partial mitigations, applied where the platform supports them, and described to 
 | Locked memory for secrets | n/a | n/a | best effort (`mlock`), with zeroize on drop | best effort (`mlock`), with zeroize on drop |
 | Network | listen addresses and the node link | the node link only | none | none |
 
-The table is what step S16 of `docs/m0-plan.md` builds. Until then no process is confined, `rbw-util` included:
+The table is what step S16 of `docs/m0-plan.md` builds. `rbw-chain` writes no file yet: what it keeps is in memory
+(`04` §2a). Until then no process is confined, `rbw-util` included:
 that it opens nothing and connects to nothing is true of its code and is enforced by nothing. What it does have is
 a process of its own without a listening socket, an environment that holds one constant, no argument, and
 libsecp256k1's context blinded with random bytes on every thread that signs.
@@ -345,6 +356,8 @@ step S16 is built.
   replace them with a port of Core's own server on plain threads. Nothing else without a recorded reason.
   `rbw-util` links `rbw-keys` and with it libsecp256k1, `zeroize` and `bitcoin_hashes`, and `rustix` for the
   descriptor of SE-023 and for random bytes (`deps/rbw-util.allow`). The edge links none of the first two.
+  `rbw-chain` links `bitcoin_hashes` and `rustix` (`deps/rbw-chain.allow`) and no key code; the questions it answers
+  are a crate of their own, `rbw-chainlink`, so that `rbw-util` links no node client.
 - **SE-062** `cargo deny` (advisories, licenses, bans, sources) and `cargo vet` apply to both workspaces. The GUI
   is not "untrusted, so unaudited": it holds RPC credentials and a passphrase in transit.
 - **SE-063** SQLite is compiled without loadable extensions, without the URI filename handler unless required,

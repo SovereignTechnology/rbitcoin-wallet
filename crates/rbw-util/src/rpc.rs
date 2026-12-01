@@ -1,5 +1,6 @@
 //! The methods. Each names its function in Core.
 
+use rbw_chainlink::ChainSource;
 use rbw_coreutil::hex_str;
 use rbw_json::Value;
 use rbw_keys::destination::script_for_destination;
@@ -14,19 +15,25 @@ use rbw_worker::{Call, Handler, UTIL_METHODS};
 use rustix::rand::{GetRandomFlags, getrandom};
 
 /// The handler of the process.
-#[derive(Debug, Clone, Copy)]
-pub struct Util {
+#[derive(Debug)]
+pub struct Util<C> {
     params: &'static AddressParams,
+    pub(crate) chain: C,
+    pub(crate) tx_index: bool,
 }
 
-impl Util {
-    /// A handler for one chain.
-    pub fn new(params: &'static AddressParams) -> Self {
-        Self { params }
+impl<C: ChainSource> Util<C> {
+    /// A handler for one chain, which `chain` answers for. `tx_index` is the operator's `-txindex`.
+    pub fn new(params: &'static AddressParams, chain: C, tx_index: bool) -> Self {
+        Self {
+            params,
+            chain,
+            tx_index,
+        }
     }
 }
 
-impl Handler for Util {
+impl<C: ChainSource> Handler for Util<C> {
     /// The part of `CRPCTable::execute` after the method is found (`core:src/rpc/server.cpp:868-911`), for a
     /// call whose warmup, whitelist and envelope the edge has dealt with.
     fn call(&self, call: &Call) -> Result<Vec<u8>, RpcError> {
@@ -47,9 +54,11 @@ impl Handler for Util {
         let params = method.prepare(&params)?;
         let result = match method.name {
             "createrawtransaction" => self.create_raw_transaction(&params),
+            "gettxoutproof" => self.get_tx_out_proof(&params),
             "signmessagewithprivkey" => self.sign_message_with_priv_key(&params),
             "validateaddress" => self.validate_address(&params),
             "verifymessage" => self.verify_message(&params),
+            "verifytxoutproof" => self.verify_tx_out_proof(&params),
             _ => Err(not_found()),
         }?;
         Ok(result.write())
@@ -79,7 +88,7 @@ fn boolean(params: &Value, index: usize) -> Result<Option<bool>, RpcError> {
     value.get_bool().map(Some).map_err(type_error)
 }
 
-impl Util {
+impl<C: ChainSource> Util<C> {
     /// `createrawtransaction` (`core:src/rpc/rawtransaction.cpp:422-431`).
     fn create_raw_transaction(&self, params: &Value) -> Result<Value, RpcError> {
         let rbf = boolean(params, 3)?;

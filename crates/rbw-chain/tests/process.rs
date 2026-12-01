@@ -1,0 +1,507 @@
+//! The binary with a launcher, an asking process and a node played by the test: its start, the questions, what it
+//! tells the launcher, its end, and what it does when one of them is not what it should be.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+mod common;
+
+use std::io::Read;
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use rbw_chainlink::{BlockHash, ChainClient, ChainSource, OutPoint, QueryError, Txid};
+use rbw_ipc::{
+    BUILD_IDENTITY, CHILD_FRAME_LIMIT, Chain, ChainConfig, Hello, Message, MessageReader, NodeLink,
+    PROTOCOL_VERSION, RecvError, Role, write_message, write_worker_link,
+};
+use rbw_testkit::Answer;
+
+use common::{GENESIS, GENESIS_COINBASE, Node, PATIENCE, hash};
+
+const GENESIS_TXID: &str = "4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b";
+
+struct Process {
+    child: Child,
+    launcher: UnixStream,
+    reader: MessageReader,
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Process {
+    fn start() -> Self {
+        let (launcher, child_end) = UnixStream::pair().unwrap();
+        let child = Command::new(env!("CARGO_BIN_EXE_rbw-chain"))
+            .env_clear()
+            .stdin(Stdio::from(OwnedFd::from(child_end)))
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let reader = MessageReader::new(launcher.try_clone().unwrap(), CHILD_FRAME_LIMIT);
+        Self {
+            child,
+            launcher,
+            reader,
+        }
+    }
+
+    fn send(&self, message: &Message) {
+        write_message(&self.launcher, message).unwrap();
+    }
+
+    /// Hello, hello.
+    fn greet(&mut self) {
+        self.send(&Message::Hello(Hello::new(Role::Launcher, BUILD_IDENTITY)));
+        match self.reader.read_message(Some(PATIENCE)).unwrap() {
+            Message::Hello(hello) => hello.check(Role::Chain, BUILD_IDENTITY).unwrap(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// A process that follows the node behind a socket.
+    fn following(chain: Chain, path: PathBuf) -> Self {
+        let mut process = Self::start();
+        process.greet();
+        process.send(&Message::ChainConfig(ChainConfig {
+            chain,
+            node: NodeLink::Unix { path },
+        }));
+        process
+    }
+
+    fn of(node: &Node) -> Self {
+        Self::following(Chain::Regtest, node.socket())
+    }
+
+    /// A process that asks it.
+    fn asker(&self, peer: Role) -> ChainClient {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        write_worker_link(&self.launcher, peer, theirs).unwrap();
+        ChainClient::new(ours).unwrap()
+    }
+
+    fn next(&mut self) -> Message {
+        self.reader.read_message(Some(PATIENCE)).unwrap()
+    }
+
+    /// That it says nothing for a while.
+    fn assert_silent(&mut self) {
+        let heard = self.reader.read_message(Some(Duration::from_millis(300)));
+        assert!(matches!(heard, Err(RecvError::TimedOut)), "{heard:?}");
+    }
+
+    /// Waits for the end: whether the status was success, and the log.
+    fn end(&mut self) -> (bool, String) {
+        let start = Instant::now();
+        let status = loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                break status;
+            }
+            assert!(start.elapsed() < PATIENCE, "the process did not end");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let mut log = String::new();
+        let mut stderr = self.child.stderr.take().unwrap();
+        stderr.read_to_string(&mut log).unwrap();
+        assert!(status.code().is_some(), "killed by a signal: {status}");
+        (status.success(), log)
+    }
+
+    fn stop(&mut self) {
+        self.send(&Message::Shutdown);
+        assert_eq!(self.end(), (true, String::new()));
+    }
+}
+
+/// Asks until the answer is this one, which a process that has just started needs a moment for.
+fn until<T: PartialEq + std::fmt::Debug>(want: &T, mut ask: impl FnMut() -> T) {
+    let start = Instant::now();
+    loop {
+        let got = ask();
+        if got == *want {
+            return;
+        }
+        assert!(start.elapsed() < PATIENCE, "{got:?}, not {want:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn it_answers_until_it_is_told_to_stop() {
+    let node = Node::with_blocks(3);
+    {
+        let mut state = node.chain.lock();
+        let txid = GENESIS_TXID.to_owned();
+        state
+            .transactions
+            .insert(txid.clone(), GENESIS_COINBASE.into());
+        state.blocks_of.insert(txid.clone(), GENESIS.into());
+        state.coins.insert((txid, 1), "0.50000000".into());
+    }
+    let mut process = Process::of(&node);
+    let util = process.asker(Role::Util);
+    let wallet = process.asker(Role::Wallet);
+    let tip = hash(&node.chain.tip());
+    for asker in [&util, &wallet] {
+        assert_eq!(asker.best_hash(), Ok(tip));
+        assert_eq!(asker.hash_at(2), Ok(Some(hash(&node.chain.at(2)))));
+        assert_eq!(asker.hash_at(4), Ok(None));
+        let header = asker.header(&tip).unwrap().unwrap();
+        assert_eq!((header.height, header.tx_count), (Some(3), 1));
+        assert!(header.is_active());
+        assert_eq!(asker.header(&hash(&"ab".repeat(32))), Ok(None));
+        let block = asker.raw_block(&tip).unwrap();
+        assert_eq!(block.bytes(), node.chain.block(&node.chain.tip()).raw);
+        assert_eq!(block.txids().unwrap().len(), 1);
+        let txid = Txid::from_hex(GENESIS_TXID).unwrap();
+        let outputs = [0, 1].map(|vout| OutPoint { txid, vout });
+        let coins = asker.coins(&outputs, false).unwrap();
+        assert!(coins[0].is_none());
+        assert_eq!(coins[1].as_ref().unwrap().value, 50_000_000);
+        let transaction = asker.raw_transaction(&txid).unwrap().unwrap();
+        assert_eq!(transaction.output_count(), 1);
+        assert_eq!(asker.transaction_block(&txid), Ok(Some(hash(GENESIS))));
+        let other = Txid::from_hex(&"cd".repeat(32)).unwrap();
+        assert_eq!(asker.raw_transaction(&other), Ok(None));
+        assert_eq!(asker.transaction_block(&other), Ok(None));
+    }
+    // A block is asked of the node once, whoever asks.
+    assert_eq!(node.asked("getblock"), 1);
+    process.stop();
+    assert_eq!(
+        util.best_hash(),
+        Err(QueryError::Failed("rbw-chain has stopped".into()))
+    );
+}
+
+/// What the node answers in words of its own does not go on to who asked.
+#[test]
+fn an_error_of_the_node_is_not_repeated() {
+    let node = Node::with_blocks(1);
+    let mut process = Process::of(&node);
+    let util = process.asker(Role::Util);
+    let tip = hash(&node.chain.tip());
+    for (code, text, want) in [
+        (-5, "Block not found", QueryError::BlockUnknown),
+        (
+            -1,
+            "Block not available (pruned data)",
+            QueryError::BlockPruned,
+        ),
+        (
+            -1,
+            "Block not available (not fully downloaded)",
+            QueryError::BlockUnavailable,
+        ),
+    ] {
+        node.chain.lock().refused.insert(tip.to_hex(), (code, text));
+        assert_eq!(util.raw_block(&tip), Err(want));
+    }
+    node.fake.on(
+        "getblock",
+        Answer::error(-1, "c0ffee at /home/operator/blocks"),
+    );
+    match util.raw_block(&tip) {
+        Err(QueryError::Failed(text)) => {
+            assert!(
+                !text.contains("c0ffee") && !text.contains("operator"),
+                "{text}"
+            );
+            assert!(!text.contains(&tip.to_hex()[..8]), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+    process.stop();
+}
+
+/// A tip is told once for each block that is connected; a new warning once.
+#[test]
+fn the_launcher_hears_of_tips_and_warnings() {
+    let node = Node::with_blocks(2);
+    let mut process = Process::of(&node);
+    let util = process.asker(Role::Util);
+    until(&Ok(hash(&node.chain.tip())), || util.best_hash());
+    // The tip it found is not news. The watcher has looked once when it waits for the next block.
+    let start = Instant::now();
+    while node.asked("waitforblockheight") == 0 {
+        assert!(start.elapsed() < PATIENCE, "the watcher does not wait");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    process.assert_silent();
+
+    let mined = node.chain.mine(2);
+    for (n, block) in mined.iter().enumerate() {
+        match process.next() {
+            Message::ChainTip {
+                hash,
+                height,
+                initial_download,
+            } => {
+                assert_eq!(hash.as_str(), block);
+                assert_eq!((height as usize, initial_download), (3 + n, false));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    {
+        let mut state = node.chain.lock();
+        state.initial_download = true;
+        state.warnings = vec!["Unknown new rules activated (versionbit 28)".into()];
+    }
+    node.chain.mine(1);
+    let mut heard = [process.next(), process.next()];
+    heard.sort_by_key(Message::tag);
+    assert!(
+        matches!(
+            &heard[0],
+            Message::ChainTip {
+                height: 5,
+                initial_download: true,
+                ..
+            }
+        ),
+        "{heard:?}"
+    );
+    assert!(
+        matches!(&heard[1], Message::ChainWarning { text } if text.ends_with("(versionbit 28)")),
+        "{heard:?}"
+    );
+    process.assert_silent();
+    process.stop();
+}
+
+/// The node is another network's: one warning, and nothing it knows is told to anybody.
+#[test]
+fn a_node_of_another_network_is_not_followed() {
+    let node = Node::with_blocks(1);
+    let mut process = Process::following(Chain::Main, node.socket());
+    let util = process.asker(Role::Util);
+    assert_eq!(util.best_hash(), Err(QueryError::NotServing));
+    assert_eq!(
+        process.next(),
+        Message::Warning {
+            text: "rbw-chain: the node on the link is of another network: not followed".into()
+        }
+    );
+    assert_eq!(util.hash_at(0), Err(QueryError::NotServing));
+    node.chain.mine(1);
+    process.assert_silent();
+    process.stop();
+}
+
+/// Not only its genesis block but its name is looked at.
+#[test]
+fn a_node_with_another_name_is_of_another_network() {
+    let node = Node::with_blocks(1);
+    node.fake.on(
+        "getblockchaininfo",
+        Answer::result(format!(
+            "{{\"bestblockhash\":\"{GENESIS}\",\"blocks\":0,\"chain\":\"signet\",\"headers\":0,\
+             \"initialblockdownload\":false,\"pruned\":false,\"warnings\":[]}}"
+        )),
+    );
+    let mut process = Process::of(&node);
+    let util = process.asker(Role::Util);
+    assert_eq!(util.best_hash(), Err(QueryError::NotServing));
+    process.stop();
+}
+
+/// The node goes away and another comes back in its place: that one is looked at again before it is believed.
+#[test]
+fn a_node_that_goes_away() {
+    let node = Node::with_blocks(1);
+    let mut process = Process::of(&node);
+    let util = process.asker(Role::Util);
+    until(&Ok(hash(&node.chain.tip())), || util.best_hash());
+    node.go_away();
+    assert_eq!(util.best_hash(), Err(QueryError::NotServing));
+    node.come_back();
+    until(&Ok(hash(&node.chain.tip())), || util.best_hash());
+
+    // Nothing serves at all.
+    let mut alone = Process::following(Chain::Regtest, node.socket().with_extension("none"));
+    let asker = alone.asker(Role::Util);
+    assert_eq!(asker.best_hash(), Err(QueryError::NotServing));
+    alone.stop();
+    process.stop();
+}
+
+/// A question that the node keeps waiting does not keep the process from its end: it is answered that it stops.
+#[test]
+fn the_end_does_not_wait_for_the_node() {
+    let node = Node::with_blocks(1);
+    let mut process = Process::of(&node);
+    let util = process.asker(Role::Util);
+    until(&Ok(hash(&node.chain.tip())), || util.best_hash());
+    node.fake
+        .inject(rbw_testkit::Fault::WorkQueueFull, u32::MAX);
+    let asking = {
+        let util = util.clone();
+        std::thread::spawn(move || util.hash_at(1))
+    };
+    std::thread::sleep(Duration::from_millis(100));
+    process.send(&Message::Shutdown);
+    assert_eq!(process.end(), (true, String::new()));
+    let answer = asking.join().unwrap();
+    // Which of the two depends on whether it was read before the end.
+    assert!(
+        answer == Err(QueryError::Interrupted)
+            || answer == Err(QueryError::Failed("rbw-chain has stopped".into())),
+        "{answer:?}"
+    );
+    node.fake.clear_faults();
+}
+
+/// The launcher goes away: the same as `shutdown`.
+#[test]
+fn the_end_of_the_channel_is_the_end() {
+    let node = Node::with_blocks(1);
+    let mut process = Process::of(&node);
+    let _util = process.asker(Role::Util);
+    process.launcher.shutdown(std::net::Shutdown::Both).unwrap();
+    assert_eq!(process.end(), (true, String::new()));
+    // At every step of the start.
+    let mut early = Process::start();
+    early.launcher.shutdown(std::net::Shutdown::Write).unwrap();
+    assert!(!early.end().0);
+    let mut greeted = Process::start();
+    greeted.greet();
+    greeted.stop();
+    let mut configured = Process::of(&node);
+    configured.stop();
+}
+
+/// An asker that goes away or sends something that is no question is the end of its link and of nothing else.
+#[test]
+fn a_broken_link_is_dropped() {
+    let node = Node::with_blocks(1);
+    let mut process = Process::of(&node);
+    let gone = process.asker(Role::Wallet);
+    gone.close();
+    let (broken, theirs) = UnixStream::pair().unwrap();
+    write_worker_link(&process.launcher, Role::Wallet, theirs).unwrap();
+    std::io::Write::write_all(&mut &broken, b"\xff\xff\xff\xff").unwrap();
+    // It is closed.
+    let mut end = Vec::new();
+    broken.set_read_timeout(Some(PATIENCE)).unwrap();
+    assert_eq!((&broken).read_to_end(&mut end).unwrap(), 0);
+    let util = process.asker(Role::Util);
+    until(&Ok(hash(&node.chain.tip())), || util.best_hash());
+    process.send(&Message::Shutdown);
+    assert_eq!(
+        process.end(),
+        (
+            true,
+            "all error rbw-chain: link to wallet: a frame is longer than the limit\n".to_owned()
+        )
+    );
+}
+
+#[test]
+fn a_launcher_of_another_build_is_not_obeyed() {
+    let mut wrong_build = Hello::new(Role::Launcher, BUILD_IDENTITY);
+    wrong_build.build.push('x');
+    let mut wrong_protocol = Hello::new(Role::Launcher, BUILD_IDENTITY);
+    wrong_protocol.protocol = PROTOCOL_VERSION + 1;
+    let wrong_role = Hello::new(Role::Edge, BUILD_IDENTITY);
+    for hello in [wrong_build, wrong_protocol, wrong_role] {
+        let mut process = Process::start();
+        process.send(&Message::Hello(hello));
+        let (success, log) = process.end();
+        assert!(!success);
+        assert!(
+            log.starts_with("all error rbw-chain: control channel: "),
+            "{log}"
+        );
+        // It said nothing.
+        assert!(matches!(
+            process.reader.read_message(Some(PATIENCE)),
+            Err(RecvError::Closed)
+        ));
+    }
+}
+
+/// Messages that are not next in the start, a link without its socket, and a link to who has nothing to ask.
+#[test]
+fn a_wrong_message_ends_the_process() {
+    let node = Node::with_blocks(0);
+    let config = || {
+        Message::ChainConfig(ChainConfig {
+            chain: Chain::Regtest,
+            node: NodeLink::Unix {
+                path: node.socket(),
+            },
+        })
+    };
+    let link = |p: &Process, peer: Role| {
+        let (_kept, link) = UnixStream::pair().unwrap();
+        write_worker_link(&p.launcher, peer, link).unwrap();
+    };
+    for what in 0..6 {
+        let mut process = Process::start();
+        process.greet();
+        match what {
+            0 => process.send(&Message::NodeServing),
+            1 => link(&process, Role::Util),
+            2 => {
+                process.send(&config());
+                process.send(&config());
+            }
+            3 => {
+                process.send(&config());
+                process.send(&Message::WorkerLink { peer: Role::Util });
+            }
+            4 => {
+                process.send(&config());
+                link(&process, Role::Edge);
+            }
+            _ => {
+                process.send(&config());
+                link(&process, Role::Chain);
+            }
+        }
+        let (success, log) = process.end();
+        assert!(!success, "{what}");
+        assert!(log.starts_with("all error rbw-chain: "), "{what}: {log}");
+    }
+}
+
+/// Nothing of a question is in the log, whatever becomes of it (`spec/06` SE-001, SE-015).
+#[test]
+fn the_log_says_nothing_of_the_questions() {
+    let node = Node::with_blocks(1);
+    let mut process = Process::of(&node);
+    let util = process.asker(Role::Util);
+    for method in [
+        "getblock",
+        "getblockheader",
+        "getrawtransaction",
+        "gettxout",
+    ] {
+        node.fake.on(method, Answer::result("{\"c0ffee\":1}"));
+    }
+    let asked = BlockHash::from_bytes([0xc0; 32]);
+    let txid = Txid::from_bytes([0xc0; 32]);
+    let output = OutPoint { txid, vout: 1 };
+    let errors = [
+        util.raw_block(&asked).unwrap_err(),
+        util.header(&asked).unwrap_err(),
+        util.raw_transaction(&txid).unwrap_err(),
+        util.transaction_block(&txid).unwrap_err(),
+        util.coins(&[output], true).unwrap_err(),
+    ];
+    for error in errors {
+        let text = error.to_string();
+        assert!(!text.contains("c0"), "{text}");
+    }
+    process.stop();
+}

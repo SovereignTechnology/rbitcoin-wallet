@@ -165,10 +165,22 @@ name = "rbw-chain"
 version = "0.0.1"
 dependencies = [
  "bitcoin_hashes",
+ "rbw-chainlink",
  "rbw-coreutil",
+ "rbw-ipc",
  "rbw-json",
  "rbw-nodelink",
  "rbw-testkit",
+]
+
+[[package]]
+name = "rbw-chainlink"
+version = "0.0.1"
+dependencies = [
+ "bitcoin_hashes",
+ "rbw-coreutil",
+ "rbw-rpc-model",
+ "rbw-worker",
 ]
 
 [[package]]
@@ -245,6 +257,7 @@ dependencies = [
 name = "rbw-launcher"
 version = "0.0.1"
 dependencies = [
+ "rbw-chain",
  "rbw-coreutil",
  "rbw-edge-core",
  "rbw-http",
@@ -260,6 +273,7 @@ name = "rbw-launcher-conformance"
 version = "0.0.1"
 dependencies = [
  "rbw-args",
+ "rbw-chain",
  "rbw-coreutil",
  "rbw-edge-conformance",
  "rbw-edge-core",
@@ -328,6 +342,7 @@ dependencies = [
 name = "rbw-util"
 version = "0.0.1"
 dependencies = [
+ "rbw-chainlink",
  "rbw-coreutil",
  "rbw-ipc",
  "rbw-json",

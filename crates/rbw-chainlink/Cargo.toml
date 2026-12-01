@@ -1,0 +1,18 @@
+[package]
+name = "rbw-chainlink"
+description = "What a process without a network asks rbw-chain about the node's chain: the questions, the answers, their bytes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Double SHA-256 for block hashes and txids, with no feature on: the hash engine needs neither `std` nor `alloc`.
+bitcoin_hashes.workspace = true
+rbw-coreutil.workspace = true
+rbw-rpc-model.workspace = true
+rbw-worker.workspace = true

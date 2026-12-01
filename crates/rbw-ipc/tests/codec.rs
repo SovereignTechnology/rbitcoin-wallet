@@ -7,9 +7,10 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use rbw_ipc::{
-    AuthEntry, CHILD_FRAME_LIMIT, Chain, DecodeError, Decoder, EdgeConfig, EncodeError, HEADER_LEN,
-    Hello, HelloMismatch, Limits, LogCategory, LogLevel, MAX_FRAME_LEN, Message, NodeLink,
-    PROTOCOL_VERSION, Problem, Role, Secret, Subnet, UtilConfig, WhitelistEntry,
+    AuthEntry, BlockHashText, CHILD_FRAME_LIMIT, Chain, ChainConfig, DecodeError, Decoder,
+    EdgeConfig, EncodeError, HEADER_LEN, Hello, HelloMismatch, Limits, LogCategory, LogLevel,
+    MAX_FRAME_LEN, Message, NodeLink, PROTOCOL_VERSION, Problem, Role, Secret, Subnet, UtilConfig,
+    WhitelistEntry,
 };
 
 /// Texts that stand for secrets in the samples. None of them, plain or as hex, may show in `{:?}`.
@@ -113,14 +114,32 @@ fn bare_config() -> EdgeConfig {
     }
 }
 
-/// At least one message of every type.
 fn full_util_config() -> UtilConfig {
     UtilConfig {
         chain: Chain::Signet,
         threads: 16,
+        tx_index: true,
     }
 }
 
+const HASH: &str = "0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206";
+
+fn tip(height: u32, initial_download: bool) -> Message {
+    Message::ChainTip {
+        hash: BlockHashText::new(HASH).unwrap(),
+        height,
+        initial_download,
+    }
+}
+
+fn chain_config(node: NodeLink) -> Message {
+    Message::ChainConfig(ChainConfig {
+        chain: Chain::Testnet4,
+        node,
+    })
+}
+
+/// At least one message of every type.
 fn samples() -> Vec<Message> {
     let mut all = vec![
         Message::Hello(Hello::new(Role::Launcher, "0.0.1+abc")),
@@ -130,7 +149,20 @@ fn samples() -> Vec<Message> {
         Message::UtilConfig(UtilConfig {
             chain: Chain::Regtest,
             threads: 0,
+            tx_index: false,
         }),
+        chain_config(NodeLink::Unix {
+            path: PathBuf::from("/run/rpc.sock"),
+        }),
+        chain_config(NodeLink::Tcp {
+            addr: addr("[::1]:8332"),
+            token_file: PathBuf::from("/node/rpc.token"),
+        }),
+        tip(0, true),
+        tip(u32::MAX, false),
+        Message::ChainWarning {
+            text: "Unknown new rules activated (versionbit 28)\n'\"%s".into(),
+        },
         Message::WorkerLink { peer: Role::Util },
         Message::WorkerLink { peer: Role::Edge },
         Message::Shutdown,
@@ -229,11 +261,30 @@ fn the_bytes_are_the_documented_ones() {
     let hello = Message::Hello(Hello::new(Role::Edge, "b1"));
     assert_eq!(
         hello.encode().unwrap(),
-        frame(br#"{"type":"hello","protocol":3,"role":"edge","build":"b1"}"#)
+        frame(br#"{"type":"hello","protocol":4,"role":"edge","build":"b1"}"#)
     );
     assert_eq!(
         Message::UtilConfig(full_util_config()).encode().unwrap(),
-        frame(br#"{"type":"util_config","chain":"signet","threads":16}"#)
+        frame(br#"{"type":"util_config","chain":"signet","threads":16,"tx_index":true}"#)
+    );
+    assert_eq!(
+        chain_config(NodeLink::Unix {
+            path: PathBuf::from("/s")
+        })
+        .encode()
+        .unwrap(),
+        frame(
+            br#"{"type":"chain_config","chain":"testnet4","node":{"kind":"unix","path":"2f73"}}"#
+        )
+    );
+    assert_eq!(
+        tip(7, false).encode().unwrap(),
+        frame(
+            format!(
+                r#"{{"type":"chain_tip","hash":"{HASH}","height":7,"initial_download":false}}"#
+            )
+            .as_bytes()
+        )
     );
     assert_eq!(
         Message::WorkerLink { peer: Role::Util }.encode().unwrap(),
@@ -474,15 +525,32 @@ fn a_missing_field_is_refused() {
         field("peer", Problem::Missing)
     );
     for (payload, name) in [
-        (r#"{"type":"util_config","threads":1,"log":[]}"#, "chain"),
         (
-            r#"{"type":"util_config","chain":"main","log":[]}"#,
+            r#"{"type":"util_config","threads":1,"tx_index":true}"#,
+            "chain",
+        ),
+        (
+            r#"{"type":"util_config","chain":"main","tx_index":true}"#,
             "threads",
         ),
         (
             r#"{"type":"util_config","chain":"main","threads":1}"#,
-            "log",
+            "tx_index",
         ),
+        (
+            r#"{"type":"chain_config","node":{"kind":"unix","path":"2f"}}"#,
+            "chain",
+        ),
+        (r#"{"type":"chain_config","chain":"main"}"#, "node"),
+        (
+            r#"{"type":"chain_config","chain":"main","node":{"kind":"unix"}}"#,
+            "path",
+        ),
+        (
+            r#"{"type":"chain_tip","height":1,"initial_download":true}"#,
+            "hash",
+        ),
+        (r#"{"type":"chain_warning"}"#, "text"),
     ] {
         assert_eq!(error_of(payload), field(name, Problem::Missing));
     }
@@ -573,10 +641,25 @@ fn a_mistyped_field_is_refused() {
         (r#"{"type":"init_error","text":1}"#, "text"),
         (r#"{"type":"warning","text":{"text":"x"}}"#, "text"),
         (r#"{"type":"worker_link","peer":4}"#, "peer"),
-        (r#"{"type":"util_config","chain":1,"threads":1}"#, "chain"),
         (
-            r#"{"type":"util_config","chain":"main","threads":"1"}"#,
+            r#"{"type":"util_config","chain":1,"threads":1,"tx_index":true}"#,
+            "chain",
+        ),
+        (
+            r#"{"type":"util_config","chain":"main","threads":"1","tx_index":true}"#,
             "threads",
+        ),
+        (
+            r#"{"type":"util_config","chain":"main","threads":1,"tx_index":1}"#,
+            "tx_index",
+        ),
+        (
+            r#"{"type":"chain_config","chain":"main","node":"2f"}"#,
+            "node",
+        ),
+        (
+            r#"{"type":"chain_tip","hash":7,"height":1,"initial_download":true}"#,
+            "hash",
         ),
     ];
     for (payload, name) in wrong {
@@ -976,4 +1059,32 @@ fn a_hello_is_checked_for_version_role_and_build() {
             .to_string()
             .is_empty()
     );
+}
+
+/// `spec/07` LA-121: what goes into an operator's command as a hash is 64 lowercase hex digits and nothing else.
+#[test]
+fn a_hash_is_64_lowercase_hex_digits() {
+    let of = |hash: &str| {
+        decode(&format!(
+            r#"{{"type":"chain_tip","hash":"{hash}","height":1,"initial_download":false}}"#
+        ))
+    };
+    assert_eq!(of(HASH).unwrap(), tip(1, false));
+    for bad in [
+        String::new(),
+        HASH[1..].to_owned(),
+        format!("{HASH}0"),
+        HASH.to_uppercase(),
+        HASH.replace('f', "g"),
+        format!("{}$(id)", &HASH[5..]),
+        format!("{} ", &HASH[1..]),
+        "\u{e9}".repeat(32),
+    ] {
+        assert_eq!(BlockHashText::new(&bad), None, "{bad}");
+        assert_eq!(
+            of(&bad).unwrap_err(),
+            field("hash", Problem::BadValue),
+            "{bad}"
+        );
+    }
 }

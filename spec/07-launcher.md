@@ -179,7 +179,8 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
   then `stop_requested` on the launcher's end, once).
 - **LA-010** Shutdown MUST run in this order: (1) run every `-shutdownnotify` command concurrently and wait for all of them;
   (2) the edge stops accepting and finishes or fails requests in flight, and then `rbw-util` is stopped, which
-  those requests may still need; (3) `rbw-walletd` flushes and closes every wallet; (4) managed mode only: the node is stopped per LA-069; (5) the launcher deletes the cookie file, if
+  those requests may still need, and after it `rbw-chain`, which `rbw-util` may; (3) `rbw-walletd` flushes and closes
+  every wallet, and only then, when there is one, is `rbw-chain` stopped; (4) managed mode only: the node is stopped per LA-069; (5) the launcher deletes the cookie file, if
   it wrote one (LA-212); (6) the pid file is removed and the locks released. The launcher MUST keep the shape
   of Core's two shutdown lines (§1.1, "Shutdown"): step (1) comes before `Shutdown in progress...`, steps (2) to
   (5) between the two lines, then the pid file is removed, then `Shutdown done` is logged. A socket directory
@@ -271,6 +272,7 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
 | `-rbwnodebin=<path>` | managed | the node binary; default `rbitcoin-node` beside the launcher executable. `PATH` is never searched |
 | `-rbwedgebin=<path>` | both | the edge binary; default `rbw-edge` beside the launcher executable (LA-209). `PATH` is never searched |
 | `-rbwutilbin=<path>` | both | the `rbw-util` binary; default `rbw-util` beside the launcher executable (LA-209). `PATH` is never searched |
+| `-rbwchainbin=<path>` | both | the `rbw-chain` binary; default `rbw-chain` beside the launcher executable (LA-209). `PATH` is never searched |
 | `-rbwnoderpcport=<port>` | managed | also open the node's TCP RPC on `127.0.0.1:<port>` for node-only clients |
 | `-rbwnode-<key>=<value>` | managed | one rbitcoin conf key from the versioned table (§4); registered only for keys the detected node version has |
 | `-rbwnoderpc=unix:<path>\|<ip>:<port>` | sidecar | where the node's RPC is |
@@ -280,8 +282,8 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
 | `-rbwforcejournal=<wallet>` | both | open this wallet although its `wallet.dat-journal` exists and is not ours, after the operator has confirmed no other program has it open (`05-wallet-file-format.md` WF-171). One wallet per use; never a default |
 | `-rbwallownetfs` | both | accept wallets on network and FUSE filesystems, where the lock test cannot see another host (`05-wallet-file-format.md` WF-174). Needed in Kata guests, whose shared directories are virtiofs |
 
-As built at steps S10, S14 and S18 of `docs/m0-plan.md`, four of these exist: `-rbwnodebin`, `-rbwnoderpcport`,
-`-rbwedgebin` and `-rbwutilbin`. All are registered hidden, so that `-help` and `-help-debug` stay Core's texts until the help has
+As built at steps S10, S14, S18 and S21 of `docs/m0-plan.md`, five of these exist: `-rbwnodebin`, `-rbwnoderpcport`,
+`-rbwedgebin`, `-rbwutilbin` and `-rbwchainbin`. All are registered hidden, so that `-help` and `-help-debug` stay Core's texts until the help has
 its `-rbw` group (LA-002; §3.9), and all follow Core's precedence like any other option (LA-020). The others are
 not registered yet: on the command line they are `Invalid parameter`, in a configuration file an unknown key
 (LA-022).
@@ -295,6 +297,7 @@ not registered yet: on the command line they are `Invalid parameter`, in a confi
   conformance build (§8). An empty or negated value is `-rbwedgebin must be the path of the rbw-edge binary`.
 - `-rbwutilbin`: found and read the same way, with the name `rbw-util`, which the conformance build uses too:
   there is one such binary. An empty or negated value is `-rbwutilbin must be the path of the rbw-util binary`.
+- `-rbwchainbin`: the same, with the name `rbw-chain`.
 - `-rbwnoderpcport`: a port from 1 to 65535, in digits only. Anything else is Core's text for a bad port,
   `Invalid port specified in -rbwnoderpcport: '<value>'` (`core:src/common/messages.cpp:150`). A negated
   option is the option left out. The address is test-bound before the node starts (LA-072).
@@ -434,7 +437,7 @@ Defaults: constants and their locations are in Appendix A. "chain" means a per-c
 | `-settings=<file>` | `settings.json` | launcher | emulated | §2 | 546 |
 | `-startupnotify=<cmd>` | unset | launcher | emulated | §7 | 548 |
 | `-shutdownnotify=<cmd>` | unset | launcher | emulated | §7, LA-010 | 549 |
-| `-txindex` | 0 | node | accepted-no-effect | the node answers `getrawtransaction` by txid with no flag and reports `txindex` in `getindexinfo` (plan, "Tx"; `rbitcoin:docs/rpc.md:179`, `:199`): it does what `1` asks already. `1`, and Core's default left alone, get no warning; an explicit `0` gets LA-041's warning (overlay `node_does = true`). That the default `0` is not honoured is not yet logged at start (D12, §3.9). With `-prune`, `1` is still Core's error (`-prune` row) | 551 |
+| `-txindex` | 0 | node | accepted-no-effect | the node answers `getrawtransaction` by txid with no flag and reports `txindex` in `getindexinfo` (plan, "Tx"; `rbitcoin:docs/rpc.md:179`, `:199`): it does what `1` asks already. The launcher tells `rbw-util` what was asked for: without `1`, `gettxoutproof` finds no transaction whose outputs are all spent, as Core does not. `1`, and Core's default left alone, get no warning; an explicit `0` gets LA-041's warning (overlay `node_does = true`). That the default `0` is not honoured is not yet logged at start (D12, §3.9). With `-prune`, `1` is still Core's error (`-prune` row) | 551 |
 | `-txospenderindex` | 0 | node | refused | until `probe:node-txospender-confirmed` shows confirmed spends are answered | 552 |
 | `-blockfilterindex=<type>` | 0 | node | mapped | `1`, an empty value or `basic` → `block_filter_index=1` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1642`); another type is Core's error `Unknown -blockfilterindex value %s.` (`core:src/init.cpp:1000-1013`). The node then serves the filters to its peers too (BIP 157) once the index has reached the tip (`rbitcoin:crates/rbitcoin-node/src/run.rs:1185-1210`), which Core does only with `-peerblockfilters=1`: without it a warning says so | 553 |
 | `-daemon` | 0 | launcher | emulated | LA-003 | 756 |
@@ -1003,8 +1006,8 @@ instead (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:146-148`).
 
 - **LA-120** Programs MUST be executed only by `rbw-launcher` (`06` SE-011, SE-012). The broker MUST be part of
   the launcher, not a separate binary. *Verified by:* `probe:no-exec-outside-launcher`.
-- **LA-121** Requests MUST reach the broker only over an inherited socketpair from `rbw-walletd` (and an internal channel
-  from the launcher's own tip and warning watchers). Messages are typed: a wallet-transaction event (txid, wallet
+- **LA-121** Requests MUST reach the broker only over an inherited socketpair from `rbw-walletd` (and what
+  `rbw-chain` reports on its control channel, `chain_tip` and `chain_warning`). Messages are typed: a wallet-transaction event (txid, wallet
   name, block hash or none, height or none), a signer call (operation, fingerprint, chain, and the PSBT,
   descriptor or account number), a load-on-startup change. A message MUST NOT carry a command string. The broker
   MUST build every command from the configured template and the typed fields after checking them: txid and hashes 64 lowercase hex, height an
@@ -1020,9 +1023,12 @@ instead (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:146-148`).
   (LA-010). Running hook processes MUST NOT be killed at shutdown, as Core leaves them. *Verified by:*
   `test/functional/feature_notifications.py`, `test/functional/feature_startupnotify.py`.
 - **LA-124** Events MUST fire as in §7.1: `-walletnotify` on the wallet process's event (when: `03b`); `-blocknotify` on
-  each new tip seen by the launcher's own watcher (`waitforblockheight` plus `getbestblockhash`, plan "Chain
-  sync"), not while the node reports initial block download; `-alertnotify` once per new string in the node's
-  `warnings`; `-startupnotify` at D16's moment, one value, the one `GetArg` picks: the
+  each block that `rbw-chain`'s watcher reports (`chain_tip`, `06` §3.1; decision D19 of `docs/m0-plan.md`), which
+  are the blocks Core runs it for, and not when the report says that the node was in its initial block download;
+  `-alertnotify` for each `chain_warning`: once per new string in the node's `warnings`, as the watcher reads them
+  after each new tip and every 30 s. A block or a warning that the watcher does not see, because the node had
+  replaced it by the next look, is not reported; `rbw-chain` looks on every new tip. On the first look there is no
+  block to report, as Core reports none at a start, and every warning is new; `-startupnotify` at D16's moment, one value, the one `GetArg` picks: the
   last on the command line, else the first in a configuration file. `-shutdownnotify` also after an init error, as
   `Interrupt` follows every failure of `AppInit` in Core (`core:src/bitcoind.cpp:286-290`), the directory lock
   included, but not after an error in the command line, the configuration files or `settings.json`. *Verified by:*
@@ -1047,7 +1053,7 @@ Core's framework is pointed at `rbw-launcher-conformance` through `BITCOIND`
 (`core:test/functional/test_framework/util.py:332-357`), with `CLIENT_NAME` in `config.ini` set to ours (D1; per
 test profile by decision D8 of `docs/m0-plan.md`, the first row below), and the stock Core `bitcoin-cli` as
 `BITCOINCLI`. An installation for a test run is one directory with the conformance launcher under the name
-`bitcoind`, the stock `rbitcoin-node` and `rbw-edge-conformance`. The rows are those of
+`bitcoind`, the stock `rbitcoin-node`, `rbw-edge-conformance`, `rbw-util` and `rbw-chain`. The rows are those of
 `conformance/conformance-mode.toml`, which says which are built. rbitcoin's own adapter is the evidence of what the node needs
 under test (`rbitcoin:scripts/core-functional/bitcoind`, `rbitcoin:docs/core-functional.md:40-104`).
 
@@ -1196,8 +1202,8 @@ SE-014, SE-015; `04-chain-sync.md` §2a). The launcher is what makes that work.
   loaded (-18 for its RPCs, absent from `listwallets`), every other wallet keeps working, and the process is not
   restarted automatically: an unexpected exit may mean a damaged file, and the next `loadwallet` runs the full
   open checks. *Verified by:* `09-conformance.md` CF-048.
-- **LA-207** Shutdown order extends LA-010: wallet processes close their wallets and exit, then `rbw-chain`, then
-  the edge, then (managed mode) the node. *Verified by:* `test/functional/feature_shutdown.py`.
+- **LA-207** Shutdown order extends LA-010: the edge, then `rbw-util`, then the wallet processes close their wallets
+  and exit, then `rbw-chain`, then (managed mode) the node. A process is stopped when nothing that asks it is left. *Verified by:* `test/functional/feature_shutdown.py`.
 - **LA-208** The number of wallet processes is bounded by a launcher option with a default high enough for
   Core's own tests; reaching it fails `loadwallet` with a documented error. *Verified by:*
   `test/functional/wallet_multiwallet.py`.
@@ -1221,16 +1227,21 @@ and the table of messages. Here: what the launcher does with it, and in which or
   error. The launcher MUST read a child with the 256 KiB limit of `06` SE-017, and MUST take a frame it cannot
   decode as the failure of that child: the channel cannot be resynchronized. *Verified by:* the launcher's spawn
   tests (steps S9 and S10 of `docs/m0-plan.md`).
-- **LA-218** **The order of the children.** The launcher MUST bring up `rbw-util` before the edge, and only once the
-  node is up: the socket pair, the process, the two hellos, `util_config`, and `worker_link` with one end of the
-  pair it makes for the two (`06` SE-023). The edge gets the other end right after its `edge_config` and binds
-  nothing before it has it, so that a client never finds the edge without its helper. From its hello on the
-  launcher watches `rbw-util` as it watches the edge; nothing but a `warning` has a place on its channel. Its end,
-  a frame that cannot be decoded and any other message are an unexpected child exit (LA-008): there is no state to
-  lose, but a fault in what handles keys is not to be papered over by a restart. A call that is with `rbw-util`
-  when it ends is answered by the edge with -1 `rbw-util has stopped`, an error of the edge's own. The bring-up of
-  both together is bounded by one time limit (LA-210). *Verified by:* the launcher's spawn tests (a binary that is
-  missing, that quits, that is another of our own; one that dies while it serves; a launcher that is killed).
+- **LA-218** **The order of the children.** The launcher MUST bring up `rbw-chain`, then `rbw-util`, then the edge,
+  and only once the node is up. Each of the first two: the socket pair, the process, the two hellos, its
+  configuration, and a `worker_link` with one end of each pair the launcher makes for it and another child (`06`
+  SE-023): `rbw-chain` and `rbw-util` have one, `rbw-util` and the edge the other. The edge gets its end right after
+  its `edge_config` and binds nothing before it has it, so that a client never finds the edge without its helper.
+  From its hello on the launcher watches each as it watches the edge; nothing but a `warning` has a place on the
+  channel of `rbw-util`, and on that of `rbw-chain` nothing but that, `chain_tip` and `chain_warning`. Before the
+  edge serves, the launcher does not read what `rbw-chain` reports; it runs the commands for it afterwards, in order.
+  The end of either, a frame that cannot be decoded and any other message are an unexpected child exit (LA-008):
+  there is no state to lose, but a fault in what handles keys is not to be papered over by a restart, and a watcher
+  that is gone would be missed by nobody. A call that is with `rbw-util` when it ends is answered by the edge with -1
+  `rbw-util has stopped`, an error of the edge's own, and a question that is with `rbw-chain` when that ends is -1
+  `rbw-chain has stopped` to the caller. The bring-up of all three together is bounded by one time limit (LA-210).
+  *Verified by:* the launcher's spawn tests (a binary that is missing, that quits, that is another of our own; one
+  that dies while it serves; a launcher that is killed).
 - **LA-211** The edge is brought up in this order (`node_serving` comes only after `listeners_bound`, and again
   each time the node starts to serve: LA-067): (1) the health address is known: in managed mode the node
   has been started and its `run/health.addr` has appeared (LA-064, LA-067), in sidecar mode it is
@@ -1310,6 +1321,8 @@ and the table of messages. Here: what the launcher does with it, and in which or
   sent a whole request, and exits. The launcher MUST NOT take the edge for hung before that time is over; step
   (2) of LA-010 lasts as long. `rbw-util` after `shutdown` reads no further call, answers those it runs and exits;
   its exit status follows the same rules, but that a `shutdown` before its configuration is complete is status 0.
+  `rbw-chain` does the same, and ends its calls at the node: a question that waits for one is answered that the
+  process stops.
   The edge's exit status is 0 after `shutdown`, and after the end of the control
   channel while it was serving, which to the edge means that the launcher is gone (`06` SE-018). It is 1 when
   start-up failed, after `init_error`; when the launcher's `hello` was not acceptable, or the channel ended or
@@ -1326,8 +1339,8 @@ and the table of messages. Here: what the launcher does with it, and in which or
   That value differs between commits, is the same in every binary of one build, and leaves the build reproducible
   (`06` SE-064), which a time stamp or a random value would not. *Verified by:* the launcher's spawn tests.
 
-**Settled at step S18.** A child needs socket pairs to other children: the edge with `rbw-util`; later `rbw-util`
-with `rbw-chain`, and from M1 each wallet process with the edge and with `rbw-chain` (`06` SE-011, LA-204). They
+**Settled at step S18.** A child needs socket pairs to other children: the edge with `rbw-util`; since step S21
+`rbw-util` with `rbw-chain`; and from M1 each wallet process with the edge and with `rbw-chain` (`06` SE-011, LA-204). They
 are handed over on the control channel, as `06` SE-023 says. The other way that was considered, adopting inherited
 descriptors by their numbers in one crate in which `unsafe` is allowed, would have amended `06` SE-016 and could
 not reach a process that already runs.

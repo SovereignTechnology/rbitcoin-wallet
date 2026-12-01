@@ -1,5 +1,5 @@
 //! A process of our own that the launcher starts and talks to over a control channel (`spec/07-launcher.md`
-//! section 10b, LA-209 to LA-216): the edge and `rbw-util`. How a child is started, watched and stopped is
+//! section 10b, LA-209 to LA-216): the edge, `rbw-util` and `rbw-chain`. How a child is started, watched and stopped is
 //! here; what is said to it in between is the module [`edge`](crate::edge)'s.
 
 use std::io::{self, BufRead, BufReader, Read};

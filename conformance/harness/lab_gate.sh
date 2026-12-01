@@ -9,8 +9,8 @@
 #   - Bitcoin Core's release (for the stock bitcoin-cli) and its test tree, fetched by pin;
 #   - the stock node, built from source at the pinned commit (build_node.sh);
 #   - our conformance binaries, built here in release mode: the launcher is installed as `bitcoind`, with the
-#     edge, `rbw-util` (the product's: it has no conformance build) and the node beside it, which is where the
-#     launcher looks for them.
+#     edge, `rbw-util` and `rbw-chain` (the product's: they have no conformance build) and the node beside it, which
+#     is where the launcher looks for them.
 # Runs ONLY in a throwaway VM with network (kata-run --net). Prints the summary between marker lines.
 set -euo pipefail
 gate="${1:?usage: lab_gate.sh <gate> [work dir] [test name...]}"
@@ -27,12 +27,13 @@ bash "${here}/build_node.sh" "${work}"
 
 echo "== building our conformance binaries"
 ( cd "${root}" && CARGO_TARGET_DIR="${work}/target" cargo build --locked --release \
-    -p rbw-launcher-conformance -p rbw-edge-conformance -p rbw-util 2>&1 | tail -2 )
+    -p rbw-launcher-conformance -p rbw-edge-conformance -p rbw-util -p rbw-chain 2>&1 | tail -2 )
 bin="${work}/bin"
 rm -rf "${bin}" && mkdir -p "${bin}"
 cp "${work}/target/release/rbw-launcher-conformance" "${bin}/bitcoind"
 cp "${work}/target/release/rbw-edge-conformance" "${bin}/rbw-edge-conformance"
 cp "${work}/target/release/rbw-util" "${bin}/rbw-util"
+cp "${work}/target/release/rbw-chain" "${bin}/rbw-chain"
 cp "${work}/node/rbitcoin-node" "${bin}/rbitcoin-node"
 for tool in bitcoin-cli bitcoin-tx bitcoin-util; do
     cp "${work}/core-release/bin/${tool}" "${bin}/${tool}"
@@ -41,7 +42,7 @@ done
 # profiles with client = "core" the runner writes the file beside the launcher that makes it print that name.
 name="$("${bin}/bitcoind" -version | head -1 | sed 's/ daemon version .*//')"
 echo "client name: ${name}"
-( cd "${bin}" && sha256sum bitcoind rbw-edge-conformance rbw-util rbitcoin-node bitcoin-cli | cut -c1-80 )
+( cd "${bin}" && sha256sum bitcoind rbw-edge-conformance rbw-util rbw-chain rbitcoin-node bitcoin-cli | cut -c1-80 )
 
 select=(--gate "${gate}")
 label="ours-${gate}-on-v32_1"

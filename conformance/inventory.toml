@@ -1936,7 +1936,7 @@ same = false
 status = "skip"
 reason = "not-yet"
 gate = "G-b"
-note = "`gettxoutproof` and `verifytxoutproof` (S21)"
+note = "`gettxoutproof` and `verifytxoutproof` are built (S21); not yet run"
 
 [[test]]
 name = "rpc_uptime.py"

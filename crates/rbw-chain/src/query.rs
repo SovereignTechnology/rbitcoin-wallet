@@ -5,16 +5,14 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use rbw_chainlink::{BlockHash, Coin, Header, OutPoint, RawBlock, RawTransaction, Txid, txid_of};
 use rbw_coreutil::{is_hex, parse_fixed_point, try_parse_hex};
 use rbw_json::{VType, Value};
 use rbw_nodelink::{LinkError, NodeError, NodeLink, Params, Request, Urgency};
 
-use crate::block::{Coin, RawBlock, RawTransaction};
 use crate::cache::BlockCache;
 use crate::error::ChainError;
-use crate::hash::{BlockHash, OutPoint, Txid};
-use crate::header::Header;
-use crate::tx::txid_of;
+use crate::header::read_header;
 
 /// Core's `MAX_MONEY` in satoshis (`core:src/consensus/amount.h:26`).
 const MAX_MONEY: i64 = 2_100_000_000_000_000;
@@ -152,9 +150,31 @@ fn header_result(
     hash: &BlockHash,
 ) -> Result<Option<Header>, ChainError> {
     match answer {
-        Ok(json) => Header::read("getblockheader", &json, hash).map(Some),
+        Ok(json) => read_header("getblockheader", &json, hash).map(Some),
         Err(error) => absent(LinkError::Node(error).into(), INVALID_ADDRESS_OR_KEY),
     }
+}
+
+fn coin_request(output: &OutPoint, include_mempool: bool) -> Request {
+    Request::read(
+        "gettxout",
+        Params::new()
+            .text(&output.txid.to_hex())
+            .int(i64::from(output.vout))
+            .flag(include_mempool),
+    )
+}
+
+/// A coin, or that there is no such unspent output.
+fn coin_result(json: &[u8]) -> Result<Option<Coin>, ChainError> {
+    const METHOD: &str = "gettxout";
+    let value = value_of(METHOD, json)?;
+    if value.is_null() {
+        return Ok(None);
+    }
+    coin_of(&value)
+        .map(Some)
+        .ok_or(ChainError::Malformed(METHOD))
 }
 
 fn hash_request(height: u32) -> Request {
@@ -347,18 +367,31 @@ impl Chain {
         include_mempool: bool,
         urgency: Urgency,
     ) -> Result<Option<Coin>, ChainError> {
-        const METHOD: &str = "gettxout";
-        let params = Params::new()
-            .text(&output.txid.to_hex())
-            .int(i64::from(output.vout))
-            .flag(include_mempool);
-        let value = value_of(METHOD, &self.call(&Request::read(METHOD, params), urgency)?)?;
-        if value.is_null() {
-            return Ok(None);
+        coin_result(&self.call(&coin_request(output, include_mempool), urgency)?)
+    }
+
+    /// Many of them in one request, at most [`rbw_nodelink::Limits::batch_max`].
+    pub fn coins(
+        &self,
+        outputs: &[OutPoint],
+        include_mempool: bool,
+        urgency: Urgency,
+    ) -> Result<Vec<Option<Coin>>, ChainError> {
+        if outputs.is_empty() {
+            return Ok(Vec::new());
         }
-        coin_of(&value)
-            .map(Some)
-            .ok_or(ChainError::Malformed(METHOD))
+        let requests: Vec<Request> = outputs
+            .iter()
+            .map(|output| coin_request(output, include_mempool))
+            .collect();
+        self.link
+            .batch(&requests, urgency)?
+            .into_iter()
+            .map(|answer| match answer {
+                Ok(json) => coin_result(&json),
+                Err(error) => Err(LinkError::Node(error).into()),
+            })
+            .collect()
     }
 
     /// A transaction of the mempool or the chain (`getrawtransaction` with verbosity 0). `None` when the
@@ -379,9 +412,40 @@ impl Chain {
         let bytes = hex_result(METHOD, &json)?;
         match txid_of(&bytes) {
             None => Err(ChainError::Malformed(METHOD)),
-            Some(got) if got == *txid => Ok(Some(RawTransaction { txid: got, bytes })),
-            Some(_) => Err(ChainError::WrongHash(METHOD)),
+            Some(_) => RawTransaction::checked(bytes, txid)
+                .map(Some)
+                .ok_or(ChainError::WrongHash(METHOD)),
         }
+    }
+
+    /// The block of the active chain that holds a transaction (`getrawtransaction` with verbosity 1). `None` when
+    /// the node has no such transaction or has it in the mempool alone.
+    pub fn transaction_block(
+        &self,
+        txid: &Txid,
+        urgency: Urgency,
+    ) -> Result<Option<BlockHash>, ChainError> {
+        const METHOD: &str = "getrawtransaction";
+        let request = Request::read(METHOD, Params::new().text(&txid.to_hex()).int(1));
+        let json = match self.call(&request, urgency) {
+            Ok(json) => json,
+            Err(error) => return absent(error, INVALID_ADDRESS_OR_KEY),
+        };
+        let value = value_of(METHOD, &json)?;
+        let malformed = ChainError::Malformed(METHOD);
+        if value.find_value("txid").get_str().ok() != Some(txid.to_hex().as_str()) {
+            return Err(ChainError::WrongHash(METHOD));
+        }
+        let block = value.find_value("blockhash");
+        if block.is_null() {
+            return Ok(None);
+        }
+        block
+            .get_str()
+            .ok()
+            .and_then(BlockHash::from_hex)
+            .map(Some)
+            .ok_or(malformed)
     }
 
     /// Waits until the tip is at `height` or above, for `wait` at most, and gives the tip there is then

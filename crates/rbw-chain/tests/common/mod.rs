@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -95,6 +96,10 @@ pub struct State {
     pub forgotten: Vec<String>,
     /// Raw transactions by txid, in hex.
     pub transactions: HashMap<String, String>,
+    /// The blocks of the transactions that are in one.
+    pub blocks_of: HashMap<String, String>,
+    /// Unspent outputs, with their values as the node writes them.
+    pub coins: HashMap<(String, u32), String>,
     /// The test is over: no more waiting.
     closing: bool,
     /// Run once before the n-th call of a method is answered.
@@ -335,6 +340,21 @@ impl FakeChain {
         }
     }
 
+    /// The unspent outputs the test named.
+    fn coin(&self, params: &Value) -> Answer {
+        let txid = params.at(0).get_str().unwrap().to_owned();
+        let vout = params.at(1).get_int::<u32>().unwrap();
+        let state = self.lock();
+        match state.coins.get(&(txid, vout)) {
+            Some(value) => Answer::result(format!(
+                "{{\"bestblock\":\"{}\",\"coinbase\":false,\"confirmations\":1,\
+                 \"scriptPubKey\":{{\"hex\":\"51\"}},\"value\":{value}}}",
+                state.active.last().unwrap()
+            )),
+            None => Answer::result("null"),
+        }
+    }
+
     fn answer(&self, call: &Call<'_>) -> Answer {
         self.run_hooks(call.method);
         let params = Value::read(call.params).unwrap();
@@ -351,9 +371,19 @@ impl FakeChain {
             "getblock" => self.raw_block(&params),
             "getblockchaininfo" => self.info(),
             "waitforblockheight" => self.wait(&params),
+            "gettxout" => self.coin(&params),
             "getrawtransaction" => {
                 let txid = params.at(0).get_str().unwrap();
-                match self.lock().transactions.get(txid) {
+                let verbose = params.at(1).get_int::<i64>().unwrap() == 1;
+                let state = self.lock();
+                match state.transactions.get(txid) {
+                    Some(_) if verbose => {
+                        let block = match state.blocks_of.get(txid) {
+                            Some(hash) => format!(",\"blockhash\":\"{hash}\""),
+                            None => String::new(),
+                        };
+                        Answer::result(format!("{{\"txid\":\"{txid}\"{block}}}"))
+                    }
                     Some(raw) => Answer::result(format!("\"{raw}\"")),
                     None => Answer::error(
                         -5,
@@ -399,6 +429,8 @@ impl Node {
                 refused: HashMap::new(),
                 forgotten: Vec::new(),
                 transactions: HashMap::new(),
+                blocks_of: HashMap::new(),
+                coins: HashMap::new(),
                 closing: false,
                 hooks: Vec::new(),
             })),
@@ -416,8 +448,12 @@ impl Node {
         Chain::new(self.link())
     }
 
+    pub fn socket(&self) -> PathBuf {
+        self.dir.join("rpc.sock")
+    }
+
     pub fn link(&self) -> NodeLink {
-        NodeLink::new(Target::Unix(self.dir.join("rpc.sock")), limits())
+        NodeLink::new(Target::Unix(self.socket()), limits())
     }
 
     /// The methods of the requests since the last look; `batch` for an array.

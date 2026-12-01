@@ -19,7 +19,7 @@ use crate::wire::{self, Fields, Obj, display_value, path_value};
 /// The version of this protocol: the frame, the set of messages and their fields. A change to any of
 /// them raises it. [`Message::Hello`] is the exception: its encoding never changes, so that two builds
 /// can always tell each other apart.
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// Which program a process is (`docs/m0-plan.md` section 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -341,6 +341,37 @@ pub struct UtilConfig {
     /// How many calls run at once: the edge's [`Limits::rpc_threads`], which is as many as it can
     /// have waiting.
     pub threads: u32,
+    /// `-txindex`: whether a transaction is found by its id alone when none of its outputs is unspent.
+    /// The node finds it either way; Core does not without the option (`core:src/rpc/txoutproof.cpp:83-95`).
+    pub tx_index: bool,
+}
+
+/// Everything `rbw-chain` is told at start. It reads no option or environment variable, and no file but
+/// the one the node link names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChainConfig {
+    /// The chain the launcher runs: the one the node has to be of.
+    pub chain: Chain,
+    /// Where the node's RPC is.
+    pub node: NodeLink,
+}
+
+/// A block's hash as text: 64 lowercase hex digits, and nothing else can be one. What the launcher puts
+/// into an operator's command comes out of this type (`spec/07` LA-121).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockHashText(String);
+
+impl BlockHashText {
+    /// `text`, if it is a hash.
+    pub fn new(text: &str) -> Option<Self> {
+        let digit = |c: u8| matches!(c, b'0'..=b'9' | b'a'..=b'f');
+        (text.len() == 64 && text.bytes().all(digit)).then(|| Self(text.to_owned()))
+    }
+
+    /// The text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 /// One message on the control channel between the launcher and a process it started.
@@ -361,12 +392,17 @@ pub enum Message {
     /// **Launcher to util**, once, right after the hellos. The util process serves the calls that
     /// come on its [`Message::WorkerLink`]; it has nothing to answer here.
     UtilConfig(UtilConfig),
+    /// **Launcher to chain**, once, right after the hellos. The chain process follows the node from
+    /// then on and answers the questions that come on each [`Message::WorkerLink`]; it has nothing to
+    /// answer here.
+    ChainConfig(ChainConfig),
     /// **Launcher to a child**, with a descriptor: the child's end of a socket pair whose other end
     /// the launcher hands to `peer` in the same way. Sent with
     /// [`write_worker_link`](crate::write_worker_link) and read with
     /// [`LinkReader`](crate::LinkReader), never without its descriptor. The edge gets the one to
     /// util right after [`Message::EdgeConfig`] and binds nothing before it has it; util gets the one
-    /// to the edge right after [`Message::UtilConfig`].
+    /// to the edge right after [`Message::UtilConfig`], and then the one to chain; chain gets one for
+    /// each process that asks it, at any time after [`Message::ChainConfig`].
     WorkerLink {
         /// The program at the other end.
         peer: Role,
@@ -399,6 +435,24 @@ pub enum Message {
     /// **Edge to launcher**: a client called `stop`, and the reply is written. The launcher starts
     /// its shutdown (`spec/07-launcher.md` LA-009, LA-010) and will send [`Message::Shutdown`].
     StopRequested,
+    /// **Chain to launcher**: a new tip, one for each block Core runs `-blocknotify` for
+    /// (`core:src/validation.cpp:3435`). The launcher runs the command, if there is one.
+    ChainTip {
+        /// The block.
+        hash: BlockHashText,
+        /// Its height.
+        height: u32,
+        /// Whether the node was in its initial block download, when the command is not run
+        /// (`core:src/init.cpp:2088`).
+        initial_download: bool,
+    },
+    /// **Chain to launcher**: a warning the node has and did not have when it was asked before
+    /// (`core:src/node/kernel_notifications.cpp:79-84`). The launcher runs `-alertnotify`, if there is
+    /// one.
+    ChainWarning {
+        /// The node's text.
+        text: String,
+    },
     /// **Child to launcher**: a warning. The launcher writes it to `debug.log` as a warning line;
     /// nothing goes to its stderr (LA-007). Ordinary log lines do not travel here: they are the
     /// child's stderr.
@@ -410,16 +464,19 @@ pub enum Message {
 
 impl Message {
     /// The `type` tag of every message, in the order of the variants.
-    pub const TAGS: [&'static str; 10] = [
+    pub const TAGS: [&'static str; 13] = [
         "hello",
         "edge_config",
         "util_config",
+        "chain_config",
         "worker_link",
         "shutdown",
         "listeners_bound",
         "init_error",
         "node_serving",
         "stop_requested",
+        "chain_tip",
+        "chain_warning",
         "warning",
     ];
 
@@ -429,12 +486,15 @@ impl Message {
             Self::Hello(_) => "hello",
             Self::EdgeConfig(_) => "edge_config",
             Self::UtilConfig(_) => "util_config",
+            Self::ChainConfig(_) => "chain_config",
             Self::WorkerLink { .. } => "worker_link",
             Self::Shutdown => "shutdown",
             Self::ListenersBound { .. } => "listeners_bound",
             Self::InitError { .. } => "init_error",
             Self::NodeServing => "node_serving",
             Self::StopRequested => "stop_requested",
+            Self::ChainTip { .. } => "chain_tip",
+            Self::ChainWarning { .. } => "chain_warning",
             Self::Warning { .. } => "warning",
         }
     }
@@ -465,11 +525,25 @@ impl Message {
             Self::EdgeConfig(config) => edge_config_fields(obj, config),
             Self::UtilConfig(config) => obj
                 .text("chain", config.chain.name())
-                .uint("threads", config.threads),
+                .uint("threads", config.threads)
+                .flag("tx_index", config.tx_index),
+            Self::ChainConfig(config) => obj
+                .text("chain", config.chain.name())
+                .put("node", node_link_value(&config.node)),
             Self::WorkerLink { peer } => obj.text("peer", peer.name()),
             Self::Shutdown | Self::NodeServing | Self::StopRequested => obj,
             Self::ListenersBound { addrs } => obj.list("addrs", addrs, display_value),
-            Self::InitError { text } | Self::Warning { text } => obj.text("text", text),
+            Self::ChainTip {
+                hash,
+                height,
+                initial_download,
+            } => obj
+                .text("hash", hash.as_str())
+                .uint("height", *height)
+                .flag("initial_download", *initial_download),
+            Self::InitError { text } | Self::ChainWarning { text } | Self::Warning { text } => {
+                obj.text("text", text)
+            }
         }
         .done()
     }
@@ -493,6 +567,11 @@ impl Message {
             "util_config" => Self::UtilConfig(UtilConfig {
                 chain: f.parsed("chain", Chain::parse)?,
                 threads: f.uint("threads")?,
+                tx_index: f.flag("tx_index")?,
+            }),
+            "chain_config" => Self::ChainConfig(ChainConfig {
+                chain: f.parsed("chain", Chain::parse)?,
+                node: read_node_link(&mut f)?,
             }),
             "worker_link" => Self::WorkerLink {
                 peer: f.parsed("peer", Role::parse)?,
@@ -506,6 +585,14 @@ impl Message {
             },
             "node_serving" => Self::NodeServing,
             "stop_requested" => Self::StopRequested,
+            "chain_tip" => Self::ChainTip {
+                hash: f.parsed("hash", BlockHashText::new)?,
+                height: f.uint("height")?,
+                initial_download: f.flag("initial_download")?,
+            },
+            "chain_warning" => Self::ChainWarning {
+                text: f.text("text")?,
+            },
             "warning" => Self::Warning {
                 text: f.text("text")?,
             },
@@ -544,9 +631,8 @@ fn secret_value(secret: &Secret) -> Value {
     Value::str(wire::hex(secret.expose()))
 }
 
-fn edge_config_fields(obj: Obj, config: &EdgeConfig) -> Obj {
-    let limits = &config.limits;
-    let node = match &config.node {
+fn node_link_value(node: &NodeLink) -> Value {
+    match node {
         NodeLink::Unix { path } => Obj::new()
             .text("kind", "unix")
             .put("path", path_value(path)),
@@ -554,7 +640,28 @@ fn edge_config_fields(obj: Obj, config: &EdgeConfig) -> Obj {
             .text("kind", "tcp")
             .put("addr", display_value(addr))
             .put("token_file", path_value(token_file)),
+    }
+    .done()
+}
+
+fn read_node_link(f: &mut Fields<'_>) -> Result<NodeLink, DecodeError> {
+    let mut n = f.object("node")?;
+    let node = match n.text("kind")?.as_str() {
+        "unix" => NodeLink::Unix {
+            path: n.path("path")?,
+        },
+        "tcp" => NodeLink::Tcp {
+            addr: n.parsed("addr", |text| text.parse().ok())?,
+            token_file: n.path("token_file")?,
+        },
+        _ => return Err(DecodeError::field("kind", Problem::BadValue)),
     };
+    n.finish()?;
+    Ok(node)
+}
+
+fn edge_config_fields(obj: Obj, config: &EdgeConfig) -> Obj {
+    let limits = &config.limits;
     obj.text("chain", config.chain.name())
         .text("client_name", &config.client_name)
         .list("binds", &config.binds, display_value)
@@ -593,7 +700,7 @@ fn edge_config_fields(obj: Obj, config: &EdgeConfig) -> Obj {
                 .uint("rpc_max_connections", limits.rpc_max_connections)
                 .done(),
         )
-        .put("node", node.done())
+        .put("node", node_link_value(&config.node))
         .put(
             "node_health",
             config
@@ -657,18 +764,7 @@ fn read_edge_config(f: &mut Fields<'_>) -> Result<EdgeConfig, DecodeError> {
     };
     l.finish()?;
 
-    let mut n = f.object("node")?;
-    let node = match n.text("kind")?.as_str() {
-        "unix" => NodeLink::Unix {
-            path: n.path("path")?,
-        },
-        "tcp" => NodeLink::Tcp {
-            addr: n.parsed("addr", |text| text.parse().ok())?,
-            token_file: n.path("token_file")?,
-        },
-        _ => return Err(DecodeError::field("kind", Problem::BadValue)),
-    };
-    n.finish()?;
+    let node = read_node_link(f)?;
 
     let node_health = f.opt("node_health", socket_addr)?;
     let util = f.flag("util")?;

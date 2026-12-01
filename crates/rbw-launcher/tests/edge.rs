@@ -12,6 +12,8 @@ mod build {
     pub const LAUNCHER: &str = env!("CARGO_BIN_EXE_rbw-launcher");
     /// The example of this package that is the edge's `main`.
     pub const EDGE_EXAMPLE: &str = "rbw-launcher-edge";
+    /// The example of this package that is `rbw-chain`'s `main`.
+    pub const CHAIN_EXAMPLE: &str = "rbw-launcher-chain";
     /// The example of this package that is `rbw-util`'s `main`.
     pub const UTIL_EXAMPLE: &str = "rbw-launcher-util";
     /// The edge's file name beside the launcher (LA-209).

@@ -22,7 +22,8 @@ use crate::reply::ReplyStyle;
 /// the fake's own; the real node has no such file.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct NodeScript {
-    /// Canned answers by method. A closure cannot cross a process boundary, so these are all there
+    /// Canned answers by method; a method that is named several times answers with one after the other,
+    /// and with its last from then on. A closure cannot cross a process boundary, so these are all there
     /// is; a method without one answers as an unscripted [`FakeNode`](crate::FakeNode), except
     /// `getblockchaininfo`, which answers with the conf file's chain.
     pub methods: Vec<(String, Answer)>,
@@ -151,7 +152,7 @@ impl NodeScript {
     /// The script's file name in the node's datadir.
     pub const FILE_NAME: &'static str = "fake-node.json";
 
-    /// Adds a canned answer.
+    /// Adds a canned answer: the method's next, when it has some already.
     #[must_use]
     pub fn on(mut self, method: &str, answer: Answer) -> Self {
         self.methods.push((method.to_owned(), answer));

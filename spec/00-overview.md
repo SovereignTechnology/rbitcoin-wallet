@@ -154,7 +154,7 @@ stay in the contract because Core's own tests and Bitcoin-Qt parity need them; t
    |    own folder: wallet file, engine, keys, signing.
    |    no network, never listens, never runs a program.
    |   rbw-util is one more process of that kind, without a wallet and without a folder: it answers
-   |    the RPCs that need keys, addresses or descriptors and no wallet.
+   |    the RPCs that need keys, addresses, descriptors or blocks and no wallet.
 +--v-------------------------------------------------------------------------------------+
 | rbw-launcher: parent of all. Core flags, bitcoin.conf, settings.json. Starts the node  |
 | (managed) or attaches to one (sidecar). Starts and stops one wallet process per wallet.|
@@ -166,7 +166,7 @@ stay in the contract because Core's own tests and Bitcoin-Qt parity need them; t
 |---|---|---|
 | `rbw-edge` | listening sockets, RPC credentials of clients, a node link for proxied calls, one socket to `rbw-util` and one to each loaded wallet's process | wallet data, descriptors, addresses, keys |
 | `rbw-chain` | the node link used to follow the chain; a cache of recent blocks, filters and mempool transactions | wallet data, descriptors, scripts, keys. It learns only the outpoints, txids and block ranges wallet processes ask about |
-| `rbw-util` | the parameters of the call in progress, a private key among them when the method takes one | a network socket of any kind; a file; a listening socket; an external command; anything from one call to the next |
+| `rbw-util` | the parameters of the call in progress, a private key among them when the method takes one; one socket to `rbw-edge` and one to `rbw-chain`, which it asks for blocks and coins | a network socket of any kind; a file; a listening socket; an external command; anything from one call to the next |
 | `rbw-walletd`, one per loaded wallet | that wallet's files, its engine, its key material | a network socket of any kind; a file outside its own wallet folder; a listening socket; an external command |
 | `rbw-launcher` | configuration, child processes, the node's conf file in managed mode, wallet names and paths, `settings.json` | parses the parameters of wallet methods; holds keys |
 | `rbw-gui` | RPC credentials, a passphrase in transit | keys; wallet files; a private interface to the wallet |

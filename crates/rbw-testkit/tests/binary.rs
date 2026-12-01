@@ -458,6 +458,8 @@ fn a_script_sets_answers_faults_health_and_how_it_exits_on_the_stop_file() {
         ..NodeScript::default()
     }
     .on("getblockcount", Answer::result("  42 "))
+    .on("getdifficulty", Answer::result("1"))
+    .on("getdifficulty", Answer::result("2"))
     .on("getbestblockhash", Answer::error(-5, "no \"tip\""))
     .on(
         "slow",
@@ -489,6 +491,13 @@ fn a_script_sets_answers_faults_health_and_how_it_exits_on_the_stop_file() {
         reply.body,
         b"{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-5,\"message\":\"no \\\"tip\\\"\"},\"id\":1}\n"
     );
+    // One answer after the other, and the last from then on.
+    for difficulty in ["1", "2", "2"] {
+        assert_eq!(
+            String::from_utf8(rpc(&socket, "getdifficulty").body).unwrap(),
+            format!("{{\"jsonrpc\":\"2.0\",\"result\":{difficulty},\"id\":1}}\n")
+        );
+    }
     let start = Instant::now();
     assert_eq!(rpc(&socket, "slow").status, 200);
     assert!(start.elapsed() >= Duration::from_millis(100));

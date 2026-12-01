@@ -2,8 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::block::RawBlock;
-use crate::hash::BlockHash;
+use rbw_chainlink::{BlockHash, RawBlock};
 
 /// What an entry costs beside its block: the keys and links of the two maps, roughly.
 const OVERHEAD: usize = 256;
@@ -87,8 +86,7 @@ impl BlockCache {
 #[cfg(test)]
 mod tests {
     use super::{BlockCache, OVERHEAD};
-    use crate::block::RawBlock;
-    use crate::hash::{BlockHash, sha256d};
+    use rbw_chainlink::{BlockHash, RawBlock, sha256d};
 
     fn block(seed: u8, len: usize) -> RawBlock {
         let bytes = vec![seed; len];

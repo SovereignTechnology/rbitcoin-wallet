@@ -1,5 +1,6 @@
 //! The fake `rbitcoin-node` as a process: everything `src/bin/rbitcoin-node.rs` does.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
@@ -615,8 +616,21 @@ fn run(args: &[OsString], terminate: &AtomicUsize) -> Result<u8, Exit> {
             node.keep_socket_file();
             node.set_reply_style(script.reply_style);
             node.on("getblockchaininfo", Answer::result(info.clone()));
+            let mut answers: BTreeMap<&str, Vec<Answer>> = BTreeMap::new();
             for (method, answer) in &script.methods {
-                node.on(method, answer.clone());
+                answers.entry(method).or_default().push(answer.clone());
+            }
+            for (method, answers) in answers {
+                let calls = AtomicUsize::new(0);
+                node.on_call(method, move |_| {
+                    let call = calls.fetch_add(1, Ordering::SeqCst);
+                    let last = answers.len().saturating_sub(1);
+                    // Never absent: a method is here with at least one answer.
+                    answers
+                        .get(call.min(last))
+                        .cloned()
+                        .unwrap_or_else(|| Answer::error(-1, "no answer"))
+                });
             }
             for (fault, requests) in &script.faults {
                 node.inject(fault.clone(), *requests);

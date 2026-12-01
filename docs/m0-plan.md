@@ -89,7 +89,7 @@ Three gates. Each step is one merge request of at most about 1,500 hand-written 
 | S20 | C | `rbw-descriptor`, `rbw-util` | checksum, the simple descriptor forms, `createmultisig`, `deriveaddresses` (slice) | matching `descriptor_tests.cpp` cases |
 | S21 | E | `rbw-util`, `rbw-chain` | `scantxoutset` by block scan, `gettxoutproof`, `verifytxoutproof`, `syncwithvalidationinterfacequeue` | `pmt_tests`, `merkleblock_tests` vectors |
 | S22 | L | `rbw-launcher` | the remaining option dispositions and Core's value checks | one test per refused and mapped row |
-| S23 | L | launcher, conformance bin | `-startupnotify`, `-shutdownnotify` (built), `-alertnotify`; signet magic line; node-log mapper | Core's substitution bytes; all map rules compile |
+| S23 | L | launcher, conformance bin | `-startupnotify`, `-shutdownnotify`, `-blocknotify`, `-alertnotify` (built); signet magic line; node-log mapper | Core's substitution bytes; all map rules compile |
 | S24 | E | edge, conformance bin | `/rest/` pass-through, `/progress` text for `-28`, relay-ready hold | fake node |
 | S25 | L | launcher | sidecar mode | fake node on TCP with a token file |
 | S26 | H | harness | transparency classification, the node-pin tree, expected-fail mode, conformance-mode table check | gate run |
@@ -913,18 +913,17 @@ real node or Core's test framework.)
   (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:354-401`), so in a reorg it can be another block's.
 - `Tip` is sent for the blocks Core runs `-blocknotify` for (`TipChange::notified`), with the node's initial block
   download flag beside it, since Core runs nothing then; `Warning` for a warning that was not among the ones read
-  before. The command, the quoting and `SanitizeString` are the launcher's. The launcher does not use any of it yet.
+  before. The command, the quoting and `SanitizeString` are the launcher's (S21).
 - `rbw-testkit`: the fake node takes a cookie beside the token (`set_cookie`) and can end every open connection
   (`close_connections`), which with `close_listener` and `reopen_listener` is a node that goes away and comes back.
-- Not built here: the `rbw-chain` process and what it says on the control channel (D22), the mempool (`spec/04`
+- Not built here: the `rbw-chain` process and what it says on the control channel (D22; S21 has both), the mempool (`spec/04`
   section 6), the barrier (section 7), block filters, the locator of CS-024, a check of a block's merkle root, one
   fetch for several callers of the same block, and the sharing of the edge's `link.rs` with this crate (its retry code
   is written twice). CS-002 is the genesis block and the chain's name, which two custom signets share.
 - Numbers of ours, in `Limits`, `WatchLimits` and `CACHE_LIMIT`: the long poll waits 2 s (the spec's short timer),
   warnings are read after each new tip and every 30 s, a look that follows one that went well ends after 10 s, the
   cache holds 64 MiB, and the reply time and size limits are the edge's.
-- Not run: the real `rbitcoin-node` (the fake stands in for it, and answers as the pinned source reads). Nothing here
-  is linked into a binary.
+- Not run: the real `rbitcoin-node` (the fake stands in for it, and answers as the pinned source reads).
 
 **S19, library half (`rbw-keys`).**
 
@@ -997,5 +996,28 @@ real node or Core's test framework.)
 - `-shutdownnotify` also runs after an init error, as in Core, where `main` calls `Interrupt` after every failure of
   `AppInit`: a second launcher on a locked data directory runs the command too. `start.rs` is split at that point
   (`app_init`).
-- Not built: `-alertnotify` and `-blocknotify` (they need `rbw-chain`'s watcher in a process), the signet magic line,
-  the node-log mapper. Not run: `feature_startupnotify.py`.
+- Not built: the signet magic line, the node-log mapper. Not run: `feature_startupnotify.py`.
+
+**S21, without `scantxoutset`; S23, `-blocknotify` and `-alertnotify`.** Written and linted, not yet run in the gate.
+
+- `rbw-chain` is a process now (`crates/rbw-chain/src/process.rs`): its configuration is the chain and the node link
+  (`chain_config`), the watcher runs on a thread of its own and reports on the control channel (`chain_tip`,
+  `chain_warning`), and each `worker_link` is a process that asks. Protocol 4.
+- The questions (`spec/04` CS-085) are `crates/rbw-chainlink`: `ChainSource` is what an asker sees, `ChainClient` the
+  socket end of it, `serve_queries` the other end. Blocks, headers, hashes and the transaction walker moved there, so
+  that `rbw-util` links no node client. The frames are `rbw-worker`'s, with the operands and answers as bytes.
+- No answer crosses before the node is of the launcher's network. The watcher says so; a question that comes before its
+  first look makes the check itself. No text of the node crosses at all.
+- `gettxoutproof` and `verifytxoutproof` are `crates/rbw-util/src/txoutproof.rs`, over `merkleblock.rs`, a port of
+  `CMerkleBlock` and `CPartialMerkleTree` with Core's `pmt_tests` and `merkleblock_tests`. The node has no UTXO set by
+  transaction: what Core looks up with `AccessByTxid` is the transaction's outputs, asked for in `gettxout` batches of
+  1000. Without `-txindex` a transaction whose outputs are all spent is `Transaction not yet in block`, as in Core,
+  although the node could say.
+- The launcher starts `rbw-chain` first and stops it last of its own (LA-218, LA-207). `-blocknotify` and
+  `-alertnotify` are built from its reports (`notify.rs`, `block_command` and `alert_command`), outside the initial
+  download for the first, with `SanitizeString` and the quotes for the second.
+- Tests: the questions over a socket against a misbehaving other end; the process with a played launcher, asker and
+  node; the two RPCs against a played chain; the launcher with the real four, and both hooks run by a shell. The fake
+  node of `rbw-testkit` gives several canned answers to one method in turn.
+- Not built: `scantxoutset` (it needs `rbw-descriptor`, S20, and a way to end a scan that runs when the launcher stops).
+  Not run: `rpc_txoutproof.py`, `feature_notifications.py`; anything against the real node.

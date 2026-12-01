@@ -48,7 +48,9 @@ The contract is Core's wallet, including its file. Three facts from the crates t
 | `rbw-walletdb` | Core's SQLite wallet file: container, record codecs, batches, the safety rails | `rusqlite`, `rbw-keys` |
 | `rbw-coinselect` | the port of Core's selection | none beyond `rbw-keys` |
 | `rbw-wallet` | the engine: one `Wallet` per loaded wallet, composing the crates above | all of the above |
-| `rbw-chain` | the node client and the shared follower process (`04` §2a); the wallet-side half that applies blocks and mempool changes is part of `rbw-wallet` | `bitcoin_hashes`, `rbw-json` |
+| `rbw-nodelink` | the client of the node's RPC (`04` §9) | `rbw-http`, `rbw-json`, `rustix` |
+| `rbw-chainlink` | blocks, headers, txids and outpoints as raw bytes, and the questions a process without a network puts to `rbw-chain` (`04` CS-085) | `bitcoin_hashes`, `rbw-worker` |
+| `rbw-chain` | the shared follower process (`04` §2a); the wallet-side half that applies blocks and mempool changes is part of `rbw-wallet` | `rbw-nodelink`, `rbw-chainlink`, `rbw-json` |
 | `rbw-ipc` | the three local protocols: edge to wallet process, chain process to wallet process, launcher control | `serde`, `rbw-rpc-model` |
 
 - **WE-003** No crate in this table uses an async runtime. `rbw-walletd` and `rbw-chain` are threads and blocking

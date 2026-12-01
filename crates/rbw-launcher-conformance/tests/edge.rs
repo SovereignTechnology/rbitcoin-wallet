@@ -15,6 +15,8 @@ mod build {
     pub const LAUNCHER: &str = env!("CARGO_BIN_EXE_rbw-launcher-conformance");
     /// The example of this package that is the conformance edge's `main`.
     pub const EDGE_EXAMPLE: &str = "rbw-launcher-conformance-edge";
+    /// The example of this package that is `rbw-chain`'s `main`; the conformance build has no other.
+    pub const CHAIN_EXAMPLE: &str = "rbw-launcher-conformance-chain";
     /// The example of this package that is `rbw-util`'s `main`; the conformance build has no other.
     pub const UTIL_EXAMPLE: &str = "rbw-launcher-conformance-util";
     /// CM-002: the edge's file name beside the launcher (LA-209, decision D14).

@@ -1,7 +1,7 @@
 //! The shell commands an operator configures, run as Core's `runCommand` runs them
 //! (`core:src/common/system.cpp:48-55`; `spec/07-launcher.md` section 7, LA-120 to LA-127):
-//! `-startupnotify` and `-shutdownnotify` so far. [`crate::exec`] starts them; here is what is waited for
-//! and what is logged.
+//! `-startupnotify`, `-shutdownnotify`, `-blocknotify` and `-alertnotify`. [`crate::exec`] starts them; here is
+//! what they are made of, what is waited for and what is logged.
 //!
 //! Core gives each command a thread that waits for it. The launcher has no such threads: it starts the
 //! command and looks at it again from its own loop ([`Commands::reap`]), or waits for several at once
@@ -11,6 +11,9 @@ use std::os::unix::process::ExitStatusExt;
 use std::process::Child;
 use std::time::Duration;
 
+use rbw_coreutil::{SafeChars, sanitize_string};
+use rbw_ipc::BlockHashText;
+
 use crate::exec;
 
 /// How often [`run_all`] looks at the commands it waits for.
@@ -19,6 +22,35 @@ const POLL: Duration = Duration::from_millis(5);
 /// The status Core sees of a command that could not be started. glibc's `system` answers as if the shell
 /// had exited with 127.
 const NOT_STARTED: i32 = 127 << 8;
+
+/// Core's `ReplaceAll` of `%s` (`core:src/util/string.cpp:14`), on the bytes an option is: every `%s`, left to
+/// right, and not in what was put in.
+fn fill(template: &[u8], text: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(template.len().saturating_add(text.len()));
+    let mut rest = template;
+    while let Some((first, tail)) = rest.split_first() {
+        if let Some(after) = rest.strip_prefix(b"%s") {
+            out.extend_from_slice(text);
+            rest = after;
+        } else {
+            out.push(*first);
+            rest = tail;
+        }
+    }
+    out
+}
+
+/// The command of `-blocknotify` for a block (`core:src/init.cpp:2087-2093`).
+pub(crate) fn block_command(template: &[u8], hash: &BlockHashText) -> Vec<u8> {
+    fill(template, hash.as_str().as_bytes())
+}
+
+/// The command of `-alertnotify` for a warning (`core:src/node/kernel_notifications.cpp:30-47`): what is left of
+/// the text after `SanitizeString`, which leaves no quote in it, between single quotes.
+pub(crate) fn alert_command(template: &[u8], text: &str) -> Vec<u8> {
+    let safe = format!("'{}'", sanitize_string(text, SafeChars::Default));
+    fill(template, safe.as_bytes())
+}
 
 /// A command that was started and not yet seen to end.
 #[derive(Debug)]
@@ -150,6 +182,38 @@ mod tests {
             all(&["/nonexistent/command 2>/dev/null"]),
             ["runCommand error: system(/nonexistent/command 2>/dev/null) returned 32512"]
         );
+    }
+
+    #[test]
+    fn a_hash_is_put_wherever_the_operator_has_percent_s() {
+        let hash = BlockHashText::new(&"0f".repeat(32)).unwrap();
+        let of =
+            |template: &str| String::from_utf8(block_command(template.as_bytes(), &hash)).unwrap();
+        let text = hash.as_str();
+        assert_eq!(of("echo %s"), format!("echo {text}"));
+        assert_eq!(of("%s%s%%s%"), format!("{text}{text}%{text}%"));
+        assert_eq!(of("no %d"), "no %d");
+        // An option is bytes and need not be UTF-8.
+        assert_eq!(
+            block_command(b"\xff%s\xff", &hash),
+            [b"\xff", text.as_bytes(), b"\xff"].concat()
+        );
+    }
+
+    /// `core:src/util/strencodings.cpp:19-38`: the characters that stay, none of which ends the quotes.
+    #[test]
+    fn a_warning_is_one_quoted_word_for_the_shell() {
+        let of = |text: &str| String::from_utf8(alert_command(b"echo %s >> f", text)).unwrap();
+        assert_eq!(
+            of("Unknown new rules activated (versionbit 28)"),
+            "echo 'Unknown new rules activated (versionbit 28)' >> f"
+        );
+        assert_eq!(
+            of("'; touch x; echo '$(id)`id`\\\n%s"),
+            "echo '; touch x; echo (id)ids' >> f"
+        );
+        // What was put in is not looked at again.
+        assert_eq!(alert_command(b"%s", "50%s"), b"'50s'");
     }
 
     #[test]

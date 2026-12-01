@@ -71,14 +71,15 @@ fn example(name: &str) -> PathBuf {
     binary
 }
 
-/// The arguments for the edge and `rbw-util`, built in this package as examples (S14, S18), for a test that names
-/// its arguments itself. These tests are about the node: they run the edge with `-server=0`, so that it listens
+/// The arguments for the edge, `rbw-util` and `rbw-chain`, built in this package as examples (S14, S18, S21), for a
+/// test that names its arguments itself. These tests are about the node: they run the edge with `-server=0`, so that it listens
 /// nowhere and writes no cookie (`tests/edge.rs` has the RPC front).
-fn edge_args() -> [String; 3] {
+fn edge_args() -> [String; 4] {
     [
         "-server=0".to_owned(),
         format!("-rbwedgebin={}", example("rbw-launcher-edge").display()),
         format!("-rbwutilbin={}", example("rbw-launcher-util").display()),
+        format!("-rbwchainbin={}", example("rbw-launcher-chain").display()),
     ]
 }
 
@@ -980,10 +981,11 @@ fn the_node_is_looked_for_beside_the_launcher_by_default() {
     // section 2.4): a hard link, which is the launcher's file under a second name.
     let bitcoind = sandbox.exec.join("bin/bitcoind");
     fs::hard_link(LAUNCHER, &bitcoind).unwrap();
-    // The edge and `rbw-util` are looked for there too (S14, S18).
+    // The edge, `rbw-util` and `rbw-chain` are looked for there too (S14, S18, S21).
     for (built, name) in [
         ("rbw-launcher-edge", "rbw-edge"),
         ("rbw-launcher-util", "rbw-util"),
+        ("rbw-launcher-chain", "rbw-chain"),
     ] {
         fs::hard_link(example(built), sandbox.exec.join("bin").join(name)).unwrap();
     }
@@ -1365,7 +1367,7 @@ fn a_long_data_directory_moves_the_socket_to_a_short_private_directory() {
     fs::create_dir(&runtime).unwrap();
     let datadir = format!("-datadir={}", data.display());
     let node = format!("-rbwnodebin={}", sandbox.node_bin().display());
-    let [server, edge, util] = edge_args();
+    let [server, edge, util, chain] = edge_args();
     let args = [
         datadir.as_str(),
         "-regtest",
@@ -1375,6 +1377,7 @@ fn a_long_data_directory_moves_the_socket_to_a_short_private_directory() {
         &server,
         &edge,
         &util,
+        &chain,
     ];
     let listed = |dir: &Path| -> Vec<PathBuf> {
         let mut entries: Vec<PathBuf> = fs::read_dir(dir)
@@ -1622,7 +1625,7 @@ fn a_second_launcher_fails_on_the_lock_and_starts_no_second_node() {
 fn the_default_data_directory_follows_xdg_data_home_and_home() {
     let sandbox = Sandbox::new("default-dir");
     let node = format!("-rbwnodebin={}", sandbox.node_bin().display());
-    let [server, edge, util] = edge_args();
+    let [server, edge, util, chain] = edge_args();
     let args = [
         "-regtest",
         "-printtoconsole=0",
@@ -1631,6 +1634,7 @@ fn the_default_data_directory_follows_xdg_data_home_and_home() {
         server.as_str(),
         edge.as_str(),
         util.as_str(),
+        chain.as_str(),
     ];
     let home = sandbox.tmp.join("home");
     let xdg = sandbox.tmp.join("xdg");

@@ -3,11 +3,10 @@
 
 use std::collections::{HashMap, VecDeque};
 
+use rbw_chainlink::{BlockHash, ChainWork, Header};
 use rbw_nodelink::{LinkError, Urgency};
 
 use crate::error::ChainError;
-use crate::hash::BlockHash;
-use crate::header::{ChainWork, Header};
 use crate::query::Chain;
 
 /// `RECENT` of `spec/04` section 3: how many of the last blocks are remembered.
@@ -312,8 +311,7 @@ impl std::fmt::Debug for Follower {
 
 #[cfg(test)]
 mod tests {
-    use super::{BlockRef, Recent, TipChange};
-    use crate::hash::BlockHash;
+    use super::{BlockHash, BlockRef, Recent, TipChange};
 
     /// Block `n` of branch `branch`, with `work` behind it.
     fn block(branch: u8, height: u32, work: u8) -> BlockRef {

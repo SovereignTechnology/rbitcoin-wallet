@@ -3,11 +3,12 @@
 
 use std::time::{Duration, Instant};
 
+use rbw_chainlink::BlockHash;
 use rbw_nodelink::{LinkError, Urgency};
 
 use crate::error::ChainError;
 use crate::follow::{BlockRef, Follower, RECENT};
-use crate::hash::BlockHash;
+use crate::network::Network;
 use crate::query::{Chain, ChainInfo};
 
 /// Something the launcher acts on. Typed; which command runs, and how its text is made safe for a shell,
@@ -37,17 +38,6 @@ pub enum ChainEvent {
     /// to which the launcher applies Core's `SanitizeString`
     /// (`core:src/node/kernel_notifications.cpp:36-41`).
     Warning(String),
-}
-
-/// The network the node has to be of (`spec/04` CS-002). Two signets with different challenges have the
-/// same genesis block and the same name, so this does not tell them apart.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Network {
-    /// Its name as `getblockchaininfo` gives it: `main`, `test`, `testnet4`, `signet` or `regtest`
-    /// (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:1200-1209`).
-    pub chain: String,
-    /// Its genesis block.
-    pub genesis: BlockHash,
 }
 
 /// The watcher's numbers.
@@ -179,7 +169,7 @@ impl<S: FnMut(ChainEvent)> Watcher<S> {
     /// The first look, and the first after the node was gone: whose node is it, where is its tip, and what
     /// does it warn of.
     fn attach(&mut self) -> Result<(), ChainError> {
-        if self.chain.hash_at(0, self.urgency())? != Some(self.network.genesis) {
+        if !self.network.has_genesis(&self.chain, self.urgency())? {
             return Err(self.other_network());
         }
         self.look()?;

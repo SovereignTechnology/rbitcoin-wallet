@@ -66,10 +66,18 @@ impl Process {
     fn serving(chain: Chain, threads: u32) -> (Self, Client) {
         let mut process = Self::start();
         process.greet();
-        process.send(&Message::UtilConfig(UtilConfig { chain, threads }));
-        let (edge, util) = UnixStream::pair().unwrap();
-        write_worker_link(&process.launcher, Role::Edge, util).unwrap();
+        process.send(&config(chain, threads));
+        let edge = process.link(Role::Edge);
+        // What it asks of the chain is never answered: the end of the link is closed.
+        drop(process.link(Role::Chain));
         (process, Client::new(edge).unwrap())
+    }
+
+    /// Our end of a link to a process it may ask, or that asks it.
+    fn link(&self, peer: Role) -> UnixStream {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        write_worker_link(&self.launcher, peer, theirs).unwrap();
+        ours
     }
 
     /// Waits for the end: whether the status was success, and the log.
@@ -88,6 +96,14 @@ impl Process {
         assert!(status.code().is_some(), "killed by a signal: {status}");
         (status.success(), log)
     }
+}
+
+fn config(chain: Chain, threads: u32) -> Message {
+    Message::UtilConfig(UtilConfig {
+        chain,
+        threads,
+        tx_index: false,
+    })
 }
 
 fn call(method: &str, params: &str) -> Call {
@@ -119,6 +135,47 @@ fn it_serves_until_it_is_told_to_stop() {
     process.send(&Message::Shutdown);
     assert_eq!(process.end(), (true, String::new()));
     assert_eq!(client.call(&call("m", "[]")), Err(CallError::Gone));
+}
+
+/// What it does not know of the chain it asks the process at the other end of the second link.
+#[test]
+fn it_asks_the_chain() {
+    let mut process = Process::start();
+    process.greet();
+    process.send(&config(Chain::Regtest, 2));
+    let edge = Client::new(process.link(Role::Edge)).unwrap();
+    let chain = process.link(Role::Chain);
+    let asked = std::thread::spawn(move || {
+        let names = std::sync::Mutex::new(Vec::new());
+        let handler = |call: &Call| {
+            names.lock().unwrap().push(call.method.clone());
+            // Not serving, as `rbw-chain` says it.
+            Ok::<_, rbw_rpc_model::RpcError>(vec![1])
+        };
+        rbw_worker::serve(&chain, std::num::NonZeroUsize::MIN, &handler).unwrap();
+        names.into_inner().unwrap()
+    });
+    let params = format!("[[\"{}\"]]", "ab".repeat(32));
+    assert_eq!(
+        edge.call(&call("gettxoutproof", &params)),
+        Ok(Reply::Error {
+            code: -28,
+            message: b"Waiting for the node".to_vec()
+        })
+    );
+    process.send(&Message::Shutdown);
+    assert_eq!(process.end(), (true, String::new()));
+    assert_eq!(asked.join().unwrap(), [b"raw_transaction".to_vec()]);
+
+    // Nobody is there to ask.
+    let (_process, client) = Process::serving(Chain::Regtest, 1);
+    assert_eq!(
+        client.call(&call("gettxoutproof", &params)),
+        Ok(Reply::Error {
+            code: -1,
+            message: b"rbw-chain has stopped".to_vec()
+        })
+    );
 }
 
 /// The chain is the launcher's word: a key of another chain is none.
@@ -180,15 +237,18 @@ fn the_end_of_the_channel_is_the_end() {
     assert_eq!(greeted.end(), (true, String::new()));
     let mut configured = Process::start();
     configured.greet();
-    configured.send(&Message::UtilConfig(UtilConfig {
-        chain: Chain::Main,
-        threads: 1,
-    }));
+    configured.send(&config(Chain::Main, 1));
     configured
         .launcher
         .shutdown(std::net::Shutdown::Write)
         .unwrap();
     assert_eq!(configured.end(), (true, String::new()));
+    let mut linked = Process::start();
+    linked.greet();
+    linked.send(&config(Chain::Main, 1));
+    let _edge = linked.link(Role::Edge);
+    linked.send(&Message::Shutdown);
+    assert_eq!(linked.end(), (true, String::new()));
 }
 
 /// The edge goes away: the process waits for the launcher.
@@ -212,12 +272,9 @@ fn the_end_of_the_link_is_not_the_end() {
 fn a_broken_edge_ends_the_process() {
     let mut process = Process::start();
     process.greet();
-    process.send(&Message::UtilConfig(UtilConfig {
-        chain: Chain::Regtest,
-        threads: 1,
-    }));
-    let (edge, util) = UnixStream::pair().unwrap();
-    write_worker_link(&process.launcher, Role::Edge, util).unwrap();
+    process.send(&config(Chain::Regtest, 1));
+    let edge = process.link(Role::Edge);
+    let _chain = process.link(Role::Chain);
     std::io::Write::write_all(&mut &edge, b"\xff\xff\xff\xff").unwrap();
     assert_eq!(
         process.end(),
@@ -255,27 +312,27 @@ fn a_launcher_of_another_build_is_not_obeyed() {
 /// Messages that are not next in the start, and a link without its socket.
 #[test]
 fn a_wrong_message_ends_the_process() {
-    let wrong: [fn(&Process); 5] = [
+    let wrong: [fn(&Process); 7] = [
         |p| p.send(&Message::NodeServing),
         |p| p.send(&Message::WorkerLink { peer: Role::Edge }),
+        |p| drop(p.link(Role::Edge)),
         |p| {
-            let (_kept, link) = UnixStream::pair().unwrap();
-            write_worker_link(&p.launcher, Role::Edge, link).unwrap();
-        },
-        |p| {
-            p.send(&Message::UtilConfig(UtilConfig {
-                chain: Chain::Main,
-                threads: 1,
-            }));
+            p.send(&config(Chain::Main, 1));
             p.send(&Message::WorkerLink { peer: Role::Edge });
         },
         |p| {
-            p.send(&Message::UtilConfig(UtilConfig {
-                chain: Chain::Main,
-                threads: 1,
-            }));
-            let (_kept, link) = UnixStream::pair().unwrap();
-            write_worker_link(&p.launcher, Role::Chain, link).unwrap();
+            p.send(&config(Chain::Main, 1));
+            drop(p.link(Role::Chain));
+        },
+        |p| {
+            p.send(&config(Chain::Main, 1));
+            drop(p.link(Role::Edge));
+            drop(p.link(Role::Edge));
+        },
+        |p| {
+            p.send(&config(Chain::Main, 1));
+            drop(p.link(Role::Edge));
+            p.send(&Message::WorkerLink { peer: Role::Chain });
         },
     ];
     for send in wrong {

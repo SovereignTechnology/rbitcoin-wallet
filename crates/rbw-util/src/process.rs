@@ -1,11 +1,14 @@
-//! The life of the process: hello, configuration, the link to the edge, and the calls until it is told to stop.
+//! The life of the process: hello, configuration, the links to the edge and to `rbw-chain`, and the calls until it is
+//! told to stop.
 
 use std::fmt::Display;
 use std::net::Shutdown;
 use std::num::NonZeroUsize;
+use std::os::unix::net::UnixStream;
 use std::process::ExitCode;
 use std::thread;
 
+use rbw_chainlink::ChainClient;
 use rbw_ipc::child::{control_channel, install_panic_hook, own_error};
 use rbw_ipc::{Hello, LinkReader, MAX_FRAME_LEN, Message, RecvError, Role, write_message};
 use rbw_keys::AddressParams;
@@ -69,10 +72,20 @@ fn run_until_told(build: &str) -> Result<(), String> {
     };
     let params = AddressParams::by_chain_name(config.chain.name())
         .ok_or_else(|| channel_fault(&"a chain without address parameters"))?;
-    let link = match next() {
-        Ok((Message::WorkerLink { peer: Role::Edge }, Some(link))) => link,
-        other => return told_to_stop(other.map(|(message, _)| message)),
+    let mut link_to = |role: Role| -> Result<Option<UnixStream>, String> {
+        match next() {
+            Ok((Message::WorkerLink { peer }, Some(link))) if peer == role => Ok(Some(link)),
+            other => told_to_stop(other.map(|(message, _)| message)).map(|()| None),
+        }
     };
+    let Some(link) = link_to(Role::Edge)? else {
+        return Ok(());
+    };
+    let Some(chain) = link_to(Role::Chain)? else {
+        return Ok(());
+    };
+    let chain = ChainClient::new(chain).map_err(|e| format!("link to rbw-chain: {e}"))?;
+    let util = Util::new(params, chain, config.tx_index);
 
     let threads = usize::try_from(config.threads)
         .ok()
@@ -88,7 +101,7 @@ fn run_until_told(build: &str) -> Result<(), String> {
             told
         })
         .map_err(|e| format!("cannot start a thread: {e}"))?;
-    serve(&link, threads, &Util::new(params)).map_err(|e| format!("link to the edge: {e}"))?;
+    serve(&link, threads, &util).map_err(|e| format!("link to the edge: {e}"))?;
     // The edge is gone, which is the launcher's affair: it stops this process next, or has.
     control
         .join()

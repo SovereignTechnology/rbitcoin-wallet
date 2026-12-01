@@ -2,15 +2,18 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod common;
 mod core_validateaddress;
 
+use common::List;
 use rbw_json::Value;
+use rbw_keys::AddressParams;
 use rbw_keys::params::{MAIN, REGTEST};
 use rbw_rpc_model::{RpcError, RpcErrorCode};
 use rbw_util::Util;
 use rbw_worker::{Call, Handler, UTIL_METHODS};
 
-fn call_on(util: &Util, method: &str, params: &str) -> Result<Value, RpcError> {
+fn call_on(util: &Util<List>, method: &str, params: &str) -> Result<Value, RpcError> {
     let call = Call {
         method: method.into(),
         user: b"user".to_vec(),
@@ -22,8 +25,12 @@ fn call_on(util: &Util, method: &str, params: &str) -> Result<Value, RpcError> {
         .map(|result| Value::read(result).expect("a result is JSON"))
 }
 
+fn util(params: &'static AddressParams) -> Util<List> {
+    Util::new(params, List::default(), false)
+}
+
 fn regtest(method: &str, params: &str) -> Result<Value, RpcError> {
-    call_on(&Util::new(&REGTEST), method, params)
+    call_on(&util(&REGTEST), method, params)
 }
 
 fn error(code: RpcErrorCode, message: &str) -> Result<Value, RpcError> {
@@ -37,7 +44,7 @@ fn json(text: &str) -> Value {
 /// `core:test/functional/rpc_validateaddress.py:179-199`.
 #[test]
 fn core_validateaddress_main() {
-    let util = Util::new(&MAIN);
+    let util = util(&MAIN);
     let validate =
         |address: &str| call_on(&util, "validateaddress", &format!("[\"{address}\"]")).unwrap();
     for (address, message, locations) in core_validateaddress::INVALID_DATA {
@@ -189,7 +196,7 @@ fn core_invalid_address_message() {
 /// `DescribeAddressVisitor` (`core:src/rpc/util.cpp:273-350`): the members of each kind, in order.
 #[test]
 fn every_kind_of_address_is_described() {
-    let util = Util::new(&MAIN);
+    let util = util(&MAIN);
     for (address, details) in [
         // pubkeyhash, scripthash
         (

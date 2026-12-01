@@ -6,7 +6,7 @@ use bitcoin_hashes::{HashEngine, sha256d};
 use rbw_coreutil::{hex_str, is_hex, try_parse_hex};
 
 /// Double SHA-256 of some pieces, one after the other.
-pub(crate) fn sha256d(pieces: &[&[u8]]) -> [u8; 32] {
+pub fn sha256d(pieces: &[&[u8]]) -> [u8; 32] {
     let mut engine = sha256d::HashEngine::new();
     for piece in pieces {
         engine.input(piece);
@@ -15,7 +15,7 @@ pub(crate) fn sha256d(pieces: &[&[u8]]) -> [u8; 32] {
 }
 
 /// The 32 bytes of 64 hex digits, in the order they are written.
-pub(crate) fn bytes_of_hex(text: &str) -> Option<[u8; 32]> {
+pub fn bytes_of_hex(text: &str) -> Option<[u8; 32]> {
     // `is_hex` first: the parser skips whitespace.
     if text.len() != 64 || !is_hex(text) {
         return None;

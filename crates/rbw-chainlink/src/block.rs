@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use crate::hash::{BlockHash, Txid, sha256d};
 use crate::header::HEADER_SIZE;
+use crate::tx::{block_txids, output_count, txid_of};
 
 /// A block as it is serialized. Its first 80 bytes hash to its hash; nothing behind them was looked at.
 /// A clone shares the bytes. `Debug` shows none of them.
@@ -17,7 +18,7 @@ pub struct RawBlock {
 impl RawBlock {
     /// `None` when `bytes` do not begin with the header of `hash`, or are nothing but a header: a block
     /// has transactions.
-    pub(crate) fn checked(bytes: Vec<u8>, hash: &BlockHash) -> Option<Self> {
+    pub fn checked(bytes: Vec<u8>, hash: &BlockHash) -> Option<Self> {
         let header = bytes.get(..HEADER_SIZE)?;
         let is_block = bytes.len() > HEADER_SIZE && sha256d(&[header]) == *hash.as_bytes();
         is_block.then(|| Self {
@@ -43,6 +44,17 @@ impl RawBlock {
         let prev = self.bytes.get(4..36).and_then(|prev| prev.try_into().ok());
         BlockHash::from_bytes(prev.unwrap_or_default())
     }
+
+    /// The header.
+    pub fn header(&self) -> &[u8] {
+        self.bytes.get(..HEADER_SIZE).unwrap_or_default()
+    }
+
+    /// The ids of its transactions, in order; `None` when what stands behind the header is no list of them. They are
+    /// not compared with the header's merkle root.
+    pub fn txids(&self) -> Option<Vec<Txid>> {
+        block_txids(&self.bytes)
+    }
 }
 
 impl fmt::Debug for RawBlock {
@@ -57,11 +69,16 @@ impl fmt::Debug for RawBlock {
 /// neither.
 #[derive(Clone, PartialEq, Eq)]
 pub struct RawTransaction {
-    pub(crate) txid: Txid,
-    pub(crate) bytes: Vec<u8>,
+    txid: Txid,
+    bytes: Vec<u8>,
 }
 
 impl RawTransaction {
+    /// `None` when `bytes` are not one transaction, or it is not the one with this id.
+    pub fn checked(bytes: Vec<u8>, txid: &Txid) -> Option<Self> {
+        (txid_of(&bytes)? == *txid).then_some(Self { txid: *txid, bytes })
+    }
+
     /// The transaction's id.
     pub fn txid(&self) -> &Txid {
         &self.txid
@@ -70,6 +87,12 @@ impl RawTransaction {
     /// The whole transaction.
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
+    }
+
+    /// How many outputs it has.
+    pub fn output_count(&self) -> u32 {
+        // Never absent: the bytes are a transaction.
+        output_count(&self.bytes).unwrap_or_default()
     }
 }
 

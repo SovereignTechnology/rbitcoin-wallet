@@ -4,6 +4,7 @@ resolver = "3"
 members = [
     "crates/rbw-args",
     "crates/rbw-chain",
+    "crates/rbw-chainlink",
     "crates/rbw-coreutil",
     "crates/rbw-edge",
     "crates/rbw-edge-conformance",
@@ -35,6 +36,8 @@ publish = false
 # anything that touches keys, hashes or the network, and one comment line saying why it is here.
 [workspace.dependencies]
 rbw-args = { path = "crates/rbw-args" }
+rbw-chain = { path = "crates/rbw-chain" }
+rbw-chainlink = { path = "crates/rbw-chainlink" }
 rbw-coreutil = { path = "crates/rbw-coreutil" }
 rbw-edge-conformance = { path = "crates/rbw-edge-conformance" }
 rbw-edge-core = { path = "crates/rbw-edge-core" }
@@ -53,7 +56,7 @@ rbw-worker = { path = "crates/rbw-worker" }
 # SHA-256 for the hash oracles of Core's settings-merge tests (rbw-args and rbw-launcher-core, tests only),
 # HMAC-SHA256 for the edge's check of `-rpcauth` entries (rbw-edge-core, the first normal dependency on it) and
 # for the launcher's salted `-rpcuser`/`-rpcpassword` entry (rbw-launcher-core); double SHA-256 for block hashes
-# and txids (rbw-chain); the hashes of keys, addresses, transactions and BIP32 (rbw-keys).
+# and txids (rbw-chainlink); the hashes of keys, addresses, transactions and BIP32 (rbw-keys).
 bitcoin_hashes = { version = "=1.2.0", default-features = false }
 # Safe system calls std lacks, with no unsafe code of ours. Each crate selects its own features: the launcher the
 # POSIX fcntl lock on Core's `.lock` files and umask (`fs`, `process`) and getrandom(2) for the RPC credentials

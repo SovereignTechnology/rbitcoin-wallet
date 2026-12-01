@@ -33,7 +33,7 @@ fn the_tip_and_its_headers() {
     assert_eq!(header.confirmations, 1);
     assert_eq!(header.prev.unwrap().to_hex(), node.chain.at(2));
     assert_eq!(header.bytes, node.chain.block(&node.chain.tip()).raw[..80]);
-    assert_eq!(header.chain_work[31], 8);
+    assert_eq!((header.chain_work[31], header.tx_count), (8, 1));
     assert_eq!(last_params(&node), format!("[\"{}\",true]", tip.to_hex()));
 
     let genesis = chain.header(&hash(GENESIS), bulk()).unwrap().unwrap();
@@ -288,6 +288,73 @@ fn coins() {
         assert_eq!(
             chain.coin(&output, true, bulk()).unwrap_err(),
             ChainError::Malformed("gettxout"),
+            "{bad}"
+        );
+    }
+}
+
+/// Many at once are one request.
+#[test]
+fn coins_in_one_request() {
+    let node = Node::with_blocks(1);
+    let chain = node.connect();
+    let outputs: Vec<_> = (0..3)
+        .map(|vout| OutPoint {
+            txid: Txid::from_hex(GENESIS_TXID).unwrap(),
+            vout,
+        })
+        .collect();
+    node.chain
+        .lock()
+        .coins
+        .insert((GENESIS_TXID.into(), 1), "0.50000000".into());
+    let coins = chain.coins(&outputs, false, bulk()).unwrap();
+    assert!(coins[0].is_none() && coins[2].is_none());
+    assert_eq!(coins[1].as_ref().unwrap().value, 50_000_000);
+    assert_eq!(node.taken(), ["batch"]);
+    assert_eq!(chain.coins(&[], false, bulk()).unwrap(), []);
+    assert!(node.taken().is_empty());
+    // One that is an error fails them all.
+    node.fake.on("gettxout", Answer::error(-1, "disk on fire"));
+    let error = chain.coins(&outputs, true, bulk()).unwrap_err();
+    let kept = error.link().unwrap().node_error().unwrap();
+    assert_eq!((kept.code(), kept.message()), (-1, &b"disk on fire"[..]));
+    node.fake.on("gettxout", Answer::result("7"));
+    assert_eq!(
+        chain.coins(&outputs, true, bulk()).unwrap_err(),
+        ChainError::Malformed("gettxout")
+    );
+}
+
+/// `rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:579`, `:686`: a transaction of the mempool has no block.
+#[test]
+fn the_block_of_a_transaction() {
+    let node = Node::with_blocks(1);
+    let chain = node.connect();
+    let txid = Txid::from_hex(GENESIS_TXID).unwrap();
+    assert_eq!(chain.transaction_block(&txid, bulk()).unwrap(), None);
+    let of = |rest: &str| Answer::result(format!("{{\"txid\":\"{GENESIS_TXID}\"{rest}}}"));
+    node.fake.on("getrawtransaction", of(""));
+    assert_eq!(chain.transaction_block(&txid, bulk()).unwrap(), None);
+    assert_eq!(last_params(&node), format!("[\"{GENESIS_TXID}\",1]"));
+    node.fake.on(
+        "getrawtransaction",
+        of(&format!(",\"blockhash\":\"{GENESIS}\",\"confirmations\":1")),
+    );
+    assert_eq!(
+        chain.transaction_block(&txid, bulk()).unwrap(),
+        Some(hash(GENESIS))
+    );
+    let other = Txid::from_hex(&"cd".repeat(32)).unwrap();
+    assert_eq!(
+        chain.transaction_block(&other, bulk()).unwrap_err(),
+        ChainError::WrongHash("getrawtransaction")
+    );
+    for bad in [",\"blockhash\":\"\"", ",\"blockhash\":7"] {
+        node.fake.on("getrawtransaction", of(bad));
+        assert_eq!(
+            chain.transaction_block(&txid, bulk()).unwrap_err(),
+            ChainError::Malformed("getrawtransaction"),
             "{bad}"
         );
     }

@@ -1,7 +1,8 @@
-//! The txid of a serialized transaction, and no more: where its witnesses are, so that the rest can be
-//! hashed. No script is looked at.
+//! The txid of a serialized transaction, the number of its outputs, and no more: where its witnesses are, so that
+//! the rest can be hashed. No script is looked at.
 
 use crate::hash::{Txid, sha256d};
+use crate::header::HEADER_SIZE;
 
 /// Core's `MAX_SIZE` (`core:src/serialize.h:35`).
 const MAX_SIZE: u64 = 0x0200_0000;
@@ -57,68 +58,106 @@ impl<'a> Reader<'a> {
     }
 
     /// The outputs with their count: value, script.
-    fn skip_outputs(&mut self) -> Option<()> {
-        for _ in 0..self.compact_size()? {
+    fn skip_outputs(&mut self) -> Option<u64> {
+        let count = self.compact_size()?;
+        for _ in 0..count {
             self.take(8)?;
             self.skip_bytes()?;
         }
-        Some(())
+        Some(count)
     }
 }
 
-/// The txid of `raw`, or `None` when it is not one transaction in Core's serialization: the rules of
-/// `UnserializeTransaction` (`core:src/primitives/transaction.h:202-239`) with witnesses allowed, and
-/// nothing behind it.
-pub(crate) fn txid_of(raw: &[u8]) -> Option<Txid> {
-    let mut reader = Reader { bytes: raw, at: 0 };
-    let version = reader.take(4)?;
-    let mut body_start = reader.at;
-    let mut inputs = reader.compact_size()?;
-    let mut witness = false;
-    if inputs == 0 {
-        // A dummy for the extended format, or an empty list of inputs.
-        let flags = reader.little_endian(1)?;
-        if flags != 0 {
-            // Bit 0 says witnesses follow, any other is unknown.
-            if flags != 1 {
+/// One transaction as it was walked over.
+struct Walked {
+    txid: Txid,
+    outputs: u64,
+}
+
+impl Reader<'_> {
+    /// The next transaction: the rules of `UnserializeTransaction` (`core:src/primitives/transaction.h:202-239`)
+    /// with witnesses allowed.
+    fn transaction(&mut self) -> Option<Walked> {
+        let version = self.take(4)?;
+        let mut body_start = self.at;
+        let mut inputs = self.compact_size()?;
+        let mut outputs = 0;
+        let mut witness = false;
+        if inputs == 0 {
+            // A dummy for the extended format, or an empty list of inputs.
+            let flags = self.little_endian(1)?;
+            if flags != 0 {
+                // Bit 0 says witnesses follow, any other is unknown.
+                if flags != 1 {
+                    return None;
+                }
+                witness = true;
+                body_start = self.at;
+                inputs = self.compact_size()?;
+                self.skip_inputs(inputs)?;
+                outputs = self.skip_outputs()?;
+            }
+            // With flags of zero Core reads nothing more: that byte is the empty list of outputs.
+        } else {
+            self.skip_inputs(inputs)?;
+            outputs = self.skip_outputs()?;
+        }
+        let body = self.bytes.get(body_start..self.at)?;
+        if witness {
+            let mut any = false;
+            for _ in 0..inputs {
+                for _ in 0..self.compact_size()? {
+                    self.skip_bytes()?;
+                    any = true;
+                }
+            }
+            if !any {
+                // "Superfluous witness record".
                 return None;
             }
-            witness = true;
-            body_start = reader.at;
-            inputs = reader.compact_size()?;
-            reader.skip_inputs(inputs)?;
-            reader.skip_outputs()?;
         }
-        // With flags of zero Core reads nothing more: that byte is the empty list of outputs.
-    } else {
-        reader.skip_inputs(inputs)?;
-        reader.skip_outputs()?;
+        let lock_time = self.take(4)?;
+        Some(Walked {
+            txid: Txid::from_bytes(sha256d(&[version, body, lock_time])),
+            outputs,
+        })
     }
-    let body = raw.get(body_start..reader.at)?;
-    if witness {
-        let mut any = false;
-        for _ in 0..inputs {
-            for _ in 0..reader.compact_size()? {
-                reader.skip_bytes()?;
-                any = true;
-            }
-        }
-        if !any {
-            // "Superfluous witness record".
-            return None;
-        }
+}
+
+fn one_transaction(raw: &[u8]) -> Option<Walked> {
+    let mut reader = Reader { bytes: raw, at: 0 };
+    let walked = reader.transaction()?;
+    (reader.at == raw.len()).then_some(walked)
+}
+
+/// The txid of `raw`, or `None` when it is not one transaction in Core's serialization, with nothing behind it.
+pub fn txid_of(raw: &[u8]) -> Option<Txid> {
+    one_transaction(raw).map(|walked| walked.txid)
+}
+
+/// How many outputs the transaction `raw` has; `None` when it is none.
+pub(crate) fn output_count(raw: &[u8]) -> Option<u32> {
+    one_transaction(raw).and_then(|walked| u32::try_from(walked.outputs).ok())
+}
+
+/// The txids of the block `raw`, in its order; `None` when it is none.
+pub(crate) fn block_txids(raw: &[u8]) -> Option<Vec<Txid>> {
+    let mut reader = Reader { bytes: raw, at: 0 };
+    reader.take(HEADER_SIZE)?;
+    let mut txids = Vec::new();
+    for _ in 0..reader.compact_size()? {
+        txids.push(reader.transaction()?.txid);
     }
-    let lock_time = reader.take(4)?;
-    (reader.at == raw.len()).then(|| Txid::from_bytes(sha256d(&[version, body, lock_time])))
+    (reader.at == raw.len()).then_some(txids)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::txid_of;
+    use super::{Txid, block_txids, output_count, txid_of};
     use rbw_coreutil::try_parse_hex;
 
     fn id(hex: &str) -> Option<String> {
-        txid_of(&try_parse_hex(hex).unwrap()).map(crate::Txid::to_hex)
+        txid_of(&try_parse_hex(hex).unwrap()).map(Txid::to_hex)
     }
 
     /// The coinbase of block 0 of every chain (`core:src/kernel/chainparams.cpp:37-68`), and its txid.
@@ -229,5 +268,54 @@ mod tests {
             )),
             None
         );
+    }
+
+    #[test]
+    fn outputs_are_counted() {
+        let count = |hex: &str| output_count(&try_parse_hex(hex).unwrap());
+        assert_eq!(count(GENESIS_COINBASE), Some(1));
+        for (raw, _) in WITH_WITNESS {
+            assert_eq!(count(raw), Some(1));
+        }
+        let outpoint = "11".repeat(36);
+        let output = "010000000000000000";
+        assert_eq!(
+            count(&format!(
+                "0200000001{outpoint}00ffffffff03{output}{output}{output}00000000"
+            )),
+            Some(3)
+        );
+        // Neither inputs nor outputs, as Core reads it.
+        assert_eq!(count("02000000000000000000"), Some(0));
+        assert_eq!(count("0200000000000000000000"), None);
+    }
+
+    #[test]
+    fn a_block_is_a_header_and_its_transactions() {
+        let header = "00".repeat(80);
+        let txids = |hex: &str| {
+            block_txids(&try_parse_hex(hex).unwrap())
+                .map(|txids| txids.into_iter().map(Txid::to_hex).collect::<Vec<_>>())
+        };
+        let (witness, witness_txid) = WITH_WITNESS[1];
+        assert_eq!(
+            txids(&format!("{header}02{GENESIS_COINBASE}{witness}")),
+            Some(vec![GENESIS_TXID.to_owned(), witness_txid.to_owned()])
+        );
+        assert_eq!(txids(&format!("{header}00")), Some(Vec::new()));
+        for bad in [
+            String::new(),
+            header.clone(),
+            header[2..].to_owned(),
+            format!("{header}01"),
+            format!("{header}02{GENESIS_COINBASE}"),
+            format!("{header}01{GENESIS_COINBASE}00"),
+            // A count that is not in the shortest form.
+            format!("{header}fd0100{GENESIS_COINBASE}"),
+            // One that nothing stands behind.
+            format!("{header}fe00000002{GENESIS_COINBASE}"),
+        ] {
+            assert_eq!(txids(&bad), None, "{bad}");
+        }
     }
 }

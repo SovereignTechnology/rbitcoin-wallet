@@ -201,9 +201,9 @@ does not override `chainStateFlushed` (core:src/wallet/wallet.h:638-660).
 | `updatedBlockTip()` | core:src/wallet/wallet.cpp:1646-1649 | after each processed tip change |
 | `chainStateFlushed` | not overridden | none |
 
-**CC-201** MUST. The follower walks the chain by hash: from the wallet's last processed block it reads the next
-active block (`getblockhash h+1`, then `getblockheader` to check `previousblockhash`), fetches the full block
-(`getblock <hash> 0`), and delivers `blockConnected` with Core's `BlockInfo` fields: hash, previous hash, height,
+**CC-201** MUST. The follower walks the chain by hash, from the node's best block back to one the wallet has processed
+(`04` §4.2), then for each block of that path, oldest first, fetches the full block
+(`getblock <hash> 0`) and delivers `blockConnected` with Core's `BlockInfo` fields: hash, previous hash, height,
 block data and `chain_time_max` (core:src/kernel/chain.h:20-33) from the CC-103 table. Every tip block is fetched in
 full; filters are for historical rescans only (plan, chain sync). Tip signal: `waitforblockheight h+1` (a long-poll
 that holds no work-queue slot, rbitcoin:docs/rpc.md:64, 203) plus a `getbestblockhash` check at each barrier and on a
@@ -220,9 +220,8 @@ past a height every descriptor has been scanned to (plan, file safety rails). Ve
 **CC-203** MUST. `blockDisconnected` (core:src/wallet/wallet.cpp:1599-1644) syncs every transaction of the block as
 Inactive, abandoned only for the coinbase (index 0); returns to Inactive every transaction block-conflicted at a
 height at or above the disconnected height, with its descendants; then sets the last processed block to the parent.
-The block data comes from `getblock <hash> 0`, which rbitcoin still serves for a disconnected block
-(rbitcoin:docs/rpc.md:168). If it cannot be read, the follower stops and the wallet reports not-ready (CC-402)
-instead of guessing. Verified by: `test/functional/wallet_reorgsrestore.py`,
+Core reads them from the block's data. We take the wallet's transactions that are recorded as confirmed in that block or
+as conflicted by it, so that no body is needed (`04` CS-023); the states must come out the same. Verified by: `test/functional/wallet_reorgsrestore.py`,
 `test/functional/wallet_orphanedreward.py`, `test/functional/wallet_abandonconflict.py`.
 
 **CC-204** MUST. `updatedBlockTip` sets `m_best_block_time` from the wallet's clock (section 7) once per processed

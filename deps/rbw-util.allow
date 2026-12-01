@@ -1,17 +1,19 @@
 # The crates the `rbw-util` binary links (spec/06 SE-061), checked by tools/check-deps.sh against
 # `cargo tree -e normal -p rbw-util`. It is deps/rbw-keys.allow, the crates behind private keys, and what the
 # process itself needs. The third-party ones beyond those of rbw-keys:
-#   rustix         safe system calls std lacks: recvmsg(2) with the descriptor of the link to the edge
-#                  (spec/06 SE-023), and getrandom(2) for the blinding of libsecp256k1's context
+#   rustix         safe system calls std lacks: recvmsg(2) with the descriptors of the links to the edge and to
+#                  `rbw-chain` (spec/06 SE-023), and getrandom(2) for the blinding of libsecp256k1's context
 #   bitflags       rustix's flag types (RecvFlags, GetRandomFlags)
 #   linux-raw-sys  the kernel's constants and structures for rustix, generated from its headers; rustix
 #                  makes the system calls itself on Linux and links no libc
-# The reasons of the others are in deps/rbw-keys.allow.
+# The reasons of the others are in deps/rbw-keys.allow. `rbw-chainlink` is the questions to `rbw-chain` and the
+# checks of its answers; what talks to the node (`rbw-nodelink`, `rbw-http`) is not here.
 bitcoin-consensus-encoding
 bitcoin-internals
 bitcoin_hashes
 bitflags
 linux-raw-sys
+rbw-chainlink
 rbw-coreutil
 rbw-ipc
 rbw-json

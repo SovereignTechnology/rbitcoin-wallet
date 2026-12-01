@@ -42,9 +42,11 @@
 /// handler for.
 pub const UTIL_METHODS: &[&str] = &[
     "createrawtransaction",
+    "gettxoutproof",
     "signmessagewithprivkey",
     "validateaddress",
     "verifymessage",
+    "verifytxoutproof",
 ];
 
 mod client;

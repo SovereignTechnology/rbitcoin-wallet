@@ -3,8 +3,8 @@
 docs/m0-plan.md; the strings check of probe:no-conformance-in-release). tools/check-deps.sh is the other half:
 the conformance crates are in no release binary's dependency tree.
 
-1. The binaries, as `cargo build --bins` left them in DIR: the product's rbw-launcher, rbw-edge and rbw-util contain
-   none of the markers below, and each conformance binary contains its own, so that the check is known to see them.
+1. The binaries, as `cargo build --bins` left them in DIR: the product's rbw-launcher, rbw-edge, rbw-util and
+   rbw-chain contain none of the markers below, and each conformance binary contains its own, so that the check is known to see them.
    A marker is a string only a conformance crate has: its crate name, which every one of its symbols carries,
    and the texts and names of the rows of conformance/conformance-mode.toml.
 2. The sources of the release binaries' own crates (the rbw-* lines of their deps/*.allow files), test modules
@@ -37,6 +37,7 @@ BINARIES = {
     "rbw-launcher": ([], LAUNCHER_MARKERS + EDGE_MARKERS),
     "rbw-edge": ([], LAUNCHER_MARKERS + EDGE_MARKERS),
     "rbw-util": ([], LAUNCHER_MARKERS + EDGE_MARKERS),
+    "rbw-chain": ([], LAUNCHER_MARKERS + EDGE_MARKERS),
     "rbw-launcher-conformance": (LAUNCHER_MARKERS, EDGE_MARKERS),
     "rbw-edge-conformance": (EDGE_MARKERS, [b"rbw_launcher_conformance"]),
 }
@@ -53,7 +54,7 @@ INDIRECT = ("crates/rbw-launcher-core/src/start.rs", "env::var_os", re.compile(r
 
 def product_crates():
     crates = set()
-    for binary in ("rbw-launcher", "rbw-edge", "rbw-util"):
+    for binary in ("rbw-launcher", "rbw-edge", "rbw-util", "rbw-chain"):
         with open(os.path.join(ROOT, "deps", f"{binary}.allow"), encoding="utf-8") as allow:
             for line in allow:
                 name = line.strip()

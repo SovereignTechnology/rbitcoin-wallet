@@ -1,6 +1,6 @@
 [package]
 name = "rbw-chain"
-description = "Follows the node for every wallet: typed chain queries, the tip, a cache of raw blocks, tip and warning events"
+description = "The process that follows the node for every other: typed chain queries, the tip, a cache of raw blocks, tip and warning events"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,11 +11,13 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-# Double SHA-256 for block hashes and txids, with no feature on: the hash engine needs neither `std` nor `alloc`.
-bitcoin_hashes.workspace = true
+rbw-chainlink.workspace = true
 rbw-coreutil.workspace = true
+rbw-ipc.workspace = true
 rbw-json.workspace = true
 rbw-nodelink.workspace = true
 
 [dev-dependencies]
+# Double SHA-256 for the blocks of the tests' chain.
+bitcoin_hashes.workspace = true
 rbw-testkit.workspace = true
