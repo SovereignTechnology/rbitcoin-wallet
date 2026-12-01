@@ -895,3 +895,34 @@ real node or Core's test framework.)
   `interface_bitcoin_cli`: green up to line 247, where it starts with `-i2psam` and no I2P router; the node exits
   there and Core retries, so it waits for the node. E6 is settled: the node's orderly stop on regtest takes under a
   second. Rows become `run` after three green runs (CF-022); each start took about 1.2 s, probably the edge's probe interval of one second.
+
+**S17 (the blocking node client; the chain crate's first slice).**
+
+- `crates/rbw-nodelink`: `NodeLink`, plain threads and blocking I/O, over the node's unix socket (no credential, none
+  read) or TCP with the token file (`Bearer`) or a Core cookie file (`Basic`, by the node's own rule for that file). It
+  uses `rbw-http`'s reply parser and `rbw-json`; a result is the bytes the node sent, untouched. Its crate
+  documentation is the manual. `src/lanes.rs` is the budget: `NODE_INFLIGHT` = 4 connections (CS-080), the first one
+  for barrier calls alone; no bulk call starts while a barrier call waits (CS-045); a pause after a 503 holds no
+  connection; a wait call has one connection of its own outside the four, since the node holds no slot while it waits.
+  `src/link.rs` is what is tried again: the edge's rules (TR-100 to TR-106), with a deadline for barrier calls and no
+  limit for bulk calls on a 503. An error keeps the node's code and message; `Display` and `Debug` show the code alone.
+- `crates/rbw-chain`, a library without a process yet: `Chain` (the typed queries and a 64 MiB cache of raw blocks),
+  `Follower` (the last 2016 blocks, the walk of `spec/04` section 4.2, changes as disconnected and connected blocks),
+  `Watcher` (the follower at the node's tip, and the events of D19: `Tip`, `Warning`, `NodeServing`, `NodeGone`,
+  `WrongNetwork`). Every header, block and transaction is hashed and compared with what was asked for: the node puts a
+  verbose header together from several reads without a lock
+  (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:354-401`), so in a reorg it can be another block's.
+- `Tip` is sent for the blocks Core runs `-blocknotify` for (`TipChange::notified`), with the node's initial block
+  download flag beside it, since Core runs nothing then; `Warning` for a warning that was not among the ones read
+  before. The command, the quoting and `SanitizeString` are the launcher's. The launcher does not use any of it yet.
+- `rbw-testkit`: the fake node takes a cookie beside the token (`set_cookie`) and can end every open connection
+  (`close_connections`), which with `close_listener` and `reopen_listener` is a node that goes away and comes back.
+- Not built here: the `rbw-chain` process and what it says on the control channel (D22), the mempool (`spec/04`
+  section 6), the barrier (section 7), block filters, the locator of CS-024, a check of a block's merkle root, one
+  fetch for several callers of the same block, and the sharing of the edge's `link.rs` with this crate (its retry code
+  is written twice). CS-002 is the genesis block and the chain's name, which two custom signets share.
+- Numbers of ours, in `Limits`, `WatchLimits` and `CACHE_LIMIT`: the long poll waits 2 s (the spec's short timer),
+  warnings are read after each new tip and every 30 s, a look that follows one that went well ends after 10 s, the
+  cache holds 64 MiB, and the reply time and size limits are the edge's.
+- Not run: the real `rbitcoin-node` (the fake stands in for it, and answers as the pinned source reads). Nothing here
+  is linked into a binary.
