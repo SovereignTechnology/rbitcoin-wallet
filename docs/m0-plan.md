@@ -1093,7 +1093,7 @@ real node or Core's test framework.)
   signing code makes in Core's cases is made with `rbw-keys`. `script_build` is left out: its scripts are the JSON's.
 - Not run: anything on a chain, and Core's fuzz corpora (`script_assets_test` needs a file that is not in Core's tree).
 
-**`rbw-coinselect`.** Written and linted, not yet run in the gate.
+**`rbw-coinselect`.** `tools/check.sh quick rbw-coinselect` is green (83 tests); the full gate has not run on it.
 
 - What is built: `core:src/wallet/coinselection.{h,cpp}` whole, as a library with no input or output, no clock, no
   environment and no random numbers of its own. `CFeeRate` and the parts of `FeeFrac` it needs, `COutput`, `OutputSet`,
