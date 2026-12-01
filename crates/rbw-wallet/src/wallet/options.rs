@@ -1,4 +1,4 @@
-//! The options a wallet is loaded with: `LoadWalletArgs` (`core:src/wallet/wallet.cpp:3007-3130`).
+//! The options a wallet is loaded with: `LoadWalletArgs` (`core:src/wallet/wallet.cpp:3007-3131`).
 
 use rbw_coreutil::{locale_independent_atoi, trim_string};
 use rbw_descriptor::OutputType;
@@ -8,11 +8,11 @@ use rbw_spkm::DEFAULT_KEYPOOL_SIZE;
 
 use crate::chain::{Chain, ChainError};
 
-/// `HIGH_TX_FEE_PER_KB` (`core:src/wallet/wallet.h:135`).
+/// `HIGH_TX_FEE_PER_KB` (`core:src/wallet/wallet.h:139`).
 const HIGH_TX_FEE_PER_KB: i64 = COIN / 100;
-/// `HIGH_MAX_TX_FEE` (`core:src/wallet/wallet.h:137`).
+/// `HIGH_MAX_TX_FEE` (`core:src/wallet/wallet.h:141`).
 const HIGH_MAX_TX_FEE: i64 = 100 * HIGH_TX_FEE_PER_KB;
-/// `HIGH_APS_FEE` (`core:src/wallet/wallet.h:116`).
+/// `HIGH_APS_FEE` (`core:src/wallet/wallet.h:122`).
 const HIGH_APS_FEE: i64 = COIN / 10000;
 
 /// The options the process was given.
@@ -35,7 +35,7 @@ impl Options<'_> {
             .map(|option| String::from_utf8_lossy(&option.value).into_owned())
     }
 
-    /// `GetBoolArg` (`core:src/common/args.cpp:55-60`, `:576-587`).
+    /// `GetBoolArg` (`core:src/common/args.cpp:55-60`, `:571-587`).
     pub fn get_bool(&self, name: &str) -> Option<bool> {
         self.get(name)
             .map(|value| value.is_empty() || locale_independent_atoi::<i32>(&value) != 0)
@@ -79,12 +79,12 @@ pub struct WalletArgs {
     pub notify_tx_changed: bool,
     /// What `SetBroadcastTransactions` was given.
     pub broadcast: bool,
-    /// `-walletcrosschain`, which `AttachChain` reads (`core:src/wallet/wallet.cpp:3287`).
+    /// `-walletcrosschain`, which `AttachChain` reads (`core:src/wallet/wallet.cpp:3240`).
     pub cross_chain: bool,
 }
 
 impl Default for WalletArgs {
-    /// Core's defaults (`core:src/wallet/wallet.h:101-141`).
+    /// Core's defaults (`core:src/wallet/wallet.h:104-141`).
     fn default() -> Self {
         Self {
             address_type: OutputType::Bech32,
@@ -112,7 +112,7 @@ impl WalletArgs {
         self.fallback_fee != 0
     }
 
-    /// `LoadWalletArgs` (`core:src/wallet/wallet.cpp:3007-3130`). The inner error is Core's text.
+    /// `LoadWalletArgs` (`core:src/wallet/wallet.cpp:3007-3131`). The inner error is Core's text.
     pub fn load(
         options: &Options<'_>,
         chain: &dyn Chain,
@@ -278,7 +278,7 @@ pub fn fee_rate_string(fee_rate: i64) -> String {
     )
 }
 
-/// `FormatMoney` (`core:src/util/moneystr.cpp:18-44`).
+/// `FormatMoney` (`core:src/util/moneystr.cpp:19-42`).
 pub fn format_money(amount: i64) -> String {
     let absolute = amount.unsigned_abs();
     let coin = COIN.unsigned_abs();
@@ -293,7 +293,7 @@ pub fn format_money(amount: i64) -> String {
     format!("{sign}{whole}.{fraction}")
 }
 
-/// `ParseMoney` (`core:src/util/moneystr.cpp:47-94`).
+/// `ParseMoney` (`core:src/util/moneystr.cpp:45-92`).
 pub fn parse_money(text: &str) -> Option<i64> {
     if text.contains('\0') {
         return None;

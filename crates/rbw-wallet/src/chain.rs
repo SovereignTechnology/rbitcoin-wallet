@@ -7,7 +7,7 @@
 //! # Locks
 //!
 //! A question is asked with the wallet's lock held, except [`Chain::wait_for_notifications_if_tip_changed`] (Core asserts
-//! the lock is not held, `core:src/wallet/wallet.cpp:1653`). An implementation never calls back into the wallet from
+//! the lock is not held, `core:src/wallet/wallet.cpp:1651-1659`). An implementation never calls back into the wallet from
 //! another method than that one.
 
 use std::collections::BTreeSet;
@@ -21,7 +21,7 @@ use rbw_walletdb::wallet_tx::BlockHash;
 
 use crate::wallet::Wallet;
 
-/// `TIMESTAMP_WINDOW` (`core:src/chain.h:29`, `:37`): how far a block's time can be from the time of its transactions.
+/// `TIMESTAMP_WINDOW` (`core:src/chain.h:29-37`): how far a block's time can be from the time of its transactions.
 pub const TIMESTAMP_WINDOW: i64 = 2 * 60 * 60;
 
 /// The chain did not answer. The text is for the caller of the RPC, with code -28 (`spec/04a` CC-306).
@@ -36,7 +36,7 @@ impl fmt::Display for ChainError {
 
 impl std::error::Error for ChainError {}
 
-/// What is known of a block: `FoundBlock` (`core:src/interfaces/chain.h:51-76`), with what is filled by
+/// What is known of a block: `FoundBlock` (`core:src/interfaces/chain.h:51-79`), with what is filled by
 /// `core:src/node/interfaces.cpp:449-466`. The locator and the block itself are asked for on their own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoundBlock {

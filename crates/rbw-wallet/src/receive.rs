@@ -40,7 +40,7 @@ pub struct TxAmounts {
     pub fee: i64,
 }
 
-/// `Balance` (`core:src/wallet/receive.h:45-51`).
+/// `Balance` (`core:src/wallet/receive.h:46-52`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Balance {
     /// `m_mine_trusted`.
@@ -77,7 +77,7 @@ fn sum(
     Ok(total)
 }
 
-/// `CTransaction::GetValueOut` (`core:src/primitives/transaction.cpp:97-106`).
+/// `CTransaction::GetValueOut` (`core:src/primitives/transaction.cpp:98-108`).
 pub fn value_out(tx: &Transaction) -> Result<i64, WalletError> {
     let mut total: i64 = 0;
     for out in &tx.outputs {
@@ -91,7 +91,7 @@ pub fn value_out(tx: &Transaction) -> Result<i64, WalletError> {
 }
 
 impl State {
-    /// `OutputGetCredit` (`core:src/wallet/receive.cpp:34-40`).
+    /// `OutputGetCredit` (`core:src/wallet/receive.cpp:32-38`).
     pub fn output_credit(&self, st: &Storage, out: &TxOut) -> Result<i64, WalletError> {
         if !money_range(out.value) {
             return Err(out_of_range("OutputGetCredit"));
@@ -103,7 +103,7 @@ impl State {
         })
     }
 
-    /// `TxGetCredit` (`core:src/wallet/receive.cpp:42-52`).
+    /// `TxGetCredit` (`core:src/wallet/receive.cpp:40-50`).
     pub fn tx_credit(&self, st: &Storage, tx: &Transaction) -> Result<i64, WalletError> {
         sum(
             tx.outputs.iter().map(|out| self.output_credit(st, out)),
@@ -111,7 +111,7 @@ impl State {
         )
     }
 
-    /// `ScriptIsChange` (`core:src/wallet/receive.cpp:54-74`).
+    /// `ScriptIsChange` (`core:src/wallet/receive.cpp:52-72`).
     pub fn script_is_change(&self, st: &Storage, script: &Script) -> bool {
         if !st.is_mine(script) {
             return false;
@@ -125,7 +125,7 @@ impl State {
         self.script_is_change(st, &out.script_pub_key)
     }
 
-    /// `OutputGetChange` (`core:src/wallet/receive.cpp:81-87`).
+    /// `OutputGetChange` (`core:src/wallet/receive.cpp:79-85`).
     pub fn output_change(&self, st: &Storage, out: &TxOut) -> Result<i64, WalletError> {
         if !money_range(out.value) {
             return Err(out_of_range("OutputGetChange"));
@@ -137,7 +137,7 @@ impl State {
         })
     }
 
-    /// `TxGetChange` (`core:src/wallet/receive.cpp:89-100`).
+    /// `TxGetChange` (`core:src/wallet/receive.cpp:87-98`).
     pub fn tx_change(&self, st: &Storage, tx: &Transaction) -> Result<i64, WalletError> {
         sum(
             tx.outputs.iter().map(|out| self.output_change(st, out)),
@@ -145,7 +145,7 @@ impl State {
         )
     }
 
-    /// `CachedTxGetCredit` (`core:src/wallet/receive.cpp:112-122`).
+    /// `CachedTxGetCredit` (`core:src/wallet/receive.cpp:110-120`).
     pub fn cached_tx_credit(
         &self,
         st: &Storage,
@@ -158,7 +158,7 @@ impl State {
         cached(tx, &tx.credit, avoid_reuse, || self.tx_credit(st, tx.tx()))
     }
 
-    /// `CachedTxGetDebit` (`core:src/wallet/receive.cpp:124-130`).
+    /// `CachedTxGetDebit` (`core:src/wallet/receive.cpp:122-128`).
     pub fn cached_tx_debit(&self, tx: &WalletTx, avoid_reuse: bool) -> Result<i64, WalletError> {
         if tx.tx().inputs.is_empty() {
             return Ok(0);
@@ -166,7 +166,7 @@ impl State {
         cached(tx, &tx.debit, avoid_reuse, || self.debit(tx.tx()))
     }
 
-    /// `CachedTxGetChange` (`core:src/wallet/receive.cpp:132-139`).
+    /// `CachedTxGetChange` (`core:src/wallet/receive.cpp:130-137`).
     pub fn cached_tx_change(&self, st: &Storage, tx: &WalletTx) -> Result<i64, WalletError> {
         if let Some(change) = tx.change_cached.get() {
             return Ok(change);
@@ -176,7 +176,7 @@ impl State {
         Ok(change)
     }
 
-    /// `CachedTxGetAmounts` (`core:src/wallet/receive.cpp:141-196`).
+    /// `CachedTxGetAmounts` (`core:src/wallet/receive.cpp:139-194`).
     pub fn cached_tx_amounts(
         &self,
         st: &Storage,
@@ -221,7 +221,7 @@ impl State {
         Ok(amounts)
     }
 
-    /// `CachedTxIsFromMe` (`core:src/wallet/receive.cpp:198-204`).
+    /// `CachedTxIsFromMe` (`core:src/wallet/receive.cpp:196-202`).
     pub fn cached_tx_is_from_me(&self, tx: &WalletTx) -> bool {
         if let Some(from_me) = tx.cached_from_me.get() {
             return from_me;
@@ -231,7 +231,7 @@ impl State {
         from_me
     }
 
-    /// `CachedTxIsTrusted` (`core:src/wallet/receive.cpp:206-241`). It goes as deep as unconfirmed transactions of the mempool depend on each
+    /// `CachedTxIsTrusted` (`core:src/wallet/receive.cpp:205-236`). It goes as deep as unconfirmed transactions of the mempool depend on each
     /// other.
     pub fn cached_tx_is_trusted_with(
         &self,
@@ -279,7 +279,7 @@ impl State {
         self.cached_tx_is_trusted_with(st, tx, &mut BTreeSet::new())
     }
 
-    /// `GetBalance` (`core:src/wallet/receive.cpp:250-304`).
+    /// `GetBalance` (`core:src/wallet/receive.cpp:245-295`).
     pub fn balance(
         &self,
         st: &Storage,
@@ -322,7 +322,7 @@ impl State {
         balance
     }
 
-    /// `GetAddressBalances` (`core:src/wallet/receive.cpp:306-333`).
+    /// `GetAddressBalances` (`core:src/wallet/receive.cpp:297-323`).
     pub fn address_balances(&self, st: &Storage) -> BTreeMap<Destination, i64> {
         let mut balances: BTreeMap<Destination, i64> = BTreeMap::new();
         let mut trusted_parents = BTreeSet::new();
@@ -350,7 +350,7 @@ impl State {
         balances
     }
 
-    /// `GetAddressGroupings` (`core:src/wallet/receive.cpp:335-428`). Core puts the groups together by pointers to them; here by their numbers.
+    /// `GetAddressGroupings` (`core:src/wallet/receive.cpp:325-416`). Core puts the groups together by pointers to them; here by their numbers.
     pub fn address_groupings(&self, st: &Storage) -> Groupings {
         let mut groupings = Groupings::new();
         for tx in self.txs.values() {
@@ -413,7 +413,7 @@ fn merge(groupings: &Groupings) -> Groupings {
     groups.into_values().collect()
 }
 
-/// `GetCachableAmount` (`core:src/wallet/receive.cpp:102-110`).
+/// `GetCachableAmount` (`core:src/wallet/receive.cpp:100-108`).
 fn cached(
     tx: &WalletTx,
     amount: &CachableAmount,

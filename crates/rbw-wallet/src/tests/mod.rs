@@ -173,7 +173,7 @@ pub(crate) fn import(wallet: &Wallet, text: &str, range: (i32, i32, i32)) -> Man
         .unwrap()
 }
 
-/// `AddKey` (`core:src/wallet/test/wallet_tests.cpp:61-71`).
+/// `AddKey` (`core:src/wallet/test/wallet_tests.cpp:62-72`).
 pub(crate) fn add_key(wallet: &Wallet, key: &Key) -> Manager {
     import(wallet, &combo(key), (0, 1, 1))
 }

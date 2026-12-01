@@ -238,7 +238,7 @@ impl Process {
         }
     }
 
-    /// `RemoveWallet` and `WaitForDeleteWallet` (`core:src/wallet/wallet.cpp:173-196`, `:265-284`): `false` when there is no wallet. The warnings
+    /// `RemoveWallet` and `WaitForDeleteWallet` (`core:src/wallet/wallet.cpp:173-196`, `:264-283`): `false` when there is no wallet. The warnings
     /// are the setting's. Nobody who calls it may have the wallet.
     pub(crate) fn unload(&self, load_on_startup: Option<bool>, warnings: &mut Vec<String>) -> bool {
         let Some(wallet) = self.slot().take() else {

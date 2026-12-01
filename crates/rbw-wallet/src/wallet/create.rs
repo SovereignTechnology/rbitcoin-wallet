@@ -1,5 +1,4 @@
-//! Making, loading and closing a wallet (`core:src/wallet/wallet.cpp:160-193`, `:243-253`, `:274-302`, `:387-452`, `:2408-2454`, `:3132-3350`,
-//! `:3362-3376`).
+//! Making, loading and closing a wallet (`core:src/wallet/wallet.cpp`).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -134,7 +133,7 @@ fn load_failed(text: impl Into<String>) -> Failure {
     refused(Status::Load, text)
 }
 
-/// `catch (const std::runtime_error& e)` (`core:src/wallet/wallet.cpp:314-318`).
+/// `catch (const std::runtime_error& e)` (`core:src/wallet/wallet.cpp:311-315`).
 fn caught(failure: Failure) -> Failure {
     match failure {
         Failure::Wallet(WalletError::Exception(text) | WalletError::Database(text)) => {
@@ -190,7 +189,7 @@ pub struct FileOptions {
 }
 
 impl FileOptions {
-    /// `MakeWalletDatabase` (`core:src/wallet/wallet.cpp:2996-3004`).
+    /// `MakeWalletDatabase` (`core:src/wallet/wallet.cpp:2996-3005`).
     fn make_database(
         &self,
         env: &Environment,
@@ -256,7 +255,7 @@ fn named_log(shared: &super::Shared) -> Log {
 }
 
 impl Wallet {
-    /// `CreateWallet` (`core:src/wallet/wallet.cpp:387-452`) up to the setting. Core asserts that the flags make a descriptor wallet.
+    /// `CreateWallet` (`core:src/wallet/wallet.cpp:387-455`) up to the setting. Core asserts that the flags make a descriptor wallet.
     ///
     /// With private keys it is refused where they are (`spec/10` M1), before anything is made.
     pub fn create(
@@ -320,7 +319,7 @@ impl Wallet {
         wallet.keep_if(made)
     }
 
-    /// `LoadWallet` (`core:src/wallet/wallet.cpp:286-320`, `:374-385`) up to the setting. Core's `runtime_error` is a failure to load with its
+    /// `LoadWallet` (`core:src/wallet/wallet.cpp:286-316`, `:374-385`) up to the setting. Core's `runtime_error` is a failure to load with its
     /// text.
     pub fn load(
         env: Environment,
@@ -339,7 +338,7 @@ impl Wallet {
             .start()
     }
 
-    /// The part of `VerifyWallets` and `LoadWallets` that is about one wallet (`core:src/wallet/load.cpp:85-115`, `:133-160`). The texts are
+    /// The part of `VerifyWallets` and `LoadWallets` that is about one wallet (`core:src/wallet/load.cpp:81-165`). The texts are
     /// `initError`'s.
     pub fn load_at_start(
         env: Environment,
@@ -353,7 +352,7 @@ impl Wallet {
         })
     }
 
-    /// `AddWallet` and `postInitProcess` (`core:src/wallet/wallet.cpp:161-171`). When it fails the wallet is closed.
+    /// `AddWallet` (`core:src/wallet/wallet.cpp:161-171`) and `postInitProcess`. When it fails the wallet is closed.
     pub fn start(self: Arc<Self>) -> Result<Arc<Self>, Failure> {
         self.lock_and(|st, state| state.connect_script_pub_key_man_notifiers(st));
         let started = self.post_init_process().map_err(Failure::from);
@@ -409,7 +408,7 @@ impl Wallet {
         f(st, state)
     }
 
-    /// `CreateNew` (`core:src/wallet/wallet.cpp:3132-3186`), after `LoadWalletArgs`. Its errors are of a creation that failed.
+    /// `CreateNew` (`core:src/wallet/wallet.cpp:3133-3186`), after `LoadWalletArgs`. Its errors are of a creation that failed.
     pub(crate) fn create_new(
         env: Environment,
         store: Store,
@@ -451,7 +450,7 @@ impl Wallet {
         wallet.keep_if(made)
     }
 
-    /// `LoadExisting` (`core:src/wallet/wallet.cpp:3188-3230`), after `LoadWalletArgs`. Its errors are of a load that failed.
+    /// `LoadExisting` (`core:src/wallet/wallet.cpp:3188-3229`), after `LoadWalletArgs`. Its errors are of a load that failed.
     pub(crate) fn load_existing(
         env: Environment,
         store: Store,
@@ -622,7 +621,7 @@ impl Wallet {
         self.chain.stop_notifications();
     }
 
-    /// `FlushAndDeleteWallet` (`core:src/wallet/wallet.cpp:242-253`) of a wallet that nobody else has; else it comes back.
+    /// `FlushAndDeleteWallet` (`core:src/wallet/wallet.cpp:248-262`) of a wallet that nobody else has; else it comes back.
     pub fn release(self: Arc<Self>) -> Result<Result<(), DatabaseError>, Arc<Self>> {
         let wallet = Arc::try_unwrap(self)?;
         // Core's line has the name twice.
@@ -669,7 +668,7 @@ impl Storage {
 }
 
 impl State {
-    /// `LogStats` (`core:src/wallet/wallet.h:958-964`).
+    /// `LogStats` (`core:src/wallet/wallet.h:956-962`).
     fn log_stats(&self, shared: &super::Shared) {
         shared.wallet_log(format!("setKeyPool.size() = {}", self.key_pool_size()));
         shared.wallet_log(format!("mapWallet.size() = {}", self.txs.len()));
@@ -679,7 +678,7 @@ impl State {
         ));
     }
 
-    /// `PopulateWalletFromDB` (`core:src/wallet/wallet.cpp:2408-2454`) and `WalletBatch::LoadWallet` (`core:src/wallet/walletdb.cpp:1129-1226`),
+    /// `PopulateWalletFromDB` (`core:src/wallet/wallet.cpp:2404-2456`) and `WalletBatch::LoadWallet` (`core:src/wallet/walletdb.cpp:1134-1226`),
     /// over `rbw_walletdb::load`. Core asserts that nothing is loaded yet.
     pub(crate) fn populate_from_db(&mut self, st: &Storage) -> Result<DbErrors, WalletError> {
         if !self.managers.is_empty() || st.flags() != 0 {
@@ -743,7 +742,7 @@ impl State {
         Ok(())
     }
 
-    /// `LoadAddressBookRecords` (`core:src/wallet/walletdb.cpp:925-984`), of records that were read. A text that is no address is
+    /// `LoadAddressBookRecords` (`core:src/wallet/walletdb.cpp:927-986`), of records that were read. A text that is no address is
     /// `CNoDestination`.
     fn take_address_book(&mut self, params: &'static AddressParams, loaded: &LoadedWallet) {
         let decode = |address: &SecretBytes| {
@@ -776,7 +775,7 @@ impl State {
         }
     }
 
-    /// The end of `LoadTxRecords` (`core:src/wallet/walletdb.cpp:1076-1082`).
+    /// The end of `LoadTxRecords` (`core:src/wallet/walletdb.cpp:1079-1085`).
     fn abandon_coinbases(&mut self, st: &Storage) -> Result<(), WalletError> {
         let coinbases: Vec<_> = self
             .txs

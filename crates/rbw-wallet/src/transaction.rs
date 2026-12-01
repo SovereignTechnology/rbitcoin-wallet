@@ -1,4 +1,4 @@
-//! A transaction of the wallet: `CWalletTx` (`core:src/wallet/transaction.h:192-413`, `core:src/wallet/transaction.cpp`). What is stored is
+//! A transaction of the wallet: `CWalletTx` (`core:src/wallet/transaction.h:193-428`, `core:src/wallet/transaction.cpp`). What is stored is
 //! [`rbw_walletdb::wallet_tx::WalletTx`]; here is what is only in memory, and what changes both.
 
 use std::cell::Cell;
@@ -52,7 +52,7 @@ impl From<SyncTxState> for TxState {
     }
 }
 
-/// `TxStateString` (`core:src/wallet/transaction.h:128-132`), with the texts of the states' `toString`.
+/// `TxStateString` (`core:src/wallet/transaction.h:127-130`), with the texts of the states' `toString`.
 pub fn tx_state_string(state: TxState) -> String {
     match state {
         TxState::Confirmed {
@@ -84,7 +84,7 @@ fn alternative(state: TxState) -> u8 {
     }
 }
 
-/// `CachableAmount` (`core:src/wallet/transaction.h:137-168`).
+/// `CachableAmount` (`core:src/wallet/transaction.h:135-166`).
 #[derive(Debug, Default)]
 pub struct CachableAmount {
     avoid_reuse: Cell<Option<i64>>,
@@ -181,7 +181,7 @@ impl WalletTx {
         &self.stored
     }
 
-    /// `Update` (`core:src/wallet/transaction.cpp:54-96`): a new state, and a witness variant that may be new. The answer is
+    /// `Update` (`core:src/wallet/transaction.cpp:55-96`): a new state, and a witness variant that may be new. The answer is
     /// whether anything changed.
     ///
     /// Core asserts that a state of the same kind is the same state; ours is an error. A transaction of another
@@ -226,7 +226,7 @@ impl WalletTx {
         Ok(new_variant || metadata_changed)
     }
 
-    /// `updateState` (`core:src/wallet/transaction.cpp:27-52`): the heights of the blocks of its state, and inactive when the block is not
+    /// `updateState` (`core:src/wallet/transaction.cpp:30-53`): the heights of the blocks of its state, and inactive when the block is not
     /// in the active chain.
     pub fn update_state(&mut self, chain: &dyn Chain) -> Result<(), ChainError> {
         update_stored_state(&mut self.stored, chain)
@@ -241,7 +241,7 @@ impl WalletTx {
         self.cached_from_me.set(None);
     }
 
-    /// `IsMalleation` (`core:src/wallet/transaction.cpp:13-16`).
+    /// `IsMalleation` (`core:src/wallet/transaction.cpp:14-17`).
     pub fn is_malleation(&self, other: &Self) -> bool {
         self.tx().equals(other.tx(), false, false)
     }
@@ -251,7 +251,7 @@ impl WalletTx {
         matches!(self.state, TxState::InMempool)
     }
 
-    /// `GetTxTime` (`core:src/wallet/transaction.cpp:23-25`).
+    /// `GetTxTime` (`core:src/wallet/transaction.cpp:24-28`).
     pub fn tx_time(&self) -> i64 {
         i64::from(match self.time_smart {
             0 => self.time_received,
@@ -269,7 +269,7 @@ impl WalletTx {
         matches!(self.state, TxState::BlockConflicted { .. })
     }
 
-    /// `isUnconfirmed` (`core:src/wallet/transaction.h:389`).
+    /// `isUnconfirmed` (`core:src/wallet/transaction.h:388`).
     pub fn is_unconfirmed(&self) -> bool {
         !self.is_abandoned()
             && !self.is_block_conflicted()

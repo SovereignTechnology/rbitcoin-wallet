@@ -1,4 +1,4 @@
-//! The transactions of a wallet (`core:src/wallet/wallet.cpp:152-159`, `:543-562`, `:680-842`, `:982-1430`, `:1660-1745`, `:2828-2900`).
+//! The transactions of a wallet (`core:src/wallet/wallet.cpp`).
 
 use std::collections::BTreeSet;
 
@@ -103,7 +103,7 @@ impl State {
         self.txos.get(output)
     }
 
-    /// `GetConflicts` (`core:src/wallet/wallet.cpp:627-647`).
+    /// `GetConflicts` (`core:src/wallet/wallet.cpp:695-716`).
     pub fn conflicts(&self, txid: &Txid) -> BTreeSet<Txid> {
         let mut result = BTreeSet::new();
         let Some(tx) = self.txs.get(txid) else {
@@ -119,14 +119,14 @@ impl State {
         result
     }
 
-    /// `HasWalletSpend` (`core:src/wallet/wallet.cpp:717-726`).
+    /// `HasWalletSpend` (`core:src/wallet/wallet.cpp:718-728`).
     pub fn has_wallet_spend(&self, tx: &Transaction, txid: &Txid) -> bool {
         (0u32..)
             .zip(&tx.outputs)
             .any(|(index, _)| self.is_spent(&OutPoint { txid: *txid, index }))
     }
 
-    /// `GetMalleatedVariants` (`core:src/wallet/wallet.cpp:735-761`): in the order of their positions. Core asserts that the transaction
+    /// `GetMalleatedVariants` (`core:src/wallet/wallet.cpp:735-763`): in the order of their positions. Core asserts that the transaction
     /// itself is among them.
     fn malleated_variants(&self, tx: &WalletTx) -> Vec<Txid> {
         if tx.is_coin_base() {
@@ -151,7 +151,7 @@ impl State {
         variants.into_iter().map(|(_, txid)| txid).collect()
     }
 
-    /// `SyncMalleatedTxMetadata` (`core:src/wallet/wallet.cpp:763-785`). Core does not look whether it was written.
+    /// `SyncMalleatedTxMetadata` (`core:src/wallet/wallet.cpp:765-787`). Core does not look whether it was written.
     fn sync_malleated_tx_metadata(&mut self, batch: &mut WalletBatch<'_>, txid: &Txid) {
         let Some(tx) = self.txs.get(txid) else {
             return;
@@ -183,7 +183,7 @@ impl State {
         }
     }
 
-    /// `IsSpent` (`core:src/wallet/wallet.cpp:791-806`): a transaction that is in no conflict and not abandoned spends it.
+    /// `IsSpent` (`core:src/wallet/wallet.cpp:793-808`): a transaction that is in no conflict and not abandoned spends it.
     pub fn is_spent(&self, output: &OutPoint) -> bool {
         self.spends(output)
             .iter()
@@ -193,7 +193,7 @@ impl State {
             })
     }
 
-    /// `HowSpent` (`core:src/wallet/wallet.cpp:808-830`).
+    /// `HowSpent` (`core:src/wallet/wallet.cpp:810-831`).
     pub fn how_spent(&self, output: &OutPoint) -> SpendType {
         let mut how = SpendType::Unspent;
         for tx in self
@@ -217,7 +217,7 @@ impl State {
         how
     }
 
-    /// `AddToSpends` (`core:src/wallet/wallet.cpp:832-847`): and the coin is not locked any more.
+    /// `AddToSpends` (`core:src/wallet/wallet.cpp:833-848`): and the coin is not locked any more.
     fn add_to_spends(&mut self, st: &Storage, txid: &Txid) -> Result<(), WalletError> {
         let Some(tx) = self.txs.get(txid) else {
             return Ok(());
@@ -248,7 +248,7 @@ impl State {
         }
     }
 
-    /// `MarkReplaced` (`core:src/wallet/wallet.cpp:1003-1045`). Where Core asserts that the transaction is there and not replaced yet, ours is an
+    /// `MarkReplaced` (`core:src/wallet/wallet.cpp:1003-1044`). Where Core asserts that the transaction is there and not replaced yet, ours is an
     /// error.
     pub fn mark_replaced(
         &mut self,
@@ -289,7 +289,7 @@ impl State {
         Ok(success)
     }
 
-    /// `SetSpentKeyState` (`core:src/wallet/wallet.cpp:1047-1064`), for a coin that is spent. Core reads the output without looking whether it
+    /// `SetSpentKeyState` (`core:src/wallet/wallet.cpp:1046-1063`), for a coin that is spent. Core reads the output without looking whether it
     /// is there.
     fn set_spent_key_state(
         &mut self,
@@ -315,7 +315,7 @@ impl State {
         }
     }
 
-    /// `IsSpentKey` (`core:src/wallet/wallet.cpp:1066-1077`).
+    /// `IsSpentKey` (`core:src/wallet/wallet.cpp:1065-1076`).
     pub fn is_spent_key(&self, script: &Script) -> bool {
         let (known, destination) = extract_destination(script);
         known && self.is_address_previously_spent(&destination)
@@ -339,7 +339,7 @@ impl State {
         }
     }
 
-    /// `AddToWallet` (`core:src/wallet/wallet.cpp:1079-1202`): whether it was written.
+    /// `AddToWallet` (`core:src/wallet/wallet.cpp:1078-1201`): whether it was written.
     pub fn add_to_wallet(
         &mut self,
         st: &Storage,
@@ -457,7 +457,7 @@ impl State {
         );
     }
 
-    /// `LoadToWallet` (`core:src/wallet/wallet.cpp:1204-1237`), of a transaction whose state [`crate::transaction::update_stored_state`] brought
+    /// `LoadToWallet` (`core:src/wallet/wallet.cpp:1203-1233`), of a transaction whose state [`crate::transaction::update_stored_state`] brought
     /// up to date. False when it is there already.
     pub fn load_to_wallet(&mut self, st: &Storage, tx: WalletTx) -> Result<bool, WalletError> {
         let txid = tx.txid();
@@ -487,7 +487,7 @@ impl State {
         Ok(true)
     }
 
-    /// `AddToWalletIfInvolvingMe` (`core:src/wallet/wallet.cpp:1239-1297`).
+    /// `AddToWalletIfInvolvingMe` (`core:src/wallet/wallet.cpp:1235-1298`).
     pub(super) fn add_to_wallet_if_involving_me(
         &mut self,
         st: &Storage,
@@ -552,7 +552,7 @@ impl State {
             .is_some_and(|tx| !tx.is_abandoned() && self.depth(tx) == 0 && !tx.in_mempool())
     }
 
-    /// `UpdateTrucSiblingConflicts` (`core:src/wallet/wallet.cpp:1307-1323`).
+    /// `UpdateTrucSiblingConflicts` (`core:src/wallet/wallet.cpp:1307-1322`).
     fn update_truc_sibling_conflicts(
         &mut self,
         parent: &Txid,
@@ -580,7 +580,7 @@ impl State {
         Ok(())
     }
 
-    /// `MarkInputsDirty` (`core:src/wallet/wallet.cpp:1325-1333`).
+    /// `MarkInputsDirty` (`core:src/wallet/wallet.cpp:1324-1332`).
     pub(super) fn mark_inputs_dirty(&self, tx: &Transaction) {
         for input in &tx.inputs {
             if let Some(tx) = self.txs.get(&input.prevout.txid) {
@@ -589,7 +589,7 @@ impl State {
         }
     }
 
-    /// `AbandonTransaction` (`core:src/wallet/wallet.cpp:1335-1374`). False when it is in a block, in conflict or in the mempool. Core asserts that it
+    /// `AbandonTransaction` (`core:src/wallet/wallet.cpp:1334-1370`). False when it is in a block, in conflict or in the mempool. Core asserts that it
     /// is there, and that nothing that spends it is in a block or the mempool.
     pub fn abandon_transaction(&mut self, st: &Storage, txid: &Txid) -> Result<bool, WalletError> {
         let tx = self.txs.get(txid).ok_or(WalletError::Internal(MISSING))?;
@@ -617,7 +617,7 @@ impl State {
         Ok(true)
     }
 
-    /// `MarkConflicted` (`core:src/wallet/wallet.cpp:1376-1407`).
+    /// `MarkConflicted` (`core:src/wallet/wallet.cpp:1372-1400`).
     pub(super) fn mark_conflicted(
         &mut self,
         st: &Storage,
@@ -646,7 +646,7 @@ impl State {
         })
     }
 
-    /// `RecursiveUpdateTxState` (`core:src/wallet/wallet.cpp:1409-1451`). Core asserts that each transaction is there.
+    /// `RecursiveUpdateTxState` (`core:src/wallet/wallet.cpp:1402-1444`). Core asserts that each transaction is there.
     pub(super) fn recursive_update_tx_state(
         &mut self,
         mut batch: Option<&mut WalletBatch<'_>>,
@@ -683,7 +683,7 @@ impl State {
         Ok(())
     }
 
-    /// `SyncTransaction` (`core:src/wallet/wallet.cpp:1453-1463`).
+    /// `SyncTransaction` (`core:src/wallet/wallet.cpp:1446-1456`).
     pub(super) fn sync_transaction(
         &mut self,
         st: &Storage,
@@ -699,7 +699,7 @@ impl State {
         Ok(true)
     }
 
-    /// `transactionAddedToMempool` (`core:src/wallet/wallet.cpp:1465-1505`).
+    /// `transactionAddedToMempool` (`core:src/wallet/wallet.cpp:1458-1499`).
     pub(super) fn tx_added_to_mempool(
         &mut self,
         st: &Storage,
@@ -733,7 +733,7 @@ impl State {
         Ok(())
     }
 
-    /// `transactionRemovedFromMempool` (`core:src/wallet/wallet.cpp:1507-1571`).
+    /// `transactionRemovedFromMempool` (`core:src/wallet/wallet.cpp:1501-1568`).
     pub(super) fn tx_removed_from_mempool(
         &mut self,
         st: &Storage,
@@ -771,12 +771,12 @@ impl State {
         Ok(())
     }
 
-    /// `GetDebit(CTxIn)` (`core:src/wallet/wallet.cpp:1661-1671`).
+    /// `GetDebit(CTxIn)` (`core:src/wallet/wallet.cpp:1663-1671`).
     pub fn debit_of(&self, output: &OutPoint) -> i64 {
         self.txos.get(output).map_or(0, |out| out.value)
     }
 
-    /// `GetDebit(CTransaction)` (`core:src/wallet/wallet.cpp:1734-1745`).
+    /// `GetDebit(CTransaction)` (`core:src/wallet/wallet.cpp:1734-1744`).
     pub fn debit(&self, tx: &Transaction) -> Result<i64, WalletError> {
         let mut debit: i64 = 0;
         for input in &tx.inputs {
@@ -831,7 +831,7 @@ impl State {
         }
     }
 
-    /// `ComputeTimeSmart` (`core:src/wallet/wallet.cpp:2848-2900`).
+    /// `ComputeTimeSmart` (`core:src/wallet/wallet.cpp:2851-2900`).
     fn compute_time_smart(
         &self,
         st: &Storage,
@@ -871,7 +871,7 @@ impl State {
         Ok(seconds(latest_entry.max(found.time.min(latest_now))))
     }
 
-    /// `RemoveTxs` (`core:src/wallet/wallet.cpp:2432-2517`). The inner error is Core's text.
+    /// `RemoveTxs` (`core:src/wallet/wallet.cpp:2458-2517`). The inner error is Core's text.
     pub fn remove_txs(
         &mut self,
         st: &Storage,

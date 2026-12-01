@@ -1,4 +1,4 @@
-//! What the chain tells the wallet, and what the wallet sends again (`core:src/wallet/wallet.cpp:1465-1658`, `:2050-2192`).
+//! What the chain tells the wallet, and what the wallet sends again (`core:src/wallet/wallet.cpp:1458-1659`, `:2050-2191`).
 
 use std::sync::atomic::Ordering;
 
@@ -23,7 +23,7 @@ pub(super) fn default_next_resend(host: &dyn Host) -> i64 {
 }
 
 impl State {
-    /// `blockConnected` (`core:src/wallet/wallet.cpp:1573-1601`).
+    /// `blockConnected` (`core:src/wallet/wallet.cpp:1570-1597`).
     fn block_connected(&mut self, st: &Storage, block: &BlockInfo<'_>) -> Result<(), WalletError> {
         self.set_last_block_processed_in_mem(block.height, block.hash);
 
@@ -49,7 +49,7 @@ impl State {
         Ok(())
     }
 
-    /// `blockDisconnected` (`core:src/wallet/wallet.cpp:1603-1644`). Core asserts that the block has a parent.
+    /// `blockDisconnected` (`core:src/wallet/wallet.cpp:1599-1644`). Core asserts that the block has a parent.
     fn block_disconnected(
         &mut self,
         st: &Storage,
@@ -91,7 +91,7 @@ impl State {
         self.set_last_block_processed(st, block.height.saturating_sub(1), previous)
     }
 
-    /// `SubmitTxMemoryPoolAndRelay` (`core:src/wallet/wallet.cpp:2050-2090`): whether the mempool took it, and if it was asked, why not.
+    /// `SubmitTxMemoryPoolAndRelay` (`core:src/wallet/wallet.cpp:2050-2091`): whether the mempool took it, and if it was asked, why not.
     pub fn submit_tx(
         &mut self,
         st: &Storage,
@@ -129,7 +129,7 @@ impl State {
         }
     }
 
-    /// The part of `ResubmitWalletTransactions` with the lock (`core:src/wallet/wallet.cpp:2155-2177`).
+    /// The part of `ResubmitWalletTransactions` with the lock (`core:src/wallet/wallet.cpp:2155-2175`).
     pub(super) fn resubmit(
         &mut self,
         st: &Storage,
@@ -227,7 +227,7 @@ impl Wallet {
         self.lock().state.next_resend = next;
     }
 
-    /// `ResubmitWalletTransactions` (`core:src/wallet/wallet.cpp:2143-2182`).
+    /// `ResubmitWalletTransactions` (`core:src/wallet/wallet.cpp:2147-2180`).
     pub fn resubmit_wallet_transactions(
         &self,
         broadcast: TxBroadcast,
@@ -239,7 +239,7 @@ impl Wallet {
     }
 
     /// `MaybeResendWalletTxs` of one wallet (`core:src/wallet/wallet.cpp:2184-2191`). Core's scheduler calls it every minute
-    /// (`core:src/wallet/load.cpp:166-172`).
+    /// (`core:src/wallet/load.cpp:167-174`).
     pub fn maybe_resend(&self) -> Result<(), WalletError> {
         if !self.should_resend()? {
             return Ok(());

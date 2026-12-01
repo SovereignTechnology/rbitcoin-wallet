@@ -1,4 +1,4 @@
-//! The address book and the locked coins (`core:src/wallet/wallet.cpp:2519-2601`, `:2681-2718`, `:2770-2826`, `:2902-2955`).
+//! The address book and the locked coins (`core:src/wallet/wallet.cpp`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -11,7 +11,7 @@ use rbw_walletdb::wallet_batch::WalletBatch;
 use super::{State, Storage};
 use crate::error::WalletError;
 
-/// `CAddressBookData` (`core:src/wallet/wallet.h:220-264`). `Debug` shows nothing of it.
+/// `CAddressBookData` (`core:src/wallet/wallet.h:238-278`). `Debug` shows nothing of it.
 #[derive(Clone, PartialEq, Eq, Default)]
 pub struct AddressBookData {
     /// The label: none for an address that is change.
@@ -94,7 +94,7 @@ impl State {
         Ok(self.set_address_book_with_db(st, &mut batch, destination, label, purpose))
     }
 
-    /// `DelAddressBook` (`core:src/wallet/wallet.cpp:2561-2601`).
+    /// `DelAddressBook` (`core:src/wallet/wallet.cpp:2561-2605`).
     pub fn del_address_book(
         &mut self,
         st: &Storage,

@@ -1,4 +1,4 @@
-//! The key managers of a wallet (`core:src/wallet/wallet.cpp:1747-1758`, `:2603-2665`, `:2720-2753`, `:3452-3897`, `:4567-4630`) and what
+//! The key managers of a wallet (`core:src/wallet/wallet.cpp`) and what
 //! they ask of it.
 //!
 //! Core's sets of managers are ordered by their addresses in memory. Ours are ordered by identifier.
@@ -146,7 +146,7 @@ impl State {
             .collect()
     }
 
-    /// `GetActiveScriptPubKeyMans` (`core:src/wallet/wallet.cpp:3452-3464`).
+    /// `GetActiveScriptPubKeyMans` (`core:src/wallet/wallet.cpp:3453-3465`).
     pub fn active_script_pub_key_mans(&self) -> Vec<Manager> {
         self.active_ids()
             .iter()
@@ -159,7 +159,7 @@ impl State {
         self.active_ids().contains(id)
     }
 
-    /// `GetScriptPubKeyMans` (`core:src/wallet/wallet.cpp:3495-3508`).
+    /// `GetScriptPubKeyMans` (`core:src/wallet/wallet.cpp:3497-3510`).
     pub fn script_pub_key_mans(&self, st: &Storage, script: &Script) -> Vec<Manager> {
         let ids: BTreeSet<DescriptorId> = st
             .cached_spks
@@ -172,13 +172,13 @@ impl State {
             .collect()
     }
 
-    /// `GetSolvingProvider` (`core:src/wallet/wallet.cpp:3518-3535`).
+    /// `GetSolvingProvider` (`core:src/wallet/wallet.cpp:3520-3537`).
     pub fn solving_provider(&self, st: &Storage, script: &Script) -> Option<FlatSigningProvider> {
         let first = st.cached_spks.borrow().get(script)?.first().copied()?;
         self.managers.get(&first)?.get_solving_provider(script)
     }
 
-    /// `GetWalletDescriptors` (`core:src/wallet/wallet.cpp:3537-3547`).
+    /// `GetWalletDescriptors` (`core:src/wallet/wallet.cpp:3539-3549`).
     pub fn wallet_descriptors(&self, st: &Storage, script: &Script) -> Vec<WalletDescriptor> {
         self.script_pub_key_mans(st, script)
             .iter()
@@ -193,7 +193,7 @@ impl State {
             .any(|manager| manager.have_crypted_keys())
     }
 
-    /// `AddScriptPubKeyMan` (`core:src/wallet/wallet.cpp:3559-3567`).
+    /// `AddScriptPubKeyMan` (`core:src/wallet/wallet.cpp:3561-3569`).
     pub(crate) fn add_script_pub_key_man(
         &mut self,
         st: &Storage,
@@ -210,13 +210,13 @@ impl State {
         st.connected.borrow_mut().extend(self.active_ids());
     }
 
-    /// `IsHDEnabled` (`core:src/wallet/wallet.cpp:1747-1755`).
+    /// `IsHDEnabled` (`core:src/wallet/wallet.cpp:1746-1755`).
     pub fn is_hd_enabled(&self) -> bool {
         let active = self.active_script_pub_key_mans();
         !active.is_empty() && active.iter().all(|manager| manager.is_hd_enabled())
     }
 
-    /// `CanGetAddresses` (`core:src/wallet/wallet.cpp:1757-1769`).
+    /// `CanGetAddresses` (`core:src/wallet/wallet.cpp:1757-1768`).
     pub fn can_get_addresses(&self, internal: bool) -> bool {
         OutputType::ALL.into_iter().any(|output_type| {
             self.script_pub_key_man(output_type, internal)
@@ -224,7 +224,7 @@ impl State {
         })
     }
 
-    /// `KeypoolCountExternalKeys` (`core:src/wallet/wallet.cpp:2603-2613`).
+    /// `KeypoolCountExternalKeys` (`core:src/wallet/wallet.cpp:2607-2617`).
     pub fn keypool_count_external_keys(&self) -> u32 {
         self.external
             .values()
@@ -234,7 +234,7 @@ impl State {
             })
     }
 
-    /// `GetKeyPoolSize` (`core:src/wallet/wallet.cpp:2615-2624`).
+    /// `GetKeyPoolSize` (`core:src/wallet/wallet.cpp:2619-2628`).
     pub fn key_pool_size(&self) -> u32 {
         self.active_script_pub_key_mans()
             .iter()
@@ -243,7 +243,7 @@ impl State {
             })
     }
 
-    /// `TopUpKeyPool` (`core:src/wallet/wallet.cpp:2626-2634`).
+    /// `TopUpKeyPool` (`core:src/wallet/wallet.cpp:2630-2638`).
     pub fn top_up_key_pool(&self, st: &Storage, size: u32) -> Result<bool, WalletError> {
         let mut done = true;
         for manager in self.active_script_pub_key_mans() {
@@ -252,7 +252,7 @@ impl State {
         Ok(done)
     }
 
-    /// `GetNewDestination` (`core:src/wallet/wallet.cpp:2636-2650`). The inner error is Core's text.
+    /// `GetNewDestination` (`core:src/wallet/wallet.cpp:2640-2654`). The inner error is Core's text.
     pub fn new_destination(
         &mut self,
         st: &Storage,
@@ -271,7 +271,7 @@ impl State {
         Ok(Ok(destination))
     }
 
-    /// `GetNewChangeDestination` (`core:src/wallet/wallet.cpp:2652-2661`), through `ReserveDestination` (`:2720-2753`). The inner error is
+    /// `GetNewChangeDestination` (`core:src/wallet/wallet.cpp:2656-2665`), through `ReserveDestination` (`:2720-2753`). The inner error is
     /// Core's text.
     pub fn new_change_destination(
         &self,
@@ -342,7 +342,7 @@ impl State {
         Ok(manager)
     }
 
-    /// `SetupOwnDescriptorScriptPubKeyMans` (`core:src/wallet/wallet.cpp:3660-3675`): eight managers below a new master key. Not on a chain
+    /// `SetupOwnDescriptorScriptPubKeyMans` (`core:src/wallet/wallet.cpp:3660-3674`): eight managers below a new master key. Not on a chain
     /// where private keys are refused.
     pub(crate) fn setup_own_descriptor_script_pub_key_mans(
         &mut self,
@@ -374,7 +374,7 @@ impl State {
         Ok(())
     }
 
-    /// `SetupWalletGeneration` (`core:src/wallet/wallet.cpp:3725-3735`), with `SetupDescriptorScriptPubKeyMans` (`:3677-3686`). A wallet of an
+    /// `SetupWalletGeneration` (`core:src/wallet/wallet.cpp:3726-3736`), with `SetupDescriptorScriptPubKeyMans` (`:3677-3686`). A wallet of an
     /// external signer is refused before.
     pub(crate) fn setup_wallet_generation(&mut self, st: &Storage) -> Result<(), WalletError> {
         if st.is_flag_set(WalletFlags::BLANK) || st.is_flag_set(WalletFlags::DISABLE_PRIVATE_KEYS) {
@@ -392,7 +392,7 @@ impl State {
         }
     }
 
-    /// `AddActiveScriptPubKeyMan` (`core:src/wallet/wallet.cpp:3737-3741`).
+    /// `AddActiveScriptPubKeyMan` (`core:src/wallet/wallet.cpp:3738-3742`).
     pub fn add_active_script_pub_key_man(
         &mut self,
         st: &Storage,
@@ -404,7 +404,7 @@ impl State {
         self.add_active_script_pub_key_man_with_db(st, &mut batch, id, output_type, internal)
     }
 
-    /// `AddActiveScriptPubKeyManWithDb` (`core:src/wallet/wallet.cpp:3743-3749`).
+    /// `AddActiveScriptPubKeyManWithDb` (`core:src/wallet/wallet.cpp:3744-3750`).
     pub fn add_active_script_pub_key_man_with_db(
         &mut self,
         st: &Storage,
@@ -424,7 +424,7 @@ impl State {
         self.load_active_script_pub_key_man(st, id, output_type, internal)
     }
 
-    /// `LoadActiveScriptPubKeyMan` (`core:src/wallet/wallet.cpp:3751-3770`). Core asserts that the wallet is of descriptors, and throws when
+    /// `LoadActiveScriptPubKeyMan` (`core:src/wallet/wallet.cpp:3752-3770`). Core asserts that the wallet is of descriptors, and throws when
     /// there is no such manager.
     pub(crate) fn load_active_script_pub_key_man(
         &mut self,
@@ -495,7 +495,7 @@ impl State {
             .map(Arc::clone)
     }
 
-    /// `IsInternalScriptPubKeyMan` (`core:src/wallet/wallet.cpp:3803-3822`). Core asserts that an active manager's descriptor has a type.
+    /// `IsInternalScriptPubKeyMan` (`core:src/wallet/wallet.cpp:3803-3820`). Core asserts that an active manager's descriptor has a type.
     pub fn is_internal_script_pub_key_man(&self, id: &DescriptorId) -> Option<bool> {
         if !self.is_active_script_pub_key_man(id) {
             return None;
@@ -509,7 +509,7 @@ impl State {
         Some(self.internal.get(&output_type) == Some(id))
     }
 
-    /// `AddWalletDescriptor` (`core:src/wallet/wallet.cpp:3824-3873`). The inner error is Core's text.
+    /// `AddWalletDescriptor` (`core:src/wallet/wallet.cpp:3822-3874`). The inner error is Core's text.
     ///
     /// Core writes the cache of a new descriptor a second time, outside its transaction; so does this.
     pub fn add_wallet_descriptor(
@@ -573,7 +573,7 @@ impl State {
         Ok(Ok(manager))
     }
 
-    /// `GetHDPubKeys` (`core:src/wallet/wallet.cpp:4580-4602`).
+    /// `GetHDPubKeys` (`core:src/wallet/wallet.cpp:4573-4594`).
     pub fn hd_pub_keys(&self, st: &Storage, filter: HdKeyFilter) -> Result<HdPubKeys, WalletError> {
         need_descriptors(st)?;
         let managers = if filter == HdKeyFilter::Active {
@@ -604,7 +604,7 @@ impl State {
         Ok(result)
     }
 
-    /// `GetKey` (`core:src/wallet/wallet.cpp:4604-4617`).
+    /// `GetKey` (`core:src/wallet/wallet.cpp:4596-4609`).
     pub fn key(&self, st: &Storage, id: &KeyId) -> Result<Option<Key>, WalletError> {
         need_descriptors(st)?;
         Ok(self
@@ -613,7 +613,7 @@ impl State {
             .find_map(|manager| manager.get_key(st, id)))
     }
 
-    /// `GetExtKey` (`core:src/wallet/wallet.cpp:4619-4625`).
+    /// `GetExtKey` (`core:src/wallet/wallet.cpp:4611-4617`).
     pub fn ext_key(&self, st: &Storage, xpub: &ExtPubKey) -> Result<Option<ExtKey>, WalletError> {
         Ok(self
             .key(st, &xpub.pub_key.id())?

@@ -1,5 +1,5 @@
 //! Rescans: `ScanForWalletTransactions`, `RescanFromTime`, `WalletRescanReserver` and the filter for fast rescans
-//! (`core:src/wallet/wallet.cpp:318-371`, `:1845-2048`, `core:src/wallet/wallet.h:1112-1158`).
+//! (`core:src/wallet/wallet.cpp:318-371`, `:1845-2048`, `core:src/wallet/wallet.h:1113-1158`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -43,7 +43,7 @@ pub struct ScanResult {
     pub last_failed_block: Option<BlockHash>,
 }
 
-/// `WalletRescanReserver` (`core:src/wallet/wallet.h:1112-1158`): one scan at a time.
+/// `WalletRescanReserver` (`core:src/wallet/wallet.h:1113-1158`): one scan at a time.
 #[derive(Debug)]
 pub struct RescanReserver {
     shared: Arc<Shared>,
@@ -220,7 +220,7 @@ impl FastRescanFilter {
     }
 }
 
-/// `RescanFromTime` (`core:src/wallet/wallet.cpp:1856-1875`): the time from which on everything was scanned.
+/// `RescanFromTime` (`core:src/wallet/wallet.cpp:1857-1877`): the time from which on everything was scanned.
 pub fn rescan_from_time(
     wallet: &Wallet,
     start_time: i64,
@@ -266,7 +266,7 @@ pub fn rescan_from_time(
     Ok(start_time)
 }
 
-/// `ScanForWalletTransactions` (`core:src/wallet/wallet.cpp:1877-2048`). Core asserts that the reserver has reserved. The chain not answering
+/// `ScanForWalletTransactions` (`core:src/wallet/wallet.cpp:1900-2048`). Core asserts that the reserver has reserved. The chain not answering
 /// ends it with an error.
 pub fn scan_for_wallet_transactions(
     wallet: &mut Access<'_>,

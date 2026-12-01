@@ -134,7 +134,7 @@ impl Shared {
         self.birth_time.load(Ordering::SeqCst)
     }
 
-    /// `MaybeUpdateBirthTime` (`core:src/wallet/wallet.cpp:1837-1843`).
+    /// `MaybeUpdateBirthTime` (`core:src/wallet/wallet.cpp:1841-1847`).
     pub fn maybe_update_birth_time(&self, time: i64) {
         self.birth_time.fetch_min(time, Ordering::SeqCst);
     }
@@ -214,7 +214,7 @@ impl Storage {
         WalletBatch::new(self.database()).map_err(|error| WalletError::Exception(error.text))
     }
 
-    /// `RunWithinTxn` (`core:src/wallet/walletdb.cpp:1228-1258`): whether `func` answered true and the transaction was committed.
+    /// `RunWithinTxn` (`core:src/wallet/walletdb.cpp:1228-1255`): whether `func` answered true and the transaction was committed.
     pub fn run_within_txn(
         &self,
         func: impl FnOnce(&mut WalletBatch<'_>) -> Result<bool, WalletError>,
@@ -232,7 +232,7 @@ impl Storage {
         }
     }
 
-    /// `IsMine(CScript)` (`core:src/wallet/wallet.cpp:1686-1701`). Core asks the managers the cache names, and assumes one of them says yes.
+    /// `IsMine(CScript)` (`core:src/wallet/wallet.cpp:1685-1701`). Core asks the managers the cache names, and assumes one of them says yes.
     pub fn is_mine(&self, script: &Script) -> bool {
         self.cached_spks.borrow().contains_key(script)
     }
@@ -249,7 +249,7 @@ impl Storage {
             .any(|out| self.is_mine(&out.script_pub_key))
     }
 
-    /// `CacheNewScriptPubKeys` (`core:src/wallet/wallet.cpp:4567-4572`).
+    /// `CacheNewScriptPubKeys` (`core:src/wallet/wallet.cpp:4560-4565`).
     pub fn cache_new_script_pub_keys<'a>(
         &self,
         scripts: impl IntoIterator<Item = &'a Script>,
@@ -261,19 +261,19 @@ impl Storage {
         }
     }
 
-    /// `SetWalletFlagWithDB` (`core:src/wallet/wallet.cpp:1760-1766`).
+    /// `SetWalletFlagWithDB` (`core:src/wallet/wallet.cpp:1776-1782`).
     pub fn set_flag(&self, batch: &mut WalletBatch<'_>, flags: u64) -> Result<(), WalletError> {
         let now = self.flags.fetch_or(flags, Ordering::SeqCst) | flags;
         write_flags(batch, now, "SetWalletFlagWithDB")
     }
 
-    /// `UnsetWalletFlagWithDB` (`core:src/wallet/wallet.cpp:1774-1780`).
+    /// `UnsetWalletFlagWithDB` (`core:src/wallet/wallet.cpp:1790-1796`).
     pub fn unset_flag(&self, batch: &mut WalletBatch<'_>, flag: u64) -> Result<(), WalletError> {
         let now = self.flags.fetch_and(!flag, Ordering::SeqCst) & !flag;
         write_flags(batch, now, "UnsetWalletFlagWithDB")
     }
 
-    /// `InitWalletFlags` (`core:src/wallet/wallet.cpp:1813-1828`). Core asserts that the flags are known and that there are none yet.
+    /// `InitWalletFlags` (`core:src/wallet/wallet.cpp:1820-1834`). Core asserts that the flags are known and that there are none yet.
     pub(crate) fn init_flags(
         &self,
         batch: &mut WalletBatch<'_>,
@@ -304,7 +304,7 @@ impl Storage {
         !self.master_keys.borrow().is_empty()
     }
 
-    /// `IsLocked` (`core:src/wallet/wallet.cpp:3414-3421`).
+    /// `IsLocked` (`core:src/wallet/wallet.cpp:3412-3419`).
     pub fn is_locked(&self) -> bool {
         self.has_encryption_keys() && self.master_key.borrow().expose().is_empty()
     }
@@ -520,13 +520,13 @@ impl State {
         self.last_block_processed
     }
 
-    /// `SetLastBlockProcessedInMem` (`core:src/wallet/wallet.cpp:664-670`).
+    /// `SetLastBlockProcessedInMem` (`core:src/wallet/wallet.cpp:679-685`).
     pub fn set_last_block_processed_in_mem(&mut self, height: i32, hash: BlockHash) {
         self.last_block_processed = hash;
         self.last_block_processed_height = height;
     }
 
-    /// `SetLastBlockProcessed` (`core:src/wallet/wallet.cpp:672-678`).
+    /// `SetLastBlockProcessed` (`core:src/wallet/wallet.cpp:687-693`).
     pub fn set_last_block_processed(
         &mut self,
         st: &Storage,
@@ -537,7 +537,7 @@ impl State {
         self.write_best_block(st)
     }
 
-    /// `WriteBestBlock` (`core:src/wallet/wallet.cpp:4632-4645`).
+    /// `WriteBestBlock` (`core:src/wallet/wallet.cpp:4619-4632`).
     pub fn write_best_block(&self, st: &Storage) -> Result<(), WalletError> {
         if self.last_block_processed == BlockHash::ZERO {
             return Ok(());

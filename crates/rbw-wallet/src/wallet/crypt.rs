@@ -1,4 +1,4 @@
-//! The encryption of a wallet (`core:src/wallet/wallet.cpp:552-563`, `:626-677`, `:849-923`, `:3414-3450`).
+//! The encryption of a wallet (`core:src/wallet/wallet.cpp:552-563`, `:626-677`, `:850-923`, `:3412-3451`).
 
 use std::sync::PoisonError;
 use std::time::Duration;
@@ -17,7 +17,7 @@ use super::{State, Storage, Store, Wallet};
 use crate::error::WalletError;
 
 impl Storage {
-    /// `Lock` (`core:src/wallet/wallet.cpp:3423-3437`): false for a wallet without encryption keys.
+    /// `Lock` (`core:src/wallet/wallet.cpp:3421-3436`): false for a wallet without encryption keys.
     pub fn lock_keys(&self) -> bool {
         if !self.has_encryption_keys() {
             return false;
@@ -29,7 +29,7 @@ impl Storage {
 }
 
 impl State {
-    /// `Unlock(CKeyingMaterial)` (`core:src/wallet/wallet.cpp:3439-3450`).
+    /// `Unlock(CKeyingMaterial)` (`core:src/wallet/wallet.cpp:3438-3451`).
     fn unlock_with_key(&self, st: &Storage, key: &KeyingMaterial) -> Result<bool, WalletError> {
         for manager in self.managers.values() {
             if !manager.check_decryption_key(st, key)? {
@@ -82,7 +82,7 @@ impl Wallet {
         state.relock_at = None;
     }
 
-    /// What `walletpassphrase` has Core's scheduler do (`core:src/wallet/rpc/encrypt.cpp:95-113`): locks the keys when their time is over. The
+    /// What `walletpassphrase` has Core's scheduler do (`core:src/wallet/rpc/encrypt.cpp:94-110`): locks the keys when their time is over. The
     /// clock is the steady one, as the scheduler's is.
     pub fn relock_if_due(&self) {
         let due = |state: &State| {
@@ -136,7 +136,7 @@ impl Wallet {
         }
     }
 
-    /// `EncryptWallet` (`core:src/wallet/wallet.cpp:849-923`). Core asserts that the wallet is of descriptors. Where Core stops the process,
+    /// `EncryptWallet` (`core:src/wallet/wallet.cpp:850-923`). Core asserts that the wallet is of descriptors. Where Core stops the process,
     /// with keys that are encrypted in memory and not in the file, this is [`WalletError::Fatal`].
     ///
     /// Afterwards the file is closed and opened again, so that nothing of the plain keys stays in the journal (`spec/05` WF-178).
