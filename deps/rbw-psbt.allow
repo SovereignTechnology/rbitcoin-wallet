@@ -1,0 +1,12 @@
+# The crates behind `rbw-psbt`, the library that reads PSBTs from outside (spec/06 SE-061), checked by
+# tools/check-deps.sh against `cargo tree -e normal -p rbw-psbt`. It adds no third-party crate to those of `rbw-keys`,
+# whose list says what they are for.
+bitcoin-consensus-encoding
+bitcoin-internals
+bitcoin_hashes
+rbw-coreutil
+rbw-keys
+rbw-psbt
+secp256k1
+secp256k1-sys
+zeroize

@@ -329,6 +329,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rbw-psbt"
+version = "0.0.1"
+dependencies = [
+ "rbw-coreutil",
+ "rbw-json",
+ "rbw-keys",
+]
+
+[[package]]
 name = "rbw-rpc-model"
 version = "0.0.1"
 dependencies = [

@@ -1,0 +1,21 @@
+[package]
+name = "rbw-psbt"
+description = "Partially signed transactions, ported from Bitcoin Core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Base64, and hex for the text of a duplicate key.
+rbw-coreutil.workspace = true
+# Transactions, scripts, keys and their serialization.
+rbw-keys.workspace = true
+
+[dev-dependencies]
+# Core's JSON test vectors.
+rbw-json.workspace = true
