@@ -1156,3 +1156,56 @@ real node or Core's test framework.)
 with it on `m1/libs`. Two had a `TaprootBuilder`: there is one now, in `rbw-keys` (`taproot_builder.rs`), and
 `rbw-descriptor` keeps `InferTaprootTree`. A script in a tree is a `LeafScript` everywhere, so that no map of them
 shows one in a `Debug`.
+
+- Not built: `-alertnotify` and `-blocknotify` (they need `rbw-chain`'s watcher in a process), the signet magic line,
+  the node-log mapper. Not run: `feature_startupnotify.py`.
+
+**`rbw-walletdb` and `rbw-walletdir`.** Written and linted, not yet run in the gate.
+
+- `rbw-walletdb` is `spec/05`: the container (`sqlite.rs`, Core's `SQLiteDatabase` and `SQLiteBatch` with their
+  statements, order and texts), every record type (`records.rs`, `flags.rs`, `wallet_tx.rs`), Core's `WalletBatch`,
+  the load with its results and log lines (`load.rs`), the safety rails (`rails.rs`), and the dump format (`dump.rs`).
+  What parses descriptors is the caller's, as a trait (`load::DescriptorCheck`). Log lines go to the caller
+  (`log::Log`); one whose text has record data in it, because Core's has, is marked `private`.
+- `rbw-walletdir` is what needs no SQLite, for the launcher (LA-202): names to folders (`get_wallet_path`), what
+  `MakeDatabase` says before it opens anything (`examine`), `list_databases`, `get_wallet_dir`, `verify_wallet_dir`.
+  The other crate has it under the same names. It also has the list of the files this process has open (WF-177):
+  everything that could open a `wallet.dat` through `std` asks it first.
+- SQLite is the bundled one of `libsqlite3-sys`, built with the flags of `tools/sqlite-flags.sh`. `tools/check.sh` and
+  the harness source it; a developer's shell must. A build without them compiles, and opens no wallet:
+  `sqlite::check_build` reads `PRAGMA compile_options` and says what to do.
+- How the engine uses it:
+  - **create**: `dir::get_wallet_path`, then `rails::make_database` with `require_create` and without an audit. Then,
+    as `CWallet::CreateNew`, with one `WalletBatch`: `write_version`, `write_wallet_flags`, and for each descriptor
+    `write_descriptor_key` (or the encrypted one), `write_descriptor_cache`, `write_descriptor`, `write_active_spk`,
+    all in `atomically`; `write_best_block` once there is a tip.
+  - **load**: `get_wallet_path`, then `make_database` with `require_existing` and an `Audit` (the load options and the
+    engine's `DescriptorCheck`). That is all of the rails: the filesystem, the header, the lock, the journal, the copy
+    and its audit, the marker, Core's open and verification. The audit loads the copy, so the `DescriptorCheck` can run
+    twice and must change nothing. Then `load::load_wallet` over a `WalletBatch`, whose
+    error is a `DbErrors` with Core's text in `message`. Then Core's writes, in this order: the states against the
+    chain and `abandon_coinbases` (W8, whatever the result), and after `LOAD_OK` alone `write_version` (W4),
+    `reorder_transactions` when `any_unordered` (W5), the last-hardened cache (W6, the engine's: it needs private
+    keys) and `remove_extraneous_master_keys` (W7). The keypool's top-up (W9) is the engine's. `OpenWallet::copy` is
+    for the wallet's status. The lock self-test is `rails::lock_self_test`, for a helper process, while the wallet is
+    open and in no transaction.
+  - **unload**: `write_best_block`, end every batch, then `OpenWallet::close`, which hashes the records, closes the
+    connection, checks that the journal is gone and clears the marker. A wallet that is only dropped is closed too,
+    but keeps its marker and its old hash: the next open audits it when its records changed.
+  - **a transaction**: a new one is `write_order_pos_next` and `write_full_tx` (`AddToWallet`); a change of state
+    alone is `write_tx_metadata`; a new witness variant is `WalletTx::add_variant`, `write_wtx_variant`, and
+    `write_tx_metadata` when the canonical one changed (`CWalletTx::Update`). What belongs together goes into one
+    `atomically` (WF-176), and memory changes after it answered, not before.
+  - **`encryptwallet`**: one transaction, then `Database::rewrite`, `OpenWallet::close_and_reopen` (WF-178) and
+    `rails::delete_copies` (WF-170).
+  - A batch borrows the database. `OpenWallet` is `Send` and not `Sync`: it belongs under the engine's lock, or in a
+    mutex of its own when a batch is to live across calls that change the rest of the wallet.
+- Tests: unit and property tests with a fixed generator; Core's `db_tests`, `walletdb_tests`, `walletload_tests` as
+  far as they are about the file, the directory part of `init_tests`, the dump cases of `tool_wallet.py` and the path
+  cases of `wallet_multiwallet.py`; the record sizes and headers of the probes' real Core 32.1 files; the statements
+  of an open compared with Core's; a second process for the lock, the crash and the test of the lock
+  (`tests/process.rs`). Wallet files of tests are on `/tmp`, since the shared directories of a guest are virtiofs.
+- Not built: the datadir's `.lock` (WF-150), `settings.json` (WF-005), encryption, the helper process of the lock
+  self-test, `-unsafesqlitesync` (it has no effect), SQLite's error log (it needs `unsafe`), Core's SQL trace
+  (`-debug=walletdb`), `DbTxnListener`. Not run: a wallet of ours opened by a real Core 32.1 and the other way round
+  (the roundtrip of `spec/05`); Core's Python tests; `cargo deny`.
