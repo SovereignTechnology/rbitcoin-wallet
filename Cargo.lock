@@ -188,6 +188,16 @@ name = "rbw-coreutil"
 version = "0.0.1"
 
 [[package]]
+name = "rbw-descriptor"
+version = "0.0.1"
+dependencies = [
+ "rbw-coreutil",
+ "rbw-json",
+ "rbw-keys",
+ "zeroize",
+]
+
+[[package]]
 name = "rbw-edge"
 version = "0.0.1"
 dependencies = [

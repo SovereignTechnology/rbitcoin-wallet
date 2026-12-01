@@ -1,0 +1,12 @@
+# The crates behind `rbw-descriptor`, the library that parses and prints descriptors, private keys among them (spec/06
+# SE-061), checked by tools/check-deps.sh against `cargo tree -e normal -p rbw-descriptor`. It adds no third-party
+# crate to those of `rbw-keys`; `deps/rbw-keys.allow` says what each of them is for.
+bitcoin-consensus-encoding
+bitcoin-internals
+bitcoin_hashes
+rbw-coreutil
+rbw-descriptor
+rbw-keys
+secp256k1
+secp256k1-sys
+zeroize

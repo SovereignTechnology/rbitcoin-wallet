@@ -6,6 +6,7 @@ members = [
     "crates/rbw-chain",
     "crates/rbw-chainlink",
     "crates/rbw-coreutil",
+    "crates/rbw-descriptor",
     "crates/rbw-edge",
     "crates/rbw-edge-conformance",
     "crates/rbw-edge-core",
@@ -39,6 +40,7 @@ rbw-args = { path = "crates/rbw-args" }
 rbw-chain = { path = "crates/rbw-chain" }
 rbw-chainlink = { path = "crates/rbw-chainlink" }
 rbw-coreutil = { path = "crates/rbw-coreutil" }
+rbw-descriptor = { path = "crates/rbw-descriptor" }
 rbw-edge-conformance = { path = "crates/rbw-edge-conformance" }
 rbw-edge-core = { path = "crates/rbw-edge-core" }
 rbw-http = { path = "crates/rbw-http" }
