@@ -43,9 +43,10 @@ The contract is Core's wallet, including its file. Three facts from the crates t
 | `rbw-rpc-model` | typed requests, results and error codes of every Core RPC in the matrix; serde only | `serde`, `serde_json` |
 | `rbw-descriptor` | Core's descriptor grammar: parse, the three print forms, checksum, expansion, caches, inference | `rbw-keys`; `miniscript` if S29 takes it |
 | `rbw-psbt` | PSBT v0 and v2 with Core's field set and roles | `rbw-keys` |
-| `rbw-keys` | scripts, addresses, transactions, signature hashes, derivation, signing with Core's grinding rule, message signing; Core's wallet encryption with M3 | `secp256k1`, `bitcoin_hashes`, `zeroize`; a cipher crate with M3 |
+| `rbw-keys` | scripts, addresses, transactions, signature hashes, derivation, signing with Core's grinding rule, message signing | `secp256k1`, `bitcoin_hashes`, `zeroize` |
 | `rbw-rpc-util` | what Core's RPC methods share that needs addresses or transactions | `rbw-keys`, `rbw-json`, `rbw-rpc-model` |
 | `rbw-walletdb` | Core's SQLite wallet file: container, record codecs, batches, the safety rails | `rusqlite`, `rbw-keys` |
+| `rbw-spkm` | Core's descriptor key manager: keypool, caches, keys; Core's wallet encryption, with a port of its AES | `rbw-keys`, `rbw-descriptor`, `rbw-psbt`, `rbw-walletdb` |
 | `rbw-coinselect` | the port of Core's selection | none beyond `rbw-keys` |
 | `rbw-wallet` | the engine: one `Wallet` per loaded wallet, composing the crates above | all of the above |
 | `rbw-nodelink` | the client of the node's RPC (`04` §9) | `rbw-http`, `rbw-json`, `rustix` |

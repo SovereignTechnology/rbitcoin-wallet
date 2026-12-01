@@ -356,8 +356,8 @@ step S16 is built.
 - **SE-061** Each binary has a dependency budget: an explicit list of permitted crates, enforced in CI by
   `cargo deny` bans plus a check of `cargo tree`. Adding a crate to `rbw-walletd` is a reviewed change.
   Expected: what `rbw-keys` links (`secp256k1`, `bitcoin_hashes`, `zeroize`; `deps/rbw-keys.allow`), `miniscript`
-  for inner use only if step S29 takes it, `rusqlite` over a trimmed SQLite build, a cipher crate with M3, and the
-  containment crates. No async runtime.
+  for inner use only if step S29 takes it, `rusqlite` over a trimmed SQLite build, and the
+  containment crates. No cipher crate: `rbw-spkm` has a port of Core's AES. No async runtime.
   `rbw-edge` links three third-party crates as built at step S11 of `docs/m0-plan.md`: `rustix`, for the `poll`
   call and for the listening socket's own calls, and with it `bitflags` and `linux-raw-sys`. Its list is
   `deps/rbw-edge.allow`, which `tools/check-deps.sh` compares with `cargo tree`. It has no async runtime either,

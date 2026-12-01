@@ -69,6 +69,7 @@ calls answer -18 from then on (LA-206). The other wallets go on.
 | W3 | `rbw-walletproc`, `rbw-walletd` | the process: its life (control channel, links, what it says to the launcher) in the first, which the launcher's tests use with a stand-in for the engine; the engine put into it, and the thread that follows the chain, in the second |
 | W4 | `rbw-chain`, `rbw-chainlink` | what the wallet asks of the node: headers with times, mempool, fees, broadcast, waiting for a tip |
 | W5 | `rbw-walletdb` | the file |
+| W6a | `rbw-spkm` | descriptor key managers and wallet encryption, section 4 |
 | W6 | `rbw-wallet` | the engine: create, load, descriptors and keypool, encryption, address book, transactions and their states, sync with the chain, balances; the RPCs that read |
 | W7 | `rbw-wallet` | coins, coin selection, creating transactions, fees, bumping; the RPCs that spend; PSBT |
 | W8 | conformance | the inventory, row by row: `wallet_disable.py`, `wallet_startup.py`, `wallet_coinbase_category.py`, then by what each needs |
@@ -88,3 +89,56 @@ calls answer -18 from then on (LA-206). The other wallets go on.
 - Keys are refused on `main` (`spec/10` M1): creating or importing one is an error with a text of ours. Watch-only wallets
   are not refused.
 - Nothing of the wallet is in a log line, a `Debug` or an error but what the caller sent (SE-001).
+
+## 4. W6a (`rbw-spkm`)
+
+A library on `rbw-keys`, `rbw-descriptor`, `rbw-psbt` and `rbw-walletdb`; `rbw-wallet` is built on it. The files
+`scriptpubkeyman.cpp`, `crypter.cpp` and the descriptor half of `walletutil.cpp` that section 3 lists are its modules, as is
+Core's bitsliced AES (`core:src/crypto/ctaes/ctaes.c`), so that no cipher crate is needed. There are no legacy managers.
+
+**What is where.** `crypter`: `CCrypter`, `EncryptSecret`, `DecryptSecret`, `DecryptKey`, and the two functions of `wallet.cpp` that encrypt
+the master key with a passphrase. `wallet_descriptor`: `WalletDescriptor`, `GenerateWalletDescriptor`, the writing of cache items.
+`spkm`: the interface `ScriptPubKeyMan`. `descriptor_spkm`: `DescriptorScriptPubKeyMan`. `storage`: `WalletStorage`, which a
+wallet implements. `load`: `LoadCheck`, what `rbw_walletdb::load` asks of the engine; it makes the managers while the file is
+read, and the wallet takes them afterwards. `signing`: the search for keys of `SignTransaction` and `FillPSBT`, and `SignMessage`.
+
+**Locks.** A manager has one mutex. The order is the wallet's lock, the manager's, the database. A manager holds no
+reference to its wallet: each function that needs one takes a `&dyn WalletStorage`. What a manager calls there runs with
+the manager's lock held, so it must not call the manager.
+
+**Not built.** The calls into `rbw-sign`: until they are, `sign_transaction` answers false with a text for each input, and
+`fill_psbt` an error as soon as an input has to be signed (`signing`, the module `gap`). MuSig2 secret nonces, which need a
+type of `rbw-sign`. `ExternalSignerScriptPubKeyMan`, which would be another type with the trait `ScriptPubKeyMan`.
+
+Core 32.1 has no `AddKey`, `AddCryptedKey`, `SetCache`, `SetupDescriptorGeneration` or `AddDescriptorKey` any more: keys and cache come with
+`LoadFromStorage`, a new descriptor with `GenerateNewSingleSig` or `CreateFromImport`.
+
+**Where it differs from Core.**
+
+1. *One transaction* (WF-176). A function without a batch does all its writes in one transaction of its own, and takes back
+   what it changed in memory when that is not committed. Core does so in `TopUp` only, and leaves memory ahead of the file.
+   So `getnewaddress` tops up and moves the index in one transaction. For a caller with a transaction each such function has a
+   twin that ends in `_with_db`. Where Core does not look whether the descriptor's record was written, neither does this.
+2. When another batch has a transaction, Core waits for it, which on one thread is forever. Here `top_up` answers false, as
+   Core does when it can begin none, and the others answer an error.
+3. `Encrypt` fails when a key cannot be written, and then keeps its plain keys. Core does not look.
+4. `UpdateWalletDescriptor` that fails leaves the manager as it was. Core's is left without scripts.
+5. Private keys are refused on `main` (`spec/10` M1): `SpkmError::PrivateKeysRefused`, from the one function that takes a key in. A
+   wallet asks `private_keys_refused` first. A key that a file holds already is loaded.
+6. Assertions are errors or nothing: an address type that is unknown, a wallet without the flag of descriptors or with the
+   one against private keys, an index that does not expand, a range end for a descriptor that has none.
+7. `GetKeys` leaves out a key that does not decrypt, where Core's map has an invalid one. An unknown derivation method leaves
+   no key set.
+8. Time is a parameter (`GenerateNewSingleSig`, `EncryptMasterKey`). Sums of indexes are checked: a keypool that does not fit leaves
+   the range as it is.
+9. Cache items are written in the order of their numbers; Core's maps have none. The two signals of a manager go to the
+   wallet from every manager, and the wallet decides.
+10. SE-051: the hash engines of the passphrase's derivation and the locals of the AES rounds are not wiped. The keys, the
+    key schedule, passphrases and plaintexts are.
+
+**Tests.** Core's `wallet_crypto_tests`, the AES vectors of `crypto_tests`, `scriptpubkeyman_tests` (on regtest, as `main` takes no
+private key), and the descriptors of `walletload_tests`. The random half of the first has fixed data and 100 rounds instead of
+up to 30000. Our own: the keypool (new, reserved, returned and used addresses, a locked wallet, `combo`, descriptors without
+a range), caches written, loaded and upgraded, encryption and what a wrong or a broken key does, updates of a descriptor,
+what is left after a write that fails, and a `wallet.dat` with nine keys that is encrypted, vacuumed, closed and loaded twice. What
+the functional tests of the keypool check through RPCs waits for `rbw-wallet`.
