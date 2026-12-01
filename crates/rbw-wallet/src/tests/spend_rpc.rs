@@ -150,7 +150,7 @@ fn sendtoaddress() {
         2
     );
 
-    // Verbose: why the fee is what it is (`core:test/functional/wallet_basic.py:670`).
+    // Verbose: why the fee is what it is (`core:test/functional/wallet_basic.py:590`).
     let verbose = done(
         &process,
         "sendtoaddress",

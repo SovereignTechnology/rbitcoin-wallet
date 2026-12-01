@@ -3,12 +3,14 @@
 mod bump_rpc;
 mod core_tests;
 mod export;
+mod fund_rpc;
 mod hdkeys;
 mod mini_miner;
 mod process;
 mod pruned;
 mod restore;
 mod rpc;
+mod send_rpc;
 mod sign;
 mod spend_rpc;
 mod spend_tests;
