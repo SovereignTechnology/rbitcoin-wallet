@@ -509,7 +509,7 @@ passes the effective values to `rbw-walletd` at start.
 | `-maxapsfee=<n>` | 0 | walletd | emulated | | 61 |
 | `-maxtxfee=<amt>` (debug category) | 0.1 | walletd | emulated | | 62 |
 | `-mintxfee=<amt>` | 0.00001 | walletd | emulated | | 64 |
-| `-signer=<cmd>` | unset | launcher + walletd | emulated | runs only in the broker (§7) | 67 |
+| `-signer=<cmd>` | unset | launcher + walletd | emulated | runs only in the broker (§7); a wallet process and `rbw-util` are told only whether there is one | 67 |
 | `-spendzeroconfchange` | 1 | walletd | emulated | | 69 |
 | `-txconfirmtarget=<n>` | 6 | walletd | emulated | | 70 |
 | `-wallet=<path>` (network only) | | walletd | emulated | loaded at start (D16) | 71 |
@@ -1010,12 +1010,15 @@ instead (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:146-148`).
 
 - **LA-120** Programs MUST be executed only by `rbw-launcher` (`06` SE-011, SE-012). The broker MUST be part of
   the launcher, not a separate binary. *Verified by:* `probe:no-exec-outside-launcher`.
-- **LA-121** Requests MUST reach the broker only over an inherited socketpair from `rbw-walletd` (and what
-  `rbw-chain` reports on its control channel, `chain_tip` and `chain_warning`). Messages are typed: a wallet-transaction event (txid, wallet
-  name, block hash or none, height or none), a signer call (operation, fingerprint, chain, and the PSBT,
-  descriptor or account number), a load-on-startup change. A message MUST NOT carry a command string. The broker
+- **LA-121** Requests MUST reach the broker only over a socket pair the launcher made for the process that asks: from a wallet process and from
+  `rbw-util` (and what `rbw-chain` reports on its control channel, `chain_tip` and `chain_warning`). Messages are typed. On the control
+  channel: a wallet-transaction event (txid, block hash and height or none; which wallet it is the launcher knows), a load-on-startup
+  change. On the link of the external signer, which is a pair of its own (`06` SE-011) and exists only with `-signer`: one of the four calls, with the fingerprint, and the
+  PSBT, the descriptor or the account number. A message MUST NOT carry a command string, nor the chain, which is the launcher's own. The broker
   MUST build every command from the configured template and the typed fields after checking them: txid and hashes 64 lowercase hex, height an
-  integer, fingerprint 8 hex, chain from the closed list. *Verified by:* `probe:broker-fuzz`.
+  integer, fingerprint 8 hex digits, a descriptor printable ASCII. A reply is the first line of what the program wrote, or the
+  text of what failed; with `enumerate`, the line and the command (`03a` §8.3). A request that cannot be decoded ends the link and nothing else. *Verified
+  by:* the tests of `rbw-signerlink` and of `rbw-launcher-core`, `probe:broker-fuzz`.
 - **LA-122** Shell hooks MUST be run as `/bin/sh -c -- <command>` (what `system(3)` runs since glibc 2.38; before
   that without `--`, which only a command with a leading dash could tell) with Core's substitution order and
   escaping, byte for byte, including `ShellEscape` for `%w`, `SanitizeString` plus quotes for `-alertnotify`, and `-1` /
@@ -1040,8 +1043,8 @@ instead (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:146-148`).
   `test/functional/feature_versionbits_warning.py`, `probe:core-alertnotify-text`.
 - **LA-125** The signer MUST run without a shell, its argv split from `-signer` on space and tab exactly as Core
   splits it, with Core's arguments, stdin and error text. Its reply is untrusted (`06` SE-033) and read up to a
-  size bound. Descriptors, PSBTs and the signer's output are never logged (`06` SE-001). *Verified by:*
-  `test/functional/wallet_signer.py`, `test/functional/rpc_signer.py`, `probe:core-signer-argv`.
+  size bound (`03a` §8.3); what goes beyond it ends the call and the program is told to end. Descriptors, PSBTs and the signer's output are never logged (`06` SE-001). *Verified by:*
+  `test/functional/wallet_signer.py`, `test/functional/rpc_signer.py`, the tests of the launcher, `probe:core-signer-argv`.
 - **LA-126** Children of the broker MUST get the launcher's environment, as Core's children get `bitcoind`'s, and
   the launcher's working directory. They MUST get stdin from `/dev/null` (the signer: the request on a pipe) and no
   inherited descriptor beyond stdio. This is stricter than Core, whose `::system()` children inherit `bitcoind`'s
@@ -1049,7 +1052,15 @@ instead (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:146-148`).
   difference is listed exactly. Two more differences: each has a process group of its own (LA-062), and SIGPIPE has
   its default action, which Core's children inherit as ignored. *Verified by:* `probe:core-notify-shell`.
 - **LA-127** The broker MAY bound the number of hook processes running at once, queueing the rest in order; Core
-  has no bound. Any bound is logged when reached. *Verified by:* `differential`.
+  has no bound. Any bound is logged when reached. The external signer has one that is not logged, since nothing is
+  lost by it: each process that asks has one call at a time, and its next one waits. *Verified by:* `differential`.
+- **LA-128** **The end of a signer.** Core waits for a signer as long as it takes, and a device waits for a person, so no call has a time limit.
+  A call MUST NOT hold up anything but its asker: the launcher has no thread for it and waits for nothing in it. When the launcher stops, calls
+  go on while the processes stop that may wait for them, for 30 s at most, so that a person who is about to press the button can; after that a program is sent SIGTERM, and its
+  call and every later one fails with `External signer call ended because of shutdown`. Its asker then answers its client and stops. The program of an asker that is gone
+  is sent SIGTERM too. SIGTERM goes to the program's process group, and the program is reaped but not waited for: one that does not heed it goes on without the launcher, as
+  LA-123 has it for the hooks. Core has nothing of this: its stop waits for the call. *Verified by:* the tests of `rbw-launcher-core`
+  and of the launcher (a signer that never ends).
 
 ## 8. Conformance mode
 
@@ -1074,6 +1085,7 @@ under test (`rbitcoin:scripts/core-functional/bitcoind`, `rbitcoin:docs/core-fun
 | `-blocksdir` | refused | existence check (Core's text) and `blocks/.lock` only | `core:test/functional/feature_filelock.py:36-38`, `feature_blocksdir.py` |
 | `-maxmempool=n` | `mempool_size_mb = n` | `4 x n` | the reported `maxmempool` equals Core's (`rbitcoin:docs/core-functional.md:77-78`) |
 | `-acceptnonstdtxn` | refused | accepted-no-effect | the adapter ignores it (`rbitcoin:scripts/core-functional/bitcoind:162-242`) |
+| The transaction an external signer returns | another one than it was sent is refused (`06` SE-033) | any is taken | `core:test/functional/wallet_signer.py:153-246`: the signer of the test answers every PSBT with the same one |
 | Mainnet | allowed | refused at start | `06` SE-002 |
 | Banner | none | one `debug.log` line naming conformance mode at start | makes a misplaced binary visible |
 
@@ -1201,8 +1213,8 @@ SE-014, SE-015; `04-chain-sync.md` §2a). The launcher is what makes that work.
   `probe:no-secret-on-argv`, `probe:launcher-sees-no-params` *(edge)*.
 - **LA-204** A wallet process is started with: its control channel as its standard input (LA-209), channels to
   the edge and to `rbw-chain`, its wallet folder as its only writable path, no network, an empty environment, and
-  nothing secret on its argv. The channels other than standard input are handed to it as `06` SE-023 says. Whether
-  the broker's messages (LA-121) use the control channel or a pair of their own is decided with M1 (`06` SE-011).
+  nothing secret on its argv. The channels other than standard input are handed to it as `06` SE-023 says. With
+  `-signer` there is one more, to the launcher, for the calls of the external signer (LA-121, `06` SE-011).
   Confinement is applied before the wallet file is read. *Verified by:*
   `probe:no-secret-on-argv`, `09-conformance.md` CF-048.
 - **LA-205** `backupwallet <destination>`: the wallet process writes the backup inside its own folder and the
@@ -1357,7 +1369,8 @@ and the table of messages. Here: what the launcher does with it, and in which or
 
 **Settled at step S18.** A child needs socket pairs to other children: the edge with `rbw-util`; since step S21
 `rbw-util` with `rbw-chain`; and from M1 each wallet process with the edge and with `rbw-chain` (`06` SE-011, LA-204). They
-are handed over on the control channel, as `06` SE-023 says. The other way that was considered, adopting inherited
+are handed over on the control channel, as `06` SE-023 says. The link of the external signer comes the same way; its other end is the
+launcher's. The other way that was considered, adopting inherited
 descriptors by their numbers in one crate in which `unsafe` is allowed, would have amended `06` SE-016 and could
 not reach a process that already runs.
 

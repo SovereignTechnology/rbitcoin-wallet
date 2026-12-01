@@ -2438,7 +2438,7 @@ backend = "rpc"
 rpc = ["enumeratesigners", "createwallet"]
 qt_uses = "Node::listExternalSigners"
 stock_node = "works"
-linux_note = "enumeratesigners is answered by the launcher's exec broker through the edge, never by the node (plan architecture)"
+linux_note = "enumeratesigners is answered by rbw-util, which has the launcher's exec broker run the signer, never by the node (03a section 8.3)"
 milestone = "G2"
 
 [[feature]]

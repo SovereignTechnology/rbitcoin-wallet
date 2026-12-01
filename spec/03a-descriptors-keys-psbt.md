@@ -1015,8 +1015,42 @@ arguments (`core:src/external_signer.cpp:19-127`). The API is documented in `cor
 | WK-802 | It MUST parse only the first stdout line, treat a non-zero exit as failure with Core's text, and accept `"error": null` as no error. | `test/functional/rpc_signer.py`, probe:signer-io |
 | WK-803 | It MUST apply Core's enumerate, signer-choice, fingerprint-match and result checks with Core's texts. | `test/functional/wallet_signer.py` |
 | WK-804 | External-signer wallet creation MUST import `receive` and `internal` from account 0 as active descriptors and skip ones with no output type. | `test/functional/wallet_signer.py` |
-| WK-805 | Process execution MUST go through the launcher's exec broker (the wallet process never execs, per the plan). Core has no timeout; any timeout we add SHOULD be off in strict mode. | probe:signer-io |
+| WK-805 | Process execution MUST go through the launcher's exec broker (the wallet process never execs, per the plan). Core has no timeout and there is none: a call ends when the signer does, when its asker is gone, or when the launcher stops (`07` LA-128). | probe:signer-io, the tests of `rbw-launcher-core` |
 | WK-806 | `walletdisplayaddress` MUST pass the PUBLIC inferred descriptor and check the echoed address. | `test/functional/wallet_signer.py` |
+| WK-807 | What a signer writes MUST be parsed by the process that asked and by no other, and MUST be refused where it would take more than its bounds (8.3). | the tests of `rbw-rpc-util`, of `rbw-util` and of `rbw-wallet` with a hostile signer |
+| WK-808 | A PSBT a signer returns MUST be of the transaction it was sent (`06` SE-033). Another one is `EXTERNAL_SIGNER_FAILED`. Only the conformance build takes another (`07` §8). | the tests of `rbw-rpc-util` and of `rbw-wallet` |
+
+### 8.3 How it is built
+
+| What | Where |
+|---|---|
+| the command line of a call, the program, the texts of a run that fails (`execve failed: …`, `RunCommandParseJSON error: …`) | `rbw-launcher-core`, `signer.rs`; `07` LA-121, LA-125, LA-128 |
+| the request and the reply, and the link they go over | `rbw-signerlink` |
+| `ExternalSigner`: what is read out of a reply, and every check of 8.1 after the run | `rbw-rpc-util`, `external_signer.rs` |
+| `enumeratesigners` | `rbw-util` |
+| creation, signing, `walletdisplayaddress` | `rbw-wallet`, `wallet/signer.rs` |
+
+- **`enumeratesigners` is `rbw-util`'s.** It needs no wallet, it must work with `-disablewallet` and before one is loaded, and it
+  parses what an untrusted program wrote. `rbw-util` has no wallet, no file and no path, and parses such things already. The edge faces
+  the network and holds the credentials, and the launcher runs programs: neither should.
+- **The command in an error text.** Core's texts of `Enumerate` and of a program that fails have the command in them, and
+  clients see it, as with Core. The launcher puts together the texts of a program that fails. Those of `Enumerate` depend on what the signer wrote,
+  which the launcher does not read: the reply to `enumerate`, and no other, therefore carries the command along with the line. No configuration
+  of a process carries it, so a process that is never asked about a signer is never told the command.
+- **A wallet's managers.** Which of them are a signer's is not a type but a set of descriptor ids beside them: those made for a signer, and,
+  in a wallet with the flag, all that were in the file when it was loaded (`core:src/wallet/wallet.cpp:3625-3634`). Until
+  the wallet is loaded again a descriptor imported into such a wallet is an ordinary one, as in Core. Each manager of a signer's asks
+  it again while an input is unsigned, as in Core.
+- **The wallet's lock** is held while the signer works, as `cs_wallet` is in Core.
+- **Errors.** An exception is -1 with Core's text, a wrong JSON type is -3, as everywhere (`core:src/rpc/server.cpp:889-894`);
+  `enumeratesigners` makes both -1 (`core:src/rpc/external_signer.cpp:56-64`).
+- **Bounds**, which Core does not have. The signer's standard output 128 MiB and its standard error 16 MiB, of both of which the first line is kept; a
+  request 64 MiB, the descriptor in one 128 KiB; a reply's document 100000 commas and opening brackets; each text of the signer's
+  that goes into an error 1 MiB.
+- **The log.** Core logs why a signer did not sign, with the fingerprint, the PSBT or the signer's words
+  (`core:src/wallet/external_signer_scriptpubkeyman.cpp:108-111`). The line here is `Failed to sign: ` and one of five fixed
+  reasons (`06` SE-001).
+- **Where Core dereferences a null provider** in `DisplayAddress` the answer is an internal error.
 
 ---
 

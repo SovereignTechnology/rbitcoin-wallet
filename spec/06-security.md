@@ -74,11 +74,13 @@ rbw-launcher  parent of all. Reads configuration, resolves wallet names to paths
 - **SE-011** A wallet process MUST NOT create a socket of any kind, MUST NOT execute a program, and MUST NOT open
   a path outside its own wallet folder. Its only channels are socket pairs the launcher sets up: to the edge, to
   `rbw-chain`, and to the launcher. The one to the launcher is the control channel of §3.1 and is the process's
-  standard input (SE-016); the pairs to the edge and to `rbw-chain` come over it (SE-023). One thing is M1's to
-  settle and is not settled here: whether the broker's messages (`07` LA-121) travel on the control channel or on
-  a pair of their own. `rbw-util`, the first process of this kind (step S18 of `docs/m0-plan.md`), is held to the
-  same: no socket of its own making, no program, and no path at all. As built (step S21) it has the
-  control channel, the pair to the edge and the pair to `rbw-chain`.
+  standard input (SE-016); the pairs to the edge and to `rbw-chain` come over it (SE-023). What the broker is asked
+  (`07` LA-121) travels on two ways. The event behind `-walletnotify` is a message on the control channel. The calls of the external signer have a pair of
+  their own, to the launcher, which exists only with `-signer`: a PSBT is many times longer than a frame of the
+  control channel may be, and a signer that waits for a person must not keep the messages behind it from being
+  read. `rbw-util`, the first process of this kind (step S18 of `docs/m0-plan.md`), is held to the
+  same: no socket of its own making, no program, and no path at all. As built it has the
+  control channel, the pair to the edge, the pair to `rbw-chain` (step S21), and with `-signer` one to the launcher.
 - **SE-014** One wallet process serves exactly one wallet (decision of 2026-11-26). The launcher starts it for
   the folder Core's rules resolve the wallet name to (`05` §1.2), wherever on disk that is, and the process is
   confined to that folder before it reads a byte of it. Consequences: any path Core accepts works; a flaw
@@ -221,16 +223,18 @@ The version is 2 since step S12 of `docs/m0-plan.md`, which added two fields to 
 `log_ips`. Step S13 added nothing to the channel; it is the first to send `node_serving`. The version is 3 since
 step S18, which added `util_config`, `worker_link` and the field `util` of `edge_config`, and 4 since step S21, which
 added `chain_config`, `chain_tip`, `chain_warning` and the field `tx_index` of `util_config`, and 5 since step W1 of
-`docs/m1-plan.md`, which added the messages about wallet processes and the field `wallets` of `edge_config`.
+`docs/m1-plan.md`, which added the messages about wallet processes and the field `wallets` of `edge_config`. It is 6
+since step W3, which added `wallet_transaction`, 7 since `wallet_start` can be a `restorewallet`, and 8 since
+the external signer: the field `signer` of `util_config` and of `wallet_config`, and `signer_any_transaction` of the latter.
 
 | `type` | Direction | Meaning |
 |---|---|---|
 | `hello` | both, first | protocol version, role, build identity (SE-018) |
 | `edge_config` | launcher to edge, once, after the hellos | all the edge is told: the chain, `CLIENT_NAME`, the addresses to bind and the allowed subnets as the launcher resolved them, the credentials as (user, salt, hash) entries, the cookie's password, the whitelists, the four limits (`-rpcthreads`, `-rpcworkqueue`, `-rpcservertimeout`, `-rpcmaxconnections`), the node link (a unix socket path, or a TCP address and the path of the token file), the node's health address, the logging categories that are on; and, since version 2, `log_path`, the path of the launcher's debug log as Core's `getrpcinfo` reports it, which the edge answers with and never opens (`01` TR-074), and `log_ips`, whether `-logips` is on, for the peer in Core's `ThreadRPCServer` line (`01` TR-077); and, since version 3, `util`, whether `rbw-util` runs: the next message is then its `worker_link`, and without it the methods of `rbw-util` do not exist (`01` TR-080). The launcher always sends true |
-| `util_config` | launcher to `rbw-util`, once, after the hellos | the chain, how many calls it may run at once (`-rpcthreads`), and, since version 4, whether Core would have its transaction index (`-txindex`; `01` TR-080) |
+| `util_config` | launcher to `rbw-util`, once, after the hellos | the chain, how many calls it may run at once (`-rpcthreads`), since version 4 whether Core would have its transaction index (`-txindex`; `01` TR-080), and since version 8 `signer`, whether there is a `-signer`: a third `worker_link` then follows. The command is not in it (`03a` §8.3) |
 | `chain_config` | launcher to `rbw-chain`, once, after the hellos | the chain and the node link, as in `edge_config` |
-| `worker_link` | launcher to child, right after the child's configuration | which child the socket that comes with it leads to: `util` for the edge; `edge` and then `chain` for `rbw-util`; `util` for `rbw-chain`, which takes as many as there are processes that ask, at any time; `wallet` for the edge, each right after its `wallet_started`; `edge` and then `chain` for a wallet process (SE-023) |
-| `wallet_config` | launcher to a wallet process, once, after the hellos | the chain and its message start, `CLIENT_NAME`, the wallet's name, what the process is for, the folder the launcher resolved the name to or Core's error in its place, for `restorewallet` also the folder by the bare name (`05` §1.7), the network data directory, `-rbwallownetfs`, whether `-rbwforcejournal` names the wallet, the wallet options that are set, `-deprecatedrpc`, the log categories |
+| `worker_link` | launcher to child, right after the child's configuration | which child the socket that comes with it leads to: `util` for the edge; `edge` and then `chain` for `rbw-util`; `util` for `rbw-chain`, which takes as many as there are processes that ask, at any time; `wallet` for the edge, each right after its `wallet_started`; `edge` and then `chain` for a wallet process (SE-023); and for `rbw-util` and a wallet process that were told of a signer, last, `launcher` |
+| `wallet_config` | launcher to a wallet process, once, after the hellos | the chain and its message start, `CLIENT_NAME`, the wallet's name, what the process is for, the folder the launcher resolved the name to or Core's error in its place, for `restorewallet` also the folder by the bare name (`05` §1.7), the network data directory, `-rbwallownetfs`, whether `-rbwforcejournal` names the wallet, the wallet options that are set, `-deprecatedrpc`, the log categories; and, since version 8, `signer`, as in `util_config`, and `signer_any_transaction`, which is false but in the conformance build (SE-033) |
 | `wallet_start` | edge to launcher, for each `createwallet`, `loadwallet` and `restorewallet` | a number, the wallet's name, and which of the three; no other parameter of the call (`07` LA-203) |
 | `wallet_started`, `wallet_start_failed` | launcher to edge | the answer to `wallet_start` with its number, or number 0 and the name for a wallet opened at startup |
 | `wallet_gone` | launcher to edge | the process of a wallet ended unasked (`07` LA-206) |
@@ -277,7 +281,12 @@ separate program.
 - **SE-032** A parse failure never panics the wallet process. `rbw-walletd` is built to abort on panic only after
   the wallet file has been closed cleanly; a panic in a request handler fails that request.
 - **SE-033** The reply of the external signer is untrusted input: the wallet verifies that a returned PSBT
-  describes the transaction it sent before using any signature from it.
+  describes the transaction it sent before using any signature from it. The unsigned transactions of the two are compared, all of
+  them; a PSBT of another one is a signer that failed. Core compares nothing, and Core's own test depends on that: its
+  signer answers with another transaction. `signer_any_transaction` of `wallet_config` turns the comparison off, and
+  only `rbw-launcher-conformance` sets it (`07` §8, CM-022 of `conformance/conformance-mode.toml`). The launcher runs the signer and reads nothing it writes but
+  where its first line ends; `rbw-util` and the wallet process parse it, within the bounds of `03a` §8.3. Verified
+  by: the tests of `rbw-rpc-util` and of `rbw-wallet` with a signer that returns another transaction; the test of the launcher's hooks.
 
 ## 6. The node link
 

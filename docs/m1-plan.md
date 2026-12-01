@@ -278,3 +278,60 @@ exports still hears of the chain, and that its file holds no key record.
 
 **Not built.** `migratewallet`, `enumeratesigners`, `walletdisplayaddress`. The edge and launcher tests of `restorewallet` end at a
 stand-in: the whole path, from a client to a file, is for the conformance runs of W8.
+
+## 8. The external signer
+
+`-signer`: `enumeratesigners`, `walletdisplayaddress`, `createwallet` with `external_signer`, and signing with such a wallet in `send`,
+`sendall`, `sendtoaddress`, `bumpfee`, `walletprocesspsbt` and the rest of what signs.
+
+**What is where.** `spec/03a` §8.3 has the table. `rbw-signerlink` is new: the four calls and their replies as bytes, and the client of the link.
+`rbw-launcher-core`'s `signer.rs` is the runner, `exec.rs` starts the program. `rbw-rpc-util`'s `external_signer.rs` is `ExternalSigner`
+after the run, for `rbw-util` (`enumeratesigners`) and for `rbw-wallet` (`wallet/signer.rs`: creation, signing, `walletdisplayaddress`).
+`rbw-walletproc` and `rbw-util` take the link as their third. The control protocol is 8.
+
+**What was settled.**
+
+1. The calls have a socket pair of their own, launcher to asker, made only with `-signer` (`06` SE-011, `07` LA-121). A frame of the control
+   channel from a child is 256 KiB at most, a PSBT is megabytes, and a person may take minutes to press a button.
+2. A request is one of four, with a fingerprint and what the call is about. It has no command and no chain: the launcher makes the
+   command line. The launcher reads nothing of what the signer writes but where the first line ends. Who asked parses it.
+3. The command is in some of Core's error texts. The launcher puts the texts of a failed run together. Those of `Enumerate` are
+   made by who parses, so the reply to `enumerate` carries the command, and nothing else does: no configuration has it.
+4. `enumeratesigners` is `rbw-util`'s, owner `gapfill` in the overlay where it was `wallet`: it needs no wallet, it works with
+   `-disablewallet`, and what it parses is untrusted. It is always listed, so the profile `zmq-rpc` of the conformance run declares the external
+   signer too.
+5. There is no time limit, as in Core. LA-128 says what ends a call: the signer, the end of its asker, or the stop, after 30 s of grace.
+
+**Where it differs from Core.**
+
+1. A PSBT that comes back must be of the transaction that was sent (SE-033). Core's own `wallet_signer.py` depends on there being no
+   such check: its signer returns a transaction of another wallet, and the test asserts that the send is complete. So the conformance launcher turns
+   the check off (CM-022). `rbw-walletd` has no conformance build: the switch is a field of its configuration, and the product's launcher always says no.
+2. A process that asks has one call at a time, and the next waits: two `enumeratesigners`, or two calls of one wallet, which Core's
+   `cs_wallet` mostly keeps apart as well. Different wallets ask at once, as in Core.
+3. The program has a process group of its own, the default action of SIGPIPE, and no descriptor but the three pipes (LA-126). Its standard input is closed
+   after the request, and at once when there is none.
+4. Bounds: 128 MiB of standard output, 16 MiB of standard error, 64 MiB for a PSBT that is sent, 128 KiB for a descriptor, 100000
+   commas and opening brackets in a reply, 1 MiB of each text of the signer's in an error. Core has none. What is over them fails with a text of
+   ours (`External signer wrote too much`, `The request to the external signer is too large`) or, for a reply's parts, Core's `Unable to parse JSON: `.
+5. While the launcher stops a call goes on for 30 s and then fails with `External signer call ended because of shutdown`. Core's stop waits for ever. A
+   program that does not heed SIGTERM is left.
+6. `execve failed: ` is what every failure to start the program says, one to make its pipes among them, where Core has a text for each. A script without `#!` is not started: Core's
+   `execvp` gives it to `/bin/sh`.
+7. The log says `Failed to sign: ` and one of five fixed reasons. Core's line has the fingerprint, the PSBT and the signer's words (SE-001).
+8. Where Core dereferences a null provider (`DisplayAddress`) the answer is an internal error.
+9. A descriptor of the signer's that is not UTF-8 is refused with `Invalid descriptor`, with no reason in the parentheses.
+10. A link that is gone is -1 with `The external signer cannot be reached`.
+
+**As in Core, and worth knowing.** The wallet's lock is held while the signer works. Every descriptor manager of the wallet asks the signer again while an
+input is unsigned: four runs for a transaction it does not sign. A descriptor imported into the wallet is an ordinary one until the wallet is loaded again.
+`exportwatchonlywallet` of such a wallet keeps the flag and asks the signer for descriptors.
+
+**Tests.** `rbw-signerlink`: frames cut at every byte, lengths and fields that are too long, descriptors with control characters.
+`rbw-launcher-core`: the split, every argument vector, a reply without a newline, of megabytes, without end, of no UTF-8, exit codes and signals, a program that
+closes its pipes and goes on, one that never reads its input, two askers, an asker that goes away, the stop.
+`rbw-rpc-util`: replies that are no JSON, deeply nested, of the wrong type, of many parts, of another transaction. `rbw-util`:
+`enumeratesigners`, and the process with its third link. `rbw-wallet`: what `wallet_signer.py` does, against a signer that is played, and hostile replies. The launcher's
+spawn tests: the real edge and `rbw-util` with a script as the signer, and a signer that never ends while the launcher stops.
+
+**Not built.** `rbw-signer` (SE-021). Nothing was tried with a real device or with HWI. `migratewallet`.

@@ -58,6 +58,7 @@ The contract is Core's wallet, including its file. Three facts from the crates t
 | `rbw-walletd` | that process with the engine: the follower, the clock, the lock of calls and blocks | `rbw-wallet`, `rbw-walletproc`, `rbw-chainlink` |
 | `rbw-nodelink` | the client of the node's RPC (`04` §9) | `rbw-http`, `rbw-json`, `rustix` |
 | `rbw-chainlink` | blocks, headers, txids and outpoints as raw bytes, and the questions a process without a network puts to `rbw-chain` (`04` CS-085, CS-086) | `bitcoin_hashes`, `rbw-worker` |
+| `rbw-signerlink` | the calls of the external signer, between a process and the launcher (`07` LA-121) | `rbw-coreutil` |
 | `rbw-chain` | the process that has the node link for the others (`04` §2a); what applies blocks and mempool changes is in `rbw-walletd` and `rbw-wallet` | `rbw-nodelink`, `rbw-chainlink`, `rbw-ipc`, `rbw-json` |
 | `rbw-ipc` | the launcher's control channels: messages, their JSON, passing the ends of socket pairs | `rbw-json`, `rustix` |
 

@@ -292,7 +292,8 @@ of 157 and Core's client conversion table; not yet against a running binary).
   into `[]`; the reply's error is `RpcError::to_value()`. `http_status()` is for version 1 singletons and
   envelope errors only. `help` is `help_result(command, served)`. While wallet-owned methods are not served,
   `Signer` leaves the listing together with `Wallet` (`enumeratesigners` is wallet-owned), so `rpc_help.py`
-  needs a test configuration with the external signer off and ZMQ on. Once the configuration says the wallet
+  needs a test configuration with the external signer off and ZMQ on. Since the external signer (`docs/m1-plan.md`
+  section 8) `enumeratesigners` is `rbw-util`'s and always listed: the profile `zmq-rpc` has both on. Once the configuration says the wallet
   is compiled, `rpc_help.py` requires the argument map to cover the client's whole conversion table,
   `node-absent` methods included (`01-transport.md` TR-073). `getopenrpcinfo` and `rpc.discover` are not built.
 - S13: `plan_named_arguments` says which member of the `params` object goes to which position, by index, so a
