@@ -11,6 +11,8 @@
 #   - our conformance binaries, built here in release mode: the launcher is installed as `bitcoind`, with the
 #     edge, `rbw-util` and `rbw-chain` (the product's: they have no conformance build) and the node beside it, which
 #     is where the launcher looks for them.
+# `--v2transport` and the timeout factor are upstream's (rbitcoin:scripts/core-functional/run.sh:140-146): the node speaks BIP324 v2
+# only and closes a v1 connection.
 # Runs ONLY in a throwaway VM with network (kata-run --net). Prints the summary between marker lines.
 set -euo pipefail
 gate="${1:?usage: lab_gate.sh <gate> [work dir] [test name...]}"
@@ -57,4 +59,4 @@ fi
 python3 "${here}/run_functional.py" --tree v32_1 --tree-dir "${work}/tree-v32_1" --bindir "${bin}" \
     "${select[@]}" --client-name "${name}" \
     --client-name-file "${bin}/rbw-conformance-client-name" --prebuild-cache --out "${work}/out-${gate}" \
-    --jobs "${jobs}" --timeout-factor 3 --label "${label}" --emit --emit-logs 60
+    --pass-arg=--v2transport --jobs "${jobs}" --timeout-factor 4 --label "${label}" --emit --emit-logs 60
