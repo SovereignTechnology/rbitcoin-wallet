@@ -1,0 +1,768 @@
+//! The follower: what the chain and the mempool did since the wallet looked last, told to the wallet in the order of
+//! `spec/04a` CC-205. Nothing is pushed to a wallet process (`spec/04` CS-006): the follower asks.
+//!
+//! # Who runs it
+//!
+//! One thread, when the tip moves and at least every [`INTERVAL`]; and each call that has to see the node's present state
+//! ([`Follower::follow`], the barrier of `spec/04` section 7), on its own thread. One pass runs at a time, and a call takes
+//! a pass that began after it came for its own.
+//!
+//! # A pass
+//!
+//! Where the wallet stands is what the wallet says, its last block processed, and nothing else: a rescan, a pass that failed and
+//! one that a stop cut short leave nothing to repair. A pass compares it with the node's best block, reads the blocks
+//! between, the mempool's list and what is new in it, and only then tells the wallet. What it read is of one tip: the best
+//! block is asked for again after the list (CS-060 step 4).
+//!
+//! # The mempool
+//!
+//! The txids of the last list are kept. Of the transactions themselves those are kept which the wallet has something to do
+//! with: a removal is told with its transaction, and of the others the wallet needs to hear nothing.
+//!
+//! # Locks
+//!
+//! `told` is taken first and the wallet's lock under it. What the wallet calls with its own lock held
+//! ([`Follower::attach`], [`Follower::delivered`]) takes neither.
+
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::fmt;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use rbw_chainlink::{self as link, QueryError, TRANSACTIONS_MAX, WalletChain};
+use rbw_keys::transaction::OutPoint;
+use rbw_keys::{Transaction, Txid};
+use rbw_wallet::chain::{BlockInfo, RemovalReason};
+use rbw_wallet::{Wallet, WalletError};
+use rbw_walletdb::wallet_tx::BlockHash;
+
+use crate::convert;
+
+/// How long a change of the mempool, or a reorganization to a tip that is not higher, can go unseen when nobody asks.
+pub const INTERVAL: Duration = Duration::from_secs(2);
+
+/// How long the thread waits after something went wrong.
+const AFTER_ERROR: Duration = Duration::from_secs(1);
+
+/// How many blocks are in memory at once.
+const BLOCKS_AT_ONCE: u32 = 6;
+
+/// How often a pass begins again because the chain moved, and how long it waits before.
+const FRUITLESS_MAX: u32 = 200;
+const BEFORE_AGAIN: Duration = Duration::from_millis(25);
+
+/// How many blocks' transactions are remembered, so that one which is still on the mempool's list is not taken for a new one.
+const CONFIRMED_BLOCKS: usize = 10;
+
+/// A list that is longer is not asked for by every call (`spec/04` CS-053).
+const EXACT_MAX: usize = 5_000;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Who is told: the wallet.
+pub trait Listener: Send + Sync {
+    /// The last block processed; `None` before there is one.
+    fn last_block(&self) -> Option<(BlockHash, i32)>;
+    /// `blockConnected`.
+    fn block_connected(&self, block: &BlockInfo<'_>) -> Result<(), WalletError>;
+    /// `blockDisconnected`.
+    fn block_disconnected(&self, block: &BlockInfo<'_>) -> Result<(), WalletError>;
+    /// `transactionAddedToMempool`.
+    fn added(&self, transaction: &Transaction) -> Result<(), WalletError>;
+    /// `transactionRemovedFromMempool`.
+    fn removed(&self, transaction: &Transaction, reason: RemovalReason) -> Result<(), WalletError>;
+    /// Whether it has something to do with a transaction of the mempool, so that it is told of its removal.
+    fn touches(&self, transaction: &Transaction) -> bool;
+    /// `updatedBlockTip`.
+    fn updated_block_tip(&self);
+}
+
+impl Listener for Wallet {
+    fn last_block(&self) -> Option<(BlockHash, i32)> {
+        let locked = self.lock();
+        let height = locked.state.last_block_height();
+        (height >= 0).then(|| (locked.state.last_block_hash(), height))
+    }
+
+    fn block_connected(&self, block: &BlockInfo<'_>) -> Result<(), WalletError> {
+        self.block_connected(block)
+    }
+
+    fn block_disconnected(&self, block: &BlockInfo<'_>) -> Result<(), WalletError> {
+        self.block_disconnected(block)
+    }
+
+    fn added(&self, transaction: &Transaction) -> Result<(), WalletError> {
+        self.transaction_added_to_mempool(transaction)
+    }
+
+    fn removed(&self, transaction: &Transaction, reason: RemovalReason) -> Result<(), WalletError> {
+        self.transaction_removed_from_mempool(transaction, reason)
+    }
+
+    fn touches(&self, transaction: &Transaction) -> bool {
+        self.touches(transaction)
+    }
+
+    fn updated_block_tip(&self) {
+        self.shared().updated_block_tip();
+    }
+}
+
+/// Why a pass did not come to its end. The wallet stands where it was told last, and the next pass goes on from there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FollowError {
+    /// The chain did not answer.
+    Chain(QueryError),
+    /// The wallet failed.
+    Wallet(WalletError),
+    /// What the chain answered is no block, or not of its chain.
+    Malformed(&'static str),
+    /// The chain moved all the time.
+    Moving,
+    /// [`Follower::detach`].
+    Stopped,
+}
+
+impl From<QueryError> for FollowError {
+    fn from(error: QueryError) -> Self {
+        Self::Chain(error)
+    }
+}
+
+impl From<WalletError> for FollowError {
+    fn from(error: WalletError) -> Self {
+        Self::Wallet(error)
+    }
+}
+
+impl fmt::Display for FollowError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Chain(error) => error.fmt(f),
+            Self::Wallet(error) => error.fmt(f),
+            Self::Malformed(text) => f.write_str(text),
+            Self::Moving => f.write_str("the chain does not stand still"),
+            Self::Stopped => f.write_str("the wallet is being closed"),
+        }
+    }
+}
+
+impl std::error::Error for FollowError {}
+
+/// What was told, for the passes.
+#[derive(Default)]
+struct Told {
+    /// The last pass that looked at the mempool too began after the calls with numbers up to this one came.
+    covers: u64,
+    /// The mempool's txids as they were told or need not be.
+    known: HashSet<Txid>,
+    /// Those of them the wallet has something to do with.
+    kept: HashMap<Txid, Transaction>,
+    /// Those that are told again, because the wallet was given them by somebody else since.
+    again: HashSet<Txid>,
+    /// The transactions of the last blocks.
+    confirmed: VecDeque<(BlockHash, HashSet<Txid>)>,
+    /// When the mempool's list was read last, how long it took, how long it was.
+    list: Option<(Instant, Duration, usize)>,
+}
+
+impl Told {
+    /// The mempool has to be asked for its list now.
+    fn due(&self, call: bool) -> bool {
+        let Some((when, took, len)) = self.list else {
+            return true;
+        };
+        (call && len <= EXACT_MAX) || when.elapsed() >= interval(took)
+    }
+}
+
+/// Looking costs no more than a twentieth of the time.
+fn interval(took: Duration) -> Duration {
+    took.saturating_mul(20).max(INTERVAL)
+}
+
+/// A block of the wallet's chain that is not of the node's.
+struct Gone {
+    hash: BlockHash,
+    height: i32,
+}
+
+/// A block that is told.
+struct Block {
+    hash: BlockHash,
+    prev: BlockHash,
+    height: i32,
+    max_time: i64,
+    transactions: Vec<(Txid, Transaction)>,
+}
+
+/// The way from the wallet's last block to the node's best.
+struct Step {
+    /// Newest first.
+    gone: Vec<Gone>,
+    /// The block below what follows, and its height.
+    fork: BlockHash,
+    fork_height: i32,
+    /// Oldest first. Not all of them, if they are many.
+    path: Vec<BlockHash>,
+    /// The end of the path is the best block.
+    reaches: bool,
+}
+
+/// What is new of the mempool.
+struct Look {
+    list: HashSet<Txid>,
+    /// Parents first.
+    new: Vec<(Txid, Transaction)>,
+}
+
+/// The follower.
+pub struct Follower<C> {
+    chain: Arc<C>,
+    told: Mutex<Told>,
+    /// How many calls came.
+    arrivals: AtomicU64,
+    listener: Mutex<Option<Weak<dyn Listener>>>,
+    attached: Condvar,
+    /// What the wallet took in from somebody else: the txid, and the transaction if the wallet has something to do with it.
+    given: Mutex<Vec<(Txid, Option<Transaction>)>>,
+    /// The best block seen last.
+    tip: Mutex<Option<link::BlockHash>>,
+    stopping: AtomicBool,
+}
+
+impl<C> fmt::Debug for Follower<C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Follower(<redacted>)")
+    }
+}
+
+impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
+    /// A follower of nobody yet.
+    pub fn new(chain: Arc<C>) -> Self {
+        Self {
+            chain,
+            told: Mutex::default(),
+            arrivals: AtomicU64::new(0),
+            listener: Mutex::new(None),
+            attached: Condvar::new(),
+            given: Mutex::default(),
+            tip: Mutex::default(),
+            stopping: AtomicBool::new(false),
+        }
+    }
+
+    /// From now on the wallet is told. With the wallet's lock held or not.
+    pub fn attach(&self, listener: &Arc<dyn Listener>) {
+        *lock(&self.listener) = Some(Arc::downgrade(listener));
+        self.attached.notify_all();
+    }
+
+    /// Nobody is told any more: when it returns, no call of the listener runs and none comes. Without the wallet's lock.
+    pub fn detach(&self) {
+        self.stopping.store(true, Ordering::SeqCst);
+        let mut told = lock(&self.told);
+        *lock(&self.listener) = None;
+        *told = Told::default();
+        lock(&self.given).clear();
+        self.stopping.store(false, Ordering::SeqCst);
+    }
+
+    /// The wallet took in a transaction of the mempool from somebody else than the follower: `touches`, if it has something to
+    /// do with it. The next pass tells it again, or its removal. With the wallet's lock held or not.
+    pub fn delivered(&self, txid: Txid, touches: Option<Transaction>) {
+        lock(&self.given).push((txid, touches));
+    }
+
+    /// Tells the wallet everything up to the node's state of now. `complete` asks for the mempool however long its list is.
+    /// Not with the wallet's lock.
+    pub fn follow(&self, complete: bool) -> Result<(), FollowError> {
+        let call = self
+            .arrivals
+            .fetch_add(1, Ordering::SeqCst)
+            .saturating_add(1);
+        self.pass_for(call, /* is_call */ true, complete)
+    }
+
+    /// The thread. It does not end: the process does.
+    pub fn run(&self, complain: impl Fn(&FollowError)) {
+        let mut last: Option<FollowError> = None;
+        loop {
+            self.wait_until_attached();
+            let wait = interval(lock(&self.told).list.map_or(Duration::ZERO, |list| list.1));
+            let tip = lock(&self.tip).unwrap_or(link::BlockHash::from_bytes([0; 32]));
+            let passed = self
+                .chain
+                .wait_for_tip(&tip, wait)
+                .map_err(FollowError::from)
+                .and_then(|()| {
+                    let call = self
+                        .arrivals
+                        .fetch_add(1, Ordering::SeqCst)
+                        .saturating_add(1);
+                    self.pass_for(call, /* is_call */ false, /* complete */ false)
+                });
+            match passed {
+                Ok(()) => last = None,
+                Err(FollowError::Stopped) => {}
+                Err(error) => {
+                    if last.as_ref() != Some(&error) {
+                        complain(&error);
+                    }
+                    last = Some(error);
+                    thread::sleep(AFTER_ERROR);
+                }
+            }
+        }
+    }
+
+    fn wait_until_attached(&self) {
+        let mut listener = lock(&self.listener);
+        while listener.is_none() {
+            listener = self
+                .attached
+                .wait(listener)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    fn pass_for(&self, call: u64, is_call: bool, complete: bool) -> Result<(), FollowError> {
+        let mut told = lock(&self.told);
+        if told.covers >= call {
+            return Ok(());
+        }
+        // Dropped before `told` is: whoever waits for the wallet to be nobody's any more takes `told`.
+        let listener = lock(&self.listener).as_ref().and_then(Weak::upgrade);
+        let Some(listener) = listener else {
+            return Ok(());
+        };
+        let covers = self.arrivals.load(Ordering::SeqCst);
+        if self.pass(&mut told, listener.as_ref(), is_call, complete)? {
+            told.covers = covers;
+        }
+        Ok(())
+    }
+
+    fn go_on(&self) -> Result<(), FollowError> {
+        if self.stopping.load(Ordering::SeqCst) {
+            return Err(FollowError::Stopped);
+        }
+        Ok(())
+    }
+
+    /// Gives whether the mempool was looked at.
+    fn pass(
+        &self,
+        told: &mut Told,
+        listener: &dyn Listener,
+        is_call: bool,
+        complete: bool,
+    ) -> Result<bool, FollowError> {
+        for _ in 0..FRUITLESS_MAX {
+            loop {
+                self.go_on()?;
+                let best = self.chain.best_hash()?;
+                let Some((last, height)) = listener.last_block() else {
+                    return Ok(false);
+                };
+                let Some(step) = self.step(&best, last, height)? else {
+                    break;
+                };
+                let Some(blocks) = self.blocks(&step)? else {
+                    break;
+                };
+                let moves = !step.gone.is_empty() || !blocks.is_empty();
+                let wanted = step.reaches && (complete || moves || told.due(is_call));
+                let look = if wanted {
+                    match self.look(told, &best, &step, &blocks)? {
+                        Some(look) => look,
+                        None => break,
+                    }
+                } else {
+                    None
+                };
+                let looked = look.is_some();
+                self.tell(told, listener, &step, blocks, look)?;
+                if step.reaches {
+                    *lock(&self.tip) = Some(best);
+                    return Ok(looked);
+                }
+            }
+            thread::sleep(BEFORE_AGAIN);
+        }
+        Err(FollowError::Moving)
+    }
+
+    /// `None`: the chain moved while it was looked at.
+    fn step(
+        &self,
+        best: &link::BlockHash,
+        last: BlockHash,
+        height: i32,
+    ) -> Result<Option<Step>, FollowError> {
+        let best_hash = convert::block_hash(best);
+        let straight = |path: Vec<BlockHash>, reaches: bool| Step {
+            gone: Vec::new(),
+            fork: last,
+            fork_height: height,
+            path,
+            reaches,
+        };
+        if best_hash == last {
+            return Ok(Some(straight(Vec::new(), true)));
+        }
+        let Some(tip) = self.chain.header(best)? else {
+            return Ok(None);
+        };
+        if tip.prev.as_ref().map(convert::block_hash) == Some(last) {
+            return Ok(Some(straight(vec![best_hash], true)));
+        }
+        let (Some(tip_height), Ok(from)) = (tip.height, u32::try_from(height)) else {
+            return Ok(None);
+        };
+        if tip_height > from
+            && self.chain.hash_at(from)?.as_ref().map(convert::block_hash) == Some(last)
+        {
+            // The wallet is behind. Whether they are one chain is seen when they are read.
+            let end = from.saturating_add(BLOCKS_AT_ONCE).min(tip_height);
+            let mut path = Vec::new();
+            for at in from.saturating_add(1)..=end {
+                let Some(hash) = self.chain.hash_at(at)? else {
+                    return Ok(None);
+                };
+                path.push(convert::block_hash(&hash));
+            }
+            let reaches = end == tip_height;
+            if reaches && path.last() != Some(&best_hash) {
+                return Ok(None);
+            }
+            return Ok(Some(straight(path, reaches)));
+        }
+        self.reorganized(&tip, tip_height, last, height)
+    }
+
+    /// The way over the last common block.
+    fn reorganized(
+        &self,
+        tip: &link::Header,
+        tip_height: u32,
+        last: BlockHash,
+        height: i32,
+    ) -> Result<Option<Step>, FollowError> {
+        let Ok(tip_height) = i32::try_from(tip_height) else {
+            return Ok(None);
+        };
+        let (mut gone, mut path) = (Vec::new(), VecDeque::new());
+        let (mut theirs, mut their_height) = (convert::block_hash(&tip.hash), tip_height);
+        let (mut ours, mut our_height) = (last, height);
+        let mut reaches = true;
+        while theirs != ours {
+            self.go_on()?;
+            let (of, at) = if their_height >= our_height {
+                (theirs, their_height)
+            } else {
+                (ours, our_height)
+            };
+            let Some(header) = self.chain.header(&convert::to_link(&of))? else {
+                if of == ours {
+                    return Err(FollowError::Malformed(
+                        "the node does not know the wallet's last block",
+                    ));
+                }
+                return Ok(None);
+            };
+            let below = at.saturating_sub(1);
+            let Some(prev) = header.prev.as_ref().map(convert::block_hash) else {
+                return Err(FollowError::Malformed(
+                    "the node's chain and the wallet's have nothing in common",
+                ));
+            };
+            if their_height >= our_height {
+                path.push_front(theirs);
+                if path.len() > usize::try_from(BLOCKS_AT_ONCE).unwrap_or(usize::MAX) {
+                    path.pop_back();
+                    reaches = false;
+                }
+                (theirs, their_height) = (prev, below);
+            } else {
+                gone.push(Gone {
+                    hash: ours,
+                    height: our_height,
+                });
+                (ours, our_height) = (prev, below);
+            }
+        }
+        Ok(Some(Step {
+            gone,
+            fork: theirs,
+            fork_height: their_height,
+            path: path.into(),
+            reaches,
+        }))
+    }
+
+    /// The blocks of the path; `None` when they are not one chain.
+    fn blocks(&self, step: &Step) -> Result<Option<Vec<Block>>, FollowError> {
+        let mut blocks = Vec::with_capacity(step.path.len());
+        let (mut prev, mut height) = (step.fork, step.fork_height);
+        for hash in &step.path {
+            self.go_on()?;
+            let raw = match self.chain.raw_block(&convert::to_link(hash)) {
+                Err(QueryError::BlockUnknown) => return Ok(None),
+                raw => raw?,
+            };
+            // CS-021.
+            if convert::block_hash(&raw.prev()) != prev {
+                return Ok(None);
+            }
+            let Some(max_time) = self.chain.max_time(&convert::to_link(hash))? else {
+                return Ok(None);
+            };
+            height = height.saturating_add(1);
+            blocks.push(Block {
+                hash: *hash,
+                prev,
+                height,
+                max_time,
+                transactions: transactions_of(&raw)?,
+            });
+            prev = *hash;
+        }
+        Ok(Some(blocks))
+    }
+
+    /// What the mempool holds when `best` is the best block. `None`: it is not any more. `Some(None)`: the node shows no mempool yet.
+    #[allow(clippy::option_option)]
+    fn look(
+        &self,
+        told: &mut Told,
+        best: &link::BlockHash,
+        step: &Step,
+        blocks: &[Block],
+    ) -> Result<Option<Option<Look>>, FollowError> {
+        let began = Instant::now();
+        let given = std::mem::take(&mut *lock(&self.given));
+        for (txid, transaction) in given {
+            // Known as it was given, until the list says otherwise.
+            if let Some(transaction) = transaction {
+                told.kept.insert(txid, transaction);
+                told.again.insert(txid);
+            }
+            told.known.insert(txid);
+        }
+        let Some(mempool) = self.chain.mempool()? else {
+            return Ok(Some(None));
+        };
+        if self.chain.best_hash()? != *best {
+            return Ok(None);
+        }
+        let gone: BTreeSet<BlockHash> = step.gone.iter().map(|block| block.hash).collect();
+        let in_a_block = |txid: &Txid| {
+            blocks
+                .iter()
+                .any(|block| block.transactions.iter().any(|(other, _)| other == txid))
+                || told
+                    .confirmed
+                    .iter()
+                    .any(|(hash, txids)| !gone.contains(hash) && txids.contains(txid))
+        };
+        let all: Vec<Txid> = mempool.txids.iter().map(convert::txid).collect();
+        // Nearly all of a long list is known.
+        let new: Vec<Txid> = all
+            .iter()
+            .filter(|txid| !told.known.contains(txid) || told.again.contains(txid))
+            .filter(|txid| !in_a_block(txid))
+            .copied()
+            .collect();
+        let mut transactions = Vec::new();
+        let mut missing = HashSet::new();
+        for chunk in new.chunks(TRANSACTIONS_MAX) {
+            self.go_on()?;
+            let wanted: Vec<link::Txid> = chunk.iter().map(convert::txid_to_link).collect();
+            let answers = self.chain.transactions(&wanted)?;
+            for (txid, raw) in chunk.iter().zip(&answers) {
+                match raw {
+                    Some(raw) => transactions.push(convert::transaction(raw).ok_or(
+                        FollowError::Malformed("the node sent something that is no transaction"),
+                    )?),
+                    // It left since.
+                    None => {
+                        missing.insert(*txid);
+                    }
+                }
+            }
+        }
+        let list: HashSet<Txid> = all
+            .into_iter()
+            .filter(|txid| !missing.contains(txid))
+            .collect();
+        told.list = Some((began, began.elapsed(), list.len()));
+        Ok(Some(Some(Look {
+            list,
+            new: convert::parents_first(transactions),
+        })))
+    }
+
+    fn tell(
+        &self,
+        told: &mut Told,
+        listener: &dyn Listener,
+        step: &Step,
+        blocks: Vec<Block>,
+        look: Option<Look>,
+    ) -> Result<(), FollowError> {
+        for block in &step.gone {
+            self.go_on()?;
+            let raw = self.chain.raw_block(&convert::to_link(&block.hash))?;
+            let transactions: Vec<Transaction> = transactions_of(&raw)?
+                .into_iter()
+                .map(|(_, tx)| tx)
+                .collect();
+            listener.block_disconnected(&BlockInfo {
+                hash: block.hash,
+                prev_hash: Some(convert::block_hash(&raw.prev())),
+                height: block.height,
+                transactions: &transactions,
+                chain_time_max: 0,
+            })?;
+            told.confirmed.retain(|(hash, _)| *hash != block.hash);
+        }
+        for txid in conflicts(told, &blocks) {
+            self.go_on()?;
+            if let Some(transaction) = told.kept.get(&txid) {
+                listener.removed(transaction, RemovalReason::Conflict)?;
+            }
+            told.forget(&txid);
+        }
+        if let Some(look) = look {
+            self.tell_mempool(told, listener, &blocks, look)?;
+        }
+        let moved = !step.gone.is_empty() || !blocks.is_empty();
+        for block in blocks {
+            self.go_on()?;
+            let (txids, transactions): (Vec<Txid>, Vec<Transaction>) =
+                block.transactions.into_iter().unzip();
+            listener.block_connected(&BlockInfo {
+                hash: block.hash,
+                prev_hash: Some(block.prev),
+                height: block.height,
+                transactions: &transactions,
+                chain_time_max: block.max_time,
+            })?;
+            for txid in &txids {
+                told.forget(txid);
+            }
+            told.confirmed
+                .push_back((block.hash, txids.into_iter().collect()));
+            while told.confirmed.len() > CONFIRMED_BLOCKS {
+                told.confirmed.pop_front();
+            }
+        }
+        if moved {
+            listener.updated_block_tip();
+        }
+        Ok(())
+    }
+
+    fn tell_mempool(
+        &self,
+        told: &mut Told,
+        listener: &dyn Listener,
+        blocks: &[Block],
+        look: Look,
+    ) -> Result<(), FollowError> {
+        for (txid, transaction) in look.new {
+            self.go_on()?;
+            listener.added(&transaction)?;
+            told.again.remove(&txid);
+            told.known.insert(txid);
+            if listener.touches(&transaction) {
+                told.kept.insert(txid, transaction);
+            } else {
+                told.kept.remove(&txid);
+            }
+        }
+        // `blockConnected` tells the wallet of those in the blocks.
+        let connected: HashSet<&Txid> = blocks
+            .iter()
+            .flat_map(|block| block.transactions.iter().map(|(txid, _)| txid))
+            .collect();
+        let mut left: Vec<Txid> = told
+            .known
+            .iter()
+            .filter(|txid| !look.list.contains(txid) && !connected.contains(txid))
+            .copied()
+            .collect();
+        left.sort_unstable();
+        for txid in left {
+            self.go_on()?;
+            if let Some(transaction) = told.kept.get(&txid) {
+                // Which of the reasons that are left is the same to the wallet (CC-206).
+                listener.removed(transaction, RemovalReason::Expiry)?;
+            }
+            told.forget(&txid);
+        }
+        Ok(())
+    }
+}
+
+impl Told {
+    fn forget(&mut self, txid: &Txid) {
+        self.known.remove(txid);
+        self.kept.remove(txid);
+        self.again.remove(txid);
+    }
+}
+
+fn transactions_of(raw: &link::RawBlock) -> Result<Vec<(Txid, Transaction)>, FollowError> {
+    let transactions = convert::transactions(raw).ok_or(FollowError::Malformed(
+        "the node sent something that is no block",
+    ))?;
+    Ok(transactions
+        .into_iter()
+        .map(|transaction| (transaction.txid(), transaction))
+        .collect())
+}
+
+/// The transactions that cannot be in the mempool any more because the blocks spend what they spend, and those that spend
+/// their outputs (`removeForBlock`, `core:src/txmempool.cpp:388-419`), of those that are kept; in the order of the txids.
+fn conflicts(told: &Told, blocks: &[Block]) -> BTreeSet<Txid> {
+    let mut out = BTreeSet::new();
+    if told.kept.is_empty() || blocks.is_empty() {
+        return out;
+    }
+    let mut connected: HashSet<Txid> = HashSet::new();
+    let mut spent: HashSet<OutPoint> = HashSet::new();
+    for block in blocks {
+        for (txid, transaction) in &block.transactions {
+            connected.insert(*txid);
+            spent.extend(transaction.inputs.iter().map(|input| input.prevout));
+        }
+    }
+    loop {
+        let more: Vec<Txid> = told
+            .kept
+            .iter()
+            .filter(|(txid, _)| !connected.contains(txid) && !out.contains(*txid))
+            .filter(|(_, transaction)| {
+                transaction.inputs.iter().any(|input| {
+                    spent.contains(&input.prevout) || out.contains(&input.prevout.txid)
+                })
+            })
+            .map(|(txid, _)| *txid)
+            .collect();
+        if more.is_empty() {
+            return out;
+        }
+        out.extend(more);
+    }
+}
+
+#[cfg(test)]
+#[path = "follow_tests.rs"]
+mod tests;

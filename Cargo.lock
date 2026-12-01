@@ -458,6 +458,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rbw-walletd"
+version = "0.0.1"
+dependencies = [
+ "rbw-chainlink",
+ "rbw-keys",
+ "rbw-wallet",
+ "rbw-walletdb",
+]
+
+[[package]]
 name = "rbw-walletdb"
 version = "0.0.1"
 dependencies = [

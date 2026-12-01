@@ -1,0 +1,637 @@
+use std::collections::BTreeMap;
+use std::sync::atomic::AtomicUsize;
+use std::sync::mpsc::channel;
+
+use super::*;
+use crate::played::{PlayedNode, elsewhere, out, spend};
+
+/// What the wallet was told.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Event {
+    Connected(i32),
+    Disconnected(i32),
+    Added(&'static str),
+    Removed(&'static str, RemovalReason),
+    Tip,
+}
+
+use Event::{Added, Connected, Disconnected, Removed, Tip};
+
+#[derive(Default)]
+struct Inner {
+    last: Option<(BlockHash, i32)>,
+    events: Vec<Event>,
+    names: BTreeMap<Txid, &'static str>,
+    strange: HashSet<Txid>,
+    fail_at: Option<i32>,
+    blocks: Vec<BlockHash>,
+    max_times: Vec<i64>,
+}
+
+#[derive(Default)]
+struct Ear {
+    inner: Mutex<Inner>,
+    /// The wallet's lock is not free until it is told to be.
+    hold: Mutex<()>,
+}
+
+impl Ear {
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        super::lock(&self.inner)
+    }
+
+    fn events(&self) -> Vec<Event> {
+        std::mem::take(&mut self.lock().events)
+    }
+
+    /// A transaction has a name; the wallet has to do with it.
+    fn name(&self, transaction: &Transaction, name: &'static str) {
+        self.lock().names.insert(transaction.txid(), name);
+    }
+
+    /// A transaction has a name; the wallet has nothing to do with it.
+    fn strange(&self, transaction: &Transaction, name: &'static str) {
+        self.name(transaction, name);
+        self.lock().strange.insert(transaction.txid());
+    }
+
+    fn named(&self, transaction: &Transaction) -> &'static str {
+        self.lock()
+            .names
+            .get(&transaction.txid())
+            .copied()
+            .unwrap_or("?")
+    }
+}
+
+impl Listener for Ear {
+    fn last_block(&self) -> Option<(BlockHash, i32)> {
+        self.lock().last
+    }
+
+    fn block_connected(&self, block: &BlockInfo<'_>) -> Result<(), WalletError> {
+        let _free = super::lock(&self.hold);
+        let mut inner = self.lock();
+        if inner.fail_at == Some(block.height) {
+            return Err(WalletError::Internal("as the test wants"));
+        }
+        let (last, height) = inner.last.unwrap();
+        assert_eq!(block.prev_hash, Some(last));
+        assert_eq!(block.height, height + 1);
+        assert!(block.transactions[0].is_coin_base());
+        inner.last = Some((block.hash, block.height));
+        inner.blocks.push(block.hash);
+        inner.max_times.push(block.chain_time_max);
+        inner.events.push(Connected(block.height));
+        Ok(())
+    }
+
+    fn block_disconnected(&self, block: &BlockInfo<'_>) -> Result<(), WalletError> {
+        let mut inner = self.lock();
+        assert_eq!(inner.last, Some((block.hash, block.height)));
+        assert!(block.transactions[0].is_coin_base());
+        inner.last = Some((block.prev_hash.unwrap(), block.height - 1));
+        inner.events.push(Disconnected(block.height));
+        Ok(())
+    }
+
+    fn added(&self, transaction: &Transaction) -> Result<(), WalletError> {
+        let name = self.named(transaction);
+        self.lock().events.push(Added(name));
+        Ok(())
+    }
+
+    fn removed(&self, transaction: &Transaction, reason: RemovalReason) -> Result<(), WalletError> {
+        let name = self.named(transaction);
+        self.lock().events.push(Removed(name, reason));
+        Ok(())
+    }
+
+    fn touches(&self, transaction: &Transaction) -> bool {
+        !self.lock().strange.contains(&transaction.txid())
+    }
+
+    fn updated_block_tip(&self) {
+        self.lock().events.push(Tip);
+    }
+}
+
+struct Stage {
+    node: Arc<PlayedNode>,
+    ear: Arc<Ear>,
+    follower: Arc<Follower<PlayedNode>>,
+}
+
+impl Stage {
+    /// A wallet at the tip of a chain of this height.
+    fn new(blocks: usize) -> Self {
+        let node = PlayedNode::new(blocks);
+        let ear = Arc::new(Ear::default());
+        ear.lock().last = Some((
+            convert::block_hash(&node.tip()),
+            i32::try_from(blocks).unwrap(),
+        ));
+        let follower = Arc::new(Follower::new(Arc::clone(&node)));
+        let listener: Arc<dyn Listener> = Arc::<Ear>::clone(&ear);
+        follower.attach(&listener);
+        Self {
+            node,
+            ear,
+            follower,
+        }
+    }
+
+    fn follow(&self) -> Vec<Event> {
+        self.follower.follow(false).unwrap();
+        assert_eq!(
+            self.ear.lock().last.map(|(hash, _)| hash),
+            Some(convert::block_hash(&self.node.tip()))
+        );
+        self.ear.events()
+    }
+}
+
+#[test]
+fn nothing_happens_and_nothing_is_told() {
+    let stage = Stage::new(3);
+    assert_eq!(stage.follow(), []);
+    assert_eq!(stage.follow(), []);
+    assert_eq!(stage.node.asked("raw_block"), 0);
+    assert_eq!(stage.node.asked("header"), 0);
+    // The best block, before the list and after it.
+    assert_eq!(stage.node.asked("best_hash"), 4);
+    assert_eq!(stage.node.asked("mempool"), 2);
+}
+
+#[test]
+fn a_block_is_told_and_then_the_tip() {
+    let stage = Stage::new(3);
+    let tip = stage.node.mine(&[]);
+    assert_eq!(stage.follow(), [Connected(4), Tip]);
+    let inner = stage.ear.lock();
+    assert_eq!(inner.blocks, [convert::block_hash(&tip)]);
+    assert_eq!(
+        inner.max_times,
+        [stage.node.max_time(&tip).unwrap().unwrap()]
+    );
+    drop(inner);
+    assert_eq!(stage.follow(), []);
+}
+
+#[test]
+fn a_wallet_far_behind_is_told_every_block_once() {
+    let stage = Stage::new(3);
+    for _ in 0..20 {
+        stage.node.mine(&[]);
+    }
+    let events = stage.follow();
+    let connected: Vec<Event> = events.iter().filter(|e| **e != Tip).cloned().collect();
+    assert_eq!(connected, (4..24).map(Connected).collect::<Vec<_>>());
+    assert_eq!(events.last(), Some(&Tip));
+    assert_eq!(stage.node.asked("raw_block"), 20);
+}
+
+#[test]
+fn a_wallet_without_a_block_is_not_told() {
+    let stage = Stage::new(3);
+    stage.ear.lock().last = None;
+    stage.node.mine(&[]);
+    stage.follower.follow(false).unwrap();
+    assert_eq!(stage.ear.events(), []);
+}
+
+#[test]
+fn a_reorganization_in_cores_order() {
+    let stage = Stage::new(3);
+    let spent = elsewhere(1);
+    // Ours, and a child of it, which another transaction contradicts on the other chain.
+    let ours = spend(&[spent], 2, 1);
+    let child = spend(&[out(&ours, 0)], 1, 2);
+    let theirs = spend(&[spent], 1, 3);
+    // Was in a block that goes, and comes back.
+    let back = spend(&[elsewhere(2)], 1, 4);
+    stage.ear.name(&ours, "ours");
+    stage.ear.name(&child, "child");
+    stage.ear.name(&theirs, "theirs");
+    stage.ear.name(&back, "back");
+    stage.node.submit(&child);
+    stage.node.submit(&ours);
+    stage.node.mine(std::slice::from_ref(&back));
+    stage.node.mine(&[]);
+    assert_eq!(
+        stage.follow(),
+        [
+            Added("ours"),
+            Added("child"),
+            Connected(4),
+            Connected(5),
+            Tip
+        ]
+    );
+    stage
+        .node
+        .reorganize(4, &[&[], std::slice::from_ref(&theirs), &[]]);
+    let events = stage.follow();
+    let conflicts = &events[2..4];
+    assert!(conflicts.contains(&Removed("ours", RemovalReason::Conflict)));
+    assert!(conflicts.contains(&Removed("child", RemovalReason::Conflict)));
+    assert_eq!(events[..2], [Disconnected(5), Disconnected(4)]);
+    assert_eq!(
+        events[4..],
+        [Added("back"), Connected(4), Connected(5), Connected(6), Tip]
+    );
+    assert_eq!(stage.follow(), []);
+}
+
+#[test]
+fn a_tip_that_goes_down() {
+    let stage = Stage::new(5);
+    stage.node.reorganize(4, &[]);
+    assert_eq!(stage.follow(), [Disconnected(5), Disconnected(4), Tip]);
+    stage.node.mine(&[]);
+    assert_eq!(stage.follow(), [Connected(4), Tip]);
+}
+
+#[test]
+fn a_long_reorganization() {
+    let stage = Stage::new(30);
+    let empty: Vec<&[Transaction]> = vec![&[]; 40];
+    stage.node.reorganize(1, &empty);
+    let events: Vec<Event> = stage.follow().into_iter().filter(|e| *e != Tip).collect();
+    let expected: Vec<Event> = (1..=30)
+        .rev()
+        .map(Disconnected)
+        .chain((1..=40).map(Connected))
+        .collect();
+    assert_eq!(events, expected);
+}
+
+#[test]
+fn a_block_the_node_lost_is_no_silent_hole() {
+    let stage = Stage::new(5);
+    let lost = stage.node.tip();
+    stage.node.reorganize(5, &[&[], &[]]);
+    stage.node.forget(lost);
+    assert_eq!(
+        stage.follower.follow(false),
+        Err(FollowError::Malformed(
+            "the node does not know the wallet's last block"
+        ))
+    );
+    assert_eq!(stage.ear.events(), []);
+}
+
+#[test]
+fn the_mempool_parents_first_and_each_once() {
+    let stage = Stage::new(1);
+    let parent = spend(&[elsewhere(1)], 1, 1);
+    let child = spend(&[out(&parent, 0)], 1, 2);
+    let other = spend(&[elsewhere(2)], 1, 3);
+    stage.ear.name(&parent, "parent");
+    stage.ear.name(&child, "child");
+    stage.ear.strange(&other, "other");
+    stage.node.submit(&child);
+    stage.node.submit(&parent);
+    stage.node.submit(&other);
+    assert_eq!(
+        stage.follow(),
+        [Added("parent"), Added("child"), Added("other")]
+    );
+    assert_eq!(stage.follow(), []);
+    // The wallet hears nothing of one it has nothing to do with.
+    stage.node.evict(&other);
+    stage.node.evict(&child);
+    assert_eq!(stage.follow(), [Removed("child", RemovalReason::Expiry)]);
+    stage.node.submit(&other);
+    stage.node.submit(&child);
+    assert_eq!(stage.follow(), [Added("other"), Added("child")]);
+}
+
+#[test]
+fn a_transaction_that_is_mined_is_not_removed() {
+    let stage = Stage::new(1);
+    let mined = spend(&[elsewhere(1)], 1, 1);
+    stage.ear.name(&mined, "mined");
+    stage.node.submit(&mined);
+    assert_eq!(stage.follow(), [Added("mined")]);
+    stage.node.mine(std::slice::from_ref(&mined));
+    assert_eq!(stage.follow(), [Connected(2), Tip]);
+    // The node's list is behind its tip: it is in a block all the same.
+    stage.node.submit(&mined);
+    assert_eq!(stage.follow(), []);
+    stage.node.evict(&mined);
+    assert_eq!(stage.follow(), []);
+    // On another chain it is in the mempool again.
+    stage.node.reorganize(2, &[&[]]);
+    assert_eq!(
+        stage.follow(),
+        [Disconnected(2), Added("mined"), Connected(2), Tip]
+    );
+}
+
+#[test]
+fn a_list_that_still_has_what_the_new_block_has() {
+    let stage = Stage::new(1);
+    let mined = spend(&[elsewhere(1)], 1, 1);
+    stage.ear.name(&mined, "mined");
+    stage.node.mine(std::slice::from_ref(&mined));
+    stage.node.submit(&mined);
+    assert_eq!(stage.follow(), [Connected(2), Tip]);
+    assert_eq!(stage.follow(), []);
+}
+
+#[test]
+fn conflicts_are_told_before_the_block_also_on_the_way() {
+    let stage = Stage::new(1);
+    let ours = spend(&[elsewhere(1)], 1, 1);
+    let theirs = spend(&[elsewhere(1)], 1, 2);
+    stage.ear.name(&ours, "ours");
+    stage.node.submit(&ours);
+    assert_eq!(stage.follow(), [Added("ours")]);
+    // Eight blocks: the first of them contradicts it, and is not in the last part of the way.
+    stage.node.mine(std::slice::from_ref(&theirs));
+    for _ in 0..7 {
+        stage.node.mine(&[]);
+    }
+    let events = stage.follow();
+    assert_eq!(events[0], Removed("ours", RemovalReason::Conflict));
+    assert_eq!(events[1], Connected(2));
+    let connected = events.iter().filter(|e| matches!(e, Connected(_))).count();
+    assert_eq!(connected, 8);
+    assert_eq!(
+        events.iter().filter(|e| matches!(e, Removed(..))).count(),
+        1
+    );
+}
+
+#[test]
+fn a_tip_that_moves_after_the_list_is_read() {
+    let stage = Stage::new(1);
+    let mined = spend(&[elsewhere(1)], 1, 1);
+    stage.ear.name(&mined, "mined");
+    stage.node.submit(&mined);
+    assert_eq!(stage.follow(), [Added("mined")]);
+    // It leaves the mempool for a block between the best block and the list.
+    let block = mined.clone();
+    stage.node.once("mempool", 1, move |node| {
+        node.mine(std::slice::from_ref(&block));
+    });
+    assert_eq!(stage.follow(), [Connected(2), Tip]);
+    stage.node.unhook();
+    assert_eq!(stage.follow(), []);
+}
+
+#[test]
+fn a_reorganization_while_the_blocks_are_read() {
+    let stage = Stage::new(2);
+    for _ in 0..4 {
+        stage.node.mine(&[]);
+    }
+    stage.node.once("raw_block", 3, |node| {
+        node.reorganize(3, &[&[], &[], &[], &[], &[]])
+    });
+    let events: Vec<Event> = stage.follow().into_iter().filter(|e| *e != Tip).collect();
+    assert_eq!(events, (3..8).map(Connected).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_transaction_that_leaves_while_it_is_read() {
+    let stage = Stage::new(1);
+    let fleeting = spend(&[elsewhere(1)], 1, 1);
+    stage.ear.name(&fleeting, "fleeting");
+    stage.node.submit(&fleeting);
+    let leaves = fleeting.clone();
+    stage
+        .node
+        .once("transactions", 1, move |node| node.evict(&leaves));
+    assert_eq!(stage.follow(), []);
+    stage.node.unhook();
+    stage.node.submit(&fleeting);
+    assert_eq!(stage.follow(), [Added("fleeting")]);
+}
+
+#[test]
+fn what_others_gave_the_wallet_is_told_again_or_removed() {
+    let stage = Stage::new(1);
+    let stays = spend(&[elsewhere(1)], 1, 1);
+    let left = spend(&[elsewhere(2)], 1, 2);
+    let strange = spend(&[elsewhere(3)], 1, 3);
+    stage.ear.name(&stays, "stays");
+    stage.ear.name(&left, "left");
+    stage.ear.strange(&strange, "strange");
+    for tx in [&stays, &strange] {
+        stage.node.submit(tx);
+    }
+    stage.follower.delivered(stays.txid(), Some(stays.clone()));
+    stage.follower.delivered(left.txid(), Some(left.clone()));
+    stage.follower.delivered(strange.txid(), None);
+    assert_eq!(
+        stage.follow(),
+        [Added("stays"), Removed("left", RemovalReason::Expiry)]
+    );
+    assert_eq!(stage.follow(), []);
+    stage.node.evict(&stays);
+    stage.node.evict(&strange);
+    assert_eq!(stage.follow(), [Removed("stays", RemovalReason::Expiry)]);
+}
+
+#[test]
+fn what_was_sent_and_mined_at_once() {
+    let stage = Stage::new(1);
+    let sent = spend(&[elsewhere(1)], 1, 1);
+    stage.ear.name(&sent, "sent");
+    stage.follower.delivered(sent.txid(), Some(sent.clone()));
+    stage.node.mine(std::slice::from_ref(&sent));
+    assert_eq!(stage.follow(), [Connected(2), Tip]);
+    assert_eq!(stage.follow(), []);
+}
+
+#[test]
+fn a_wallet_that_fails_is_told_from_where_it_stands() {
+    let stage = Stage::new(1);
+    for _ in 0..3 {
+        stage.node.mine(&[]);
+    }
+    stage.ear.lock().fail_at = Some(3);
+    assert_eq!(
+        stage.follower.follow(false),
+        Err(FollowError::Wallet(WalletError::Internal(
+            "as the test wants"
+        )))
+    );
+    assert_eq!(stage.ear.events(), [Connected(2)]);
+    stage.ear.lock().fail_at = None;
+    assert_eq!(stage.follow(), [Connected(3), Connected(4), Tip]);
+}
+
+#[test]
+fn a_node_that_is_away_and_one_without_a_mempool() {
+    let stage = Stage::new(1);
+    stage.node.lock().away = true;
+    stage.node.mine(&[]);
+    assert_eq!(
+        stage.follower.follow(false),
+        Err(FollowError::Chain(QueryError::NotServing))
+    );
+    stage.node.lock().away = false;
+    stage.node.show_mempool(false);
+    assert_eq!(stage.follow(), [Connected(2), Tip]);
+    stage.node.show_mempool(true);
+    let new = spend(&[elsewhere(1)], 1, 1);
+    stage.ear.name(&new, "new");
+    stage.node.submit(&new);
+    assert_eq!(stage.follow(), [Added("new")]);
+}
+
+#[test]
+fn a_chain_that_never_stands_still() {
+    let stage = Stage::new(1);
+    stage.node.hook(|node, name| {
+        if name == "mempool" {
+            node.mine(&[]);
+        }
+    });
+    // Every list is of a tip that is gone. No pass is without an end, and blocks that are certain are told.
+    assert_eq!(stage.follower.follow(false), Err(FollowError::Moving));
+    let events = stage.ear.events();
+    assert!(events.len() > 100);
+    assert!(events.iter().all(|e| matches!(e, Connected(_) | Tip)));
+}
+
+#[test]
+fn a_long_list_is_not_asked_for_by_every_call() {
+    let stage = Stage::new(1);
+    let many: Vec<Transaction> = (0..=u32::try_from(EXACT_MAX).unwrap())
+        .map(|n| spend(&[elsewhere(1)], 0, n))
+        .collect();
+    stage.node.fill_mempool(many);
+    stage.follower.follow(false).unwrap();
+    assert_eq!(stage.ear.events().len(), EXACT_MAX + 1);
+    let asked = stage.node.asked("mempool");
+    stage.follower.follow(false).unwrap();
+    assert_eq!(stage.node.asked("mempool"), asked);
+    // But by one that has to be exact, and when the tip moves.
+    stage.follower.follow(true).unwrap();
+    assert_eq!(stage.node.asked("mempool"), asked + 1);
+    stage.node.mine(&[]);
+    stage.follower.follow(false).unwrap();
+    assert_eq!(stage.node.asked("mempool"), asked + 2);
+}
+
+#[test]
+fn calls_that_wait_share_the_next_pass() {
+    let stage = Stage::new(1);
+    let (entered, first_is_in) = channel();
+    let (go, gate) = channel::<()>();
+    let gate = Mutex::new(gate);
+    let passes = AtomicUsize::new(0);
+    stage.node.hook(move |_, name| {
+        if name == "mempool" && passes.fetch_add(1, Ordering::SeqCst) == 0 {
+            entered.send(()).unwrap();
+            super::lock(&gate).recv().unwrap();
+        }
+    });
+    thread::scope(|scope| {
+        scope.spawn(|| stage.follower.follow(false).unwrap());
+        first_is_in.recv().unwrap();
+        // They come while the first one looks: its pass is not theirs.
+        for _ in 0..8 {
+            scope.spawn(|| stage.follower.follow(false).unwrap());
+        }
+        while stage.follower.arrivals.load(Ordering::SeqCst) < 9 {
+            thread::yield_now();
+        }
+        stage.node.mine(&[]);
+        go.send(()).unwrap();
+    });
+    assert_eq!(stage.ear.events(), [Connected(2), Tip]);
+    // The first pass began again because the tip moved; then one for the eight.
+    assert!(
+        stage.node.asked("mempool") <= 3,
+        "{}",
+        stage.node.asked("mempool")
+    );
+}
+
+#[test]
+fn after_detach_nothing_is_told() {
+    let stage = Stage::new(1);
+    stage.node.mine(&[]);
+    let held = super::lock(&stage.ear.hold);
+    thread::scope(|scope| {
+        let (entered, is_in) = channel();
+        stage.node.hook(move |_, name| {
+            if name == "max_time" {
+                entered.send(()).unwrap();
+            }
+        });
+        let pass = scope.spawn(|| stage.follower.follow(false));
+        is_in.recv().unwrap();
+        let detached = scope.spawn(|| stage.follower.detach());
+        while !stage.follower.stopping.load(Ordering::SeqCst) && !detached.is_finished() {
+            thread::yield_now();
+        }
+        drop(held);
+        detached.join().unwrap();
+        let told = stage.ear.events();
+        assert!(told.len() <= 2);
+        // Either it was told before the stop, or not at all.
+        assert_eq!(pass.join().unwrap().is_ok(), !told.is_empty());
+    });
+    stage.node.unhook();
+    stage.node.mine(&[]);
+    stage.follower.follow(false).unwrap();
+    assert_eq!(stage.ear.events(), []);
+}
+
+#[test]
+fn the_wallet_is_not_kept() {
+    let stage = Stage::new(1);
+    stage.follower.follow(false).unwrap();
+    assert_eq!(Arc::strong_count(&stage.ear), 1);
+    let Stage {
+        node,
+        ear,
+        follower,
+    } = stage;
+    drop(ear);
+    node.mine(&[]);
+    follower.follow(false).unwrap();
+}
+
+#[test]
+fn the_thread_tells_without_being_asked() {
+    let stage = Stage::new(1);
+    let follower = Arc::clone(&stage.follower);
+    let (complained, complaints) = channel();
+    thread::spawn(move || {
+        follower.run(|error| {
+            let _ = complained.send(error.clone());
+        });
+    });
+    let until = |wanted: &[Event]| {
+        let mut seen = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while seen != wanted {
+            assert!(Instant::now() < deadline, "{seen:?}");
+            thread::sleep(Duration::from_millis(5));
+            seen.extend(stage.ear.events());
+        }
+    };
+    stage.node.mine(&[]);
+    until(&[Connected(2), Tip]);
+    let new = spend(&[elsewhere(1)], 1, 1);
+    stage.ear.name(&new, "new");
+    stage.node.submit(&new);
+    until(&[Added("new")]);
+    // One complaint, however long the node is away.
+    stage.node.lock().away = true;
+    assert_eq!(
+        complaints.recv_timeout(Duration::from_secs(60)),
+        Ok(FollowError::Chain(QueryError::NotServing))
+    );
+    stage.node.mine(&[]);
+    stage.node.lock().away = false;
+    until(&[Connected(3), Tip]);
+    assert!(complaints.try_recv().is_err());
+}

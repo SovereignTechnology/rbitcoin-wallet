@@ -29,6 +29,7 @@ members = [
     "crates/rbw-wallet",
     "crates/rbw-walletdb",
     "crates/rbw-walletdir",
+    "crates/rbw-walletd",
     "crates/rbw-walletproc",
     "crates/rbw-worker",
 ]

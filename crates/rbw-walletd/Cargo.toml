@@ -1,0 +1,21 @@
+[package]
+name = "rbw-walletd"
+description = "The wallet process: the engine, the thread that follows the chain, and what the engine asks of chain and process"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The questions to `rbw-chain`.
+rbw-chainlink.workspace = true
+# Transactions.
+rbw-keys.workspace = true
+# The engine.
+rbw-wallet.workspace = true
+# The hashes and the locator of the wallet file.
+rbw-walletdb.workspace = true
