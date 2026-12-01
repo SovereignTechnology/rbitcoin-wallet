@@ -119,8 +119,8 @@ Library work; it can start right after S2, beside everything above.
 `rpc_signrawtransactionwithkey`, `rpc_signmessagewithprivkey`; the `rpc_psbt.json` vectors through the RPCs; both
 differentials; fuzz targets running; G-a and G-b still green.
 
-A port of Core's script interpreter (`rbw-script`) is not needed by any M0 test. M1 needs it; it starts during
-M0c without gating M0.
+A port of Core's script interpreter (`rbw-script`) is needed at G-c: `signrawtransactionwithkey` runs `VerifyScript`
+on every input it signed, and reports what fails, as `SignTransaction` does in Core. M1 needs it for every signature.
 
 ### From M0 to the first wallet test
 

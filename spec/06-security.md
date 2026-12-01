@@ -104,9 +104,11 @@ rbw-launcher  parent of all. Reads configuration, resolves wallet names to paths
   each child is told to stop (`07` LA-062, LA-069, LA-213); (c) `/dev/null` as its standard input, unless that
   is its control channel (SE-016). The node and our own processes are executed by an absolute path: `PATH` is
   never searched for them. The shim cannot be selected by any input of `bitcoind` and refuses to run for
-  anything but its launcher (`07` LA-070). Not settled by this: `07` LA-126 gives a hook command the launcher's
-  environment, as Core's children get `bitcoind`'s, which rule (a) does not; the step that builds the hooks
-  decides which of the two gives way, and until then no hook is run. Verified by: the launcher's spawn tests
+  anything but its launcher (`07` LA-070). A hook command of the operator's is the
+  exception to rule (a): since step S23 it gets the launcher's environment and working directory, as Core's
+  children get `bitcoind`'s (`07` LA-126). What it runs, and who may read that environment, is the operator's own
+  choice; the launcher puts nothing into its environment and no secret reaches it there (SE-019). Rules (b) and (c)
+  hold for it. Verified by: the launcher's spawn tests
   (the node's environment, its command line, its process group, a shim started by another program);
   `probe:no-exec-outside-launcher`, `probe:node-env-scrub`.
 - **SE-013** The protocol between the edge and a wallet process is the Core JSON-RPC request itself plus the envelope,
