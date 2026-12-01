@@ -1,7 +1,11 @@
 //! Core's `CMerkleBlock` and `CPartialMerkleTree` (`core:src/merkleblock.h`, `core:src/merkleblock.cpp`): a block's
 //! header, and the part of its merkle tree that shows that some transactions are in it.
 
-use rbw_chainlink::{BlockHash, HEADER_SIZE, Txid, sha256d};
+use rbw_keys::Txid;
+use rbw_keys::hash::hash256;
+
+/// The size of a block's header.
+const HEADER_SIZE: usize = 80;
 
 /// `MAX_BLOCK_WEIGHT / MIN_TRANSACTION_WEIGHT` (`core:src/consensus/consensus.h:15`, `:23`).
 const MAX_TRANSACTIONS: u32 = 4_000_000 / (4 * 60);
@@ -12,12 +16,16 @@ const MAX_SIZE: u64 = 0x0200_0000;
 type Hash = [u8; 32];
 
 fn hash_of_two(left: &Hash, right: &Hash) -> Hash {
-    sha256d(&[left, right])
+    let mut both = [0; 64];
+    let (start, end) = both.split_at_mut(32);
+    start.copy_from_slice(left);
+    end.copy_from_slice(right);
+    hash256(&both)
 }
 
 /// Why bytes are no merkle block: what Core's streams throw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StreamError {
+pub enum StreamError {
     /// `core:src/streams.h:112`.
     EndOfData,
     /// `core:src/serialize.h:345`, `:351`, `:357`.
@@ -28,7 +36,7 @@ pub(crate) enum StreamError {
 
 impl StreamError {
     /// `what()` of the `std::ios_base::failure`, to which the library adds the name of its error code.
-    pub(crate) fn text(self) -> &'static str {
+    pub fn text(self) -> &'static str {
         match self {
             Self::EndOfData => "SpanReader::read(): end of data: iostream error",
             Self::NonCanonicalSize => "non-canonical ReadCompactSize(): iostream error",
@@ -84,7 +92,7 @@ fn put_compact_size(out: &mut Vec<u8>, size: usize) {
 
 /// `CPartialMerkleTree`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PartialMerkleTree {
+pub struct PartialMerkleTree {
     transactions: u32,
     /// Whether a node is the parent of a txid that was asked for, or is one.
     bits: Vec<bool>,
@@ -116,7 +124,7 @@ impl PartialMerkleTree {
         // Every level, from the leaves up, so that no node is hashed twice.
         let mut level: Vec<(Hash, bool)> = leaves
             .iter()
-            .map(|(txid, asked)| (*txid.as_bytes(), *asked))
+            .map(|(txid, asked)| (txid.0, *asked))
             .collect();
         let mut levels = Vec::new();
         while level.len() > 1 {
@@ -194,7 +202,7 @@ impl PartialMerkleTree {
 
     /// `ExtractMatches`: the merkle root, or the hash of all zeros when the tree is not one, and the txids that were
     /// asked for with their places in the block, as many as were found until then.
-    pub(crate) fn extract_matches(&self) -> (Hash, Vec<(u32, Txid)>) {
+    pub fn extract_matches(&self) -> ([u8; 32], Vec<(u32, Txid)>) {
         let none = ([0; 32], Vec::new());
         let transactions = self.transactions;
         if transactions == 0
@@ -220,7 +228,7 @@ impl PartialMerkleTree {
     }
 
     /// How many transactions the tree says the block has.
-    pub(crate) fn transactions(&self) -> u32 {
+    pub fn transactions(&self) -> u32 {
         self.transactions
     }
 }
@@ -249,7 +257,7 @@ impl Walk<'_> {
             };
             self.hashes_used += 1;
             if height == 0 && parent_of_match {
-                self.matches.push((position, Txid::from_bytes(hash)));
+                self.matches.push((position, Txid(hash)));
             }
             return hash;
         }
@@ -268,7 +276,7 @@ impl Walk<'_> {
 
 /// `CMerkleBlock`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct MerkleBlock {
+pub struct MerkleBlock {
     header: [u8; HEADER_SIZE],
     tree: PartialMerkleTree,
 }
@@ -276,11 +284,7 @@ pub(crate) struct MerkleBlock {
 impl MerkleBlock {
     /// The proof for those of a block's transactions that `asked` names. `None` when `header` is none, when the block
     /// has no transactions, and when they are not those of the header.
-    pub(crate) fn new(
-        header: &[u8],
-        txids: &[Txid],
-        asked: impl Fn(&Txid) -> bool,
-    ) -> Option<Self> {
+    pub fn new(header: &[u8], txids: &[Txid], asked: impl Fn(&Txid) -> bool) -> Option<Self> {
         let leaves: Vec<_> = txids.iter().map(|txid| (*txid, asked(txid))).collect();
         let block = Self {
             header: header.try_into().ok()?,
@@ -289,14 +293,15 @@ impl MerkleBlock {
         (block.tree.extract_matches().0 == block.merkle_root()).then_some(block)
     }
 
-    pub(crate) fn to_bytes(&self) -> Vec<u8> {
+    /// As it is sent.
+    pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = self.header.to_vec();
         self.tree.serialize(&mut out);
         out
     }
 
     /// Reads one; what follows it is left alone, as Core does.
-    pub(crate) fn from_bytes(bytes: &[u8]) -> Result<Self, StreamError> {
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, StreamError> {
         let mut reader = Reader(bytes);
         Ok(Self {
             header: reader.array()?,
@@ -305,7 +310,7 @@ impl MerkleBlock {
     }
 
     /// `hashMerkleRoot`.
-    pub(crate) fn merkle_root(&self) -> Hash {
+    pub fn merkle_root(&self) -> [u8; 32] {
         let root = self
             .header
             .get(36..68)
@@ -314,11 +319,12 @@ impl MerkleBlock {
     }
 
     /// The block's hash.
-    pub(crate) fn hash(&self) -> BlockHash {
-        BlockHash::from_bytes(sha256d(&[&self.header]))
+    pub fn hash(&self) -> [u8; 32] {
+        hash256(&self.header)
     }
 
-    pub(crate) fn tree(&self) -> &PartialMerkleTree {
+    /// `txn`.
+    pub fn tree(&self) -> &PartialMerkleTree {
         &self.tree
     }
 }

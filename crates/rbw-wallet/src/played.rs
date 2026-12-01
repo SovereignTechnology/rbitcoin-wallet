@@ -23,6 +23,7 @@ use crate::wallet::Wallet;
 #[derive(Clone)]
 struct Block {
     hash: BlockHash,
+    header: Vec<u8>,
     prev: Option<BlockHash>,
     height: i32,
     time: i64,
@@ -188,6 +189,13 @@ impl PlayedChain {
         self.lock().active[height]
     }
 
+    /// The header of a block of the active chain, and its transactions.
+    pub(crate) fn block_at(&self, height: usize) -> (Vec<u8>, Vec<Transaction>) {
+        let inner = self.lock();
+        let block = &inner.blocks[&inner.active[height]];
+        (block.header.clone(), block.txs.to_vec())
+    }
+
     pub(crate) fn broadcasts(&self) -> Vec<(Txid, TxBroadcast)> {
         self.lock().broadcast.clone()
     }
@@ -235,11 +243,11 @@ impl PlayedChain {
         all.extend(txs.iter().cloned());
         let time = time.unwrap_or(1_000_000 + i64::from(height) * 600);
         let parent = prev.map_or(0, |hash| inner.blocks[&hash].max_time);
-        let hash = BlockHash(hash256(
-            &[&prev.unwrap_or_default().0[..], &inner.made.to_le_bytes()].concat(),
-        ));
+        let header = header(prev, &all, time, inner.made);
+        let hash = BlockHash(hash256(&header));
         let block = Block {
             hash,
+            header,
             prev,
             height,
             time,
@@ -318,6 +326,7 @@ impl PlayedChain {
         let hash = BlockHash(hash256(&inner.made.to_be_bytes()));
         let block = Block {
             hash,
+            header: Vec::new(),
             prev: None,
             height: 0,
             time,
@@ -379,6 +388,24 @@ impl PlayedChain {
             }
         }
     }
+}
+
+/// A header as Core's, without any work in it.
+fn header(prev: Option<BlockHash>, txs: &[Transaction], time: i64, nonce: u32) -> Vec<u8> {
+    let mut level: Vec<[u8; 32]> = txs.iter().map(|tx| tx.txid().0).collect();
+    while level.len() > 1 {
+        level = level
+            .chunks(2)
+            .map(|pair| hash256(&[pair[0], pair[pair.len() - 1]].concat()))
+            .collect();
+    }
+    let mut header = 4i32.to_le_bytes().to_vec();
+    header.extend_from_slice(&prev.unwrap_or_default().0);
+    header.extend_from_slice(&level[0]);
+    header.extend_from_slice(&u32::try_from(time).unwrap().to_le_bytes());
+    header.extend_from_slice(&0x207f_ffffu32.to_le_bytes());
+    header.extend_from_slice(&nonce.to_le_bytes());
+    header
 }
 
 fn info(block: &Block) -> BlockInfo<'_> {

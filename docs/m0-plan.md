@@ -1009,7 +1009,8 @@ real node or Core's test framework.)
   that `rbw-util` links no node client. The frames are `rbw-worker`'s, with the operands and answers as bytes.
 - No answer crosses before the node is of the launcher's network. The watcher says so; a question that comes before its
   first look makes the check itself. No text of the node crosses at all.
-- `gettxoutproof` and `verifytxoutproof` are `crates/rbw-util/src/txoutproof.rs`, over `merkleblock.rs`, a port of
+- `gettxoutproof` and `verifytxoutproof` are `crates/rbw-util/src/txoutproof.rs`, over `merkleblock.rs` (since W7b in
+  `rbw-rpc-util`, for `importprunedfunds`), a port of
   `CMerkleBlock` and `CPartialMerkleTree` with Core's `pmt_tests` and `merkleblock_tests`. The node has no UTXO set by
   transaction: what Core looks up with `AccessByTxid` is the transaction's outputs, asked for in `gettxout` batches of
   1000. Without `-txindex` a transaction whose outputs are all spent is `Transaction not yet in block`, as in Core,

@@ -18,7 +18,6 @@
 //! the program.
 
 mod activity;
-mod merkleblock;
 mod mining;
 mod output_script;
 mod process;

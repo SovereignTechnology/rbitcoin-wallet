@@ -1,6 +1,6 @@
 //! What Core's RPC methods share and what needs addresses or transactions: the parts of `core:src/rpc/util.cpp` and
-//! `core:src/rpc/rawtransaction_util.cpp` for `rbw-util` and for the wallet processes. The parts that need neither are
-//! in `rbw-rpc-model`, which the edge links too.
+//! `core:src/rpc/rawtransaction_util.cpp`, and `core:src/merkleblock.cpp`, for `rbw-util` and for the wallet processes. The
+//! parts that need neither are in `rbw-rpc-model`, which the edge links too.
 //!
 //! An error's message can hold a parameter: a transaction id, an address, a descriptor with its keys. It goes to the client that sent it, as in
 //! Core, and into no log.
@@ -9,6 +9,7 @@ mod args;
 mod decode;
 mod describe;
 mod descriptor;
+mod merkleblock;
 mod psbt;
 mod signing;
 mod transaction;
@@ -20,6 +21,7 @@ pub use descriptor::{
     add_and_get_multisig_destination, descriptor_error, eval_descriptor_string_or_object,
     hex_to_pub_key, parse_descriptor_range, parse_output_type,
 };
+pub use merkleblock::{MerkleBlock, PartialMerkleTree, StreamError};
 pub use psbt::{decode_psbt, encode_psbt, psbt_error};
 pub use signing::{
     parse_prevouts, parse_sighash_string, sign_transaction_result_to_json, sign_transaction_to_json,

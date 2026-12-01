@@ -10,9 +10,8 @@ use rbw_chainlink::{BlockHash, COINS_MAX, ChainSource, OutPoint, RawBlock, Txid}
 use rbw_coreutil::hex_str;
 use rbw_json::Value;
 use rbw_rpc_model::{RpcError, RpcErrorCode};
-use rbw_rpc_util::{get_error, parse_hash, parse_hex};
+use rbw_rpc_util::{MerkleBlock, get_error, parse_hash, parse_hex};
 
-use crate::merkleblock::MerkleBlock;
 use crate::rpc::{Util, query_error};
 
 fn error(code: RpcErrorCode, message: &str) -> RpcError {
@@ -103,7 +102,10 @@ impl<C: ChainSource> Util<C> {
         if root != proof.merkle_root() {
             return Ok(result);
         }
-        let header = self.chain.header(&proof.hash()).map_err(query_error)?;
+        let header = self
+            .chain
+            .header(&BlockHash::from_bytes(proof.hash()))
+            .map_err(query_error)?;
         let header = header
             .filter(|header| header.is_active() && header.tx_count != 0)
             .ok_or_else(|| {
@@ -114,7 +116,7 @@ impl<C: ChainSource> Util<C> {
             })?;
         if header.tx_count == proof.tree().transactions() {
             for (_, txid) in matches {
-                let _ = result.push(Value::str(txid.to_hex()));
+                let _ = result.push(Value::str(txid.to_string()));
             }
         }
         Ok(result)
@@ -124,8 +126,13 @@ impl<C: ChainSource> Util<C> {
 fn proof(block: &RawBlock, asked: &BTreeSet<[u8; 32]>) -> Result<Value, RpcError> {
     // `ReadBlock` failed (`core:src/rpc/txoutproof.cpp:110-112`).
     let unreadable = || error(RpcErrorCode::InternalError, "Can't read block from disk");
-    let is_asked = |txid: &Txid| asked.contains(txid.as_bytes());
-    let txids = block.txids().ok_or_else(unreadable)?;
+    let is_asked = |txid: &rbw_keys::Txid| asked.contains(&txid.0);
+    let txids: Vec<rbw_keys::Txid> = block
+        .txids()
+        .ok_or_else(unreadable)?
+        .iter()
+        .map(|txid| rbw_keys::Txid(*txid.as_bytes()))
+        .collect();
     let proof = MerkleBlock::new(block.header(), &txids, is_asked).ok_or_else(unreadable)?;
     if txids.iter().filter(|txid| is_asked(txid)).count() != asked.len() {
         return Err(error(

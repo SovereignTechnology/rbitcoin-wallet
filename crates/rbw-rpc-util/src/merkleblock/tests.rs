@@ -3,6 +3,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use rbw_coreutil::try_parse_hex;
+use rbw_keys::Transaction;
+use rbw_keys::serialize::Reader as KeysReader;
 
 use super::*;
 
@@ -93,12 +95,12 @@ impl Random {
 }
 
 fn txid(n: u32) -> Txid {
-    Txid::from_bytes(sha256d(&[&n.to_le_bytes()]))
+    Txid(hash256(&n.to_le_bytes()))
 }
 
 /// The merkle root of these, computed the plain way.
 fn merkle_root(txids: &[Txid]) -> Hash {
-    let mut level: Vec<Hash> = txids.iter().map(|txid| *txid.as_bytes()).collect();
+    let mut level: Vec<Hash> = txids.iter().map(|txid| txid.0).collect();
     while level.len() > 1 {
         level = level
             .chunks(2)
@@ -171,22 +173,24 @@ fn pmt_malleability() {
         .map(|(index, n)| {
             let mut bytes = [0; 32];
             bytes[0] = n;
-            (Txid::from_bytes(bytes), index == 9 || index == 10)
+            (Txid(bytes), index == 9 || index == 10)
         })
         .collect();
     let tree = PartialMerkleTree::new(&leaves).unwrap();
     assert_eq!(tree.extract_matches().0, [0; 32]);
 }
 
+const BLOCK_HASH: &str = "0000000000013b8ab2cd513b0261a14096412195a72a0c4827d229dcc7e0f7af";
+
 fn block() -> (Vec<u8>, Vec<Txid>) {
     let raw = try_parse_hex(BLOCK_13B8A).unwrap();
-    let hash = BlockHash::from_bytes(sha256d(&[&raw[..80]]));
-    assert_eq!(
-        hash.to_hex(),
-        "0000000000013b8ab2cd513b0261a14096412195a72a0c4827d229dcc7e0f7af"
-    );
-    let block = rbw_chainlink::RawBlock::checked(raw, &hash).unwrap();
-    (block.header().to_vec(), block.txids().unwrap())
+    let (header, body) = raw.split_at(80);
+    assert_eq!(Txid(hash256(header)).to_string(), BLOCK_HASH);
+    let mut reader = KeysReader::new(&body[1..]);
+    let txids = (0..body[0])
+        .map(|_| Transaction::unserialize(&mut reader, true).unwrap().txid())
+        .collect();
+    (header.to_vec(), txids)
 }
 
 /// `core:src/test/merkleblock_tests.cpp:17-51`.
@@ -198,10 +202,7 @@ fn merkleblock_construct_from_txids_found() {
     let second = Txid::from_hex("f9fc751cb7dc372406a9f8d738d5e6f8f63bab71986a39cf36ee70ee17036d07");
     let (last, second) = (last.unwrap(), second.unwrap());
     let proof = MerkleBlock::new(&header, &txids, |txid| *txid == last || *txid == second).unwrap();
-    assert_eq!(
-        proof.hash().to_hex(),
-        "0000000000013b8ab2cd513b0261a14096412195a72a0c4827d229dcc7e0f7af"
-    );
+    assert_eq!(Txid(proof.hash()).to_string(), BLOCK_HASH);
     let (root, matches) = proof.tree().extract_matches();
     assert_eq!(root, proof.merkle_root());
     assert_eq!(matches, [(1, second), (8, last)]);

@@ -3,6 +3,7 @@
 mod core_tests;
 mod mini_miner;
 mod process;
+mod pruned;
 mod rpc;
 mod sign;
 mod spend_rpc;
@@ -281,6 +282,14 @@ impl Fixture {
 
     pub(crate) fn process(&self) -> Process {
         self.process_with(self.config())
+    }
+
+    /// The options of the process of another wallet.
+    pub(crate) fn config_of(&self, name: &str) -> ProcessConfig {
+        let mut config = self.config();
+        config.wallet = name.as_bytes().to_vec();
+        config.file.place = WalletPlace::Folder(self.dir.path().join(name));
+        config
     }
 
     /// A process whose wallet was just made.

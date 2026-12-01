@@ -1,14 +1,16 @@
 //! `core:src/wallet/rpc/wallet.cpp`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rbw_json::Value;
-use rbw_keys::{ExtKey, SecretString, key_io};
-use rbw_rpc_model::RpcErrorCode;
+use rbw_keys::transaction::decode_hex_tx;
+use rbw_keys::{ExtKey, OutPoint, SecretString, key_io};
+use rbw_rpc_model::{RpcErrorCode, value_from_amount};
 use rbw_rpc_util::put;
 use rbw_spkm::{ScriptPubKeyMan, UNKNOWN_TIME, generate_wallet_descriptor};
 use rbw_walletdb::flags::WalletFlags;
 
+use super::sign::find_coins;
 use super::util::{
     append_last_processed_block, ensure_unlocked, flag, handle_wallet_error, optional_flag,
     output_type, passphrase, push, push_warnings, size, strings, text, unique_wallet_name,
@@ -242,6 +244,61 @@ pub(super) fn unload_wallet(request: &Request<'_>) -> Outcome {
     }
     let mut result = Value::object();
     push_warnings(&warnings, &mut result);
+    Ok(result)
+}
+
+/// `simulaterawtransaction` (`core:src/wallet/rpc/wallet.cpp:498-589`).
+pub(super) fn simulate_raw_transaction(request: &Request<'_>) -> Outcome {
+    let wallet = request.wallet()?;
+    let guard = wallet.lock();
+    let (st, state) = (&guard.storage, &guard.state);
+    let invalid = |text: &str| error(RpcErrorCode::InvalidParameter, text);
+
+    let mut change: i64 = 0;
+    // What the transactions before made, and what of it is the wallet's.
+    let mut new_outputs: BTreeMap<OutPoint, i64> = BTreeMap::new();
+    let mut spent: BTreeSet<OutPoint> = BTreeSet::new();
+    for hex in request.param(0).get_array()?.get_values()? {
+        let transaction = decode_hex_tx(text(hex)?, true, true).ok_or_else(|| {
+            error(
+                RpcErrorCode::DeserializationError,
+                "Transaction hex string decoding failure.",
+            )
+        })?;
+        let coins = find_coins(st, &transaction)?;
+        for input in &transaction.inputs {
+            let prevout = input.prevout;
+            if spent.contains(&prevout) {
+                return Err(invalid(
+                    "Transaction(s) are spending the same output more than once",
+                ));
+            }
+            match new_outputs.remove(&prevout) {
+                Some(value) => change = change.saturating_sub(value),
+                None if coins.contains_key(&prevout) => {
+                    change = change.saturating_sub(state.debit_of(&prevout));
+                }
+                None => {
+                    return Err(invalid(
+                        "One or more transaction inputs are missing or have been spent already",
+                    ));
+                }
+            }
+            spent.insert(prevout);
+        }
+        let txid = transaction.txid();
+        for (index, output) in (0u32..).zip(&transaction.outputs) {
+            let value = if st.is_mine(&output.script_pub_key) {
+                output.value
+            } else {
+                0
+            };
+            new_outputs.insert(OutPoint { txid, index }, value);
+            change = change.saturating_add(value);
+        }
+    }
+    let mut result = Value::object();
+    put(&mut result, "balance_change", value_from_amount(change));
     Ok(result)
 }
 

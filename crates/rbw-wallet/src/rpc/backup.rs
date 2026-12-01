@@ -1,22 +1,94 @@
-//! `core:src/wallet/rpc/backup.cpp`, without pruned funds and `restorewallet`.
+//! `core:src/wallet/rpc/backup.cpp`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use rbw_descriptor::{Descriptor, FlatSigningProvider, parse};
 use rbw_json::Value;
-use rbw_keys::{KeyId, PubKey};
+use rbw_keys::transaction::decode_hex_tx;
+use rbw_keys::{KeyId, PubKey, Txid};
 use rbw_rpc_model::{RpcError, RpcErrorCode};
-use rbw_rpc_util::{descriptor_error, parse_descriptor_range, put};
+use rbw_rpc_util::{
+    MerkleBlock, descriptor_error, parse_descriptor_range, parse_hash, parse_hex, put,
+};
 use rbw_spkm::{ScriptPubKeyMan, WalletDescriptor};
 use rbw_walletdb::flags::WalletFlags;
+use rbw_walletdb::wallet_tx::{BlockHash, TxState};
 
-use super::util::{ensure_unlocked, flag, label_from_value, push, push_warnings};
+use super::util::{ensure_unlocked, flag, label_from_value, push, push_warnings, text};
 use super::{Fail, Outcome, Request, error};
 use crate::chain::{TIMESTAMP_WINDOW, TxBroadcast};
 use crate::error::WalletError;
 use crate::wallet::scan::{RescanReserver, rescan_from_time};
 use crate::wallet::{State, Storage};
+
+/// `importprunedfunds` (`core:src/wallet/rpc/backup.cpp:40-93`). Core does not look whether the transaction was written.
+pub(super) fn import_pruned_funds(request: &Request<'_>) -> Outcome {
+    let wallet = request.wallet()?;
+    let transaction = decode_hex_tx(text(request.param(0))?, false, true).ok_or_else(|| {
+        error(
+            RpcErrorCode::DeserializationError,
+            "TX decode failed. Make sure the tx has at least one input.",
+        )
+    })?;
+    let proof = request.param(1).get_str_bytes().unwrap_or_default();
+    let proof = parse_hex(proof, "proof")?;
+    // What a stream throws.
+    let proof = MerkleBlock::from_bytes(&proof)
+        .map_err(|failure| error(RpcErrorCode::MiscError, failure.text()))?;
+    let missing = |text: &str| error(RpcErrorCode::InvalidAddressOrKey, text);
+    let (root, matches) = proof.tree().extract_matches();
+    if root != proof.merkle_root() {
+        return Err(missing("Something wrong with merkleblock"));
+    }
+
+    let mut guard = wallet.lock();
+    let (st, state) = guard.split();
+    let block = BlockHash(proof.hash());
+    let height = st
+        .chain
+        .find_ancestor_by_hash(&state.last_block_hash(), &block)?
+        .ok_or_else(|| missing("Block not found in chain"))?
+        .height;
+    let txid = transaction.txid();
+    let (position, _) = matches
+        .iter()
+        .find(|(_, found)| *found == txid)
+        .ok_or_else(|| missing("Transaction given doesn't exist in proof"))?;
+    // At most 16665: a tree of more transactions has no matches.
+    let position = i32::try_from(*position)
+        .map_err(|_| WalletError::Internal("A block has too many transactions"))?;
+    if !st.is_mine_tx(&transaction) {
+        return Err(missing(
+            "No addresses in wallet correspond to included transaction",
+        ));
+    }
+    let confirmed = TxState::Confirmed {
+        block,
+        height,
+        position,
+    };
+    let _ = state.add_to_wallet(st, &transaction, confirmed, None, false)?;
+    Ok(Value::NULL)
+}
+
+/// `removeprunedfunds` (`core:src/wallet/rpc/backup.cpp:95-131`).
+pub(super) fn remove_pruned_funds(request: &Request<'_>) -> Outcome {
+    let wallet = request.wallet()?;
+    if !request.process.deprecated("removeprunedfunds") {
+        return Err(error(
+            RpcErrorCode::MethodDeprecated,
+            "DEPRECATION WARNING: This feature will be removed in the next major release. Start bitcoind with the `-deprecatedrpc=removeprunedfunds` option in order to use this.",
+        ));
+    }
+    let mut guard = wallet.lock();
+    let (st, state) = guard.split();
+    let txid = Txid(parse_hash(request.param(0), "txid")?);
+    state
+        .remove_txs(st, &[txid])?
+        .map_err(|text| refused(&text))?;
+    Ok(Value::NULL)
+}
 
 /// `GetImportTimestamp` (`core:src/wallet/rpc/backup.cpp:133-145`).
 fn import_timestamp(data: &Value, now: i64) -> Result<i64, Fail> {
