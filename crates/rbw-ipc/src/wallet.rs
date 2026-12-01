@@ -113,6 +113,8 @@ pub struct WalletOption {
 pub struct WalletConfig {
     /// The chain the launcher runs.
     pub chain: Chain,
+    /// The chain's message start, which is what a wallet file names its chain with; on signet it follows the challenge.
+    pub magic: [u8; 4],
     /// `CLIENT_NAME`, for the texts Core builds from it.
     pub client_name: String,
     /// The wallet's name, bytes as in the call or the option.
@@ -151,6 +153,7 @@ pub(crate) fn wallet_config_fields(obj: Obj, config: &WalletConfig) -> Obj {
             .text("text", text),
     };
     obj.text("chain", config.chain.name())
+        .bytes("magic", &config.magic)
         .text("client_name", &config.client_name)
         .bytes("wallet", &config.wallet)
         .text("purpose", config.purpose.name())
@@ -170,6 +173,8 @@ pub(crate) fn wallet_config_fields(obj: Obj, config: &WalletConfig) -> Obj {
 
 pub(crate) fn read_wallet_config(f: &mut Fields<'_>) -> Result<WalletConfig, DecodeError> {
     let chain = f.parsed("chain", Chain::parse)?;
+    let magic = <[u8; 4]>::try_from(f.bytes("magic")?)
+        .map_err(|_| DecodeError::field("magic", Problem::BadValue))?;
     let client_name = f.text("client_name")?;
     let wallet = f.bytes("wallet")?;
     let purpose = f.parsed("purpose", WalletPurpose::parse)?;
@@ -185,6 +190,7 @@ pub(crate) fn read_wallet_config(f: &mut Fields<'_>) -> Result<WalletConfig, Dec
     p.finish()?;
     Ok(WalletConfig {
         chain,
+        magic,
         client_name,
         wallet,
         purpose,

@@ -8,6 +8,7 @@
 # errno                 reading and restoring `errno` around a signal handler; pulled in by signal-hook-registry
 # libc                  the C library's signal numbers and `sigaction`; pulled in by signal-hook and its registry
 # linux-raw-sys         the Linux system call numbers and structures rustix calls with; pulled in by rustix
+# rbw-walletdir         names of wallets to folders, what is in the wallet directory, Core's refusals (LA-202); no SQLite
 # rbw-ipc               the control channel to the edge: frames, hello, edge_config (spec/07 section 10b)
 # rustix                safe system calls: the POSIX fcntl lock on Core's `.lock` files, umask, the node's
 #                       parent-death signal and SIGTERM, a pipe read without blocking, getrandom(2) for the
@@ -28,6 +29,7 @@ rbw-ipc
 rbw-json
 rbw-launcher
 rbw-launcher-core
+rbw-walletdir
 rustix
 signal-hook
 signal-hook-registry

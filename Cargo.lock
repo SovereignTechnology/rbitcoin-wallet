@@ -309,9 +309,13 @@ dependencies = [
  "rbw-edge-core",
  "rbw-http",
  "rbw-ipc",
+ "rbw-json",
  "rbw-launcher-core",
+ "rbw-rpc-model",
  "rbw-testkit",
  "rbw-util",
+ "rbw-walletproc",
+ "rbw-worker",
  "rustix",
 ]
 
@@ -326,9 +330,13 @@ dependencies = [
  "rbw-edge-core",
  "rbw-http",
  "rbw-ipc",
+ "rbw-json",
  "rbw-launcher-core",
+ "rbw-rpc-model",
  "rbw-testkit",
  "rbw-util",
+ "rbw-walletproc",
+ "rbw-worker",
  "rustix",
 ]
 
@@ -342,6 +350,7 @@ dependencies = [
  "rbw-http",
  "rbw-ipc",
  "rbw-json",
+ "rbw-walletdir",
  "rustix",
  "signal-hook",
 ]
@@ -440,6 +449,16 @@ version = "0.0.1"
 dependencies = [
  "bitcoin_hashes",
  "rustix",
+]
+
+[[package]]
+name = "rbw-walletproc"
+version = "0.0.1"
+dependencies = [
+ "rbw-chainlink",
+ "rbw-ipc",
+ "rbw-rpc-model",
+ "rbw-worker",
 ]
 
 [[package]]

@@ -40,7 +40,7 @@ use rustix::process::{Pid, Signal, kill_process};
 
 use crate::build::{
     BAD_PROFILE, BANNER, CHAIN_EXAMPLE, CONNECT_0_REFUSED, EDGE_EXAMPLE, EDGE_NAME, LAUNCHER,
-    MAINNET_REFUSED, NODE_CONF_EXTRA, NODE_ENVIRONMENT, PROFILE, UTIL_EXAMPLE,
+    MAINNET_REFUSED, NODE_CONF_EXTRA, NODE_ENVIRONMENT, PROFILE, UTIL_EXAMPLE, WALLET_EXAMPLE,
 };
 
 const CLIENT: &str = "rbitcoin-wallet";
@@ -76,6 +76,11 @@ fn util_bin() -> PathBuf {
 
 fn chain_bin() -> PathBuf {
     example(CHAIN_EXAMPLE)
+}
+
+/// The stand-in for `rbw-walletd`.
+fn wallet_bin() -> PathBuf {
+    example(WALLET_EXAMPLE)
 }
 
 /// A child that is neither the edge nor the node.
@@ -547,6 +552,7 @@ impl Sandbox {
             format!("-rbwedgebin={}", edge_bin().display()),
             format!("-rbwutilbin={}", util_bin().display()),
             format!("-rbwchainbin={}", chain_bin().display()),
+            format!("-rbwwalletdbin={}", wallet_bin().display()),
             format!("-rpcport={port}"),
         ];
         all.extend(more.iter().map(|arg| (*arg).to_owned()));
@@ -1882,6 +1888,358 @@ fn mainnet_is_refused_by_the_conformance_build_only() {
             .join(STARTED_FILE_NAME)
             .exists()
     );
+}
+
+// ------------------------------------------------------------------------- wallets (LA-201 to LA-208, 10a)
+
+impl Running {
+    /// A call on `path` with the cookie: the JSON of the reply's result or error.
+    fn wallet_call(&self, path: &str, method: &str, params: &str) -> String {
+        let (user, password) = cookie(&self.net);
+        let stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        let token = encode_base64(format!("{user}:{password}").as_bytes());
+        let body = format!(r#"{{"method":"{method}","params":{params},"id":1}}"#);
+        let request = format!(
+            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Basic {token}\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let (_, body) = exchange(stream, request.as_bytes());
+        let body = body.trim_end();
+        body.strip_prefix(r#"{"result":null,"error":"#)
+            .or_else(|| body.strip_prefix(r#"{"result":"#))
+            .and_then(|rest| rest.strip_suffix(r#","id":1}"#))
+            .map(|rest| rest.strip_suffix(r#","error":null"#).unwrap_or(rest))
+            .unwrap_or_else(|| panic!("{body}"))
+            .to_owned()
+    }
+
+    /// The same on `/`.
+    fn root_call(&self, method: &str, params: &str) -> String {
+        self.wallet_call("/", method, params)
+    }
+
+    /// The `wallet` setting of `settings.json`, without white space.
+    fn wallet_setting(&self) -> Option<String> {
+        let text: String = read(&self.net.join("settings.json"))
+            .split_whitespace()
+            .collect();
+        let rest = text.split_once(r#""wallet":"#)?.1;
+        Some(rest[..=rest.find(']')?].to_owned())
+    }
+
+    /// The pids of the wallet processes that were started.
+    fn wallet_pids(&self) -> Vec<i32> {
+        self.log()
+            .split("Started rbw-walletd (pid ")
+            .skip(1)
+            .map(|rest| rest.split(')').next().unwrap().parse().unwrap())
+            .collect()
+    }
+
+    /// Those of them that run.
+    fn wallets_alive(&self) -> usize {
+        let marker = format!("/{WALLET_EXAMPLE}\0");
+        self.wallet_pids()
+            .into_iter()
+            .filter(|pid| is_process_of(*pid, marker.as_bytes()))
+            .count()
+    }
+}
+
+fn wallet_error(code: i32, message: &str) -> String {
+    let message = message.replace('"', "\\\"");
+    format!(r#"{{"code":{code},"message":"{message}"}}"#)
+}
+
+/// `createwallet`, `getwalletinfo`, `listwallets`, `listwalletdir`, `unloadwallet`, `loadwallet` and the shutdown: what the
+/// process is told, what `settings.json` says after each, and that a name is free once the answer is there.
+#[test]
+fn wallets_are_created_unloaded_loaded_and_closed_at_the_end() {
+    let sandbox = Sandbox::new("wallets");
+    let mut launcher = sandbox.start(&["-keypool=3", "-walletnotify=true", "-fallbackfee=0.0002"]);
+    launcher.wait_ready();
+    let walletdir = sandbox.net().join("wallets");
+    assert_eq!(launcher.root_call("listwallets", "[]"), "[]");
+    assert_eq!(launcher.wallet_pids(), []);
+    assert_eq!(
+        launcher.root_call("createwallet", r#"["w1"]"#),
+        r#"{"name":"w1","updated":true}"#
+    );
+    assert!(walletdir.join("w1/wallet.dat").exists());
+    assert_eq!(launcher.wallet_setting(), None);
+    // The command of -walletnotify is the launcher's: the process learns that there is one.
+    assert_eq!(
+        launcher.root_call("getwalletinfo", "[]"),
+        format!(
+            r#"{{"walletname":"w1","chain":"regtest","client":"{CLIENT}","threads":16,"options":"-fallbackfee=0.0002 -keypool=3 -walletnotify=1"}}"#
+        )
+    );
+    assert_eq!(
+        launcher.root_call("createwallet", r#"["w2",false,false,"",false,true,true]"#),
+        r#"{"name":"w2","updated":true}"#
+    );
+    assert_eq!(launcher.wallet_setting().as_deref(), Some(r#"["w2"]"#));
+    assert_eq!(launcher.root_call("listwallets", "[]"), r#"["w1","w2"]"#);
+    let listed = launcher.root_call("listwalletdir", "[]");
+    assert!(
+        listed.contains(r#""name":"w1""#) && listed.contains(r#""name":"w2""#),
+        "{listed}"
+    );
+    assert_eq!(launcher.wallets_alive(), 2);
+
+    // A name that is taken: by a loaded wallet, and by one on the disk.
+    let path = walletdir.join("w1").display().to_string();
+    let taken = wallet_error(
+        -4,
+        &format!(
+            "AlreadyExists: Failed to create database path '{path}'. Database already exists."
+        ),
+    );
+    for _ in 0..2 {
+        assert_eq!(launcher.root_call("createwallet", r#"["w1"]"#), taken);
+    }
+    assert_eq!(
+        launcher.root_call("loadwallet", r#"["nowhere"]"#),
+        wallet_error(
+            -4,
+            &format!(
+                "NotFound: Failed to load database path '{}'. Path does not exist.",
+                walletdir.join("nowhere").display()
+            )
+        )
+    );
+    launcher.wait_for("the processes of the calls that failed to end", |run| {
+        (run.wallets_alive() == 2).then_some(())
+    });
+
+    // Unloaded and loaded again, without a pause between them.
+    for _ in 0..3 {
+        assert_eq!(
+            launcher.wallet_call("/wallet/w2", "unloadwallet", "[null,false]"),
+            "{}"
+        );
+        assert_eq!(launcher.wallet_setting().as_deref(), Some("[]"));
+        assert_eq!(launcher.root_call("listwallets", "[]"), r#"["w1"]"#);
+        assert_eq!(
+            launcher.root_call("loadwallet", r#"["w2",true]"#),
+            r#"{"name":"w2","updated":true}"#
+        );
+        assert_eq!(launcher.wallet_setting().as_deref(), Some(r#"["w2"]"#));
+        assert_eq!(launcher.root_call("listwallets", "[]"), r#"["w1","w2"]"#);
+    }
+    launcher.wait_for("the processes that were unloaded to end", |run| {
+        (run.wallets_alive() == 2).then_some(())
+    });
+    launcher.stop().stopped_cleanly();
+    assert_eq!(launcher.wallets_alive(), 0);
+    let log = launcher.log();
+    let lines = messages(&log);
+    // Each process that ended was stopped: 2 + 2 that failed + 3 unloaded + 1 refused load.
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|line| **line == "played: stopped")
+            .count(),
+        launcher.wallet_pids().len(),
+        "{log}"
+    );
+    assert!(!log.contains("exited unexpectedly"), "{log}");
+}
+
+/// The wallets of the startup (`core:src/wallet/load.cpp`): in order, with the warnings of Core, before the warmup ends.
+#[test]
+fn the_wallets_of_the_startup_are_opened_in_order_before_the_warmup_ends() {
+    let sandbox = Sandbox::new("wallet-start");
+    let mut launcher = sandbox.start(&[]);
+    launcher.wait_ready();
+    for name in ["a", "b", "warned"] {
+        launcher.root_call("createwallet", &format!(r#"["{name}"]"#));
+    }
+    launcher.root_call("loadwallet", r#"["a",true]"#);
+    launcher.stop().stopped_cleanly();
+
+    let mut launcher = sandbox.start(&[
+        "-wallet=b",
+        "-wallet=warned",
+        "-wallet=b",
+        "-wallet=gone",
+        "-wallet=a",
+    ]);
+    launcher.wait_ready();
+    assert_eq!(
+        launcher.root_call("listwallets", "[]"),
+        r#"["b","warned","a"]"#
+    );
+    assert_eq!(
+        launcher.wallet_call("/wallet/warned", "getwalletinfo", "[]"),
+        format!(
+            r#"{{"walletname":"warned","chain":"regtest","client":"{CLIENT}","threads":16,"options":""}}"#
+        )
+    );
+    let run = launcher.stop();
+    let gone = sandbox.net().join("wallets/gone");
+    assert_eq!(
+        (run.status, run.stderr),
+        (
+            Some(0),
+            format!(
+                "Warning: Ignoring duplicate -wallet b.\nWarning: Skipping -wallet path that doesn't exist. Failed to load database path '{}'. Path does not exist.\nWarning: The played wallet is warned.\n",
+                gone.display()
+            )
+        )
+    );
+    let log = launcher.log();
+    let lines = messages(&log);
+    let at = |text: &str| lines.iter().rposition(|line| *line == text).unwrap();
+    assert!(at("init message: Verifying wallet(s)…") < at("init message: Loading wallet…"));
+    assert!(at("init message: Loading wallet…") < at("played: opened"));
+    assert!(at("played: opened") < at("init message: Done loading"));
+}
+
+/// A wallet of the startup that cannot be opened ends the start with its text; `-disablewallet` opens none.
+#[test]
+fn a_wallet_of_the_startup_that_cannot_be_opened_is_an_init_error() {
+    let sandbox = Sandbox::new("wallet-broken");
+    let mut launcher = sandbox.start(&[]);
+    launcher.wait_ready();
+    for name in ["broken", "fine"] {
+        launcher.root_call("createwallet", &format!(r#"["{name}"]"#));
+    }
+    launcher.stop().stopped_cleanly();
+    let (run, log) = sandbox.run(&["-wallet=fine", "-wallet=broken"]);
+    run.failed_with("Error: The played wallet is broken.\n");
+    assert!(!log.contains("exited unexpectedly"), "{log}");
+    assert_eq!(
+        read(&sandbox.node_dir().join(STOPPED_FILE_NAME)),
+        NODE_STOPPED
+    );
+    // Found before anything is started (`core:src/wallet/load.cpp:84-110`).
+    fs::remove_file(sandbox.node_dir().join(STARTED_FILE_NAME)).unwrap();
+    fs::create_dir(sandbox.net().join("wallets/empty")).unwrap();
+    let (run, _) = sandbox.run(&["-wallet=empty"]);
+    run.failed_with(&format!(
+        "Error: Failed to load database path '{}'. Data is not in recognized format.\n",
+        sandbox.net().join("wallets/empty").display()
+    ));
+    assert!(!sandbox.node_started());
+    let mut launcher = sandbox.start(&["-wallet=broken", "-disablewallet"]);
+    launcher.wait_ready();
+    assert_eq!(
+        launcher.root_call("listwallets", "[]"),
+        wallet_error(-32601, "Method not found")
+    );
+    launcher.stop().stopped_cleanly();
+    assert!(launcher.log().contains("Wallet disabled!\n"));
+}
+
+/// A process that ends by itself: its wallet is gone and can be loaded again, and the others go on (LA-206).
+#[test]
+fn a_wallet_process_that_dies_takes_its_wallet_along_and_no_other() {
+    let sandbox = Sandbox::new("wallet-dies");
+    let mut launcher = sandbox.start(&[]);
+    launcher.wait_ready();
+    for name in ["doomed", "other"] {
+        launcher.root_call("createwallet", &format!(r#"["{name}"]"#));
+    }
+    let answer = launcher.wallet_call("/wallet/doomed", "getwalletinfo", "[]");
+    assert!(answer.starts_with(r#"{"code":-"#), "{answer}");
+    launcher.wait_for("the wallet to be gone", |run| {
+        (run.root_call("listwallets", "[]") == r#"["other"]"#).then_some(())
+    });
+    assert_eq!(
+        launcher.wallet_call("/wallet/doomed", "getwalletinfo", "[]"),
+        wallet_error(-18, "Requested wallet does not exist or is not loaded")
+    );
+    let log = launcher.log();
+    assert!(
+        log.contains("rbw-walletd exited unexpectedly (exit status 7)."),
+        "{log}"
+    );
+    assert!(
+        launcher
+            .wallet_call("/wallet/other", "getwalletinfo", "[]")
+            .contains(r#""walletname":"other""#)
+    );
+    launcher.root_call("loadwallet", r#"["doomed"]"#);
+    // Killed from outside.
+    let pid = *launcher.wallet_pids().last().unwrap();
+    kill_process(Pid::from_raw(pid).unwrap(), Signal::KILL).unwrap();
+    launcher.wait_for("the wallet to be gone again", |run| {
+        (run.root_call("listwallets", "[]") == r#"["other"]"#).then_some(())
+    });
+    launcher.stop().stopped_cleanly();
+}
+
+/// A `createwallet` that is not answered when the launcher stops: the edge asks for its end, and the launcher still brings
+/// `settings.json` up to date.
+#[test]
+fn a_call_that_opens_a_wallet_while_the_launcher_stops_is_finished() {
+    let sandbox = Sandbox::new("wallet-slow");
+    let mut launcher = sandbox.start(&[]);
+    launcher.wait_ready();
+    let (net, port) = (launcher.net.clone(), launcher.port);
+    let client = std::thread::spawn(move || {
+        let (user, password) = cookie(&net);
+        let body =
+            r#"{"method":"createwallet","params":["slow",false,false,"",false,true,true],"id":1}"#;
+        post(port, Some((&user, &password)), body)
+    });
+    launcher.wait_for("the process", |run| {
+        (run.wallets_alive() == 1).then_some(())
+    });
+    // The call is with the process a moment later.
+    std::thread::sleep(Duration::from_millis(300));
+    launcher.stop().stopped_cleanly();
+    let (status, body) = client.join().unwrap();
+    assert_eq!(
+        (status, body.as_str()),
+        (
+            200,
+            "{\"result\":{\"name\":\"slow\",\"updated\":true},\"error\":null,\"id\":1}\n"
+        )
+    );
+    assert_eq!(launcher.wallet_setting().as_deref(), Some(r#"["slow"]"#));
+}
+
+/// A wallet process that cannot be started: the call fails, and nothing else does. A launcher that is killed takes its
+/// wallet processes along.
+#[test]
+fn a_wallet_process_that_cannot_be_started_fails_the_call_alone() {
+    let sandbox = Sandbox::new("wallet-none");
+    let mut launcher = sandbox.start(&["-rbwwalletdbin=/nowhere/rbw-walletd"]);
+    launcher.wait_ready();
+    for _ in 0..2 {
+        assert_eq!(
+            launcher.root_call("createwallet", r#"["w"]"#),
+            wallet_error(
+                -4,
+                "Unable to start rbw-walletd '/nowhere/rbw-walletd': No such file or directory (2)"
+            )
+        );
+    }
+    launcher.stop().stopped_cleanly();
+    let quits = sandbox.script("quits", "exit 3");
+    let mut launcher = sandbox.start(&[&format!("-rbwwalletdbin={}", quits.display())]);
+    launcher.wait_ready();
+    let answer = launcher.root_call("createwallet", r#"["w"]"#);
+    assert!(
+        answer.contains("rbw-walletd exited unexpectedly (exit status 3)."),
+        "{answer}"
+    );
+    launcher.stop().stopped_cleanly();
+    let (run, _) = sandbox.run(&["-norbwwalletdbin"]);
+    run.failed_with("Error: -rbwwalletdbin must be the path of the rbw-walletd binary\n");
+
+    let mut launcher = sandbox.start(&[]);
+    launcher.wait_ready();
+    launcher.root_call("createwallet", r#"["w"]"#);
+    assert_eq!(launcher.wallets_alive(), 1);
+    launcher.signal(Signal::KILL);
+    let begun = Instant::now();
+    while launcher.wallets_alive() > 0 {
+        assert!(begun.elapsed() < PATIENCE, "a wallet outlived its launcher");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 // ------------------------------------------------------------- the start Core's test framework makes

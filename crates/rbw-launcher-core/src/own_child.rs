@@ -19,6 +19,8 @@ use rbw_ipc::{
     write_message, write_worker_link,
 };
 
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+
 use crate::exec;
 use crate::files::sys_error_string;
 use crate::log::Level;
@@ -50,6 +52,33 @@ fn peer_gone(error: &io::Error) -> bool {
         error.kind(),
         io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
     )
+}
+
+/// How long a message that has begun to arrive may take to be whole, before the loop goes on without it.
+const READ: Duration = Duration::from_millis(1);
+
+/// Whether reading from this channel would not wait: there are bytes, or it has ended.
+fn readable(channel: &UnixStream) -> bool {
+    let mut fds = [PollFd::new(channel, PollFlags::IN)];
+    matches!(poll(&mut fds, Some(&Timespec::default())), Ok(ready) if ready > 0)
+}
+
+/// Waits until one of `children` has something to say, for at most `timeout`.
+pub(crate) fn wait_for_any<'a>(children: impl Iterator<Item = &'a OwnChild>, timeout: Duration) {
+    let mut fds = Vec::new();
+    for child in children {
+        if child.more {
+            return;
+        }
+        if child.readable {
+            fds.push(PollFd::new(&child.channel, PollFlags::IN));
+        }
+    }
+    let Ok(timeout) = Timespec::try_from(timeout) else {
+        return;
+    };
+    // An interruption is a signal, and those are looked at next.
+    let _ = poll(&mut fds, Some(&timeout));
 }
 
 /// The binary of a child (`spec/07-launcher.md` section 2.4): `option`, made absolute against the current
@@ -113,6 +142,12 @@ pub(crate) struct OwnChild {
     pub(crate) configured: bool,
     /// Whether a failure of the child has been reported: its end is then not judged again.
     pub(crate) failed: bool,
+    /// Whether it was killed here.
+    killed: bool,
+    /// Whether `shutdown` has been sent.
+    asked: bool,
+    /// Whether the last [`OwnChild::read_ready`] had a message: there may be another that no poll would show.
+    more: bool,
     lines: Receiver<Vec<u8>>,
     stderr: Option<JoinHandle<()>>,
 }
@@ -165,6 +200,9 @@ impl OwnChild {
             readable: true,
             configured: false,
             failed: false,
+            killed: false,
+            asked: false,
+            more: false,
             lines,
             stderr,
         })
@@ -252,8 +290,9 @@ impl OwnChild {
 
     /// Kills the child, if it still runs, and waits for it. Only a child whose channel is gone, or that
     /// failed to start, is killed.
-    fn kill(&mut self) {
+    pub(crate) fn kill(&mut self) {
         if self.exited.is_none() {
+            self.killed = true;
             let _ = self.child.kill();
             self.exited = self.child.wait().ok();
         }
@@ -281,8 +320,23 @@ impl OwnChild {
         }
     }
 
+    /// The next message that is there, without waiting for one.
+    pub(crate) fn read_ready(&mut self) -> Result<Option<Message>, RecvError> {
+        let message = match self.reader.read_message(Some(Duration::ZERO)) {
+            Ok(message) => Ok(Some(message)),
+            Err(RecvError::TimedOut) if readable(&self.channel) => self.read(READ),
+            Err(RecvError::TimedOut) => Ok(None),
+            Err(error) => {
+                self.readable = false;
+                Err(error)
+            }
+        };
+        self.more = matches!(message, Ok(Some(_)));
+        message
+    }
+
     /// Once the child is gone: its last lines, the reader thread joined.
-    fn finish(&mut self, context: &mut StartContext<'_>) {
+    pub(crate) fn finish(&mut self, context: &mut StartContext<'_>) {
         if let Some(handle) = self.stderr.take() {
             // The thread ends at the end of the pipe, which the child's exit closes.
             let _ = handle.join();
@@ -302,16 +356,34 @@ impl OwnChild {
                 Ok(None) | Err(_) => break None,
             }
         };
-        let text = match status {
-            Some(status) => format!("{} exited unexpectedly ({}).", self.name, describe(status)),
+        if status.is_none() {
+            self.kill();
+        }
+        self.finish(context);
+        self.end_text_of(status)
+    }
+
+    /// The text for a child that ended when it was not asked to, or that had to be killed.
+    pub(crate) fn end_text(&self) -> Vec<u8> {
+        self.end_text_of(self.exited.filter(|_| !self.killed))
+    }
+
+    fn end_text_of(&self, status: Option<ExitStatus>) -> Vec<u8> {
+        let name = self.name;
+        match status {
+            Some(status) => format!("{name} exited unexpectedly ({}).", describe(status)),
             None => {
-                self.kill();
-                let name = self.name;
                 format!("{name} ended its control channel and did not exit; it was killed.")
             }
-        };
-        self.finish(context);
-        text.into_bytes()
+        }
+        .into_bytes()
+    }
+
+    /// Tells the child `shutdown`, if it has its configuration; [`OwnChild::stop`] waits for it.
+    pub(crate) fn ask_to_stop(&mut self) {
+        if self.configured && !self.failed && self.try_exit().ok().flatten().is_none() {
+            self.asked = write_message(&self.channel, &Message::Shutdown).is_ok();
+        }
     }
 
     /// A failure of the channel itself (LA-210): its text. The child is ended with the channel.
@@ -339,11 +411,21 @@ impl OwnChild {
     /// and [`EXIT_AFTER_CLOSE`] before it is killed. `Err` when a child that was told `shutdown` did
     /// not exit with status 0.
     pub(crate) fn stop(&mut self, context: &mut StartContext<'_>) -> Result<(), Vec<u8>> {
+        self.stop_with(context, |_| ())
+    }
+
+    /// [`Self::stop`], with `meanwhile` again and again until the child has exited.
+    pub(crate) fn stop_with(
+        &mut self,
+        context: &mut StartContext<'_>,
+        mut meanwhile: impl FnMut(&mut StartContext<'_>),
+    ) -> Result<(), Vec<u8>> {
         let mut judged = false;
         if self.try_exit().ok().flatten().is_none() {
-            judged = self.configured
-                && !self.failed
-                && write_message(&self.channel, &Message::Shutdown).is_ok();
+            if !self.asked {
+                self.ask_to_stop();
+            }
+            judged = self.asked;
             if !judged {
                 let _ = self.channel.shutdown(Shutdown::Both);
             }
@@ -351,6 +433,7 @@ impl OwnChild {
             let mut reported = Instant::now();
             loop {
                 self.log_lines(context);
+                meanwhile(context);
                 match self.try_exit() {
                     Ok(Some(_)) => break,
                     Ok(None) if !judged && begun.elapsed() >= EXIT_AFTER_CLOSE => {

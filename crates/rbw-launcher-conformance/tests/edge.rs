@@ -19,6 +19,8 @@ mod build {
     pub const CHAIN_EXAMPLE: &str = "rbw-launcher-conformance-chain";
     /// The example of this package that is `rbw-util`'s `main`; the conformance build has no other.
     pub const UTIL_EXAMPLE: &str = "rbw-launcher-conformance-util";
+    /// The example of this package that stands in for `rbw-walletd`.
+    pub const WALLET_EXAMPLE: &str = "rbw-launcher-conformance-wallet";
     /// CM-002: the edge's file name beside the launcher (LA-209, decision D14).
     pub const EDGE_NAME: &str = "rbw-edge-conformance";
     /// CM-006: the `debug.log` line naming the build.

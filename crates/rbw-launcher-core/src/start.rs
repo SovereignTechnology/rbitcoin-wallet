@@ -177,7 +177,7 @@ fn check_chain_params(args: &ArgsManager, chain: ChainType) -> Result<(), ArgsEr
 /// `AppInitMain` goes on to start its services (`core:src/init.cpp:1516`).
 pub struct StartContext<'a> {
     /// The arguments, merged from the command line, the configuration files and `settings.json`.
-    pub args: &'a ArgsManager,
+    pub args: &'a mut ArgsManager,
     /// The chain that was selected when the configuration was read.
     pub chain: ChainType,
     /// The chain's data directory, locked for the life of the process.
@@ -236,6 +236,25 @@ impl StartContext<'_> {
     pub fn init_error(&mut self, message: &[u8]) {
         self.log(Level::Error, message);
         self.console.stderr(&cat(&[b"Error: ", message, b"\n"]));
+    }
+
+    /// `InitWarning` (`core:src/node/interface_ui.cpp:14`, `core:src/noui.cpp:20`): logs `message` as a warning and prints
+    /// `Warning: <message>` on standard error.
+    pub fn init_warning(&mut self, message: &[u8]) {
+        self.log(Level::Warning, message);
+        self.console.stderr(&cat(&[b"Warning: ", message, b"\n"]));
+    }
+
+    /// Writes into `debug.log` what `rbw-args` would have logged since the last time, masked (LA-027).
+    pub fn log_args(&mut self) {
+        for line in self.args.take_log() {
+            let text = mask_log_line(&line.text);
+            match line.kind {
+                LogKind::Info => self.log(Level::Info, &text),
+                LogKind::Warning => self.log(Level::Warning, &text),
+                LogKind::Stderr => self.console.stderr(&cat(&[&text, b"\n"])),
+            }
+        }
     }
 
     /// What Core does on SIGHUP (`core:src/init.cpp:450`, `core:src/logging.cpp:506`): the next line that
@@ -746,7 +765,7 @@ impl<H: Hooks> Launcher<'_, H> {
         let hooks = self.hooks;
         let clock = || hooks.now();
         let mut context = StartContext {
-            args: &self.args,
+            args: &mut self.args,
             chain: seam.chain,
             datadir_net: seam.datadir_net,
             findings: seam.findings,

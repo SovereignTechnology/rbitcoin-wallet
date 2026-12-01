@@ -39,7 +39,7 @@ The edge answers `listwallets` from its table. `listwalletdir` is the launcher's
 5. The process opens the wallet and reports `wallet_opened {load_on_startup}`. The launcher updates `settings.json`
    and answers `settings_updated {ok}`. The process answers the call, with Core's warning if the update failed.
 6. With a result in hand the edge puts the wallet in its table and answers the client. With an error it drops the
-   pair and the process exits; the launcher sees its end and frees the name.
+   pair and the process exits. Before it answers with the error it reports `wallet_closed`, which frees the name.
 
 ### 1.3 `unloadwallet`
 
@@ -66,7 +66,7 @@ calls answer -18 from then on (LA-206). The other wallets go on.
 |---|---|---|
 | W1 | `rbw-ipc`, `rbw-edge-core` | the messages above (protocol 5), the edge's table, routing and lifecycle |
 | W2 | `rbw-launcher-core`, `rbw-walletdir` | names to folders, `listwalletdir`, processes, startup wallets, the `wallet` list of `settings.json` |
-| W3 | `rbw-walletd` | the process: control channel, links, lifecycle calls, the thread that follows the chain |
+| W3 | `rbw-walletproc`, `rbw-walletd` | the process: its life (control channel, links, what it says to the launcher) in the first, which the launcher's tests use with a stand-in for the engine; the engine put into it, and the thread that follows the chain, in the second |
 | W4 | `rbw-chain`, `rbw-chainlink` | what the wallet asks of the node: headers with times, mempool, fees, broadcast, waiting for a tip |
 | W5 | `rbw-walletdb` | the file |
 | W6 | `rbw-wallet` | the engine: create, load, descriptors and keypool, encryption, address book, transactions and their states, sync with the chain, balances; the RPCs that read |

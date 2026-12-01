@@ -250,7 +250,8 @@ impl Wallets {
         })?;
         let client = match answer {
             Answer::Started(client) => client,
-            Answer::Failed(text) => return Err(misc(text)),
+            // As for a wallet that cannot be loaded (`core:src/wallet/rpc/util.cpp`, `HandleWalletError`).
+            Answer::Failed(text) => return Err(RpcError::new(RpcErrorCode::WalletError, text)),
             Answer::Dir(_) => return Err(misc("Unexpected answer from the launcher")),
         };
         {

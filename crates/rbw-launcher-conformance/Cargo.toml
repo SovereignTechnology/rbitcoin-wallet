@@ -27,6 +27,11 @@ rbw-edge-conformance.workspace = true
 rbw-edge-core.workspace = true
 rbw-http.workspace = true
 rbw-ipc.workspace = true
+# For the stand-in of `rbw-walletd`, as in rbw-launcher.
+rbw-json.workspace = true
+rbw-rpc-model.workspace = true
+rbw-walletproc.workspace = true
+rbw-worker.workspace = true
 rbw-testkit.workspace = true
 # `rbw-util`'s `main`, built here as the example `rbw-launcher-conformance-util`, for the same reason as the edge's.
 rbw-util.workspace = true

@@ -58,6 +58,7 @@ mod output;
 mod own_child;
 mod signals;
 mod start;
+mod wallets;
 
 pub use cookie::{CookieFile, WrittenCookie, interpret_perm_string, perms_to_symbolic_string};
 pub use disposition::{

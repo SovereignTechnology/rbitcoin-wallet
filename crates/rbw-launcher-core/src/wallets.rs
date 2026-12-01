@@ -1,0 +1,1016 @@
+//! The wallet processes (`docs/m1-plan.md` section 1; `spec/07-launcher.md` LA-201 to LA-208): names to folders, the
+//! table of the processes, the wallets of the startup, `listwalletdir`, and the `wallet` list of `settings.json`.
+//!
+//! # A process
+//!
+//! [`Wallets::start`] makes a process and greets it. When its `hello` has come it gets `wallet_config` and its ends of
+//! the pairs with the edge and with `rbw-chain`, and the edge gets its own with `wallet_started`. A name that Core
+//! would not open has a process too: what is wrong with it travels in `wallet_config`, so that Core's other checks,
+//! which are the process's, come first (section 1.2 of the plan).
+//!
+//! The process says `wallet_opened` when its wallet is open and `wallet_closed` when nothing of it is open any more,
+//! the latter before it answers a call that ends it: `unloadwallet`, and a `createwallet` or `loadwallet` that failed.
+//! From then on its name is free, so that the client's next call finds it free. `settings.json` is brought up to date
+//! at both, and both are answered with `settings_updated`.
+//!
+//! The end of a process that has closed its wallet, or never opened one and exits with 0, is how it ends. Any other end
+//! is logged, and the edge is told with `wallet_gone` if the wallet was open (LA-206). The launcher goes on.
+//!
+//! # The startup
+//!
+//! [`Wallets::verify`] is Core's `VerifyWallets` (`core:src/wallet/load.cpp:27-116`) without the integrity checks of SQLite,
+//! which the processes make when they open. It runs before anything is started. [`Wallets::startup_turn`] is
+//! `LoadWallets` (`core:src/wallet/load.cpp:118-165`): one process after the other, in the loop. A wallet that cannot be opened
+//! is an init error. What a process says with `warning` before its wallet is open is shown as Core's `initWarning`.
+
+use std::collections::VecDeque;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use rbw_args::{ChainType, SettingsAction, SettingsValue};
+use rbw_ipc::{
+    BUILD_IDENTITY, EdgeConfig, Hello, Message, RecvError, Role, WalletConfig, WalletDirEntry,
+    WalletOption, WalletPlace, WalletPurpose, WalletStatus,
+};
+use rbw_walletdir::dir::{
+    DatabaseOptions, Format, examine, get_wallet_dir, get_wallet_path, is_same_path,
+    list_databases, verify_wallet_dir,
+};
+use rbw_walletdir::error::{DatabaseError, DatabaseStatus};
+use rbw_walletdir::network::MessageStart;
+use rbw_walletdir::path::{abs_path_join, path_bytes, path_of, path_text};
+use rbw_walletdir::{log as walletdir_log, log::LogLine};
+
+use crate::files::sys_error_string;
+use crate::log::Level;
+use crate::own_child::{OwnChild, own_binary};
+use crate::start::StartContext;
+
+/// The wallet process's name in the launcher's lines and in `debug.log` (LA-214), and that of its binary.
+const WALLETD: &str = "rbw-walletd";
+
+/// How many wallets can be open at once (LA-208). Each has two descriptors here, and 1024 is the usual limit of them.
+const MAX_WALLETS: usize = 256;
+
+/// How long a process may take for its hello (LA-210).
+const HELLO_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How long a process whose control channel has ended may take to exit before it is killed.
+const EXIT_AFTER_CLOSE: Duration = Duration::from_secs(10);
+
+/// Core's text about a setting that is no name (`core:src/wallet/load.cpp:80-83`).
+const INVALID_SETTING: &str = "Invalid value detected for '-wallet' or '-nowallet'. '-wallet' requires a string value, while '-nowallet' accepts only '1' to disable all wallets";
+
+/// The options a wallet process is told of, if they are set: those of `core:src/wallet/init.cpp:44-85` that are not the
+/// launcher's, and those of the node that Core's wallet reads through `interfaces::Chain`. `-signer` and
+/// `-walletnotify` are commands, which the launcher runs: the process learns that they are set.
+const OPTIONS: [&str; 24] = [
+    "-addresstype",
+    "-avoidpartialspends",
+    "-changetype",
+    "-consolidatefeerate",
+    "-discardfee",
+    "-fallbackfee",
+    "-keypool",
+    "-maxapsfee",
+    "-maxtxfee",
+    "-mintxfee",
+    "-spendzeroconfchange",
+    "-txconfirmtarget",
+    "-walletbroadcast",
+    "-walletrbf",
+    "-unsafesqlitesync",
+    "-walletrejectlongchains",
+    "-walletcrosschain",
+    "-blockfilterindex",
+    "-dustrelayfee",
+    "-incrementalrelayfee",
+    "-limitancestorcount",
+    "-limitdescendantcount",
+    "-minrelaytxfee",
+    "-mocktime",
+];
+
+/// The options whose value is a command: the process is told `1`, and nothing of the command.
+const COMMANDS: [&str; 2] = ["-signer", "-walletnotify"];
+
+/// What became of a request.
+type Refusal = (WalletStatus, String);
+
+fn status_of(status: DatabaseStatus) -> WalletStatus {
+    match status {
+        DatabaseStatus::FailedBadPath => WalletStatus::BadPath,
+        DatabaseStatus::FailedBadFormat => WalletStatus::BadFormat,
+        DatabaseStatus::FailedLegacyDisabled => WalletStatus::LegacyDisabled,
+        DatabaseStatus::FailedAlreadyLoaded => WalletStatus::AlreadyLoaded,
+        DatabaseStatus::FailedAlreadyExists => WalletStatus::AlreadyExists,
+        DatabaseStatus::FailedNotFound => WalletStatus::NotFound,
+        _ => WalletStatus::Load,
+    }
+}
+
+/// What every process is told.
+#[derive(Debug, Clone)]
+struct Common {
+    chain: rbw_ipc::Chain,
+    client_name: String,
+    threads: u32,
+    options: Vec<WalletOption>,
+    deprecated_rpc: Vec<Vec<u8>>,
+    log: Vec<rbw_ipc::LogCategory>,
+}
+
+/// Where a process is in its life.
+#[derive(Debug)]
+enum Stage {
+    /// Its hello is awaited; what it is told then.
+    Greeted {
+        deadline: Instant,
+        place: WalletPlace,
+    },
+    /// It has its configuration. A wallet of the startup whose end of the pair the edge does not have yet.
+    Configured { edge_end: Option<UnixStream> },
+    /// Its wallet is open.
+    Open,
+    /// It has closed its wallet, or failed to open it, and exits. Its name is free.
+    Closed,
+}
+
+/// One process.
+#[derive(Debug)]
+struct WalletChild {
+    child: OwnChild,
+    /// The edge's number; 0 for a wallet of the startup.
+    id: u64,
+    name: Vec<u8>,
+    purpose: WalletPurpose,
+    stage: Stage,
+    /// When its channel was seen to end.
+    channel_ended: Option<Instant>,
+}
+
+/// What [`Wallets::verify`] leaves to be done.
+#[derive(Debug)]
+pub(crate) struct Wallets {
+    program: PathBuf,
+    /// `-walletdir`, canonical.
+    walletdir: Option<PathBuf>,
+    network: MessageStart,
+    common: Common,
+    children: Vec<WalletChild>,
+    /// The wallets of the startup that are not started yet.
+    queue: VecDeque<Vec<u8>>,
+    /// Whether `warmup_finished` was sent.
+    pub(crate) warm: bool,
+}
+
+/// The message start of the chain (`core:src/kernel/chainparams.cpp`).
+fn network(context: &StartContext<'_>) -> Result<MessageStart, Vec<u8>> {
+    Ok(match context.chain {
+        ChainType::Main => MessageStart::MAIN,
+        ChainType::Testnet => MessageStart::TESTNET3,
+        ChainType::Testnet4 => MessageStart::TESTNET4,
+        ChainType::Regtest => MessageStart::REGTEST,
+        ChainType::Signet => {
+            let given = context
+                .args
+                .get_args("-signetchallenge")
+                .map_err(|error| error.as_bytes().to_vec())?;
+            // The start has checked that it is hex (`core:src/chainparams.cpp:99-113`).
+            let bytes = given
+                .first()
+                .map_or(Some(DEFAULT_SIGNET), |given| {
+                    std::str::from_utf8(given).ok()
+                })
+                .and_then(rbw_coreutil::try_parse_hex)
+                .ok_or_else(|| b"-signetchallenge must be hex".to_vec())?;
+            MessageStart::signet(&bytes)
+        }
+    })
+}
+
+/// The challenge of the default signet (`core:src/kernel/chainparams.cpp:470`).
+const DEFAULT_SIGNET: &str = "512103ad5e0edad18cb1f0fc0d28a3d4f1f3e445640337489abb10404f2d1e086be430210359ef5021964fe22d6f8e05b2463c9540ce96883fe3b278760f048f5189f2e6c452ae";
+
+/// Runs `call` with a log, and writes into `debug.log` what it logged.
+fn with_log<T>(context: &mut StartContext<'_>, call: impl FnOnce(&walletdir_log::Log) -> T) -> T {
+    let lines: Arc<Mutex<Vec<LogLine>>> = Arc::default();
+    let sink = Arc::clone(&lines);
+    let log = walletdir_log::Log::new(move |line| {
+        sink.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(line);
+    });
+    let result = call(&log);
+    let lines = std::mem::take(&mut *lines.lock().unwrap_or_else(PoisonError::into_inner));
+    for line in lines {
+        // Nothing here reads a record, so that no line is private (SE-001).
+        if !line.private {
+            let level = match line.level {
+                walletdir_log::Level::Info => Level::Info,
+                walletdir_log::Level::Warning => Level::Warning,
+            };
+            context.log(level, line.text.as_bytes());
+        }
+    }
+    result
+}
+
+/// A setting's value as a name, or Core's error for one that is none.
+fn setting_name(value: &SettingsValue) -> Result<&[u8], Vec<u8>> {
+    if value.is_str() {
+        Ok(value.val_bytes())
+    } else {
+        Err(INVALID_SETTING.as_bytes().to_vec())
+    }
+}
+
+/// Core joins a path of bytes; ours are text, and a name that is not UTF-8 is no name.
+fn text_of(name: &[u8]) -> Result<&str, DatabaseError> {
+    std::str::from_utf8(name).map_err(|_| {
+        DatabaseError::core(
+            DatabaseStatus::FailedBadPath,
+            "Wallet name is not valid UTF-8",
+        )
+    })
+}
+
+impl Wallets {
+    /// Core's `VerifyWallets`. `None` when wallets are disabled (`core:src/wallet/init.cpp:120-124`).
+    pub(crate) fn verify(
+        context: &mut StartContext<'_>,
+        config: &EdgeConfig,
+    ) -> Result<Option<Self>, Vec<u8>> {
+        let fail = |error: rbw_args::ArgsError| error.as_bytes().to_vec();
+        if context
+            .args
+            .get_bool_arg_or("-disablewallet", false)
+            .map_err(fail)?
+        {
+            context.log(Level::Info, b"Wallet disabled!");
+            return Ok(None);
+        }
+        let mut walletdir = None;
+        if context.args.is_arg_set("-walletdir") {
+            let given = context
+                .args
+                .get_path_arg("-walletdir", Path::new(""))
+                .map_err(fail)?;
+            let canonical = verify_wallet_dir(&given).map_err(String::into_bytes)?;
+            context
+                .args
+                .force_set_arg("-walletdir", path_bytes(&canonical).to_vec());
+            walletdir = Some(canonical);
+        }
+        let mut wallets = Self {
+            program: own_binary(context.args, "-rbwwalletdbin", WALLETD)?,
+            walletdir,
+            network: network(context)?,
+            common: Common::read(context, config)?,
+            children: Vec::new(),
+            queue: VecDeque::new(),
+            warm: false,
+        };
+        let dir = wallets.dir(context);
+        let line = format!("Using wallet directory {}", path_text(&dir));
+        context.log(Level::Info, line.as_bytes());
+        context.log(Level::Info, "init message: Verifying wallet(s)…".as_bytes());
+        wallets.default_wallet(context)?;
+        wallets.verify_list(context)?;
+        Ok(Some(wallets))
+    }
+
+    /// `GetWalletDir` (`core:src/wallet/walletutil.cpp:11-30`), looked at anew every time as Core does.
+    fn dir(&self, context: &StartContext<'_>) -> PathBuf {
+        get_wallet_dir(self.walletdir.as_deref(), context.datadir_net)
+    }
+
+    /// The part of `MakeWalletDatabase` before the file is opened (`core:src/wallet/wallet.cpp:2995-3004`).
+    fn look(
+        &self,
+        context: &mut StartContext<'_>,
+        name: &[u8],
+        options: &DatabaseOptions,
+    ) -> Result<PathBuf, DatabaseError> {
+        let dir = self.dir(context);
+        let path = get_wallet_path(&dir, text_of(name)?)?;
+        with_log(context, |log| examine(&path, options, self.network, log))?;
+        Ok(path)
+    }
+
+    /// An unnamed wallet at the top of the wallet directory is opened although nothing names it
+    /// (`core:src/wallet/load.cpp:57-73`).
+    fn default_wallet(&self, context: &mut StartContext<'_>) -> Result<(), Vec<u8>> {
+        if context.args.is_arg_set("-wallet") {
+            return Ok(());
+        }
+        let options = DatabaseOptions {
+            require_existing: true,
+            require_create: false,
+            verify: false,
+        };
+        if self.look(context, b"", &options).is_err() {
+            return Ok(());
+        }
+        let client_name = context.client_name;
+        context
+            .args
+            .update_rw_setting("wallet", client_name, |value| {
+                *value = SettingsValue::array();
+                value.push(SettingsValue::str("")).ok()?;
+                Some(SettingsAction::SkipWrite)
+            })
+            .map_err(|error| error.as_bytes().to_vec())?;
+        Ok(())
+    }
+
+    fn verify_list(&mut self, context: &mut StartContext<'_>) -> Result<(), Vec<u8>> {
+        let dir = self.dir(context);
+        let mut paths: Vec<PathBuf> = Vec::new();
+        for value in context.args.get_settings_list("-wallet") {
+            let name = setting_name(&value)?.to_vec();
+            let path = abs_path_join(&dir, &path_of(&name));
+            if paths.iter().any(|seen| is_same_path(seen, &path)) {
+                context.init_warning(
+                    &[b"Ignoring duplicate -wallet ", name.as_slice(), b"."].concat(),
+                );
+                continue;
+            }
+            paths.push(path);
+            let options = DatabaseOptions {
+                require_existing: true,
+                require_create: false,
+                verify: true,
+            };
+            match self.look(context, &name, &options) {
+                Ok(_) => self.queue.push_back(name),
+                Err(error) if error.status == DatabaseStatus::FailedNotFound => {
+                    let text = format!("Skipping -wallet path that doesn't exist. {}", error.text);
+                    context.init_warning(text.as_bytes());
+                }
+                // Its warning comes when it is loaded.
+                Err(error) if error.status == DatabaseStatus::FailedLegacyDisabled => {
+                    self.queue.push_back(name);
+                }
+                Err(error) => return Err(error.text.into_bytes()),
+            }
+        }
+        Ok(())
+    }
+
+    /// Where the wallet of a call is, or what Core finds wrong with it.
+    fn place(
+        &self,
+        context: &mut StartContext<'_>,
+        name: &[u8],
+        purpose: WalletPurpose,
+    ) -> WalletPlace {
+        let found = match purpose {
+            WalletPurpose::Create => self
+                .look(
+                    context,
+                    name,
+                    &DatabaseOptions {
+                        require_existing: false,
+                        require_create: true,
+                        verify: true,
+                    },
+                )
+                .map_err(|error| (status_of(error.status), error.text)),
+            WalletPurpose::Load | WalletPurpose::Startup => self.place_to_load(context, name),
+        };
+        match found {
+            Ok(path) => WalletPlace::Folder(path),
+            Err((status, text)) => WalletPlace::Refused { status, text },
+        }
+    }
+
+    /// `LoadWallet` (`core:src/wallet/wallet.cpp:374-385`) up to the file. A wallet that is open has been found by the edge, but
+    /// for one whose `loadwallet` is not answered yet.
+    fn place_to_load(
+        &self,
+        context: &mut StartContext<'_>,
+        name: &[u8],
+    ) -> Result<PathBuf, Refusal> {
+        for one in &self.children {
+            if one.name == name && !matches!(one.stage, Stage::Closed) {
+                return Err(if matches!(one.stage, Stage::Open) {
+                    let name = String::from_utf8_lossy(name);
+                    (
+                        WalletStatus::AlreadyLoaded,
+                        format!("Wallet \"{name}\" is already loaded."),
+                    )
+                } else {
+                    (WalletStatus::Load, "Wallet already loading.".to_owned())
+                });
+            }
+        }
+        let options = DatabaseOptions {
+            require_existing: true,
+            require_create: false,
+            verify: true,
+        };
+        self.look(context, name, &options)
+            .map_err(|error| (status_of(error.status), error.text))
+    }
+
+    /// Starts a process and greets it.
+    fn start(
+        &mut self,
+        context: &mut StartContext<'_>,
+        id: u64,
+        name: Vec<u8>,
+        purpose: WalletPurpose,
+        place: WalletPlace,
+    ) -> Result<(), Vec<u8>> {
+        let open = self
+            .children
+            .iter()
+            .filter(|one| !matches!(one.stage, Stage::Closed))
+            .count();
+        if open >= MAX_WALLETS {
+            return Err(
+                format!("Too many wallets are loaded (at most {MAX_WALLETS}).").into_bytes(),
+            );
+        }
+        let mut child = OwnChild::start(WALLETD, self.program.clone())?;
+        // The name is not in the line: what a wallet is called is the operator's.
+        let line = format!("Started {WALLETD} (pid {}).", child.pid());
+        context.log(Level::Info, line.as_bytes());
+        child.deliver(
+            context,
+            &Message::Hello(Hello::new(Role::Launcher, BUILD_IDENTITY)),
+        )?;
+        self.children.push(WalletChild {
+            child,
+            id,
+            name,
+            purpose,
+            stage: Stage::Greeted {
+                deadline: Instant::now() + HELLO_TIMEOUT,
+                place,
+            },
+            channel_ended: None,
+        });
+        Ok(())
+    }
+
+    /// The edge asks for a process (`wallet_start`).
+    pub(crate) fn requested(
+        &mut self,
+        context: &mut StartContext<'_>,
+        edge: &mut OwnChild,
+        chain: &mut OwnChild,
+        (id, name, purpose): (u64, Vec<u8>, WalletPurpose),
+    ) -> Result<(), Vec<u8>> {
+        // A process that has ended is none, also if its end is not yet seen.
+        self.turn(context, edge, chain)?;
+        let place = self.place(context, &name, purpose);
+        match self.start(context, id, name, purpose, place) {
+            Ok(()) => Ok(()),
+            Err(text) => start_failed(context, edge, id, &text),
+        }
+    }
+
+    /// `listwalletdir` (`wallet_dir_query`, LA-202): `core:src/wallet/rpc/wallet.cpp:163-179`.
+    pub(crate) fn list_dir(
+        &self,
+        context: &mut StartContext<'_>,
+        edge: &mut OwnChild,
+        id: u64,
+    ) -> Result<(), Vec<u8>> {
+        let dir = self.dir(context);
+        let wallets = with_log(context, |log| list_databases(&dir, self.network, log))
+            .into_iter()
+            .map(|(path, format)| WalletDirEntry {
+                name: path_bytes(&path).to_vec(),
+                legacy: format == Format::Bdb,
+            })
+            .collect();
+        edge.deliver(context, &Message::WalletDirAnswer { id, wallets })
+    }
+
+    /// One step of `LoadWallets`. `true` once, when the last wallet of the startup is open and the edge's warmup is over.
+    pub(crate) fn startup_turn(
+        &mut self,
+        context: &mut StartContext<'_>,
+        edge: &mut OwnChild,
+    ) -> Result<bool, Vec<u8>> {
+        if self.warm {
+            return Ok(false);
+        }
+        let opening = self.children.iter().any(|one| {
+            one.purpose == WalletPurpose::Startup
+                && matches!(one.stage, Stage::Greeted { .. } | Stage::Configured { .. })
+        });
+        if opening {
+            return Ok(false);
+        }
+        while let Some(name) = self.queue.pop_front() {
+            let options = DatabaseOptions {
+                require_existing: true,
+                require_create: false,
+                verify: false,
+            };
+            let path = match self.look(context, &name, &options) {
+                Ok(path) => path,
+                Err(error) if error.status == DatabaseStatus::FailedNotFound => continue,
+                Err(error) if error.status == DatabaseStatus::FailedLegacyDisabled => {
+                    context.init_warning(error.text.as_bytes());
+                    continue;
+                }
+                Err(error) => return Err(error.text.into_bytes()),
+            };
+            context.log(Level::Info, "init message: Loading wallet…".as_bytes());
+            let place = WalletPlace::Folder(path);
+            self.start(context, 0, name, WalletPurpose::Startup, place)?;
+            return Ok(false);
+        }
+        edge.deliver(context, &Message::WarmupFinished)?;
+        self.warm = true;
+        Ok(true)
+    }
+
+    /// One turn for what the processes say and for those that have ended.
+    pub(crate) fn turn(
+        &mut self,
+        context: &mut StartContext<'_>,
+        edge: &mut OwnChild,
+        chain: &mut OwnChild,
+    ) -> Result<(), Vec<u8>> {
+        let mut kept = Vec::with_capacity(self.children.len());
+        let mut outcome = Ok(());
+        for mut one in std::mem::take(&mut self.children) {
+            one.child.log_lines(context);
+            if outcome.is_ok() {
+                match self.hear(context, edge, chain, &mut one) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(text) => outcome = Err(text),
+                }
+            }
+            kept.push(one);
+        }
+        self.children = kept;
+        outcome
+    }
+
+    /// What one process says. `false` when it is gone and needs no more.
+    fn hear(
+        &self,
+        context: &mut StartContext<'_>,
+        edge: &mut OwnChild,
+        chain: &mut OwnChild,
+        one: &mut WalletChild,
+    ) -> Result<bool, Vec<u8>> {
+        // Seen before the channel is read: what a process said before it exited is read before its end is judged.
+        let gone = match one.child.try_exit() {
+            Ok(status) => status.is_some(),
+            Err(text) => return one.failed(context, edge, &text).map(|()| false),
+        };
+        loop {
+            match one.child.read_ready() {
+                Ok(None) => break,
+                Ok(Some(message)) => {
+                    if let Err(text) = self.said(context, edge, chain, one, message)? {
+                        one.failed(context, edge, &text)?;
+                        return Ok(true);
+                    }
+                }
+                Err(RecvError::Closed) => {
+                    one.channel_ended.get_or_insert_with(Instant::now);
+                    break;
+                }
+                Err(error) => {
+                    let text = one.child.broken(&error);
+                    one.failed(context, edge, &text)?;
+                    one.channel_ended.get_or_insert_with(Instant::now);
+                    break;
+                }
+            }
+        }
+        if gone {
+            return one.ended(context, edge).map(|()| false);
+        }
+        if one
+            .channel_ended
+            .is_some_and(|at| at.elapsed() >= EXIT_AFTER_CLOSE)
+        {
+            one.child.kill();
+            return one.ended(context, edge).map(|()| false);
+        }
+        if let Stage::Greeted { deadline, .. } = one.stage
+            && Instant::now() >= deadline
+        {
+            let text = one.child.late("its hello");
+            one.failed(context, edge, &text)?;
+            one.child.kill();
+        }
+        Ok(true)
+    }
+
+    /// One message of a process. The outer error ends the launcher, the inner one the process.
+    fn said(
+        &self,
+        context: &mut StartContext<'_>,
+        edge: &mut OwnChild,
+        chain: &mut OwnChild,
+        one: &mut WalletChild,
+        message: Message,
+    ) -> Result<Result<(), Vec<u8>>, Vec<u8>> {
+        match (message, &one.stage) {
+            (Message::Hello(hello), Stage::Greeted { .. }) => {
+                if let Err(mismatch) = hello.check(Role::Wallet, BUILD_IDENTITY) {
+                    return Ok(Err(one.child.mismatch(&mismatch)));
+                }
+                self.configure(context, edge, chain, one)
+            }
+            // `initWarning` of `LoadWallets` (`core:src/wallet/load.cpp:149`), else one line (LA-007).
+            (Message::Warning { text }, stage) => {
+                if one.purpose == WalletPurpose::Startup
+                    && matches!(stage, Stage::Configured { .. })
+                {
+                    context.init_warning(text.as_bytes());
+                } else {
+                    context.log(Level::Warning, text.as_bytes());
+                }
+                Ok(Ok(()))
+            }
+            (Message::InitError { text }, Stage::Configured { .. })
+                if one.purpose == WalletPurpose::Startup =>
+            {
+                // This is the failure: how the process ends is not judged beside it.
+                one.child.failed = true;
+                one.stage = Stage::Closed;
+                Err(text.into_bytes())
+            }
+            (Message::WalletOpened { load_on_startup }, Stage::Configured { .. }) => {
+                let stage = std::mem::replace(&mut one.stage, Stage::Open);
+                if let Stage::Configured {
+                    edge_end: Some(edge_end),
+                } = stage
+                {
+                    let wallet = one.name.clone();
+                    edge.deliver(context, &Message::WalletStarted { id: 0, wallet })?;
+                    edge.deliver_link(context, Role::Wallet, edge_end)?;
+                }
+                Ok(settings(context, one, load_on_startup))
+            }
+            (Message::WalletClosed { load_on_startup }, Stage::Configured { .. } | Stage::Open) => {
+                one.stage = Stage::Closed;
+                Ok(settings(context, one, load_on_startup))
+            }
+            (other, _) => Ok(Err(one.child.unexpected(&other))),
+        }
+    }
+
+    /// The process has said who it is: what it is told, and the ends of its pairs.
+    fn configure(
+        &self,
+        context: &mut StartContext<'_>,
+        edge: &mut OwnChild,
+        chain: &mut OwnChild,
+        one: &mut WalletChild,
+    ) -> Result<Result<(), Vec<u8>>, Vec<u8>> {
+        let closed = Stage::Configured { edge_end: None };
+        let Stage::Greeted { place, .. } = std::mem::replace(&mut one.stage, closed) else {
+            return Ok(Err(b"rbw-walletd was greeted twice".to_vec()));
+        };
+        let pair = || {
+            UnixStream::pair().map_err(|error| {
+                let reason = sys_error_string(&error);
+                format!("Unable to start {WALLETD}: socket pair: {reason}").into_bytes()
+            })
+        };
+        let ((edge_end, wallet_end), (chain_end, wallet_chain_end)) = match (pair(), pair()) {
+            (Ok(edge), Ok(chain)) => (edge, chain),
+            (Err(text), _) | (_, Err(text)) => return Ok(Err(text)),
+        };
+        let config = WalletConfig {
+            chain: self.common.chain,
+            magic: self.network.0,
+            client_name: self.common.client_name.clone(),
+            wallet: one.name.clone(),
+            purpose: one.purpose,
+            place,
+            threads: self.common.threads,
+            options: self.common.options.clone(),
+            deprecated_rpc: self.common.deprecated_rpc.clone(),
+            log: self.common.log.clone(),
+        };
+        let told = one
+            .child
+            .deliver(context, &Message::WalletConfig(Box::new(config)))
+            .and_then(|()| one.child.deliver_link(context, Role::Edge, wallet_end))
+            .and_then(|()| {
+                one.child
+                    .deliver_link(context, Role::Chain, wallet_chain_end)
+            });
+        if told.is_err() {
+            return Ok(told);
+        }
+        one.child.configured = true;
+        chain.deliver_link(context, Role::Wallet, chain_end)?;
+        if one.purpose == WalletPurpose::Startup {
+            one.stage = Stage::Configured {
+                edge_end: Some(edge_end),
+            };
+            return Ok(Ok(()));
+        }
+        let (id, wallet) = (one.id, one.name.clone());
+        edge.deliver(context, &Message::WalletStarted { id, wallet })?;
+        edge.deliver_link(context, Role::Wallet, edge_end)?;
+        // The edge has its answer.
+        one.id = 0;
+        Ok(Ok(()))
+    }
+
+    /// The processes, for what is done with all children.
+    pub(crate) fn children(&self) -> impl Iterator<Item = &OwnChild> {
+        self.children.iter().map(|one| &one.child)
+    }
+
+    /// While the edge stops: what a call that is not answered yet waits for.
+    pub(crate) fn settle(&mut self, context: &mut StartContext<'_>) {
+        for one in &mut self.children {
+            one.child.log_lines(context);
+            while let Ok(Some(message)) = one.child.read_ready() {
+                let load_on_startup = match (message, &one.stage) {
+                    (
+                        Message::WalletOpened { load_on_startup },
+                        Stage::Configured { edge_end: None },
+                    ) => {
+                        one.stage = Stage::Open;
+                        load_on_startup
+                    }
+                    (Message::WalletClosed { load_on_startup }, _) => {
+                        one.stage = Stage::Closed;
+                        load_on_startup
+                    }
+                    (Message::Warning { text }, _) => {
+                        context.log(Level::Warning, text.as_bytes());
+                        continue;
+                    }
+                    // Its end is judged when it is stopped.
+                    _ => continue,
+                };
+                // One that does not get it is gone.
+                let _ = settings(context, one, load_on_startup);
+            }
+        }
+    }
+
+    /// LA-207: they close their wallets and exit. All are asked, and then each is waited for.
+    pub(crate) fn stop(&mut self, context: &mut StartContext<'_>) -> Result<(), Vec<u8>> {
+        for one in &mut self.children {
+            one.child.ask_to_stop();
+        }
+        let mut outcome = Ok(());
+        for one in &mut self.children {
+            let stopped = one.child.stop(context);
+            // A process that exits after it has closed its wallet has not been told to.
+            if outcome.is_ok() && !matches!(one.stage, Stage::Closed) {
+                outcome = stopped;
+            }
+        }
+        self.children.clear();
+        outcome
+    }
+}
+
+impl Common {
+    fn read(context: &StartContext<'_>, config: &EdgeConfig) -> Result<Self, Vec<u8>> {
+        let fail = |error: rbw_args::ArgsError| error.as_bytes().to_vec();
+        let mut options = Vec::new();
+        for name in OPTIONS {
+            if let Some(value) = context.args.get_arg(name).map_err(fail)? {
+                options.push(WalletOption {
+                    name: name.to_owned(),
+                    value,
+                });
+            }
+        }
+        for name in COMMANDS {
+            let command = context.args.get_arg_or(name, "").map_err(fail)?;
+            if !command.is_empty() {
+                options.push(WalletOption {
+                    name: name.to_owned(),
+                    value: b"1".to_vec(),
+                });
+            }
+        }
+        Ok(Self {
+            chain: config.chain,
+            client_name: config.client_name.clone(),
+            threads: config.limits.rpc_threads,
+            options,
+            deprecated_rpc: context.args.get_args("-deprecatedrpc").map_err(fail)?,
+            log: config.log.clone(),
+        })
+    }
+}
+
+impl WalletChild {
+    /// Something is wrong with the process, which is to end: the edge's request is answered, an open wallet is gone, and
+    /// a wallet of the startup ends the launcher.
+    fn failed(
+        &mut self,
+        context: &mut StartContext<'_>,
+        edge: &mut OwnChild,
+        text: &[u8],
+    ) -> Result<(), Vec<u8>> {
+        let stage = std::mem::replace(&mut self.stage, Stage::Closed);
+        match stage {
+            Stage::Closed => {
+                context.log(Level::Error, text);
+                Ok(())
+            }
+            Stage::Open => {
+                context.log(Level::Error, text);
+                let wallet = self.name.clone();
+                edge.deliver(context, &Message::WalletGone { wallet })
+            }
+            _ if self.purpose == WalletPurpose::Startup => Err(text.to_vec()),
+            _ => {
+                context.log(Level::Error, text);
+                if self.id != 0 {
+                    start_failed(context, edge, self.id, text)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// The process has exited, or was killed.
+    fn ended(
+        &mut self,
+        context: &mut StartContext<'_>,
+        edge: &mut OwnChild,
+    ) -> Result<(), Vec<u8>> {
+        let status = self.child.try_exit().ok().flatten();
+        self.child.finish(context);
+        let clean = status.is_some_and(|status| status.success());
+        let expected = match self.stage {
+            Stage::Closed => clean,
+            // Before anything was opened, an exit is how a process goes whose call came to nothing: the edge let its
+            // link go before it sent one.
+            Stage::Configured { .. } => clean && self.purpose != WalletPurpose::Startup,
+            Stage::Greeted { .. } | Stage::Open => false,
+        };
+        if expected {
+            return Ok(());
+        }
+        let text = self.child.end_text();
+        self.failed(context, edge, &text)
+    }
+}
+
+fn start_failed(
+    context: &mut StartContext<'_>,
+    edge: &mut OwnChild,
+    id: u64,
+    text: &[u8],
+) -> Result<(), Vec<u8>> {
+    let text = String::from_utf8_lossy(text).into_owned();
+    edge.deliver(context, &Message::WalletStartFailed { id, text })
+}
+
+/// `UpdateWalletSetting` (`core:src/wallet/wallet.cpp:99-145`), and the answer to the process. The warning about an update that
+/// failed is the process's to give.
+fn settings(
+    context: &mut StartContext<'_>,
+    one: &mut WalletChild,
+    load_on_startup: Option<bool>,
+) -> Result<(), Vec<u8>> {
+    let name = one.name.clone();
+    let client_name = context.client_name;
+    let ok = match load_on_startup {
+        None => Ok(true),
+        Some(true) => context
+            .args
+            .update_rw_setting("wallet", client_name, |value| add_setting(value, &name)),
+        Some(false) => context
+            .args
+            .update_rw_setting("wallet", client_name, |value| remove_setting(value, &name)),
+    };
+    context.log_args();
+    let ok = match ok {
+        Ok(ok) => ok,
+        Err(error) => {
+            context.log(Level::Warning, error.as_bytes());
+            false
+        }
+    };
+    one.child.deliver(context, &Message::SettingsUpdated { ok })
+}
+
+/// `AddWalletSetting`'s change (`core:src/wallet/wallet.cpp:99-110`).
+fn add_setting(value: &mut SettingsValue, name: &[u8]) -> Option<SettingsAction> {
+    if !value.is_array() {
+        *value = SettingsValue::array();
+    }
+    if value
+        .values()
+        .iter()
+        .any(|one| one.is_str() && one.val_bytes() == name)
+    {
+        return Some(SettingsAction::SkipWrite);
+    }
+    value.push(SettingsValue::str(name)).ok()?;
+    Some(SettingsAction::Write)
+}
+
+/// `RemoveWalletSetting`'s change (`core:src/wallet/wallet.cpp:112-132`).
+fn remove_setting(value: &mut SettingsValue, name: &[u8]) -> Option<SettingsAction> {
+    if !value.is_array() {
+        if name.is_empty() && value.is_null() {
+            // An empty list keeps the unnamed wallet from being opened by itself.
+            *value = SettingsValue::array();
+            return Some(SettingsAction::Write);
+        }
+        return Some(SettingsAction::SkipWrite);
+    }
+    let mut kept = SettingsValue::array();
+    for one in value.values() {
+        if !one.is_str() || one.val_bytes() != name {
+            kept.push(one.clone()).ok()?;
+        }
+    }
+    if kept.len() == value.len() {
+        return Some(SettingsAction::SkipWrite);
+    }
+    *value = kept;
+    Some(SettingsAction::Write)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    fn list(names: &[&str]) -> SettingsValue {
+        let mut value = SettingsValue::array();
+        for name in names {
+            value.push(SettingsValue::str(*name)).unwrap();
+        }
+        value
+    }
+
+    #[test]
+    fn a_name_is_added_to_the_setting_once() {
+        let mut value = SettingsValue::default();
+        assert_eq!(add_setting(&mut value, b"a"), Some(SettingsAction::Write));
+        assert_eq!(add_setting(&mut value, b""), Some(SettingsAction::Write));
+        assert_eq!(value, list(&["a", ""]));
+        assert_eq!(
+            add_setting(&mut value, b"a"),
+            Some(SettingsAction::SkipWrite)
+        );
+        assert_eq!(value, list(&["a", ""]));
+        // What is no list is replaced (`core:src/wallet/wallet.cpp:102`).
+        let mut value = SettingsValue::str("b");
+        assert_eq!(add_setting(&mut value, b"a"), Some(SettingsAction::Write));
+        assert_eq!(value, list(&["a"]));
+    }
+
+    #[test]
+    fn a_name_is_taken_out_of_the_setting() {
+        let mut value = list(&["a", "", "a", "b"]);
+        assert_eq!(
+            remove_setting(&mut value, b"a"),
+            Some(SettingsAction::Write)
+        );
+        assert_eq!(value, list(&["", "b"]));
+        assert_eq!(
+            remove_setting(&mut value, b"a"),
+            Some(SettingsAction::SkipWrite)
+        );
+        // The unnamed wallet, which no setting names, and any other.
+        let mut value = SettingsValue::default();
+        assert_eq!(
+            remove_setting(&mut value, b"a"),
+            Some(SettingsAction::SkipWrite)
+        );
+        assert!(value.is_null());
+        assert_eq!(remove_setting(&mut value, b""), Some(SettingsAction::Write));
+        assert_eq!(value, list(&[]));
+        let mut value = SettingsValue::bool(false);
+        assert_eq!(
+            remove_setting(&mut value, b""),
+            Some(SettingsAction::SkipWrite)
+        );
+        assert_eq!(value, SettingsValue::bool(false));
+    }
+
+    #[test]
+    fn the_default_signet_is_cores() {
+        let challenge = rbw_coreutil::try_parse_hex(DEFAULT_SIGNET).unwrap();
+        assert_eq!(
+            MessageStart::signet(&challenge),
+            MessageStart([0x0a, 0x03, 0xcf, 0x40])
+        );
+    }
+}

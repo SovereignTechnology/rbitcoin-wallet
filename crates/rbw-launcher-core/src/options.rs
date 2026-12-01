@@ -203,12 +203,14 @@ pub fn register_options(args: &mut ArgsManager) -> Result<(), RegisterError> {
 /// * `-rbwedgebin=<path>`: the edge binary; by default `rbw-edge` beside the launcher (LA-209).
 /// * `-rbwutilbin=<path>`: the `rbw-util` binary; by default `rbw-util` beside the launcher (LA-209).
 /// * `-rbwchainbin=<path>`: the `rbw-chain` binary; by default `rbw-chain` beside the launcher (LA-209).
-pub const LAUNCHER_OPTIONS: [&str; 5] = [
+/// * `-rbwwalletdbin=<path>`: the `rbw-walletd` binary; by default `rbw-walletd` beside the launcher (LA-209).
+pub const LAUNCHER_OPTIONS: [&str; 6] = [
     "-rbwnodebin",
     "-rbwnoderpcport",
     "-rbwedgebin",
     "-rbwutilbin",
     "-rbwchainbin",
+    "-rbwwalletdbin",
 ];
 
 /// Registers [`LAUNCHER_OPTIONS`], after [`register_options`].

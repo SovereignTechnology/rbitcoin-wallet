@@ -171,6 +171,7 @@ fn samples() -> Vec<Message> {
         Message::WorkerLink { peer: Role::Wallet },
         Message::WalletConfig(Box::new(WalletConfig {
             chain: Chain::Regtest,
+            magic: [0xfa, 0xbf, 0xb5, 0xda],
             client_name: "Bitcoin Core".into(),
             wallet: b"w \xff/1".to_vec(),
             purpose: WalletPurpose::Create,
@@ -185,6 +186,7 @@ fn samples() -> Vec<Message> {
         })),
         Message::WalletConfig(Box::new(WalletConfig {
             chain: Chain::Main,
+            magic: [0xf9, 0xbe, 0xb4, 0xd9],
             client_name: String::new(),
             wallet: Vec::new(),
             purpose: WalletPurpose::Startup,

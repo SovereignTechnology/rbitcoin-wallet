@@ -285,7 +285,7 @@ fn a_wallet_that_cannot_be_opened_is_not_in_the_table() {
     });
     assert_eq!(
         client.join().unwrap(),
-        error(-1, "Unable to start rbw-walletd")
+        error(-4, "Unable to start rbw-walletd")
     );
 
     // The process ends before it answers.

@@ -273,6 +273,7 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
 | `-rbwedgebin=<path>` | both | the edge binary; default `rbw-edge` beside the launcher executable (LA-209). `PATH` is never searched |
 | `-rbwutilbin=<path>` | both | the `rbw-util` binary; default `rbw-util` beside the launcher executable (LA-209). `PATH` is never searched |
 | `-rbwchainbin=<path>` | both | the `rbw-chain` binary; default `rbw-chain` beside the launcher executable (LA-209). `PATH` is never searched |
+| `-rbwwalletdbin=<path>` | both | the binary of a wallet process; default `rbw-walletd` beside the launcher executable (LA-209). `PATH` is never searched |
 | `-rbwnoderpcport=<port>` | managed | also open the node's TCP RPC on `127.0.0.1:<port>` for node-only clients |
 | `-rbwnode-<key>=<value>` | managed | one rbitcoin conf key from the versioned table (§4); registered only for keys the detected node version has |
 | `-rbwnoderpc=unix:<path>\|<ip>:<port>` | sidecar | where the node's RPC is |
@@ -282,8 +283,8 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
 | `-rbwforcejournal=<wallet>` | both | open this wallet although its `wallet.dat-journal` exists and is not ours, after the operator has confirmed no other program has it open (`05-wallet-file-format.md` WF-171). One wallet per use; never a default |
 | `-rbwallownetfs` | both | accept wallets on network and FUSE filesystems, where the lock test cannot see another host (`05-wallet-file-format.md` WF-174). Needed in Kata guests, whose shared directories are virtiofs |
 
-As built at steps S10, S14, S18 and S21 of `docs/m0-plan.md`, five of these exist: `-rbwnodebin`, `-rbwnoderpcport`,
-`-rbwedgebin`, `-rbwutilbin` and `-rbwchainbin`. All are registered hidden, so that `-help` and `-help-debug` stay Core's texts until the help has
+As built at steps S10, S14, S18 and S21 of `docs/m0-plan.md` and W2 of `docs/m1-plan.md`, six of these exist:
+`-rbwnodebin`, `-rbwnoderpcport`, `-rbwedgebin`, `-rbwutilbin`, `-rbwchainbin` and `-rbwwalletdbin`. All are registered hidden, so that `-help` and `-help-debug` stay Core's texts until the help has
 its `-rbw` group (LA-002; §3.9), and all follow Core's precedence like any other option (LA-020). The others are
 not registered yet: on the command line they are `Invalid parameter`, in a configuration file an unknown key
 (LA-022).
@@ -298,6 +299,8 @@ not registered yet: on the command line they are `Invalid parameter`, in a confi
 - `-rbwutilbin`: found and read the same way, with the name `rbw-util`, which the conformance build uses too:
   there is one such binary. An empty or negated value is `-rbwutilbin must be the path of the rbw-util binary`.
 - `-rbwchainbin`: the same, with the name `rbw-chain`.
+- `-rbwwalletdbin`: the same, with the name `rbw-walletd`. It is looked at when wallets are enabled, and then a wrong
+  value fails the start although no wallet is opened.
 - `-rbwnoderpcport`: a port from 1 to 65535, in digits only. Anything else is Core's text for a bad port,
   `Invalid port specified in -rbwnoderpcport: '<value>'` (`core:src/common/messages.cpp:150`). A negated
   option is the option left out. The address is test-bound before the node starts (LA-072).
@@ -644,7 +647,7 @@ named closes it; "open" names no step, "none" says why no step is owed.
 | Lines kept before the log file is open | Capped as in Core at 1,000,000, with Core's `Early logging buffer overflowed, %d log lines discarded.`, but a line counts as its message bytes plus 64 where Core counts the memory of the entry (`core:src/logging.cpp:378-383`, `:444-461`) | open |
 | The `libevent` category of `-debug` | Accepted, without Core's deprecation warning (§3.8) | open |
 | Mock time in log lines (`-mocktime`) | Core appends ` (mocktime: %s)` to the timestamp (`core:src/logging.cpp:322-324`); the launcher's clock is never mocked and its lines show none | open |
-| The help text of LA-002 | No `-rbw` group and no bracketed notes. Since steps S10, S14 and S18 `-rbwnodebin`, `-rbwnoderpcport`, `-rbwedgebin` and `-rbwutilbin` are registered, hidden; the other options of §2.4 are not (an `-rbw*` option other than these four is `Invalid parameter`). The help is Core's, byte for byte but for the two lines that name the client, its lines 1 and 3 (`core:src/bitcoind.cpp:141`, `:152`). The group needs a category of our own in `rbw-args`, whose categories are Core's | open (the group, the other options, and the bracketed notes, which step S22 did not add) |
+| The help text of LA-002 | No `-rbw` group and no bracketed notes. The six options of §2.4 that exist are registered, hidden; the others are not (one of them is `Invalid parameter`). The help is Core's, byte for byte but for the two lines that name the client, its lines 1 and 3 (`core:src/bitcoind.cpp:141`, `:152`). The group needs a category of our own in `rbw-args`, whose categories are Core's | open (the group, the other options, and the bracketed notes, which step S22 did not add) |
 | The thread name in log lines (`-logthreadnames`) | Core names its main thread `init` and renames it `shutoff` when `Shutdown` begins (`core:src/bitcoind.cpp:277`, `core:src/init.cpp:321`, `core:src/logging.cpp:420`). The launcher prints `[init]` on every line, the shutdown lines included | open |
 
 ## 4. The node side and managed mode
@@ -1175,11 +1178,19 @@ SE-014, SE-015; `04-chain-sync.md` §2a). The launcher is what makes that work.
 - **LA-201** A wallet process is started for exactly one wallet folder: at startup for every `-wallet=` and every
   load-on-startup entry of `settings.json`, and at run time for `createwallet`, `loadwallet`, `restorewallet` and
   `migratewallet`. It is stopped at `unloadwallet` and at shutdown, after it has closed its wallet cleanly.
+  At startup the launcher MUST do what Core's `VerifyWallets` does (`core:src/wallet/load.cpp:27-116`) before it starts
+  the node, and what `LoadWallets` does (`:118-165`) once the edge is up: one process after the other, in the order of
+  the list. What a process says with `warning` before its wallet is open is shown as Core's `InitWarning`; `init_error`
+  is an init error with its text. After the last one the launcher sends the edge `warmup_finished`. Three things differ
+  from Core, and a client cannot see them: the integrity check of SQLite is made when the wallet is opened, a wallet
+  that cannot be opened is found after the node has started, and the line `Using SQLite Version` is the process's.
   *Verified by:* `test/functional/wallet_multiwallet.py`, `test/functional/wallet_startup.py`.
 - **LA-202** The launcher resolves a wallet name to its folder with Core's rules and Core's error texts
   (`05-wallet-file-format.md` §1.2): names relative to the walletdir, names with `/`, absolute paths, the default
-  wallet. It answers "already loaded" (-35), "does not exist" (-18) and "already exists" (-4) itself, before any
-  process is started, and it holds the table of loaded wallets that `listwallets` reports. `listwalletdir` is
+  wallet. What Core would find wrong with the name ("already loaded", -35; "does not exist", -18; "already exists",
+  -4) goes to the process in `wallet_config` and not to the client: Core's checks of the other parameters come first,
+  and they are the process's (`docs/m1-plan.md` section 1.2). The table of loaded wallets that `listwallets` reports
+  is the edge's, in the order of their loading. `listwalletdir` is
   answered by the launcher walking the walletdir; it is a different process from every lock holder, so its
   inspection of wallet files cannot release a wallet's lock. *Verified by:*
   `test/functional/wallet_multiwallet.py`, `test/functional/wallet_createwallet.py`.
@@ -1201,11 +1212,14 @@ SE-014, SE-015; `04-chain-sync.md` §2a). The launcher is what makes that work.
 - **LA-206** If a wallet process exits unexpectedly, the launcher records it, that wallet is reported as not
   loaded (-18 for its RPCs, absent from `listwallets`), every other wallet keeps working, and the process is not
   restarted automatically: an unexpected exit may mean a damaged file, and the next `loadwallet` runs the full
-  open checks. *Verified by:* `09-conformance.md` CF-048.
+  open checks. An exit is expected after `shutdown`, after `wallet_closed` and after `init_error`, and a process that
+  ends with 0 before it has opened anything was told so by the end of its link with the edge. *Verified by:*
+  `09-conformance.md` CF-048, the launcher's spawn tests.
 - **LA-207** Shutdown order extends LA-010: the edge, then `rbw-util`, then the wallet processes close their wallets
   and exit, then `rbw-chain`, then (managed mode) the node. A process is stopped when nothing that asks it is left. *Verified by:* `test/functional/feature_shutdown.py`.
-- **LA-208** The number of wallet processes is bounded by a launcher option with a default high enough for
-  Core's own tests; reaching it fails `loadwallet` with a documented error. *Verified by:*
+- **LA-208** The number of wallet processes is bounded, at 256: each has two descriptors in the launcher, and 1024 is
+  the usual limit of them. Core's own tests have no more than a few dozen. Reaching it fails the call with the code of a
+  wallet that cannot be loaded (-4) and a text that says so. There is no option for it. *Verified by:*
   `test/functional/wallet_multiwallet.py`.
 
 ## 10b. The control channel
@@ -1256,7 +1270,8 @@ and the table of messages. Here: what the launcher does with it, and in which or
   the edge's log lines (`01` TR-001). Afterwards `node_serving` is logged (LA-067), and after the first one the
   launcher MUST log Core's `init message: Done loading` (`core:src/init.cpp:2409-2411`), not before: a client
   that waits for that line calls at once (`core:test/functional/rpc_users.py:125-132`, which met `-28` in the
-  first lab run); `stop_requested` starts
+  first lab run), and not before the wallets of the startup are open and the edge was told `warmup_finished` (LA-201).
+  `-startupnotify` runs at that moment too (`core:src/init.cpp:2414-2420`). `stop_requested` starts
   LA-010 (LA-009), and `warning` becomes one `debug.log` line at warning level with nothing on stderr (LA-007,
   D9). *Verified by:* `test/functional/interface_rpc.py`, `test/functional/feature_shutdown.py`, the launcher's
   spawn tests.

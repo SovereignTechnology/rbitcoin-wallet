@@ -1,0 +1,158 @@
+//! A stand-in for `rbw-walletd` in the launcher's spawn tests: the real life of a wallet process
+//! (`rbw_walletproc`) with an engine that keeps no wallet. Never installed, never released.
+//!
+//! Its wallet is a file that looks like one to the launcher, so that `loadwallet`, `listwalletdir` and the startup find
+//! it. What it does beside that, it does by the wallet's name:
+//!
+//! * `slow`: `createwallet` is not done before the edge asks that calls end.
+//! * `warned`: opening it gives a warning.
+//! * `broken`: it cannot be opened at startup.
+//! * `doomed`: `getwalletinfo` ends the process.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::{Condvar, Mutex};
+
+use rbw_ipc::{WalletPlace, WalletPurpose};
+use rbw_json::Value;
+use rbw_rpc_model::{RpcError, RpcErrorCode, method};
+use rbw_walletproc::{Engine, Level, Setup, log_line, run};
+use rbw_worker::Call;
+
+struct Played {
+    setup: Setup,
+    interrupted: Mutex<bool>,
+    changed: Condvar,
+}
+
+fn refuse(text: &str) -> RpcError {
+    RpcError::new(RpcErrorCode::WalletError, text)
+}
+
+impl Played {
+    fn name(&self) -> String {
+        String::from_utf8(self.setup.config.wallet.clone()).unwrap()
+    }
+
+    fn folder(&self) -> Result<PathBuf, RpcError> {
+        match &self.setup.config.place {
+            WalletPlace::Folder(folder) => Ok(folder.clone()),
+            WalletPlace::Refused { status, text } => Err(refuse(&format!("{status:?}: {text}"))),
+        }
+    }
+
+    /// A file the launcher takes for a wallet of the chain (`rbw_walletdir::dir`).
+    fn write(&self) -> Result<(), RpcError> {
+        let folder = self.folder()?;
+        fs::create_dir_all(&folder).unwrap();
+        let mut file = vec![0; 512];
+        file[..16].copy_from_slice(b"SQLite format 3\0");
+        file[68..72].copy_from_slice(&self.setup.config.magic);
+        fs::write(folder.join("wallet.dat"), file).unwrap();
+        Ok(())
+    }
+
+    fn opened(&self, load_on_startup: Option<bool>) -> Vec<u8> {
+        if self.name() == "warned" {
+            self.setup.launcher.warning("The played wallet is warned.");
+        }
+        let updated = self.setup.launcher.opened(load_on_startup);
+        log_line("all", Level::Info, "played: opened");
+        format!(r#"{{"name":"{}","updated":{updated}}}"#, self.name()).into_bytes()
+    }
+
+    fn info(&self) -> Vec<u8> {
+        let config = &self.setup.config;
+        let options: Vec<String> = config
+            .options
+            .iter()
+            .map(|option| {
+                let value = String::from_utf8_lossy(&option.value).into_owned();
+                format!("{}={value}", option.name)
+            })
+            .collect();
+        format!(
+            r#"{{"walletname":"{}","chain":"{}","client":"{}","threads":{},"options":"{}"}}"#,
+            self.name(),
+            config.chain.name(),
+            config.client_name,
+            config.threads,
+            options.join(" ")
+        )
+        .into_bytes()
+    }
+}
+
+impl Engine for Played {
+    fn open(&self) -> Result<(), String> {
+        if self.name() == "broken" {
+            return Err("The played wallet is broken.".to_owned());
+        }
+        self.opened(None);
+        Ok(())
+    }
+
+    fn call(&self, call: &Call) -> Result<Vec<u8>, RpcError> {
+        let name = String::from_utf8(call.method.clone()).unwrap();
+        let params = Value::read(&call.params).unwrap();
+        let params = method(&name).unwrap().prepare(&params)?.into_owned();
+        let load_on_startup = |index: usize| {
+            let value: &Value = params.at(index);
+            (!value.is_null()).then(|| value.is_true())
+        };
+        match name.as_str() {
+            "createwallet" => {
+                self.folder()?;
+                if self.name() == "slow" {
+                    let interrupted = self.interrupted.lock().unwrap();
+                    drop(
+                        self.changed
+                            .wait_while(interrupted, |interrupted| !*interrupted)
+                            .unwrap(),
+                    );
+                }
+                self.write()?;
+                Ok(self.opened(load_on_startup(6)))
+            }
+            "loadwallet" => {
+                assert_eq!(self.setup.config.purpose, WalletPurpose::Load);
+                self.folder()?;
+                Ok(self.opened(load_on_startup(1)))
+            }
+            "getwalletinfo" => {
+                if self.name() == "doomed" {
+                    std::process::exit(7);
+                }
+                Ok(self.info())
+            }
+            "unloadwallet" => {
+                self.setup.launcher.closed(load_on_startup(1));
+                Ok(b"{}".to_vec())
+            }
+            other => Err(refuse(other)),
+        }
+    }
+
+    fn interrupt(&self) {
+        *self.interrupted.lock().unwrap() = true;
+        self.changed.notify_all();
+    }
+
+    fn stop(&self) {
+        log_line("all", Level::Info, "played: stopped");
+    }
+}
+
+/// The process.
+pub fn main() -> ExitCode {
+    run(rbw_ipc::BUILD_IDENTITY, |setup| {
+        Ok(Played {
+            setup,
+            interrupted: Mutex::new(false),
+            changed: Condvar::new(),
+        })
+    })
+}

@@ -1,0 +1,17 @@
+[package]
+name = "rbw-walletproc"
+description = "The life of a wallet process: control channel, links, and the calls until its wallet is closed"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rbw-chainlink.workspace = true
+rbw-ipc.workspace = true
+rbw-rpc-model.workspace = true
+rbw-worker.workspace = true

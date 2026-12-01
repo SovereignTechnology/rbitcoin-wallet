@@ -27,6 +27,7 @@ members = [
     "crates/rbw-util",
     "crates/rbw-walletdb",
     "crates/rbw-walletdir",
+    "crates/rbw-walletproc",
     "crates/rbw-worker",
 ]
 exclude = ["gui", "fuzz"]
@@ -61,6 +62,7 @@ rbw-script = { path = "crates/rbw-script" }
 rbw-testkit = { path = "crates/rbw-testkit" }
 rbw-util = { path = "crates/rbw-util" }
 rbw-walletdir = { path = "crates/rbw-walletdir" }
+rbw-walletproc = { path = "crates/rbw-walletproc" }
 rbw-worker = { path = "crates/rbw-worker" }
 
 # SHA-256 for the hash oracles of Core's settings-merge tests (rbw-args and rbw-launcher-core, tests only),

@@ -18,6 +18,8 @@ rbw-coreutil.workspace = true
 rbw-http.workspace = true
 rbw-ipc.workspace = true
 rbw-json.workspace = true
-# `rand`: the getrandom(2) system call for the cookie's password and the salt, as Core's GetOSRand reads it.
-rustix = { workspace = true, features = ["fs", "process", "rand"] }
+rbw-walletdir.workspace = true
+# `rand`: the getrandom(2) system call for the cookie's password and the salt, as Core's GetOSRand reads it. `event`:
+# poll(2), to wait for all control channels at once.
+rustix = { workspace = true, features = ["event", "fs", "process", "rand"] }
 signal-hook.workspace = true
