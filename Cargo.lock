@@ -340,6 +340,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rbw-script"
+version = "0.0.1"
+dependencies = [
+ "bitcoin_hashes",
+ "rbw-coreutil",
+ "rbw-json",
+ "rbw-keys",
+]
+
+[[package]]
 name = "rbw-testkit"
 version = "0.0.1"
 dependencies = [

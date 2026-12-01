@@ -1,0 +1,23 @@
+[package]
+name = "rbw-script"
+description = "The script interpreter, ported from Bitcoin Core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# OP_SHA1 and OP_RIPEMD160, with no feature on.
+bitcoin_hashes.workspace = true
+# Scripts, transactions, signature hashes, the checks of signatures and the hashes of taproot's script tree.
+rbw-keys.workspace = true
+
+[dev-dependencies]
+# Hexadecimal and number texts of Core's test vectors.
+rbw-coreutil.workspace = true
+# Core's JSON test vectors.
+rbw-json.workspace = true

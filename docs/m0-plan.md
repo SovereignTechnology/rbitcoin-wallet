@@ -1048,3 +1048,31 @@ real node or Core's test framework.)
   one scan at a time, its progress, abort and the stop.
 - Not built: the scripthash index above the bound. Not run: any script. MiniWallet's `rescan_utxos`, which 30 of the 73
   call at setup, is the first user.
+
+**`rbw-script`.** Written and linted, not yet run in the gate.
+
+- `crates/rbw-script` is a port of `core:src/script/interpreter.cpp` without the parts that only consensus uses: the
+  wallet runs `VerifyScript` on what it has signed (`core:src/script/sign.cpp:815`, `core:src/psbt.cpp:580`). A library with
+  no input or output, no clock, no environment and no unsafe code; it links `rbw-keys` and `bitcoin_hashes` and no crate
+  that was not there. Nothing links it yet.
+- Built: `verify_script`, `eval_script` for scripts before segwit, witness v0 and tapscript, the 21 flags with Core's
+  names, bits and sets, the 55 errors with Core's texts, `SignatureChecker` with the checkers of a transaction's input,
+  `BaseSignatureChecker` and `DeferringSignatureChecker`. Signature hashes, `FindAndDelete`, the taproot hashes and
+  `IsWitnessProgram` are those of `rbw-keys`, which is unchanged.
+- Followed to the letter: the order of the checks and so which error comes first, the stack that a failed script
+  leaves, the order in which a multisig asks for its signatures, and the error "No error" of a taproot key path whose
+  checker gives no reason. `DeferringSignatureChecker` is held by the checker that changes one method, where Core
+  derives from it.
+- Different: where Core asserts (flags that do not go together, execution data that is missing, an input that does not
+  exist) the functions refuse, with `UnknownError` where there is no better one. A signature hash that cannot be computed
+  is refused (`MissingDataBehavior::FAIL`); aborting is for consensus code.
+- Not built: `CountWitnessSigOps` and `GetSigOpCount`, the signature cache, `SigHashCache` and `CScriptCheck`. The signing
+  checkers (`SignatureExtractorChecker`, the dummy ones) come with the signing code; a test has the first as it will be
+  written.
+- Tests: `tests/suite`. Ported: `script_tests.json` in full with the 256 random flag sets of each line, `tx_valid.json`
+  and `tx_invalid.json` in full with the flag logic of `transaction_tests.cpp`, the cases of `script_tests`, `multisig_tests`,
+  `script_p2sh_tests`, `script_segwit_tests`, `scriptnum_tests`, `sigopcount_tests` and `transaction_tests` that run scripts,
+  and `bip341_wallet_vectors.json` (the signed transaction and every script path). Own: every opcode and every rule by
+  itself, the limits on both sides, the number opcodes against a second implementation, random scripts and spends. What
+  signing code makes in Core's cases is made with `rbw-keys`. `script_build` is left out: its scripts are the JSON's.
+- Not run: anything on a chain, and Core's fuzz corpora (`script_assets_test` needs a file that is not in Core's tree).

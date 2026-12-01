@@ -20,6 +20,7 @@ members = [
     "crates/rbw-nodelink",
     "crates/rbw-rpc-model",
     "crates/rbw-rpc-util",
+    "crates/rbw-script",
     "crates/rbw-testkit",
     "crates/rbw-util",
     "crates/rbw-worker",
@@ -51,6 +52,7 @@ rbw-launcher-core = { path = "crates/rbw-launcher-core" }
 rbw-nodelink = { path = "crates/rbw-nodelink" }
 rbw-rpc-model = { path = "crates/rbw-rpc-model" }
 rbw-rpc-util = { path = "crates/rbw-rpc-util" }
+rbw-script = { path = "crates/rbw-script" }
 rbw-testkit = { path = "crates/rbw-testkit" }
 rbw-util = { path = "crates/rbw-util" }
 rbw-worker = { path = "crates/rbw-worker" }
@@ -58,7 +60,8 @@ rbw-worker = { path = "crates/rbw-worker" }
 # SHA-256 for the hash oracles of Core's settings-merge tests (rbw-args and rbw-launcher-core, tests only),
 # HMAC-SHA256 for the edge's check of `-rpcauth` entries (rbw-edge-core, the first normal dependency on it) and
 # for the launcher's salted `-rpcuser`/`-rpcpassword` entry (rbw-launcher-core); double SHA-256 for block hashes
-# and txids (rbw-chainlink); the hashes of keys, addresses, transactions and BIP32 (rbw-keys).
+# and txids (rbw-chainlink); the hashes of keys, addresses, transactions and BIP32 (rbw-keys); OP_SHA1 and OP_RIPEMD160
+# (rbw-script).
 bitcoin_hashes = { version = "=1.2.0", default-features = false }
 # Safe system calls std lacks, with no unsafe code of ours. Each crate selects its own features: the launcher the
 # POSIX fcntl lock on Core's `.lock` files and umask (`fs`, `process`) and getrandom(2) for the RPC credentials
