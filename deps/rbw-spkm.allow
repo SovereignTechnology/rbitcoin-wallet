@@ -1,0 +1,25 @@
+# The crates behind `rbw-spkm`, the library that encrypts a wallet's private keys and makes its scripts (spec/06 SE-061),
+# checked by tools/check-deps.sh against `cargo tree -e normal -p rbw-spkm`. It adds no third-party crate to those of
+# `rbw-walletdb`, whose list says what they are for; `bitcoin_hashes` is also the SHA-512 of the key derivation, and `rustix`
+# also the getrandom(2) of the signature that shows a decrypted key to be the right one. AES is in the crate.
+bitcoin-consensus-encoding
+bitcoin-internals
+bitcoin_hashes
+bitflags
+fallible-iterator
+fallible-streaming-iterator
+libsqlite3-sys
+linux-raw-sys
+rbw-coreutil
+rbw-descriptor
+rbw-keys
+rbw-psbt
+rbw-spkm
+rbw-walletdb
+rbw-walletdir
+rusqlite
+rustix
+secp256k1
+secp256k1-sys
+smallvec
+zeroize

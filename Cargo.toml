@@ -23,6 +23,7 @@ members = [
     "crates/rbw-rpc-model",
     "crates/rbw-rpc-util",
     "crates/rbw-script",
+    "crates/rbw-spkm",
     "crates/rbw-testkit",
     "crates/rbw-util",
     "crates/rbw-walletdb",
@@ -59,8 +60,10 @@ rbw-psbt = { path = "crates/rbw-psbt" }
 rbw-rpc-model = { path = "crates/rbw-rpc-model" }
 rbw-rpc-util = { path = "crates/rbw-rpc-util" }
 rbw-script = { path = "crates/rbw-script" }
+rbw-spkm = { path = "crates/rbw-spkm" }
 rbw-testkit = { path = "crates/rbw-testkit" }
 rbw-util = { path = "crates/rbw-util" }
+rbw-walletdb = { path = "crates/rbw-walletdb" }
 rbw-walletdir = { path = "crates/rbw-walletdir" }
 rbw-walletproc = { path = "crates/rbw-walletproc" }
 rbw-worker = { path = "crates/rbw-worker" }

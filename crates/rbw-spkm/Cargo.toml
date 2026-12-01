@@ -1,0 +1,31 @@
+[package]
+name = "rbw-spkm"
+description = "Descriptor key managers and wallet encryption, ported from Bitcoin Core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# SHA-512, for the key derivation of a passphrase.
+bitcoin_hashes.workspace = true
+# Descriptors, their caches, signing providers.
+rbw-descriptor.workspace = true
+# Keys, scripts, addresses, message signing.
+rbw-keys.workspace = true
+# The PSBT whose inputs a manager finds keys for.
+rbw-psbt.workspace = true
+# The records of a wallet file and the batches that write them.
+rbw-walletdb.workspace = true
+# getrandom(2), for the test signature that shows a decrypted key to be the right one.
+rustix = { workspace = true, features = ["rand"] }
+# Wiping keys, passphrases and the buffers they pass through.
+zeroize.workspace = true
+
+[dev-dependencies]
+# Hex of the test vectors.
+rbw-coreutil.workspace = true

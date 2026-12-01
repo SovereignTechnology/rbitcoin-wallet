@@ -405,6 +405,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rbw-spkm"
+version = "0.0.1"
+dependencies = [
+ "bitcoin_hashes",
+ "rbw-coreutil",
+ "rbw-descriptor",
+ "rbw-keys",
+ "rbw-psbt",
+ "rbw-walletdb",
+ "rustix",
+ "zeroize",
+]
+
+[[package]]
 name = "rbw-testkit"
 version = "0.0.1"
 dependencies = [
