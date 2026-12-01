@@ -1,0 +1,413 @@
+//! The typed queries.
+
+use std::fmt;
+use std::ops::Range;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use rbw_coreutil::{is_hex, parse_fixed_point, try_parse_hex};
+use rbw_json::{VType, Value};
+use rbw_nodelink::{LinkError, NodeError, NodeLink, Params, Request, Urgency};
+
+use crate::block::{Coin, RawBlock, RawTransaction};
+use crate::cache::BlockCache;
+use crate::error::ChainError;
+use crate::hash::{BlockHash, OutPoint, Txid};
+use crate::header::Header;
+use crate::tx::txid_of;
+
+/// Core's `MAX_MONEY` in satoshis (`core:src/consensus/amount.h:26`).
+const MAX_MONEY: i64 = 2_100_000_000_000_000;
+
+/// The node's code for an unknown block or transaction
+/// (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:445`).
+const INVALID_ADDRESS_OR_KEY: i32 = -5;
+/// The node's code for a height past the tip (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:453`).
+const INVALID_PARAMETER: i32 = -8;
+/// The node's code for a block it cannot give (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:438`).
+const MISC: i32 = -1;
+/// The node's text for a pruned block (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1067`), Core's
+/// own (`core:src/rpc/blockchain.cpp:716-717`).
+const PRUNED: &[u8] = b"Block not available (pruned data)";
+/// The node's text for a block it has the header of alone
+/// (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1218`; `core:src/rpc/blockchain.cpp:722`). A pruned
+/// block off the active chain gets this one too: only the active chain's blocks reach the other text.
+const NOT_DOWNLOADED: &[u8] = b"Block not available (not fully downloaded)";
+
+/// The longest wait the node grants a wait call
+/// (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:20`).
+const LONGEST_WAIT: Duration = Duration::from_secs(120);
+
+/// The limit of the cache of raw blocks that [`Chain::new`] sets: 16 full blocks and more of the ones
+/// that occur. The specification names no number.
+pub const CACHE_LIMIT: usize = 64 * 1024 * 1024;
+
+/// What `getblockchaininfo` says, as far as it is used. The node reads its members one after another with
+/// no lock between them (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:58-117`), so `blocks` and
+/// `best` can be of two tips: for the tip use [`Chain::best_hash`] and [`Chain::header`]. Nothing of it is
+/// kept (`spec/04` CS-003).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChainInfo {
+    /// The chain's name: `main`, `test`, `testnet4`, `signet` or `regtest`.
+    pub chain: String,
+    /// The height of the tip.
+    pub blocks: u32,
+    /// The height of the best header.
+    pub headers: u32,
+    /// The tip.
+    pub best: BlockHash,
+    /// The node's initial block download.
+    pub initial_download: bool,
+    /// Whether the node prunes.
+    pub pruned: bool,
+    /// The lowest height with a full block, when the node says one.
+    pub prune_height: Option<u32>,
+    /// The node's warnings.
+    pub warnings: Vec<String>,
+}
+
+/// A tip as a wait call reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tip {
+    /// Its hash.
+    pub hash: BlockHash,
+    /// Its height.
+    pub height: u32,
+}
+
+/// The node's chain, read through a [`NodeLink`], and a cache of raw blocks. A clone is the same one.
+///
+/// Every answer is of the moment the node gave it. Two answers can be of two chains: what must fit
+/// together is put together by hash ([`crate::Follower`]).
+#[derive(Clone)]
+pub struct Chain {
+    link: NodeLink,
+    cache: Arc<Mutex<BlockCache>>,
+}
+
+impl fmt::Debug for Chain {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Chain")
+            .field("link", &self.link)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Reads a result as JSON.
+fn value_of(method: &'static str, json: &[u8]) -> Result<Value, ChainError> {
+    Value::read(json).map_err(|_| ChainError::Malformed(method))
+}
+
+/// A block hash that is the whole result.
+fn hash_result(method: &'static str, json: &[u8]) -> Result<BlockHash, ChainError> {
+    value_of(method, json)?
+        .get_str()
+        .ok()
+        .and_then(BlockHash::from_hex)
+        .ok_or(ChainError::Malformed(method))
+}
+
+/// The bytes of a result that is one string of hex digits. The string is taken from between its quotes:
+/// hex digits need no escape, and one that came would not be hex.
+fn hex_result(method: &'static str, json: &[u8]) -> Result<Vec<u8>, ChainError> {
+    json.strip_prefix(b"\"")
+        .and_then(|rest| rest.strip_suffix(b"\""))
+        .and_then(|hex| std::str::from_utf8(hex).ok())
+        .filter(|hex| is_hex(hex))
+        .and_then(try_parse_hex)
+        .ok_or(ChainError::Malformed(method))
+}
+
+/// The absence a method reports with one of its errors.
+fn absent<T>(error: ChainError, code: i32) -> Result<Option<T>, ChainError> {
+    match error {
+        ChainError::Link(LinkError::Node(error)) if error.code() == code => Ok(None),
+        error => Err(error),
+    }
+}
+
+/// What a failed `getblock` means.
+fn block_error(error: ChainError) -> ChainError {
+    let Some(node) = error.link().and_then(LinkError::node_error) else {
+        return error;
+    };
+    match (node.code(), node.message()) {
+        (INVALID_ADDRESS_OR_KEY, _) => ChainError::BlockUnknown,
+        (MISC, PRUNED) => ChainError::BlockPruned,
+        (MISC, NOT_DOWNLOADED) => ChainError::BlockUnavailable,
+        _ => error,
+    }
+}
+
+fn header_request(hash: &BlockHash) -> Request {
+    Request::read(
+        "getblockheader",
+        Params::new().text(&hash.to_hex()).flag(true),
+    )
+}
+
+/// A header, or that the node does not know the block (`spec/04` CS-024: never an error).
+fn header_result(
+    answer: Result<Vec<u8>, NodeError>,
+    hash: &BlockHash,
+) -> Result<Option<Header>, ChainError> {
+    match answer {
+        Ok(json) => Header::read("getblockheader", &json, hash).map(Some),
+        Err(error) => absent(LinkError::Node(error).into(), INVALID_ADDRESS_OR_KEY),
+    }
+}
+
+fn hash_request(height: u32) -> Request {
+    Request::read("getblockhash", Params::new().int(i64::from(height)))
+}
+
+/// A hash, or that the active chain has no such height.
+fn height_result(answer: Result<Vec<u8>, NodeError>) -> Result<Option<BlockHash>, ChainError> {
+    match answer {
+        Ok(json) => hash_result("getblockhash", &json).map(Some),
+        Err(error) => absent(LinkError::Node(error).into(), INVALID_PARAMETER),
+    }
+}
+
+fn info_of(value: &Value) -> Option<ChainInfo> {
+    let text = |key: &str| value.find_value(key).get_str().ok();
+    let height = |key: &str| value.find_value(key).get_int::<u32>().ok();
+    let flag = |key: &str| value.find_value(key).get_bool().ok();
+    let warnings = value.find_value("warnings");
+    if !warnings.is_array() {
+        return None;
+    }
+    Some(ChainInfo {
+        chain: text("chain")?.to_owned(),
+        blocks: height("blocks")?,
+        headers: height("headers")?,
+        best: BlockHash::from_hex(text("bestblockhash")?)?,
+        initial_download: flag("initialblockdownload")?,
+        pruned: flag("pruned")?,
+        prune_height: if value.find_value("pruneheight").is_null() {
+            None
+        } else {
+            Some(height("pruneheight")?)
+        },
+        warnings: warnings
+            .values()
+            .iter()
+            .map(|warning| warning.get_str().ok().map(str::to_owned))
+            .collect::<Option<_>>()?,
+    })
+}
+
+fn coin_of(value: &Value) -> Option<Coin> {
+    let amount = value.find_value("value");
+    if amount.vtype() != VType::Num {
+        return None;
+    }
+    let value_text = amount.val_str()?.to_owned();
+    let script = value.find_value("scriptPubKey").find_value("hex");
+    let script = script.get_str().ok()?;
+    Some(Coin {
+        value: parse_fixed_point(&value_text, 8).filter(|value| (0..=MAX_MONEY).contains(value))?,
+        value_text,
+        script: if script.is_empty() {
+            Vec::new()
+        } else {
+            Some(script)
+                .filter(|hex| is_hex(hex))
+                .and_then(try_parse_hex)?
+        },
+        coinbase: value.find_value("coinbase").get_bool().ok()?,
+        confirmations: value.find_value("confirmations").get_int::<u32>().ok()?,
+        best_block: BlockHash::from_hex(value.find_value("bestblock").get_str().ok()?)?,
+    })
+}
+
+impl Chain {
+    /// The chain behind `link`, with a cache of at most [`CACHE_LIMIT`] bytes of raw blocks.
+    pub fn new(link: NodeLink) -> Self {
+        Self::with_cache_limit(link, CACHE_LIMIT)
+    }
+
+    /// [`Chain::new`] with another limit for the cache; 0 keeps nothing.
+    pub fn with_cache_limit(link: NodeLink, limit: usize) -> Self {
+        Self {
+            link,
+            cache: Arc::new(Mutex::new(BlockCache::new(limit))),
+        }
+    }
+
+    /// The link underneath.
+    pub fn link(&self) -> &NodeLink {
+        &self.link
+    }
+
+    fn cache(&self) -> MutexGuard<'_, BlockCache> {
+        self.cache.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// How many bytes the cache of raw blocks holds.
+    pub fn cached_bytes(&self) -> usize {
+        self.cache().used()
+    }
+
+    fn call(&self, request: &Request, urgency: Urgency) -> Result<Vec<u8>, ChainError> {
+        Ok(self.link.call(request, urgency)?)
+    }
+
+    /// The hash of the tip (`getbestblockhash`), after the block the node is connecting
+    /// (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:23-34`).
+    pub fn best_hash(&self, urgency: Urgency) -> Result<BlockHash, ChainError> {
+        const METHOD: &str = "getbestblockhash";
+        hash_result(
+            METHOD,
+            &self.call(&Request::read(METHOD, Params::new()), urgency)?,
+        )
+    }
+
+    /// `getblockchaininfo`.
+    pub fn info(&self, urgency: Urgency) -> Result<ChainInfo, ChainError> {
+        const METHOD: &str = "getblockchaininfo";
+        let json = self.call(&Request::read(METHOD, Params::new()), urgency)?;
+        info_of(&value_of(METHOD, &json)?).ok_or(ChainError::Malformed(METHOD))
+    }
+
+    /// The header of a block (`getblockheader`), on the active chain or off it. `None` when the node does
+    /// not know the block, which is no error (`spec/04` CS-024).
+    pub fn header(&self, hash: &BlockHash, urgency: Urgency) -> Result<Option<Header>, ChainError> {
+        match self.link.call(&header_request(hash), urgency) {
+            Ok(json) => header_result(Ok(json), hash),
+            Err(LinkError::Node(error)) => header_result(Err(error), hash),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Many headers in one request. An entry is what [`Chain::header`] would give, at most
+    /// [`rbw_nodelink::Limits::batch_max`] of them.
+    pub fn headers(
+        &self,
+        hashes: &[BlockHash],
+        urgency: Urgency,
+    ) -> Result<Vec<Result<Option<Header>, ChainError>>, ChainError> {
+        let requests: Vec<Request> = hashes.iter().map(header_request).collect();
+        let answers = self.link.batch(&requests, urgency)?;
+        Ok(answers
+            .into_iter()
+            .zip(hashes)
+            .map(|(answer, hash)| header_result(answer, hash))
+            .collect())
+    }
+
+    /// The hash of the active chain's block at a height (`getblockhash`); `None` past the tip.
+    pub fn hash_at(&self, height: u32, urgency: Urgency) -> Result<Option<BlockHash>, ChainError> {
+        match self.link.call(&hash_request(height), urgency) {
+            Ok(json) => height_result(Ok(json)),
+            Err(LinkError::Node(error)) => height_result(Err(error)),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Many of them in one request, at most [`rbw_nodelink::Limits::batch_max`]. During a reorg some can
+    /// be of one branch and some of the other.
+    pub fn hashes_at(
+        &self,
+        heights: Range<u32>,
+        urgency: Urgency,
+    ) -> Result<Vec<Option<BlockHash>>, ChainError> {
+        // Before any of it is built: a range can name every height there is.
+        if heights.len() > self.link.limits().batch_max {
+            return Err(LinkError::BatchTooLarge.into());
+        }
+        let requests: Vec<Request> = heights.map(hash_request).collect();
+        self.link
+            .batch(&requests, urgency)?
+            .into_iter()
+            .map(height_result)
+            .collect()
+    }
+
+    /// A whole block (`getblock` with verbosity 0), from the cache or from the node. Its header hashes to
+    /// `hash`; whether it follows another block is the caller's to check ([`RawBlock::prev`], CS-021).
+    pub fn raw_block(&self, hash: &BlockHash, urgency: Urgency) -> Result<RawBlock, ChainError> {
+        const METHOD: &str = "getblock";
+        if let Some(block) = self.cache().get(hash) {
+            return Ok(block);
+        }
+        let request = Request::read(METHOD, Params::new().text(&hash.to_hex()).int(0));
+        let json = self.call(&request, urgency).map_err(block_error)?;
+        let block = RawBlock::checked(hex_result(METHOD, &json)?, hash)
+            .ok_or(ChainError::WrongHash(METHOD))?;
+        self.cache().insert(&block);
+        Ok(block)
+    }
+
+    /// An unspent output (`gettxout`), of the chain or, with `include_mempool`, of the mempool as well;
+    /// with it an output the mempool spends is not there. `None` when there is no such unspent output.
+    pub fn coin(
+        &self,
+        output: &OutPoint,
+        include_mempool: bool,
+        urgency: Urgency,
+    ) -> Result<Option<Coin>, ChainError> {
+        const METHOD: &str = "gettxout";
+        let params = Params::new()
+            .text(&output.txid.to_hex())
+            .int(i64::from(output.vout))
+            .flag(include_mempool);
+        let value = value_of(METHOD, &self.call(&Request::read(METHOD, params), urgency)?)?;
+        if value.is_null() {
+            return Ok(None);
+        }
+        coin_of(&value)
+            .map(Some)
+            .ok_or(ChainError::Malformed(METHOD))
+    }
+
+    /// A transaction of the mempool or the chain (`getrawtransaction` with verbosity 0). `None` when the
+    /// node has none with this txid: unknown, pruned, or the coinbase of the genesis block
+    /// (`rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:284-289`, `:632-651`). The txid of the bytes is
+    /// the one that was asked for.
+    pub fn raw_transaction(
+        &self,
+        txid: &Txid,
+        urgency: Urgency,
+    ) -> Result<Option<RawTransaction>, ChainError> {
+        const METHOD: &str = "getrawtransaction";
+        let request = Request::read(METHOD, Params::new().text(&txid.to_hex()).int(0));
+        let json = match self.call(&request, urgency) {
+            Ok(json) => json,
+            Err(error) => return absent(error, INVALID_ADDRESS_OR_KEY),
+        };
+        let bytes = hex_result(METHOD, &json)?;
+        match txid_of(&bytes) {
+            None => Err(ChainError::Malformed(METHOD)),
+            Some(got) if got == *txid => Ok(Some(RawTransaction { txid: got, bytes })),
+            Some(_) => Err(ChainError::WrongHash(METHOD)),
+        }
+    }
+
+    /// Waits until the tip is at `height` or above, for `wait` at most, and gives the tip there is then
+    /// (`waitforblockheight`). It sees no reorg to a tip that is no higher, and its tip can be one that
+    /// [`Chain::best_hash`] has not got to yet or has left again: the tip is what `best_hash` says
+    /// (`spec/04` section 4.1).
+    ///
+    /// The node takes a wait of 0 for "do not wait", where Core takes it for "without limit", and grants
+    /// 120 s at most (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1442-1445`;
+    /// `core:src/rpc/blockchain.cpp:460`, `:492-499`): the wait is kept between 1 ms and that.
+    pub fn wait_for_height(&self, height: u32, wait: Duration) -> Result<Tip, ChainError> {
+        const METHOD: &str = "waitforblockheight";
+        let wait = wait.clamp(Duration::from_millis(1), LONGEST_WAIT);
+        let millis = i64::try_from(wait.as_millis()).unwrap_or(i64::MAX);
+        // The node reads an `i32` (`chain.rs:1516-1523`); no chain is that high.
+        let height = i64::from(height).min(i64::from(i32::MAX));
+        let request = Request::read(METHOD, Params::new().int(height).int(millis));
+        let value = value_of(METHOD, &self.link.long_poll(&request, wait)?)?;
+        let hash = value
+            .find_value("hash")
+            .get_str()
+            .ok()
+            .and_then(BlockHash::from_hex);
+        let height = value.find_value("height").get_int::<u32>().ok();
+        hash.zip(height)
+            .map(|(hash, height)| Tip { hash, height })
+            .ok_or(ChainError::Malformed(METHOD))
+    }
+}

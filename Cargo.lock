@@ -65,6 +65,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rbw-chain"
+version = "0.0.1"
+dependencies = [
+ "bitcoin_hashes",
+ "rbw-coreutil",
+ "rbw-json",
+ "rbw-nodelink",
+ "rbw-testkit",
+]
+
+[[package]]
 name = "rbw-coreutil"
 version = "0.0.1"
 

@@ -3,6 +3,7 @@
 resolver = "3"
 members = [
     "crates/rbw-args",
+    "crates/rbw-chain",
     "crates/rbw-coreutil",
     "crates/rbw-edge",
     "crates/rbw-edge-conformance",
@@ -43,7 +44,8 @@ rbw-testkit = { path = "crates/rbw-testkit" }
 
 # SHA-256 for the hash oracles of Core's settings-merge tests (rbw-args and rbw-launcher-core, tests only), and
 # HMAC-SHA256 for the edge's check of `-rpcauth` entries (rbw-edge-core, the first normal dependency on it) and
-# for the launcher's salted `-rpcuser`/`-rpcpassword` entry (rbw-launcher-core).
+# for the launcher's salted `-rpcuser`/`-rpcpassword` entry (rbw-launcher-core); double SHA-256 for block hashes
+# and txids (rbw-chain).
 bitcoin_hashes = { version = "=1.2.0", default-features = false }
 # Safe system calls std lacks, with no unsafe code of ours. Each crate selects its own features: the launcher the
 # POSIX fcntl lock on Core's `.lock` files and umask (`fs`, `process`) and getrandom(2) for the RPC credentials
