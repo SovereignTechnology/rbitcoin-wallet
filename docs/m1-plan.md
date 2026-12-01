@@ -169,6 +169,60 @@ a range), caches written, loaded and upgraded, encryption and what a wrong or a 
 what is left after a write that fails, and a `wallet.dat` with nine keys that is encrypted, vacuumed, closed and loaded twice. What
 the functional tests of the keypool check through RPCs waits for `rbw-wallet`.
 
+## 5. W6b (`rbw-wallet`)
+
+`CWallet` without spending, on `rbw-spkm` and `rbw-walletdb`. Section 3 is its contract.
+
+**What is where.** `wallet`: `CWallet`, in the parts `create` (making, loading, attaching to the chain, closing), `keys` (which manager
+is what, new addresses, imports), `book` (address book, locked coins), `txs` (transactions, their states, conflicts, spends),
+`sync` (what the chain says, what is sent again), `scan` (rescans, with block filters too), `crypt` (passphrases), `options`
+(`LoadWalletArgs`). `transaction`: `CWalletTx` without its record, which is `rbw_walletdb::wallet_tx`'s. `receive`: `receive.cpp`, as functions
+of `State`. `chain`: `Chain`, what the wallet asks of the node, and `Host`, what it asks of its process (two clocks, randomness,
+`-walletnotify`). `process`: the wallet a process holds, with Core's `CreateWallet`, `LoadWallet`, `RemoveWallet` and `WaitForDeleteWallet`.
+`rpc`: 37 methods, in Core's files. `rpc::decode` has its own copy of `ScriptToUniv` and `TxToUniv`; `rbw-sign` has one of the first.
+
+**The process's part.** It calls `Process::open` or `rpc::call`, then `Wallet::block_connected`, `block_disconnected`,
+`transaction_added_to_mempool`, `transaction_removed_from_mempool` and `updated_block_tip` from one thread at a time without the
+wallet's lock, `Process::tick` every second (the relock after `walletpassphrase`, `MaybeResendWalletTxs`), and `Process::stop` at the end.
+When `Process::is_broken` says so it has to end: memory is ahead of the file, where Core asserts and stops.
+`Wallet::touches` tells whether a transaction is worth following.
+
+**Locks.** `unlock_mutex`, `relock_mutex`, `cs_wallet`, a manager's, the database's. The slot of `Process` is taken with none of them held,
+and nothing is asked with it held. The chain is asked with `cs_wallet` held, as in Core, but for
+`wait_for_notifications_if_tip_changed`, which runs the calls above.
+
+**Not built.** Spending, coin control, fees, bumping, PSBT (W7), and with them `listunspent`, whose body is `AvailableCoins`. Pruned
+funds, `restorewallet`, `migratewallet`, `addhdkey`, `derivehdkey`, `exportwatchonlywallet`, `walletdisplayaddress`, external signers.
+`chainStateFlushed` is in section 3, and Core 32.1's `CWallet` has none: the best block is written by `blockConnected`
+when a transaction of the wallet changed and every 144 blocks, by `blockDisconnected`, rescans, `backupwallet` and the unload.
+
+**Where it differs from Core.**
+
+1. Private keys are refused on `main` (`spec/10` M1). `createwallet` answers -4 before anything is made, unless the wallet is blank or
+   without private keys; an import is refused descriptor by descriptor.
+2. The node can be away. `ChainError` is -28 with its text, and the call has changed nothing but what it wrote before. An unload
+   does not need the node: the best block is then not written, and the blocks since are read again.
+3. Assertions are errors with code -1, `Internal error: …`. Where Core stops because memory and file differ (a transaction
+   of `EncryptWallet` that does not commit) the process is broken, and every call answers -4.
+4. Sets without an order in Core have one. Managers are ordered by identifier: that decides which of several `getaddressinfo`
+   names. `mapWallet` is ordered by txid: that decides the order of `listsinceblock` and
+   of the `txids` of `listreceivedbyaddress`.
+5. The relock is by a clock that does not go back, and `unlocked_until` is the time of day as in Core. `setmocktime` and `mockscheduler`
+   are the process's.
+6. Lines with record data are private lines (SE-001), and the line of `DelAddressBook` about an address has none. Lines of the
+   load carry the wallet's name.
+7. An import whose range ends above 2^31 - 1 is an error; Core's conversion wraps. Sums of amounts are checked.
+8. After `encryptwallet` the file is closed and opened again, and the copies of it from before are deleted (WF-170, WF-178).
+9. `backupwallet` writes where it is told, as the wallet's process and from its folder. SE-053 wants the launcher for that.
+10. A passphrase in the parameters of a call is in a `Value` that is not wiped. What is made of it is.
+
+**Tests.** A chain that is played (`played`): blocks, reorganizations, a mempool, pruning, block filters, a node that is away.
+Of Core's: `wallet_tests` without spending, settings and a wallet without a chain (`update_non_range_descriptor`, the two scans,
+`ComputeTimeSmart`, `LoadReceiveRequests`, `wallet_disableprivkeys`, `CreateWallet`, `RemoveTxs`), `walletload_tests`,
+`wallet_transaction_tests`. Our own: every method with the errors Core's functional tests look for and the members of its result in
+their order, opening and closing, passphrases and the relock, the log without secrets, reorganizations and conflicts,
+resending, rescans at load, calls from several threads. Core's functional tests are W8's.
+
 ## 6. W7b: the wallet RPCs that create no transaction
 
 `signrawtransactionwithwallet`, `walletprocesspsbt`, `simulaterawtransaction`, `importprunedfunds`, `removeprunedfunds`,
