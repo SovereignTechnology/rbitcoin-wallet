@@ -926,3 +926,31 @@ real node or Core's test framework.)
   cache holds 64 MiB, and the reply time and size limits are the edge's.
 - Not run: the real `rbitcoin-node` (the fake stands in for it, and answers as the pinned source reads). Nothing here
   is linked into a binary.
+
+**S19, library half (`rbw-keys`).**
+
+- `crates/rbw-keys` holds keys, destinations and addresses (S18's `key_io`), transactions and signature hashes: a
+  library with no input or output, no clock, no environment and no random numbers; where Core draws random bytes the
+  caller passes them (`key::randomize_context`, the `aux` of a Schnorr signature). The module table is in `src/lib.rs`.
+  Nothing links it yet.
+- Own types, not the `bitcoin` crate's: `bitcoin` 0.32 needs `bitcoin_hashes` 0.14 and `secp256k1` 0.29, which are
+  second versions and more crates, and does not give Core's error texts and edge cases. The curve is libsecp256k1
+  (`secp256k1` =0.33.1, `secp256k1-sys` 0.14.1, built by `cc`), wiping is `zeroize` =1.9.2, the hashes are
+  `bitcoin_hashes` =1.2.0. What the crate links is held to `deps/rbw-keys.allow`. `Cargo.lock` also lists 15 crates
+  behind `rand` (a weak feature of `secp256k1`'s `std`) that are never built. For S29: `miniscript` 12 and 13 need
+  `bitcoin` 0.32.
+- Only valid private keys exist as a `Key`, and where Core asserts a function answers `None` or an error. `Debug` of
+  every type that holds a key, a key hash, a script or an address is redacted (SE-001), an extended public key's text
+  is a `SecretString`, and no error holds a part of its input but where Core's does (`src/lib.rs`).
+- `secp256k1`'s context is per thread: each thread that signs calls `key::randomize_context` for itself, once at its
+  start, as Core does for the process (`core:src/key.cpp:474-480`).
+- Tests: `tests/suite`, with Core's vector files copied under `tests/data/core-32.1/test-data` (`PROVENANCE.md`; a
+  sha256 check when a test loads one, and `conformance/tools/check_vendored.py` against a Core checkout). Ported:
+  `key_tests`, `bip32_tests`, `base58_tests`, `key_io_tests`, `bech32_tests`, `sighash_tests` with `SignatureHashOld` as
+  the oracle, the parts of `script_standard_tests` and `script_tests` this crate has code for, both parts of
+  `bip341_wallet_vectors.json`, `tx_valid.json` and `tx_invalid.json` as serialization round trips, and the signatures of
+  `tx_valid.json` whose script needs no interpreter.
+- Not built: `TaprootBuilder`, ElligatorSwift, `SigHashCache`, the interpreter's signature checkers,
+  `CheckTransaction`. Weaker than it could be (SE-051): memory is not locked, libsecp256k1's values and the hash
+  engines are not wiped, and that a dropped key is overwritten is not seen by a test.
+- Not run: the RPCs of S18 to S20 against this crate, and Core's Python tests of them.
