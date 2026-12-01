@@ -183,13 +183,12 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
   it wrote one (LA-212); (6) the pid file is removed and the locks released. The launcher MUST keep the shape
   of Core's two shutdown lines (§1.1, "Shutdown"): step (1) comes before `Shutdown in progress...`, steps (2) to
   (5) between the two lines, then the pid file is removed, then `Shutdown done` is logged. A socket directory
-  the launcher made (LA-063) is removed after step (5). In the code this is the seam's second method:
+  the launcher made (LA-063) is removed after step (5). In the code step (1) is the start sequence's own and the rest is the seam's second method:
   `Children::run` returns when shutdown is to begin, whether it was asked for or a child failed; the launcher
   logs the first line and calls `Children::stop`, which stops whatever `run` started, in this order, and
   returns when it is gone; the launcher then removes the pid file and logs the last line. An error that `stop`
-  returns is printed like an init error and makes the exit status 1 (LA-008). As built at step S10 of
-  `docs/m0-plan.md`, steps (4) and (6) and the socket directory exist; (1) to (3) and (5) come with their
-  parts. *Verified by:*
+  returns is printed like an init error and makes the exit status 1 (LA-008). As built, all of them but (3), which comes with
+  `rbw-walletd`. *Verified by:*
   `test/functional/feature_notifications.py`, `test/functional/feature_shutdown.py`,
   `probe:core-signal-shutdown`, the launcher's spawn tests.
 - **LA-011** Init errors the launcher detects itself MUST use Core's texts where Core has one (§2, §3, §6), with
@@ -1010,8 +1009,9 @@ instead (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:146-148`).
   descriptor or account number), a load-on-startup change. A message MUST NOT carry a command string. The broker
   MUST build every command from the configured template and the typed fields after checking them: txid and hashes 64 lowercase hex, height an
   integer, fingerprint 8 hex, chain from the closed list. *Verified by:* `probe:broker-fuzz`.
-- **LA-122** Shell hooks MUST be run as `/bin/sh -c <command>` with Core's substitution order and escaping, byte
-  for byte, including `ShellEscape` for `%w`, `SanitizeString` plus quotes for `-alertnotify`, and `-1` /
+- **LA-122** Shell hooks MUST be run as `/bin/sh -c -- <command>` (what `system(3)` runs since glibc 2.38; before
+  that without `--`, which only a command with a leading dash could tell) with Core's substitution order and
+  escaping, byte for byte, including `ShellEscape` for `%w`, `SanitizeString` plus quotes for `-alertnotify`, and `-1` /
   `unconfirmed` for an unconfirmed transaction. *Verified by:* `test/functional/feature_notifications.py`,
   `probe:core-notify-shell`.
 - **LA-123** Hooks MUST NOT block anything but themselves: the broker MUST NOT wait for `-walletnotify`,
@@ -1022,7 +1022,10 @@ instead (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:146-148`).
 - **LA-124** Events MUST fire as in §7.1: `-walletnotify` on the wallet process's event (when: `03b`); `-blocknotify` on
   each new tip seen by the launcher's own watcher (`waitforblockheight` plus `getbestblockhash`, plan "Chain
   sync"), not while the node reports initial block download; `-alertnotify` once per new string in the node's
-  `warnings`; `-startupnotify` at D16's moment, first value only. *Verified by:*
+  `warnings`; `-startupnotify` at D16's moment, one value, the one `GetArg` picks: the
+  last on the command line, else the first in a configuration file. `-shutdownnotify` also after an init error, as
+  `Interrupt` follows every failure of `AppInit` in Core (`core:src/bitcoind.cpp:286-290`), the directory lock
+  included, but not after an error in the command line, the configuration files or `settings.json`. *Verified by:*
   `test/functional/feature_notifications.py`, `test/functional/feature_startupnotify.py`,
   `test/functional/feature_versionbits_warning.py`, `probe:core-alertnotify-text`.
 - **LA-125** The signer MUST run without a shell, its argv split from `-signer` on space and tab exactly as Core
@@ -1033,7 +1036,8 @@ instead (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:146-148`).
   the launcher's working directory. They MUST get stdin from `/dev/null` (the signer: the request on a pipe) and no
   inherited descriptor beyond stdio. This is stricter than Core, whose `::system()` children inherit `bitcoind`'s
   stdio and every descriptor not marked close-on-exec; `probe:core-notify-shell` records what Core passes so the
-  difference is listed exactly. *Verified by:* `probe:core-notify-shell`.
+  difference is listed exactly. Two more differences: each has a process group of its own (LA-062), and SIGPIPE has
+  its default action, which Core's children inherit as ignored. *Verified by:* `probe:core-notify-shell`.
 - **LA-127** The broker MAY bound the number of hook processes running at once, queueing the rest in order; Core
   has no bound. Any bound is logged when reached. *Verified by:* `differential`.
 

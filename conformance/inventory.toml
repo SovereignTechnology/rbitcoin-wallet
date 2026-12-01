@@ -580,7 +580,6 @@ same = true
 status = "skip"
 reason = "not-yet"
 gate = "G-b"
-note = "needs the launcher's `-startupnotify` (S23)"
 
 [[test]]
 name = "feature_taproot.py"

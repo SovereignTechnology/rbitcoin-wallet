@@ -89,7 +89,7 @@ Three gates. Each step is one merge request of at most about 1,500 hand-written 
 | S20 | C | `rbw-descriptor`, `rbw-util` | checksum, the simple descriptor forms, `createmultisig`, `deriveaddresses` (slice) | matching `descriptor_tests.cpp` cases |
 | S21 | E | `rbw-util`, `rbw-chain` | `scantxoutset` by block scan, `gettxoutproof`, `verifytxoutproof`, `syncwithvalidationinterfacequeue` | `pmt_tests`, `merkleblock_tests` vectors |
 | S22 | L | `rbw-launcher` | the remaining option dispositions and Core's value checks | one test per refused and mapped row |
-| S23 | L | launcher, conformance bin | `-startupnotify`, `-shutdownnotify`, `-alertnotify`; signet magic line; node-log mapper | Core's substitution bytes; all map rules compile |
+| S23 | L | launcher, conformance bin | `-startupnotify`, `-shutdownnotify` (built), `-alertnotify`; signet magic line; node-log mapper | Core's substitution bytes; all map rules compile |
 | S24 | E | edge, conformance bin | `/rest/` pass-through, `/progress` text for `-28`, relay-ready hold | fake node |
 | S25 | L | launcher | sidecar mode | fake node on TCP with a token file |
 | S26 | H | harness | transparency classification, the node-pin tree, expected-fail mode, conformance-mode table check | gate run |
@@ -987,3 +987,15 @@ real node or Core's test framework.)
   `rpc_validateaddress.py` cannot be run, since it is on mainnet (LA-143).
 - Not built: the confinement (S16); a deadline for a call (a call waits for as long as it runs, as in Core); a process
   that is restarted after it died. Not run: Core's Python tests; anything on the fleet.
+
+**S23, first part (`-startupnotify`, `-shutdownnotify`).** Written and linted, not yet run in the gate.
+
+- `crates/rbw-launcher-core/src/notify.rs` runs the operator's commands as Core's `runCommand` does, over
+  `exec::spawn_shell`. No thread waits for a command: the launcher's loop looks at those that run.
+- `-startupnotify` starts after step 7 of the bring-up (`edge.rs`), when the edge's warmup is over (D16), whether the
+  node serves or not. `-shutdownnotify` commands run at once and are waited for, before `Shutdown in progress...`.
+- `-shutdownnotify` also runs after an init error, as in Core, where `main` calls `Interrupt` after every failure of
+  `AppInit`: a second launcher on a locked data directory runs the command too. `start.rs` is split at that point
+  (`app_init`).
+- Not built: `-alertnotify` and `-blocknotify` (they need `rbw-chain`'s watcher in a process), the signet magic line,
+  the node-log mapper. Not run: `feature_startupnotify.py`.

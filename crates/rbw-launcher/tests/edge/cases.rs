@@ -1086,6 +1086,67 @@ fn done_loading_is_logged_when_the_node_serves() {
     assert_eq!(log.matches("Done loading").count(), 1, "{log}");
 }
 
+/// `-startupnotify` runs once the edge's warmup is over (decision D16), whether the node serves or not, with the
+/// last value on the command line as `GetArg` picks it (`core:src/init.cpp:768-776`, `:2425`;
+/// `core:test/functional/feature_startupnotify.py`). Its failure is Core's line. The launcher does not wait for
+/// it, and does not kill it at shutdown (LA-123).
+#[test]
+fn startupnotify_runs_once_and_is_neither_waited_for_nor_killed() {
+    let sandbox = Sandbox::new("startupnotify");
+    NodeScript {
+        rpc_delay: Duration::from_millis(2500),
+        ..NodeScript::default()
+    }
+    .write_to(&sandbox.node_dir())
+    .unwrap();
+    let dir = sandbox.data();
+    let root = dir.to_str().unwrap();
+    let command = format!("cd '{root}' && echo run >> started; exit 5");
+    let mut launcher = sandbox.start(&[
+        &format!("-startupnotify=echo first >> '{root}/started'"),
+        &format!("-startupnotify={command}"),
+    ]);
+    let line = format!("Z [warning] runCommand error: system({command}) returned 1280\n");
+    launcher.wait_for("the command's failure", |run| {
+        run.log().contains(&line).then_some(())
+    });
+    let log = launcher.log();
+    assert!(
+        !log.contains("The edge reports that the node serves"),
+        "{log}"
+    );
+    assert!(
+        log.contains("Using random cookie authentication.\n"),
+        "{log}"
+    );
+    launcher.wait_serving();
+    launcher.stop().stopped_cleanly();
+    assert_eq!(read(&dir.join("started")), "run\n");
+    assert_eq!(launcher.log().matches("runCommand error").count(), 1);
+
+    // One that is still running when the launcher stops.
+    let command = format!(
+        "cd '{root}' && echo run >> slow; n=0; \
+         until [ -e released ] || [ $n -gt 600 ]; do n=$((n+1)); sleep 0.1; done; echo end >> slow"
+    );
+    let slow = dir.join("slow");
+    let mut launcher = sandbox.start(&[&format!("-startupnotify={command}")]);
+    launcher.wait_ready();
+    launcher.wait_for("the command", |_| slow.exists().then_some(()));
+    launcher.stop().stopped_cleanly();
+    assert_eq!(read(&slow), "run\n");
+    fs::write(dir.join("released"), "").unwrap();
+    let deadline = Instant::now() + PATIENCE;
+    while read(&slow) != "run\nend\n" {
+        assert!(
+            Instant::now() < deadline,
+            "the command did not end: {}",
+            read(&slow)
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 // ----------------------------------------------------------------------- start errors (LA-008, LA-011)
 
 /// The launcher's own texts for the RPC options, before any child is started

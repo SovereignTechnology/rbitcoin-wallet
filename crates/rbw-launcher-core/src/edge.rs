@@ -20,6 +20,8 @@
 //!    (`06` SE-023). The launcher keeps no copy of either end.
 //! 6. `listeners_bound` or `init_error` from the edge. On `init_error` its text is the init error (LA-011).
 //! 7. The cookie file (LA-212) and Core's lines about the credentials (`core:src/httprpc.cpp:248-337`).
+//! 8. `-startupnotify` (decision D16, LA-124): the edge's warmup is over. The command is looked at again from
+//!    the loop below and is never waited for (LA-123).
 //!
 //! A request to shut down that arrives at step 1 or 2 ends the start there (`Shutdown requested.
 //! Exiting.`, LA-008). One that arrives during steps 3 to 6, a signal or the edge's `stop_requested`
@@ -77,6 +79,7 @@ use crate::edge_config::{EdgeSetup, Entropy, HTTP_SERVER_ERROR, RpcOptionsError,
 use crate::files::sys_error_string;
 use crate::log::Level;
 use crate::managed::ManagedNode;
+use crate::notify::Commands;
 use crate::own_child::{OwnChild, own_binary};
 use crate::start::{Children, StartContext};
 
@@ -106,6 +109,8 @@ pub struct ManagedChildren {
     util: Option<OwnChild>,
     edge: Option<OwnChild>,
     cookie: Option<WrittenCookie>,
+    /// The operator's commands that run and are not waited for.
+    commands: Commands,
     /// Whether Core's `Done loading` line is logged.
     done_loading: bool,
 }
@@ -309,6 +314,18 @@ impl ManagedChildren {
         Ok(true)
     }
 
+    /// `StartupNotify` (`core:src/init.cpp:768-776`, `:2425`): the first value only (LA-124).
+    fn startup_notify(&mut self, context: &mut StartContext<'_>) -> Result<(), Vec<u8>> {
+        let command = context
+            .args
+            .get_arg_or("-startupnotify", "")
+            .map_err(|error| error.as_bytes().to_vec())?;
+        if let Some(line) = self.commands.start(command) {
+            context.log(Level::Warning, &line);
+        }
+        Ok(())
+    }
+
     /// The running state: until shutdown is asked for, by a signal or by `stop` (`Ok`), or a child
     /// ends (`Err`).
     fn serve(&mut self, context: &mut StartContext<'_>) -> Result<(), Vec<u8>> {
@@ -318,6 +335,9 @@ impl ManagedChildren {
         loop {
             edge.log_lines(context);
             util.log_lines(context);
+            for line in self.commands.reap() {
+                context.log(Level::Warning, &line);
+            }
             if !self.node.watch(context)? {
                 return Ok(());
             }
@@ -379,6 +399,7 @@ impl Children for ManagedChildren {
         if !self.bring_up(context, setup)? {
             return Ok(());
         }
+        self.startup_notify(context)?;
         self.serve(context)
     }
 

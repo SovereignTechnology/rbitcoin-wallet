@@ -48,6 +48,7 @@ mod mappings;
 mod netaddr;
 mod node_conf;
 mod node_keys;
+mod notify;
 mod options;
 // Generated: one option per block and one help text per line keep a regeneration's diff readable, and
 // rustfmt would rewrap it.

@@ -47,6 +47,7 @@ use crate::files::{DirLock, LockError, PidFile, lock_directory};
 use crate::hooks::{Hooks, Timestamp};
 use crate::interaction::init_parameter_interaction;
 use crate::log::{Categories, ChildLine, Entry, Level, LogConfig, Logger, SourceLoc, here};
+use crate::notify::run_all;
 use crate::options::{register_launcher_options, register_options};
 use crate::output::{Console, Secrets, mask_error, mask_log_line, masked_log_args};
 use crate::signals::Signals;
@@ -298,6 +299,8 @@ struct Launcher<'a, H: Hooks> {
     logger: Logger,
     args: ArgsManager,
     categories: Categories,
+    /// Whether the `-shutdownnotify` commands were run.
+    interrupted: bool,
 }
 
 impl<H: Hooks> Launcher<'_, H> {
@@ -471,9 +474,16 @@ impl<H: Hooks> Launcher<'_, H> {
             return Err(Exit(0));
         }
 
-        // Step 7 (core:src/init.cpp:1244; LA-004).
+        // Step 7 (core:src/init.cpp:1244; LA-004). Core takes the lock after what is step 9 here, in
+        // `AppInit`, whose failures are followed by `Interrupt`.
         let datadir_net = self.check(here!(), self.args.get_data_dir_net())?;
-        let _datadir_lock = self.lock(&datadir_net)?;
+        let _datadir_lock = match self.lock(&datadir_net) {
+            Ok(lock) => lock,
+            Err(exit) => {
+                self.interrupt();
+                return Err(exit);
+            }
+        };
 
         // Step 8 (core:src/common/init.cpp:101-114): what was read without the lock is read again.
         self.logger.truncate_buffer(before_settings);
@@ -483,6 +493,35 @@ impl<H: Hooks> Launcher<'_, H> {
             return self.init_error(here!(), &error.full_message());
         }
 
+        let outcome = self.app_init(environment, children, chain, &datadir_net, default_datadir);
+        // core:src/bitcoind.cpp:286-290: whether the start failed or not.
+        self.interrupt();
+        outcome
+    }
+
+    /// What `Interrupt` does first, and once: every `-shutdownnotify` command is run, all at the same time, and
+    /// waited for (`core:src/init.cpp:275-291`; LA-010, LA-123).
+    fn interrupt(&mut self) {
+        if std::mem::replace(&mut self.interrupted, true) {
+            return;
+        }
+        let Ok(commands) = self.args.get_args("-shutdownnotify") else {
+            return;
+        };
+        for line in run_all(commands) {
+            self.log(Level::Warning, here!(), &line);
+        }
+    }
+
+    /// Steps 9 to 14: what Core does in `AppInit`, while it runs and in `Shutdown`.
+    fn app_init(
+        &mut self,
+        environment: &Environment,
+        children: &mut dyn Children,
+        chain: ChainType,
+        datadir_net: &Path,
+        default_datadir: Option<PathBuf>,
+    ) -> Step {
         // Step 9 (core:src/bitcoind.cpp:186): -server defaults to true for bitcoind.
         self.args.soft_set_bool_arg("-server", true);
 
@@ -659,7 +698,7 @@ impl<H: Hooks> Launcher<'_, H> {
 
         let seam = Seam {
             chain,
-            datadir_net: datadir_net.as_path(),
+            datadir_net,
             findings: findings.as_slice(),
             runtime_dir: environment.runtime_dir(),
             shrink_logs,
@@ -672,8 +711,9 @@ impl<H: Hooks> Launcher<'_, H> {
             Err(exit) => Err(exit),
         };
 
-        // Step 14 (core:src/init.cpp:314, :432, :434; LA-010). What was started is stopped between
+        // Step 14 (core:src/init.cpp:288, :314, :432, :434; LA-010). What was started is stopped between
         // Core's two lines, as Core stops its own services between them.
+        self.interrupt();
         self.log(Level::Info, here!(), b"Shutdown in progress...");
         let stopped = match logging {
             Ok(()) => self.with_children(&seam, |context| children.stop(context)),
@@ -859,6 +899,7 @@ pub fn run<H: Hooks>(
         logger: Logger::default(),
         args: ArgsManager::new(),
         categories: Categories::default(),
+        interrupted: false,
     };
     match launcher.start(argv, environment, children) {
         Ok(()) => 0,

@@ -1,7 +1,8 @@
 //! Every program the launcher executes is started here, and nowhere else in the crate is a
 //! `std::process::Command` made (`spec/06-security.md` SE-012; `spec/07-launcher.md` LA-062, LA-070,
 //! LA-120). The rules for every child are in [`command`]: a cleared environment, a process group of its
-//! own, no standard input.
+//! own, no standard input. The shell commands of the operator's are the exception, and only in the
+//! environment, which is theirs ([`spawn_shell`], LA-126).
 //!
 //! # The node shim
 //!
@@ -78,12 +79,15 @@ const VERSION_OUTPUT_MAX: usize = 1024;
 /// `program` is used as it is given: `PATH` is never searched for it, every caller passes an absolute
 /// path.
 fn command(program: &OsStr) -> Command {
-    let mut command = Command::new(program);
+    let mut command = detached(program);
+    command.env_clear().envs(CHILD_ENVIRONMENT);
     command
-        .env_clear()
-        .envs(CHILD_ENVIRONMENT)
-        .process_group(0)
-        .stdin(Stdio::null());
+}
+
+/// [`command`] without its first rule: the launcher's environment.
+fn detached(program: &OsStr) -> Command {
+    let mut command = Command::new(program);
+    command.process_group(0).stdin(Stdio::null());
     command
 }
 
@@ -193,6 +197,24 @@ pub(crate) fn spawn_child(program: &Path, control: OwnedFd) -> io::Result<Child>
         .stdin(Stdio::from(control))
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
+        .spawn()
+}
+
+/// Starts a command of the operator's as `system(3)` does, and does not wait for it
+/// (`core:src/common/system.cpp:51`; LA-122, LA-126): `/bin/sh -c -- <command>`, with the launcher's
+/// environment, working directory, standard output and standard error. `--` is what glibc passes since
+/// 2.38; with it a command that starts with a dash is no option of the shell. The command ends at its first
+/// zero byte, as a C string does.
+///
+/// Different from Core: the standard input is `/dev/null`, no descriptor beyond the three is passed on, the
+/// process group is the command's own (a Ctrl-C that stops the launcher leaves it running, LA-123), and
+/// SIGPIPE, which Core's children inherit as ignored, has its default action.
+pub(crate) fn spawn_shell(text: &[u8]) -> io::Result<Child> {
+    let text = text.split(|&byte| byte == 0).next().unwrap_or_default();
+    detached(OsStr::new("/bin/sh"))
+        .arg("-c")
+        .arg("--")
+        .arg(OsStr::from_bytes(text))
         .spawn()
 }
 

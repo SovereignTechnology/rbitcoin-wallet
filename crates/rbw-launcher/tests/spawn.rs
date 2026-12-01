@@ -871,6 +871,77 @@ fn the_pid_file_lives_as_long_as_the_launcher() {
     );
 }
 
+// ---------------------------------------------------------------------- -shutdownnotify (section 7, LA-010)
+
+/// Every command runs at the same time as the others, with the launcher's environment and working
+/// directory, before Core's first shutdown line, and is waited for (`core:src/init.cpp:275-291`; LA-010,
+/// LA-123, LA-126). A failure is Core's line (`core:src/common/system.cpp:53`).
+#[test]
+fn shutdownnotify_commands_run_at_once_and_the_shutdown_waits_for_them() {
+    let sandbox = Sandbox::new("shutdownnotify");
+    let first = ": > a; until [ -e b ]; do sleep 0.01; done; printf %s \"$HOME\" > a.done";
+    let second = ": > b; until [ -e a ]; do sleep 0.01; done; sleep 0.2; \
+         grep -c '^[^ ]* Shutdown in progress' data/regtest/debug.log > b.done; \
+         [ -e data/regtest/bitcoind.pid ] && echo pid >> b.done; exit 3";
+    sandbox
+        .run_quiet(&[
+            &format!("-shutdownnotify={first}"),
+            &format!("-shutdownnotify={second}"),
+            "-shutdownnotify=",
+        ])
+        .succeeded();
+    let read = |name: &str| fs::read_to_string(sandbox.root.join(name)).unwrap();
+    assert_eq!(read("a.done"), sandbox.path("home"));
+    assert_eq!(read("b.done"), "0\npid\n");
+    let log = sandbox.log();
+    let failure = format!("Z [warning] runCommand error: system({second}) returned 768\n");
+    assert_logged(&log, &failure);
+    assert!(
+        log.find(&failure) < log.find("Z Shutdown in progress...\n"),
+        "{log}"
+    );
+    assert_eq!(log.matches("runCommand error").count(), 1, "{log}");
+
+    // A failure of the children is no different.
+    fs::remove_file(sandbox.root.join("a")).unwrap();
+    let held = sandbox.hold(&["-shutdownnotify=: > a"]);
+    assert!(!sandbox.root.join("a").exists());
+    let failed = sandbox.finish(held, "rbw-hold-fail");
+    assert_eq!(failed.status, Some(1));
+    assert!(sandbox.root.join("a").exists());
+}
+
+/// Core's `main` runs the commands after any failure of `AppInit` too (`core:src/bitcoind.cpp:286-290`), the
+/// lock's included (`:239`), and not after what fails or ends before it.
+#[test]
+fn shutdownnotify_commands_run_after_an_init_error_and_not_after_a_usage_error() {
+    let sandbox = Sandbox::new("shutdownnotify-init");
+    let ran = || {
+        let path = sandbox.root.join("ran");
+        let lines = fs::read_to_string(&path).map_or(0, |text| text.lines().count());
+        let _ = fs::remove_file(path);
+        lines
+    };
+    let notify = "-shutdownnotify=echo ran >> ran";
+    sandbox.run(&[notify, "-version"]).succeeded();
+    sandbox
+        .run(&[notify, "loose"])
+        .failed_with("Error: Command line contains unexpected token 'loose', see bitcoind -h for a list of options.\n");
+    assert_eq!(ran(), 0);
+
+    sandbox
+        .run(&[notify, "-blocksdir=nodir"])
+        .failed_with("Error: Specified blocks directory \"nodir\" does not exist.\n");
+    assert_eq!(ran(), 1);
+    sandbox.run(&["-blocksdir=nodir", notify, "-noshutdownnotify"]);
+    assert_eq!(ran(), 0);
+    let held = sandbox.hold(&[]);
+    assert_eq!(sandbox.run(&[notify]).status, Some(1));
+    assert_eq!(ran(), 1);
+    sandbox.finish(held, "rbw-hold-release").succeeded();
+    assert_eq!(ran(), 0);
+}
+
 // ------------------------------------------------------------------------------ debug.log (section 3.8)
 
 #[test]
