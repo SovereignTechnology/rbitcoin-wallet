@@ -19,16 +19,16 @@ use rbw_rpc_model::{
     RpcErrorCode, amount_from_value, amount_from_value_decimals, value_from_amount,
 };
 use rbw_rpc_util::{
-    MAX_BIP125_RBF_SEQUENCE, add_outputs, construct_transaction, hex_to_pub_key, normalize_outputs,
-    parse_hash, parse_hash_member, parse_outputs, put,
+    MAX_BIP125_RBF_SEQUENCE, add_outputs, construct_transaction, encode_psbt, hex_to_pub_key,
+    normalize_outputs, parse_hash, parse_hash_member, parse_outputs, psbt_error, put,
 };
 use rbw_sign::finalize_and_extract_psbt;
 use rbw_spkm::PsbtFillOptions;
 use rbw_walletdb::flags::WalletFlags;
 
 use super::util::{
-    avoid_reuse_flag, confirm_target, ensure_unlocked, flag, number, optional_flag, psbt_error,
-    push, strings, type_check_object,
+    avoid_reuse_flag, confirm_target, ensure_unlocked, flag, number, optional_flag, push, strings,
+    type_check_object,
 };
 use super::{Fail, Outcome, Request, error};
 use crate::chain::Chain;
@@ -692,14 +692,6 @@ pub(super) fn fund_raw_transaction(request: &Request<'_>) -> Outcome {
     Ok(result)
 }
 
-/// A PSBT as the RPCs give it.
-fn psbt_text(psbt: &PartiallySignedTransaction) -> Result<Value, Fail> {
-    let text = psbt
-        .to_base64()
-        .map_err(|_| WalletError::internal("A PSBT that cannot be written"))?;
-    Ok(Value::str(text))
-}
-
 /// `FinishTransaction` (`core:src/wallet/rpc/spend.cpp:96-150`).
 fn finish_transaction(
     st: &Storage,
@@ -744,7 +736,7 @@ fn finish_transaction(
     let add_to_wallet =
         !options.exists("add_to_wallet") || options.find_value("add_to_wallet").get_bool()?;
     if psbt_opt_in || signed.is_none() || !add_to_wallet {
-        put(&mut result, "psbt", psbt_text(&psbt)?);
+        put(&mut result, "psbt", encode_psbt(&psbt)?);
     }
     if let Some(tx) = &signed {
         put(&mut result, "txid", Value::str(tx.txid().to_string()));
@@ -1112,7 +1104,7 @@ pub(super) fn wallet_create_funded_psbt(request: &Request<'_>) -> Outcome {
     };
     state.fill_psbt(st, &mut psbt, &fill).map_err(psbt_error)?;
     let mut result = Value::object();
-    put(&mut result, "psbt", psbt_text(&psbt)?);
+    put(&mut result, "psbt", encode_psbt(&psbt)?);
     put(&mut result, "fee", value_from_amount(created.fee));
     put(&mut result, "changepos", change_position(&created));
     Ok(result)
@@ -1263,7 +1255,7 @@ fn bump_fee_or_psbt(request: &Request<'_>, want_psbt: bool) -> Outcome {
             Ok(filled) if !filled.complete => {}
             _ => return Err(WalletError::internal("A PSBT that is not signed is complete").into()),
         }
-        put(&mut result, "psbt", psbt_text(&psbt)?);
+        put(&mut result, "psbt", encode_psbt(&psbt)?);
     } else {
         if !feebumper::sign_transaction(st, state, &mut bump.tx) {
             return Err(refused(if external_signer {

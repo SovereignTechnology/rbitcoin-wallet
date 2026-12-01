@@ -3,13 +3,15 @@
 use rbw_json::Value;
 use rbw_keys::transaction::{decode_hex_tx, encode_hex_tx};
 use rbw_keys::{OutPoint, Transaction};
-use rbw_psbt::{SerializeError, decode_base64_psbt};
 use rbw_rpc_model::RpcErrorCode;
-use rbw_rpc_util::{parse_prevouts, parse_sighash_string, put, sign_transaction_result_to_json};
+use rbw_rpc_util::{
+    decode_psbt, encode_psbt, parse_prevouts, parse_sighash_string, psbt_error, put,
+    sign_transaction_result_to_json,
+};
 use rbw_sign::{Coins, finalize_and_extract_psbt};
 use rbw_spkm::PsbtFillOptions;
 
-use super::util::{ensure_unlocked, flag, psbt_error, text};
+use super::util::{ensure_unlocked, flag, text};
 use super::{Fail, Outcome, Request, error};
 use crate::error::WalletError;
 use crate::wallet::Storage;
@@ -60,12 +62,7 @@ pub(super) fn sign_raw_transaction_with_wallet(request: &Request<'_>) -> Outcome
 pub(super) fn wallet_process_psbt(request: &Request<'_>) -> Outcome {
     let wallet = request.wallet()?;
     wallet.block_until_synced_to_current_chain()?;
-    let mut psbt = decode_base64_psbt(text(request.param(0))?).map_err(|failure| {
-        error(
-            RpcErrorCode::DeserializationError,
-            format!("TX decode failed {failure}"),
-        )
-    })?;
+    let mut psbt = decode_psbt(text(request.param(0))?)?;
     let sighash_type = parse_sighash_string(request.param(2))?;
     let options = PsbtFillOptions {
         sign: flag(request.param(1), true)?,
@@ -83,15 +80,9 @@ pub(super) fn wallet_process_psbt(request: &Request<'_>) -> Outcome {
         .fill_psbt(st, &mut psbt, &options)
         .map_err(psbt_error)?;
 
-    let base64 = psbt.to_base64().map_err(|failure| match failure {
-        // What `std::ios_base::failure` says.
-        SerializeError::InvalidPubKey => {
-            WalletError::Exception(format!("{failure}: iostream error"))
-        }
-        SerializeError::NoUnsignedTx => WalletError::Exception(failure.to_string()),
-    })?;
+    let text = encode_psbt(&psbt)?;
     let mut result = Value::object();
-    put(&mut result, "psbt", Value::str(base64));
+    put(&mut result, "psbt", text);
     put(&mut result, "complete", Value::bool(filled.complete));
     if filled.complete {
         let transaction = finalize_and_extract_psbt(&mut psbt).ok_or(WalletError::Internal(

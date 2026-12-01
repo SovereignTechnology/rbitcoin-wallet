@@ -3,7 +3,6 @@
 use rbw_descriptor::{FlatSigningProvider, OutputType};
 use rbw_json::{JsonInt, VType, Value};
 use rbw_keys::{Destination, Script, SecretBytes, key_io};
-use rbw_psbt::PsbtError;
 use rbw_rpc_model::RpcErrorCode;
 use rbw_rpc_util::put;
 use rbw_walletdb::flags::WalletFlags;
@@ -219,16 +218,6 @@ pub(super) fn handle_wallet_error(failure: Failure) -> Fail {
     error(code, text)
 }
 
-/// `JSONRPCPSBTError` (`core:src/rpc/util.cpp:384-394`, `:410-413`).
-pub(super) fn psbt_error(failure: PsbtError) -> Fail {
-    let code = match failure {
-        PsbtError::Unsupported => RpcErrorCode::InvalidParameter,
-        PsbtError::SighashMismatch => RpcErrorCode::DeserializationError,
-        _ => RpcErrorCode::TRANSACTION_ERROR,
-    };
-    error(code, failure.to_string())
-}
-
 /// `AppendLastProcessedBlock` (`core:src/wallet/rpc/util.cpp:156-163`).
 pub(super) fn append_last_processed_block(entry: &mut Value, state: &State) {
     let mut block = Value::object();
@@ -263,16 +252,6 @@ pub(super) fn output_type(value: &Value) -> Result<OutputType, Fail> {
 pub(super) fn destination(st: &Storage, value: &Value, message: &str) -> Result<Destination, Fail> {
     key_io::decode_destination(value.get_str_bytes()?, st.params)
         .map_err(|_| error(RpcErrorCode::InvalidAddressOrKey, message))
-}
-
-/// `JSONRPCPSBTError` (`core:src/rpc/util.cpp:384-394`, `:410-413`).
-pub(super) fn psbt_error(failed: PsbtError) -> Fail {
-    let code = match failed {
-        PsbtError::Unsupported => RpcErrorCode::InvalidParameter,
-        PsbtError::SighashMismatch => RpcErrorCode::DeserializationError,
-        _ => RpcErrorCode::TRANSACTION_ERROR,
-    };
-    error(code, failed.to_string())
 }
 
 /// `ParseConfirmTarget` (`core:src/rpc/util.cpp:374-382`).

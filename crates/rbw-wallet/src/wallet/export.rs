@@ -1,11 +1,12 @@
 //! `core:src/wallet/export.cpp`: the wallet without its private keys, in a file of its own.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use rbw_coinselect::FeeRate;
 use rbw_descriptor::{FlatSigningProvider, parse};
 use rbw_keys::transaction::OutPoint;
 use rbw_keys::{SecretString, Transaction, Txid};
@@ -19,7 +20,8 @@ use rbw_walletdb::wallet_tx::{BlockHash, TxState};
 use super::create::{Failure, read_best_block};
 use super::{Environment, State, Storage, Store, Wallet};
 use crate::chain::{
-    Ancestry, Chain, ChainError, Coin, CommonAncestor, FoundBlock, RbfState, TxBroadcast,
+    Ancestry, Chain, ChainError, Coin, CommonAncestor, FeeRateEstimation, FoundBlock,
+    PackageLimits, RbfState, TxBroadcast,
 };
 use crate::error::WalletError;
 
@@ -429,7 +431,47 @@ impl Chain for NoChain {
         none()
     }
 
+    fn individual_bump_fees(
+        &self,
+        _: &[OutPoint],
+        _: FeeRate,
+    ) -> Result<BTreeMap<OutPoint, i64>, ChainError> {
+        none()
+    }
+
+    fn combined_bump_fee(&self, _: &[OutPoint], _: FeeRate) -> Result<Option<i64>, ChainError> {
+        none()
+    }
+
+    fn package_limits(&self) -> Result<PackageLimits, ChainError> {
+        none()
+    }
+
+    fn check_chain_limits(&self, _: &Transaction) -> Result<Result<(), String>, ChainError> {
+        none()
+    }
+
+    fn fee_rate_estimate(&self, _: u32, _: bool) -> Result<Option<FeeRateEstimation>, ChainError> {
+        none()
+    }
+
+    fn maximum_fee_estimation_target_blocks(&self) -> Result<u32, ChainError> {
+        none()
+    }
+
+    fn mempool_min_fee(&self) -> Result<i64, ChainError> {
+        none()
+    }
+
     fn relay_min_fee(&self) -> Result<i64, ChainError> {
+        none()
+    }
+
+    fn relay_incremental_fee(&self) -> Result<i64, ChainError> {
+        none()
+    }
+
+    fn relay_dust_fee(&self) -> Result<i64, ChainError> {
         none()
     }
 
