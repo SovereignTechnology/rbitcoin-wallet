@@ -27,6 +27,7 @@ rbw-ipc.workspace = true
 # The life of a wallet process, for the stand-in of `rbw-walletd` (the example `rbw-launcher-wallet`), and what its calls are.
 rbw-json.workspace = true
 rbw-rpc-model.workspace = true
+rbw-signerlink.workspace = true
 rbw-walletproc.workspace = true
 rbw-worker.workspace = true
 rbw-testkit.workspace = true

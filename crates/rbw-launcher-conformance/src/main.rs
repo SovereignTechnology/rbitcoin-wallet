@@ -18,6 +18,8 @@
 //! * `node_conf_extra`: the version the node reports raised to Core's, [`NODE_CONF_EXTRA`] (decision
 //!   D7).
 //! * `refuse_chain`: mainnet is refused (LA-143), and so is every chain when the profile file is bad.
+//! * `signer_any_transaction`: a wallet takes what the external signer returns for the PSBT it sent, whatever transaction it is
+//!   of, as Core does.
 //! * `banner`: one `debug.log` line, [`BANNER`].
 //! * `conformance_verdicts`: the options of [`ANSWERED`] (LA-144). `-noconnect` and `connect=0` are
 //!   `no_seeds=1`, `-maxmempool=n` is `mempool_size_mb=4n`, `-acceptnonstdtxn` has no effect.
@@ -189,6 +191,10 @@ impl Hooks for ConformanceHooks {
         (chain == ChainType::Main).then_some(MAINNET_REFUSED)
     }
 
+    fn signer_any_transaction(&self) -> bool {
+        true
+    }
+
     fn banner(&self) -> Option<&'static str> {
         Some(BANNER)
     }
@@ -288,6 +294,7 @@ mod tests {
         assert_eq!(hooks.core_version(), ProductHooks.core_version());
         assert!(hooks.now().secs > 1_700_000_000);
         assert_eq!(hooks.banner(), Some(BANNER));
+        assert!(hooks.signer_any_transaction() && !ProductHooks.signer_any_transaction());
         assert_eq!(hooks.edge_binary_name(), "rbw-edge-conformance");
     }
 
@@ -537,7 +544,8 @@ mod tests {
                 "edge_binary_name",
                 "node_conf_extra",
                 "node_environment",
-                "refuse_chain"
+                "refuse_chain",
+                "signer_any_transaction"
             ]
         );
         assert!(answered[edge].is_empty());

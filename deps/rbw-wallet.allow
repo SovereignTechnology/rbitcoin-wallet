@@ -21,6 +21,7 @@ rbw-rpc-model
 rbw-rpc-util
 rbw-script
 rbw-sign
+rbw-signerlink
 rbw-spkm
 rbw-wallet
 rbw-walletdb

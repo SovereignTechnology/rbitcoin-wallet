@@ -18,6 +18,7 @@ rbw-ipc
 rbw-json
 rbw-launcher-conformance
 rbw-launcher-core
+rbw-signerlink
 rbw-walletdir
 rustix
 signal-hook

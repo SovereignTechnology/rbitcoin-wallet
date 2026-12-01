@@ -7,7 +7,8 @@
 #   linux-raw-sys  the kernel's constants and structures for rustix, generated from its headers; rustix
 #                  makes the system calls itself on Linux and links no libc
 # The reasons of the others are in deps/rbw-keys.allow. `rbw-chainlink` is the questions to `rbw-chain` and the
-# checks of its answers; what talks to the node (`rbw-nodelink`, `rbw-http`) is not here.
+# checks of its answers; what talks to the node (`rbw-nodelink`, `rbw-http`) is not here. `rbw-signerlink` is the
+# questions to the launcher about the external signer.
 bitcoin-consensus-encoding
 bitcoin-internals
 bitcoin_hashes
@@ -25,6 +26,7 @@ rbw-rpc-model
 rbw-rpc-util
 rbw-script
 rbw-sign
+rbw-signerlink
 rbw-util
 rbw-worker
 rustix

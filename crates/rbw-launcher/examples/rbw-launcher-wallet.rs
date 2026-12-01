@@ -9,6 +9,7 @@
 //! * `broken`: it cannot be opened at startup.
 //! * `doomed`: `getwalletinfo` ends the process.
 //! * `paid's`: `getwalletinfo` says that two transactions came in.
+//! * `signer`: `getwalletinfo` asks the external signer for the descriptors of account 5, and answers with what came of it.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -20,6 +21,7 @@ use std::sync::{Condvar, Mutex};
 use rbw_ipc::{WalletPlace, WalletPurpose};
 use rbw_json::Value;
 use rbw_rpc_model::{RpcError, RpcErrorCode, method};
+use rbw_signerlink::{Fingerprint, Reply, Request, Signer};
 use rbw_walletproc::{Engine, Level, Setup, log_line, run};
 use rbw_worker::Call;
 
@@ -151,6 +153,23 @@ impl Engine for Played {
                     launcher.transaction(&"0e".repeat(32), Some((&"0f".repeat(32), 7)));
                     // What is no hash is not said.
                     launcher.transaction("$(touch owned)", None);
+                }
+                if self.name() == "signer" {
+                    let Some(signer) = &self.setup.signer else {
+                        return Err(refuse("no signer"));
+                    };
+                    let request = Request::GetDescriptors {
+                        fingerprint: Fingerprint::new(b"c0ffee0f").unwrap(),
+                        account: 5,
+                    };
+                    return match signer.ask(&request) {
+                        Ok(Reply::Line(line)) => Ok(line),
+                        Ok(Reply::Failed(text)) => {
+                            Err(RpcError::new(RpcErrorCode::WalletError, text))
+                        }
+                        Ok(Reply::Enumerated { .. }) => Err(refuse("another reply")),
+                        Err(error) => Err(refuse(&error.to_string())),
+                    };
                 }
                 Ok(self.info())
             }

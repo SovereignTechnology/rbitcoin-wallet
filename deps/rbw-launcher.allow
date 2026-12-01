@@ -10,6 +10,7 @@
 # linux-raw-sys         the Linux system call numbers and structures rustix calls with; pulled in by rustix
 # rbw-walletdir         names of wallets to folders, what is in the wallet directory, Core's refusals (LA-202); no SQLite
 # rbw-ipc               the control channel to the edge: frames, hello, edge_config (spec/07 section 10b)
+# rbw-signerlink        what rbw-util and the wallet processes ask of -signer, and the reply (spec/07 LA-121); nothing of it parses what a signer wrote
 # rustix                safe system calls: the POSIX fcntl lock on Core's `.lock` files, umask, the node's
 #                       parent-death signal and SIGTERM, a pipe read without blocking, getrandom(2) for the
 #                       cookie's password and the salt
@@ -29,6 +30,7 @@ rbw-ipc
 rbw-json
 rbw-launcher
 rbw-launcher-core
+rbw-signerlink
 rbw-walletdir
 rustix
 signal-hook

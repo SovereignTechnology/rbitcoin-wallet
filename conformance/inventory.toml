@@ -1763,7 +1763,7 @@ profile = "zmq-rpc"
 status = "skip"
 reason = "not-yet"
 gate = "G-a"
-note = "the front's own `help`; profile `zmq-rpc`: the listing has Core's Zmq category"
+note = "the front's own `help`; profile `zmq-rpc`: the listing has Core's Zmq and Signer categories"
 
 [[test]]
 name = "rpc_invalid_address_message.py"

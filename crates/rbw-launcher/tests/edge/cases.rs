@@ -2298,6 +2298,145 @@ fn a_call_that_opens_a_wallet_while_the_launcher_stops_is_finished() {
     assert_eq!(launcher.wallet_setting().as_deref(), Some(r#"["slow"]"#));
 }
 
+/// `-signer` (LA-121, LA-125): the launcher runs it for `rbw-util` and for the wallet processes, makes its command line, and
+/// keeps what it says to itself.
+#[test]
+fn the_signer_is_run_for_those_who_ask() {
+    let sandbox = Sandbox::new("signer");
+    let dir = sandbox.data();
+    let root = dir.to_str().unwrap();
+    let script = sandbox.script(
+        "signer",
+        &format!(
+            "printf '%s\\n' \"$#:$*\" >> '{root}/calls'\n\
+             if [ -e '{root}/fails' ]; then echo 'went wrong' >&2; echo more >&2; exit 3; fi\n\
+             case \"$*\" in\n\
+             *enumerate) echo '[{{\"fingerprint\":\"c0ffee01\",\"model\":\"m\"}}]'; echo ignored;;\n\
+             *) echo '{{\"told\":\"a-secret\"}}';;\n\
+             esac"
+        ),
+    );
+    let mut launcher = sandbox.start(&[]);
+    launcher.wait_ready();
+    assert_eq!(
+        launcher.root_call("enumeratesigners", "[]"),
+        wallet_error(-1, "Error: restart bitcoind with -signer=<cmd>")
+    );
+    launcher.root_call("createwallet", r#"["signer"]"#);
+    assert_eq!(
+        launcher.root_call("getwalletinfo", "[]"),
+        wallet_error(-4, "no signer")
+    );
+    launcher.stop().stopped_cleanly();
+
+    // Split as Core splits it: no shell, no quotes, and an empty word is one.
+    let command = format!("{}  'a \tb'", script.display());
+    let mut launcher = sandbox.start(&[&format!("-signer={command}")]);
+    launcher.wait_ready();
+    assert_eq!(
+        launcher.root_call("enumeratesigners", "[]"),
+        r#"{"signers":[{"fingerprint":"c0ffee01","name":"m"}]}"#
+    );
+    launcher.root_call("loadwallet", r#"["signer"]"#);
+    assert_eq!(
+        launcher.root_call("getwalletinfo", "[]"),
+        r#"{"told":"a-secret"}"#
+    );
+    assert_eq!(
+        read(&dir.join("calls")),
+        "5: 'a  b' enumerate\n\
+         11: 'a  b' --fingerprint c0ffee0f --chain regtest getdescriptors --account 5\n"
+    );
+    fs::write(dir.join("fails"), "").unwrap();
+    let failed = |code, shown: &str| {
+        let shown = format!("{}  'a \tb' {shown}", script.display()).replace('\t', " ");
+        let message =
+            format!("RunCommandParseJSON error: process({shown}) returned 3: went wrong\n");
+        wallet_error(code, &message).replace('\n', "\\n")
+    };
+    assert_eq!(
+        launcher.root_call("enumeratesigners", "[]"),
+        failed(-1, "enumerate")
+    );
+    assert_eq!(
+        launcher.root_call("getwalletinfo", "[]"),
+        failed(
+            -4,
+            "--fingerprint c0ffee0f --chain regtest getdescriptors --account 5"
+        )
+    );
+    launcher.stop().stopped_cleanly();
+    let log = launcher.log();
+    for text in ["a-secret", "went wrong", "c0ffee01", "c0ffee0f"] {
+        assert!(!log.contains(text), "{text}\n{log}");
+    }
+    // Where there is none.
+    let mut launcher = sandbox.start(&["-signer=/nowhere/signer"]);
+    launcher.wait_ready();
+    assert_eq!(
+        launcher.root_call("enumeratesigners", "[]"),
+        wallet_error(-1, "execve failed: No such file or directory (2)")
+    );
+    launcher.stop().stopped_cleanly();
+}
+
+/// A signer that never answers: the launcher gives it half a minute when it stops. Then the processes that wait for it end, and the
+/// callers are told.
+#[test]
+fn a_signer_that_never_ends_does_not_hold_up_the_stop() {
+    let sandbox = Sandbox::new("signer-hangs");
+    let dir = sandbox.data();
+    let root = dir.to_str().unwrap();
+    let script = sandbox.script(
+        "signer",
+        &format!("echo $$ >> '{root}/pids'\nexec sleep 1000"),
+    );
+    let mut launcher = sandbox.start(&[&format!("-signer={}", script.display())]);
+    launcher.wait_ready();
+    launcher.root_call("createwallet", r#"["signer"]"#);
+    let clients: Vec<_> = ["enumeratesigners", "getwalletinfo"]
+        .into_iter()
+        .map(|method| {
+            let (net, port) = (launcher.net.clone(), launcher.port);
+            std::thread::spawn(move || {
+                let (user, password) = cookie(&net);
+                call(port, (&user, &password), method)
+            })
+        })
+        .collect();
+    let pids: Vec<i32> = launcher.wait_for("the signer, twice", |_| {
+        let pids: Vec<i32> = read(&dir.join("pids"))
+            .lines()
+            .filter_map(|line| line.parse().ok())
+            .collect();
+        (pids.len() == 2).then_some(pids)
+    });
+    // Others are served meanwhile.
+    assert_eq!(launcher.root_call("listwallets", "[]"), r#"["signer"]"#);
+    let begun = Instant::now();
+    launcher.stop().stopped_cleanly();
+    let took = begun.elapsed();
+    assert!(
+        (Duration::from_secs(25)..Duration::from_secs(90)).contains(&took),
+        "{took:?}"
+    );
+    for client in clients {
+        let (status, body) = client.join().unwrap();
+        assert_eq!(status, 500);
+        assert!(
+            body.contains("External signer call ended because of shutdown"),
+            "{body}"
+        );
+    }
+    for pid in pids {
+        let deadline = Instant::now() + PATIENCE;
+        while is_process_of(pid, b"sleep\x001000\x00") {
+            assert!(Instant::now() < deadline, "the signer did not end");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
 /// A wallet process that cannot be started: the call fails, and nothing else does. A launcher that is killed takes its
 /// wallet processes along.
 #[test]
