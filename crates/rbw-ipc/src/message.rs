@@ -23,7 +23,7 @@ use crate::wire::{self, Fields, Obj, display_value, path_value};
 /// The version of this protocol: the frame, the set of messages and their fields. A change to any of
 /// them raises it. [`Message::Hello`] is the exception: its encoding never changes, so that two builds
 /// can always tell each other apart.
-pub const PROTOCOL_VERSION: u32 = 7;
+pub const PROTOCOL_VERSION: u32 = 8;
 
 /// Which program a process is (`docs/m0-plan.md` section 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -351,6 +351,8 @@ pub struct UtilConfig {
     /// `-txindex`: whether a transaction is found by its id alone when none of its outputs is unspent.
     /// The node finds it either way; Core does not without the option (`core:src/rpc/txoutproof.cpp:83-95`).
     pub tx_index: bool,
+    /// Whether `-signer` is set. The link to the launcher then follows the other two.
+    pub signer: bool,
 }
 
 /// Everything `rbw-chain` is told at start. It reads no option or environment variable, and no file but
@@ -440,7 +442,9 @@ pub enum Message {
     /// util right after [`Message::EdgeConfig`] and binds nothing before it has it; util gets the one
     /// to the edge right after [`Message::UtilConfig`], and then the one to chain; chain gets one for
     /// each process that asks it, at any time after [`Message::ChainConfig`]. A wallet process gets the one to chain
-    /// and then the one to the edge; the edge gets its end right after [`Message::WalletStarted`].
+    /// and then the one to the edge; the edge gets its end right after [`Message::WalletStarted`]. With `-signer`, util
+    /// and a wallet process get one more behind these, whose peer is the launcher: what is asked of the signer
+    /// (`spec/07` LA-121).
     WorkerLink {
         /// The program at the other end.
         peer: Role,
@@ -661,7 +665,8 @@ impl Message {
             Self::UtilConfig(config) => obj
                 .text("chain", config.chain.name())
                 .uint("threads", config.threads)
-                .flag("tx_index", config.tx_index),
+                .flag("tx_index", config.tx_index)
+                .flag("signer", config.signer),
             Self::ChainConfig(config) => obj
                 .text("chain", config.chain.name())
                 .put("node", node_link_value(&config.node)),
@@ -733,6 +738,7 @@ impl Message {
                 chain: f.parsed("chain", Chain::parse)?,
                 threads: f.uint("threads")?,
                 tx_index: f.flag("tx_index")?,
+                signer: f.flag("signer")?,
             }),
             "chain_config" => Self::ChainConfig(ChainConfig {
                 chain: f.parsed("chain", Chain::parse)?,

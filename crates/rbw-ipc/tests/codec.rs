@@ -123,6 +123,7 @@ fn full_util_config() -> UtilConfig {
         chain: Chain::Signet,
         threads: 16,
         tx_index: true,
+        signer: true,
     }
 }
 
@@ -154,6 +155,7 @@ fn samples() -> Vec<Message> {
             chain: Chain::Regtest,
             threads: 0,
             tx_index: false,
+            signer: false,
         }),
         chain_config(NodeLink::Unix {
             path: PathBuf::from("/run/rpc.sock"),
@@ -182,6 +184,8 @@ fn samples() -> Vec<Message> {
             allow_network_fs: true,
             force_journal: false,
             threads: 16,
+            signer: true,
+            signer_any_transaction: true,
             options: vec![WalletOption {
                 name: "-fallbackfee".into(),
                 value: b"0.0002".to_vec(),
@@ -204,6 +208,8 @@ fn samples() -> Vec<Message> {
             allow_network_fs: false,
             force_journal: true,
             threads: 1,
+            signer: false,
+            signer_any_transaction: false,
             options: Vec::new(),
             deprecated_rpc: Vec::new(),
             log: Vec::new(),
@@ -223,6 +229,8 @@ fn samples() -> Vec<Message> {
             allow_network_fs: false,
             force_journal: false,
             threads: 1,
+            signer: true,
+            signer_any_transaction: false,
             options: Vec::new(),
             deprecated_rpc: Vec::new(),
             log: Vec::new(),
@@ -382,11 +390,11 @@ fn the_bytes_are_the_documented_ones() {
     let hello = Message::Hello(Hello::new(Role::Edge, "b1"));
     assert_eq!(
         hello.encode().unwrap(),
-        frame(br#"{"type":"hello","protocol":4,"role":"edge","build":"b1"}"#)
+        frame(br#"{"type":"hello","protocol":8,"role":"edge","build":"b1"}"#)
     );
     assert_eq!(
         Message::UtilConfig(full_util_config()).encode().unwrap(),
-        frame(br#"{"type":"util_config","chain":"signet","threads":16,"tx_index":true}"#)
+        frame(br#"{"type":"util_config","chain":"signet","threads":16,"tx_index":true,"signer":true}"#)
     );
     assert_eq!(
         chain_config(NodeLink::Unix {
@@ -647,16 +655,20 @@ fn a_missing_field_is_refused() {
     );
     for (payload, name) in [
         (
-            r#"{"type":"util_config","threads":1,"tx_index":true}"#,
+            r#"{"type":"util_config","threads":1,"tx_index":true,"signer":true}"#,
             "chain",
         ),
         (
-            r#"{"type":"util_config","chain":"main","tx_index":true}"#,
+            r#"{"type":"util_config","chain":"main","tx_index":true,"signer":true}"#,
             "threads",
         ),
         (
-            r#"{"type":"util_config","chain":"main","threads":1}"#,
+            r#"{"type":"util_config","chain":"main","threads":1,"signer":true}"#,
             "tx_index",
+        ),
+        (
+            r#"{"type":"util_config","chain":"main","threads":1,"tx_index":true}"#,
+            "signer",
         ),
         (
             r#"{"type":"chain_config","node":{"kind":"unix","path":"2f"}}"#,
@@ -763,16 +775,20 @@ fn a_mistyped_field_is_refused() {
         (r#"{"type":"warning","text":{"text":"x"}}"#, "text"),
         (r#"{"type":"worker_link","peer":4}"#, "peer"),
         (
-            r#"{"type":"util_config","chain":1,"threads":1,"tx_index":true}"#,
+            r#"{"type":"util_config","chain":1,"threads":1,"tx_index":true,"signer":true}"#,
             "chain",
         ),
         (
-            r#"{"type":"util_config","chain":"main","threads":"1","tx_index":true}"#,
+            r#"{"type":"util_config","chain":"main","threads":"1","tx_index":true,"signer":true}"#,
             "threads",
         ),
         (
-            r#"{"type":"util_config","chain":"main","threads":1,"tx_index":1}"#,
+            r#"{"type":"util_config","chain":"main","threads":1,"tx_index":1,"signer":true}"#,
             "tx_index",
+        ),
+        (
+            r#"{"type":"util_config","chain":"main","threads":1,"tx_index":true,"signer":"a"}"#,
+            "signer",
         ),
         (
             r#"{"type":"chain_config","chain":"main","node":"2f"}"#,

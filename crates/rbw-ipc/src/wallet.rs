@@ -140,6 +140,11 @@ pub struct WalletConfig {
     pub force_journal: bool,
     /// How many calls run at once: the edge's `-rpcthreads`.
     pub threads: u32,
+    /// Whether `-signer` is set. The link to the launcher then follows the other two.
+    pub signer: bool,
+    /// Whether what the signer returns is taken for another transaction than it was sent (`spec/06` SE-033). Only the
+    /// conformance build says so.
+    pub signer_any_transaction: bool,
     /// The wallet options that are set, and those of the node the wallet reads.
     pub options: Vec<WalletOption>,
     /// `-deprecatedrpc`.
@@ -181,6 +186,8 @@ pub(crate) fn wallet_config_fields(obj: Obj, config: &WalletConfig) -> Obj {
         .flag("allow_network_fs", config.allow_network_fs)
         .flag("force_journal", config.force_journal)
         .uint("threads", config.threads)
+        .flag("signer", config.signer)
+        .flag("signer_any_transaction", config.signer_any_transaction)
         .list("options", &config.options, |option| {
             Obj::new()
                 .text("name", &option.name)
@@ -224,6 +231,8 @@ pub(crate) fn read_wallet_config(f: &mut Fields<'_>) -> Result<WalletConfig, Dec
         allow_network_fs: f.flag("allow_network_fs")?,
         force_journal: f.flag("force_journal")?,
         threads: f.uint("threads")?,
+        signer: f.flag("signer")?,
+        signer_any_transaction: f.flag("signer_any_transaction")?,
         options: f.list("options", |value, field| {
             let mut o = Fields::new(value, field)?;
             let option = WalletOption {
