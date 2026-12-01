@@ -1,0 +1,19 @@
+[package]
+name = "rbw-wallet"
+description = "Bitcoin Core's wallet, ported: CWallet and its RPCs, without sockets, processes or threads"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Text of amounts, numbers and options as Core reads them.
+rbw-coreutil.workspace = true
+# Keys, addresses, scripts, transactions.
+rbw-keys.workspace = true
+# The wallet file.
+rbw-walletdb.workspace = true

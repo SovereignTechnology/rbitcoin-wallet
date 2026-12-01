@@ -1,0 +1,312 @@
+//! What the wallet asks of the chain, and what the chain tells it: the part of `interfaces::Chain`
+//! (`core:src/interfaces/chain.h`) that `CWallet` and its RPCs call, as `spec/04a` has it.
+//!
+//! `rbw-walletd` answers it from the node; the tests from a played chain. Core's chain is in the same process and always
+//! answers. Ours can be away, so every question can fail with a [`ChainError`].
+//!
+//! # Locks
+//!
+//! A question is asked with the wallet's lock held, except [`Chain::wait_for_notifications_if_tip_changed`] (Core asserts
+//! the lock is not held, `core:src/wallet/wallet.cpp:1653`). An implementation never calls back into the wallet from
+//! another method than that one.
+
+use std::collections::BTreeSet;
+use std::fmt;
+
+use rbw_keys::transaction::OutPoint;
+use rbw_keys::{Transaction, TxOut, Txid};
+use rbw_walletdb::records::Locator;
+use rbw_walletdb::wallet_tx::BlockHash;
+
+/// `TIMESTAMP_WINDOW` (`core:src/chain.h:29`, `:37`): how far a block's time can be from the time of its transactions.
+pub const TIMESTAMP_WINDOW: i64 = 2 * 60 * 60;
+
+/// The chain did not answer. The text is for the caller of the RPC, with code -28 (`spec/04a` CC-306).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChainError(pub String);
+
+impl fmt::Display for ChainError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ChainError {}
+
+/// What is known of a block: `FoundBlock` (`core:src/interfaces/chain.h:51-76`), with what is filled by
+/// `core:src/node/interfaces.cpp:449-466`. The locator and the block itself are asked for on their own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundBlock {
+    /// The block's hash.
+    pub hash: BlockHash,
+    /// Its height.
+    pub height: i32,
+    /// Its time.
+    pub time: i64,
+    /// The greatest time among it and its ancestors.
+    pub max_time: i64,
+    /// The median time past.
+    pub mtp_time: i64,
+    /// It is in the active chain.
+    pub in_active_chain: bool,
+    /// The next block of the active chain, when it is in it and not the tip.
+    pub next: Option<BlockHash>,
+}
+
+/// `findCommonAncestor`'s answer (`core:src/node/interfaces.cpp:633-645`). It finds what it finds: a missing ancestor does not
+/// hide the blocks.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CommonAncestor {
+    /// The last common ancestor.
+    pub ancestor: Option<FoundBlock>,
+    /// The first block.
+    pub block1: Option<FoundBlock>,
+    /// The second block.
+    pub block2: Option<FoundBlock>,
+}
+
+/// `interfaces::BlockInfo` (`core:src/kernel/chain.h:20-33`), as far as the wallet reads it.
+#[derive(Clone)]
+pub struct BlockInfo<'a> {
+    /// The block's hash.
+    pub hash: BlockHash,
+    /// Its parent's; `None` for the genesis block.
+    pub prev_hash: Option<BlockHash>,
+    /// Its height.
+    pub height: i32,
+    /// Its transactions. Core asserts that they are there.
+    pub transactions: &'a [Transaction],
+    /// The greatest time among it and its ancestors.
+    pub chain_time_max: i64,
+}
+
+impl fmt::Debug for BlockInfo<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BlockInfo")
+            .field("height", &self.height)
+            .finish_non_exhaustive()
+    }
+}
+
+/// `MemPoolRemovalReason` (`core:src/kernel/mempool_removal_reason.h:13-20`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemovalReason {
+    /// Expired from the mempool.
+    Expiry,
+    /// Removed to keep the mempool's size.
+    SizeLimit,
+    /// Removed for a reorganization.
+    Reorg,
+    /// Removed for a block.
+    Block,
+    /// Removed for conflict with a transaction of a block.
+    Conflict,
+    /// Removed for a replacement.
+    Replaced,
+}
+
+/// `node::TxBroadcast` (`core:src/node/types.h:35-43`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TxBroadcast {
+    /// Into the mempool and to all peers.
+    MempoolAndBroadcastToAll,
+    /// Into the mempool and to nobody.
+    MempoolNoBroadcast,
+    /// Not into the mempool, and to a few peers on privacy networks.
+    NoMempoolPrivateBroadcast,
+}
+
+/// `RBFTransactionState` (`core:src/policy/rbf.h:29-36`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RbfState {
+    /// It does not signal and is not in the mempool.
+    Unknown,
+    /// It or an ancestor in the mempool signals.
+    ReplaceableBip125,
+    /// Neither does.
+    Final,
+}
+
+/// What `getTransactionAncestry` answers (`core:src/node/interfaces.cpp:698-703`): zeros for what is not in the mempool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Ancestry {
+    /// How many ancestors, itself among them.
+    pub ancestors: u64,
+    /// How many transactions its cluster has.
+    pub cluster_count: u64,
+    /// The virtual size of the ancestors.
+    pub ancestor_size: u64,
+    /// Their fees, with deltas.
+    pub ancestor_fees: i64,
+}
+
+/// An output of the chain or the mempool: `Coin` (`core:src/coins.h`), as far as `findCoins` is used for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Coin {
+    /// The output.
+    pub out: TxOut,
+    /// The height of its block; `MEMPOOL_HEIGHT`, 0x7fffffff, for an output of the mempool.
+    pub height: u32,
+    /// It is a coinbase's.
+    pub coinbase: bool,
+}
+
+/// `interfaces::Chain`, as far as it is called here. `spec/04a` section 1 says how each answer is made.
+pub trait Chain: Send + Sync {
+    /// `getHeight`: the height of the tip; `None` without a block.
+    fn height(&self) -> Result<Option<i32>, ChainError>;
+
+    /// `getBlockHash`: the block of the active chain at a height. Core asserts that there is one.
+    fn block_hash(&self, height: i32) -> Result<Option<BlockHash>, ChainError>;
+
+    /// `haveBlockOnDisk`.
+    fn have_block_on_disk(&self, height: i32) -> Result<bool, ChainError>;
+
+    /// `findLocatorFork`: the height of the first block of the locator that is in the active chain, else the genesis block's
+    /// (`core:src/validation.cpp`, `FindForkInGlobalIndex`); `None` without a block.
+    fn find_locator_fork(&self, locator: &Locator) -> Result<Option<i32>, ChainError>;
+
+    /// `hasBlockFilterIndex` for the basic filters.
+    fn has_block_filter_index(&self) -> Result<bool, ChainError>;
+
+    /// `blockFilterMatchesAny`: `None` when there is no filter of that block.
+    fn block_filter_matches_any(
+        &self,
+        block: &BlockHash,
+        scripts: &BTreeSet<Vec<u8>>,
+    ) -> Result<Option<bool>, ChainError>;
+
+    /// `findBlock`.
+    fn find_block(&self, hash: &BlockHash) -> Result<Option<FoundBlock>, ChainError>;
+
+    /// `findBlock` for `FoundBlock::locator`.
+    fn locator(&self, hash: &BlockHash) -> Result<Option<Locator>, ChainError>;
+
+    /// `findBlock` for `FoundBlock::data`: the transactions of a block; `None` when the block is not known or cannot be read.
+    fn block(&self, hash: &BlockHash) -> Result<Option<Vec<Transaction>>, ChainError>;
+
+    /// `findFirstBlockWithTimeAndHeight`: the first block of the active chain whose `max_time` and height are at least these.
+    fn find_first_block_with_time_and_height(
+        &self,
+        min_time: i64,
+        min_height: i32,
+    ) -> Result<Option<FoundBlock>, ChainError>;
+
+    /// `findAncestorByHeight`.
+    fn find_ancestor_by_height(
+        &self,
+        block: &BlockHash,
+        height: i32,
+    ) -> Result<Option<FoundBlock>, ChainError>;
+
+    /// `findAncestorByHash`.
+    fn find_ancestor_by_hash(
+        &self,
+        block: &BlockHash,
+        ancestor: &BlockHash,
+    ) -> Result<Option<FoundBlock>, ChainError>;
+
+    /// `findCommonAncestor`.
+    fn find_common_ancestor(
+        &self,
+        block1: &BlockHash,
+        block2: &BlockHash,
+    ) -> Result<CommonAncestor, ChainError>;
+
+    /// `findCoins`: each output in its place, `None` for one that is not known or is spent.
+    fn find_coins(&self, outputs: &[OutPoint]) -> Result<Vec<Option<Coin>>, ChainError>;
+
+    /// `guessVerificationProgress`. Only fractions of it are used, so it may count blocks (`spec/04a` CC-108).
+    fn guess_verification_progress(&self, block: &BlockHash) -> Result<f64, ChainError>;
+
+    /// `hasBlocks`: every block of this chain between the heights has its data.
+    fn has_blocks(
+        &self,
+        block: &BlockHash,
+        min_height: i32,
+        max_height: Option<i32>,
+    ) -> Result<bool, ChainError>;
+
+    /// `isRBFOptIn`.
+    fn is_rbf_opt_in(&self, tx: &Transaction) -> Result<RbfState, ChainError>;
+
+    /// `isInMempool`.
+    fn is_in_mempool(&self, txid: &Txid) -> Result<bool, ChainError>;
+
+    /// `hasDescendantsInMempool`.
+    fn has_descendants_in_mempool(&self, txid: &Txid) -> Result<bool, ChainError>;
+
+    /// `broadcastTransaction`: the answer is whether the mempool took it, and if not, why.
+    fn broadcast_transaction(
+        &self,
+        tx: &Transaction,
+        max_tx_fee: i64,
+        broadcast: TxBroadcast,
+    ) -> Result<Result<(), String>, ChainError>;
+
+    /// `getTransactionAncestry`.
+    fn transaction_ancestry(&self, txid: &Txid) -> Result<Ancestry, ChainError>;
+
+    /// `relayMinFee`, in satoshis per 1000 virtual bytes.
+    fn relay_min_fee(&self) -> Result<i64, ChainError>;
+
+    /// `havePruned`.
+    fn have_pruned(&self) -> Result<bool, ChainError>;
+
+    /// `getPruneHeight`.
+    fn prune_height(&self) -> Result<Option<i32>, ChainError>;
+
+    /// `isReadyToBroadcast`.
+    fn is_ready_to_broadcast(&self) -> Result<bool, ChainError>;
+
+    /// `isInitialBlockDownload`.
+    fn is_initial_block_download(&self) -> Result<bool, ChainError>;
+
+    /// `shutdownRequested`: of the wallet's process.
+    fn shutdown_requested(&self) -> bool;
+
+    /// `initMessage`.
+    fn init_message(&self, message: &str);
+
+    /// `showProgress`.
+    fn show_progress(&self, title: &str, progress: i32) {
+        let _ = (title, progress);
+    }
+
+    /// `handleNotifications`: from now on every change of the chain and the mempool becomes a call of the wallet's. Calls wait
+    /// until the wallet's lock is free.
+    fn handle_notifications(&self) -> Result<(), ChainError>;
+
+    /// The end of it: `Handler::disconnect`.
+    fn stop_notifications(&self);
+
+    /// `waitForNotificationsIfTipChanged`: returns when the wallet was told everything up to the tip of now, unless the tip is
+    /// `old_tip`.
+    fn wait_for_notifications_if_tip_changed(&self, old_tip: &BlockHash) -> Result<(), ChainError>;
+
+    /// `requestMempoolTransactions`: gives every transaction of the mempool to `deliver`.
+    fn request_mempool_transactions(
+        &self,
+        deliver: &mut dyn FnMut(&Transaction),
+    ) -> Result<(), ChainError>;
+
+    /// `hasAssumedValidChain`. The node has no snapshots (`spec/04a` CC-119).
+    fn has_assumed_valid_chain(&self) -> Result<bool, ChainError> {
+        Ok(false)
+    }
+}
+
+/// What the wallet takes from its process: clocks, random bytes, and the command of `-walletnotify`.
+pub trait Host: Send + Sync {
+    /// `GetTime`, the mockable clock, in seconds (`spec/04a` CC-701).
+    fn time(&self) -> i64;
+
+    /// The steady clock, from any beginning, in milliseconds.
+    fn steady_millis(&self) -> u64;
+
+    /// Fills `out` with random bytes for keys (`GetStrongRandBytes`).
+    fn random(&self, out: &mut [u8]);
+
+    /// Runs a command of `-walletnotify` in a shell, and does not wait for it (`core:src/wallet/wallet.cpp:1179-1197`).
+    fn run_command(&self, command: String);
+}
