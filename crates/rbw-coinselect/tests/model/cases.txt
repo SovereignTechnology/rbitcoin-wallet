@@ -1,0 +1,855 @@
+shuffle 0: order cbf29ce484222325 next 903df1a0ade0b876
+shuffle 1: order af63bd4c8601b7df next 903df1a0ade0b876
+shuffle 2: order 08328707b4eb6e3a next 28bd8653e56a5d40
+shuffle 3: order ea9ca21875dc49e4 next 28bd8653e56a5d40
+shuffle 4: order 95c44a904f218d75 next 1aed8da0b819d2bd
+shuffle 5: order 9173790bf8bca04d next 1aed8da0b819d2bd
+shuffle 6: order 6ac75caf126a4a82 next c70d778bccef36a8
+shuffle 7: order c56cb2b546b466c6 next c70d778bccef36a8
+shuffle 8: order 644ca0a916a62287 next 8d4857517c5941da
+shuffle 9: order 792c9e1cd9a4054d next 8d4857517c5941da
+shuffle 10: order 90ea68fdad7a1548 next 374ad8b83fe02477
+shuffle 11: order e1838c46be43a710 next 374ad8b83fe02477
+shuffle 12: order de43345d39958601 next 1ca11815f4b8436a
+shuffle 13: order 331c44e04a916b51 next 1ca11815f4b8436a
+shuffle 14: order e982048c7045e1ac next 8665eeb269b687c3
+shuffle 15: order b6e6032056343b6a next 8665eeb269b687c3
+shuffle 16: order f82adaee3a6a5749 next 7a385155bee7079f
+shuffle 17: order 8452a8e54801f45b next 7a385155bee7079f
+shuffle 18: order af1b472e7307b7b0 next 0d082d737c97ba98
+shuffle 19: order d50fd281af2c9bcc next 0d082d737c97ba98
+shuffle 20: order d8799a8b7aba0697 next 6965e348a0290fcb
+shuffle 21: order 5bab73aa8cd31707 next 6965e348a0290fcb
+shuffle 22: order c8c5ebae3a7c0a74 next ed7aee323e53c612
+shuffle 23: order 5680672a0d81176a next ed7aee323e53c612
+shuffle 24: order f56b3847ae38fbef next 434ee69c7621b729
+shuffle 25: order 3f5c8e81978f2d7d next 434ee69c7621b729
+shuffle 26: order f6d0a7b05367f6e0 next d539d874b03371d5
+shuffle 27: order 6f545f21c46d19bc next d539d874b03371d5
+shuffle 28: order b9979297b9551bff next 45fb0a51281fed31
+shuffle 29: order e3ed529127d71c61 next 45fb0a51281fed31
+shuffle 30: order c5dc3afe032d96b0 next 6f4d794b1f0ae1ac
+shuffle 31: order 85afc41663886106 next 6f4d794b1f0ae1ac
+shuffle 32: order ca1b7b4d31b5604d next e16c2663e6a0092d
+shuffle 33: order 3f03f464c20dd625 next e16c2663e6a0092d
+shuffle 34: order 3077d1d71a6cd924 next 75a0681908d17eae
+shuffle 35: order f70038c56c47cb42 next 75a0681908d17eae
+shuffle 36: order 81382bfb0d7e8363 next c662d37b998e718e
+shuffle 37: order e957eb02bf894d3d next c662d37b998e718e
+shuffle 38: order e13031ea472ea008 next 5db3a0a93446c3b0
+shuffle 39: order 40021e6ed743dc50 next 5db3a0a93446c3b0
+shuffle 1000: order 86c6f6e19531d083 next 26ff75a1c6a79c0d
+sort 0: order 470dcc497a75b97c
+sort 1: order d79928947e974f17
+sort 2: order c94c69e52dd51a0c
+sort 3: order 00c39ecbf8e1ee8f
+sort 4: order fb212b25083671d6
+sort 5: order 48c54e90e6ecf769
+sort 6: order dae211cff9b9e7e7
+sort 7: order 4409790b6a368d64
+sort 8: order d9db71a1381cae60
+sort 9: order d81c4d4791c0c0e3
+sort 10: order 1d8b9182cc81cca3
+sort 11: order 781614fa749d91e5
+sort 12: order 847efa3bce80c05b
+sort 13: order 8543808eeaca8f1a
+sort 14: order e065684597050dc0
+sort 15: order 0238e90f51489f02
+sort 16: order 294dabbb98145534
+sort 17: order 2afd231cae30e7e2
+sort 18: order f1f7fc2d88ad337b
+sort 19: order 6c63d02b3313948d
+sort 20: order 3a225e18b45aa789
+sort 21: order 03bafcc09c12f66f
+sort 22: order d8196b7474b7a779
+sort 23: order 189d04f021cedca4
+sort 24: order 460b3de058590f13
+sort 25: order dc36716caa36e4e5
+sort 26: order 9293677627d1ed3a
+sort 27: order fccc0223b1ced136
+sort 28: order 5600eb231eca2484
+sort 29: order c3757b5eda985c61
+sort 30: order 7f80833cd5aeebd9
+sort 31: order 8212660608d97a8e
+sort 32: order e28542018040bfb8
+sort 33: order fa655055e2b46ac9
+sort 34: order 6a86c0a685b8d5c1
+sort 35: order 3375b5dccd009608
+sort 36: order ba90f8704a0e1475
+sort 37: order 0d754d8b22e0c2e3
+sort 38: order d6492e471e901fea
+sort 39: order bb671eee8394b0bb
+sort 40: order 7979dd5774d53d69
+sort 41: order c2d049bc929e3901
+sort 42: order dc405e5a31b3e07f
+sort 43: order c60029bcec087de6
+sort 44: order aad52d1227d82122
+sort 45: order 3d82ff26b2462bb0
+sort 46: order f29401eae9a2e7c5
+sort 47: order eae749524fdc802e
+sort 48: order e97d6477838d99ba
+sort 49: order 01a439b68d21fddf
+sort 50: order c6f177dbd59b9d76
+sort 51: order ef8bd122238aec45
+sort 52: order be9a86956665ff56
+sort 53: order 30863b579864441e
+sort 54: order fdec7be50f69eaa5
+sort 55: order 459e94cfa1fef928
+sort 56: order 089fddbf8a8e563d
+sort 57: order ad271e7e2190b276
+sort 58: order b41d8ad1ac71769f
+sort 59: order 8699a3e04a66ccc5
+sort 60: order 7b33aaf17bbe2959
+sort 61: order 3368d81a2e086eb7
+sort 62: order 6a8b923c795d0f5e
+sort 63: order fad56757659c5aa3
+sort 64: order c39d371f483e152a
+sort 65: order 830f2a69f2ecf06e
+sort 66: order 8bd777c021c63135
+sort 67: order 57a389b472aee419
+sort 68: order c9bcebcd7040756d
+sort 69: order b80a88dc7418b9f3
+sort 70: order fe5f61750de11b2e
+sort 71: order e2bd064d6b0e0dfe
+sort 72: order bba56790a011b530
+sort 73: order 9aff65275c95afc6
+sort 74: order b2eef012643b34aa
+sort 75: order da7e178522254885
+sort 76: order 9fe061e557fa43eb
+sort 77: order 220093416ca93676
+sort 78: order 72e0763dfef97f8b
+sort 79: order 4e3d4b40c81e783e
+sort 80: order a6b8bb7267c6f06f
+sort 81: order cfe18216f0de577e
+sort 82: order 314bae1ac90504d7
+sort 83: order 7f5589273c85400e
+sort 84: order e0034584a00369a8
+sort 85: order cbbd3073a9428546
+sort 86: order ad289e918d10e6a0
+sort 87: order 6eddf4e4628d0114
+sort 88: order d14aa36dc568c8ac
+sort 89: order 4f457957e5473f17
+sort 90: order 4c5de13a34e27b37
+sort 91: order 6f90479c72e40839
+sort 92: order 56696a01b3cbc5fc
+sort 93: order 7e6de48b76b2fe7d
+sort 94: order 3b9618b3e8cee001
+sort 95: order 111db70c9588fb91
+sort 96: order 9c1f58a64f715be2
+sort 97: order 539e8931afa646ec
+sort 98: order dd28a76abf481c14
+sort 99: order 1c21c2054901f865
+sort 100: order f36685fbc33ce617
+sort 101: order c143b94c50d5f0d1
+sort 102: order 2035f7c6ace81044
+sort 103: order 8dc84ddfb75fd39e
+sort 104: order 79ffbe20cbc46885
+sort 105: order 45cdf385660a39f8
+sort 106: order d942a3b99b206486
+sort 107: order 48be87dccd8a5fe4
+sort 108: order 85f3da8558ef8ac8
+sort 109: order 0e27cc3f5a91139c
+sort 110: order ca473a9a1f1d32ef
+sort 111: order f59181b3d3d37864
+sort 112: order 26987150962b75e5
+sort 113: order cd41ff34c54ab31e
+sort 114: order ec50cda96ac325ed
+sort 115: order cd166d6087279f23
+sort 116: order dbd6d6aede158c44
+sort 117: order 0a9464c2ca36432a
+sort 118: order 591acf3cdae82882
+sort 119: order 1165b4d2a8045f4f
+sort 120: order 7aad489e5db90ae8
+sort 121: order a7d5fcf09463f1b1
+sort 122: order 0131645ba0259b98
+sort 123: order 0fa1ba6789a73c34
+sort 124: order d417267d7d39dab2
+sort 125: order abbb2cb07e9b1dd3
+sort 126: order ecc0358a6092acea
+sort 127: order 69928e58339bc605
+sort 128: order bb8e1bc4b8942282
+sort 129: order 1429ff8df97a57ba
+sort 130: order 9016912aa2e68d3e
+sort 131: order ea3229bf12bd7767
+sort 132: order be97e276b83b2eca
+sort 133: order 16cd7a4ae79c13fd
+sort 134: order 01a439b68d21fddf
+sort 135: order 722f176279da2bd2
+sort 136: order 91991ead7e8a8ad7
+sort 137: order 7f2a9f329a30615c
+sort 138: order a024a01feb587aaa
+sort 139: order 6ae43732c032abf5
+sort 140: order 2934403555488aba
+sort 141: order 1c9c4e63c7ec369e
+sort 142: order d1048ae33c11e1ed
+sort 143: order 42e1daf77f79bb6a
+sort 144: order a0eba075492534b4
+sort 145: order 0455370888c2e9cc
+sort 146: order 7661afe1cde337c5
+sort 147: order 0cfa68a586d3d17e
+sort 148: order c6ec04dad7d524bf
+sort 149: order a65ef3ae1dc455d8
+sort 150: order 8f7cbd64c8c8f730
+sort 151: order e67ffc0d40878459
+sort 152: order 42d690f131f4b881
+sort 153: order 11d9d44a609f2153
+sort 154: order c3672e5a41722637
+sort 155: order 8c3f3a72574f6168
+sort 156: order 5d014204aa0e293d
+sort 157: order 9493e63c38f8355b
+sort 158: order 5ef45b03c146cb1d
+sort 159: order ca6cb233f300698e
+sort 160: order b976efa9aee5ec90
+sort 161: order 51a8a69f2bb03637
+sort 162: order af63bd4c8601b7df
+sort 163: order 65083ce24bb24a0b
+sort 164: order 3ee1fcd083a32a98
+sort 165: order 8aa3dfbbd8a156c1
+sort 166: order baf47b1ac56ae458
+sort 167: order 3c3a144bbf0374ed
+sort 168: order 0769588b6b5b4217
+sort 169: order c20771acf3490705
+sort 170: order ad5fb9ef5819d542
+sort 171: order 0bbe9eabb7ddfbf8
+sort 172: order 435c93b877d9a8e1
+sort 173: order 1517e5afa6c9d865
+sort 174: order a83c0a05d2dbd5e2
+sort 175: order 59eec38bdf42f2a2
+sort 176: order 416fa790bfd96a02
+sort 177: order 477e31cae63d0682
+sort 178: order 52e8c4b87660a796
+sort 179: order 777a02694dbe8000
+sort 180: order 24b4e81ec87a7435
+sort 181: order a62809ff65cadfb8
+sort 182: order f5cb75549b213aeb
+sort 183: order 4315b667e041a74e
+sort 184: order ed740f9fe42da3d1
+sort 185: order ec424f000edf803b
+sort 186: order 577bb656e48ab9d1
+sort 187: order 9c831d72f7f27437
+sort 188: order 1517e5afa6c9d865
+sort 189: order 438fc010964c90e0
+sort 190: order 34a182b8fd5904c6
+sort 191: order ac4bf3cc0983713e
+sort 192: order 1530de3e6eeaac5c
+sort 193: order 2aa6b90d0a6bedf6
+sort 194: order d14aa36dc568c8ac
+sort 195: order b5b4ad40508cd4ee
+sort 196: order 0ea6e0d69e999eb4
+sort 197: order 5d36311c2f8aa44b
+sort 198: order 01a439b68d21fddf
+sort 199: order a5ade56306286cc2
+keys 64: 46,1,53,3,61,5,51,7,57,9,49,11,64,13,47,15,55,17,45,19,59,21,24,23,62,60,58,56,54,52,50,48,0,2,4,6,8,10,12,14,16,18,20,22,44,41,42,39,40,37,38,35,36,33,34,31,32,29,30,27,28,25,26,43 order 9192d8f243bebde9
+keys 200: 81,0,62,1,90,2,61,3,80,4,60,5,97,6,59,7,79,8,58,9,89,10,57,11,78,12,14,13,99,98,97,96,95,94,93,92,91,90,89,88,87,86,85,84,83,82,81,80,79,78,77,76,75,74,73,72,71,70,69,68,67,66,65,64,63,62,61,60,59,58,94,77,88,76,98,75,87,74,93,73,86,72,96,71,85,70,92,69,84,68,100,67,83,66,91,65,82,64,95,63,0,1,2,3,4,5,6,7,8,9,10,11,12,13,57,55,56,54,55,53,54,52,53,51,52,50,51,49,50,48,49,47,48,46,47,45,46,44,45,43,44,42,43,41,42,40,41,39,40,38,39,37,38,36,37,35,36,34,35,33,34,32,33,31,32,30,31,29,30,28,29,27,28,26,27,25,26,24,25,23,24,22,23,21,22,20,21,19,20,18,19,17,18,16,17,15,16,14,15,56 order 58885b5b24dcc52b
+keys 300: 142,0,89,1,119,2,88,3,134,4,87,5,118,6,86,7,150,8,85,9,117,10,84,11,133,12,83,13,116,14,16,15,149,148,147,146,145,144,143,142,141,140,139,138,137,136,135,134,133,132,131,130,129,128,127,126,125,124,123,122,121,120,119,118,117,116,115,114,113,112,111,110,109,108,107,106,105,104,103,102,101,100,99,98,97,96,95,94,93,92,91,90,89,88,87,86,85,84,141,115,132,114,145,113,131,112,140,111,130,110,147,109,129,108,139,107,128,106,144,105,127,104,138,103,126,102,148,101,125,100,137,99,124,98,143,97,123,96,136,95,122,94,146,93,121,92,135,91,120,90,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,83,81,82,80,81,79,80,78,79,77,78,76,77,75,76,74,75,73,74,72,73,71,72,70,71,69,70,68,69,67,68,66,67,65,66,64,65,63,64,62,63,61,62,60,61,59,60,58,59,57,58,56,57,55,56,54,55,53,54,52,53,51,52,50,51,49,50,48,49,47,48,46,47,45,46,44,45,43,44,42,43,41,42,40,41,39,40,38,39,37,38,36,37,35,36,34,35,33,34,32,33,31,32,30,31,29,30,28,29,27,28,26,27,25,26,24,25,23,24,22,23,21,22,20,21,19,20,18,19,17,18,16,17,82 order 8c2218ac600f75af
+change 0: 50300,50300,50300 next 437d1ea60df1719d
+change 1: 50300,50300,50300 next 7377a10a58ec6e34
+change 24999: 50300,50300,50300 next 7c619ab3756c4f3c
+change 25000: 50300,50300,50300 next eea840579e2d59ee
+change 25001: 50300,50300,50301 next 819523a74230cdbf
+change 25002: 50303,50300,50302 next bf3e91b20f908522
+change 40000: 67370,58310,70756 next 8cc1e311cecaf2cf
+change 499999: 732870,557012,409997 next 6cf20c5f0904d126
+change 500000: 573003,898709,635248 next fd16718f1a0b36f7
+change 500001: 966517,436702,329046 next 890993f448188c6d
+change 123456789: 360905,491228,318423 next b475133e39c54d19
+bnb 0: 0,1,3,5,10,13,14,18,21,33 weight 6476 tries 100000 done 0 order 0fb710b4e2ea4b56 next 3c3c268b2170e4d2
+bnb 1: weight order 0776b02dd48bc9a2 next c2c0398b0621e9e8
+bnb 2: 3,7,11,13,14 weight 20 tries 112 done 1 order 21be498ad05571cb next 67b5aba67d53ff53
+bnb 3: weight order 08328707b4eb6e3a next 42cd4666c111f7f9
+bnb 4: 0,1,5,7,8,9,10,12,13,14,15,17,18,19,20,21,23,24,25,26,28,29 weight 19324 tries 100000 done 0 order 7175385794a2b168 next 570070b14d8680f9
+bnb 5: weight order 7b4f896f7bad2c8d next 8ec4e3d1ed7d9ba2
+bnb 6: weight order 3b17fd567aa32e98 next 6193251bbabd9573
+bnb 7: weight order 69f67146f7f2b589 next 85ca7cae920a2020
+bnb 8: 0,1,2,3,5,6,7,8,9,11,12,13,14,15 weight 9848 tries 194 done 1 order a149cb38e6f19b3f next f1342ef3701a7d87
+bnb 9: none order 2b14ff2f2a975676 next 07f0e31d80c6203e
+bnb 10: 0,3,4,5,11,12,13,14,15,17,24,25,26 weight 52 tries 554 done 1 order a512406ebed371bd next 8079cf1e5c33dc75
+bnb 11: 0,1 weight 1136 tries 6 done 1 order b404ff0c0c4b449d next 0b8cce9e1c0a5467
+bnb 12: 0,1,3,4,6,8,9 weight 52 tries 93 done 1 order 2d05505cc805b196 next d26f600fef96bda9
+bnb 13: weight order ad6b71339ef2bfd0 next dc6af394d5bc0c33
+bnb 14: 0,2,4,5,6,8,10,12,13,14,17,20,21 weight 52 tries 111 done 1 order 0cb822d99ae27c3d next 5fdf57616dac8778
+bnb 15: 2,6,7,10,12,14,19,24,26,27 weight 40 tries 100000 done 0 order 66d53bce7c747393 next f69af6f6637cfbf8
+bnb 16: weight order 6ba0648ba1a90964 next 0e0b49b03557d170
+bnb 17: weight order e8e8d91aec127d35 next b7090505f7f8a40e
+bnb 18: none order 8bcbed45fd039f54 next 4772c146c1d1acce
+bnb 19: 3,5,8,9,11,12,13,15,16,17,18,19 weight 104 tries 240 done 1 order 6344a93d260b3c3b next 2e2e21552314cb92
+bnb 20: 0,1,3,5 weight 32 tries 12 done 1 order fa81548b630b4c90 next 83478fef4bfea6fc
+bnb 21: 9,10,13 weight 2500 tries 16 done 1 order f3c112905ca7efec next cadfc2388b92eeb0
+bnb 22: weight order d8716a328dd428a8 next 69669bd1c19d0ae8
+bnb 23: 3,7,11,13,16 weight 5372 tries 9610 done 1 order f03bd70d799ed99f next bf8748f6bcf0dcd8
+bnb 24: none order 00bd5326cff12f57 next edf75ef252e6ba93
+bnb 25: 0,1,2,4,6,7,9,11,12,14,16,17,18,20,24 weight 116 tries 100000 done 0 order 9f8eaaa8fdf74329 next 07fc9253529569f4
+bnb 26: none order 3fa842485e436b0b next bf3773945a20b503
+bnb 27: 0,3,4,6,7,9,10,12,14,15,16,17,18,20,21,22,23,25,26,27,28,29,31,32,34,38 weight 23296 tries 100000 done 0 order 6430033d93cdc284 next 35f9aca6700ca1df
+bnb 28: weight order 6d0d6729715c0ec5 next 533d4e04b47fad66
+bnb 29: weight order d5582706fcfa939b next 51c499c29f651927
+bnb 30: 0,1,2 weight 12 tries 5 done 1 order d949aa186c0c4928 next ef523e773a92b3a8
+bnb 31: 1,2,3,4,5 weight 28 tries 36 done 1 order e39773a83b85f582 next c60605ebc62c429b
+bnb 32: 3,7,11 weight 1632 tries 326 done 1 order a3b2e41e55b38613 next d968aa5d0b7522a2
+bnb 33: weight order 241b7557479e11f3 next 1ea7073239a7ac18
+bnb 34: weight order 2e5f695ef22b99d0 next 0b555747c3355f33
+bnb 35: 0,2,3,4,5,6,7,8,9,10,11,12,13,15,17 weight 116 tries 16532 done 1 order 593ee000aa959ec7 next 38ce5e65e4f6d49b
+bnb 36: 11,15 weight 12 tries 47 done 1 order 5526fb1843b328c5 next 6cd1e0b71071368b
+bnb 37: weight order 516f5a805fdd4c7f next 2f6174d0def9dcd4
+bnb 38: 3,7 weight 1368 tries 12 done 1 order e07741f642b1bc4f next 0ebac08e6eea60eb
+bnb 39: 0,1,2,3,4,5,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,25,26,27,28,29,30,31,32,33,34,35,36,37 weight 144 tries 1847 done 1 order c6629eb5b2e5ef92 next 20308e49e0f7742a
+bnb 40: none order 74c524812ec190f9 next b61b8f10b8db8719
+bnb 41: 0,1,2,3,4,5,7,8,9,10,11,12,14,15,17,19,21,22,23,25,26,27,28,29,30,33 weight 176 tries 100000 done 0 order 91c3bf55072f1d0a next d2c42dad8e9bf218
+bnb 42: 4,5,7 weight 12 tries 15 done 1 order e9f5ad8b647062b8 next 42ce84849952f112
+bnb 43: none order 031e182d6e7813b1 next 5464ab4a6febce67
+bnb 44: 1,7,8,13,14,16,17,18,19,20,23,24,27,30 weight 10724 tries 100000 done 0 order 5eef93c005d1fc4f next b05432a5b5f78cdd
+bnb 45: weight order af63bd4c8601b7df next 5af6dc1372240b06
+bnb 46: none order 669522f02a1ff707 next 1df4fdfdb1d53a84
+bnb 47: weight order 4a74d0f40e29ce2e next 799978fee2fca1c0
+bnb 48: 0,1,5,7,8,11,13,15,16,18,19,20,21,23,24,25,28,29,30,31,33 weight 12528 tries 100000 done 0 order 1bbfbd4485eeca64 next 375c15bbeae54281
+bnb 49: 0,2,3,4,5,7,10,13,14,16,17,18,19,21,22,24,25,27,28,29,31,35,40,41,42 weight 180 tries 254 done 1 order a27c67c21eccef45 next b0d1459e822a8cce
+bnb 50: 0,1,2,3 weight 44 tries 7 done 1 order ed238a87f406b715 next b76a3633fe49398f
+bnb 51: 0 weight 8 tries 1 done 1 order af63bd4c8601b7df next 8e42f2b728938ac9
+bnb 52: 5,8,9,15,17 weight 20 tries 43 done 1 order a525fca81005fc06 next 04d88ba31fb90ba6
+bnb 53: weight order d79d47c06f59f8d3 next 4e69cc7dd9b658bb
+bnb 54: none order be7dbf7751685307 next e73e5f70c3d6ae65
+bnb 55: 2 weight 12 tries 15 done 1 order a14cfd28f7a6973a next 52acf99297d0d562
+bnb 56: 6,7,8,9,11,14,15,19,23,30,37,38 weight 7712 tries 100000 done 0 order 2b8ee1ef0a401020 next 3a5220ba43eba0dc
+bnb 57: 0,1,4,5,7,8,9,15,16,21,22,28 weight 7008 tries 100000 done 0 order 59228f76305bab3f next ba9fb019ebea06f9
+bnb 58: 1,2,3,4,5,8,9,10,11,13,16,17,18,19,21,25,26,30,31,32,34,35 weight 88 tries 7880 done 1 order 37e24edb7777b753 next 96d1cc9d7452e678
+bnb 59: 0,5,7,9,11,13,14,15,23,25,26,35,37,38,39,41,42,45 weight 132 tries 100000 done 0 order 84c9501550ba5920 next b85cf5b5ed4529f8
+bnb 60: 11,13,14,18,21,33,36 weight 64 tries 886 done 1 order b87e20b0b4f96228 next c52389412c8baee4
+bnb 61: weight order 0c5c185f53ef5529 next 1da1eaf35cf8a2b7
+bnb 62: 5 weight 1288 tries 8 done 1 order 10f7fa838a6e13a8 next bae57781b1b25a9d
+bnb 63: 0,1,10,11 weight 24 tries 26 done 1 order f77a29a482d4ef4a next aa19e837462abecc
+bnb 64: 7,11,12,16,18,19,21,25,26,27,28,31,34,39 weight 10812 tries 100000 done 0 order 0fc6ee7a7356b513 next 046dbe08f5a288ab
+bnb 65: 1,2,3,4,5,6,7,8,9,11,12,13,15,16,20,23,24 weight 12328 tries 100000 done 0 order e5e8c7cff90451ee next 4702080d31a9b4e7
+bnb 66: 14,21,24 weight 24 tries 285 done 1 order b339f629381e7a9c next 8c395ea737bcaaf1
+bnb 67: 0,2,5,7,9,13,14,15,16,26,29 weight 44 tries 7771 done 1 order 4b1c6bbe323d973a next 20c2b66f74c8e782
+bnb 68: weight order 0548261f2ff145d1 next ab29528d01e556b4
+bnb 69: none order ef1a1f831318fde7 next 44695c4e83ffb1e2
+bnb 70: 0,10,11,17,25,26,27,32,35 weight 7784 tries 100000 done 0 order e189b7b9a64dc935 next 43091153bfa7a942
+bnb 71: 0,1,2,4,5,7,8,9,11,12,13 weight 9176 tries 42 done 1 order 3c0c8a228f86046a next 35295f93718b3035
+bnb 72: none order ca5b1d3233ae0fb4 next 6f121ab8a1858457
+bnb 73: 18 weight 640 tries 30 done 1 order d6f919396908eebf next 251f1805eb3ebe01
+bnb 74: weight order c357202f39c121f5 next 7434e857bfec8e0b
+bnb 75: 1,4,5,6,9,10,11,12,15,19,20,22,29,32,33,37,38 weight 68 tries 100000 done 0 order c34f1519f9b5fbf8 next 3ec919fe10fdb19a
+bnb 76: 0,1,2,9,13,14,16,18,22,23,24,25,26,27,28,29,33 weight 68 tries 282 done 1 order b562e328aeb6ff7e next 0fd35b7755ac766f
+bnb 77: 1,2,3,5,8,10,12,14,15,16,18,20,22,25,27,30,32,33,34,35,36,37,38,43 weight 96 tries 100000 done 0 order 46e3488b59854cbd next 1f4502aac6b87d60
+bnb 78: 5,12,15,23,25,34,39 weight 6848 tries 100000 done 0 order 25dbb2e9bdb3f45c next f70c9831d2ee1aa6
+bnb 79: none order 5eda3c9c7bc24527 next d5ed3646056ce045
+bnb 80: none order 082f2207b4e88cc4 next 0a4d4df5da1ecb3f
+bnb 81: weight order 55f0fe9edd2df66a next 77280058e8fec9cc
+bnb 82: 0,1,2,3,4,5,6,8,9,11,12,14 weight 88 tries 467 done 1 order a1b2d2c628b87b17 next 5617775732b997d3
+bnb 83: 0,1,2,3,5,6,10 weight 48 tries 85 done 1 order 978c98bda20823d2 next 5a3c4e266e09bd66
+bnb 84: 1,4,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,31,32,34,35,36,37,38 weight 248 tries 11833 done 1 order ebd356cfc12ec458 next f1b6dbf743723190
+bnb 85: weight order af63bd4c8601b7df next 2c2ce7ec18e8f065
+bnb 86: 1 weight 8 tries 4 done 1 order 8d1767904a36a83b next 31057c00de1ba64f
+bnb 87: weight order 461c35010d4ff448 next 553d1a495388cef9
+bnb 88: 3,5,7,12,13 weight 3760 tries 47 done 1 order 7353aa7508ce09be next 9b4b6b3634e92649
+bnb 89: 4,5 weight 8 tries 29 done 1 order 5a8710afddaf6ec2 next df01213a6007b3bb
+bnb 90: weight order a9abd1bfa7778905 next bc8a0670dda2c2c0
+bnb 91: 1,9,12,20,26,29,30 weight 48 tries 6058 done 1 order 01fa46869bd03cbc next 33e88d98d669a99a
+bnb 92: none order a2863648c24b1036 next 4610b843e8d70c5b
+bnb 93: 0,1,2,3,4,5,6,7,9,11,12,13,14,15,16 weight 60 tries 126 done 1 order 17ee5e1329b27d61 next fbfda78e1511828a
+bnb 94: 0,2,3,4,5,6,8,9,11,12,13,14,17,18,19,21,22,23 weight 11676 tries 1897 done 1 order 9f5fc4681d4fd93f next a9d75d0c2447c20f
+bnb 95: 0,8,10,13,14,17,18,19,22,23 weight 40 tries 100000 done 0 order 78f033b3cb1d73cb next 14fe202a46aff7bc
+bnb 96: weight order 3102002944be2fbc next 9e6442e4ca04afe8
+bnb 97: weight order 453d72b3d74b80da next dadb6f2d559df782
+bnb 98: 3,4,5,6,7,9 weight 56 tries 115 done 1 order e6b6f87566d3ad14 next 6a6d8f543581d9fb
+bnb 99: weight order d949aa186c0c4928 next 3f12aaf6af30f90f
+bnb 100: none order ea9ca21875dc49e4 next a35803d5b330e710
+bnb 101: 0,4,7,9 weight 2384 tries 249 done 1 order dcf7de0262a2db54 next d00efe7d68f33519
+bnb 102: weight order 082f2207b4e88cc4 next fec02493d2976ea1
+bnb 103: 0,1,2,3 weight 24 tries 6 done 1 order 3bcf197f93fb31c3 next 2e789f55cffd74cb
+bnb 104: weight order 46abd2e519d89bf8 next a44eadfce51281c1
+bnb 105: 0,4,5,6,7,10,11,12,13,14,17,18,19,20,21,22,23,24 weight 72 tries 2299 done 1 order 42e4fcf3661ca04f next b862e63acf3a995b
+bnb 106: none order 720c70750f591b74 next aa58493b620f4081
+bnb 107: 1,4 weight 792 tries 11 done 1 order 84857013c00d8866 next 906b7180e342be07
+bnb 108: weight order 4f6a1378fffc5212 next 74ee25cc81ebc45f
+bnb 109: 2,4,5,6,11,12,21,22 weight 4656 tries 22864 done 1 order ba94df965c56880e next 7f69dbfeeef713f7
+bnb 110: 0,1,3,6 weight 36 tries 27 done 1 order 7942a3faa4e17eb2 next 56e36ab639aa631a
+bnb 111: 0,4,15,16,22 weight 4320 tries 44 done 1 order fc036d6506f2c95c next d63f95fb9c3dac66
+bnb 112: none order 273b1807e5366b6a next d488a036e6ec5b25
+bnb 113: none order 63311e43f64b22fd next 2db8e81fee108922
+bnb 114: none order 3501e29ba5d8f6fb next c59e64bf8661828c
+bnb 115: 0,1,2,3,4,5,6,7,8,9,10,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28 weight 23244 tries 143 done 1 order ed1136a607c3d445 next 1eeb35cfd16e0ab3
+bnb 116: weight order 788609676f60302c next b80423bdbaf897d7
+bnb 117: weight order a32d6d1a226eb81a next 6eb4873029410b44
+bnb 118: 4 weight 4 tries 5 done 1 order 60065324f1852bc9 next a4192637523cf010
+bnb 119: 0,3,6,9,15 weight 2632 tries 5703 done 1 order cda53d68db0ce01e next 41d8da44248fac73
+bnb 120: 0 weight 4 tries 2 done 1 order 082f2207b4e88cc4 next 6b420048f95ac66b
+bnb 121: 3,5,9,11,13,15,18,19,20,21 weight 40 tries 14453 done 1 order 2f8e6432056674fb next b7f47b8bd6ee9a0f
+bnb 122: 5,9,12,15 weight 28 tries 88 done 1 order 3a278ca8f71a9519 next 50d6ef04ef7b38f3
+bnb 123: 0,1,2,3,5,6,8,9,12,14,15,16,17,18,19,21,23,25,26,27,29,30,31,32,33,34,35,36,37,38,39,41,42,44,45,46,47 weight 148 tries 100000 done 0 order 11447d093255582f next 6f9c242686982bf7
+bnb 124: 0,1,3,4,5,6,7,8,9,10,11,13,14,15,17,18,19,20,21,24,26 weight 84 tries 82160 done 1 order 4c333f3c25c654ae next 87e0fe3bcc91d7bc
+bnb 125: weight order a3adbdfc5e7c226c next 17167cf1ca16583e
+bnb 126: weight order 8e427f84d24cbb2b next 737ea8ae20294383
+bnb 127: 0,1,2,3,4,5,7,8,9,11,14,15,16,17,18 weight 108 tries 452 done 1 order d34bb5f1943934b6 next ea8255a8bc321f33
+bnb 128: none order 35657225437a4fde next 11facd21f05b49c2
+bnb 129: 0,1 weight 20 tries 3 done 1 order 08328707b4eb6e3a next 347403927d0fb572
+bnb 130: weight order db70c72e0c27e559 next 42eb7fc0dd94da97
+bnb 131: 1,2,3,4,5,6 weight 24 tries 12 done 1 order 17de558ae892ade4 next a3c102140d8b45db
+bnb 132: none order 57208583bb0e2bde next c1fbc19c530fad91
+bnb 133: 5,7,13,14,15,16,21,23,24,26,28,31,32,35 weight 56 tries 5341 done 1 order 93f372c254a34130 next 20008f9eb62202ac
+bnb 134: weight order c170b3fae0037e74 next eb056447408e205b
+bnb 135: 0,2,3,5,9,12,13,14,18,19,21,23,28,30,35,39,40,42 weight 15776 tries 16085 done 1 order f7acb0678bb1a9f7 next 5e8c58501a076660
+bnb 136: none order 95c7af904f246eeb next f448a5104270331d
+bnb 137: 11,17,18,21,27,28,29,30,33,37,40 weight 6420 tries 100000 done 0 order dd68054685232ad5 next 506f66479a063d79
+bnb 138: 0,5,6,10,14,15 weight 5300 tries 1922 done 1 order d58bf5047074286f next 44dac8d7a1e5366c
+bnb 139: weight order 235ee75a62b0b29e next e48cc929e23fddab
+bnb 140: 5,6,8,11,13,15,16,18,23 weight 8156 tries 100000 done 0 order 8acf871ef0717c19 next 85d9109e0df8892f
+bnb 141: none order 2c8eadabbf97c032 next d1bac50d7344bcaf
+bnb 142: 0,3,9,10,19,21,22,23,24,30,31,33,34,35,36,37,38,40,41 weight 14764 tries 100000 done 0 order 46f9e55419ac201b next 9e064cfb5a151ba9
+bnb 143: 0,1,3,8,13,14 weight 44 tries 1688 done 1 order 48e4c703e726486e next 56b9a27892977ecf
+bnb 144: 0,1,2,3,6,7,8,10,11,12,14,15,16,17,18,19 weight 120 tries 7050 done 1 order 9e2810c3d78179f7 next 70f357c1d918ea51
+bnb 145: 1,2,3,4,5,6,7 weight 6924 tries 16 done 1 order 4471b6f8244d24d7 next 1cd39d9c9f83da5d
+bnb 146: none order 095c9e26d4d087ed next ea83c522b673d1f3
+bnb 147: 0,1,2,3,4,5,7,8,9,11,12,13,14,15,16,17,18,19,20,22,23,24,25,27,29,30,31,32,33,34,35,36,37,39,40,41 weight 26756 tries 11787 done 1 order 5ce6aeeabad2904e next 7f1a488654a854eb
+bnb 148: weight order be7a5a7751657191 next 6ea588d944b460bc
+bnb 149: 0,1,2,3,5,6,9,10,11,13,15,16,17,18,19,20,22,25,26,27,29,30,32,33 weight 96 tries 100000 done 0 order 8a12aec46191b806 next f8d02cf53a89c610
+cg 0: weight order 48f759abf42c7084 next de5965764149a849
+cg 1: 0,2,3,4 weight 32 tries 21 done 1 order 8f9e58f7d135352d next dc7d783c25f37727
+cg 2: 1,2,10 weight 12 tries 16 done 1 order 0c0488b311f50e39 next 39b17273813d8519
+cg 3: weight order 74c1a34ba1f1ecb1 next f605f587671264db
+cg 4: 2,5 weight 668 tries 8 done 1 order 8069c7bc304c157f next 56d6d98a62901d41
+cg 5: none order af63bd4c8601b7df next 20495b0f17cd42f1
+cg 6: none order 95c44a904f218d75 next a72e9420cf5f845a
+cg 7: 2,3 weight 52 tries 12 done 1 order ee7e687908c322f5 next e029897b5cb2bf5f
+cg 8: weight order 1ad46948eb79a58d next 5e5c3b6ca9ba4794
+cg 9: weight order eaa0071875df2b5a next e286dbcc3904b26f
+cg 10: 1,3,4,5,8,9,11,13,14,15,16 weight 60 tries 149 done 1 order 51f2a7d65230728b next 99302134d687be4c
+cg 11: 4,11,39,44 weight 16 tries 2018 done 1 order 5d44ee603f3a36db next b1cd4d22594dc4e5
+cg 12: 4,6,7,10,11,28,29 weight 28 tries 22 done 1 order 053fe3f0c732d348 next a500d3bdfc108d6d
+cg 13: none order 13f35268cec2f2c4 next c23d01fa7ff5bd1f
+cg 14: 2,5,16,17,23 weight 20 tries 558 done 1 order fd92bc1a1bf1339b next 7aa5be606e17b4c4
+cg 15: 3,6,9,11,12,17,18,20,23,27,28,30,32,35,36,37 weight 64 tries 730 done 1 order bf6a1503c88a3f10 next fc3731718f1f0ccc
+cg 16: 0,1,2,4,6,7,9,10,11,12,13,14,15,17,19,20,21,23,24,25,26,27,28,29,32,33,34,35,38,39,40,42,43,44,45,46 weight 20932 tries 5913 done 1 order 53004bf84fa3cdf2 next 9605c1b79eb14fb6
+cg 17: weight order 6413554e8db544c2 next 46f96801438c914b
+cg 18: weight order 5314b8af61b98219 next 4bebce9effa5f7d5
+cg 19: 0,1,3,4,5,6,7,8,9,11,12,13,14,16,18,19,20,21,22,23,25,26 weight 19192 tries 929 done 1 order 7d216af9534520a4 next c7b59a7fa8497f71
+cg 20: 0,1,2,6,7,13,19,20,23,25,30 weight 68 tries 18626 done 1 order ffcd133213c0f538 next 8717c23ffe7d4f3d
+cg 21: 13,29,32 weight 116 tries 192 done 1 order 39671e5508e68c65 next 6fd76d436130dd86
+cg 22: 0,2,10 weight 12 tries 36 done 1 order 3ff48ddef57c0f75 next d9c7f6d460ce02e6
+cg 23: 7,11,23,25,32,41 weight 24 tries 793 done 1 order 61c700bfffe7bc87 next 1bc34cf70e9e3668
+cg 24: 0,1,2,3,4,5,6,7,8,10,12,13,14,15,16,18,21,22,23,24,25,26,27,28,29,31,32 weight 16840 tries 159 done 1 order 987927ce59cf4f91 next 9fb7bf062fbaac51
+cg 25: 9,13,19 weight 720 tries 258 done 1 order 65f3533a0a1fd386 next 68d5a293daa4adc8
+cg 26: 0,4 weight 932 tries 9 done 1 order a9617c2f2b0eedf9 next 9efa639fd86151bb
+cg 27: 2,5,7,9,10,11,20,23,24 weight 4040 tries 2630 done 1 order 62c5bf24cc8c2011 next c60d2bf5b98561fc
+cg 28: none order 464c8c5c1a0aa5fa next 525eaf36ff9f2e78
+cg 29: weight order 800a609db09bce76 next 9be63ec3b79a36ac
+cg 30: 8,10,12,17,22,24,26 weight 1476 tries 3262 done 1 order ce4942aa73a4f312 next c3eafcd0c06844fa
+cg 31: 0,3,4,5,7,8,9,10,11,12,14,18,21,23,24,25,26,27 weight 72 tries 2270 done 1 order 55fcce99f45d98ee next 797fbc4e13c920e1
+cg 32: 2,4 weight 284 tries 9 done 1 order ebb1c98c431a66e5 next ec24ca609f038f39
+cg 33: 8 weight 4 tries 3 done 1 order cefbf14411d3ed40 next c4420b3754fe6d77
+cg 34: weight order 34fc0e7fc584e388 next 7aabe63c1d4936c0
+cg 35: 2,7,8,20,21,24,27,28 weight 3616 tries 164 done 1 order 94bc276ed49faa5c next 1619952e21ddd11a
+cg 36: weight order f358260da928cd98 next e464a6fa76934899
+cg 37: 0,2 weight 56 tries 3 done 1 order eaa0071875df2b5a next 8abf231d521d4a7b
+cg 38: 0,3,8,10,13,14,18,21,22,25,33,35,37,41,45 weight 4216 tries 100000 done 0 order 78dd9d9d40b2b126 next fe8eb0008138ef90
+cg 39: 2,6,9,11,14,15,16,20,22,24,25 weight 60 tries 3298 done 1 order 8ca96be1a798225c next 7e56eb5e4df6930d
+cg 40: 6,11,13,15,18 weight 3172 tries 839 done 1 order e78fbcd7e9f94060 next 4c9b225424cf2e0b
+cg 41: 0 weight 200 tries 3 done 1 order d949aa186c0c4928 next 193c53adf58138a3
+cg 42: 3,9,10,23,25,28 weight 1548 tries 224 done 1 order 2a918be7f3066ef2 next 7e5e5f270ad6f4a1
+cg 43: 0,1,2,4,5,7,8,10,12,13,15,16,17,18,20,25,28,29,30,33,34,36,37,39,40 weight 100 tries 43079 done 1 order 51a1061c97f3ed35 next d54873f95b2485a1
+cg 44: weight order 80f4b2299051d8ec next ce3e994621dd1898
+cg 45: weight order 0563bc2f89a14ea2 next 207c1c368fc2356c
+cg 46: weight order e16bf7e068726775 next 452eda5239cb2fb3
+cg 47: weight order aa7e9204cf7c7383 next 8c8cc58e4010879d
+cg 48: 4,7,19,26,33,41,42 weight 28 tries 430 done 1 order 3b0fbc1414c35083 next d4b2d3ab3d646d71
+cg 49: 6,19,26 weight 288 tries 15 done 1 order 52d0cb8c2e72c4b7 next 86a00c13ae96e629
+cg 50: weight order e7dd6e08bdbb7bf9 next d74a46c74b3e3476
+cg 51: 29,30 weight 8 tries 270 done 1 order 10fd15fa3c5879b7 next 7fe9bc5c6c560c20
+cg 52: none order d0aa6318672cf75e next 7a1f2451e6254a3c
+cg 53: 2,5,9,14,17,18,19,31,33 weight 48 tries 192 done 1 order b089451ff767f1fb next 87c1e8162e94a702
+cg 54: 0,4 weight 12 tries 5 done 1 order 5f747d47832caa4a next 9f53245bf05b0cde
+cg 55: 12,17,19 weight 604 tries 29 done 1 order b91787cc9f5c31f4 next 4c9cca28602533d8
+cg 56: 2,9 weight 8 tries 28 done 1 order e4800fbe86399ad9 next c252e9caec5c985c
+cg 57: 0,1,2 weight 12 tries 5 done 1 order d0aa6318672cf75e next 6d9892e8dd117603
+cg 58: 2,10,17,29,43 weight 20 tries 1444 done 1 order ee0fef2dce8a5c89 next 028f59320c3eb0db
+cg 59: 3,13,17,20,22,23,26,27,28,29 weight 6732 tries 30278 done 1 order 145cb5d666f52b46 next c0644384d5208c04
+cg 60: 2,4,6,7,10,14,21 weight 28 tries 162 done 1 order 73f11fe0524adcde next ad7f07bbf1bb8a9f
+cg 61: 0,5,6,7,11,12,13,14,17,19,23,25,26,28,29,30,31,33,40 weight 112 tries 100000 done 0 order bb99c46a1d186e38 next ab94d0426a1fd72d
+cg 62: weight order b53e31e4b505ac31 next 5ff49f34de8d8d8b
+cg 63: none order 65dc0aaab3517d45 next b6da982f8f479a1c
+cg 64: none order f4456f731fe37cde next 3f7a0efde1b8daa5
+cg 65: 0,1,3,6,8,9,10,12,13,14,15,16,17 weight 6856 tries 174 done 1 order 53a58b8c3ffca0fa next e0b23eea275992f7
+cg 66: 0,1,2,3,4,5,7,8,9,11,12,13,14 weight 100 tries 29 done 1 order 0158e46f22423a6e next 499c38467312cc7d
+cg 67: 6,8 weight 8 tries 44 done 1 order d9186e623f54d8bf next 5354e057001be80b
+cg 68: 0,22,23,25,41,42 weight 24 tries 61 done 1 order d5acce520cb5bc24 next bd23dea88d11a3a1
+cg 69: weight order a346a6e826f06a9d next b77f4115327c4852
+cg 70: weight order ec0154e0dfa317c2 next 7bcfad6b52502a50
+cg 71: 1,5,6,9,10,16,19,29,30,32 weight 1880 tries 834 done 1 order 822f78d4f18994da next c63edb5d70c93c5a
+cg 72: 0,1,3,4,7,9,10,11,15,17,20,21,25,29,31,32,34,35,36,37 weight 80 tries 164 done 1 order aaa2e471a0a119e8 next 179d22e0fd51277c
+cg 73: 1,4,7,10,12,13,15,24,25,29,31,33,35,36 weight 7164 tries 77491 done 1 order ecdbfa076d1c636a next f61cba7f00cbb84e
+cg 74: 0,3,9,11,15,16,19,21,22,23 weight 3744 tries 14693 done 1 order 3930279220917e67 next b58331d9326c5b67
+cg 75: 0,6,7,9 weight 24 tries 50 done 1 order 37b33940de2f10e0 next 92d5cc10374ce082
+cg 76: 0,7,16 weight 12 tries 48 done 1 order df866d4b1a5011a6 next 86c623789992cffe
+cg 77: 0,2,4,5,6 weight 40 tries 58 done 1 order 7fe6da61eea53cb9 next 81b00a6f837044b9
+cg 78: none order 33958a8f5210f623 next a9f93f8557057a93
+cg 79: 1,2 weight 8 tries 11 done 1 order cbcebdfa41920959 next 1dc4247a750dd5b1
+cg 80: 7 weight 4 tries 10 done 1 order 43face53d4cf519c next e4ec524e8119411a
+cg 81: 0,1,4,10,15 weight 20 tries 30 done 1 order 2835c0878ea35665 next 91dfba1954bd05cf
+cg 82: 1,2,4,6,7,11,16,19,21,25,26,28,30,32,38,41 weight 64 tries 1655 done 1 order 43fe8a07b351a57b next af2bd64464073b7c
+cg 83: 0,1,3,7,8,9,10,11 weight 60 tries 32 done 1 order 579fdd0a1e810efd next c721674392b26bcf
+cg 84: 1,4,11,12,13,15,24 weight 44 tries 1647 done 1 order b57ddd7566e825fd next 1a148d8d1e8f4032
+cg 85: 6,8 weight 8 tries 18 done 1 order bdb6a79d6ac2a0f4 next 3068bce9ef92b5fb
+cg 86: weight order 41b27f0489d1440b next 2756c10ff9c38129
+cg 87: weight order 2b7306dde08e3848 next 60334ffecdbbe53c
+cg 88: 0,3,4,5,6,7,8,9,10,11,15,21 weight 96 tries 176 done 1 order 5fdc1d4c52e22316 next 0349b0a0ea571526
+cg 89: weight order 9aad22f752303b9a next d9ad1c485296a46e
+cg 90: weight order 45eae94ad4031197 next 0bb4fb97d360e389
+cg 91: 0,1,2,4,5 weight 44 tries 10 done 1 order adf0dabf138b2960 next bae467c1a1166ac4
+cg 92: 0,1,2,3,5,7,8,9,11,12,13,17,18,19,20,21,22,23,24 weight 76 tries 316 done 1 order c5ff5f13edbd0fdf next d287d4ed6e0d241a
+cg 93: weight order 342428a9397a0214 next f3e18ac936313099
+cg 94: 0,1,8,12,16,17,23,25,27 weight 4312 tries 28617 done 1 order 7a0e15312d13277a next 2d81bd9249982337
+cg 95: 1,6,8,10,12,15,16,17,21,22 weight 40 tries 36 done 1 order ac847c1146ddf7ae next dba19931e769045e
+cg 96: weight order d949aa186c0c4928 next a5233b4f5e8921ec
+cg 97: none order 082f2207b4e88cc4 next 8d0d2fb0e243b46c
+cg 98: 3,4 weight 12 tries 20 done 1 order 39ec60e91860fcc3 next 759a8e654c03b3e2
+cg 99: 1,2,5,6,7,8,9,10,12,13,14,16,17,18,19,20,21,22,23,24,25,27,29,30,31,32 weight 18456 tries 1862 done 1 order 8a77bb31aedb8dd5 next 5abb18377bb026ca
+cg 100: 1,8,29,42 weight 16 tries 327 done 1 order e2e5bbe56b59851a next 93348befbfdd3c3b
+cg 101: 0,1,2,3,4,5,6,7,10,11,12,13,14,15 weight 56 tries 29 done 1 order 6ae1b495fabf5b7f next 98065bb85c615446
+cg 102: none order e363b616371d0919 next d63c6d567270db6e
+cg 103: 2,3,5 weight 472 tries 61 done 1 order d61cf6b0a5e3b2ed next f28a053c3b80645a
+cg 104: 0,1,2,5,6,8,9,10,11,13,14,15,16,17,18,19,22,23,24,25,26 weight 144 tries 1664 done 1 order 2ff5337fe93dcfa2 next a7ddfdfbf60fd85e
+cg 105: 5,7,12,15,20,23 weight 1476 tries 100 done 1 order f8b0f6f3b7c819ad next f7c47231b5ac8f27
+cg 106: 2,3,5,6,10,11,12,16,17,18,19,20,23,25,27,28,33,35,36 weight 10092 tries 100000 done 0 order ee6b8f90b7936efd next 401284015804384c
+cg 107: 2,3,4,5,8 weight 20 tries 46 done 1 order 4abb44ce2241b7bd next d1460dc78c32b839
+cg 108: 3 weight 40 tries 4 done 1 order eb9a05a5938bfb2e next 7af02538e7f0246f
+cg 109: 0,6,11,15,20,22,26 weight 2188 tries 804 done 1 order 07138f6899732bfd next 7828eba2643b9bed
+cg 110: 7,14,15,22,32 weight 852 tries 163 done 1 order 7ce93d8417f750e0 next f83b9cc71f540f57
+cg 111: weight order e0fee1f76d458f3c next 2d384266fd385615
+cg 112: 1 weight 684 tries 2 done 1 order 082f2207b4e88cc4 next b7533fc05e0cb637
+cg 113: none order af63bd4c8601b7df next 6cfc4e311ead168c
+cg 114: 23,37 weight 8 tries 10 done 1 order e8b16481409d1425 next 2f15e1eb93085856
+cg 115: 2,4,5,6,8,9,11,15 weight 48 tries 324 done 1 order bb0dc9ad5949aa79 next f2dc36061ef0789a
+cg 116: 3,8,9,11,14,15,17 weight 52 tries 439 done 1 order c69a7cb7009a8834 next f61beb0a007c8988
+cg 117: 9,20,21,37,42,44 weight 1464 tries 1443 done 1 order 4f7a7f9ab29c15c0 next 252beafe54b11ece
+cg 118: 1,2,18,21 weight 16 tries 9 done 1 order 61269b224ca6bfe8 next e494b883520b263e
+cg 119: none order 4ed3c707e98b4376 next 8f9081b368903d7d
+cg 120: 3,10,12,14,15,19 weight 2036 tries 679 done 1 order 08e677907f493a06 next f61d290a0777389d
+cg 121: weight order 6d4cc1a4d2158991 next c6d9f0f37d5f969b
+cg 122: 3,5,6,7,13,14,15,18,20,21,26,27,30,31,32 weight 8204 tries 1750 done 1 order b025df0c84364d9c next 8e7b70bfba5b609e
+cg 123: 0,1,3,8,10,13,15,16,20,23,24,31 weight 88 tries 100000 done 0 order a9c2f6ab0406db95 next d5862c00030fc40c
+cg 124: 2 weight 208 tries 3 done 1 order 1daeb9abdbaa3500 next 23068d23c8ba7c8f
+cg 125: 0,1,3,6 weight 36 tries 15 done 1 order de92d608e935befd next cc3a6f0fbc90d5fb
+cg 126: none order 77738e3d79fb018a next 922163516fe6637c
+cg 127: weight order 03c3d51fb6284f6a next 241ed3abb20f8428
+cg 128: weight order 4478937f98e32ebb next 0c720faa2f92f0fd
+cg 129: 3,5,8,11,12,21,22,24,26 weight 48 tries 1987 done 1 order 6097e4a5281b7af3 next d3e632f45fef6af9
+cg 130: 0 weight 72 tries 11 done 1 order 2cc4aa6fc14ea20f next 076ad583ae4b0253
+cg 131: 5,7,8,11,17,20,21,23,26,29,33,35 weight 4724 tries 11644 done 1 order ec953710be22fe8f next 5be9ef962b0f601a
+cg 132: 19,21,24,30 weight 16 tries 36 done 1 order e711c36a0b7fd999 next a94f786558c648a0
+cg 133: 1,3,23,31,33 weight 24 tries 873 done 1 order b11c82b8c6a68fe7 next 8b607cb1bf5ed498
+cg 134: weight order e97da6d3613f69d3 next eeb9d7336a6f27f6
+cg 135: weight order b82556c0eba0bfb5 next bd88a3484fa38198
+cg 136: 0,1,5,10,13,16 weight 24 tries 33 done 1 order 7c758b12b1695777 next c97e17015e3888de
+cg 137: 1,8 weight 148 tries 72 done 1 order 5ee80226fe653b68 next 47113731f6c6f6dd
+cg 138: 1,4,7,8,9,11,12,14,15,16,17,18,19,21,28,29,31,32,33,34,37 weight 11776 tries 100000 done 0 order 7c4236ae2b61d060 next fb42c2cb1ac0f1dc
+cg 139: weight order 98f29545f51a934c next 084ff9932e7c3c35
+cg 140: weight order d8895e8f69a09891 next b158296e242de65a
+cg 141: 0,1,2,3,5,6,7,8,13,14,15,17,20,21,24,27,29,30,35,38,39,41,42,43,44,46 weight 104 tries 100000 done 0 order 5890c0d5b43e912b next e69656c66fe7beaf
+cg 142: 0 weight 4 tries 8 done 1 order 718f3b5b15cc9eb7 next ab2e9218cdb7c4a4
+cg 143: none order 8596c0d5390b83f3 next dd62dfeb48010c0a
+cg 144: none order d7010bdb3271f7f9 next 789d068b29b786ae
+cg 145: 1,3,5,7,10,13,15,16,18,20,21,22,23 weight 104 tries 993 done 1 order 93266275eef6171f next cdf21df959269237
+cg 146: 15,17 weight 8 tries 28 done 1 order 565d74e5f268532b next e6d1947906d23628
+cg 147: 0,1,6,8,10,13,15,17,18,20,21,22,24,26,30,31,32,34,35,38,39,40,41 weight 12996 tries 4092 done 1 order 36f3ea025f1e1f28 next 4e74bb1021218be6
+cg 148: 6,7,19,28 weight 16 tries 959 done 1 order 113e330a9616e9c2 next a5b2a8c791c0b19d
+cg 149: 0,11,24 weight 12 tries 121 done 1 order d4486a38f71be45c next 0c9fc1f3a02e444b
+srd 0: weight order c0567ff474505ba8 next b7b830e52b5dcbde
+srd 1: 0,2,3,5,6,10,11,15,18,19,23,28,33,40,43,44 weight 13344 tries 0 done 1 order 615c1a5a626df9b8 next 3ffea6b4910332d9
+srd 2: weight order b11d013568a3b7cf next 26596b18bc82fcb5
+srd 3: 1,2,5,6,7,9,11,16,17,19,22,24,25,26,31,33,35,37,38,43,44 weight 84 tries 0 done 1 order 983877ea990a008f next 71d5babe14746836
+srd 4: weight order af63bd4c8601b7df next 8d17e52a016f0b77
+srd 5: 0,1,2,3,5,6,7,8,10,11,12,14,16,17,18,19,20,21,23,24,26,28,29,30 weight 14492 tries 0 done 1 order 3169064b80f155b8 next d9cc9bb79ea56544
+srd 6: weight order a54ac5bf0ea60dde next c48695fb50cbb07e
+srd 7: none order 24074fe942d603af next 84caa1fa0d1fffcc
+srd 8: weight order af63bd4c8601b7df next 41ab81503429efea
+srd 9: 0,1,2,3,4,5,6,8,10,13,14,15,17 weight 52 tries 0 done 1 order e7216237930ed888 next c4ff26c21a896fe2
+srd 10: 1,2,3,6,7,8,9,10,11,12 weight 40 tries 0 done 1 order b96137ea2d10008f next 4769ff3c777a1b7d
+srd 11: weight order 3169064b80f155b8 next 9fb5b5cc45a50b54
+srd 12: none order a5c9b354237a1bf1 next ec33b2ba6c7e8579
+srd 13: 15 weight 4 tries 0 done 1 order 4d6366cf7d8aa54d next b67756855da2c7cb
+srd 14: 0,4,5,8,10,11,13,14,15,16,18,19 weight 108 tries 0 done 1 order cc927f6ee23a0f61 next 26e8b1918b708aa1
+srd 15: weight order 7ab1d1287ed13ce8 next 374e59847a4fd140
+srd 16: none order 24074fe942d603af next ca8634403022ffcd
+srd 17: 0,2,3,5,7,8,12,13,14,15,16,18 weight 9124 tries 0 done 1 order e7216237930ed888 next 5527cdf5559c2c30
+srd 18: weight order d949aa186c0c4928 next ffca27055974a0b1
+srd 19: 4,5 weight 20 tries 0 done 1 order 9800d3c0ce314572 next 90448991a92c2140
+srd 20: 0,1,3,4,5,6,7,8 weight 68 tries 0 done 1 order b11d013568a3b7cf next 9ca7fd2099726d0c
+srd 21: weight order 3378e3d0c52edfaf next bcfd10d1efd9dcc4
+srd 22: 0,8,12,13,15,16,17,19,20,23,24,26,28,30,31,35,36,37,38,41,43,45 weight 88 tries 0 done 1 order b1f465a20bff1346 next db9d99b1fef29792
+srd 23: 17,18,37 weight 12 tries 0 done 1 order dd7a5e9540df1b95 next 24beb00805b2ab72
+srd 24: 0,1,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37 weight 148 tries 0 done 1 order c88f53e32ce6153e next 5966a63536992115
+srd 25: 2,5,8,9,12,19,20,21,22,23,25,26,29,34,38,41 weight 64 tries 0 done 1 order 5ad71c1e9364d192 next 09e04205860397b1
+srd 26: weight order 841bdba5e4298608 next c442570e37caf9ba
+srd 27: weight order d949aa186c0c4928 next 229269344db52f7f
+srd 28: 0,1,2,4,5,6,7,8,9 weight 76 tries 0 done 1 order 2d7d4819416d7fb9 next 31d94a666bdaece4
+srd 29: weight order 2fd78cf8487d4aef next e3be9f4c11596aba
+srd 30: none order 2d7d4819416d7fb9 next db42f17ce0e621d7
+srd 31: 0,1,2,5,6,7,8,9,10,11,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,30,32,33,34,35,36,37 weight 248 tries 0 done 1 order c88f53e32ce6153e next 9e1377d5d783d5e2
+srd 32: weight order c0567ff474505ba8 next 6e441fe94557fab5
+srd 33: 2,7,9 weight 12 tries 0 done 1 order 7aad489e5db90ae8 next 1c684fe17a50a30d
+srd 34: 0,2,4,5,7,8,9,10,11,13 weight 72 tries 0 done 1 order 103284ea9230dce6 next b78cbc05e3540fea
+srd 35: 0,1,2,3,4,5,7,8,9,10,11,12 weight 13652 tries 0 done 1 order b96137ea2d10008f next 9c89a266c1242ffd
+srd 36: 0,4,13,15,16,18,19,20,23,25,26,27,28,29,31,32,33,34,35,38,40 weight 176 tries 0 done 1 order 5ad71c1e9364d192 next d85d0a0a6d8e5a2e
+srd 37: weight order c88f53e32ce6153e next c671f62f3327b6bd
+srd 38: weight order b1f465a20bff1346 next 53d6c6eb371b9051
+srd 39: weight order 24074fe942d603af next 470a563a87e1ebef
+srd 40: weight order 4475327f98e05411 next d494346b4677f92d
+srd 41: 0,1,2,3,4,5,6,7,8,9,10,12,13,14,15,16,17,19,20 weight 14132 tries 0 done 1 order d6fdfe6a68a843cf next ea4116085f85ca27
+srd 42: 2,4,7,8,14,15,17,19,21,23,26,28,30,32 weight 108 tries 0 done 1 order 4013a15050e8031f next 6ea52dddfff4de1a
+srd 43: 3,7,15,16,19,24,30,32,33,34 weight 40 tries 0 done 1 order a5c9b354237a1bf1 next 845901edbbe7837c
+srd 44: 20 weight 524 tries 0 done 1 order 849353a25678e582 next 511c937c06a07c08
+srd 45: 0,1 weight 20 tries 0 done 1 order d949aa186c0c4928 next 9186406bf9438fbd
+srd 46: weight order 68d4816ab684b1e8 next 083097b299dec473
+srd 47: 0,1,3,4,7,9,10 weight 48 tries 0 done 1 order 103284ea9230dce6 next 724bdea6923f95ea
+srd 48: weight order 5ad71c1e9364d192 next ea78bd143f201c71
+srd 49: 1,3,4,8,13,15,17,19,23,25,28,30,36,37,39,40 weight 64 tries 0 done 1 order 2356ef61a48b7f99 next 40b489b31cb31c9f
+srd 50: 2,3,5,9,11,12,13,14,15,17,18,21,22,23,25,29,30,32,33,34,36 weight 136 tries 0 done 1 order 2fd78cf8487d4aef next deb6814e1a9f0bdf
+srd 51: weight order c88f53e32ce6153e next dd988e7d1a5140a0
+srd 52: 14 weight 260 tries 0 done 1 order cc927f6ee23a0f61 next 8f50b6f14ca6ea42
+srd 53: 0,1,2,3,4,9,10,11,12,13,14,18,19,22,24,25 weight 64 tries 0 done 1 order bf3cb4d8ef6e2148 next 842342d4d52023f7
+srd 54: 0 weight 76 tries 0 done 1 order af63bd4c8601b7df next 188e5d8f3374aa0b
+srd 55: 12,17,30 weight 12 tries 0 done 1 order a5c9b354237a1bf1 next 736f98eae541896b
+srd 56: 3,17 weight 8 tries 0 done 1 order d6fdfe6a68a843cf next dde2ed25bf1370e6
+srd 57: weight order e6cb594c1a148ac5 next 998aec6bdd4448c3
+srd 58: 0,1,3,4,6,12,14,17 weight 6124 tries 0 done 1 order d6fdfe6a68a843cf next 412413bd4eb3b517
+srd 59: none order 4475327f98e05411 next 746c61ca19f38772
+srd 60: 0,4,17,21,25,26,33,34 weight 60 tries 0 done 1 order a5c9b354237a1bf1 next 1b6a0cdbc071072e
+srd 61: 1,7,20,28,31,32 weight 4760 tries 0 done 1 order c88f53e32ce6153e next 5c10bc1f7835192c
+srd 62: 1,7,21 weight 36 tries 0 done 1 order 0a8d07925296ef6f next 72f6d5d8d86eda16
+srd 63: weight order 4013a15050e8031f next 8926a7bba495906c
+srd 64: weight order a4dc49e2b28ecb7d next 16258d767f0a47b0
+srd 65: 0,1,2,3,4,5,6,7,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,27,28 weight 20464 tries 0 done 1 order 24074fe942d603af next b85167c9a3d7c81a
+srd 66: weight order 2356ef61a48b7f99 next 94d6f19192cd6d9b
+srd 67: weight order 62489f9ed822a009 next 584cd5aaa1d66010
+srd 68: 2,4,12,13,20,26,27,28,30,32 weight 64 tries 0 done 1 order 68d4816ab684b1e8 next 5c2b3088d92e2214
+srd 69: 1,4,5,6,9,10,11,13,14,15,16,19,22 weight 52 tries 0 done 1 order 4d6366cf7d8aa54d next fd7ac0113f2b7219
+srd 70: weight order a4dc49e2b28ecb7d next 15c266dba02e1213
+srd 71: 11,14,18,20,27,32,34,37 weight 5196 tries 0 done 1 order c88f53e32ce6153e next dbf3ee5356a5a410
+srd 72: weight order 4013a15050e8031f next e4d1a5554774dc9f
+srd 73: 0,1,3,6,8,12,13,14,18,19,21,22,24,25,26,27 weight 124 tries 0 done 1 order 62489f9ed822a009 next 041adee5c0deddb2
+srd 74: 0,1,2,3,4,5,7,8,9,10,11,14,16,17,18,19,20,21,22 weight 11664 tries 0 done 1 order 7ab1d1287ed13ce8 next 005115595459a345
+srd 75: 0,2,7,12,25,28 weight 24 tries 0 done 1 order 0e707b5c91a84776 next 454db38b19a65066
+srd 76: 0,1,3,4,6,9,10,12,13,16,19,21,22,23,24 weight 60 tries 0 done 1 order bf3cb4d8ef6e2148 next 092cbb9fef8e5206
+srd 77: 0,1,11,12,14,18,19,20,30,31,34,36 weight 8484 tries 0 done 1 order c9ccf0fe5fbdeb1d next 2eaa9642227a2ba7
+srd 78: none order b6b4c29669075e38 next 2910f1066a10e41a
+srd 79: weight order 0e707b5c91a84776 next ca831bc4a2bdf601
+srd 80: 0,2,3,4,5,6,7,8,9,12,13,14,15,17,18,19,21,23,24,25,27,28,30,31,32,35,36,37,38,39,40,41 weight 17752 tries 0 done 1 order 5ad71c1e9364d192 next c17cdac0586271bc
+srd 81: none order c88f53e32ce6153e next a70d833782d52591
+srd 82: 0,1,3,4,12,13,19,23,26,28,29,33,34,39 weight 112 tries 0 done 1 order 615c1a5a626df9b8 next 225fab6c0be98e3e
+srd 83: 4,17,19,21,23,24,25,29,32,35,43 weight 7732 tries 0 done 1 order 615c1a5a626df9b8 next 06ea48ad11a0ff48
+srd 84: weight order c95e59797a3d825a next 2ff3a33e9eb2bd4a
+srd 85: 0,1,3,4,6,7,8,10,11,12,13,14,15 weight 100 tries 0 done 1 order 7c84dc9477851775 next 3e99c94235efb66e
+srd 86: weight order 2356ef61a48b7f99 next 2f6f38c0106e7d24
+srd 87: weight order 4d6366cf7d8aa54d next 072bf89771a7da7d
+srd 88: 4,5,7,8,9,11,15,16,17 weight 84 tries 0 done 1 order e7216237930ed888 next 80eb3a71ec301694
+srd 89: 18 weight 12 tries 0 done 1 order d6fdfe6a68a843cf next f732ee19120b923f
+srd 90: weight order c95e59797a3d825a next 0377b6a3582eb01f
+srd 91: weight order e7216237930ed888 next 1243cd0701926277
+srd 92: 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30 weight 248 tries 0 done 1 order 3169064b80f155b8 next 186346b79d0e22d9
+srd 93: 0,1,2,3,4,5,6,7,9,10,11,12,14,17,18,19,20,22,23,24,25,26 weight 15500 tries 0 done 1 order 24074fe942d603af next 3c2f43853b5c7f57
+srd 94: 0,1 weight 2844 tries 0 done 1 order 08328707b4eb6e3a next acfa3dff58adff5f
+srd 95: 0,2,3,4,5,6,8,9,10,11,12,13,14,15,16,17,18,19,20 weight 140 tries 0 done 1 order d6fdfe6a68a843cf next 31a7535a62470dbb
+srd 96: 0,1,2,6,7,13,17 weight 64 tries 0 done 1 order c78915cc56d9314a next 8874a65cb795d527
+srd 97: weight order 9800d3c0ce314572 next 36c36a6a1cd4b309
+srd 98: 1,5,6,11,12,13 weight 4396 tries 0 done 1 order 103284ea9230dce6 next 766ae65b99ad8bcc
+srd 99: 1,2,3,4,5,6 weight 3596 tries 0 done 1 order 841bdba5e4298608 next 74f19e7b3234d492
+srd 100: none order c9ccf0fe5fbdeb1d next 555b259030bc8c1d
+srd 101: weight order dd7a5e9540df1b95 next 29e41c48c0d9b31a
+srd 102: 1,2,5,6,15,17,18,20,21,22,26 weight 44 tries 0 done 1 order e6cb594c1a148ac5 next 64e64cd5f414c8c9
+srd 103: none order 1ada35471726c09f next 75f8574bae9fda8b
+srd 104: weight order b6b4c29669075e38 next 738fa4d2d3598901
+srd 105: 1,2,5,9,11,12,13,14,17,20,22,23,24,26,27,29,31,32,33 weight 76 tries 0 done 1 order c95e59797a3d825a next 4a6da4931570b307
+srd 106: 2,8,12 weight 24 tries 0 done 1 order c78915cc56d9314a next 4404734840ee63f2
+srd 107: 1,18,19,21,27 weight 2564 tries 0 done 1 order 24074fe942d603af next 9593a77ab2833591
+srd 108: none order af63bd4c8601b7df next bae3f95bc2cc39da
+srd 109: 0,1,2,3,4 weight 3972 tries 0 done 1 order 3378e3d0c52edfaf next 9b561ccb953f654a
+srd 110: 0,2,3,5,7,8,9,12,13,15,17,18,19,23,24,26,27,31,33 weight 164 tries 0 done 1 order c95e59797a3d825a next 25a275ad93031643
+srd 111: 2,5,8,13,14,15 weight 2692 tries 0 done 1 order c78915cc56d9314a next de305c17d1d7b8d7
+srd 112: 0,1,2,3,4,5,6,7,8,9,10,11 weight 76 tries 0 done 1 order 2d7d4819416d7fb9 next c27c7e205a5bddd7
+srd 113: weight order b6b4c29669075e38 next cdeafb4055c1a205
+srd 114: 0,1,3,5,7,8,10 weight 68 tries 0 done 1 order 2d7d4819416d7fb9 next 28400e0e95d33b48
+srd 115: weight order 0a8d07925296ef6f next 5d84ec2940daf5a6
+srd 116: 1,2,5,7,19,20 weight 52 tries 0 done 1 order a5c9b354237a1bf1 next c2220fefb5fd354f
+srd 117: 0,1,3,6,7,10,11,12,15,17,18,20,22,24,25,26,27,30 weight 12672 tries 0 done 1 order 3169064b80f155b8 next a33087cd5806c5df
+srd 118: weight order 08328707b4eb6e3a next e37d25e107ff041f
+srd 119: 2,3 weight 8 tries 0 done 1 order 4475327f98e05411 next b665de2136d3c87a
+srd 120: 0,5,6,8,10,11,13,14,15,16,17,19,20,21,24,26,27,28,30,32 weight 80 tries 0 done 1 order 2fd78cf8487d4aef next 0ae05e89d94540c9
+srd 121: 0,1,3,12 weight 16 tries 0 done 1 order 103284ea9230dce6 next 2e54e3c49ebc6929
+srd 122: weight order 2fd78cf8487d4aef next cc6387ae3d7cc04d
+srd 123: 0,5,9,11,19,24,25,31,35,43,44 weight 80 tries 0 done 1 order b1f465a20bff1346 next 6db14048d8103a38
+srd 124: weight order 841bdba5e4298608 next 09bcfd187f3965b8
+srd 125: 0,3,4,5,6 weight 20 tries 0 done 1 order 841bdba5e4298608 next 914414ea465aaac2
+srd 126: 0,1,2,3,5,6,7,9,10,12,13,14,15,16,17,19,20,21,22,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38 weight 29524 tries 0 done 1 order b1a0a3054af5d7c8 next aff385179f1f2cd0
+srd 127: 2,3,8 weight 16 tries 0 done 1 order b96137ea2d10008f next dbdd9dc3bf3976c0
+srd 128: 9,16,23,28,32,33 weight 24 tries 0 done 1 order 2fd78cf8487d4aef next 8a3f5e3c113b03ce
+srd 129: 1,5,6,9,13,14,17,21,22,25,27,28,32 weight 13288 tries 0 done 1 order 4013a15050e8031f next f62d7f53a6af0853
+srd 130: weight order 103284ea9230dce6 next 2cf80a7303f0ccfe
+srd 131: 11,14 weight 20 tries 0 done 1 order 1ada35471726c09f next a82237264c73389e
+srd 132: 0,2,3,4,5,6,7,8,9,11,12,13,14,15,16,17,18,19,21,27,28,29,30,31,32,33,34,35,36,39,40,41,42,43,45,46 weight 27952 tries 0 done 1 order dd7a5e9540df1b95 next 7a0e43ca1032986a
+srd 133: none order d949aa186c0c4928 next c31991a8ee719a8d
+srd 134: none order e7216237930ed888 next 58fedce2552aefef
+srd 135: 1,2,3,4,5,7,9,10,11,12,13 weight 84 tries 0 done 1 order 103284ea9230dce6 next 7008794d535ef30a
+srd 136: 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,21,23,24,26,27,28,29,30,31,32,33,34,35 weight 260 tries 0 done 1 order a5c9b354237a1bf1 next 221080fd6031ff12
+srd 137: weight order 0a8d07925296ef6f next 8223458b38956e18
+srd 138: 0,1,3,4,5,6,7,8,9,10,11,12,13,15,16,17,19 weight 132 tries 0 done 1 order d6fdfe6a68a843cf next 9f9f44dbc22972d2
+srd 139: 1,4,5,9,10,11,12,15,16,17 weight 84 tries 0 done 1 order c78915cc56d9314a next 38d799e470a8a938
+srd 140: 0,1,2,4,5,6,8,9,10,11,12,13,14,15,16,17,18,19,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39 weight 148 tries 0 done 1 order c9ccf0fe5fbdeb1d next 701b3f2dbef14652
+srd 141: weight order 5ad71c1e9364d192 next 74da3d46e5759304
+srd 142: 0,1,2,4,5,6,7,8,9,10,11,12,13 weight 7752 tries 0 done 1 order 103284ea9230dce6 next e6154f2463344bd3
+srd 143: weight order d6fdfe6a68a843cf next e47045cddb915674
+srd 144: none order 08328707b4eb6e3a next c7ff8cb82243e20e
+srd 145: 2,4,5,10,11,12,13,16,23,24 weight 40 tries 0 done 1 order 849353a25678e582 next 43a2e79b36020993
+srd 146: 0,2,3 weight 24 tries 0 done 1 order 4475327f98e05411 next fa4190f102e8174a
+srd 147: weight order a54ac5bf0ea60dde next 4e9e2a208ace0a3d
+srd 148: none order d6fdfe6a68a843cf next f2daa03239a1fe14
+srd 149: 0,2,6,8,11,16,17,21,22,28 weight 7436 tries 0 done 1 order 24074fe942d603af next b01885c25b4a677d
+knapsack 0: 0 weight 8 tries 0 done 1 order af63bd4c8601b7df next 9fb27b3dcf9383ec
+knapsack 1: 4,9,12,16,18,19 weight 4424 tries 0 done 1 order 1d2c1b3634118ca3 next 78cd4e8c43776e74
+knapsack 2: none order d32e7369d09ad261 next c2a67487392e7a83
+knapsack 3: 10,13,14 weight 16 tries 0 done 1 order c2cfc17884b13103 next 9b221b922b3c4061
+knapsack 4: none order 08328707b4eb6e3a next c0e50514b61ffb34
+knapsack 5: none order ff3e4238d84cbb65 next 1b11324747aa3b63
+knapsack 6: 1,2,3,4,7,8,10,11,13 weight 68 tries 0 done 1 order e79914a52a92829c next 7765e3626ba92115
+knapsack 7: 5,9 weight 8 tries 0 done 1 order 3f31844e0ef5d41a next 52c0bb942a2e13ae
+knapsack 8: weight order 154d4e66dcbd715d next 90a01c11ed38520e
+knapsack 9: 6,15,23,30 weight 16 tries 0 done 1 order 652a64950128ed83 next dd019b3dc933c4c7
+knapsack 10: none order 51b139226eac532d next 41fa618b71f81583
+knapsack 11: none order b7d14e0b6b80218e next 183ac2a6b27e809a
+knapsack 12: weight order 44f0089477cf763a next f4a6a543040e7cb2
+knapsack 13: 1,2,5,14,15,17 weight 24 tries 0 done 1 order 8140a1c8c96b2c20 next 71a7f697a16b54cb
+knapsack 14: 0 weight 4 tries 0 done 1 order 08328707b4eb6e3a next ffa39271e699eb29
+knapsack 15: none order 08328707b4eb6e3a next 07b5128863ed86a8
+knapsack 16: 2,21 weight 12 tries 0 done 1 order 8136a47fd1b89d11 next 3d497f93d050bab2
+knapsack 17: 0 weight 156 tries 0 done 1 order 00da5f2ece1457f5 next d5eb5b414d4be3bd
+knapsack 18: weight order 781bd725d84cf6b9 next 98a30baf15cfcba7
+knapsack 19: 6 weight 740 tries 0 done 1 order c13cba8600250e91 next c37cc161b180136e
+knapsack 20: none order f9d612077d28c3f3 next a4575a8dd67a8f35
+knapsack 21: 4,5,9,11,12,15,20 weight 4048 tries 0 done 1 order 68df352c4c826c17 next fb27e40c6afca868
+knapsack 22: weight order fcbc7548d7fe0672 next 14891de7824b4524
+knapsack 23: weight order af63bd4c8601b7df next a08bf4fdfc61f588
+knapsack 24: 0,1,2,3,4,6,7,8,13,14,17 weight 6072 tries 0 done 1 order 809ad40d81a28166 next 434e06fc50413f92
+knapsack 25: 0,2,4 weight 20 tries 0 done 1 order 337c48d0c531c125 next 209a2c733875cd1b
+knapsack 26: 0,7,9,22,31 weight 48 tries 0 done 1 order 2db599ac36902d7d next eabfbd3191f97976
+knapsack 27: weight order 90b4caf953f17832 next 5e0e87542cdfa275
+knapsack 28: none order b3846138906ab0ad next 29d728400845c46d
+knapsack 29: weight order ed238a87f406b715 next 9423c968cd411e49
+knapsack 30: none order 89fb42754d018bf7 next 878d90c738676a98
+knapsack 31: 2,4,5,6,7,8,11 weight 60 tries 0 done 1 order da8f9f59b113d44b next 44b6ed66d6b88899
+knapsack 32: 1,2,3,4,5,7 weight 7960 tries 0 done 1 order f22233dac709e236 next aa4d2aeb177b41ee
+knapsack 33: 1,5,6,7,8,11,12,14,16,17 weight 80 tries 0 done 1 order 471b88b03e09c5e6 next 78f3d52d91a3b6bd
+knapsack 34: 7,22 weight 1248 tries 0 done 1 order 775f7e362bede7a1 next 8dadf18bde3565e2
+knapsack 35: 4 weight 4 tries 0 done 1 order aa14b07e775a126c next f1e82e53540112a1
+knapsack 36: 7,9 weight 8 tries 0 done 1 order 5452b27152105bdf next f21bd94338c6a74b
+knapsack 37: 1,15,16 weight 28 tries 0 done 1 order d93dc82ac7cdde72 next 566578477072b333
+knapsack 38: weight order 9311d58575d0ba43 next c69a057665ff2436
+knapsack 39: weight order 6d0d38772ab6b4eb next cb387bc7fc153a2f
+knapsack 40: 1,6,10,16,18 weight 3680 tries 0 done 1 order cd02699d0d27f1e9 next 00fed8812a5201d7
+knapsack 41: 10,19,26,29 weight 32 tries 0 done 1 order 170c367793234128 next 95e591a64c0f147c
+knapsack 42: none order 694c3b6993375936 next 8e242f568cbe7232
+knapsack 43: none order e8ba8603b40936e1 next b9f44d091142bce8
+knapsack 44: weight order 1ad968b908c20bea next 18a7ce57c52719ce
+knapsack 45: 27 weight 4 tries 0 done 1 order ef8bfbe4ceeb89bc next df9f885864009160
+knapsack 46: 2,4,5,7,10,14,19,20,22,23,24 weight 100 tries 0 done 1 order e43fbaaf484ecd71 next aa95da037b3fedb5
+knapsack 47: 1,3 weight 8 tries 0 done 1 order f5c99b87f8ebcbcb next 9bb349249061c295
+knapsack 48: none order e1a4e2993eeb1b54 next f497cc238c3e0da7
+knapsack 49: weight order d935750e53ac8458 next 097db05499d90666
+knapsack 50: weight order e54377faadf06e57 next 3125914f920717fd
+knapsack 51: none order f771daa036289b5a next 7c14f95ca6738833
+knapsack 52: 0,1,2,3,5,6,11,12,13,14,15,17,18,19,20,21,22,23,24,26,27,28,29,31,32,33,34,35,37,38,39,41 weight 27928 tries 0 done 1 order 67eff71b1a8688e2 next 99d0b2dadf496493
+knapsack 53: 2 weight 12 tries 0 done 1 order d0aa6318672cf75e next f4f6a6c4f01d1d4d
+knapsack 54: 3,8,9,13,15,21,24,25,26,30,32 weight 44 tries 0 done 1 order 363eee71b6a78108 next f1056c8427833d6d
+knapsack 55: weight order ea9ca21875dc49e4 next ff94815dac8e8c3a
+knapsack 56: 1 weight 44 tries 0 done 1 order 08328707b4eb6e3a next 00e02bdcc0075c21
+knapsack 57: 0,1,2,3,5 weight 2224 tries 0 done 1 order 79d94e365b5f377a next 429986ea735811b7
+knapsack 58: 0,2,3,4,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,30 weight 112 tries 0 done 1 order fa4b339d5c3329ea next 1626d061d8b34d20
+knapsack 59: 8,16 weight 8 tries 0 done 1 order 406d4665ce50d6f6 next 5c4347d36c991c17
+knapsack 60: 0 weight 4 tries 0 done 1 order af63bd4c8601b7df next 0c2971ccca351a2b
+knapsack 61: 0,3 weight 12 tries 0 done 1 order 76579089a08851a3 next f43c1d4eca64b436
+knapsack 62: 0,1,2,3,4,5,6,7,10,12,13,16,17,19,21,22,24,27,28,29,30,31,32,34,35,36,37,38,39 weight 23916 tries 0 done 1 order 7f7b1704c6165a0d next cbb3aed80a918d9c
+knapsack 63: 0,6,10,11,13,16,17,20,21,23 weight 40 tries 0 done 1 order 1a64496e699e2f32 next a000606739620194
+knapsack 64: 3,7,11,13,17,23,24,25,26,31 weight 40 tries 0 done 1 order 1d1db5b8c3376df7 next 089de86d434bbed6
+knapsack 65: none order c1d25aa921d9c2a3 next fbf3ec02d2e872b7
+knapsack 66: none order c068b7bbb787c126 next 195c0219bda9fa1a
+knapsack 67: 1,2,5 weight 12 tries 0 done 1 order 2c7485279e51c019 next 089e887bb7e5325e
+knapsack 68: 1 weight 4 tries 0 done 1 order 082f2207b4e88cc4 next d3c54c2612843e9d
+knapsack 69: 7,9,11,12,14 weight 52 tries 0 done 1 order d0595f60b69ca247 next 79396fc497513f38
+knapsack 70: 6,7 weight 8 tries 0 done 1 order a230001c81d17201 next 5009e0f50d393223
+knapsack 71: 0,1,4,5,6,7,9,13 weight 40 tries 0 done 1 order aaa02190d491e82e next e061a8fd17ab72ce
+knapsack 72: none order edae5cf09525adde next 2412d999111bd868
+knapsack 73: none order b6e003c76ab923e4 next 75a34aa5a5241be2
+knapsack 74: 4,15 weight 16 tries 0 done 1 order c73aea0304a244b0 next 4791263e14c3056d
+knapsack 75: none order 59e9124937ce0ba1 next 4500ce0fcbc04e94
+knapsack 76: weight order 0579988706f32c1e next f8e90fa0abed0a2f
+knapsack 77: 1,2,3,4,5,6,7,8,9,10,11,12,14,15,16,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32 weight 21100 tries 0 done 1 order eeb1c045cd10f78d next dce1d797686b7e93
+knapsack 78: 0,2,3 weight 2772 tries 0 done 1 order b2382682d3d1b78c next bef8dec8283fa893
+knapsack 79: 3,5,14,16,17,19,32,33,38,39,42,44,47 weight 52 tries 0 done 1 order 16ad0ab233fc9ff7 next 18e9f5dcdb605a05
+knapsack 80: none order c98fd5a78f9b2e0e next a0c2296a7a560b88
+knapsack 81: 2,6,7,12,19,23,25,31,41 weight 4980 tries 0 done 1 order 6537fc714c07b659 next aec882845ee1bb43
+knapsack 82: 6,10,18,22,27 weight 5444 tries 0 done 1 order 7904f135b3b30902 next 06515b9b2bd0e6f9
+knapsack 83: 2,4 weight 8 tries 0 done 1 order e22d2cc00ef080f5 next e3d6e4d7b8bc3053
+knapsack 84: weight order af63bd4c8601b7df next 5ef6e3c1d5aa0f5f
+knapsack 85: 1,5,9,13,17,18,27,31 weight 6252 tries 0 done 1 order dfe6e921196df05e next dce3b0700485817d
+knapsack 86: 1,3 weight 444 tries 0 done 1 order dbd09287ea36b659 next 99eebb3f3a216fa9
+knapsack 87: none order 0e94f0c41f5baad1 next 507f3829a9b34797
+knapsack 88: 1 weight 20 tries 0 done 1 order 08328707b4eb6e3a next d7b7d0cd8e1bfa6e
+knapsack 89: 2,9 weight 2028 tries 0 done 1 order 582464214a100bd5 next 0279601c2e04d72e
+knapsack 90: weight order 749f08ad5e804cfb next ce5ecae93a864e84
+knapsack 91: 6,11,17 weight 3536 tries 0 done 1 order 7da8c70369cd2a9e next 8802dbd3dd621d70
+knapsack 92: weight order 8d8ba9fb85c371bc next f78103e6fe707919
+knapsack 93: 0,1,2,6,8,10,13,15,16,18,19,20,21,23,25,30,31,33,36,39,40,43,45 weight 13424 tries 0 done 1 order 0573d1282f1d8536 next a12dc04530f31e0d
+knapsack 94: none order ab225f7396ef9a67 next 3d6b6bfe51498ade
+knapsack 95: none order 93608105d3909835 next 77e40258de9d4131
+knapsack 96: none order 4662d4544dae77a4 next b02a5cb7611655fc
+knapsack 97: 0,1,2,5,7,9,13,14,15,16 weight 7740 tries 0 done 1 order 8239c611b045ba26 next 7e9b67438fb25207
+knapsack 98: none order c1753db124e565a1 next 6b13c55be30e6730
+knapsack 99: none order b778337ffefa7988 next 2c9e5d302f0615f8
+knapsack 100: 2,20 weight 8 tries 0 done 1 order 8b42d856ab43608f next ef1084f49ed15f38
+knapsack 101: 5,6,8 weight 20 tries 0 done 1 order bbc83a0b37b8ba5c next fa94b13d58c971c0
+knapsack 102: none order 887a33a9163e880c next 91478d89e32adc91
+knapsack 103: 0,2,3,4,5,7,8,9,10,11,12,13 weight 48 tries 0 done 1 order ae7f4a70e912843c next c767192502f81c3a
+knapsack 104: 1,8 weight 8 tries 0 done 1 order ee8222da61378ccb next 132edeecd894aaad
+knapsack 105: 1,3,4,8,9 weight 20 tries 0 done 1 order 57fa5daf5a44ca16 next e3c770a58870feca
+knapsack 106: 0,1,5,7,8,9,14,18,19,20,27,29,30,35,38 weight 108 tries 0 done 1 order 44e3ee4f63200426 next cd203890cac9f921
+knapsack 107: 2,33,44 weight 24 tries 0 done 1 order 2ad682d0b6b65c6f next 475492628a637380
+knapsack 108: none order aeaa666d58d4bf4c next 562a1b3b630bff66
+knapsack 109: none order 85f4b46224d0422c next 3b9a5ced6e788caa
+knapsack 110: 2,3,5,8,9,12,13,16,18,19,21,22,23,24,25,26,28,30,32,33,35,39,43 weight 184 tries 0 done 1 order 4339199c75ec7e6f next 0edf047fb79f09c9
+knapsack 111: none order f12f07ff11119a70 next 62a66b1d3cea5e19
+knapsack 112: 1,2,4,6,8,10,12,14,16 weight 72 tries 0 done 1 order ae9f98636ff2b06b next bf91cf7047ad9612
+knapsack 113: weight order 238d4c7e00e68994 next 96496543b3587266
+knapsack 114: none order 2c332cf065d18578 next cd52382f989a31f7
+knapsack 115: none order ae5a62b254919bd2 next 6424232ba90d3b02
+knapsack 116: 3,4,5,7,9,11,19,20,22 weight 72 tries 0 done 1 order 167de32c743b7da8 next ab155a4b39ce812f
+knapsack 117: 0,3,7,10,25 weight 52 tries 0 done 1 order dafe1f136b681266 next 4809494024181ecd
+knapsack 118: 0,1,5,7,10,11,12,13,14,17,18,20,21 weight 52 tries 0 done 1 order c572ed6dc34915bc next db9d17d03fd105a5
+knapsack 119: 12 weight 460 tries 0 done 1 order d767ae021ca75745 next a5b816ac5a64bc67
+knapsack 120: 3,5,45 weight 12 tries 0 done 1 order b203dbdf0bddfabe next 82b09f69be75444d
+knapsack 121: none order 1b09df050b8b7273 next 6800cdc30db8c9a9
+knapsack 122: 7,8,9,17,22,23,24,25 weight 3216 tries 0 done 1 order 3875f40fda3d1c82 next 54fdc9c2f4dcef10
+knapsack 123: 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,18,19,21,22,23,25,26,27,28,29,31,32,33,34,35,36,37,38,39,42,43,44,45,46 weight 30160 tries 0 done 1 order 9b5f13900e8febc7 next 97c69530693c5415
+knapsack 124: 0,1,3,4,5,6,7,8,9 weight 68 tries 0 done 1 order b80329418fe73fdc next 730647e07cc65f6d
+knapsack 125: 6,23 weight 2144 tries 0 done 1 order 950bc045dda6b849 next 8e1df964e0e033ef
+knapsack 126: 1,2,4,5,7,9,10,11,15,17,21,25,26,27 weight 56 tries 0 done 1 order 5dc61f18feed6817 next df8c584933baf7eb
+knapsack 127: 3,4,7,9,16,19,22,24,25 weight 36 tries 0 done 1 order dd825fb72196d9ba next 25d4d36f7bb821ed
+knapsack 128: 1,3,4,5,6,7,8,9,11,12,13,15,16,17 weight 104 tries 0 done 1 order 76c4b50672cad746 next c61b5057ad54707a
+knapsack 129: 2,20,28 weight 16 tries 0 done 1 order f8e7d48f53011ada next 94615a3320b9cebf
+knapsack 130: 4,7,8,9,10,33,37,39 weight 32 tries 0 done 1 order 154eafc4f5485179 next a9cfff01b4f94099
+knapsack 131: weight order 911dda5af9ccfd5a next 83f74885d0f90f03
+knapsack 132: 0,1,4,5,7,8,9,10,11,12,13,14,15,16,17,19,20,22,23,25,26,28,29,30,32,33,34,36,37,38,39,40 weight 22816 tries 0 done 1 order 6fcd92f39c9501c1 next 288a5540587e05d0
+knapsack 133: weight order c8fa6e16c6cb6a12 next 49bbae1d9e8dd6dc
+knapsack 134: 0,5,9,10,12,15,19,21,22,27,34 weight 116 tries 0 done 1 order 41273efc09502c16 next 962486e5f1107d9c
+knapsack 135: 7,10,11,13 weight 32 tries 0 done 1 order 0e866f8ef0e33f78 next 55f7e283f798f9f0
+knapsack 136: none order 991eba14f3ad6610 next cbe95fa4c314ada8
+knapsack 137: 6,11,19 weight 3960 tries 0 done 1 order 4eb1c60df01186f0 next 7556b30c069b537f
+knapsack 138: 4,28,29 weight 32 tries 0 done 1 order 022319175d1084ed next 2f2ccf85759f116e
+knapsack 139: none order 7a90367702acf26c next 7973ba0af94539cc
+knapsack 140: 1,5,6,10 weight 16 tries 0 done 1 order 420bb35e3530a688 next e17a2c48676bd930
+knapsack 141: none order 5b4ea8a660ce1300 next 8af1cd256b2dc942
+knapsack 142: none order 8f9651d1429b3428 next af9b0d9f807166ca
+knapsack 143: 0,1,2,3,5,6,8,10,11,12,15,16,17,19,20 weight 60 tries 0 done 1 order 609f1fb5ce5be8e2 next b8f8e58e11ff9d6b
+knapsack 144: 3,9,20,21,24,31,37 weight 8116 tries 0 done 1 order 699a501e1243d0e6 next 4d107c9beac6b894
+knapsack 145: 2,3,4,5,6,7,8,9,10,12,13,15,16,17,19,21,22,23,24,25,26,27,28,29,31,32,33,35,36,38 weight 23788 tries 0 done 1 order cab79d39e95913be next 06dccd8cf66568b8
+knapsack 146: weight order e8fb02bbc663c2bf next c73567fb0fc55cab
+knapsack 147: 0,1,3,4,5,9,10,12,13,18,19,21,22,23,25,26,27,29,30,34,36,37,38,39,40,42 weight 104 tries 0 done 1 order 578db26c0d5666e5 next 85cd7530073f944e
+knapsack 148: 1,5,12,13,14,15,16,19,22,23,25,27,28,29 weight 56 tries 0 done 1 order 139a7f8d84ad3f44 next 1e59c650a5916895
+knapsack 149: 6,7,12,19,22,27,32,35,39,45 weight 40 tries 0 done 1 order 38698a9a1f2b279b next 4a1ab70060cc4c3b

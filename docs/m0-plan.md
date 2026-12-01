@@ -1076,3 +1076,36 @@ real node or Core's test framework.)
   itself, the limits on both sides, the number opcodes against a second implementation, random scripts and spends. What
   signing code makes in Core's cases is made with `rbw-keys`. `script_build` is left out: its scripts are the JSON's.
 - Not run: anything on a chain, and Core's fuzz corpora (`script_assets_test` needs a file that is not in Core's tree).
+
+**`rbw-coinselect`.** Written and linted, not yet run in the gate.
+
+- What is built: `core:src/wallet/coinselection.{h,cpp}` whole, as a library with no input or output, no clock, no
+  environment and no random numbers of its own. `CFeeRate` and the parts of `FeeFrac` it needs, `COutput`, `OutputSet`,
+  `OutputGroup`, `CoinEligibilityFilter`, `OutputGroupTypeMap`, `CoinSelectionParams`, `SelectionResult`,
+  `GenerateChangeTarget`, Branch and Bound, CoinGrinder, Single Random Draw and Knapsack, and `FastRandomContext` with
+  its ChaCha20. The module table is in `src/lib.rs`. It depends on `rbw-keys` and on no new crate, and nothing links it
+  yet. `IgnoreFeesWhen...` is not in v32.1.
+- Core's behaviour is followed closely in: the tries an algorithm counts and the limit of 100'000; the order in which
+  Branch and Bound and CoinGrinder look at selections and the clones they pass over; that Branch and Bound takes the
+  last of selections with the same waste, and can miss a lighter group of the same amount (`tests/suite/oracle.rs`); the
+  rounding and the comparison of fee rates, where the rate for no bytes is equal to every rate; the order of libstdc++'s
+  `std::shuffle`, `std::sort` and `std::priority_queue`, so that the same 32 bytes give the same coins as a Core of the
+  Linux releases. A Core built with libc++ can give others.
+- Other than Core: where Core asserts, throws or reads out of bounds the call is refused with a `Violation`; an amount
+  stops at the limits of `i64` where Core's would overflow, and weights are `i64`; `GetFeePerK` of the rate for no bytes
+  is zero, where Core divides by zero; a group sets the long-term fee in its own copy of an output and not in the
+  wallet's; Branch and Bound, CoinGrinder and Single Random Draw refuse a group that counts for nothing, which
+  Core's `Assume` does in debug builds only; the random numbers are an argument, also of `shuffled_input_vector`, for
+  which Core seeds a context of its own.
+- For the wallet (M1): a `Utxo` is all it has to give for a coin. A bump fee is applied to an `Output` before it goes
+  into a group. Each `FastRandomContext` needs 32 new bytes from the operating system, and the one for the order of the
+  inputs is not the one that selected.
+- Tests: `coinselection_tests`, `coinselector_tests`, `amount_tests`, the `FastRandomContext` parts of `random_tests`, the
+  ChaCha20 vectors of `crypto_tests`, and the fuzz targets of `coinselection.cpp` with a generator of fixed numbers;
+  every pool of up to four coins and some thousand larger ones against all subsets; 855 outcomes of a second
+  transcription in Python (`tests/model/model.py`).
+- Not built, for the wallet crate: `AvailableCoins`, `GroupOutputs`, `AttemptSelection`, `ChooseSelectionResult`,
+  `SelectCoins` and their parts of Core's tests (`SelectCoins_effective_value_test`'s inputs from coin control,
+  `wallet_coinsresult_test`). A part of `SelectCoins` is in `tests/suite/coinselector.rs`, for the tests alone.
+- Not run: a comparison with Core's compiled code. The differential test of WT-401 needs a harness that links Core, as
+  `bitcoind` takes no seed for a wallet's random numbers and the order of the inputs has a context of its own.
