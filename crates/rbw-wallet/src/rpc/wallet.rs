@@ -261,8 +261,11 @@ pub(super) fn get_hd_keys(request: &Request<'_>) -> Outcome {
     let guard = wallet.lock();
     let (st, state) = (&guard.storage, &guard.state);
     let options = request.param(0);
-    let active_only = flag(options.find_value("active_only"), false)?;
-    let private = flag(options.find_value("private"), false)?;
+    let option = |name: &str| -> Result<bool, Fail> {
+        Ok(options.exists(name) && options.find_value(name).get_bool()?)
+    };
+    let active_only = option("active_only")?;
+    let private = option("private")?;
     if private {
         ensure_unlocked(st)?;
     }
