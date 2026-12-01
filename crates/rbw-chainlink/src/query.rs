@@ -1,6 +1,7 @@
 //! A question's name and operands.
 
 use crate::hash::{BlockHash, OutPoint, Txid};
+use crate::wallet::{FILTERS_MAX, TRANSACTIONS_MAX};
 use crate::wire::{Reader, put_hash, put_out_point, put_txid};
 
 /// How many outputs one question may name: what a batch to the node holds (`spec/04` CS-081).
@@ -19,6 +20,13 @@ pub(crate) enum Query {
     },
     RawTransaction(Txid),
     TransactionBlock(Txid),
+    Mempool,
+    Transactions(Vec<Txid>),
+    HasFilters,
+    Filters {
+        first: BlockHash,
+        count: u32,
+    },
 }
 
 impl Query {
@@ -31,13 +39,17 @@ impl Query {
             Self::Coins { .. } => "coins",
             Self::RawTransaction(_) => "raw_transaction",
             Self::TransactionBlock(_) => "transaction_block",
+            Self::Mempool => "mempool",
+            Self::Transactions(_) => "transactions",
+            Self::HasFilters => "has_filters",
+            Self::Filters { .. } => "filters",
         }
     }
 
     pub(crate) fn operands(&self) -> Vec<u8> {
         let mut out = Vec::new();
         match self {
-            Self::BestHash => {}
+            Self::BestHash | Self::Mempool | Self::HasFilters => {}
             Self::HashAt(height) => out.extend_from_slice(&height.to_be_bytes()),
             Self::Header(hash) | Self::RawBlock(hash) => put_hash(&mut out, hash),
             Self::Coins {
@@ -50,6 +62,15 @@ impl Query {
                 }
             }
             Self::RawTransaction(txid) | Self::TransactionBlock(txid) => put_txid(&mut out, txid),
+            Self::Transactions(txids) => {
+                for txid in txids {
+                    put_txid(&mut out, txid);
+                }
+            }
+            Self::Filters { first, count } => {
+                put_hash(&mut out, first);
+                out.extend_from_slice(&count.to_be_bytes());
+            }
         }
         out
     }
@@ -78,16 +99,38 @@ impl Query {
             }
             b"raw_transaction" => Self::RawTransaction(reader.txid()?),
             b"transaction_block" => Self::TransactionBlock(reader.txid()?),
+            b"mempool" => Self::Mempool,
+            b"transactions" => Self::Transactions(txids(&mut reader, TRANSACTIONS_MAX)?),
+            b"has_filters" => Self::HasFilters,
+            b"filters" => {
+                let first = reader.block_hash()?;
+                let count = reader.u32()?;
+                if count > FILTERS_MAX {
+                    return None;
+                }
+                Self::Filters { first, count }
+            }
             _ => return None,
         };
         reader.end(query)
     }
 }
 
+/// All that is left, as txids.
+pub(crate) fn txids(reader: &mut Reader<'_>, max: usize) -> Option<Vec<Txid>> {
+    let rest = reader.rest();
+    if !rest.len().is_multiple_of(32) || rest.len() / 32 > max {
+        return None;
+    }
+    let mut reader = Reader::new(rest);
+    (0..rest.len() / 32).map(|_| reader.txid()).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{COINS_MAX, Query};
     use crate::hash::{BlockHash, OutPoint, Txid};
+    use crate::wallet::{FILTERS_MAX, TRANSACTIONS_MAX};
 
     fn output(n: u8) -> OutPoint {
         OutPoint {
@@ -113,6 +156,14 @@ mod tests {
             coins(COINS_MAX, true),
             Query::RawTransaction(Txid::from_bytes([3; 32])),
             Query::TransactionBlock(Txid::from_bytes([4; 32])),
+            Query::Mempool,
+            Query::Transactions(vec![Txid::from_bytes([5; 32])]),
+            Query::Transactions(vec![Txid::from_bytes([6; 32]); TRANSACTIONS_MAX]),
+            Query::HasFilters,
+            Query::Filters {
+                first: BlockHash::from_bytes([7; 32]),
+                count: FILTERS_MAX,
+            },
         ] {
             let operands = query.operands();
             let read = Query::read(query.name().as_bytes(), &operands);
@@ -135,5 +186,11 @@ mod tests {
         let mut many = vec![0];
         many.resize(1 + 36 * (COINS_MAX + 1), 0);
         assert_eq!(Query::read(b"coins", &many), None);
+        // None of them is a question, and it is cheap to answer.
+        assert!(Query::read(b"transactions", b"").is_some());
+        let many = vec![0; 32 * (TRANSACTIONS_MAX + 1)];
+        assert_eq!(Query::read(b"transactions", &many), None);
+        let many = [&[4; 32][..], &(FILTERS_MAX + 1).to_be_bytes()].concat();
+        assert_eq!(Query::read(b"filters", &many), None);
     }
 }

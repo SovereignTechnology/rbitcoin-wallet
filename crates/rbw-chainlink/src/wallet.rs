@@ -166,8 +166,8 @@ impl fmt::Debug for BlockFilter {
     }
 }
 
-/// What a wallet process asks: the chain, how far the node is, the mempool, fees, and to have a transaction sent. No
-/// other process may ask these (`spec/04` CS-086).
+/// What a wallet process asks beyond [`ChainSource`]: how far the node is, the mempool's entries, fees, and to have a
+/// transaction sent. No other process may ask these (`spec/04` CS-086).
 pub trait WalletChain: ChainSource {
     /// Returns when the tip that `rbw-chain` follows is another than `known`, at the latest after `wait`. It says only
     /// that it is time to look.
@@ -186,12 +186,6 @@ pub trait WalletChain: ChainSource {
         min_height: u32,
     ) -> Result<Option<BlockHash>, QueryError>;
 
-    /// What is in the mempool; `None` while the node has none to show.
-    fn mempool(&self) -> Result<Option<Mempool>, QueryError>;
-
-    /// The transactions among these, at most [`TRANSACTIONS_MAX`] of them, each in its place.
-    fn transactions(&self, txids: &[Txid]) -> Result<Vec<Option<RawTransaction>>, QueryError>;
-
     /// The mempool's entries among these, at most [`ENTRIES_MAX`] of them, each in its place.
     fn mempool_entries(&self, txids: &[Txid]) -> Result<Vec<Option<MempoolEntry>>, QueryError>;
 
@@ -206,13 +200,6 @@ pub trait WalletChain: ChainSource {
 
     /// The node's estimate for a target.
     fn fee_estimate(&self, target: u32, conservative: bool) -> Result<FeeEstimate, QueryError>;
-
-    /// Whether the node makes basic filters of its blocks. It may not be done with all of them.
-    fn has_filters(&self) -> Result<bool, QueryError>;
-
-    /// The filters of a block and of those that follow it on the active chain, at most `count` and [`FILTERS_MAX`]. Only its
-    /// own when it is not on the active chain, and none when the node does not know it.
-    fn filters(&self, first: &BlockHash, count: u32) -> Result<Vec<BlockFilter>, QueryError>;
 
     /// Hands a transaction to the node (`sendrawtransaction`): at any fee, or at no more than the node's own limit.
     fn broadcast(

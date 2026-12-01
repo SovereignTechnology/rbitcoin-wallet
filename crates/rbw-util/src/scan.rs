@@ -25,23 +25,65 @@ fn error(code: RpcErrorCode, message: impl Into<Vec<u8>>) -> RpcError {
     RpcError::new(code, message)
 }
 
-/// `g_scan_in_progress`, `g_scan_progress` and `g_should_abort_scan`.
+/// `g_scan_in_progress`, `g_scan_progress` and `g_should_abort_scan`; and the same of `scanblocks`, with
+/// `g_scanfilter_progress_height`.
 #[derive(Debug, Default)]
 pub(crate) struct Scans {
     in_progress: AtomicBool,
     /// In percent.
     progress: AtomicU32,
+    height: AtomicU32,
     should_abort: AtomicBool,
 }
 
-/// `CoinsViewScanReserver`: while it is there, a scan is in progress.
-struct Reservation<'a>(&'a Scans);
+/// `CoinsViewScanReserver`, `BlockFiltersScanReserver`: while it is there, a scan is in progress.
+pub(crate) struct Reservation<'a>(&'a Scans);
 
 impl Scans {
     /// `reserve`: `None` when a scan is in progress.
-    fn reserve(&self) -> Option<Reservation<'_>> {
+    pub(crate) fn reserve(&self) -> Option<Reservation<'_>> {
         let was = self.in_progress.swap(true, Ordering::AcqRel);
         (!was).then_some(Reservation(self))
+    }
+
+    /// The percentage and the height of the scan that is in progress.
+    pub(crate) fn progress(&self) -> Option<(u32, u32)> {
+        self.in_progress.load(Ordering::Acquire).then(|| {
+            (
+                self.progress.load(Ordering::Acquire),
+                self.height.load(Ordering::Acquire),
+            )
+        })
+    }
+
+    /// Asks the scan that is in progress to end; whether there is one.
+    pub(crate) fn abort(&self) -> bool {
+        let running = self.in_progress.load(Ordering::Acquire);
+        if running {
+            self.should_abort.store(true, Ordering::Release);
+        }
+        running
+    }
+
+    /// A scan begins, at a height.
+    pub(crate) fn begin(&self, height: u32) {
+        self.should_abort.store(false, Ordering::Release);
+        self.progress.store(0, Ordering::Release);
+        self.height.store(height, Ordering::Release);
+    }
+
+    pub(crate) fn should_abort(&self) -> bool {
+        self.should_abort.load(Ordering::Acquire)
+    }
+
+    /// `done` of `total` blocks have been looked at, the last of them at `height`. As `scanblocks` counts them.
+    pub(crate) fn note(&self, done: u32, total: u32, height: u32) {
+        let percent = (u64::from(done) * 100)
+            .checked_div(u64::from(total))
+            .and_then(|percent| u32::try_from(percent).ok());
+        self.progress
+            .store(percent.unwrap_or(100), Ordering::Release);
+        self.height.store(height, Ordering::Release);
     }
 
     /// The first `done` of `blocks` have been scanned.
@@ -129,21 +171,14 @@ impl<C: ChainSource> Util<C> {
     pub(crate) fn scan_tx_out_set(&self, params: &Value) -> Result<Value, RpcError> {
         match text(params, 0)? {
             "status" => {
-                if !self.scans.in_progress.load(Ordering::Acquire) {
+                let Some((progress, _)) = self.scans.progress() else {
                     return Ok(Value::default());
-                }
-                let progress = self.scans.progress.load(Ordering::Acquire);
+                };
                 let mut result = Value::object();
                 put(&mut result, "progress", Value::int(progress.into()));
                 Ok(result)
             }
-            "abort" => {
-                let running = self.scans.in_progress.load(Ordering::Acquire);
-                if running {
-                    self.scans.should_abort.store(true, Ordering::Release);
-                }
-                Ok(Value::bool(running))
-            }
+            "abort" => Ok(Value::bool(self.scans.abort())),
             "start" => {
                 let Some(_reservation) = self.scans.reserve() else {
                     return Err(error(
@@ -246,7 +281,7 @@ impl<C: ChainSource> Util<C> {
         for (done, at) in (0u32..).zip((1..=height).rev()) {
             // Core comes to its interruption point and looks at the flag once in 8192 coins.
             self.interruption_point()?;
-            if self.scans.should_abort.load(Ordering::Acquire) {
+            if self.scans.should_abort() {
                 return Ok(false);
             }
             self.scans.note_progress(done, height);

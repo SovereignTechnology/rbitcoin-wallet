@@ -4,10 +4,11 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Mutex;
+use std::sync::mpsc::{Receiver, Sender};
 
 use rbw_chainlink::{
-    BlockHash, ChainSource, Coin, Header, OutPoint, QueryError, RawBlock, RawTransaction, Txid,
-    sha256d,
+    BasicFilter, BlockFilter, BlockHash, ChainSource, Coin, Header, Mempool, OutPoint, QueryError,
+    RawBlock, RawTransaction, Txid, sha256d,
 };
 use rbw_keys::amount::COIN;
 use rbw_keys::transaction::decode_tx;
@@ -60,9 +61,17 @@ pub fn block_with_root(nonce: u32, transactions: &[RawTransaction], root: [u8; 3
     RawBlock::checked(raw, &hash).unwrap()
 }
 
+/// Says that something was asked for, and waits.
+pub struct Gate {
+    pub asked: Mutex<Sender<()>>,
+    pub go: Mutex<Receiver<()>>,
+}
+
 /// What the chain holds; every question that came.
 #[derive(Default)]
 pub struct List {
+    /// The blocks that were connected, in order.
+    pub active: Vec<BlockHash>,
     pub blocks: HashMap<BlockHash, RawBlock>,
     /// Blocks off the active chain.
     pub stale: BTreeSet<BlockHash>,
@@ -72,6 +81,12 @@ pub struct List {
     /// The blocks of the transactions that are in one.
     pub blocks_of: HashMap<Txid, BlockHash>,
     pub unspent: BTreeSet<(Txid, u32)>,
+    /// What the node lists of its mempool.
+    pub mempool: Option<Vec<Txid>>,
+    /// The filters of blocks, if there is an index of them.
+    pub filters: Option<HashMap<BlockHash, BasicFilter>>,
+    /// Filters are asked for, and then waited for.
+    pub gate: Option<Gate>,
     pub fails: Mutex<Option<QueryError>>,
     pub asked: Mutex<Vec<&'static str>>,
 }
@@ -81,6 +96,7 @@ impl List {
     pub fn connect(&mut self, nonce: u32, transactions: &[RawTransaction]) -> BlockHash {
         let block = block(nonce, transactions);
         let hash = *block.hash();
+        self.active.push(hash);
         self.blocks.insert(hash, block);
         for transaction in transactions {
             let txid = *transaction.txid();
@@ -118,11 +134,13 @@ impl List {
 
 impl ChainSource for List {
     fn best_hash(&self) -> Result<BlockHash, QueryError> {
-        panic!("not asked by anything yet")
+        self.note("best_hash")?;
+        Ok(*self.active.last().unwrap())
     }
 
-    fn hash_at(&self, _: u32) -> Result<Option<BlockHash>, QueryError> {
-        panic!("not asked by anything yet")
+    fn hash_at(&self, height: u32) -> Result<Option<BlockHash>, QueryError> {
+        self.note("hash_at")?;
+        Ok(self.active.get(usize::try_from(height).unwrap()).copied())
     }
 
     fn header(&self, hash: &BlockHash) -> Result<Option<Header>, QueryError> {
@@ -132,7 +150,11 @@ impl ChainSource for List {
             Header {
                 hash: *hash,
                 prev: Some(block.prev()),
-                height: Some(1),
+                height: self
+                    .active
+                    .iter()
+                    .position(|it| it == hash)
+                    .map_or(Some(1), |at| u32::try_from(at).ok()),
                 confirmations: if self.stale.contains(hash) || only {
                     -1
                 } else {
@@ -196,5 +218,46 @@ impl ChainSource for List {
     fn transaction_block(&self, txid: &Txid) -> Result<Option<BlockHash>, QueryError> {
         self.note("transaction_block")?;
         Ok(self.blocks_of.get(txid).copied())
+    }
+
+    fn mempool(&self) -> Result<Option<Mempool>, QueryError> {
+        self.note("mempool")?;
+        Ok(self
+            .mempool
+            .clone()
+            .map(|txids| Mempool { sequence: 1, txids }))
+    }
+
+    fn transactions(&self, txids: &[Txid]) -> Result<Vec<Option<RawTransaction>>, QueryError> {
+        self.note("transactions")?;
+        assert!(txids.len() <= rbw_chainlink::TRANSACTIONS_MAX);
+        Ok(txids
+            .iter()
+            .map(|txid| self.transactions.get(txid).cloned())
+            .collect())
+    }
+
+    fn has_filters(&self) -> Result<bool, QueryError> {
+        self.note("has_filters")?;
+        Ok(self.filters.is_some())
+    }
+
+    fn filters(&self, first: &BlockHash, count: u32) -> Result<Vec<BlockFilter>, QueryError> {
+        self.note("filters")?;
+        if let Some(Gate { asked, go }) = &self.gate {
+            asked.lock().unwrap().send(()).unwrap();
+            go.lock().unwrap().recv().unwrap();
+        }
+        assert!((1..=rbw_chainlink::FILTERS_MAX).contains(&count));
+        let at = self.active.iter().position(|it| it == first).unwrap();
+        let filters = self.filters.as_ref().unwrap();
+        Ok(self.active[at..]
+            .iter()
+            .take(usize::try_from(count).unwrap())
+            .map(|block| BlockFilter {
+                block: *block,
+                filter: filters.get(block).cloned(),
+            })
+            .collect())
     }
 }

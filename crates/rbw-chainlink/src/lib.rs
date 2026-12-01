@@ -4,8 +4,8 @@
 //!
 //! * [`ChainSource`]: the questions, as a trait. `rbw-chain` answers them from the node; [`ChainClient`] asks them
 //!   over the socket; a test answers them from a list.
-//! * [`WalletChain`]: what a wallet process asks beyond them, and nobody else: how far the node is, the mempool, fees,
-//!   and to have a transaction sent.
+//! * [`WalletChain`]: what a wallet process asks beyond them, and nobody else: how far the node is, the mempool's
+//!   entries, fees, and to have a transaction sent.
 //! * [`serve_queries`], [`serve_wallet_queries`]: `rbw-chain`'s end.
 //!
 //! The frames are those of [`rbw_worker`], which carry any bytes: the name of a question in the place of the method,
@@ -22,6 +22,10 @@
 //! | `coins` | mempool: u8, then txid and index: u32, for each output, at most [`COINS_MAX`] | an option of a coin for each |
 //! | `raw_transaction` | txid | option of the transaction's bytes |
 //! | `transaction_block` | txid | option of hash |
+//! | `mempool` | | option of the sequence, u64, and the list of txids |
+//! | `transactions` | txids, at most [`TRANSACTIONS_MAX`] | an option of the bytes, with their length in front, for each |
+//! | `has_filters` | | u8 |
+//! | `filters` | hash, number: u32, at most [`FILTERS_MAX`] | the list of hashes, each with an option of the filter's bytes, with their length in front |
 //!
 //! A wallet process may ask these as well. A list has its number, u32, in front, where the question does not say it.
 //!
@@ -31,15 +35,11 @@
 //! | `state` | | heights of the tip and of the best header: u32, download, pruned: u8, option of the prune height: u32 |
 //! | `max_time` | hash | option of i64 |
 //! | `first_at_least` | time: i64, height: u32 | option of hash |
-//! | `mempool` | | option of the sequence, u64, and the list of txids |
-//! | `transactions` | txids, at most [`TRANSACTIONS_MAX`] | an option of the bytes, with their length in front, for each |
 //! | `mempool_entries` | txids, at most [`ENTRIES_MAX`] | an option of an entry for each |
 //! | `mempool_cluster` | txid | option of the list of txids |
 //! | `spenders` | txid and index: u32, for each output, at most [`COINS_MAX`] | an option of a txid for each |
 //! | `policy` | | three rates: i64, two limits: u64 |
 //! | `fee_estimate` | target: u32, conservative: u8 | option of the rate: i64, target: u32 |
-//! | `has_filters` | | u8 |
-//! | `filters` | hash, number: u32, at most [`FILTERS_MAX`] | the list of hashes, each with an option of the filter's bytes, with their length in front |
 //! | `broadcast` | any fee: u8, then the transaction's bytes | 1; or 0, code: i32, reason |
 //!
 //! # What is trusted

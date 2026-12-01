@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use common::{List, block_with_root, transaction};
 use rbw_chainlink::{
-    BlockHash, ChainSource, Coin, Header, OutPoint, QueryError, RawBlock, RawTransaction, Txid,
+    BlockFilter, BlockHash, ChainSource, Coin, Header, Mempool, OutPoint, QueryError, RawBlock,
+    RawTransaction, Txid,
 };
 use rbw_coreutil::{hex_str, try_parse_hex};
 use rbw_json::Value;
@@ -47,6 +48,18 @@ impl ChainSource for Shared {
     }
     fn transaction_block(&self, txid: &Txid) -> Result<Option<BlockHash>, QueryError> {
         self.0.transaction_block(txid)
+    }
+    fn mempool(&self) -> Result<Option<Mempool>, QueryError> {
+        self.0.mempool()
+    }
+    fn transactions(&self, txids: &[Txid]) -> Result<Vec<Option<RawTransaction>>, QueryError> {
+        self.0.transactions(txids)
+    }
+    fn has_filters(&self) -> Result<bool, QueryError> {
+        self.0.has_filters()
+    }
+    fn filters(&self, first: &BlockHash, count: u32) -> Result<Vec<BlockFilter>, QueryError> {
+        self.0.filters(first, count)
     }
 }
 

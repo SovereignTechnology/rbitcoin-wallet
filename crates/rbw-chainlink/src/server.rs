@@ -67,12 +67,6 @@ fn wallet_answer(source: &impl WalletChain, query: &WalletQuery) -> Result<Vec<u
             let first = source.first_at_least(*min_time, *min_height)?;
             put_option(&mut out, first.as_ref(), put_hash);
         }
-        WalletQuery::Mempool => put_option(&mut out, source.mempool()?.as_ref(), put_mempool),
-        WalletQuery::Transactions(txids) => {
-            for transaction in source.transactions(txids)? {
-                put_option(&mut out, transaction.as_ref(), put_transaction);
-            }
-        }
         WalletQuery::MempoolEntries(txids) => {
             for entry in source.mempool_entries(txids)? {
                 put_option(&mut out, entry.as_ref(), put_mempool_entry);
@@ -94,10 +88,6 @@ fn wallet_answer(source: &impl WalletChain, query: &WalletQuery) -> Result<Vec<u
             target,
             conservative,
         } => put_fee_estimate(&mut out, &source.fee_estimate(*target, *conservative)?),
-        WalletQuery::HasFilters => out.push(u8::from(source.has_filters()?)),
-        WalletQuery::Filters { first, count } => {
-            put_filters(&mut out, &source.filters(first, *count)?);
-        }
         WalletQuery::Broadcast {
             transaction,
             any_fee,
@@ -129,6 +119,16 @@ fn answer(source: &impl ChainSource, query: &Query) -> Result<Vec<u8>, QueryErro
         }
         Query::TransactionBlock(txid) => {
             put_option(&mut out, source.transaction_block(txid)?.as_ref(), put_hash);
+        }
+        Query::Mempool => put_option(&mut out, source.mempool()?.as_ref(), put_mempool),
+        Query::Transactions(txids) => {
+            for transaction in source.transactions(txids)? {
+                put_option(&mut out, transaction.as_ref(), put_transaction);
+            }
+        }
+        Query::HasFilters => out.push(u8::from(source.has_filters()?)),
+        Query::Filters { first, count } => {
+            put_filters(&mut out, &source.filters(first, *count)?);
         }
     }
     Ok(out)

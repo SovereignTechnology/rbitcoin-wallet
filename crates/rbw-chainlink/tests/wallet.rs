@@ -129,6 +129,27 @@ impl ChainSource for Played {
     fn transaction_block(&self, _: &Txid) -> Result<Option<BlockHash>, QueryError> {
         Ok(None)
     }
+    fn mempool(&self) -> Result<Option<Mempool>, QueryError> {
+        self.note("mempool".into())?;
+        Ok(Some(Mempool {
+            sequence: u64::MAX,
+            txids: vec![id(5), id(4)],
+        }))
+    }
+    fn transactions(&self, txids: &[Txid]) -> Result<Vec<Option<RawTransaction>>, QueryError> {
+        self.note(format!("transactions {}", txids.len()))?;
+        Ok(txids
+            .iter()
+            .map(|txid| Some(transaction()).filter(|it| it.txid() == txid))
+            .collect())
+    }
+    fn has_filters(&self) -> Result<bool, QueryError> {
+        self.note("has_filters".into()).map(|()| true)
+    }
+    fn filters(&self, first: &BlockHash, count: u32) -> Result<Vec<BlockFilter>, QueryError> {
+        self.note(format!("filters {} {count}", first.to_hex()))?;
+        Ok(self.filters.clone())
+    }
 }
 
 impl WalletChain for Played {
@@ -145,20 +166,6 @@ impl WalletChain for Played {
     fn first_at_least(&self, time: i64, height: u32) -> Result<Option<BlockHash>, QueryError> {
         self.note(format!("first_at_least {time} {height}"))?;
         Ok((height == 0).then(|| hash(2)))
-    }
-    fn mempool(&self) -> Result<Option<Mempool>, QueryError> {
-        self.note("mempool".into())?;
-        Ok(Some(Mempool {
-            sequence: u64::MAX,
-            txids: vec![id(5), id(4)],
-        }))
-    }
-    fn transactions(&self, txids: &[Txid]) -> Result<Vec<Option<RawTransaction>>, QueryError> {
-        self.note(format!("transactions {}", txids.len()))?;
-        Ok(txids
-            .iter()
-            .map(|txid| Some(transaction()).filter(|it| it.txid() == txid))
-            .collect())
     }
     fn mempool_entries(&self, txids: &[Txid]) -> Result<Vec<Option<MempoolEntry>>, QueryError> {
         self.note(format!("mempool_entries {}", txids.len()))?;
@@ -188,13 +195,6 @@ impl WalletChain for Played {
             blocks: target,
         })
     }
-    fn has_filters(&self) -> Result<bool, QueryError> {
-        self.note("has_filters".into()).map(|()| true)
-    }
-    fn filters(&self, first: &BlockHash, count: u32) -> Result<Vec<BlockFilter>, QueryError> {
-        self.note(format!("filters {} {count}", first.to_hex()))?;
-        Ok(self.filters.clone())
-    }
     fn broadcast(&self, it: &RawTransaction, any_fee: bool) -> Result<Broadcast, QueryError> {
         self.note(format!("broadcast {} {any_fee}", it.bytes().len()))?;
         Ok(self.reason.as_deref().map_or(Broadcast::Accepted, refused))
@@ -209,24 +209,34 @@ fn connect(source: Played) -> (ChainClient, Arc<Played>) {
     (ChainClient::new(client).unwrap(), source)
 }
 
+/// The questions that `rbw-util` may ask as well, and are tested here: as what they came to without the value.
+fn ask_shared(client: &ChainClient) -> Vec<Result<(), QueryError>> {
+    vec![
+        client.mempool().map(|_| ()),
+        client.transactions(&[id(1)]).map(|_| ()),
+        client.has_filters().map(|_| ()),
+        client.filters(&hash(1), 1).map(|_| ()),
+    ]
+}
+
 /// Every question of a wallet's, as what it came to without the value.
-fn ask_all(client: &ChainClient) -> Vec<Result<(), QueryError>> {
+fn ask_own(client: &ChainClient) -> Vec<Result<(), QueryError>> {
     vec![
         client.wait_for_tip(&hash(1), Duration::ZERO),
         client.state().map(|_| ()),
         client.max_time(&hash(1)).map(|_| ()),
         client.first_at_least(0, 0).map(|_| ()),
-        client.mempool().map(|_| ()),
-        client.transactions(&[id(1)]).map(|_| ()),
         client.mempool_entries(&[id(1)]).map(|_| ()),
         client.mempool_cluster(&id(1)).map(|_| ()),
         client.spenders(&[output(1)]).map(|_| ()),
         client.policy().map(|_| ()),
         client.fee_estimate(1, true).map(|_| ()),
-        client.has_filters().map(|_| ()),
-        client.filters(&hash(1), 1).map(|_| ()),
         client.broadcast(&transaction(), true).map(|_| ()),
     ]
+}
+
+fn ask_all(client: &ChainClient) -> Vec<Result<(), QueryError>> {
+    [ask_shared(client), ask_own(client)].concat()
 }
 
 #[test]
@@ -398,7 +408,7 @@ fn only_a_wallet_may_ask_them() {
     let served = Arc::clone(&source);
     thread::spawn(move || serve_queries(&server, THREADS, &*served));
     let client = ChainClient::new(client).unwrap();
-    for (n, asked) in ask_all(&client).into_iter().enumerate() {
+    for (n, asked) in ask_own(&client).into_iter().enumerate() {
         assert_eq!(
             asked,
             Err(QueryError::Failed("not a question".into())),
@@ -407,6 +417,7 @@ fn only_a_wallet_may_ask_them() {
     }
     assert!(source.asked.lock().unwrap().is_empty());
     assert_eq!(client.best_hash(), Ok(hash(1)));
+    assert!(ask_shared(&client).iter().all(Result::is_ok));
 }
 
 /// Bytes that are no answer: the asker says so, and never panics or reserves what is not there.

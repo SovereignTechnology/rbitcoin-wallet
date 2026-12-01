@@ -2,9 +2,9 @@
 
 use crate::block::RawTransaction;
 use crate::hash::{BlockHash, OutPoint, Txid};
-use crate::query::COINS_MAX;
+use crate::query::{COINS_MAX, txids};
 use crate::tx::txid_of;
-use crate::wallet::{ENTRIES_MAX, FILTERS_MAX, TRANSACTIONS_MAX};
+use crate::wallet::ENTRIES_MAX;
 use crate::wire::{Reader, put_hash, put_out_point, put_txid};
 
 /// A question that only a wallet process asks.
@@ -20,8 +20,6 @@ pub(crate) enum WalletQuery {
         min_time: i64,
         min_height: u32,
     },
-    Mempool,
-    Transactions(Vec<Txid>),
     MempoolEntries(Vec<Txid>),
     MempoolCluster(Txid),
     Spenders(Vec<OutPoint>),
@@ -29,11 +27,6 @@ pub(crate) enum WalletQuery {
     FeeEstimate {
         target: u32,
         conservative: bool,
-    },
-    HasFilters,
-    Filters {
-        first: BlockHash,
-        count: u32,
     },
     Broadcast {
         transaction: RawTransaction,
@@ -48,15 +41,11 @@ impl WalletQuery {
             Self::State => "state",
             Self::MaxTime(_) => "max_time",
             Self::FirstAtLeast { .. } => "first_at_least",
-            Self::Mempool => "mempool",
-            Self::Transactions(_) => "transactions",
             Self::MempoolEntries(_) => "mempool_entries",
             Self::MempoolCluster(_) => "mempool_cluster",
             Self::Spenders(_) => "spenders",
             Self::Policy => "policy",
             Self::FeeEstimate { .. } => "fee_estimate",
-            Self::HasFilters => "has_filters",
-            Self::Filters { .. } => "filters",
             Self::Broadcast { .. } => "broadcast",
         }
     }
@@ -64,7 +53,7 @@ impl WalletQuery {
     pub(crate) fn operands(&self) -> Vec<u8> {
         let mut out = Vec::new();
         match self {
-            Self::State | Self::Mempool | Self::Policy | Self::HasFilters => {}
+            Self::State | Self::Policy => {}
             Self::WaitForTip { known, millis } => {
                 put_hash(&mut out, known);
                 out.extend_from_slice(&millis.to_be_bytes());
@@ -77,7 +66,7 @@ impl WalletQuery {
                 out.extend_from_slice(&min_time.to_be_bytes());
                 out.extend_from_slice(&min_height.to_be_bytes());
             }
-            Self::Transactions(txids) | Self::MempoolEntries(txids) => {
+            Self::MempoolEntries(txids) => {
                 for txid in txids {
                     put_txid(&mut out, txid);
                 }
@@ -94,10 +83,6 @@ impl WalletQuery {
             } => {
                 out.extend_from_slice(&target.to_be_bytes());
                 out.push(u8::from(*conservative));
-            }
-            Self::Filters { first, count } => {
-                put_hash(&mut out, first);
-                out.extend_from_slice(&count.to_be_bytes());
             }
             Self::Broadcast {
                 transaction,
@@ -124,8 +109,6 @@ impl WalletQuery {
                 min_time: reader.i64()?,
                 min_height: reader.u32()?,
             },
-            b"mempool" => Self::Mempool,
-            b"transactions" => Self::Transactions(txids(&mut reader, TRANSACTIONS_MAX)?),
             b"mempool_entries" => Self::MempoolEntries(txids(&mut reader, ENTRIES_MAX)?),
             b"mempool_cluster" => Self::MempoolCluster(reader.txid()?),
             b"spenders" => {
@@ -143,15 +126,6 @@ impl WalletQuery {
                 target: reader.u32()?,
                 conservative: reader.flag()?,
             },
-            b"has_filters" => Self::HasFilters,
-            b"filters" => {
-                let first = reader.block_hash()?;
-                let count = reader.u32()?;
-                if count > FILTERS_MAX {
-                    return None;
-                }
-                Self::Filters { first, count }
-            }
             b"broadcast" => {
                 let any_fee = reader.flag()?;
                 let bytes = reader.rest().to_vec();
@@ -167,16 +141,6 @@ impl WalletQuery {
     }
 }
 
-/// All that is left, as txids.
-fn txids(reader: &mut Reader<'_>, max: usize) -> Option<Vec<Txid>> {
-    let rest = reader.rest();
-    if !rest.len().is_multiple_of(32) || rest.len() / 32 > max {
-        return None;
-    }
-    let mut reader = Reader::new(rest);
-    (0..rest.len() / 32).map(|_| reader.txid()).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use rbw_coreutil::try_parse_hex;
@@ -186,7 +150,7 @@ mod tests {
     use crate::hash::{BlockHash, OutPoint, Txid};
     use crate::query::{COINS_MAX, Query};
     use crate::tx::txid_of;
-    use crate::wallet::{ENTRIES_MAX, FILTERS_MAX, TRANSACTIONS_MAX};
+    use crate::wallet::ENTRIES_MAX;
 
     /// The coinbase of block 0 (`core:src/kernel/chainparams.cpp:37-68`).
     const COINBASE: &str = concat!(
@@ -229,9 +193,6 @@ mod tests {
                 min_time: -7200,
                 min_height: 3,
             },
-            WalletQuery::Mempool,
-            WalletQuery::Transactions(txids(1)),
-            WalletQuery::Transactions(txids(TRANSACTIONS_MAX)),
             WalletQuery::MempoolEntries(txids(2)),
             WalletQuery::MempoolEntries(txids(ENTRIES_MAX)),
             WalletQuery::MempoolCluster(Txid::from_bytes([3; 32])),
@@ -241,11 +202,6 @@ mod tests {
             WalletQuery::FeeEstimate {
                 target: 1008,
                 conservative: true,
-            },
-            WalletQuery::HasFilters,
-            WalletQuery::Filters {
-                first: BlockHash::from_bytes([4; 32]),
-                count: FILTERS_MAX,
             },
             WalletQuery::Broadcast {
                 transaction: transaction(),
@@ -268,16 +224,13 @@ mod tests {
     #[test]
     fn lists_have_an_end() {
         for (name, len) in [
-            (&b"transactions"[..], 32 * (TRANSACTIONS_MAX + 1)),
-            (b"mempool_entries", 32 * (ENTRIES_MAX + 1)),
+            (&b"mempool_entries"[..], 32 * (ENTRIES_MAX + 1)),
             (b"spenders", 36 * (COINS_MAX + 1)),
         ] {
             assert_eq!(WalletQuery::read(name, &vec![0; len]), None);
             // None of them is a question, and it is cheap to answer.
             assert!(WalletQuery::read(name, b"").is_some());
         }
-        let many = [&[4; 32][..], &(FILTERS_MAX + 1).to_be_bytes()].concat();
-        assert_eq!(WalletQuery::read(b"filters", &many), None);
         assert_eq!(WalletQuery::read(b"best_hash", b""), None);
         assert_eq!(WalletQuery::read(b"", b""), None);
         assert_eq!(WalletQuery::read(b"broadcast", b"\x01"), None);

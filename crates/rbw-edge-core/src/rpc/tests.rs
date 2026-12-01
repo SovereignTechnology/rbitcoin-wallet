@@ -243,9 +243,7 @@ fn the_routing_table() {
         nobody.len(),
         176 - 7 - 64 - UTIL_METHODS.len() - 1 - WALLET_METHODS.len() - 2
     );
-    for name in ["scanblocks", "gettxoutsetinfo"] {
-        assert!(nobody.contains(&name), "{name}");
-    }
+    assert!(nobody.contains(&"gettxoutsetinfo"));
     for m in rbw_rpc_model::methods() {
         for (util, wallets) in [(false, false), (true, false), (false, true), (true, true)] {
             assert_eq!(

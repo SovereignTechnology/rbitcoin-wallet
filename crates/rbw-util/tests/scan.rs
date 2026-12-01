@@ -9,8 +9,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
 use rbw_chainlink::{
-    BlockHash, ChainSource, Coin, Header, OutPoint, QueryError, RawBlock, RawTransaction, Txid,
-    sha256d,
+    BlockFilter, BlockHash, ChainSource, Coin, Header, Mempool, OutPoint, QueryError, RawBlock,
+    RawTransaction, Txid, sha256d,
 };
 use rbw_coreutil::{hex_str, try_parse_hex};
 use rbw_json::Value;
@@ -154,6 +154,22 @@ impl ChainSource for Chain {
     }
 
     fn transaction_block(&self, _: &Txid) -> Result<Option<BlockHash>, QueryError> {
+        panic!("not asked")
+    }
+
+    fn mempool(&self) -> Result<Option<Mempool>, QueryError> {
+        panic!("not asked")
+    }
+
+    fn transactions(&self, _: &[Txid]) -> Result<Vec<Option<RawTransaction>>, QueryError> {
+        panic!("not asked")
+    }
+
+    fn has_filters(&self) -> Result<bool, QueryError> {
+        panic!("not asked")
+    }
+
+    fn filters(&self, _: &BlockHash, _: u32) -> Result<Vec<BlockFilter>, QueryError> {
         panic!("not asked")
     }
 }

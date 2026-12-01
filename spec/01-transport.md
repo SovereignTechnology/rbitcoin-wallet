@@ -810,8 +810,8 @@ start on a steady clock (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:385-38
   not a Core 32.1 method, is `node-absent`, or is outside the listener's profile set answers -32601 `Method not
   found` from the edge and is never forwarded. (The node's own text for many unsupported Core names is
   `<method> is not supported (see docs/rpc.md)`, `rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:704-830`.)
-  As built at steps S12, S13, S18 to S21, S30, S31, S34 and S35 of `docs/m0-plan.md`, the edge's table is the owner
-  column and 29 names (`route` in `crates/rbw-edge-core/src/rpc.rs`):
+  As built at steps S12, S13, S18 to S21, S30, S31, S34, S35 and S37 of `docs/m0-plan.md`, the edge's table is the owner
+  column and 31 names (`route` in `crates/rbw-edge-core/src/rpc.rs`):
 
   | Methods | Owner in the overlay | Answer today |
   |---|---|---|
@@ -820,7 +820,7 @@ start on a steady clock (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:385-38
   | `validateaddress` | `local` | `rbw-util` (TR-086) |
   | `signmessagewithprivkey`, `verifymessage`, `createrawtransaction`, `createmultisig`, `deriveaddresses`, `getdescriptorinfo`, `combinerawtransaction`, `signrawtransactionwithkey`, `gettxoutproof`, `verifytxoutproof`, `scantxoutset` | `gapfill` | `rbw-util`, which asks `rbw-chain` for what the last five need (`04` CS-085, CS-046) |
   | `createpsbt`, `converttopsbt`, `decodepsbt`, `combinepsbt`, `joinpsbts`, `finalizepsbt`, `analyzepsbt`, `utxoupdatepsbt`, `descriptorprocesspsbt` | `gapfill` | `rbw-util`, which asks `rbw-chain` for what the last two need |
-  | the other 2 | `gapfill` | -32601 until `rbw-util` answers them |
+  | `getdescriptoractivity`, `scanblocks` | `gapfill` | `rbw-util`, which asks `rbw-chain` for blocks, filters, the mempool and the transactions whose outputs are spent (`04` CS-046, CS-085) |
   | 60 methods | `wallet` | the wallet's process, for the methods of `rbw_worker::WALLET_METHODS`; the edge and the launcher for `listwallets` and `listwalletdir`; -32601 for the others until they are built (`docs/m1-plan.md`), and for all of them with `-disablewallet` |
   | 54 and 10 methods | `proxy`, `proxy-observed` | forwarded (TR-082); the answers of the 10 are held for the wallets (TR-086) |
   | `generatetodescriptor` | `proxy-observed` | forwarded with its descriptor converted by `rbw-util` (TR-081) |

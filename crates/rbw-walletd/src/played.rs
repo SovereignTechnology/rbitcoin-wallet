@@ -462,6 +462,64 @@ impl ChainSource for PlayedNode {
     fn transaction_block(&self, _txid: &Txid) -> Result<Option<BlockHash>, QueryError> {
         panic!("a wallet does not ask this")
     }
+
+    fn mempool(&self) -> Result<Option<Mempool>, QueryError> {
+        let inner = self.ask("mempool")?;
+        Ok(inner.mempool.as_ref().map(|mempool| Mempool {
+            sequence: 1,
+            txids: mempool
+                .iter()
+                .map(|tx| convert::txid_to_link(&tx.txid()))
+                .collect(),
+        }))
+    }
+
+    fn transactions(&self, txids: &[Txid]) -> Result<Vec<Option<RawTransaction>>, QueryError> {
+        assert!(txids.len() <= rbw_chainlink::TRANSACTIONS_MAX);
+        let inner = self.ask("transactions")?;
+        let all: HashMap<Txid, &Transaction> = inner
+            .everything()
+            .map(|tx| (convert::txid_to_link(&tx.txid()), tx))
+            .collect();
+        Ok(txids
+            .iter()
+            .map(|txid| all.get(txid).copied().and_then(convert::to_raw))
+            .collect())
+    }
+
+    fn has_filters(&self) -> Result<bool, QueryError> {
+        Ok(self.ask("has_filters")?.unfiltered.is_some())
+    }
+
+    /// Filters of the outputs' scripts: the inputs spend nothing that is in a block.
+    fn filters(&self, first: &BlockHash, count: u32) -> Result<Vec<BlockFilter>, QueryError> {
+        assert!(count <= rbw_chainlink::FILTERS_MAX);
+        let inner = self.ask("filters")?;
+        let blocks: Vec<BlockHash> = match inner.active.iter().position(|it| it == first) {
+            Some(at) => inner.active[at..]
+                .iter()
+                .take(count as usize)
+                .copied()
+                .collect(),
+            None if inner.blocks.contains_key(first) => vec![*first],
+            None => Vec::new(),
+        };
+        Ok(blocks
+            .into_iter()
+            .map(|block| {
+                let there = inner
+                    .unfiltered
+                    .as_ref()
+                    .is_some_and(|without| !without.contains(&block));
+                let outputs = inner.blocks[&block].txs.iter().flat_map(|tx| &tx.outputs);
+                let scripts = outputs.map(|output| output.script_pub_key.as_bytes());
+                let filter = there.then(|| {
+                    BasicFilter::of_scripts(scripts.filter(|script| !script.is_empty()), &block)
+                });
+                BlockFilter { block, filter }
+            })
+            .collect())
+    }
 }
 
 impl WalletChain for PlayedNode {
@@ -511,30 +569,6 @@ impl WalletChain for PlayedNode {
             .copied())
     }
 
-    fn mempool(&self) -> Result<Option<Mempool>, QueryError> {
-        let inner = self.ask("mempool")?;
-        Ok(inner.mempool.as_ref().map(|mempool| Mempool {
-            sequence: 1,
-            txids: mempool
-                .iter()
-                .map(|tx| convert::txid_to_link(&tx.txid()))
-                .collect(),
-        }))
-    }
-
-    fn transactions(&self, txids: &[Txid]) -> Result<Vec<Option<RawTransaction>>, QueryError> {
-        assert!(txids.len() <= rbw_chainlink::TRANSACTIONS_MAX);
-        let inner = self.ask("transactions")?;
-        let all: HashMap<Txid, &Transaction> = inner
-            .everything()
-            .map(|tx| (convert::txid_to_link(&tx.txid()), tx))
-            .collect();
-        Ok(txids
-            .iter()
-            .map(|txid| all.get(txid).copied().and_then(convert::to_raw))
-            .collect())
-    }
-
     fn mempool_entries(&self, txids: &[Txid]) -> Result<Vec<Option<MempoolEntry>>, QueryError> {
         assert!(txids.len() <= rbw_chainlink::ENTRIES_MAX);
         let inner = self.ask("mempool_entries")?;
@@ -553,40 +587,6 @@ impl WalletChain for PlayedNode {
 
     fn spenders(&self, _outputs: &[OutPoint]) -> Result<Vec<Option<Txid>>, QueryError> {
         panic!("nothing asks this yet")
-    }
-
-    fn has_filters(&self) -> Result<bool, QueryError> {
-        Ok(self.ask("has_filters")?.unfiltered.is_some())
-    }
-
-    /// Filters of the outputs' scripts: the inputs spend nothing that is in a block.
-    fn filters(&self, first: &BlockHash, count: u32) -> Result<Vec<BlockFilter>, QueryError> {
-        assert!(count <= rbw_chainlink::FILTERS_MAX);
-        let inner = self.ask("filters")?;
-        let blocks: Vec<BlockHash> = match inner.active.iter().position(|it| it == first) {
-            Some(at) => inner.active[at..]
-                .iter()
-                .take(count as usize)
-                .copied()
-                .collect(),
-            None if inner.blocks.contains_key(first) => vec![*first],
-            None => Vec::new(),
-        };
-        Ok(blocks
-            .into_iter()
-            .map(|block| {
-                let there = inner
-                    .unfiltered
-                    .as_ref()
-                    .is_some_and(|without| !without.contains(&block));
-                let outputs = inner.blocks[&block].txs.iter().flat_map(|tx| &tx.outputs);
-                let scripts = outputs.map(|output| output.script_pub_key.as_bytes());
-                let filter = there.then(|| {
-                    BasicFilter::of_scripts(scripts.filter(|script| !script.is_empty()), &block)
-                });
-                BlockFilter { block, filter }
-            })
-            .collect())
     }
 
     fn policy(&self) -> Result<Policy, QueryError> {

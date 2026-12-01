@@ -26,6 +26,7 @@ pub struct Util<C> {
     pub(crate) chain: C,
     pub(crate) tx_index: bool,
     pub(crate) scans: Scans,
+    pub(crate) filter_scans: Scans,
     /// Core's `!IsRPCRunning()`.
     interrupted: AtomicBool,
 }
@@ -38,6 +39,7 @@ impl<C: ChainSource> Util<C> {
             chain,
             tx_index,
             scans: Scans::default(),
+            filter_scans: Scans::default(),
             interrupted: AtomicBool::new(false),
         }
     }
@@ -96,9 +98,11 @@ impl<C: ChainSource> Handler for Util<C> {
             "finalizepsbt" => psbt::finalize_psbt(&params),
             "generateblock" => self.generate_block(&params),
             "generatetodescriptor" => self.generate_to_descriptor(&params),
+            "getdescriptoractivity" => self.get_descriptor_activity(&params),
             "getdescriptorinfo" => self.get_descriptor_info(&params),
             "gettxoutproof" => self.get_tx_out_proof(&params),
             "joinpsbts" => psbt::join_psbts(&params),
+            "scanblocks" => self.scan_blocks(&params),
             "scantxoutset" => self.scan_tx_out_set(&params),
             "signmessagewithprivkey" => self.sign_message_with_priv_key(&params),
             "signrawtransactionwithkey" => self.sign_raw_transaction_with_key(&params),

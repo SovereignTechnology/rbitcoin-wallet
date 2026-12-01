@@ -250,6 +250,21 @@ the live cursor, so the wallet keeps following the tip and keeps answering `getw
     are scanned for them`, until the `SHINDEX` path is built.
   Verified by: `rbw-util`'s tests (what `rpc_scantxoutset.py` asks, over a chain in a list); `rpc_scantxoutset.py`
   itself also asks `gettxoutsetinfo`, which nothing here answers.
+- **CS-048** `scanblocks` and `getdescriptoractivity` as built (`docs/m0-plan.md` step S37):
+  - Core has what a block's transactions spend on disk (undo data). Nothing that the node says of it can be checked, so
+    `rbw-util` asks for the transactions that made the outputs, by txid, 20 at a time, and takes those that the block
+    itself has from the block. One that the node does not give ends the call with Core's
+    `Can't read undo data from disk`: no event is left out in silence.
+  - A filter that the node does not have yet (it has none of the newest blocks for a while) MUST NOT count as a filter
+    that does not match: the block is read instead, and what it spends. Core passes such blocks over.
+  - `scanblocks` goes over the active chain by height, 50 filters at a time. During a reorg the blocks it names can be of
+    two branches; each is a block that the node had on its active chain when it was asked. A chain that gets shorter
+    than the height it is at ends the call with `Block not found`. `abort` takes effect at the next 50, where Core looks
+    at it once in 10,000 (`core:src/rpc/blockchain.cpp:2699`).
+  - `include_mempool` reads the whole mempool, 100 transactions at a time, as Core does from its memory. The order is that
+    of the node's list. What leaves the mempool meanwhile is not told of.
+  Verified by: `rbw-util`'s tests (what `rpc_getdescriptoractivity.py` and `rpc_scanblocks.py` ask, over a chain in a
+  list).
 - **CS-047** A call that runs in `rbw-util` while the launcher stops MUST NOT hold the stop up: the edge tells
   `rbw-util` of it at the point where Core runs `InterruptRPC` (`rbw_worker::Client::interrupt`), and a running scan
   ends with Core's -9 `Shutting down` (`core:src/rpc/server.cpp:683-686`). The end of the pair says the same.
@@ -394,7 +409,8 @@ tip (`04a` synchronisation section names the function and the RPCs that call it)
 - **CS-085** The questions of a process without a network (`rbw-util` since step S21; a wallet process for what it asks
   rather than is sent, CS-006) are a closed list: the best block's hash; the hash at a height; a header by
   hash; a block by hash; a transaction by txid; the block a transaction is in; up to 1000 unspent outputs
-  (`gettxout`, with or without the mempool). They are in `rbw-chainlink`, with the bytes of each operand and answer. A
+  (`gettxout`, with or without the mempool); the mempool's list with its sequence; up to 100 transactions by txid; whether
+  the node makes basic filters; the filters of up to 50 blocks, of one and of those after it. They are in `rbw-chainlink`, with the bytes of each operand and answer. A
   question's answer is of the moment it was given, and two answers can be of two chains: an asker that needs them to fit
   checks that they do. What `rbw-chain` passes on it has hashed: a header, a block's header and a transaction are those
   asked for, or the question fails. No question is answered before the node on the link is known to be of the
@@ -406,7 +422,7 @@ tip (`04a` synchronisation section names the function and the RPCs that call it)
 - **CS-086** A wallet process may ask what `rbw-util` may (CS-085), and beyond it, from a closed list that no other
   process has: how far the node is (its heights, its initial block download, its prune height); the greatest time
   among a block and its ancestors, and the first block of the active chain with at least a time and a height (`04a`
-  CC-103); the mempool's list with its sequence; up to 100 transactions by txid; up to 1000 mempool entries; a mempool
+  CC-103); up to 1000 mempool entries; a mempool
   cluster; the mempool's spenders of up to 1000 outputs; the node's policy values; a fee estimate; to have a transaction
   sent; and to wait until the tip is another than one it names. The wait is a hint to look and no answer. What is
   sent to the node is never sent twice (`01` TR-103). The node's reason for a refusal is passed on, which is what

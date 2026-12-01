@@ -146,6 +146,41 @@ impl ChainSource for ChainClient {
             reader.option(Reader::block_hash)
         })
     }
+
+    fn mempool(&self) -> Result<Option<Mempool>, QueryError> {
+        self.ask(&Query::Mempool, |reader| reader.option(Reader::mempool))
+    }
+
+    fn transactions(&self, txids: &[Txid]) -> Result<Vec<Option<RawTransaction>>, QueryError> {
+        self.ask(&Query::Transactions(txids.to_vec()), |reader| {
+            txids
+                .iter()
+                .map(|txid| {
+                    let transaction = reader.option(Reader::transaction)?;
+                    let fits = transaction.as_ref().is_none_or(|it| it.txid() == txid);
+                    fits.then_some(transaction)
+                })
+                .collect()
+        })
+    }
+
+    fn has_filters(&self) -> Result<bool, QueryError> {
+        self.ask(&Query::HasFilters, |reader| reader.flag())
+    }
+
+    fn filters(&self, first: &BlockHash, count: u32) -> Result<Vec<BlockFilter>, QueryError> {
+        let count = count.min(FILTERS_MAX);
+        let query = Query::Filters {
+            first: *first,
+            count,
+        };
+        self.ask(&query, |reader| {
+            let filters = reader.filters()?;
+            let fits = u32::try_from(filters.len()).is_ok_and(|len| len <= count)
+                && filters.first().is_none_or(|row| row.block == *first);
+            fits.then_some(filters)
+        })
+    }
 }
 
 impl WalletChain for ChainClient {
@@ -177,25 +212,6 @@ impl WalletChain for ChainClient {
             min_height,
         };
         self.ask_wallet(&query, |reader| reader.option(Reader::block_hash))
-    }
-
-    fn mempool(&self) -> Result<Option<Mempool>, QueryError> {
-        self.ask_wallet(&WalletQuery::Mempool, |reader| {
-            reader.option(Reader::mempool)
-        })
-    }
-
-    fn transactions(&self, txids: &[Txid]) -> Result<Vec<Option<RawTransaction>>, QueryError> {
-        self.ask_wallet(&WalletQuery::Transactions(txids.to_vec()), |reader| {
-            txids
-                .iter()
-                .map(|txid| {
-                    let transaction = reader.option(Reader::transaction)?;
-                    let fits = transaction.as_ref().is_none_or(|it| it.txid() == txid);
-                    fits.then_some(transaction)
-                })
-                .collect()
-        })
     }
 
     fn mempool_entries(&self, txids: &[Txid]) -> Result<Vec<Option<MempoolEntry>>, QueryError> {
@@ -232,24 +248,6 @@ impl WalletChain for ChainClient {
             conservative,
         };
         self.ask_wallet(&query, |reader| reader.fee_estimate())
-    }
-
-    fn has_filters(&self) -> Result<bool, QueryError> {
-        self.ask_wallet(&WalletQuery::HasFilters, |reader| reader.flag())
-    }
-
-    fn filters(&self, first: &BlockHash, count: u32) -> Result<Vec<BlockFilter>, QueryError> {
-        let count = count.min(FILTERS_MAX);
-        let query = WalletQuery::Filters {
-            first: *first,
-            count,
-        };
-        self.ask_wallet(&query, |reader| {
-            let filters = reader.filters()?;
-            let fits = u32::try_from(filters.len()).is_ok_and(|len| len <= count)
-                && filters.first().is_none_or(|row| row.block == *first);
-            fits.then_some(filters)
-        })
     }
 
     fn broadcast(

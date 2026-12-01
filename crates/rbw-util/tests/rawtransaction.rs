@@ -14,7 +14,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use common::List;
 use rbw_chainlink::{
-    BlockHash, ChainSource, Coin, Header, OutPoint, QueryError, RawBlock, RawTransaction,
+    BlockFilter, BlockHash, ChainSource, Coin, Header, Mempool, OutPoint, QueryError, RawBlock,
+    RawTransaction,
 };
 use rbw_coreutil::{hex_str, try_parse_hex};
 use rbw_json::Value;
@@ -599,6 +600,21 @@ impl ChainSource for Late {
         txid: &rbw_chainlink::Txid,
     ) -> Result<Option<BlockHash>, QueryError> {
         self.list.transaction_block(txid)
+    }
+    fn mempool(&self) -> Result<Option<Mempool>, QueryError> {
+        self.list.mempool()
+    }
+    fn transactions(
+        &self,
+        txids: &[rbw_chainlink::Txid],
+    ) -> Result<Vec<Option<RawTransaction>>, QueryError> {
+        self.list.transactions(txids)
+    }
+    fn has_filters(&self) -> Result<bool, QueryError> {
+        self.list.has_filters()
+    }
+    fn filters(&self, first: &BlockHash, count: u32) -> Result<Vec<BlockFilter>, QueryError> {
+        self.list.filters(first, count)
     }
 }
 

@@ -144,6 +144,22 @@ impl ChainSource for Questions {
     fn transaction_block(&self, txid: &Txid) -> Result<Option<BlockHash>, QueryError> {
         self.ask(|chain, urgency| chain.transaction_block(txid, urgency))
     }
+
+    fn mempool(&self) -> Result<Option<Mempool>, QueryError> {
+        self.ask(|chain, urgency| chain.mempool(urgency))
+    }
+
+    fn transactions(&self, txids: &[Txid]) -> Result<Vec<Option<RawTransaction>>, QueryError> {
+        self.ask(|chain, urgency| chain.raw_transactions(txids, urgency))
+    }
+
+    fn has_filters(&self) -> Result<bool, QueryError> {
+        self.ask(|chain, urgency| chain.has_filters(urgency))
+    }
+
+    fn filters(&self, first: &BlockHash, count: u32) -> Result<Vec<BlockFilter>, QueryError> {
+        self.ask(|chain, urgency| chain.filters(first, count, urgency))
+    }
 }
 
 impl WalletChain for Questions {
@@ -184,14 +200,6 @@ impl WalletChain for Questions {
         })
     }
 
-    fn mempool(&self) -> Result<Option<Mempool>, QueryError> {
-        self.ask(|chain, urgency| chain.mempool(urgency))
-    }
-
-    fn transactions(&self, txids: &[Txid]) -> Result<Vec<Option<RawTransaction>>, QueryError> {
-        self.ask(|chain, urgency| chain.raw_transactions(txids, urgency))
-    }
-
     fn mempool_entries(&self, txids: &[Txid]) -> Result<Vec<Option<MempoolEntry>>, QueryError> {
         self.ask(|chain, urgency| chain.mempool_entries(txids, urgency))
     }
@@ -210,14 +218,6 @@ impl WalletChain for Questions {
 
     fn fee_estimate(&self, target: u32, conservative: bool) -> Result<FeeEstimate, QueryError> {
         self.ask(|chain, urgency| chain.fee_estimate(target, conservative, urgency))
-    }
-
-    fn has_filters(&self) -> Result<bool, QueryError> {
-        self.ask(|chain, urgency| chain.has_filters(urgency))
-    }
-
-    fn filters(&self, first: &BlockHash, count: u32) -> Result<Vec<BlockFilter>, QueryError> {
-        self.ask(|chain, urgency| chain.filters(first, count, urgency))
     }
 
     fn broadcast(

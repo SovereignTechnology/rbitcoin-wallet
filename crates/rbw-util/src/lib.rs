@@ -17,6 +17,7 @@
 //! SE-051). Nothing of a call is logged; a panic's report holds none of its message unless that is a constant of
 //! the program.
 
+mod activity;
 mod merkleblock;
 mod mining;
 mod output_script;
@@ -25,6 +26,7 @@ mod psbt;
 mod rawtransaction;
 mod rpc;
 mod scan;
+mod scanblocks;
 mod txoutproof;
 
 pub use process::run;

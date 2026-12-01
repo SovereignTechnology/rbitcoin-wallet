@@ -114,6 +114,7 @@ Library work; it can start right after S2, beside everything above.
 | S34 | `rbw-util` | `createpsbt`, `converttopsbt`, `decodepsbt`, `combinepsbt`, `joinpsbts`, `finalizepsbt` | `rpc_psbt.json` roles |
 | S35 | `rbw-util` | `analyzepsbt`, `utxoupdatepsbt`, `descriptorprocesspsbt` | same |
 | S36 | harness | descriptor and PSBT differential against the Core binary, fuzz wiring | gate run |
+| S37 | `rbw-util` | `getdescriptoractivity` and `scanblocks` | gate run |
 
 **Gate G-c = M0's exit:** Core v32.1 `rpc_deriveaddresses`, `rpc_getdescriptorinfo`,
 `rpc_signrawtransactionwithkey`, `rpc_signmessagewithprivkey`; the `rpc_psbt.json` vectors through the RPCs; both
@@ -1065,6 +1066,19 @@ real node or Core's test framework.)
   `descriptorprocesspsbt` byte for byte; that script's cases without a wallet; fees, versions and lock times of joined
   PSBTs, hash types, what is known from the mempool, the chain and the index.
 - Not run: `rpc_psbt.py`, which also needs the wallet's spending RPCs.
+
+**S37, the RPCs that look for scripts in blocks.** Written and linted, not yet run in the gate.
+
+- `activity.rs` is `getdescriptoractivity`, with what blocks have to do with scripts; `scanblocks.rs` is `scanblocks`,
+  over the same reservation as `scantxoutset` but one of its own.
+- `rbw-util` asks four questions more, which were a wallet process's alone: `mempool`, `transactions`, `has_filters`,
+  `filters` (`spec/04` CS-085). They are in `ChainSource` and `Query` now, and `WalletChain` has what is a wallet's only.
+- Other than Core: the outputs that are spent come from the transactions that made them and not from undo data; a block
+  without a filter is read; `abort` and `status` by steps of 50 blocks (`spec/04` CS-048).
+- Tests: `crates/rbw-util/tests/activity.rs`, the cases of the two functional tests over a chain in a list, with whole
+  events, what is spent in its own block, filters that lie and filters that are not there, what is refused, and a scan
+  that is aborted and interrupted while it runs.
+- Not run: the two functional tests.
 
 **`rbw-script`.** Written and linted, not yet run in the gate.
 

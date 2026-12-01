@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use rbw_chainlink::{
-    BlockHash, COINS_MAX, ChainClient, ChainSource, Coin, Header, OutPoint, QueryError, RawBlock,
-    RawTransaction, Txid, serve_queries, sha256d,
+    BlockFilter, BlockHash, COINS_MAX, ChainClient, ChainSource, Coin, Header, Mempool, OutPoint,
+    QueryError, RawBlock, RawTransaction, Txid, serve_queries, sha256d,
 };
 use rbw_coreutil::try_parse_hex;
 use rbw_rpc_model::{RpcError, RpcErrorCode};
@@ -138,6 +138,26 @@ impl ChainSource for List {
     fn transaction_block(&self, id: &Txid) -> Result<Option<BlockHash>, QueryError> {
         self.note(format!("transaction_block {}", id.to_hex()))?;
         Ok((*id == txid()).then(|| BlockHash::from_bytes([4; 32])))
+    }
+
+    fn mempool(&self) -> Result<Option<Mempool>, QueryError> {
+        self.note("mempool".into())?;
+        Ok(None)
+    }
+
+    fn transactions(&self, txids: &[Txid]) -> Result<Vec<Option<RawTransaction>>, QueryError> {
+        self.note(format!("transactions {}", txids.len()))?;
+        Ok(vec![None; txids.len()])
+    }
+
+    fn has_filters(&self) -> Result<bool, QueryError> {
+        self.note("has_filters".into())?;
+        Ok(false)
+    }
+
+    fn filters(&self, first: &BlockHash, count: u32) -> Result<Vec<BlockFilter>, QueryError> {
+        self.note(format!("filters {} {count}", first.to_hex()))?;
+        Ok(Vec::new())
     }
 }
 
@@ -400,6 +420,18 @@ fn an_answer_about_something_else_is_no_answer() {
         }
         fn transaction_block(&self, _: &Txid) -> Result<Option<BlockHash>, QueryError> {
             Ok(None)
+        }
+        fn mempool(&self) -> Result<Option<Mempool>, QueryError> {
+            Ok(None)
+        }
+        fn transactions(&self, _: &[Txid]) -> Result<Vec<Option<RawTransaction>>, QueryError> {
+            Ok(Vec::new())
+        }
+        fn has_filters(&self) -> Result<bool, QueryError> {
+            Ok(false)
+        }
+        fn filters(&self, _: &BlockHash, _: u32) -> Result<Vec<BlockFilter>, QueryError> {
+            Ok(Vec::new())
         }
     }
     let ask = |served: Header, hash: BlockHash| {
