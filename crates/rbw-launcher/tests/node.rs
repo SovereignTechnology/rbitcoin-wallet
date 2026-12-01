@@ -980,8 +980,13 @@ fn the_node_is_looked_for_beside_the_launcher_by_default() {
     // section 2.4): a hard link, which is the launcher's file under a second name.
     let bitcoind = sandbox.exec.join("bin/bitcoind");
     fs::hard_link(LAUNCHER, &bitcoind).unwrap();
-    // The edge is looked for there too (S14).
-    fs::hard_link(edge_bin(), sandbox.exec.join("bin/rbw-edge")).unwrap();
+    // The edge and `rbw-util` are looked for there too (S14, S18).
+    for (built, name) in [
+        ("rbw-launcher-edge", "rbw-edge"),
+        ("rbw-launcher-util", "rbw-util"),
+    ] {
+        fs::hard_link(example(built), sandbox.exec.join("bin").join(name)).unwrap();
+    }
     let datadir = format!("-datadir={}", sandbox.data().display());
     let args = [
         datadir.as_str(),
@@ -1360,7 +1365,7 @@ fn a_long_data_directory_moves_the_socket_to_a_short_private_directory() {
     fs::create_dir(&runtime).unwrap();
     let datadir = format!("-datadir={}", data.display());
     let node = format!("-rbwnodebin={}", sandbox.node_bin().display());
-    let [server, edge] = edge_args();
+    let [server, edge, util] = edge_args();
     let args = [
         datadir.as_str(),
         "-regtest",
@@ -1369,6 +1374,7 @@ fn a_long_data_directory_moves_the_socket_to_a_short_private_directory() {
         &node,
         &server,
         &edge,
+        &util,
     ];
     let listed = |dir: &Path| -> Vec<PathBuf> {
         let mut entries: Vec<PathBuf> = fs::read_dir(dir)
@@ -1616,7 +1622,7 @@ fn a_second_launcher_fails_on_the_lock_and_starts_no_second_node() {
 fn the_default_data_directory_follows_xdg_data_home_and_home() {
     let sandbox = Sandbox::new("default-dir");
     let node = format!("-rbwnodebin={}", sandbox.node_bin().display());
-    let [server, edge] = edge_args();
+    let [server, edge, util] = edge_args();
     let args = [
         "-regtest",
         "-printtoconsole=0",
@@ -1624,6 +1630,7 @@ fn the_default_data_directory_follows_xdg_data_home_and_home() {
         node.as_str(),
         server.as_str(),
         edge.as_str(),
+        util.as_str(),
     ];
     let home = sandbox.tmp.join("home");
     let xdg = sandbox.tmp.join("xdg");

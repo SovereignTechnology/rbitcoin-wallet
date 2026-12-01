@@ -16,8 +16,9 @@ ci)
     cargo fmt --all -- --check
     step "clippy"
     cargo clippy --locked --workspace --all-targets -- -D warnings
+    # All of them even when one fails: a round on the shared runner can wait for hours.
     step "test"
-    cargo test --locked --workspace
+    cargo test --locked --workspace --no-fail-fast
     step "deny"
     deny="$(bash tools/fetch-cargo-deny.sh)"
     "${deny}" --locked check
