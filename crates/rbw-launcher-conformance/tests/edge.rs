@@ -30,8 +30,10 @@ mod build {
     /// CM-003: the node's variables beside `PATH` (`spec/04-chain-sync.md` CS-065).
     pub const NODE_ENVIRONMENT: &[&str] =
         &["RBITCOIN_RPC_PACKAGE_DIALECT", "RBITCOIN_RPC_WAIT_TIP_IDLE"];
-    /// CM-004: the node's conf line for the reported version (decision D7).
-    pub const NODE_CONF_EXTRA: &[&str] = &["rpc_client_version=320100"];
+    /// CM-004 and CM-024: the node's conf lines for the reported version (decision D7) and its log level.
+    pub const NODE_CONF_EXTRA: &[&str] = &["log_level=trace", "rpc_client_version=320100"];
+    /// CM-020: the node's own lines are copied into `debug.log`.
+    pub const COPIES_NODE_LOG: bool = true;
     /// CM-005: the init error on mainnet (LA-143).
     pub const MAINNET_REFUSED: Option<&str> = Some(
         "This is the conformance build of the launcher, made for Bitcoin Core's functional tests: it does not run on mainnet",

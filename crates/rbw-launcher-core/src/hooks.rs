@@ -95,6 +95,21 @@ pub trait Hooks {
     fn banner(&self) -> Option<&'static str> {
         None
     }
+
+    /// Whether the launcher copies each line of the node's own log into `debug.log` as the node writes it, followed
+    /// by [`Self::node_log_needles`] (`conformance/conformance-mode.toml` CM-020): never in the product, whose
+    /// `debug.log` holds none of the node's lines (decision D17), and which therefore does not read `node.log` at all.
+    fn copies_node_log(&self) -> bool {
+        false
+    }
+
+    /// The lines that follow `line`, one line of the node's log without its line feed, in `debug.log` when
+    /// [`Self::copies_node_log`]: Core's words for what the node logged, which Core's tests look for. None in the
+    /// product.
+    fn node_log_needles(&self, line: &[u8]) -> Vec<Vec<u8>> {
+        let _ = line;
+        Vec::new()
+    }
 }
 
 /// The product's hooks: our own name and version, never Core's (`spec/07-launcher.md` decisions D1 and

@@ -13,6 +13,8 @@ workspace = true
 [dependencies]
 rbw-args.workspace = true
 rbw-launcher-core.workspace = true
+# The node log map (CM-020): rbitcoin's patterns.
+regex.workspace = true
 
 [dev-dependencies]
 # The spawn tests of the RPC front are rbw-launcher's (tests/edge.rs), with the same dev-dependencies: Base64 for

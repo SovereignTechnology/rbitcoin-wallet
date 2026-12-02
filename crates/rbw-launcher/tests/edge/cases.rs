@@ -39,8 +39,9 @@ use rbw_testkit::{
 use rustix::process::{Pid, Signal, kill_process};
 
 use crate::build::{
-    BAD_PROFILE, BANNER, CHAIN_EXAMPLE, CONNECT_0_REFUSED, EDGE_EXAMPLE, EDGE_NAME, LAUNCHER,
-    MAINNET_REFUSED, NODE_CONF_EXTRA, NODE_ENVIRONMENT, PROFILE, UTIL_EXAMPLE, WALLET_EXAMPLE,
+    BAD_PROFILE, BANNER, CHAIN_EXAMPLE, CONNECT_0_REFUSED, COPIES_NODE_LOG, EDGE_EXAMPLE,
+    EDGE_NAME, LAUNCHER, MAINNET_REFUSED, NODE_CONF_EXTRA, NODE_ENVIRONMENT, PROFILE, UTIL_EXAMPLE,
+    WALLET_EXAMPLE,
 };
 
 const CLIENT: &str = "rbitcoin-wallet";
@@ -706,11 +707,12 @@ fn a_start_serves_rpc_with_the_cookie_and_stop_ends_everything_in_order() {
         .filter_map(|line| line.strip_prefix("env "))
         .collect();
     assert_eq!(environment, node_environment(), "{node_started}");
-    // The node's conf: the reported version only where this build raises it (decision D7).
+    // The node's conf: the reported version only where this build raises it (decision D7), and the log level only
+    // where it copies the node's log (CM-024).
     let conf = read(&launcher.conf());
     let raised: Vec<&str> = conf
         .lines()
-        .filter(|line| line.starts_with("rpc_client_version"))
+        .filter(|line| line.starts_with("rpc_client_version=") || line.starts_with("log_level="))
         .collect();
     assert_eq!(raised, NODE_CONF_EXTRA, "{conf}");
     // The edge's own lines reach debug.log in Core's format (LA-214; core:src/httpserver.cpp:1367),
@@ -719,6 +721,16 @@ fn a_start_serves_rpc_with_the_cookie_and_stop_ends_everything_in_order() {
     launcher.wait_for("the edge's line about its listener", |run| {
         run.log().contains(&binding).then_some(())
     });
+    // CM-020: the node's own lines (the fake's are its stderr) are copied into debug.log as they are, at the
+    // launcher's next look at node.log, in this build alone (decision D17).
+    let listening = "\nfake rbitcoin-node: rpc listening\n";
+    if COPIES_NODE_LOG {
+        launcher.wait_for("the node's own line in debug.log", |run| {
+            run.log().contains(listening).then_some(())
+        });
+    } else {
+        assert!(!launcher.log().contains(listening), "{}", launcher.log());
+    }
 
     // core:test/functional/test_framework/test_node.py:351-375: the framework's first call.
     let auth = cookie(&net);
@@ -849,16 +861,21 @@ fn a_start_serves_rpc_with_the_cookie_and_stop_ends_everything_in_order() {
         .filter(|line| !line.starts_with('['))
         .collect();
     let node = launcher.node.get().unwrap();
-    assert_eq!(
-        tail,
-        [
-            "Shutdown in progress...".to_owned(),
-            format!("Stopping rbitcoin-node (pid {node}): SIGTERM sent, waiting for it to exit"),
-            "rbitcoin-node stopped".to_owned(),
-            "Shutdown done".to_owned(),
-        ],
-        "{log}"
-    );
+    // CM-020: the node's last line is copied before the launcher says it has stopped.
+    let copied = COPIES_NODE_LOG.then(|| "fake rbitcoin-node: stopping (signal 15)".to_owned());
+    let expected: Vec<String> = [
+        Some("Shutdown in progress...".to_owned()),
+        Some(format!(
+            "Stopping rbitcoin-node (pid {node}): SIGTERM sent, waiting for it to exit"
+        )),
+        copied,
+        Some("rbitcoin-node stopped".to_owned()),
+        Some("Shutdown done".to_owned()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    assert_eq!(tail, expected, "{log}");
 }
 
 /// SIGTERM is the same shutdown (LA-006), and with `-debug=http -debug=rpc` the edge's debug lines

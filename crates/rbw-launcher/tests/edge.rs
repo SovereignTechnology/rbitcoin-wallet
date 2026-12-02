@@ -24,8 +24,10 @@ mod build {
     pub const BANNER: Option<&str> = None;
     /// The node's variables beside `PATH`: none (LA-062).
     pub const NODE_ENVIRONMENT: &[&str] = &[];
-    /// The node's conf lines for the reported version: none (decision D7).
+    /// The node's conf lines for the reported version and the log level: none (decision D7).
     pub const NODE_CONF_EXTRA: &[&str] = &[];
+    /// Whether the node's own lines are copied into `debug.log`: never (decision D17).
+    pub const COPIES_NODE_LOG: bool = false;
     /// The init error on mainnet: none.
     pub const MAINNET_REFUSED: Option<&str> = None;
     /// The client name with a profile file `Bitcoin Core` beside the launcher: the file is ignored.

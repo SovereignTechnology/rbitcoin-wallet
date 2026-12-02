@@ -1,9 +1,11 @@
 # The normal dependency tree of the `rbw-launcher-conformance` binary (spec/06 SE-061), checked by
 # tools/check-deps.sh. One crate per line, sorted. First-party crates are the workspace's own.
 #
-# It is deps/rbw-launcher.allow with rbw-launcher-conformance in rbw-launcher's place and nothing else: the
-# conformance build's differences are its own `main` and hooks (spec/07 section 8, decision D14), with no crate
-# of their own. The third-party crates are there for the reasons deps/rbw-launcher.allow gives.
+# It is deps/rbw-launcher.allow with rbw-launcher-conformance in rbw-launcher's place, plus `regex` and its two
+# crates `regex-automata` and `regex-syntax`: the conformance build's differences are its own `main` and hooks
+# (spec/07 section 8, decision D14), and one of them reads rbitcoin's map of the node's log lines, which is written
+# as patterns (conformance/conformance-mode.toml CM-023). No released binary links them. The other third-party
+# crates are there for the reasons deps/rbw-launcher.allow gives.
 bitcoin-consensus-encoding
 bitcoin-internals
 bitcoin_hashes
@@ -20,6 +22,9 @@ rbw-launcher-conformance
 rbw-launcher-core
 rbw-signerlink
 rbw-walletdir
+regex
+regex-automata
+regex-syntax
 rustix
 signal-hook
 signal-hook-registry

@@ -71,6 +71,13 @@ const REPORT_INTERVAL: Duration = Duration::from_secs(10);
 /// The node's log in its data directory (decision D17).
 const NODE_LOG_NAME: &str = "node.log";
 
+/// How much of the node's log one look copies into `debug.log` at most in conformance mode (CM-020), so that a node
+/// that logs fast does not hold up the loop; the rest follows at the next look.
+const COPY_BUDGET: usize = 1 << 20;
+
+/// The longest line of the node's that is copied whole; what is longer is copied in pieces of this size.
+const COPY_LINE_MAX: usize = 64 * 1024;
+
 /// How much of the end of the node's log is searched for `Error:` lines, and how many are relayed.
 const ERROR_TAIL: u64 = 64 * 1024;
 const ERROR_LINES: usize = 4;
@@ -102,6 +109,56 @@ pub struct ManagedNode {
     asked: Option<Instant>,
     /// Whether the edge has reported that the node serves ([`ManagedNode::node_serving`]; LA-067).
     serving: bool,
+    /// Where the copying of `node.log` into `debug.log` has got to, when the build copies it
+    /// ([`Hooks::copies_node_log`](crate::Hooks::copies_node_log)): conformance mode alone.
+    copy: Option<LogCopy>,
+}
+
+/// The node's log as conformance mode copies it into `debug.log`, line by line (CM-020): a second handle on
+/// `node.log`, from where this run began, and the line the node has begun and not yet ended.
+#[derive(Debug)]
+struct LogCopy {
+    file: File,
+    partial: Vec<u8>,
+}
+
+impl LogCopy {
+    /// Copies the whole lines the node has written since the last call, up to `budget` bytes of them.
+    fn copy(&mut self, context: &mut StartContext<'_>, budget: usize) {
+        let mut chunk = [0_u8; 16 * 1024];
+        let mut read = 0_usize;
+        while read < budget {
+            let got = match self.file.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(got) => got,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            };
+            read = read.saturating_add(got);
+            self.partial
+                .extend_from_slice(chunk.get(..got).unwrap_or(&chunk));
+            let mut lines = self.partial.split(|&byte| byte == b'\n');
+            let unfinished = lines.next_back().map_or(0, <[u8]>::len);
+            for line in lines {
+                context.copy_node_line(line);
+            }
+            let done = self.partial.len().saturating_sub(unfinished);
+            self.partial.drain(..done);
+            while self.partial.len() >= COPY_LINE_MAX {
+                let piece: Vec<u8> = self.partial.drain(..COPY_LINE_MAX).collect();
+                context.copy_node_line(&piece);
+            }
+        }
+    }
+
+    /// Copies everything that is left, the last line too if the node did not end it: once the node has exited.
+    fn finish(&mut self, context: &mut StartContext<'_>) {
+        self.copy(context, usize::MAX);
+        if !self.partial.is_empty() {
+            let rest = std::mem::take(&mut self.partial);
+            context.copy_node_line(&rest);
+        }
+    }
 }
 
 /// What one look at the signals and the node found.
@@ -377,6 +434,20 @@ impl ManagedNode {
         self.serving = true;
     }
 
+    /// Copies what the node logged since the last look into `debug.log`, when the build copies its log.
+    fn copy_log(&mut self, context: &mut StartContext<'_>) {
+        if let Some(copy) = &mut self.copy {
+            copy.copy(context, COPY_BUDGET);
+        }
+    }
+
+    /// Copies the rest of the node's log, once it has exited, and lets go of it.
+    fn finish_log(&mut self, context: &mut StartContext<'_>) {
+        if let Some(mut copy) = self.copy.take() {
+            copy.finish(context);
+        }
+    }
+
     fn log_note(&self) -> Vec<u8> {
         cat(&[b" Its log is ", bytes(&self.log_path), b"."])
     }
@@ -390,6 +461,7 @@ impl ManagedNode {
         if context.signals.take_reopen() {
             context.reopen_log();
         }
+        self.copy_log(context);
         if context.signals.stop_requested() {
             return Ok(Tick::Stop);
         }
@@ -397,6 +469,7 @@ impl ManagedNode {
             match child.try_wait() {
                 Ok(Some(status)) => {
                     self.child = None;
+                    self.finish_log(context);
                     return Ok(Tick::Exited(status));
                 }
                 Ok(None) => {}
@@ -425,6 +498,32 @@ impl ManagedNode {
         }
         for line in error_lines(&self.log_path, self.log_start) {
             context.init_error(&cat(&[b"rbitcoin-node: ", &line]));
+        }
+    }
+
+    /// A second handle on `node.log`, at the place this run began, for [`LogCopy`]. A log that cannot be read is
+    /// not copied, with a warning: the node runs all the same.
+    fn open_copy(&self, context: &mut StartContext<'_>) -> Option<LogCopy> {
+        let opened = File::open(&self.log_path).and_then(|mut file| {
+            file.seek(SeekFrom::Start(self.log_start))?;
+            Ok(file)
+        });
+        match opened {
+            Ok(file) => Some(LogCopy {
+                file,
+                partial: Vec::new(),
+            }),
+            Err(error) => {
+                let reason = sys_error_string(&error);
+                let line = cat(&[
+                    b"Unable to read the node log file ",
+                    bytes(&self.log_path),
+                    b" to copy it into debug.log: ",
+                    reason.as_bytes(),
+                ]);
+                context.log(Level::Warning, &line);
+                None
+            }
         }
     }
 
@@ -526,6 +625,7 @@ impl ManagedNode {
             if context.signals.take_reopen() {
                 context.reopen_log();
             }
+            self.copy_log(context);
             if reported.elapsed() >= REPORT_INTERVAL {
                 reported = Instant::now();
                 let waited = signalled.map_or(0, |since| since.elapsed().as_secs());
@@ -539,6 +639,7 @@ impl ManagedNode {
             }
             std::thread::sleep(POLL);
         };
+        self.finish_log(context);
         if status.success() {
             let line: &[u8] = match signalled {
                 Some(_) => b"rbitcoin-node stopped",
@@ -611,6 +712,9 @@ impl ManagedNode {
             ])
         })?;
         self.log_start = log_start;
+        if context.hooks.copies_node_log() {
+            self.copy = self.open_copy(context);
+        }
         // The node does not remove the file of its last run: only a new one counts.
         let published = datadir.join("run").join("health.addr");
         let stale = file_id(&published);

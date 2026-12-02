@@ -1078,7 +1078,8 @@ under test (`rbitcoin:scripts/core-functional/bitcoind`, `rbitcoin:docs/core-fun
 | Edge binary | `rbw-edge` | `rbw-edge-conformance` | each build starts the edge of its own kind (LA-140) |
 | The version the node reports | 190000, the node's (D7 of `docs/m0-plan.md`) | 320100: `rpc_client_version=320100` in the node's conf | stock `bitcoin-cli -netinfo` refuses less than 209900 (`core:src/bitcoin-cli.cpp:518-519`) |
 | Node environment | scrubbed (LA-062) | `RBITCOIN_RPC_WAIT_TIP_IDLE=1`, `RBITCOIN_RPC_PACKAGE_DIALECT=1` | `04` CS-065; `rbitcoin:docs/core-functional.md:66-71`, `:92-100` |
-| Node log | `rbitcoin/node.log` | node lines plus the mapped Core needles of rbitcoin's `debuglog_map.toml` appended to `debug.log` | tests that grep `debug.log` (`rbitcoin:docs/core-functional.md:286-296`) |
+| Node log | `rbitcoin/node.log` alone | each line of `node.log` also copied into `debug.log`, followed by the lines rbitcoin's `debuglog_map.toml` gives for it (CM-020, CM-023) | tests that grep `debug.log` (`rbitcoin:docs/core-functional.md:286-296`) |
+| Node log level | the node's own default | `log_level=trace` in the node's conf (CM-024) | Core's framework starts every node with `-debug -loglevel=trace` (`core:test/functional/test_framework/test_node.py:146`, `:169-170`); several lines the map translates are the node's trace lines |
 | Wallet log lines with addresses | never (`06` SE-001) | Core-format lines | `06` SE-002 |
 | `-noconnect` / `connect=0` | refused (D21): the node has no key that makes it dial nobody, and without `connect` lines it dials the addresses of its `peers` file (§4.1) | no `connect` line and `no_seeds=1`, which `dnsseed=0` writes already when parameter interaction has turned `-dnsseed` off (`core:src/init.cpp:807-812`). Acceptable in a lab: a test's datadirs start empty, so the `peers` file holds only addresses the test's own nodes gave, all on loopback, and nothing is dialled outside the machine. A test that counts its peers after a restart may still see a connection Core would not make (`probe:node-noseeds-peersfile`). Answered through `Hooks::conformance_verdicts` (LA-144; built at step S14) | every functional test: `write_config` writes `connect=0` into every node's `bitcoin.conf` unless the test passes `disable_autoconnect=False` (`core:test/functional/test_framework/util.py:520`, `:556-557`) |
 | `-addnode` | refused | `connect` | the adapter does the same (`rbitcoin:scripts/core-functional/bitcoind:810-815`) |
@@ -1095,7 +1096,8 @@ under test (`rbitcoin:scripts/core-functional/bitcoind`, `rbitcoin:docs/core-fun
   are the launcher's share. A difference not listed is a bug. *Verified by:* `differential` (the conformance
   build against the release build on the same scenarios).
 - **LA-142** Conformance mode MUST NOT fabricate evidence: no dummy `blk*.dat`, no invented `Bound to` lines, no
-  answers the node did not give. rbitcoin's adapter does write such placeholders
+  answers the node did not give. Core's words for a line the node logged (CM-023) are a translation, not an
+  invention: every rule of the map fires on a line of the node's alone. rbitcoin's adapter does write such placeholders
   (`rbitcoin:scripts/core-functional/bitcoind:764-781`, `:836-839`), and its own rules forbid running a test whose
   asserts rest on them (`rbitcoin:docs/core-functional.md:155-163`). *Verified by:* `differential`.
 - **LA-143** Conformance mode MUST refuse mainnet with an init error. *Verified by:* `differential`.

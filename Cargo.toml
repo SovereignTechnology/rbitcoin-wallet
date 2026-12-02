@@ -94,6 +94,12 @@ bitcoin_hashes = { version = "=1.2.0", default-features = false }
 # whether another process has a lock (`process`), getrandom(2) for a temporary file's name (`rand`) and uname(2) for
 # the host name in its open marker (`system`).
 rustix = { version = "=1.1.6", default-features = false, features = ["std"] }
+# Regular expressions, for the conformance launcher alone: rbitcoin's map from the node's log lines to the lines Core's
+# tests look for in `debug.log` is written as patterns (conformance/conformance-mode.toml CM-020). No released binary
+# links it (deps/rbw-launcher.allow). `unicode-perl` is `\d`, `\s` and `\w` as Python reads them. Without `perf` it builds
+# neither memchr nor aho-corasick, only its own two crates; Cargo.lock lists those two all the same, because `regex`
+# names them for `perf` (`cargo tree -p rbw-launcher-conformance` does not).
+regex = { version = "=1.13.1", default-features = false, features = ["std", "unicode-perl"] }
 # SQLite, for `wallet.dat` (rbw-walletdb): `bundled` compiles SQLite 3.53.2 from the source inside `libsqlite3-sys`
 # with `cc`, offline, and never looks for the system's library; `backup` is the backup API `backupwallet` uses. The
 # compile options are ours (`tools/sqlite-flags.sh`), and the crate refuses to run without them. `libsqlite3-sys`'

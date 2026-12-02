@@ -230,6 +230,15 @@ impl StartContext<'_> {
         }
     }
 
+    /// Copies a line of the node's own log into `debug.log` as it is, then the lines the build adds after it
+    /// ([`Hooks::copies_node_log`], [`Hooks::node_log_needles`]): conformance mode alone (CM-020).
+    pub(crate) fn copy_node_line(&mut self, line: &[u8]) {
+        self.logger.write_raw(self.console, line);
+        for needle in self.hooks.node_log_needles(line) {
+            self.logger.write_raw(self.console, &needle);
+        }
+    }
+
     /// `InitError` (`core:src/node/interface_ui.cpp:15`, `core:src/noui.cpp:20`): logs `message` as an
     /// error and prints `Error: <message>` on standard error (LA-011). For an error that is reported
     /// before the one a [`Children`] method returns, such as a line relayed from the node.

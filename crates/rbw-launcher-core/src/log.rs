@@ -544,6 +544,15 @@ impl Logger {
         }
     }
 
+    /// Writes `line` as it is, with a line feed after it, where a formatted line goes: a line of the node's own log,
+    /// which has the node's time and level already, as conformance mode copies it (`Hooks::copies_node_log`). Nothing
+    /// is kept while the log is not open.
+    pub(crate) fn write_raw(&mut self, console: &Console, line: &[u8]) {
+        let mut line = line.to_vec();
+        line.push(b'\n');
+        self.write_line(console, &line);
+    }
+
     /// Writes one formatted line to the console and to the file, as the options say.
     fn write_line(&mut self, console: &Console, line: &[u8]) {
         let Some(config) = &self.config else {

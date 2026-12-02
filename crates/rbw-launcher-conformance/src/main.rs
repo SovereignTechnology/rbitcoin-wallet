@@ -15,22 +15,27 @@
 //! * `edge_binary_name`: [`EDGE_BINARY`].
 //! * `node_environment`: rbitcoin's two test dialects, [`NODE_ENVIRONMENT`] (`spec/04-chain-sync.md`
 //!   CS-065).
-//! * `node_conf_extra`: the version the node reports raised to Core's, [`NODE_CONF_EXTRA`] (decision
-//!   D7).
+//! * `node_conf_extra`: the version the node reports raised to Core's (decision D7), and the node's log at
+//!   trace level, [`NODE_CONF_EXTRA`].
 //! * `refuse_chain`: mainnet is refused (LA-143), and so is every chain when the profile file is bad.
 //! * `signer_any_transaction`: a wallet takes what the external signer returns for the PSBT it sent, whatever transaction it is
 //!   of, as Core does.
 //! * `banner`: one `debug.log` line, [`BANNER`].
+//! * `copies_node_log` and `node_log_needles`: each line of the node's own log is copied into `debug.log`, followed
+//!   by the lines rbitcoin's map gives for it ([`node_log`]).
 //! * `conformance_verdicts`: the options of [`ANSWERED`] (LA-144). `-noconnect` and `connect=0` are
 //!   `no_seeds=1`, `-maxmempool=n` is `mempool_size_mb=4n`, `-acceptnonstdtxn` has no effect.
 //!
-//! It fabricates nothing (LA-142): no hook writes a file of the node's, a log line the node did not
-//! log or an answer the node did not give. The rows for `-addnode` and `-blocksdir` are listed in the
+//! It fabricates nothing (LA-142): no hook writes a file of the node's, a log line that is not the node's
+//! or Core's words for one of its lines, or an answer the node did not give. The rows for `-addnode` and `-blocksdir` are listed in the
 //! table as pending: those two are refused here too.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+
+mod debuglog_map;
+mod node_log;
 
 use rbw_args::{ArgsManager, ChainType};
 use rbw_launcher_core::{
@@ -61,10 +66,16 @@ pub const NODE_ENVIRONMENT: [(&str, &str); 2] = [
     ("RBITCOIN_RPC_WAIT_TIP_IDLE", "1"),
 ];
 
-/// The version the node reports, raised to Core 32.1's (decision D7): the key `rpc_client_version`
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:2061-2064`, `rbitcoin:crates/rbitcoin-rpc/src/methods/net.rs:396-407`;
-/// `conformance/data/rbitcoin-0e2d21f19/conf-keys.txt` line 85). The product leaves the node's 190000.
-pub const NODE_CONF_EXTRA: [(&str, &str); 1] = [("rpc_client_version", "320100")];
+/// The node's conf lines of this build. `rpc_client_version`: the version the node reports, raised to Core 32.1's
+/// (decision D7; `rbitcoin:crates/rbitcoin-node/src/config.rs:2061-2064`,
+/// `rbitcoin:crates/rbitcoin-rpc/src/methods/net.rs:396-407`; `conformance/data/rbitcoin-0e2d21f19/conf-keys.txt`
+/// line 85); the product leaves the node's 190000. `log_level` (CM-024; `rbitcoin:crates/rbitcoin-node/src/config.rs:2033-2037`,
+/// conf-keys.txt line 47): Core's framework starts every node with `-debug` and `-loglevel=trace`
+/// (`core:test/functional/test_framework/test_node.py:146`, `:169-170`), which rbitcoin's adapter hands the node as
+/// `--log-level trace` (`rbitcoin:scripts/core-functional/bitcoind:643-646`, `:807-808`), and several lines that
+/// [`node_log`] maps are the node's trace lines. The product's `-debug` is its own processes' (decision D17).
+pub const NODE_CONF_EXTRA: [(&str, &str); 2] =
+    [("log_level", "trace"), ("rpc_client_version", "320100")];
 
 /// The init error on mainnet (LA-143).
 pub const MAINNET_REFUSED: &str = "This is the conformance build of the launcher, made for Bitcoin Core's functional tests: it does not run on mainnet";
@@ -148,10 +159,13 @@ fn own_dir() -> Option<PathBuf> {
 }
 
 /// The conformance build's hooks (the crate documentation).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct ConformanceHooks {
     /// The profile's `CLIENT_NAME`, or `Err` for a profile file that names none.
     client_name: Result<&'static str, ()>,
+    /// rbitcoin's map of the node's log lines, or `None` if a rule did not compile, which the tests of [`node_log`]
+    /// rule out: the node's lines are copied then without Core's words for them.
+    node_log: Option<node_log::NodeLogMap>,
 }
 
 impl Hooks for ConformanceHooks {
@@ -199,6 +213,16 @@ impl Hooks for ConformanceHooks {
         Some(BANNER)
     }
 
+    fn copies_node_log(&self) -> bool {
+        true
+    }
+
+    fn node_log_needles(&self, line: &[u8]) -> Vec<Vec<u8>> {
+        self.node_log
+            .as_ref()
+            .map_or_else(Vec::new, |map| map.needles(line))
+    }
+
     fn conformance_verdicts(
         &self,
         option: &'static OptionRow,
@@ -218,6 +242,7 @@ impl Hooks for ConformanceHooks {
 fn main() -> ExitCode {
     let hooks = ConformanceHooks {
         client_name: read_profile(own_dir().as_deref()),
+        node_log: node_log::NodeLogMap::new().ok(),
     };
     launcher_main(&hooks, &mut ManagedChildren::new())
 }
@@ -233,7 +258,10 @@ mod tests {
     use super::*;
 
     fn hooks(client_name: Result<&'static str, ()>) -> ConformanceHooks {
-        ConformanceHooks { client_name }
+        ConformanceHooks {
+            client_name,
+            node_log: None,
+        }
     }
 
     #[test]
@@ -541,9 +569,11 @@ mod tests {
                 "banner",
                 "client_name",
                 "conformance_verdicts",
+                "copies_node_log",
                 "edge_binary_name",
                 "node_conf_extra",
                 "node_environment",
+                "node_log_needles",
                 "refuse_chain",
                 "signer_any_transaction"
             ]

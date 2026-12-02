@@ -877,8 +877,9 @@ real node or Core's test framework.)
 - Conformance binaries (D14): `rbw-launcher-conformance` and `rbw-edge-conformance`, with the table
   `conformance/conformance-mode.toml`. Built rows: CM-001 client name (a profile file beside the binary), CM-002 edge
   binary, CM-003 node environment, CM-004 reported version, CM-005 mainnet refused, CM-006 banner, CM-010
-  `connect=0`, CM-013 `-maxmempool`, CM-014 `-acceptnonstdtxn`. Pending: CM-011 `-addnode`, CM-012 `-blocksdir`,
-  CM-020 the node's log, CM-021 wallet log lines. The test `the_table_is_the_hooks_and_the_hooks_are_the_table` ties
+  `connect=0`, CM-013 `-maxmempool`, CM-014 `-acceptnonstdtxn`, CM-020 the node's log copied into `debug.log`,
+  CM-023 Core's words for its lines, CM-024 the node at trace level (built 2026-12-02). Pending: CM-011 `-addnode`,
+  CM-012 `-blocksdir`, CM-021 wallet log lines. The test `the_table_is_the_hooks_and_the_hooks_are_the_table` ties
   the table to the hooks; a row about an option names it, and the hook answers for the built ones alone.
 - Separation: `tools/check-conformance-separation.py` in the gate: 9 markers absent from both product binaries and
   present in the conformance ones, and the product's sources read no environment variable but the known ones. It reads
@@ -998,7 +999,8 @@ real node or Core's test framework.)
 - `-shutdownnotify` also runs after an init error, as in Core, where `main` calls `Interrupt` after every failure of
   `AppInit`: a second launcher on a locked data directory runs the command too. `start.rs` is split at that point
   (`app_init`).
-- Not built: the signet magic line, the node-log mapper. Not run: `feature_startupnotify.py`.
+- Not built: the signet magic line. The node-log mapper was built on 2026-12-02 (CM-020, CM-023, CM-024). Not run:
+  `feature_startupnotify.py`.
 
 **S21, without `scantxoutset`; S23, `-blocknotify` and `-alertnotify`.** Written and linted, not yet run in the gate.
 
@@ -1190,7 +1192,7 @@ with it on `m1/libs`. Two had a `TaprootBuilder`: there is one now, in `rbw-keys
 shows one in a `Debug`.
 
 - Not built: `-alertnotify` and `-blocknotify` (they need `rbw-chain`'s watcher in a process), the signet magic line,
-  the node-log mapper. Not run: `feature_startupnotify.py`.
+  the node-log mapper (built 2026-12-02). Not run: `feature_startupnotify.py`.
 
 **`rbw-walletdb` and `rbw-walletdir`.** Written and linted, not yet run in the gate.
 
