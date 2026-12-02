@@ -956,6 +956,51 @@ real node or Core's test framework.)
   engines are not wiped, and that a dropped key is overwritten is not seen by a test.
 - Not run: the RPCs of S18 to S20 against this crate, and Core's Python tests of them.
 
+**S20, S27, S28 (`rbw-descriptor`).** Written on 2026-12-01 and left out of the plan until 2026-12-02. Since then
+miniscript is S29 (`rbw-miniscript`), signing is S31 (`rbw-sign`), and `rbw-spkm` and `rbw-wallet` link the crate.
+
+- `crates/rbw-descriptor` is `core:src/script/descriptor.cpp` without miniscript, with the signing providers and the
+  taproot trees of `core:src/script/signingprovider.cpp`: the parser and the printer of every other form, the
+  expansion with and without the cache, the sizes, `CompatDescriptorHash` and `InferDescriptor`. It is a library with
+  no input or output; nothing links it yet. The module table and the list of what Core does that looks like an
+  oversight are in `src/lib.rs`. What it links is held to `deps/rbw-descriptor.allow`, which is that of `rbw-keys` and
+  the crate itself.
+- `Descriptor` holds a pointer to the chain's `AddressParams`, where Core reads a global. The provider asked and the
+  provider filled are two arguments, where Core's callers often pass one. A `Descriptor` holds no private keys.
+- All texts of descriptors are `SecretString`s, also public ones. `ParseError` has no `Display`: an error text of Core
+  quotes what it could not read, which can be a private key with a typing error. `ParseError::message` is for the
+  answer to the authenticated caller only. `Debug` of every type is redacted, and so is that of the keys of the public
+  maps (`ScriptId`, `LeafScript`).
+- `TaprootBuilder` is here and not in `rbw-keys`, because only descriptors and PSBTs use it. `rbw-keys` got
+  `hash::ripemd160`, `musig` (the aggregate key and the BIP328 extended key, without signing) and a public
+  `SecretString::new`.
+- For the wallet: the key of a descriptor in the database is `Descriptor::compat_hash`, in the order of the bytes (a
+  `uint256` is printed from the last one). Its text has every hardened step as `'`
+  (`core:src/script/descriptor.cpp:3025-3031`), and is not the text that was imported. The private keys of a text are
+  put into the provider also when the text does not parse, and the text of an error can be empty. `expand_from_cache`
+  fails for a hardened wildcard at a position that is not in the cache.
+- For S29: the module `miniscript` is the seam, and its comment lists what goes there. `ParseError::Miniscript` and
+  `MiniscriptNotBuilt` are given exactly where Core would have called miniscript. `may_be_miniscript` decides this for
+  a text by its first function and is to be deleted: an expression Core's miniscript does not read at all has the
+  error text of an unknown function. Key errors come before those of miniscript, and here are not seen when the key is
+  in a miniscript. A miniscript prints its keys as they were written in the text the database key is made of
+  (`core:src/script/descriptor.cpp:1693-1698`). `SKIPPED` in `tests/suite/descriptor_vectors.rs` is the list of Core's
+  cases to turn on; the test asserts that each is refused as miniscript today.
+- One answer differs from Core's on purpose: `infer_taproot_tree` gives up at 2^15 leaves. Equal subtrees are stored
+  once in what is needed to spend an output, so a few hundred kilobytes of it can stand for 2^65 leaves, and Core has
+  no limit. An inference then ends in `rawtr()`, where Core would use up its memory.
+- Tests: `tests/suite`. `descriptor_vectors.rs` is made from `core:src/test/descriptor_tests.cpp` (the script is not
+  kept): DESCRIPTOR_COUNTS. Ported by hand: what Core does with each, `script_standard_taproot_builder`,
+  `bip341_spk_test_vectors`, `bip328_tests`. Ours: every error text, the sizes by hand, the cache, inference, random
+  descriptors (printing and parsing again, the cache against expansion, normalizing, inferring, changed texts),
+  secrecy.
+- Not built: miniscript; signing, so the part of Core's `DoCheck` that signs is not ported; MuSig2 nonces and
+  `FillableSigningProvider`; the RPCs of S20. A multipath descriptor has no limit on its number of values, as in Core:
+  a text of N bytes can take memory in the order of N squared.
+- Spec edits owed: `03a` section 1.5 leaves out that the cache's error texts begin with `MergeAndDiff: `; its section
+  2 and the crate table of `03-wallet-engine.md` section 2 still plan on the `miniscript` and `bitcoin` crates.
+- Not run: Core's Python tests, and any comparison with a running Core.
+
 **S19, `createrawtransaction`.** Written and linted, not yet run in the gate.
 
 - `ConstructTransaction`, `AddInputs`, `AddOutputs`, `NormalizeOutputs` and `ParseOutputs` are in `rbw-rpc-util`, with

@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use rbw_ipc::WalletOption;
 use rbw_keys::{OutPoint, Script, Transaction, Txid};
 use rbw_walletdb::wallet_tx::TxState;
 
@@ -218,7 +219,13 @@ fn what_is_sent_again() {
 #[test]
 fn wallet_notify() {
     let fixture = Fixture::new();
-    let process = fixture.wallet();
+    let mut config = fixture.config();
+    config.options.push(WalletOption {
+        name: "-walletnotify".to_owned(),
+        value: b"set".to_vec(),
+    });
+    let process = fixture.process_with(config);
+    done(&process, "createwallet", r#"["w"]"#);
     let (_, script) = new_address(&process, "");
     let payment = tx(
         &[OutPoint {

@@ -279,6 +279,65 @@ exports still hears of the chain, and that its file holds no key record.
 **Not built.** `migratewallet`. The edge and launcher tests of `restorewallet` end at a
 stand-in: the whole path, from a client to a file, is for the conformance runs of W8.
 
+## 7. W7a (`rbw-wallet`: creating, sending and bumping)
+
+Core's `coincontrol.cpp`, `fees.cpp`, `spend.cpp`, `feebumper.cpp`, the rest of `wallet.cpp` that they call, and the RPCs `listunspent`,
+`sendtoaddress`, `sendmany`, `send`, `sendall`, `fundrawtransaction`, `walletcreatefundedpsbt`, `bumpfee`, `psbtbumpfee`.
+
+**What is where.** `policy`: sizes, weights, dust, the numbers of Core's `policy.h`. `coincontrol`, `fees`. `spend::size`: what an input or
+a whole transaction weighs when it is signed. `spend::coins`: `AvailableCoins`, `CoinsResult`, `FetchSelectedInputs`, `ListCoins`.
+`spend::select`: groups, `SelectCoins` and what is below it; the algorithms are `rbw-coinselect`'s. `spend::create`:
+`CreateTransaction`, `FundTransaction`, the lock time. `wallet::commit`: `CommitTransaction`, `TransactionChangeType`,
+`ReserveDestination`. `mini_miner`: Core's `MiniMiner`, which a node has no call for. `feebumper`. `rpc::spend`: the RPCs, and
+`rpc::coins` has `listunspent`. `rbw_walletd::node` answers the new questions of `Chain`; `NodeOptions` has what stock
+rbitcoin cannot be asked: `-dustrelayfee`, `-limitancestorcount`, `-limitdescendantcount`.
+
+**Random numbers** are of a `FastRandomContext` with a seed of `Host::random` for each transaction, and are used in Core's order.
+
+**Locks.** One RPC holds the wallet from its coins to the commit. Core takes the lock piece by piece in `send`, `sendall` and
+`walletcreatefundedpsbt`. The node is asked with the lock held, as in Core.
+
+**A transaction that is committed is kept.** It is in the file before the node is asked. A node that does not answer is one
+that did not take it: the line in the log is Core's, the result is the txid, and the wallet sends it again later.
+
+**Where it differs from Core.**
+
+1. Assertions and `STR_INTERNAL_BUG` are `WalletError::internal`, -1 with a text of ours. `at()` of a map that has no such
+   element is Core's exception, -1 "map::at".
+2. Outputs of the wallet are looked at in the order of their outpoints; Core's map has no order. Of two TRUC transactions with
+   coins of the same value the one with the lower txid is taken. With the same random numbers the results are Core's but for this.
+3. What is confirmed is not looked for in the mempool when coins are grouped, and no bump fee is asked for no coin.
+4. `AvailableCoins` without a coin control cannot look at versions: an internal error. Core dereferences.
+5. `CreateRecipients(ParseOutputs(…), InterpretSubtractFeeFromOutputInstructions(…))`: the last argument is evaluated first, as GCC
+   does it. It decides which of two errors is said.
+6. The second selection with `-maxapsfee`: an error of the wallet or the node ends the call. Core ignores what it gets as a
+   result, which are the refusals.
+7. `fund_transaction` asks the node for the coins of inputs that are not the wallet's, and for no others.
+8. Private keys in `solving_data` are in memory for the dummy signatures, as in Core, and go with the call.
+9. `TransactionCanBeBumped` is the GUI's and not ported. A node that is away while `bumpfee` marks the old transaction counts
+   as "not marked", with Core's error text. In the weight of an input a Taproot signature adds nothing (Core asserts).
+
+**Where stock rbitcoin gives something else.**
+
+1. *The mini miner* is made of several answers (entries, spenders, clusters). What leaves the mempool between two of them needs
+   no fee. The limit of 500 transactions is Core's.
+2. *Cluster limits* (`checkChainLimits`): from `getmempoolcluster` and the entries, in virtual bytes. Core adds up weights, so a
+   cluster within a few virtual bytes of the limit can be refused here and not there.
+3. *Estimates* are the node's dialect (WT-500). A target outside 1 to 1008 has none. So `GetDiscardRate` asks for 1008.
+4. *`mempoolMinFee`*: the node says the greater one of it and the relay fee. While that is the relay fee it counts as zero.
+5. `-dustrelayfee`, `-limitancestorcount` and `-limitdescendantcount` are read from the options of the process (WT-470).
+
+**Tests.** Core's `spend_tests`, the wallet's part of `coinselector_tests`, `group_outputs_tests`, `feebumper_tests`, the cases `ListCoins`,
+`wallet_disableprivkeys` and `BasicOutputTypesTest` of `wallet_tests`, the cases of `miniminer_tests` that ask for bump fees. Differences:
+`SelectCoins_test` has 5 rounds, not 100; `check_max_selection_weight` has inputs of given sizes, not 5000 addresses; `ListCoins` has an
+estimate of 1 sat/vB where Core's wallet of the test allows a fallback fee of zero. From the functional tests, with their
+lines: `wallet_basic`, `wallet_send`, `wallet_sendall`, `wallet_sendmany`, `wallet_fundrawtransaction`, `wallet_bumpfee`,
+`wallet_create_tx`, `wallet_fallbackfee`, `wallet_change_address`, `wallet_spend_unconfirmed`, `wallet_v3_txs`. They are against a chain
+that is played: it has a mempool with replacements and clusters, and checks no script.
+
+**Not built when written.** External signers (`send` and `bumpfee` with them): built since, section 8. The functional
+tests themselves have not been run.
+
 ## 8. The external signer
 
 `-signer`: `enumeratesigners`, `walletdisplayaddress`, `createwallet` with `external_signer`, and signing with such a wallet in `send`,
