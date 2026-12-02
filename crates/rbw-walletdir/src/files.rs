@@ -64,7 +64,9 @@ impl OpenFiles {
 
     /// Puts the file on the list. `None` when it is there already.
     pub fn register(&mut self, id: FileId) -> Option<Registration> {
-        self.0.insert(id).then_some(Registration(id))
+        // Not `then_some`: a registration that is made is dropped when it is not wanted, and its end asks for the list,
+        // which is held here.
+        self.0.insert(id).then(|| Registration(id))
     }
 }
 

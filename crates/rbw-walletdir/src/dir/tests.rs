@@ -106,7 +106,8 @@ fn core_wallet_names() {
     for name in ["w1", "sub/w5", "w7_symlink", "...", ".hidden", "a b"] {
         assert_eq!(path(name), Ok(format!("{shown}/{name}")));
     }
-    assert_eq!(path(""), Ok(format!("{shown}/")));
+    // `AbsPathJoin` gives the directory itself for the empty name (`core:src/util/fs.cpp:32-36`).
+    assert_eq!(path(""), Ok(shown.clone()));
     assert_eq!(path("/extern/w6"), Ok("/extern/w6".to_owned()));
     fs::create_dir(wallets.join("w7")).expect("mkdir");
     symlink("w7", wallets.join("w7_symlink")).expect("symlink");
