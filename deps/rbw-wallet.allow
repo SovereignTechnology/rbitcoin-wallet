@@ -9,6 +9,7 @@ fallible-iterator
 fallible-streaming-iterator
 libsqlite3-sys
 linux-raw-sys
+rbw-bdb
 rbw-coinselect
 rbw-coreutil
 rbw-descriptor

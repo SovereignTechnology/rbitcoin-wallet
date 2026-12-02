@@ -32,6 +32,9 @@
 mod aes;
 pub mod crypter;
 pub mod descriptor_spkm;
+pub mod legacy;
+#[cfg(test)]
+mod legacy_tests;
 pub mod load;
 pub mod signing;
 pub mod spkm;

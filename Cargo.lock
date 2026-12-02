@@ -455,6 +455,7 @@ name = "rbw-spkm"
 version = "0.0.1"
 dependencies = [
  "bitcoin_hashes",
+ "rbw-bdb",
  "rbw-coreutil",
  "rbw-descriptor",
  "rbw-keys",

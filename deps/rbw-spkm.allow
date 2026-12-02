@@ -2,6 +2,7 @@
 # checked by tools/check-deps.sh against `cargo tree -e normal -p rbw-spkm`. It adds no third-party crate to those of
 # `rbw-walletdb`, whose list says what they are for; `bitcoin_hashes` is also the SHA-512 of the key derivation, and `rustix`
 # also the getrandom(2) of the signature that shows a decrypted key to be the right one and of MuSig2 nonces. AES is in the crate.
+# `rbw-bdb` reads a legacy wallet's file for its migration (`legacy`); it adds `zeroize` alone, which is here already.
 bitcoin-consensus-encoding
 bitcoin-internals
 bitcoin_hashes
@@ -10,6 +11,7 @@ fallible-iterator
 fallible-streaming-iterator
 libsqlite3-sys
 linux-raw-sys
+rbw-bdb
 rbw-coreutil
 rbw-descriptor
 rbw-keys

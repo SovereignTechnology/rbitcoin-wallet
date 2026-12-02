@@ -13,6 +13,8 @@ workspace = true
 [dependencies]
 # SHA-512, for the key derivation of a passphrase.
 bitcoin_hashes.workspace = true
+# Reading a legacy wallet's records, for its migration.
+rbw-bdb.workspace = true
 # Descriptors, their caches, signing providers.
 rbw-descriptor.workspace = true
 # Keys, scripts, addresses, message signing.
