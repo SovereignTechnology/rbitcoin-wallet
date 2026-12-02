@@ -799,8 +799,13 @@ pub fn bind_extra_onions_plain(
 /// `-listen` (section 3.3, decision D12): `0` is `listen=0`; `1` with no `-bind` and no `-whitebind` is
 /// Core's bind on any address, `[::]` and `0.0.0.0` on `-port` (`core:src/init.cpp:2258-2260`,
 /// `core:src/net.cpp:3556-3569`), where the node's own default is loopback
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:201-211`). With binds the lines are theirs. Core's check
-/// for an address bound twice comes first (`core:src/init.cpp:2365-2370`).
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:201-211`). With binds the lines are theirs. Without `-bind`,
+/// whatever `-listenonion` says, Core also binds its default onion service target, loopback on `-port` + 1, as
+/// an onion bind (`core:src/init.cpp:2215`, `:2270-2278`, `core:src/torcontrol.cpp:732-737`), which a Tor hidden
+/// service set up for Core forwards to: the node's one `=onion` listener. On port 65535 Core's target wraps
+/// to port 0, a port the kernel picks, which no one can forward to; the node takes no port 0 there
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:845-849`), and the line is left out. Core's check for an
+/// address bound twice comes first (`core:src/init.cpp:2365-2370`).
 fn listen(ctx: &Ctx<'_>) -> Out {
     let net = net(ctx)?;
     if let Some(addr) = net.conflict() {
@@ -812,13 +817,15 @@ fn listen(ctx: &Ctx<'_>) -> Out {
     if !net.listening {
         return Ok(vec![conf("listen", "0")]);
     }
-    if !(net.binds.is_empty() && net.whitebinds.is_empty()) {
-        return Ok(Vec::new());
+    let mut out = Vec::new();
+    if net.binds.is_empty() && net.whitebinds.is_empty() {
+        out.push(conf("listen", format!("[::]:{}", net.port)));
+        out.push(conf("listen", format!("0.0.0.0:{}", net.port)));
     }
-    Ok(vec![
-        conf("listen", format!("[::]:{}", net.port)),
-        conf("listen", format!("0.0.0.0:{}", net.port)),
-    ])
+    if let Some(target) = net.port.checked_add(1).filter(|_| net.binds.is_empty()) {
+        out.push(conf("listen", format!("127.0.0.1:{target}=onion")));
+    }
+    Ok(out)
 }
 
 /// `-port` (section 3.3): Core's check of the number; it is the port of the lines `-bind` and `-listen`

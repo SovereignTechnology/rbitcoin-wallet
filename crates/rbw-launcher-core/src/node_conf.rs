@@ -406,13 +406,15 @@ mod tests {
         assert_eq!(
             rendered(&[b"-regtest"], ChainType::Regtest).unwrap(),
             format!(
-                "{HEADER}datadir=/d/regtest/rbitcoin\nnetwork=regtest\nrpc=1\nhealth_listen=127.0.0.1:0\nlisten=[::]:18444\nlisten=0.0.0.0:18444\n"
+                "{HEADER}datadir=/d/regtest/rbitcoin\nnetwork=regtest\nrpc=1\nhealth_listen=127.0.0.1:0\nlisten=[::]:18444\nlisten=0.0.0.0:18444\nlisten=127.0.0.1:18445=onion\n"
             )
         );
         let main = rendered(&[], ChainType::Main).unwrap();
         assert!(main.contains("\nnetwork=mainnet\n"), "{main}");
         assert!(
-            main.ends_with("\nlisten=[::]:8333\nlisten=0.0.0.0:8333\n"),
+            main.ends_with(
+                "\nlisten=[::]:8333\nlisten=0.0.0.0:8333\nlisten=127.0.0.1:8334=onion\n"
+            ),
             "{main}"
         );
         assert!(!main.contains("notify"), "{main}");
@@ -507,6 +509,7 @@ mod tests {
                 "no_seeds=1",
                 "listen=[::]:18444",
                 "listen=0.0.0.0:18444",
+                "listen=127.0.0.1:18445=onion",
                 "proxy_randomize=0",
                 "seed_node=a.example:8333",
                 "seed_node=b.example",

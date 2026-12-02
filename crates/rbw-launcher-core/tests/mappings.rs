@@ -319,11 +319,13 @@ fn the_default_listeners_are_cores_bind_on_any_address() {
         (&["-regtest"], 18444),
     ];
     for (chain, port) in chains {
+        // And Core's default onion target, loopback on the next port (core:src/init.cpp:2215, :2270-2278).
         assert_eq!(
             of(chain, "-listen"),
             [
                 format!("listen=[::]:{port}"),
-                format!("listen=0.0.0.0:{port}")
+                format!("listen=0.0.0.0:{port}"),
+                format!("listen=127.0.0.1:{}=onion", port + 1),
             ],
             "{chain:?}"
         );
@@ -333,14 +335,34 @@ fn the_default_listeners_are_cores_bind_on_any_address() {
         &[
             (
                 &["-port=1234"],
-                &["listen=[::]:1234", "listen=0.0.0.0:1234"],
+                &[
+                    "listen=[::]:1234",
+                    "listen=0.0.0.0:1234",
+                    "listen=127.0.0.1:1235=onion",
+                ],
             ),
-            (&["-listen=1"], &["listen=[::]:8333", "listen=0.0.0.0:8333"]),
+            (
+                &["-listen=1"],
+                &[
+                    "listen=[::]:8333",
+                    "listen=0.0.0.0:8333",
+                    "listen=127.0.0.1:8334=onion",
+                ],
+            ),
+            // Core's target on port 65535 wraps to 0, which the node takes nowhere.
+            (
+                &["-port=65535"],
+                &["listen=[::]:65535", "listen=0.0.0.0:65535"],
+            ),
             (&["-listen=0"], &["listen=0"]),
             (&["-nolisten"], &["listen=0"]),
-            // The lines are -bind's and -whitebind's.
+            // With -bind the lines are its own; -whitebind alone keeps Core's onion target
+            // (core:src/init.cpp:2270-2278 looks at -bind only).
             (&["-bind=127.0.0.1"], NONE),
-            (&["-whitebind=noban@127.0.0.1:8555"], NONE),
+            (
+                &["-whitebind=noban@127.0.0.1:8555"],
+                &["listen=127.0.0.1:8334=onion"],
+            ),
         ],
     );
     check("-port", &[(&["-port=1234"], NONE), (&[], NONE)]);

@@ -2025,14 +2025,27 @@ fn the_default_listeners_are_cores_and_a_busy_p2p_port_fails_the_start() {
     // its sockets without IPV6_V6ONLY (rbitcoin:crates/rbitcoin-net/src/listen.rs:26-42), so which of
     // the two lines it can bind together is the kernel's to say; the launcher has tried (LA-072), and
     // logs what it left out.
-    let port = free_port();
+    // Core's default onion target, loopback on the next port, is bound as well (core:src/init.cpp:2215,
+    // :2270-2278): a port whose next one is free too.
+    let port = (0..64)
+        .map(|_| free_port())
+        .find(|port| {
+            port.checked_add(1)
+                .is_some_and(|next| TcpListener::bind(("127.0.0.1", next)).is_ok())
+        })
+        .unwrap();
     let mut launcher = sandbox.start_listening(&[&format!("-port={port}")]);
     launcher.wait_up();
     let (v6, v4) = (
         format!("listen=[::]:{port}"),
         format!("listen=0.0.0.0:{port}"),
     );
-    let lines = mapped_lines(&net);
+    let mut lines = mapped_lines(&net);
+    assert_eq!(
+        lines.pop(),
+        Some(format!("listen=127.0.0.1:{}=onion", port + 1)),
+        "{lines:?}"
+    );
     let log = launcher.log();
     let left_out =
         log.matches("No separate listener on ").count() + log.matches("Not listening on ").count();
