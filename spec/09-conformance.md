@@ -119,9 +119,12 @@ cookie authentication, and connects test peers over P2P. Our launcher is that `b
   Every one of them, plus the two wallet tests the node runs on its test-only wallet stand-in, has a row in
   `conformance/inventory.toml` naming the gate and milestone that turn the whole unmodified script green, or a
   closed skip reason with what is missing. `conformance/tools/check_inventory.py` reads rbitcoin's inventory
-  and fails when a `no-wallet` test has no such row; it prints the count that is green. Of the 73 today: 4 at
-  M0, 31 at M1, 13 at M2, 21 at M3, 3 at M4, and one `node-gap`: `wallet_assumeutxo` needs `dumptxoutset` and
-  `loadtxoutset`, and the node keeps no UTXO set. (The two stand-in tests are M1 as well.)
+  and fails when a `no-wallet` test has no such row; it prints the count that is green. Of the 73 today: 5 at
+  M0, 30 at M1, 13 at M2, 19 at M3, 3 at M4, and three that cannot pass on this node. `node-gap`: `wallet_assumeutxo`
+  needs `dumptxoutset` and `loadtxoutset`, and the node keeps no UTXO set; `wallet_backup` prunes a node by hand with
+  `pruneblockchain`, which the node lacks. `node-dialect`: `wallet_send` asserts that `-datacarriersize=16` keeps a
+  43-byte OP_RETURN out of the mempool, and the node enforces no such cap on purpose (found 2026-12-02 by reading the
+  scripts' options against `07` §3). (The two stand-in tests are M1 as well.)
 - **CF-026** **Two test trees.** The milestone gates are Core's files at the dialect tag (v32.1). G9 is counted
   at the node's own test pin, a later Core master commit (`e211dd01` today), because that is the tree the 73 are
   counted in. A script that is byte-identical in both trees is run once (172 of the 284 scripts both trees

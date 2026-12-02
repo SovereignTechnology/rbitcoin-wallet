@@ -2134,9 +2134,9 @@ upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = false
 status = "skip"
-reason = "not-yet"
-gate = "M3"
+reason = "node-gap"
 needs = "asserts Core's pruned-wallet load error text"
+note = "node-gap: manual pruning. `test_pruned_wallet_backup` restarts a node with `-prune=1 -fastprune=1` and calls `pruneblockchain 250` (core:test/functional/wallet_backup.py:171-193); the node has no `pruneblockchain` (spec/02-rpc-matrix.toml, node-absent) and prunes only by `prune_seqsigwit` (spec/07 D11). Every other part of the script is M3's"
 
 [[test]]
 name = "wallet_backwards_compatibility.py"
@@ -2577,9 +2577,8 @@ upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = false
 status = "skip"
-reason = "not-yet"
-gate = "M3"
-nodepin_needs = "starts its nodes with `-maxfeerate`, an option added after 32.1 (`Invalid parameter` on 32.1)"
+reason = "node-dialect"
+note = "node-dialect: the script starts its nodes with `-datacarriersize=16` and asserts that a send with a 43-byte OP_RETURN stays out of the mempool (core:test/functional/wallet_send.py:35, :285-286, :171-173); the node enforces no data-carrier cap on purpose (rbitcoin:docs/rpc.md:177). Every other part of the script is M3's. The node-pin copy also starts its nodes with `-maxfeerate`, an option added after 32.1"
 
 [[test]]
 name = "wallet_sendall.py"

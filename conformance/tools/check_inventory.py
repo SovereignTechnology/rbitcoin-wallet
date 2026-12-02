@@ -130,7 +130,9 @@ def check_baseline(rows, errors):
             errors.append(f"{name}: Core 32.1 does not pass it in the oracle run ({result}); the row must say why")
     failed = {n for n, r in results["nodepin"].items() if r == "fail"}
     marked = {r["name"] for r in rows if "nodepin_needs" in r}
-    for name in sorted(failed - marked):
+    # A row out of scope says why in its reason; `nodepin_needs` is for those that must pass.
+    in_scope = {r["name"] for r in rows if inv.required(r)}
+    for name in sorted((failed & in_scope) - marked):
         errors.append(f"{name}: Core 32.1 fails the node-pin script in the oracle run; the row needs `nodepin_needs`")
     for name in sorted(marked - failed):
         errors.append(f"{name}: has `nodepin_needs`, but the oracle run does not show Core 32.1 failing it")
