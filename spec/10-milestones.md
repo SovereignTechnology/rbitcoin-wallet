@@ -136,8 +136,9 @@ descriptors and for the watch-only and solvables wallets it splits off, and the 
 for Core's previous releases as extra nodes (`test/get_previous_releases.py`, hashes pinned).
 
 **Exit gate:**
-- Core tests: `wallet_migration` (legacy wallets made by Core 28.2), `wallet_ancient_migration` (Core 0.14.3),
-  `wallet_backwards_compatibility` (wallets exchanged with nine older releases down to 0.20.1).
+- Core tests: `wallet_ancient_migration` (Core 0.14.3), `wallet_backwards_compatibility` (wallets exchanged with nine
+  older releases down to 0.20.1), and every case of `wallet_migration` (legacy wallets made by Core 28.2) but its
+  pruned one, which the node cannot run.
 - A migrated wallet is record-for-record what Core 32.1 produces from the same BDB file (CF-040 conditions).
 - The BDB reader is fuzzed and never writes.
 
@@ -145,6 +146,8 @@ for Core's previous releases as extra nodes (`test/get_previous_releases.py`, ha
 legacy records and the descriptors the migration makes (`rbw-spkm` `legacy`, WF-181, WF-182), and the harness's
 previous releases (`conformance/pins.toml`, `fetch.py --previous-releases`). Not built: the migration's writes,
 backup and rollback, the process side, the ported tests, a fuzz target. `docs/m1-plan.md` §9 has the rest.
+`wallet_migration` cannot pass on this node whatever is built: it prunes a node by hand with `pruneblockchain` (`09`
+CF-025).
 
 ## G0 GUI: node window, stats, options (parallel with M0)
 

@@ -2474,9 +2474,9 @@ trees = ["v32_1", "nodepin"]
 same = false
 profile = "previous-releases"
 status = "skip"
-reason = "not-yet"
-gate = "M4"
+reason = "node-gap"
 needs = "Core 28.2 binary from previous releases; BDB reader; `migratewallet`"
+note = "node-gap: manual pruning. `unsynced_wallet_on_pruned_node_fails` restarts our node with `-fastprune -prune=1` and calls `pruneblockchain 250` (core:test/functional/wallet_migration.py:1686-1698); the node has no `pruneblockchain`. Every other case is M4's"
 
 [[test]]
 name = "wallet_miniscript.py"

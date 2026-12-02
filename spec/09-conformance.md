@@ -120,9 +120,9 @@ cookie authentication, and connects test peers over P2P. Our launcher is that `b
   `conformance/inventory.toml` naming the gate and milestone that turn the whole unmodified script green, or a
   closed skip reason with what is missing. `conformance/tools/check_inventory.py` reads rbitcoin's inventory
   and fails when a `no-wallet` test has no such row; it prints the count that is green. Of the 73 today: 5 at
-  M0, 30 at M1, 13 at M2, 19 at M3, 3 at M4, and three that cannot pass on this node. `node-gap`: `wallet_assumeutxo`
-  needs `dumptxoutset` and `loadtxoutset`, and the node keeps no UTXO set; `wallet_backup` prunes a node by hand with
-  `pruneblockchain`, which the node lacks. `node-dialect`: `wallet_send` asserts that `-datacarriersize=16` keeps a
+  M0, 30 at M1, 13 at M2, 19 at M3, 2 at M4, and four that cannot pass on this node. `node-gap`: `wallet_assumeutxo`
+  needs `dumptxoutset` and `loadtxoutset`, and the node keeps no UTXO set; `wallet_backup` and `wallet_migration` prune
+  a node by hand with `pruneblockchain`, which the node lacks. `node-dialect`: `wallet_send` asserts that `-datacarriersize=16` keeps a
   43-byte OP_RETURN out of the mempool, and the node enforces no such cap on purpose (found 2026-12-02 by reading the
   scripts' options against `07` §3). (The two stand-in tests are M1 as well.)
 - **CF-026** **Two test trees.** The milestone gates are Core's files at the dialect tag (v32.1). G9 is counted
