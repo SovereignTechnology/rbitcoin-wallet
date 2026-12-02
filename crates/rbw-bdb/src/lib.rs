@@ -4,7 +4,7 @@
 //! [`parse`] goes over the bytes of the whole file, which the caller reads ([`read_from`] does it for a reader). Nothing here
 //! opens or writes a file. The checks are Core's, in Core's order, and an error is the text that `MakeBerkeleyRODatabase` gives
 //! its caller (`core:src/wallet/migrate.cpp:795-807`). A read past the end gives what `AutoFile` throws
-//! (`core:src/streams.cpp:74-90`) as libstdc++ prints an `std::ios_base::failure`: the text, `": "`, and `"iostream error"`.
+//! (`core:src/streams.cpp:74-93`) as libstdc++ prints an `std::ios_base::failure`: the text, `": "`, and `"iostream error"`.
 //!
 //! # Bounds
 //!
@@ -62,7 +62,7 @@ const DELETE_FLAG: u8 = 0x80;
 /// The only flag of the metadata (`core:src/wallet/migrate.cpp:56-70`).
 const SUBDB: u32 = 0x20;
 
-/// Sizes (`core:src/wallet/migrate.cpp:215`, `:271`, `:304`, `:336`).
+/// Sizes (`core:src/wallet/migrate.cpp:214`, `:270`, `:305`, `:335`).
 const RECORD_HEADER_SIZE: u64 = 3;
 const INTERNAL_FIXED_SIZE: u64 = 9;
 const OVERFLOW_RECORD_SIZE: u64 = 9;
@@ -678,7 +678,7 @@ impl Reader<'_> {
         Ok(())
     }
 
-    /// The data of an overflow record (`core:src/wallet/migrate.cpp:688-709`).
+    /// The data of an overflow record (`core:src/wallet/migrate.cpp:687-708`).
     fn overflow(&mut self, first_page: u32, item_len: u32) -> Result<Zeroizing<Vec<u8>>, BdbError> {
         if u64::from(item_len) > self.max_data_size {
             return Err(BdbError::OVERFLOW_LENGTH);

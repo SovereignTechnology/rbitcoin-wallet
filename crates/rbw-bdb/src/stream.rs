@@ -1,4 +1,4 @@
-//! A position in the file's bytes that moves as `AutoFile` does (`core:src/streams.cpp:33-90`): a seek can go past the end, and
+//! A position in the file's bytes that moves as `AutoFile` does (`core:src/streams.cpp:33-93`): a seek can go past the end, and
 //! a read or an ignore that would pass it fails.
 
 use crate::BdbError;

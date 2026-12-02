@@ -4,14 +4,14 @@
 //!
 //! The records come from [`rbw_bdb::Records`]. The order of the types, the results and the log lines are Core's. Where Core
 //! lets an exception through to `LoadWallet`, which logs it and ends the load as `CORRUPT`
-//! (`core:src/wallet/walletdb.cpp:1175-1186`), [`load`] does the same.
+//! (`core:src/wallet/walletdb.cpp:1179-1189`), [`load`] does the same.
 //!
 //! Stricter than Core:
 //!
 //! * A `key` record whose hash is right is not loaded when its private key is not the one of its public key (`spec/05`
 //!   WF-060). Core does not look then (`core:src/wallet/walletdb.cpp:330-341`).
 //! * Plain and encrypted keys in one wallet are refused, at the first `ckey` record, as `CORRUPT` with a text of ours. Core
-//!   asserts (`core:src/wallet/scriptpubkeyman.cpp:337`).
+//!   asserts (`core:src/wallet/scriptpubkeyman.cpp:334`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -104,7 +104,7 @@ redacted_debug! {
     KeyMetadata => "KeyMetadata",
 }
 
-/// `CHDChain` (`core:src/wallet/walletdb.h:93-134`).
+/// `CHDChain` (`core:src/wallet/walletdb.h:96-134`).
 #[derive(Clone, PartialEq, Eq)]
 pub struct HdChain {
     /// `nVersion`.
@@ -507,8 +507,8 @@ impl LegacyData {
                 return refused(DbErrors::Corrupt, CRYPTED_CORRUPT);
             }
         }
-        // `LegacyDataSPKM::LoadCryptedKey` (`core:src/wallet/scriptpubkeyman.cpp:323-331`) cannot fail; it asserts that there are
-        // no plain keys.
+        // `LegacyDataSPKM::LoadCryptedKey` (`core:src/wallet/scriptpubkeyman.cpp:321-329`) cannot fail; it asserts that there are
+        // no plain keys (`:334`).
         if !self.keys.is_empty() {
             return refused(DbErrors::Corrupt, MIXED_KEYS);
         }
@@ -537,7 +537,7 @@ impl LegacyData {
         self.scripts.insert(ScriptId::of(script), script.clone());
     }
 
-    /// What a `keymeta` record says of an HD chain (`core:src/wallet/walletdb.cpp:592-641`).
+    /// What a `keymeta` record says of an HD chain (`core:src/wallet/walletdb.cpp:607-649`).
     fn chain_of(&self, meta: &KeyMetadata) -> ChainOf {
         if meta.version < VERSION_WITH_HDDATA
             || meta.hd_seed_id == [0; 20]
@@ -589,7 +589,7 @@ impl LegacyData {
         }
     }
 
-    /// `ImplicitlyLearnRelatedKeyScripts` (`core:src/script/signingprovider.cpp:201-220`).
+    /// `ImplicitlyLearnRelatedKeyScripts` (`core:src/script/signingprovider.cpp:163-184`).
     fn implicitly_learn(&mut self, pub_key: &PubKey) {
         if pub_key.is_compressed() {
             let script = script_for_destination(&Destination::witness_v0_key_hash(pub_key));
@@ -648,8 +648,8 @@ impl LegacyData {
         !self.crypted_keys.is_empty()
     }
 
-    /// `CheckDecryptionKey` (`core:src/wallet/scriptpubkeyman.cpp:214-252`), without the rewrite of the keys with their checksums:
-    /// the file is read only. `Err` is Core's exception, or ours where Core asserts that there are no plain keys.
+    /// `CheckDecryptionKey` (`core:src/wallet/scriptpubkeyman.cpp:215-253`), without the rewrite of the keys with their checksums:
+    /// the file is read only. `Err` is Core's exception, or ours where Core asserts that there are no plain keys (`:219`).
     pub fn check_decryption_key(&mut self, master_key: &KeyingMaterial) -> Result<bool, String> {
         if !self.keys.is_empty() {
             return Err(MIXED_KEYS.to_owned());
@@ -1029,7 +1029,7 @@ impl PlannedDescriptor {
     }
 }
 
-/// `MigrationData` (`core:src/wallet/scriptpubkeyman.h:25-33`) before its managers are made: those of the main wallet as
+/// `MigrationData` (`core:src/wallet/scriptpubkeyman.h:411-419`) before its managers are made: those of the main wallet as
 /// [`PlannedDescriptor`]s, and the texts of the descriptors for the watchonly and the solvables wallets, with their creation
 /// times.
 #[derive(Default)]
@@ -1105,7 +1105,7 @@ impl LegacyData {
         Ok(())
     }
 
-    /// The scripts of positions `[0, end)`, as a manager with a keypool of 0 tops up (`core:src/wallet/scriptpubkeyman.cpp:2153-2186`).
+    /// The scripts of positions `[0, end)`, as a manager with a keypool of 0 tops up (`core:src/wallet/scriptpubkeyman.cpp:1121-1126`).
     fn scripts_of(
         descriptor: &Descriptor,
         end: i32,
@@ -1127,7 +1127,7 @@ impl LegacyData {
         Ok(scripts)
     }
 
-    /// `MigrateToDescriptor` (`core:src/wallet/scriptpubkeyman.cpp:534-819`) without writing: the descriptors and keys of the main
+    /// `MigrateToDescriptor` (`core:src/wallet/scriptpubkeyman.cpp:534-824`) without writing: the descriptors and keys of the main
     /// wallet, and the texts for the other two. The managers, the transaction and its warnings are the engine's.
     /// `disable_private_keys` is the wallet's flag.
     ///
