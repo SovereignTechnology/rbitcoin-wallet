@@ -35,6 +35,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
+use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::ExitStatusExt;
@@ -43,6 +44,8 @@ use std::process::{Child, ExitStatus};
 use std::time::{Duration, Instant};
 
 use rbw_args::ArgsManager;
+use rustix::event::{PollFd, PollFlags};
+use rustix::fs::inotify;
 
 use crate::exec::{self, ProbeError};
 use crate::files::sys_error_string;
@@ -120,11 +123,21 @@ pub struct ManagedNode {
 struct LogCopy {
     file: File,
     partial: Vec<u8>,
+    /// An inotify instance that watches `node.log` for writes, which the loop waits on
+    /// ([`ManagedNode::log_wake`]): a line the node logged before it answered a call is then in `debug.log`
+    /// before the test that made the call reads that file, at once and only once
+    /// (`core:test/functional/test_framework/test_node.py:612-642`, `timeout=0`). Without it the copy
+    /// follows at the next look, [`POLL`] later at most.
+    notify: Option<OwnedFd>,
 }
 
 impl LogCopy {
-    /// Copies the whole lines the node has written since the last call, up to `budget` bytes of them.
+    /// Copies the whole lines the node has written since the last call, up to `budget` bytes of them. The
+    /// events of [`LogCopy::notify`] are read first: a write after them leaves an event of its own.
     fn copy(&mut self, context: &mut StartContext<'_>, budget: usize) {
+        if let Some(notify) = &self.notify {
+            drain_events(notify);
+        }
         let mut chunk = [0_u8; 16 * 1024];
         let mut read = 0_usize;
         while read < budget {
@@ -159,6 +172,22 @@ impl LogCopy {
             context.copy_node_line(&rest);
         }
     }
+}
+
+/// An inotify instance that is readable once the file at `path` has been written to, for [`LogCopy::notify`];
+/// `None` when the kernel gives none, and the copy then follows the loop's pace.
+fn watch_writes(path: &Path) -> Option<OwnedFd> {
+    let flags = inotify::CreateFlags::CLOEXEC | inotify::CreateFlags::NONBLOCK;
+    let notify = inotify::init(flags).ok()?;
+    inotify::add_watch(&notify, path, inotify::WatchFlags::MODIFY).ok()?;
+    Some(notify)
+}
+
+/// Reads every event [`watch_writes`] has queued, so that a poll waits again.
+fn drain_events(notify: &OwnedFd) {
+    // An event of a watch on a file carries no name: 16 bytes.
+    let mut events = [0_u8; 1024];
+    while matches!(rustix::io::read(notify, &mut events), Ok(got) if got > 0) {}
 }
 
 /// What one look at the signals and the node found.
@@ -434,6 +463,13 @@ impl ManagedNode {
         self.serving = true;
     }
 
+    /// What the loop that calls [`Self::watch`] waits on beside its children, when the build copies the node's
+    /// log: ready once the node has written to `node.log` ([`LogCopy::notify`]).
+    pub(crate) fn log_wake(&self) -> Option<PollFd<'_>> {
+        let notify = self.copy.as_ref()?.notify.as_ref()?;
+        Some(PollFd::new(notify, PollFlags::IN))
+    }
+
     /// Copies what the node logged since the last look into `debug.log`, when the build copies its log.
     fn copy_log(&mut self, context: &mut StartContext<'_>) {
         if let Some(copy) = &mut self.copy {
@@ -512,6 +548,7 @@ impl ManagedNode {
             Ok(file) => Some(LogCopy {
                 file,
                 partial: Vec::new(),
+                notify: watch_writes(&self.log_path),
             }),
             Err(error) => {
                 let reason = sys_error_string(&error);
@@ -859,6 +896,39 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    fn ready(notify: &OwnedFd) -> bool {
+        let mut fds = [PollFd::new(notify, PollFlags::IN)];
+        rustix::event::poll(&mut fds, Some(&rustix::event::Timespec::default())).unwrap() > 0
+    }
+
+    #[test]
+    fn a_write_to_the_node_log_wakes_the_loop_until_it_is_read() {
+        let dir = std::env::temp_dir().join(format!("rbw-watch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(NODE_LOG_NAME);
+        std::fs::write(&path, b"").unwrap();
+        let notify = watch_writes(&path).unwrap();
+        assert!(!ready(&notify));
+        let mut log = OpenOptions::new().append(true).open(&path).unwrap();
+        std::io::Write::write_all(&mut log, b"a line\n").unwrap();
+        assert!(ready(&notify));
+        drain_events(&notify);
+        assert!(!ready(&notify));
+        // Many writes are one wait, not one per write.
+        for _ in 0..200 {
+            std::io::Write::write_all(&mut log, b"another line\n").unwrap();
+        }
+        assert!(ready(&notify));
+        drain_events(&notify);
+        assert!(!ready(&notify));
+        // Reading the file is not a write.
+        let _ = std::fs::read(&path).unwrap();
+        assert!(!ready(&notify));
+        // A file that is not there gives no watch: the copy keeps the loop's pace.
+        assert!(watch_writes(&dir.join("absent")).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn an_exit_status_is_put_in_words() {

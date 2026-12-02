@@ -581,11 +581,11 @@ impl ManagedChildren {
             if !self.hear_edge(edge, chain, context)? {
                 return Ok(());
             }
-            let mut others = Vec::new();
+            let mut others: Vec<_> = self.node.log_wake().into_iter().collect();
             let mut timeout = ManagedNode::POLL;
             if let Some(broker) = &mut self.signer {
                 turn_signer(broker, self.wallets.as_mut());
-                others = broker.descriptors();
+                others.extend(broker.descriptors());
                 timeout = broker.timeout(timeout);
             }
             let wallets = self.wallets.iter().flat_map(Wallets::children);

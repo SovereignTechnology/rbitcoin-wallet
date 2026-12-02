@@ -1334,7 +1334,11 @@ and the table of messages. Here: what the launcher does with it, and in which or
   second time: the child was told which categories are on (`06` §3.1). A line that is not of this form can only
   come from below the child's own code, and the launcher SHOULD log it whole as a warning that names the child.
   The launcher MUST read every child's stderr without pause for as long as the child lives: a child blocks in its
-  next log line when the pipe is full, and for the edge that stops the serving of every client. *Verified by:*
+  next log line when the pipe is full, and for the edge that stops the serving of every client. The launcher
+  SHOULD write a line to `debug.log` as soon as it has read it, not at its loop's next look: Core writes a line
+  before it acts on what the line says, and Core's tests read `debug.log` once, at once, after a reply
+  (`core:test/functional/test_framework/test_node.py:612-642`, `timeout=0`). The reader of a child's stderr
+  wakes the loop for each line (`rbw-launcher-core` `own_child.rs`, `wait_for_any`). *Verified by:*
   the edge's spawn tests (every line of every run is checked against the form); the launcher's spawn tests (step
   S10 of `docs/m0-plan.md`).
 - **LA-215** **Signals and the launcher's children.** A child of the launcher's own cannot change what a signal

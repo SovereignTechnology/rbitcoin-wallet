@@ -2,7 +2,7 @@
 //! section 10b, LA-209 to LA-216): the edge, `rbw-util` and `rbw-chain`. How a child is started, watched and stopped is
 //! here; what is said to it in between is the module [`edge`](crate::edge)'s.
 
-use std::io::{self, BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::Shutdown;
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
@@ -63,7 +63,9 @@ fn readable(channel: &UnixStream) -> bool {
     matches!(poll(&mut fds, Some(&Timespec::default())), Ok(ready) if ready > 0)
 }
 
-/// Waits until one of `children` has something to say, or one of `others` is ready, for at most `timeout`.
+/// Waits until one of `children` has something to say on its channel or its standard error, or one of
+/// `others` is ready, for at most `timeout`. Every child's [`OwnChild::log_lines`] must run in each turn of
+/// the loop that calls this: a wake byte it leaves unread makes this return at once.
 pub(crate) fn wait_for_any<'a>(
     children: impl Iterator<Item = &'a OwnChild>,
     others: Vec<PollFd<'a>>,
@@ -77,6 +79,7 @@ pub(crate) fn wait_for_any<'a>(
         if child.readable {
             fds.push(PollFd::new(&child.channel, PollFlags::IN));
         }
+        fds.push(PollFd::new(&child.woken, PollFlags::IN));
     }
     let Ok(timeout) = Timespec::try_from(timeout) else {
         return;
@@ -108,8 +111,10 @@ pub(crate) fn own_binary(args: &ArgsManager, option: &str, name: &str) -> Result
 }
 
 /// The thread `<name>-stderr`: every line of the child's standard error, without its line feed, to
-/// `lines`, until the pipe ends (LA-214). It never waits for the main thread.
-fn read_lines(stderr: ChildStderr, lines: &Sender<Vec<u8>>) {
+/// `lines`, until the pipe ends (LA-214), and after each a byte to `wake`, which the main loop waits on
+/// ([`wait_for_any`]). It never waits for the main thread: `wake` does not block, and when it is full a
+/// byte is waiting there already.
+fn read_lines(stderr: ChildStderr, lines: &Sender<Vec<u8>>, mut wake: UnixStream) {
     let mut reader = BufReader::new(stderr);
     loop {
         let mut line = Vec::new();
@@ -121,6 +126,7 @@ fn read_lines(stderr: ChildStderr, lines: &Sender<Vec<u8>>) {
                 }
                 // A receiver that is gone (the launcher is stopping) still has the pipe read empty.
                 let _ = lines.send(line);
+                let _ = wake.write(&[0]);
             }
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
             Err(_) => return,
@@ -153,6 +159,14 @@ pub(crate) struct OwnChild {
     /// Whether the last [`OwnChild::read_ready`] had a message: there may be another that no poll would show.
     more: bool,
     lines: Receiver<Vec<u8>>,
+    /// Readable when the thread that reads the child's standard error has queued a line: the loop waits on it
+    /// beside the channel ([`wait_for_any`]), so that a line reaches `debug.log` as it is written, and not one
+    /// turn later. Core writes its own lines before it acts on what they say, and its tests read `debug.log`
+    /// at once after a reply (`core:test/functional/test_framework/test_node.py:612-642`, `timeout=0`).
+    woken: UnixStream,
+    /// The other end, which the thread writes to through a clone: kept here so that [`OwnChild::woken`] never
+    /// reads an end of file once the thread has ended, which a poll would report as ready on every turn.
+    _waker: UnixStream,
     stderr: Option<JoinHandle<()>>,
 }
 
@@ -180,10 +194,24 @@ impl OwnChild {
         let mut child = exec::spawn_child(&program, OwnedFd::from(theirs))
             .map_err(|error| failed("", &error))?;
         let (sender, lines) = mpsc::channel();
+        let wake_pair = UnixStream::pair().and_then(|(waker, woken)| {
+            waker.set_nonblocking(true)?;
+            woken.set_nonblocking(true)?;
+            let wake = waker.try_clone()?;
+            Ok((waker, woken, wake))
+        });
+        let (waker, woken, wake) = match wake_pair {
+            Ok(ends) => ends,
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(failed("socket pair: ", &error));
+            }
+        };
         let thread = child.stderr.take().map(|stderr| {
             std::thread::Builder::new()
                 .name(format!("{name}-stderr"))
-                .spawn(move || read_lines(stderr, &sender))
+                .spawn(move || read_lines(stderr, &sender, wake))
         });
         let stderr = match thread {
             Some(Ok(handle)) => Some(handle),
@@ -208,6 +236,8 @@ impl OwnChild {
             asked: false,
             more: false,
             lines,
+            woken,
+            _waker: waker,
             stderr,
         })
     }
@@ -235,8 +265,11 @@ impl OwnChild {
         format!("{} did not send {what} in time.", self.name).into_bytes()
     }
 
-    /// Writes what the child wrote to its standard error into `debug.log` (LA-214).
+    /// Writes what the child wrote to its standard error into `debug.log` (LA-214). The wake bytes go first: a
+    /// line queued after them leaves a byte of its own, so none waits for the next turn unseen.
     pub(crate) fn log_lines(&self, context: &mut StartContext<'_>) {
+        let mut sink = [0_u8; 256];
+        while matches!((&self.woken).read(&mut sink), Ok(got) if got > 0) {}
         while let Ok(line) = self.lines.try_recv() {
             context.log_child(self.name, &line);
         }
