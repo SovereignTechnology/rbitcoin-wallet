@@ -883,9 +883,8 @@ upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
 status = "skip"
-reason = "not-yet"
-gate = "G-b"
-note = "upstream passes through its adapter's `testmempoolaccept` reply rewrites; expected `node-dialect` unless experiment E1 shows otherwise"
+reason = "node-dialect"
+note = "asserts `package-error` `too-large-cluster` on every row of a `testmempoolaccept` package (core:test/functional/mempool_package_limits.py:26-29); since rbitcoin b6705b89d (2026-11-23) the node refuses only the over-cap cluster's members, with `reject-reason` `too-large-cluster`, and its COMPAT.md says so (rbitcoin:COMPAT.md:188). Upstream's `run` predates that commit; lab G-b 2026-12-02 fails at line 29"
 
 [[test]]
 name = "mempool_package_rbf.py"
@@ -1835,9 +1834,8 @@ upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = false
 status = "skip"
-reason = "not-yet"
-gate = "G-b"
-note = "upstream passes through its adapter's `testmempoolaccept` reply rewrites; expected `node-dialect` unless experiment E1 shows otherwise"
+reason = "node-dialect"
+note = "asserts Core's early stop of a `testmempoolaccept` package: after a member fails, the other rows hold only `txid` and `wtxid` (core:src/rpc/mempool.cpp:407-423; core:test/functional/rpc_packages.py:99-111); the node gives every member its own row (rbitcoin:COMPAT.md:188). Upstream passes through its adapter's reply rewrite (rbitcoin:scripts/core-functional/rpc_proxy.py:392-411), which this project does not copy (docs/m0-plan.md section 1, item 2); lab G-b 2026-12-02 fails at line 111"
 
 [[test]]
 name = "rpc_preciousblock.py"
