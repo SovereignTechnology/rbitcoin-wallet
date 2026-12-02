@@ -330,3 +330,74 @@ fn the_summary_line_counts_the_keys() {
         vec!["Legacy Wallet Keys: 1 plaintext, 0 encrypted, 1 w/ metadata, 1 total.".to_owned()]
     );
 }
+
+#[test]
+fn a_single_key_becomes_a_combo_descriptor() {
+    let private = key(0x51, true);
+    let pub_key = private.pub_key();
+    let data = loaded(vec![key_record(&private, &pub_key, true)]);
+    let plan = data.migrate_to_descriptor(false, &params::REGTEST).unwrap();
+    assert_eq!(plan.descriptors.len(), 1);
+    let planned = &plan.descriptors[0];
+    let text = planned.descriptor.to_string();
+    let hex: String = pub_key
+        .as_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert!(text.expose().starts_with(&format!("combo({hex})#")));
+    assert!(planned.keys.keys.contains_key(&pub_key.id()));
+    assert!(plan.watch_descriptors.is_empty());
+    assert!(plan.master_key.is_none());
+    // With metadata, the key is its own origin.
+    let (k, v) = keymeta_record(&pub_key, "", [0; 20]);
+    let data = loaded(vec![key_record(&private, &pub_key, true), (k, v)]);
+    let plan = data.migrate_to_descriptor(false, &params::REGTEST).unwrap();
+    let fingerprint: String = pub_key
+        .id()
+        .fingerprint()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert!(
+        plan.descriptors[0]
+            .descriptor
+            .to_string()
+            .expose()
+            .starts_with(&format!("combo([{fingerprint}]{hex})#"))
+    );
+    assert_eq!(plan.descriptors[0].creation_time, 1_600_000_000);
+}
+
+#[test]
+fn a_watched_script_goes_to_the_watchonly_wallet_unless_keys_are_disabled() {
+    let other = key(0x52, true).pub_key();
+    let watched = p2pkh(&other);
+    let data = loaded(vec![(
+        record_key("watchs", &compact(watched.as_bytes())),
+        vec![b'1'],
+    )]);
+    let plan = data.migrate_to_descriptor(false, &params::REGTEST).unwrap();
+    assert!(plan.descriptors.is_empty());
+    assert_eq!(plan.watch_descriptors.len(), 1);
+    let plan = data.migrate_to_descriptor(true, &params::REGTEST).unwrap();
+    assert_eq!(plan.descriptors.len(), 1);
+    assert!(plan.watch_descriptors.is_empty());
+}
+
+#[test]
+fn a_locked_wallet_gives_no_plan() {
+    let pub_key = key(0x53, true).pub_key();
+    let secret = [7u8; 48];
+    let (result, _) = load(
+        vec![ckey_record(&pub_key, &secret, Some(hash256(&secret)))],
+        true,
+    );
+    let data = result.unwrap().data;
+    assert_eq!(
+        data.migrate_to_descriptor(false, &params::REGTEST)
+            .map(|_| ())
+            .unwrap_err(),
+        legacy::MigrateError::Locked
+    );
+}

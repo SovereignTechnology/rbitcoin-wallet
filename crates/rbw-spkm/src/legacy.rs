@@ -14,26 +14,35 @@
 //!   asserts (`core:src/wallet/scriptpubkeyman.cpp:337`).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use rbw_bdb::Records;
-use rbw_descriptor::signing_provider::{ScriptId, SigningProvider};
+use rbw_descriptor::signing_provider::{
+    DummySigningProvider, FlatSigningProvider, ScriptId, SigningProvider,
+};
+use rbw_descriptor::{Descriptor, infer_descriptor, parse};
+use rbw_keys::bip32::ExtKey;
 use rbw_keys::bip32::KeyOriginInfo;
 use rbw_keys::destination::{Destination, script_for_destination};
 use rbw_keys::hash::{hash256, ripemd160};
 use rbw_keys::key::Key;
-use rbw_keys::key_io::encode_destination;
-use rbw_keys::keypath::parse_hd_keypath;
+use rbw_keys::key_io::{encode_destination, encode_ext_pub_key};
+use rbw_keys::keypath::{format_hd_keypath, parse_hd_keypath};
 use rbw_keys::pubkey::{KeyId, PubKey};
 use rbw_keys::script::{MAX_SCRIPT_ELEMENT_SIZE, Script};
+
 use rbw_keys::serialize::{DeserializeError, Reader};
+use rbw_keys::signature_data::SignatureData;
 use rbw_keys::solver::{TxoutType, script_for_raw_pub_key, solve};
-use rbw_keys::{AddressParams, SecretBytes};
+use rbw_keys::{AddressParams, SecretBytes, SecretString};
 use rbw_walletdb::DecodeError;
 use rbw_walletdb::error::DbErrors;
 use rbw_walletdb::log::Log;
 
 use crate::crypter::{KeyingMaterial, decrypt_key};
 use crate::redacted_debug;
+use crate::wallet_descriptor::WalletDescriptor;
+use rbw_sign::{DUMMY_SIGNATURE_CREATOR, produce_signature};
 
 /// `BIP32_HARDENED_FLAG`.
 const HARDENED: u32 = 0x8000_0000;
@@ -987,5 +996,353 @@ impl SigningProvider for LegacyData {
 
     fn get_key_origin(&self, id: &KeyId) -> Option<KeyOriginInfo> {
         LegacyData::get_key_origin(self, id)
+    }
+}
+
+/// A descriptor of the main wallet that the migration makes, with the private keys it gets: the arguments of
+/// `DescriptorScriptPubKeyMan::CreateFromMigration`, which the engine calls with a keypool of 0.
+pub struct PlannedDescriptor {
+    /// The descriptor.
+    pub descriptor: Arc<Descriptor>,
+    /// When it was made.
+    pub creation_time: u64,
+    /// The end of the range; a descriptor that is not ranged has `[0, 1)` whatever this is.
+    pub range_end: i32,
+    /// Its private keys.
+    pub keys: FlatSigningProvider,
+}
+
+redacted_debug! {
+    PlannedDescriptor => "PlannedDescriptor",
+}
+
+impl PlannedDescriptor {
+    /// `WalletDescriptor(desc, creation_time, 0, range_end, 0)`.
+    pub fn wallet_descriptor(&self) -> WalletDescriptor {
+        WalletDescriptor::new(
+            Arc::clone(&self.descriptor),
+            self.creation_time,
+            0,
+            self.range_end,
+            0,
+        )
+    }
+}
+
+/// `MigrationData` (`core:src/wallet/scriptpubkeyman.h:25-33`) before its managers are made: those of the main wallet as
+/// [`PlannedDescriptor`]s, and the texts of the descriptors for the watchonly and the solvables wallets, with their creation
+/// times.
+#[derive(Default)]
+pub struct MigrationPlan {
+    /// For the main wallet, in Core's order.
+    pub descriptors: Vec<PlannedDescriptor>,
+    /// The master key of the active HD chain.
+    pub master_key: Option<ExtKey>,
+    /// `watch_descs`.
+    pub watch_descriptors: Vec<(SecretString, u64)>,
+    /// `solvable_descs`.
+    pub solvable_descriptors: Vec<(SecretString, u64)>,
+}
+
+redacted_debug! {
+    MigrationPlan => "MigrationPlan",
+}
+
+/// Why there is no plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MigrateError {
+    /// The wallet is encrypted and locked: Core answers `std::nullopt` (`core:src/wallet/scriptpubkeyman.cpp:537-539`).
+    Locked,
+    /// Where Core asserts or its check is not met. The text is ours.
+    Internal(&'static str),
+}
+
+/// `creation_time = nCreateTime`, an `int64_t` into a `uint64_t`.
+fn creation_time(meta: Option<&KeyMetadata>) -> u64 {
+    meta.map_or(0, |meta| u64::from_le_bytes(meta.create_time.to_le_bytes()))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
+/// `Parse` of a text Core made itself, which gives one descriptor (`CHECK_NONFATAL`).
+fn parse_one(
+    text: &str,
+    params: &'static AddressParams,
+    out: &mut FlatSigningProvider,
+) -> Result<Descriptor, MigrateError> {
+    let mut found = parse(text, params, out, false)
+        .map_err(|_| MigrateError::Internal("a descriptor of the migration does not parse"))?;
+    match (found.pop(), found.is_empty()) {
+        (Some(descriptor), true) => Ok(descriptor),
+        _ => Err(MigrateError::Internal(
+            "a descriptor of the migration is not one descriptor",
+        )),
+    }
+}
+
+impl LegacyData {
+    /// `IsLocked`.
+    fn is_locked(&self) -> bool {
+        self.has_encryption_keys && self.master_key.is_none()
+    }
+
+    /// Takes the scripts of a descriptor of the main wallet out of `spks`. Core asserts that each is there and is the wallet's.
+    fn account(&self, spks: &mut BTreeSet<Script>, scripts: &[Script]) -> Result<(), MigrateError> {
+        for script in scripts {
+            if !spks.remove(script) || !self.is_mine(script) {
+                return Err(MigrateError::Internal(
+                    "a migrated script is not one of the legacy wallet's",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The scripts of positions `[0, end)`, as a manager with a keypool of 0 tops up (`core:src/wallet/scriptpubkeyman.cpp:2153-2186`).
+    fn scripts_of(
+        descriptor: &Descriptor,
+        end: i32,
+        keys: &FlatSigningProvider,
+    ) -> Result<Vec<Script>, MigrateError> {
+        let end = if descriptor.is_range() { end.max(0) } else { 1 };
+        let mut scripts = Vec::new();
+        for position in 0..end {
+            let position = u32::try_from(position).unwrap_or(0);
+            let mut out = FlatSigningProvider::new();
+            let found =
+                descriptor
+                    .expand(position, keys, &mut out, None)
+                    .ok_or(MigrateError::Internal(
+                        "a migrated descriptor does not expand",
+                    ))?;
+            scripts.extend(found);
+        }
+        Ok(scripts)
+    }
+
+    /// `MigrateToDescriptor` (`core:src/wallet/scriptpubkeyman.cpp:534-819`) without writing: the descriptors and keys of the main
+    /// wallet, and the texts for the other two. The managers, the transaction and its warnings are the engine's.
+    /// `disable_private_keys` is the wallet's flag.
+    ///
+    /// Bounded where Core is not: an HD chain whose counter is above the number of the wallet's keys is refused, since every
+    /// key a chain gave out was written as a `key` or `ckey` record, and Core would derive that many keys.
+    pub fn migrate_to_descriptor(
+        &self,
+        disable_private_keys: bool,
+        params: &'static AddressParams,
+    ) -> Result<MigrationPlan, MigrateError> {
+        if self.is_locked() {
+            return Err(MigrateError::Locked);
+        }
+        let mut plan = MigrationPlan::default();
+        let mut spks = self.script_pub_keys();
+        let all_keys = self.key_ids();
+
+        // The keys that are not of an HD chain; seeds are, since they are the wallet's too.
+        let single: Vec<KeyId> = all_keys
+            .iter()
+            .filter(|id| match self.key_metadata.get(id) {
+                Some(meta) if meta.is_seed() => true,
+                Some(meta) => {
+                    meta.hd_seed_id == [0; 20]
+                        || (self.hd_chain.seed_id != meta.hd_seed_id
+                            && !self.inactive_hd_chains.contains_key(&meta.hd_seed_id))
+                }
+                None => true,
+            })
+            .copied()
+            .collect();
+        for id in &single {
+            let key = self.get_key(id).ok_or(MigrateError::Internal(
+                "a key of the wallet is not to be had",
+            ))?;
+            let creation_time = creation_time(self.key_metadata.get(id));
+            let origin = self
+                .key_metadata
+                .get(id)
+                .map(|_| {
+                    let info = self.get_key_origin(id).unwrap_or_default();
+                    format!(
+                        "[{}{}]",
+                        hex(&info.fingerprint),
+                        format_hd_keypath(&info.path, false)
+                    )
+                })
+                .unwrap_or_default();
+            let pub_key = key.pub_key();
+            let text = format!("combo({origin}{})", hex(pub_key.as_bytes()));
+            let mut keys = FlatSigningProvider::new();
+            let descriptor = parse_one(&text, params, &mut keys)?;
+            keys.keys.insert(pub_key.id(), key);
+            let scripts = Self::scripts_of(&descriptor, 0, &keys)?;
+            self.account(&mut spks, &scripts)?;
+            plan.descriptors.push(PlannedDescriptor {
+                descriptor: Arc::new(descriptor),
+                creation_time,
+                range_end: 0,
+                keys,
+            });
+        }
+
+        // The chains, in the order of their seeds; the active one first of two with one seed.
+        let mut chains: BTreeMap<[u8; 20], &HdChain> = BTreeMap::new();
+        chains.insert(self.hd_chain.seed_id, &self.hd_chain);
+        for chain in self.inactive_hd_chains.values() {
+            chains.entry(chain.seed_id).or_insert(chain);
+        }
+        let split = self.hd_chain.version >= VERSION_HD_CHAIN_SPLIT;
+        let limit = u32::try_from(all_keys.len()).unwrap_or(u32::MAX);
+        let mut master_xpubs: BTreeSet<Vec<u8>> = BTreeSet::new();
+        for chain in chains.values() {
+            if !chain.has_seed() {
+                continue;
+            }
+            let seed = self
+                .get_key(&KeyId(chain.seed_id))
+                .ok_or(MigrateError::Internal(
+                    "the seed of an HD chain is not to be had",
+                ))?;
+            let master = ExtKey::from_seed(seed.expose_secret())
+                .ok_or(MigrateError::Internal("a seed gives no master key"))?;
+            let xpub = encode_ext_pub_key(&master.neuter(), params)
+                .ok_or(MigrateError::Internal("a master key has no text"))?;
+            if !master_xpubs.insert(xpub.expose().as_bytes().to_vec()) {
+                continue;
+            }
+            for internal in [false, true] {
+                if internal && !split {
+                    continue;
+                }
+                let counter = if internal {
+                    chain.internal_counter
+                } else {
+                    chain.external_counter
+                };
+                if counter > limit {
+                    return Err(MigrateError::Internal(
+                        "an HD chain gave out more keys than the wallet has",
+                    ));
+                }
+                let text = format!("combo({}/0h/{}h/*h)", xpub.expose(), u8::from(internal));
+                let mut keys = FlatSigningProvider::new();
+                let descriptor = parse_one(&text, params, &mut keys)?;
+                keys.keys
+                    .insert(master.key.pub_key().id(), master.key.clone());
+                // `int32_t` from `uint32_t`.
+                let range_end = i32::from_le_bytes(counter.to_le_bytes());
+                let scripts = Self::scripts_of(&descriptor, range_end, &keys)?;
+                self.account(&mut spks, &scripts)?;
+                plan.descriptors.push(PlannedDescriptor {
+                    descriptor: Arc::new(descriptor),
+                    creation_time: 0,
+                    range_end,
+                    keys,
+                });
+            }
+        }
+        if self.hd_chain.has_seed() {
+            let seed =
+                self.get_key(&KeyId(self.hd_chain.seed_id))
+                    .ok_or(MigrateError::Internal(
+                        "the seed of an HD chain is not to be had",
+                    ))?;
+            plan.master_key = ExtKey::from_seed(seed.expose_secret());
+        }
+
+        // The rest are imports, with what the wallet knows of them.
+        while let Some(spk) = spks.first().cloned() {
+            let creation_time = creation_time(self.script_metadata.get(&ScriptId::of(&spk)));
+            let descriptor = infer_descriptor(&spk, &self.solving_provider(), params);
+            let text = descriptor.to_string();
+            if parse(
+                text.expose(),
+                params,
+                &mut FlatSigningProvider::new(),
+                false,
+            )
+            .map_or(true, |found| found.is_empty())
+            {
+                spks.remove(&spk);
+                continue;
+            }
+            let mut keys = FlatSigningProvider::new();
+            let scripts = descriptor
+                .expand(0, &DummySigningProvider, &mut keys, None)
+                .ok_or(MigrateError::Internal(
+                    "an inferred descriptor does not expand",
+                ))?;
+            let key_ids: Vec<KeyId> = keys.origins.keys().copied().collect();
+            if !descriptor.have_private_keys(self) && !disable_private_keys {
+                plan.watch_descriptors.push((text, creation_time));
+                let mut out = FlatSigningProvider::new();
+                let scripts = descriptor
+                    .expand(0, &FlatSigningProvider::new(), &mut out, None)
+                    .unwrap_or_default();
+                self.account(&mut spks, &scripts)?;
+            } else {
+                for id in key_ids {
+                    if let Some(key) = self.get_key(&id) {
+                        keys.keys.insert(key.pub_key().id(), key);
+                    }
+                }
+                self.account(&mut spks, &scripts)?;
+                plan.descriptors.push(PlannedDescriptor {
+                    descriptor: Arc::new(descriptor),
+                    creation_time,
+                    range_end: 0,
+                    keys,
+                });
+            }
+            if spks.contains(&spk) {
+                // Core would loop for ever.
+                return Err(MigrateError::Internal(
+                    "an inferred descriptor does not give its own script",
+                ));
+            }
+        }
+
+        // Scripts the wallet does not watch and can still solve.
+        for script in self.candidate_script_pub_keys() {
+            if !script.is_pay_to_script_hash() && !script.is_pay_to_witness_script_hash() {
+                continue;
+            }
+            if self.is_mine(&script)
+                || !self.can_provide(&script, |script| self.dummy_signers(script))
+            {
+                continue;
+            }
+            let creation_time = creation_time(self.script_metadata.get(&ScriptId::of(&script)));
+            let descriptor = infer_descriptor(&script, &self.solving_provider(), params);
+            if !descriptor.is_solvable() {
+                continue;
+            }
+            let text = descriptor.to_string();
+            if parse(
+                text.expose(),
+                params,
+                &mut FlatSigningProvider::new(),
+                false,
+            )
+            .map_or(true, |found| found.is_empty())
+            {
+                continue;
+            }
+            plan.solvable_descriptors.push((text, creation_time));
+        }
+        Ok(plan)
+    }
+
+    /// `ProduceSignature` with `DUMMY_SIGNATURE_CREATOR` and this manager: the keys it signed with.
+    fn dummy_signers(&self, script: &Script) -> Vec<KeyId> {
+        let mut data = SignatureData::default();
+        produce_signature(self, &DUMMY_SIGNATURE_CREATOR, script, &mut data);
+        data.signatures.keys().copied().collect()
     }
 }
