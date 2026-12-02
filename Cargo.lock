@@ -190,6 +190,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rbw-bdb"
+version = "0.0.1"
+dependencies = [
+ "zeroize",
+]
+
+[[package]]
 name = "rbw-chain"
 version = "0.0.1"
 dependencies = [

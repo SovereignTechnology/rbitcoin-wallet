@@ -1,0 +1,5 @@
+# The crates behind `rbw-bdb`, the reader of legacy Berkeley DB wallet files, which are input from outside (spec/06 SE-061),
+# checked by tools/check-deps.sh against `cargo tree -e normal -p rbw-bdb`. It has no SQLite and no third-party crate but
+# `zeroize`, which `deps/rbw-keys.allow` says what it is for.
+rbw-bdb
+zeroize

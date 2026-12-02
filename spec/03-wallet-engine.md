@@ -50,6 +50,7 @@ The contract is Core's wallet, including its file. Three facts from the crates t
 | `rbw-rpc-util` | what Core's RPC methods share that needs addresses or transactions, and merkle blocks | `rbw-descriptor`, `rbw-psbt`, `rbw-sign`, `rbw-json`, `rbw-rpc-model` |
 | `rbw-walletdir` | wallet names, the wallet directory, the first look at a file, without SQLite | `bitcoin_hashes`, `rustix` |
 | `rbw-walletdb` | Core's SQLite wallet file: container, record codecs, batches, the safety rails | `rusqlite`, `rbw-walletdir`, `rbw-keys` |
+| `rbw-bdb` | reading a legacy wallet's Berkeley DB file for `migratewallet`, bounded, without SQLite; never writes | `zeroize` |
 | `rbw-spkm` | Core's descriptor key manager: keypool, caches, keys; Core's wallet encryption, with a port of its AES | `rbw-keys`, `rbw-descriptor`, `rbw-psbt`, `rbw-sign`, `rbw-walletdb` |
 | `rbw-coinselect` | the port of Core's selection | `rbw-keys` |
 | `rbw-wallet` | the engine: one `Wallet` per loaded wallet, composing the crates above | all of the above |

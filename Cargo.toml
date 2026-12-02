@@ -3,6 +3,7 @@
 resolver = "3"
 members = [
     "crates/rbw-args",
+    "crates/rbw-bdb",
     "crates/rbw-chain",
     "crates/rbw-chainlink",
     "crates/rbw-coinselect",
@@ -49,6 +50,7 @@ publish = false
 # anything that touches keys, hashes or the network, and one comment line saying why it is here.
 [workspace.dependencies]
 rbw-args = { path = "crates/rbw-args" }
+rbw-bdb = { path = "crates/rbw-bdb" }
 rbw-chain = { path = "crates/rbw-chain" }
 rbw-chainlink = { path = "crates/rbw-chainlink" }
 rbw-coinselect = { path = "crates/rbw-coinselect" }

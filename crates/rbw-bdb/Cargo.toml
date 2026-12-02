@@ -1,0 +1,19 @@
+[package]
+name = "rbw-bdb"
+description = "Reading a legacy wallet's Berkeley DB file as Bitcoin Core 32.1 does, for migratewallet, without SQLite"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Files laid out as Berkeley DB lays them out, for the tests of the crates that migrate a wallet. Writes to memory only.
+writer = []
+
+[dependencies]
+# Wiping the buffers that hold a record's value, which can be a private key.
+zeroize.workspace = true
