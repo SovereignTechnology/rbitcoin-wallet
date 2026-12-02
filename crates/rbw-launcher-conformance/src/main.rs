@@ -23,6 +23,8 @@
 //! * `banner`: one `debug.log` line, [`BANNER`].
 //! * `copies_node_log` and `node_log_needles`: each line of the node's own log is copied into `debug.log`, followed
 //!   by the lines rbitcoin's map gives for it ([`node_log`]).
+//! * `wallet_compiled`: false when the file [`NO_WALLET_FILE`] is beside the binary: a Core built without the
+//!   wallet, which has no wallets whatever the options say.
 //! * `conformance_verdicts`: the options of [`ANSWERED`] (LA-144). `-noconnect` and `connect=0` are
 //!   `no_seeds=1`, `-maxmempool=n` is `mempool_size_mb=4n`, `-acceptnonstdtxn` has no effect.
 //!
@@ -48,6 +50,13 @@ use rbw_launcher_core::{
 /// binaries writes this file per profile. No environment variable is read: the product reads none
 /// beyond its three (LA-062), and this build reads none either.
 pub const CLIENT_NAME_FILE: &str = "rbw-conformance-client-name";
+
+/// The file beside the binary that makes this build a Core without the wallet (CM-025). The lab job writes it for
+/// a group whose `config.ini` has `ENABLE_WALLET=false` and removes it for one with the wallet
+/// (`conformance/harness/run_functional.py`): there a script that asks `is_wallet_compiled()`
+/// (`core:test/functional/test_framework/test_framework.py:1137-1139`) sets no `-disablewallet` and expects no
+/// wallet methods (`core:test/functional/rpc_help.py:141-142`). Its content is not read.
+pub const NO_WALLET_FILE: &str = "rbw-conformance-no-wallet";
 
 /// The names a profile can give: Core's own (`core:CMakeLists.txt:29`) and ours (decision D1).
 const CLIENT_NAMES: [&str; 2] = ["Bitcoin Core", "rbitcoin-wallet"];
@@ -151,6 +160,12 @@ fn read_profile(dir: Option<&Path>) -> Result<&'static str, ()> {
     }
 }
 
+/// Whether this build has the wallet: not when [`NO_WALLET_FILE`] is in `dir`. A directory that cannot be read
+/// counts as without the file, the product's answer.
+fn wallet_compiled(dir: Option<&Path>) -> bool {
+    !dir.is_some_and(|dir| dir.join(NO_WALLET_FILE).try_exists().unwrap_or(false))
+}
+
 /// The directory of this executable, every link resolved, as the launcher finds the node and the edge
 /// beside it (LA-060, LA-209).
 fn own_dir() -> Option<PathBuf> {
@@ -166,6 +181,8 @@ struct ConformanceHooks {
     /// rbitcoin's map of the node's log lines, or `None` if a rule did not compile, which the tests of [`node_log`]
     /// rule out: the node's lines are copied then without Core's words for them.
     node_log: Option<node_log::NodeLogMap>,
+    /// False for a Core without the wallet ([`NO_WALLET_FILE`]).
+    wallet_compiled: bool,
 }
 
 impl Hooks for ConformanceHooks {
@@ -223,6 +240,10 @@ impl Hooks for ConformanceHooks {
             .map_or_else(Vec::new, |map| map.needles(line))
     }
 
+    fn wallet_compiled(&self) -> bool {
+        self.wallet_compiled
+    }
+
     fn conformance_verdicts(
         &self,
         option: &'static OptionRow,
@@ -240,9 +261,11 @@ impl Hooks for ConformanceHooks {
 }
 
 fn main() -> ExitCode {
+    let dir = own_dir();
     let hooks = ConformanceHooks {
-        client_name: read_profile(own_dir().as_deref()),
+        client_name: read_profile(dir.as_deref()),
         node_log: node_log::NodeLogMap::new().ok(),
+        wallet_compiled: wallet_compiled(dir.as_deref()),
     };
     launcher_main(&hooks, &mut ManagedChildren::new())
 }
@@ -261,7 +284,25 @@ mod tests {
         ConformanceHooks {
             client_name,
             node_log: None,
+            wallet_compiled: true,
         }
+    }
+
+    #[test]
+    fn the_no_wallet_file_takes_the_wallet_away() {
+        let dir =
+            std::env::temp_dir().join(format!("rbw-conformance-nowallet-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(NO_WALLET_FILE);
+        let _ = std::fs::remove_file(&file);
+        assert!(wallet_compiled(Some(&dir)));
+        assert!(wallet_compiled(None));
+        // What it holds is not read: an empty file is enough.
+        std::fs::write(&file, b"").unwrap();
+        assert!(!wallet_compiled(Some(&dir)));
+        std::fs::remove_file(&file).unwrap();
+        assert!(wallet_compiled(Some(&dir)));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -575,7 +616,8 @@ mod tests {
                 "node_environment",
                 "node_log_needles",
                 "refuse_chain",
-                "signer_any_transaction"
+                "signer_any_transaction",
+                "wallet_compiled"
             ]
         );
         assert!(answered[edge].is_empty());

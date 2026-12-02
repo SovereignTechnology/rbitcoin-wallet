@@ -255,12 +255,17 @@ fn text_of(name: &[u8]) -> Result<&str, DatabaseError> {
 }
 
 impl Wallets {
-    /// Core's `VerifyWallets`. `None` when wallets are disabled (`core:src/wallet/init.cpp:120-124`).
+    /// Core's `VerifyWallets`. `None` when wallets are disabled (`core:src/wallet/init.cpp:120-124`), and when the
+    /// build has no wallet ([`Hooks::wallet_compiled`](crate::Hooks::wallet_compiled); `core:src/dummywallet.cpp:24`).
     pub(crate) fn verify(
         context: &mut StartContext<'_>,
         config: &EdgeConfig,
     ) -> Result<Option<Self>, Vec<u8>> {
         let fail = |error: rbw_args::ArgsError| error.as_bytes().to_vec();
+        if !context.hooks.wallet_compiled() {
+            context.log(Level::Info, b"No wallet support compiled in!");
+            return Ok(None);
+        }
         if context
             .args
             .get_bool_arg_or("-disablewallet", false)

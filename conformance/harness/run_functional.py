@@ -293,6 +293,9 @@ def main():
     ap.add_argument("--client-name-file", type=Path, metavar="PATH",
                     help="written before each group with the profile's CLIENT_NAME: our conformance launcher reads "
                          "it beside its binary (docs/m0-plan.md D8)")
+    ap.add_argument("--no-wallet-file", type=Path, metavar="PATH",
+                    help="written before each group without the wallet and removed before each group with it: our "
+                         "conformance launcher is then a Core built without the wallet (conformance-mode.toml CM-025)")
     ap.add_argument("--force-profile", help="one profile for every row (the oracle run uses core-release)")
     ap.add_argument("--previous-releases", help="directory of old Core releases (PREVIOUS_RELEASES_DIR)")
     ap.add_argument("--out", required=True, type=Path)
@@ -402,6 +405,11 @@ def main():
             if args.client_name_file:
                 name = "Bitcoin Core" if spec["client"] == "core" else args.client_name
                 args.client_name_file.write_text(name + "\n", encoding="utf-8")
+            if args.no_wallet_file:
+                if args.wallet:
+                    args.no_wallet_file.unlink(missing_ok=True)
+                else:
+                    args.no_wallet_file.write_text("", encoding="utf-8")
             if args.prebuild_cache and not cache_tried:
                 cache_tried = True
                 cache = prebuild_cache(build, tree_dir, env, out, args)

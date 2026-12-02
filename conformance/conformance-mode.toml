@@ -190,6 +190,17 @@ hook = "node_conf_extra"
 status = "built"
 
 [[row]]
+id = "CM-025"
+difference = "A Core without the wallet"
+product = "always a Core with the wallet: there are wallets unless -disablewallet says otherwise"
+conformance = "with the file rbw-conformance-no-wallet beside the binary, no wallets whatever the options say, and Core's line No wallet support compiled in! (core:src/dummywallet.cpp:24)"
+needed_by = "the scripts that ask is_wallet_compiled() and set no -disablewallet (core:test/functional/test_framework/test_framework.py:1137-1139), run in a group whose config.ini has ENABLE_WALLET=false: rpc_help expects no Wallet category there (core:test/functional/rpc_help.py:141-142); the lab job writes the file for such a group (conformance/harness/run_functional.py)"
+why = "the product is the wallet"
+binary = "rbw-launcher-conformance"
+hook = "wallet_compiled"
+status = "built"
+
+[[row]]
 id = "CM-021"
 difference = "Wallet log lines with addresses"
 product = "never (spec/06 SE-001)"

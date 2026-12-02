@@ -110,6 +110,13 @@ pub trait Hooks {
         let _ = line;
         Vec::new()
     }
+
+    /// Whether the launcher is a Core with its wallet built in. Without it there are no wallets, whatever the options
+    /// say, as in Core's build without the wallet (`core:src/dummywallet.cpp:18-25`): a conformance profile whose
+    /// `config.ini` has `ENABLE_WALLET=false` (`conformance/conformance-mode.toml` CM-025). Always so in the product.
+    fn wallet_compiled(&self) -> bool {
+        true
+    }
 }
 
 /// The product's hooks: our own name and version, never Core's (`spec/07-launcher.md` decisions D1 and
