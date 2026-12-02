@@ -29,7 +29,7 @@ Total: 176 methods.
 | M1 | 53 |
 | M2 | 7 |
 | M3 | 12 |
-| late | 1 |
+| M4 | 1 |
 
 ## Consumers
 
@@ -81,7 +81,7 @@ Total: 176 methods.
 | `listwallets` | wallet | absent | M1 | 05 |  | jmng, jmcs, harness |  |
 | `loadwallet` | wallet | absent | M1 | 05 |  | jmng, jmcs, harness |  |
 | `lockunspent` | wallet | absent | M1 | 03b |  |  |  |
-| `migratewallet` | wallet | absent | late | 05 |  |  |  |
+| `migratewallet` | wallet | absent | M4 | 05 |  |  |  |
 | `psbtbumpfee` | wallet | absent | M3 | 03b |  |  |  |
 | `removeprunedfunds` | wallet | absent | M2 | 03b |  |  |  |
 | `rescanblockchain` | wallet | absent | M1 | 04 |  | jmng, jmcs |  |

@@ -9,7 +9,7 @@
 //! Stricter than Core:
 //!
 //! * A `key` record whose hash is right is not loaded when its private key is not the one of its public key (`spec/05`
-//!   WF-060). Core does not look then (`core:src/wallet/walletdb.cpp:330-341`).
+//!   WF-060). Core does not look then (`core:src/wallet/walletdb.cpp:330-346`).
 //! * Plain and encrypted keys in one wallet are refused, at the first `ckey` record, as `CORRUPT` with a text of ours. Core
 //!   asserts (`core:src/wallet/scriptpubkeyman.cpp:334`).
 

@@ -335,3 +335,94 @@ closes its pipes and goes on, one that never reads its input, two askers, an ask
 spawn tests: the real edge and `rbw-util` with a script as the signer, and a signer that never ends while the launcher stops.
 
 **Not built.** `rbw-signer` (SE-021). Nothing was tried with a real device or with HWI. `migratewallet`.
+
+## 9. M4: `migratewallet` (partly built)
+
+The reading of a legacy wallet and the descriptors its migration makes. Nothing of this has run: no unit test, no
+functional test, no harness fetch. Everything was linted with clippy `-D warnings`.
+
+**What is where.**
+
+- `rbw-bdb` (new) reads a Berkeley DB wallet file as `core:src/wallet/migrate.cpp` does, without the BDB library and
+  without SQLite, and never writes it. It gives the records as a map in which the first of two equal keys wins,
+  as Core's `emplace`. Its `writer` feature makes files for the tests.
+- `rbw-spkm` `legacy`:
+  - `load` is `LoadLegacyWalletRecords` over those records, with Core's order, results, texts and summary line.
+  - `LegacyData` is `LegacyDataSPKM`: the key and script lookups, `IsMine`, `CanProvide`, the output script sets,
+    and the decryption check.
+  - `migrate_to_descriptor` is `MigrateToDescriptor` without writing. It gives a `MigrationPlan`: for the main wallet,
+    each descriptor with its keys, creation time and range end; the texts for the watchonly and the solvables
+    wallets; and the master key. The engine is to make the managers from it with a keypool of 0.
+- `conformance/pins.toml` pins Core's eleven previous releases, with the hashes of `test/get_previous_releases.py`.
+  `fetch.py --previous-releases` fetches them. `lab_gate.sh` asks for them when a test it runs needs them.
+
+**Where it differs from Core.** Each difference refuses a file that Core reads, or ends where Core asserts:
+
+1. `05` WF-180: bounds on the BDB file. Core 32.1 never ends on an overflow page that points at itself and holds no
+   data. Its time grows exponentially with the depth of internal pages that share children. It keeps a copy of
+   an overflow chain for each record that points at it. The texts of the bounds are ours: `BTree page has a
+   record outside the page`, `Overflow page has data outside the page`, `Overflow records read more pages than
+   the database has`, `Records are larger than the database file`.
+2. WF-181: a `key` record whose private key does not give its public key is refused, even when its hash is right.
+   A wallet with both `key` and `ckey` records is `CORRUPT`, with a text of ours: Core asserts.
+3. WF-182: an HD chain whose counter is above the number of the wallet's keys is refused. Core derives that many
+   keys, up to 2^31.
+4. Where Core asserts in `MigrateToDescriptor`, the plan is an error with a text of ours. An inferred descriptor
+   that does not give back its own script is refused: Core loops forever there.
+5. Core's descriptors come out in the order of a salted hash set. Ours are in the order of the scripts' bytes.
+6. A watched script's creation time is a `u64` here, as Core reads it. Core then stores it in an `int64_t`.
+
+**The process side: proposed, not built.** These are the owner's decisions.
+
+1. The edge applies Core's name check and reads `load_wallet`. It never reads the passphrase (`06` SE-010). A
+   loaded wallet's name gives Core's `-4 Error: This wallet is already a descriptor wallet`.
+2. The launcher resolves the name, and also `<prefix>_watchonly` and `<prefix>_solvables`. The prefix is the name,
+   or `default_wallet` for the default wallet. The names go in a new optional field, `WalletConfig.migrate`. The
+   launcher still sees no parameter of the call (`07` LA-203).
+3. The process is `WalletPurpose::Migrate`. It reads the BDB file, writes up to three SQLite wallets and a backup,
+   and ends. The edge then loads the wallets with its own `loadwallet` calls.
+4. A new message from the process to the launcher, `wallet_setting {wallet, load_on_startup}`, is allowed only for
+   the names of that migration. `PROTOCOL_VERSION` becomes 9.
+5. Known gaps:
+   - The wallet is opened twice: once to migrate, once to load.
+   - Core rolls back when the load after the migration fails. This design does not.
+   - The process needs write access to three wallet folders and to the backup's folder. `06` SE-014 gives a process
+     one folder.
+
+**The three tests and v2-only P2P.** The gate passes `--v2transport`, so every node from 26.0 on speaks v2.
+
+- `wallet_ancient_migration.py`: no P2P. Blocks of Core 0.14.3 reach our node by `submitblock`. It needs our load
+  of a migrated wallet to log no `Rescanning`.
+- `wallet_migration.py`: one peer, Core 28.2, over v2. Its last case restarts our node with `-fastprune -prune=1`
+  and calls `pruneblockchain`, which the node does not have (`02`: `node-absent`). That case cannot pass as long as
+  the node lacks it. `test_loading_failure_after_migration` needs the rollback after a failed load, which item 5
+  above leaves out.
+- `wallet_backwards_compatibility.py`: the nodes form a chain, and ours meet only each other and Core 31.1, both
+  over v2. The v1-only releases meet Core nodes only. It also needs:
+  - Core's startup warning for a legacy wallet;
+  - `-18` for `restorewallet` of a legacy backup;
+  - old releases reading our SQLite files;
+  - the "Wallet corrupted" of 31.0 and 31.1 on miniscript.
+
+**Tests.** Written, not run:
+
+- `rbw-bdb`: every Core refusal, both byte orders, page sizes 512, 4096 and 65536, a roundtrip through the writer,
+  every truncation and single-byte change of a small file, loops, shared pages, deleted records and duplicate keys.
+- `rbw-spkm` `legacy_tests`:
+  - the key checks;
+  - encrypted keys, mixed with plain ones;
+  - inactive HD chains and their path errors;
+  - watched scripts;
+  - `wkey`, `defaultkey`, and an exception that ends the load;
+  - the summary line;
+  - single-key, watch-only and locked plans.
+
+**Not built.** The migration's writes:
+
+- the records of the three wallets;
+- the address book, transactions, labels, flags, locked coins and `avoid_reuse`;
+- the backup and its name;
+- the rollback, and the RPC result.
+
+Also not built: the process side above, the ported functional tests, and a fuzz target (one needs `libfuzzer-sys`,
+a new crate). There is no test of an HD plan against Core's own descriptors.

@@ -151,7 +151,7 @@ loadtxoutset                     = { owner = "node-absent" }
 loadwallet                       = { owner = "wallet", milestone = "M1", spec = "05", consumers = ["jmng", "jmcs", "harness"] }
 lockunspent                      = { owner = "wallet", milestone = "M1", spec = "03b" }
 logging                          = { owner = "proxy", milestone = "M0", spec = "01" }
-migratewallet                    = { owner = "wallet", milestone = "late", spec = "05" }
+migratewallet                    = { owner = "wallet", milestone = "M4", spec = "05" }
 mockscheduler                    = { owner = "proxy-observed", milestone = "M1", spec = "04" }
 ping                             = { owner = "proxy", milestone = "M0", spec = "01" }
 preciousblock                    = { owner = "proxy", milestone = "M0", spec = "01" }

@@ -141,6 +141,11 @@ for Core's previous releases as extra nodes (`test/get_previous_releases.py`, ha
 - A migrated wallet is record-for-record what Core 32.1 produces from the same BDB file (CF-040 conditions).
 - The BDB reader is fuzzed and never writes.
 
+**State on 2026-12-01:** built and linted, not run: the BDB reader (`rbw-bdb`, `05` WF-180), the loading of the
+legacy records and the descriptors the migration makes (`rbw-spkm` `legacy`, WF-181, WF-182), and the harness's
+previous releases (`conformance/pins.toml`, `fetch.py --previous-releases`). Not built: the migration's writes,
+backup and rollback, the process side, the ported tests, a fuzz target. `docs/m1-plan.md` §9 has the rest.
+
 ## G0 GUI: node window, stats, options (parallel with M0)
 
 Needs no wallet. It is also where the toolkit is tested early.

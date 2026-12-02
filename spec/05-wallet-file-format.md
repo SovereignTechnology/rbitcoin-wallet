@@ -1366,6 +1366,23 @@ in Core.
 | WF-121: no `flags` record | aborts the process (§4.5, §6) | refused with an error |
 | WF-171: journal present | opens and plays back a hot journal | refused unless it is our own crash or the operator overrides |
 | WF-174: network and FUSE filesystems | no check | refused unless the operator opts in |
+| WF-180: bounds on a BDB file | none (§10.4) | a file that Core reads only after hours, or with gigabytes of memory, is refused |
+| WF-181: WF-060 for a legacy `key` record | skips the check when the record has a hash (core:src/wallet/walletdb.cpp:330-346) | a tampered pair is refused |
+| WF-182: an HD chain counter above the number of keys | derives that many keys | refused with an error of ours |
+
+### 10.4 Legacy Berkeley DB files (M4)
+
+A legacy wallet is read only for `migratewallet`. The file is attacker input: anyone can hand one over as a
+path. `rbw-bdb` reads it without the BDB library and without SQLite, and never writes it.
+
+| Rule | Requirement | Verified by |
+|---|---|---|
+| **WF-180** | Read the file as Core does (core:src/wallet/migrate.cpp:529-724): the same checks, in the same order, with the same texts. Add these bounds: every record and every index inside its page; the data of an overflow page inside its page; no more overflow page reads than the file has pages; no more record bytes than the file has bytes; a page reached a second time is not read again, after the same level check as Core's. Each bound has a text of ours. A file that Core reads to the end gives the same records. Core 32.1 never ends on an overflow page that points at itself with no data, takes time exponential in the depth of internal pages that share children, and holds a copy of an overflow chain for each record that points at it | `rbw-bdb` tests: every refusal, both byte orders, page sizes 512 to 65536, every truncation and single-byte change of a small file, loops and shared pages |
+| **WF-181** | Load the legacy records in Core's order, with Core's results and texts (core:src/wallet/walletdb.cpp:544-749). A `key` record whose private key does not give its public key is refused, also when its hash is right. A wallet with both `key` and `ckey` records is `CORRUPT`, with a text of ours: Core asserts (core:src/wallet/scriptpubkeyman.cpp:334) | `rbw-spkm` `legacy_tests` |
+| **WF-182** | Make the migration's descriptors as Core does (core:src/wallet/scriptpubkeyman.cpp:534-824). Where Core asserts, the migration fails. An HD chain whose counter is above the number of the wallet's keys is refused: each key a chain gives out is written as a record, and Core would derive that many keys | `rbw-spkm` `legacy_tests` |
+
+The records of the migrated wallet, its backup and its rollback are not specified here yet: that part is not
+built.
 
 ---
 
