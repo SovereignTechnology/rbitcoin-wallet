@@ -746,6 +746,12 @@ fn bad_port_warning(option: &str, port: u16) -> Verdict {
 /// specific address (`rbitcoin:crates/rbitcoin-node/src/config.rs:845-861`). Core warns about a plain
 /// `-bind` on a bad port (`core:src/init.cpp:2230-2234`).
 fn bind(ctx: &Ctx<'_>) -> Out {
+    bind_with(ctx, false)
+}
+
+/// [`bind`], and with `extra_onions_plain` every `=onion` value on a specific address after the first is a plain
+/// listener, where the product refuses it ([`bind_extra_onions_plain`]).
+fn bind_with(ctx: &Ctx<'_>, extra_onions_plain: bool) -> Out {
     let net = net(ctx)?;
     let mut out = Vec::new();
     let mut onion_seen = false;
@@ -760,15 +766,34 @@ fn bind(ctx: &Ctx<'_>) -> Out {
                 "the node needs a port other than 0",
             ));
         }
-        if bind.onion && (onion_seen || bind.addr.ip().is_unspecified()) {
+        let specific = !bind.addr.ip().is_unspecified();
+        let plain = bind.onion && onion_seen && specific && extra_onions_plain;
+        if bind.onion && !plain && (onion_seen || !specific) {
             let reason = "the node takes one =onion listener, on a specific address";
             return Err(refuse("-bind", &bind.raw, reason));
         }
         onion_seen |= bind.onion;
-        let suffix = if bind.onion { "=onion" } else { "" };
+        let suffix = if bind.onion && !plain { "=onion" } else { "" };
         out.push(conf("listen", format!("{}{suffix}", bind.addr)));
     }
     Ok(out)
+}
+
+/// `-bind` as the conformance build maps it (`conformance/conformance-mode.toml` CM-026): an `=onion` value after
+/// the first, on a specific address, is a plain listener of the node, which the product refuses. rbitcoin's own
+/// adapter makes every onion bind a plain listener (`rbitcoin:scripts/core-functional/bitcoind:420-434`); here the
+/// first stays the node's `=onion` listener. `row` is the row of `-bind`; the verdicts are in
+/// [`evaluate_option`](crate::evaluate_option)'s form.
+pub fn bind_extra_onions_plain(
+    row: &'static OptionRow,
+    args: &ArgsManager,
+    chain: ChainType,
+) -> Result<Vec<Verdict>, ArgsError> {
+    match bind_with(&Ctx { args, chain, row }, true) {
+        Ok(verdicts) => Ok(verdicts),
+        Err(Stop::Verdict(verdict)) => Ok(vec![verdict]),
+        Err(Stop::Args(error)) => Err(error),
+    }
 }
 
 /// `-listen` (section 3.3, decision D12): `0` is `listen=0`; `1` with no `-bind` and no `-whitebind` is

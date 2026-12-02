@@ -25,6 +25,7 @@ LAUNCHER_MARKERS = [
     b"rbw_launcher_conformance",
     b"rbw-edge-conformance",
     b"rbw-conformance-client-name",
+    b"rbw-conformance-no-wallet",
     b"RBITCOIN_RPC_WAIT_TIP_IDLE",
     b"RBITCOIN_RPC_PACKAGE_DIALECT",
     b"Conformance mode: ",

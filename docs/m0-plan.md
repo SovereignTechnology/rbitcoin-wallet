@@ -878,8 +878,8 @@ real node or Core's test framework.)
   `conformance/conformance-mode.toml`. Built rows: CM-001 client name (a profile file beside the binary), CM-002 edge
   binary, CM-003 node environment, CM-004 reported version, CM-005 mainnet refused, CM-006 banner, CM-010
   `connect=0`, CM-013 `-maxmempool`, CM-014 `-acceptnonstdtxn`, CM-020 the node's log copied into `debug.log`,
-  CM-023 Core's words for its lines, CM-024 the node at trace level, CM-025 a Core without the wallet (built
-  2026-12-02). Pending: CM-011 `-addnode`,
+  CM-023 Core's words for its lines, CM-024 the node at trace level, CM-025 a Core without the wallet, CM-026
+  a second `=onion` bind as a plain listener (built 2026-12-02). Pending: CM-011 `-addnode`,
   CM-012 `-blocksdir`, CM-021 wallet log lines. The test `the_table_is_the_hooks_and_the_hooks_are_the_table` ties
   the table to the hooks; a row about an option names it, and the hook answers for the built ones alone.
 - Separation: `tools/check-conformance-separation.py` in the gate: 9 markers absent from both product binaries and

@@ -26,7 +26,8 @@
 //! * `wallet_compiled`: false when the file [`NO_WALLET_FILE`] is beside the binary: a Core built without the
 //!   wallet, which has no wallets whatever the options say.
 //! * `conformance_verdicts`: the options of [`ANSWERED`] (LA-144). `-noconnect` and `connect=0` are
-//!   `no_seeds=1`, `-maxmempool=n` is `mempool_size_mb=4n`, `-acceptnonstdtxn` has no effect.
+//!   `no_seeds=1`, `-maxmempool=n` is `mempool_size_mb=4n`, `-acceptnonstdtxn` has no effect, and a second
+//!   `-bind=…=onion` is a plain listener.
 //!
 //! It fabricates nothing (LA-142): no hook writes a file of the node's, a log line that is not the node's
 //! or Core's words for one of its lines, or an answer the node did not give. The rows for `-addnode` and `-blocksdir` are listed in the
@@ -41,7 +42,8 @@ mod node_log;
 
 use rbw_args::{ArgsManager, ChainType};
 use rbw_launcher_core::{
-    Hooks, ManagedChildren, NodeConf, OptionRow, ProductHooks, Timestamp, Verdict, launcher_main,
+    Hooks, ManagedChildren, NodeConf, OptionRow, ProductHooks, Timestamp, Verdict,
+    bind_extra_onions_plain, launcher_main,
 };
 
 /// The file beside the binary that names the test profile's `CLIENT_NAME` (decision D8): `Bitcoin Core`
@@ -96,7 +98,7 @@ pub const BAD_PROFILE: &str = "The file rbw-conformance-client-name beside the l
 pub const BANNER: &str = "Conformance mode: this is rbw-launcher-conformance, which differs from the product as conformance/conformance-mode.toml lists";
 
 /// The options whose verdicts this build replaces: one built row of the table each (LA-144).
-pub const ANSWERED: [&str; 3] = ["-acceptnonstdtxn", "-connect", "-maxmempool"];
+pub const ANSWERED: [&str; 4] = ["-acceptnonstdtxn", "-bind", "-connect", "-maxmempool"];
 
 /// The warning for `-acceptnonstdtxn`, which the product refuses: rbitcoin's own adapter ignores it
 /// (`rbitcoin:scripts/core-functional/bitcoind:162-242`).
@@ -251,6 +253,7 @@ impl Hooks for ConformanceHooks {
         product: &[Verdict],
     ) -> Option<Vec<Verdict>> {
         match option.name {
+            "-bind" => bind_extra_onions_plain(option, args, args.get_chain_type().ok()?).ok(),
             "-connect" => connect(args),
             "-maxmempool" => maxmempool(args, product),
             "-acceptnonstdtxn" => (!product.is_empty())
@@ -405,11 +408,68 @@ mod tests {
         )
     }
 
-    /// The built rows CM-010, CM-013 and CM-014 (LA-144), and that everything else is the product's.
+    /// The built rows CM-010, CM-013, CM-014 and CM-026 (LA-144), and that everything else is the product's.
     #[test]
     fn the_answered_options_are_the_rows_of_the_table() {
         let warning = format!("warning: {ACCEPTNONSTDTXN}");
-        let cases: [Case<'_>; 18] = [
+        let cases: [Case<'_>; 23] = [
+            // p2p_getaddr_caching's binds, beside the framework's own -bind=127.0.0.1 (CM-026).
+            (
+                "-bind",
+                &[
+                    "-regtest",
+                    "-bind=127.0.0.1",
+                    "-bind=127.0.0.1:11001=onion",
+                    "-bind=127.0.0.1:11002=onion",
+                ],
+                &["refused"],
+                &[
+                    "listen=127.0.0.1:18444",
+                    "listen=127.0.0.1:11001=onion",
+                    "listen=127.0.0.1:11002",
+                ],
+            ),
+            // One onion listener is the product's.
+            (
+                "-bind",
+                &["-regtest", "-bind=127.0.0.1:11001=onion"],
+                &["listen=127.0.0.1:11001=onion"],
+                &["listen=127.0.0.1:11001=onion"],
+            ),
+            // On any address the node takes none: refused in both.
+            (
+                "-bind",
+                &["-regtest", "-bind=0.0.0.0:11001=onion"],
+                &["refused"],
+                &["refused"],
+            ),
+            (
+                "-bind",
+                &[
+                    "-regtest",
+                    "-bind=127.0.0.1:11001=onion",
+                    "-bind=0.0.0.0:11002=onion",
+                ],
+                &["refused"],
+                &["refused"],
+            ),
+            // A bad port still has Core's warning.
+            (
+                "-bind",
+                &[
+                    "-regtest",
+                    "-bind=127.0.0.1:6667",
+                    "-bind=127.0.0.1:11001=onion",
+                    "-bind=127.0.0.1:11002=onion",
+                ],
+                &["refused"],
+                &[
+                    "Core's warning",
+                    "listen=127.0.0.1:6667",
+                    "listen=127.0.0.1:11001=onion",
+                    "listen=127.0.0.1:11002",
+                ],
+            ),
             ("-connect", &[], &[], &[]),
             ("-connect", &["-connect=0"], &["refused"], &["no_seeds=1"]),
             ("-connect", &["-noconnect"], &["refused"], &["no_seeds=1"]),

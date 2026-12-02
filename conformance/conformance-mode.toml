@@ -201,6 +201,18 @@ hook = "wallet_compiled"
 status = "built"
 
 [[row]]
+id = "CM-026"
+difference = "A second -bind=...=onion"
+product = "refused: the node takes one =onion listener, on a specific address (rbitcoin:crates/rbitcoin-node/src/config.rs:845-861)"
+conformance = "the first =onion value is the node's onion listener; every later one on a specific address is a plain listener of the node"
+needed_by = "p2p_getaddr_caching.py, which binds two =onion ports and checks only that each bind keeps its own cache of addresses (core:test/functional/p2p_getaddr_caching.py:47-51, :86-92); rbitcoin's adapter makes every onion bind a plain listener (rbitcoin:scripts/core-functional/bitcoind:420-434)"
+why = "a plain listener takes inbound peers that Core would count as Tor ones: the product never trades that silently"
+binary = "rbw-launcher-conformance"
+hook = "conformance_verdicts"
+option = "-bind"
+status = "built"
+
+[[row]]
 id = "CM-021"
 difference = "Wallet log lines with addresses"
 product = "never (spec/06 SE-001)"

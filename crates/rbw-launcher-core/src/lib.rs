@@ -80,6 +80,7 @@ pub use log::{
     Categories, Entry, LOG_CATEGORIES, Level, LogConfig, SourceLoc, format_entry, shrink_debug_file,
 };
 pub use managed::{ManagedNode, NodeLink};
+pub use mappings::bind_extra_onions_plain;
 pub use node_conf::{
     ConfLine, LAUNCHER_KEYS, NODE_CONF_NAME, NODE_DATADIR_NAME, NodeEndpoints, SocketDir,
     UNIX_SOCKET_PATH_MAX, conf_lines, ensure_node_datadir, listener_of, make_socket_dir,
