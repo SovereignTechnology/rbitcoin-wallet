@@ -30,3 +30,74 @@ inventory_path = "scripts/core-functional/inventory.toml"
 # source in the guest by conformance/harness/build_node.sh; it reports itself as `node_version`.
 node_commit = "0e2d21f191983b5c195d7aa3d8152b913fc65b7c"
 node_version = "0.9.99"
+
+# Old Core releases that the rows with profile `previous-releases` start beside ours (spec/09 section 4): the x86_64 Linux
+# archives of `test/get_previous_releases.py` in the v32.1 tree, with its sums (core:test/get_previous_releases.py:26-121).
+# fetch.py --previous-releases unpacks each into DIR/releases/<tag>/, the layout the framework expects
+# (core:test/functional/test_framework/test_framework.py:421-442). Which tests start which: wallet_ancient_migration v0.14.3,
+# wallet_migration v28.2, wallet_backwards_compatibility the others.
+[[previous_release]]
+tag = "v0.14.3"
+url = "https://bitcoincore.org/bin/bitcoin-core-0.14.3/bitcoin-0.14.3-x86_64-linux-gnu.tar.gz"
+sha256 = "706e0472dbc933ed2757650d54cbcd780fd3829ebf8f609b32780c7eedebdbc9"
+dir = "bitcoin-0.14.3"
+
+[[previous_release]]
+tag = "v0.20.1"
+url = "https://bitcoincore.org/bin/bitcoin-core-0.20.1/bitcoin-0.20.1-x86_64-linux-gnu.tar.gz"
+sha256 = "376194f06596ecfa40331167c39bc70c355f960280bd2a645fdbf18f66527397"
+dir = "bitcoin-0.20.1"
+
+[[previous_release]]
+tag = "v0.21.0"
+url = "https://bitcoincore.org/bin/bitcoin-core-0.21.0/bitcoin-0.21.0-x86_64-linux-gnu.tar.gz"
+sha256 = "da7766775e3f9c98d7a9145429f2be8297c2672fe5b118fd3dc2411fb48e0032"
+dir = "bitcoin-0.21.0"
+
+[[previous_release]]
+tag = "v22.0"
+url = "https://bitcoincore.org/bin/bitcoin-core-22.0/bitcoin-22.0-x86_64-linux-gnu.tar.gz"
+sha256 = "59ebd25dd82a51638b7a6bb914586201e67db67b919b2a1ff08925a7936d1b16"
+dir = "bitcoin-22.0"
+
+[[previous_release]]
+tag = "v23.0"
+url = "https://bitcoincore.org/bin/bitcoin-core-23.0/bitcoin-23.0-x86_64-linux-gnu.tar.gz"
+sha256 = "2cca490c1f2842884a3c5b0606f179f9f937177da4eadd628e3f7fd7e25d26d0"
+dir = "bitcoin-23.0"
+
+[[previous_release]]
+tag = "v24.0.1"
+url = "https://bitcoincore.org/bin/bitcoin-core-24.0.1/bitcoin-24.0.1-x86_64-linux-gnu.tar.gz"
+sha256 = "49df6e444515d457ea0b885d66f521f2a26ca92ccf73d5296082e633544253bf"
+dir = "bitcoin-24.0.1"
+
+[[previous_release]]
+tag = "v25.0"
+url = "https://bitcoincore.org/bin/bitcoin-core-25.0/bitcoin-25.0-x86_64-linux-gnu.tar.gz"
+sha256 = "33930d432593e49d58a9bff4c30078823e9af5d98594d2935862788ce8a20aec"
+dir = "bitcoin-25.0"
+
+[[previous_release]]
+tag = "v28.2"
+url = "https://bitcoincore.org/bin/bitcoin-core-28.2/bitcoin-28.2-x86_64-linux-gnu.tar.gz"
+sha256 = "98add5f220c01b387343b70edeb6273403fe081e22cd85fda132704cdcaa98aa"
+dir = "bitcoin-28.2"
+
+[[previous_release]]
+tag = "v30.2"
+url = "https://bitcoincore.org/bin/bitcoin-core-30.2/bitcoin-30.2-x86_64-linux-gnu.tar.gz"
+sha256 = "6aa7bb4feb699c4c6262dd23e4004191f6df7f373b5d5978b5bcdd4bb72f75d8"
+dir = "bitcoin-30.2"
+
+[[previous_release]]
+tag = "v31.0"
+url = "https://bitcoincore.org/bin/bitcoin-core-31.0/bitcoin-31.0-x86_64-linux-gnu.tar.gz"
+sha256 = "d3e4c58a35b1d0a97a457462c94f55501ad167c660c245cb1ffa565641c65074"
+dir = "bitcoin-31.0"
+
+[[previous_release]]
+tag = "v31.1"
+url = "https://bitcoincore.org/bin/bitcoin-core-31.1/bitcoin-31.1-x86_64-linux-gnu.tar.gz"
+sha256 = "b80d9c3e04da78fb6f0569685673418cf686fadba9042d926d13fb87ff503f9e"
+dir = "bitcoin-31.1"

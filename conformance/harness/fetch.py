@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Fetch what a functional-test run needs, each item checked against conformance/pins.toml.
 
-    fetch.py --dest DIR [--release] [--tree v32_1] [--tree nodepin] [--node]
+    fetch.py --dest DIR [--release] [--previous-releases] [--tree v32_1] [--tree nodepin] [--node]
 
 --release   the Bitcoin Core release tarball, sha256-checked before it is unpacked, into DIR/core-release
+--previous-releases
+            the old releases of [[previous_release]], each sha256-checked before it is unpacked, into
+            DIR/releases/<tag> (PREVIOUS_RELEASES_DIR is DIR/releases)
 --tree T    Core's source at that tree's pinned commit, into DIR/tree-T (a depth-1 fetch of the commit)
 --node      rbitcoin's source at the pinned node commit, into DIR/rbitcoin (built by build_node.sh)
 
@@ -24,13 +27,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import inventory as inv  # noqa: E402
 
 
-def fetch_release(pin, dest):
-    target = dest / "core-release"
+def fetch_tarball(label, pin, target, dl):
+    """Download `pin["url"]` into `dl`, check its sha256, and unpack the files below `pin["dir"]` into `target`."""
     marker = target / ".sha256"
     if marker.exists() and marker.read_text().strip() == pin["sha256"]:
-        print(f"release {pin['version']}: already unpacked")
+        print(f"{label}: already unpacked")
         return
-    dl = dest / "dl"
     dl.mkdir(parents=True, exist_ok=True)
     tarball = dl / pin["url"].rsplit("/", 1)[1]
     request = urllib.request.Request(pin["url"], headers={"User-Agent": "conformance-fetch"})
@@ -38,7 +40,7 @@ def fetch_release(pin, dest):
         shutil.copyfileobj(response, f)
     digest = hashlib.sha256(tarball.read_bytes()).hexdigest()
     if digest != pin["sha256"]:
-        raise SystemExit(f"release tarball: sha256 is {digest}, the pin is {pin['sha256']}")
+        raise SystemExit(f"{label}: sha256 is {digest}, the pin is {pin['sha256']}")
     if target.exists():
         shutil.rmtree(target)
     target.mkdir(parents=True)
@@ -51,7 +53,7 @@ def fetch_release(pin, dest):
             if name == pin["dir"]:
                 continue
             if not name.startswith(prefix) or ".." in Path(name).parts:
-                raise SystemExit(f"release tarball: unexpected member {member.name!r}")
+                raise SystemExit(f"{label}: unexpected member {member.name!r}")
             if not (member.isfile() or member.isdir()):
                 # Links and special files are not needed and are never created.
                 skipped += 1
@@ -66,10 +68,23 @@ def fetch_release(pin, dest):
                 shutil.copyfileobj(src, out)
             path.chmod(0o755 if member.mode & 0o100 else 0o644)
     if not (target / "bin" / "bitcoind").is_file():
-        raise SystemExit("release tarball: no bin/bitcoind after unpacking")
+        raise SystemExit(f"{label}: no bin/bitcoind after unpacking")
     marker.write_text(pin["sha256"] + "\n")
-    print(f"release {pin['version']}: sha256 ok, unpacked to {target}"
+    print(f"{label}: sha256 ok, unpacked to {target}"
           + (f" ({skipped} links or special files left out)" if skipped else ""))
+
+
+def fetch_release(pin, dest):
+    fetch_tarball(f"release {pin['version']}", pin, dest / "core-release", dest / "dl")
+
+
+def fetch_previous_releases(pins, dest):
+    """The layout of Core's `test/get_previous_releases.py`: releases/<tag>/bin/bitcoind."""
+    for pin in pins:
+        tag = pin["tag"]
+        if not tag.startswith("v") or "/" in tag or ".." in tag:
+            raise SystemExit(f"previous release: bad tag {tag!r}")
+        fetch_tarball(f"previous release {tag}", pin, dest / "releases" / tag, dest / "dl")
 
 
 def fetch_commit(label, repo, commit, target):
@@ -99,6 +114,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--dest", required=True, type=Path)
     ap.add_argument("--release", action="store_true")
+    ap.add_argument("--previous-releases", action="store_true",
+                    help="the old releases of [[previous_release]], into DIR/releases/<tag>")
     ap.add_argument("--tree", action="append", default=[], choices=inv.TREES)
     ap.add_argument("--node", action="store_true", help="rbitcoin's source at the pinned node commit, into DIR/rbitcoin")
     args = ap.parse_args()
@@ -107,6 +124,8 @@ def main():
     dest.mkdir(parents=True, exist_ok=True)
     if args.release:
         fetch_release(pins["core_release"], dest)
+    if args.previous_releases:
+        fetch_previous_releases(pins["previous_release"], dest)
     for name in args.tree:
         fetch_tree(name, pins["tree"][name], dest)
     if args.node:

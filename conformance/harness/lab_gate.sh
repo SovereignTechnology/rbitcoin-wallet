@@ -7,6 +7,8 @@
 # earlier ones is run from the v32.1 tree, in expected-fail mode until rows are marked `run` (spec/09 CF-022,
 # CF-028). With test names, only those are run, with wallets if the gate is M1 or later. The pieces:
 #   - Bitcoin Core's release (for the stock bitcoin-cli) and its test tree, fetched by pin;
+#   - the old Core releases of pins.toml, when the run selects a row with profile previous-releases (M4), into
+#     <work dir>/releases, which the tests are given as PREVIOUS_RELEASES_DIR;
 #   - the stock node, built from source at the pinned commit (build_node.sh);
 #   - our conformance binaries, built here in release mode: the launcher is installed as `bitcoind`, with the
 #     edge, `rbw-util`, `rbw-chain` and `rbw-walletd` (the product's: they have no conformance build) and the node beside it, which
@@ -24,7 +26,30 @@ root="$(cd "${here}/../.." && pwd)"
 jobs="$(nproc)"
 [[ "${jobs}" -gt 8 ]] && jobs=8
 
-python3 "${here}/fetch.py" --dest "${work}" --release --tree v32_1
+# Whether a selected row has profile previous-releases: a gate runs its rows and those of the earlier gates.
+wants_releases() {
+    python3 - "${root}" "${gate}" "$@" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]) / "conformance" / "tools"))
+import inventory as inv
+gate, names = sys.argv[2], set(sys.argv[3:])
+rows = [r for r in inv.load_toml(inv.INVENTORY)["test"] if r.get("profile") == "previous-releases"]
+if names:
+    hit = any(r["name"] in names for r in rows)
+else:
+    upto = inv.GATES.index(gate) if gate in inv.GATES else -1
+    hit = any(r.get("gate") in inv.GATES[: upto + 1] for r in rows)
+sys.exit(0 if hit else 1)
+PY
+}
+fetch_releases=()
+releases=()
+if wants_releases "$@"; then
+    fetch_releases=(--previous-releases)
+    releases=(--previous-releases "${work}/releases")
+fi
+python3 "${here}/fetch.py" --dest "${work}" --release --tree v32_1 "${fetch_releases[@]}"
 bash "${here}/build_node.sh" "${work}"
 
 echo "== building our conformance binaries"
@@ -62,5 +87,5 @@ if [[ $# -gt 0 ]]; then
 fi
 python3 "${here}/run_functional.py" --tree v32_1 --tree-dir "${work}/tree-v32_1" --bindir "${bin}" \
     "${select[@]}" --client-name "${name}" \
-    --client-name-file "${bin}/rbw-conformance-client-name" --prebuild-cache --out "${work}/out-${gate}" \
+    --client-name-file "${bin}/rbw-conformance-client-name" --prebuild-cache --out "${work}/out-${gate}" "${releases[@]}" \
     --pass-arg=--v2transport --jobs "${jobs}" --timeout-factor 4 --label "${label}" --emit --emit-logs 60
