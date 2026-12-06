@@ -410,6 +410,9 @@ fn every_wallet_sees_what_a_call_does_to_the_node() {
     config.wallets = true;
     let (mut edge, addr) = Edge::start_one(Binary::Product, config);
     edge.send(&Message::WarmupFinished);
+    // The calls below reach the node, which the edge calls only once its probe has found it (TR-104); the end of the
+    // warmup does not wait for that (gate of 2026-12-06: `-28 Waiting for the node`).
+    edge.wait_node_serving();
     while call(addr, "/", "listwallets", "[]").contains("-28") {}
     let wallet = |edge: &Edge, id: u64, name: &'static str| {
         let order = Arc::clone(&order);
