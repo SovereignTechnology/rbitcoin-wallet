@@ -207,11 +207,15 @@ decision D22 there). This section defines the channel; the launcher's side is `0
   others run. Verified by: the link tests of `rbw-ipc` (a missing, an extra and a second descriptor; frames that
   arrive in pieces and together); the spawn tests of the edge, of `rbw-util` and of the launcher.
 - **SE-024** **A wallet process cannot hold the launcher.** The launcher's loop serves every child, and a wallet
-  process can ask it for an answer as often as it likes (`log_sync`, `07` LA-214). A write to a wallet process's
-  channel MUST therefore be bounded in time: one the process does not take in 10 seconds fails as a broken channel
-  does, the process is taken as failed and killed, and the launcher goes on with the others. A process that runs as it should
-  reads its channel on a thread of its own and never leaves an answer unread that long. *Verified by:* review
-  (`rbw-launcher-core` `wallets.rs` `WRITE_AT_MOST`, `own_child.rs` `OwnChild::bound_writes`).
+  process can ask it for an answer as often as it likes (`log_sync`, `07` LA-214). The answer to a question the
+  process asked (`log_synced`, `settings_updated`) MUST be written without waiting: a process that reads its channel
+  has room for it, as it asks again only after it has read the last answer, so a channel with no room for the whole
+  frame is one the process does not read, and the process is taken as failed and killed. Every other write to a
+  wallet process MUST be bounded in time: one the process does not take in 10 seconds fails as a broken channel
+  does. While the edge stops, the launcher reads at most as many messages of a wallet process per round as in a
+  turn of its loop, so that a process that says without end does not hold the stop. *Verified by:* the channel test
+  `an_answer_does_not_wait_for_a_peer_that_does_not_read` (`rbw-ipc`); review of `rbw-launcher-core` `own_child.rs`
+  `OwnChild::answer` and `OwnChild::bound_writes`, and `wallets.rs` `WRITE_AT_MOST` and `settle`.
 - **SE-019** **Secrets.** A secret meant for a child (the value of a `SENSITIVE` option, `07` LA-027; the
   cookie's password) MUST reach it over the control channel and no other way: not argv, not the environment,
   not a file written for the child. In a message every credential is held in a type whose debug output is a
@@ -504,3 +508,17 @@ time, the default posture toward a wallet we did not create is suspicion:
    at M3, not on this document.
 10. A peer without credentials can occupy every connection of the RPC endpoint and delay its stop, as with
     Core (SE-073).
+11. A wallet process that never answers holds every call the edge must let the wallets see first
+    (`sendrawtransaction`, `submitblock`, `submitpackage`, `generate*`, `invalidateblock`,
+    `syncwithvalidationinterfacequeue`): the edge waits for each wallet with no limit (`rbw-edge-core` `wallets.rs`
+    `Wallets::observe`), so after `-rpcthreads` such calls no client is served. Core waits there too
+    (`core:src/node/transaction.cpp:109-126`), in one process; the split makes a stuck or compromised wallet
+    process able to stop the others. Open: a bound on that wait, and what a call answers when a wallet passes it.
+12. With `-walletnotify` set, a compromised wallet process can make the launcher start any number of shells, one per
+    `wallet_transaction` it sends. Core also starts one per transaction (`core:src/wallet/wallet.cpp:1172-1199`), but
+    there the trigger is a real transaction.
+13. `-logratelimit` is not built: a child can fill the disk through its log lines or `warning` messages, where Core 32
+    limits the lines it writes whatever `-debug` says. The launcher reads a child's stderr into a queue without a bound.
+14. A wallet process that was sent `shutdown` and does not exit is waited for without a deadline (`07` LA-010), so a
+    compromised one holds the launcher's stop until the service manager kills it. The other wallets close when their
+    channels end.

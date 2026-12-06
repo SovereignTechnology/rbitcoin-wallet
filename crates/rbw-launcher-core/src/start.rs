@@ -200,6 +200,21 @@ pub struct StartContext<'a> {
     clock: &'a dyn Fn() -> Timestamp,
 }
 
+/// A message for the terminal as `debug.log` writes it (`log.rs`, `format_entry`): a byte below 32 but the line feed,
+/// and 127, as `\xNN`. Core's own messages have none; a child's may, and they would otherwise reach the operator's
+/// terminal as its control sequences.
+fn console_text(message: &[u8]) -> Vec<u8> {
+    let mut shown = Vec::with_capacity(message.len());
+    for &byte in message {
+        if (byte >= 32 || byte == b'\n') && byte != 0x7f {
+            shown.push(byte);
+        } else {
+            shown.extend_from_slice(format!("\\x{byte:02x}").as_bytes());
+        }
+    }
+    shown
+}
+
 impl StartContext<'_> {
     /// Writes a line to `debug.log`, and to the console under `-printtoconsole`.
     pub fn log(&mut self, level: Level, message: &[u8]) {
@@ -244,14 +259,16 @@ impl StartContext<'_> {
     /// before the one a [`Children`] method returns, such as a line relayed from the node.
     pub fn init_error(&mut self, message: &[u8]) {
         self.log(Level::Error, message);
-        self.console.stderr(&cat(&[b"Error: ", message, b"\n"]));
+        let shown = console_text(message);
+        self.console.stderr(&cat(&[b"Error: ", &shown, b"\n"]));
     }
 
     /// `InitWarning` (`core:src/node/interface_ui.cpp:14`, `core:src/noui.cpp:20`): logs `message` as a warning and prints
     /// `Warning: <message>` on standard error.
     pub fn init_warning(&mut self, message: &[u8]) {
         self.log(Level::Warning, message);
-        self.console.stderr(&cat(&[b"Warning: ", message, b"\n"]));
+        let shown = console_text(message);
+        self.console.stderr(&cat(&[b"Warning: ", &shown, b"\n"]));
     }
 
     /// Writes into `debug.log` what `rbw-args` would have logged since the last time, masked (LA-027).
@@ -945,4 +962,17 @@ pub fn launcher_main<H: Hooks>(hooks: &H, children: &mut dyn Children) -> ExitCo
         return ExitCode::from(crate::exec::shim_main(&argv, hooks.node_environment()));
     }
     ExitCode::from(run(&argv, &Environment::from_process(), hooks, children))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::console_text;
+
+    #[test]
+    fn a_child_s_control_bytes_do_not_reach_the_terminal() {
+        assert_eq!(
+            console_text(b"a\x1b[2Jb\x07\nc\x7f\xff"),
+            b"a\\x1b[2Jb\\x07\nc\\x7f\xff".to_vec()
+        );
+    }
 }

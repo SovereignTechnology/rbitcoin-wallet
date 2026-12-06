@@ -719,12 +719,7 @@ impl Wallets {
             }
             // Its lines before it are in `debug.log` already: a message is taken only after them (LA-214).
             (Message::LogSync { seq }, Stage::Configured { .. } | Stage::Open | Stage::Closed) => {
-                let answered = one.child.deliver(context, &Message::LogSynced { seq });
-                if answered.is_err() {
-                    // A process that does not read its channel is not written to again (SE-024).
-                    one.child.kill();
-                }
-                Ok(answered)
+                Ok(one.child.answer(context, &Message::LogSynced { seq }))
             }
             (other, _) => Ok(Err(one.child.unexpected(&other))),
         }
@@ -843,7 +838,12 @@ impl Wallets {
         let mut children = std::mem::take(&mut self.children);
         for one in &mut children {
             one.child.log_lines(context);
-            while let Ok(Some(message)) = one.child.read_ready(context) {
+            // As many as in a turn: this is called again and again while the edge stops, and a process that says
+            // without end would otherwise hold the stop.
+            for _ in 0..MESSAGES {
+                let Ok(Some(message)) = one.child.read_ready(context) else {
+                    break;
+                };
                 let load_on_startup = match (message, &one.stage) {
                     (Message::WalletTransaction { txid, block }, _) => {
                         self.notified(context, &one.name, &txid, block.as_ref());
@@ -867,11 +867,9 @@ impl Wallets {
                     (Message::LogSync { seq }, _) => {
                         if one
                             .child
-                            .deliver(context, &Message::LogSynced { seq })
+                            .answer(context, &Message::LogSynced { seq })
                             .is_err()
                         {
-                            // As in `said` (SE-024).
-                            one.child.kill();
                             break;
                         }
                         continue;
@@ -1046,7 +1044,7 @@ fn settings(
             false
         }
     };
-    one.child.deliver(context, &Message::SettingsUpdated { ok })
+    one.child.answer(context, &Message::SettingsUpdated { ok })
 }
 
 /// `AddWalletSetting`'s change (`core:src/wallet/wallet.cpp:99-110`).

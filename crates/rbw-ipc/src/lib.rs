@@ -67,7 +67,7 @@ mod secret;
 mod wallet;
 mod wire;
 
-pub use channel::{MessageReader, RecvError, SendError, write_message};
+pub use channel::{MessageReader, RecvError, SendError, write_message, write_message_now};
 pub use frame::{
     CHILD_FRAME_LIMIT, DecodeError, Decoder, EncodeError, HEADER_LEN, MAX_FRAME_LEN, Problem,
 };

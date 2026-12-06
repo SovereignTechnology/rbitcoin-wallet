@@ -75,6 +75,22 @@ pub fn write_message(mut stream: &UnixStream, message: &Message) -> Result<(), S
     stream.write_all(&frame).map_err(SendError::Io)
 }
 
+/// Writes one message if the socket takes the whole frame at once, and waits for nothing: `Ok(false)` when it does
+/// not, after which the channel is broken, as a part of the frame may be in it. It is for the answer to a question the
+/// peer asked: a peer that reads its channel always has room for that (`spec/06-security.md` SE-024).
+pub fn write_message_now(stream: &UnixStream, message: &Message) -> Result<bool, SendError> {
+    use rustix::net::{SendFlags, send};
+    let frame = message.encode().map_err(SendError::Encode)?;
+    loop {
+        match send(stream, &frame, SendFlags::DONTWAIT | SendFlags::NOSIGNAL) {
+            Ok(sent) => return Ok(sent == frame.len()),
+            Err(rustix::io::Errno::AGAIN) => return Ok(false),
+            Err(rustix::io::Errno::INTR) => {}
+            Err(error) => return Err(SendError::Io(error.into())),
+        }
+    }
+}
+
 /// One message from `stream` and what `decoder` already holds, by `read`, which reads once. The body of
 /// [`MessageReader::read_message`] and of [`LinkReader::read_message`](crate::LinkReader::read_message).
 pub(crate) fn next_message(

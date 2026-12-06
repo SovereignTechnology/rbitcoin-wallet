@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use rbw_ipc::{
     AuthEntry, BUILD_IDENTITY, CHILD_FRAME_LIMIT, Chain, DecodeError, EdgeConfig, Hello,
     HelloMismatch, Limits, MAX_FRAME_LEN, Message, MessageReader, NodeLink, RecvError, Role,
-    Secret, SendError, write_message,
+    Secret, SendError, write_message, write_message_now,
 };
 
 /// Long enough that a loaded machine does not trip it, short enough that a hang fails the test.
@@ -314,4 +314,26 @@ fn the_build_identity_is_one_constant_for_every_binary() {
             theirs: "another build".into()
         })
     );
+}
+
+/// An answer goes at once to a peer that reads, and is refused, without waiting, once the peer has left its channel full.
+#[test]
+fn an_answer_does_not_wait_for_a_peer_that_does_not_read() {
+    let (ours, theirs) = UnixStream::pair().unwrap();
+    let answer = Message::LogSynced { seq: 7 };
+    assert!(matches!(write_message_now(&ours, &answer), Ok(true)));
+    let mut reader = MessageReader::new(theirs.try_clone().unwrap(), MAX_FRAME_LEN);
+    assert_eq!(reader.read_message(PATIENCE).unwrap(), answer);
+    let begun = Instant::now();
+    let mut written = 0_u32;
+    while matches!(write_message_now(&ours, &answer), Ok(true)) {
+        written += 1;
+        assert!(written < 10_000_000, "the channel never filled");
+    }
+    assert!(
+        written > 2,
+        "room for the answers a peer that reads can have open"
+    );
+    assert!(begun.elapsed() < Duration::from_secs(10));
+    drop(theirs);
 }

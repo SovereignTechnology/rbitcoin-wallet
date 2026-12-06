@@ -201,23 +201,30 @@ impl Wallet {
         }
         st.master_keys.borrow_mut().insert(id, master_key);
 
-        st.lock_keys();
-        if !state.unlock(st, passphrase)? {
-            return Ok(false);
-        }
-        state.setup_wallet_generation(st)?;
-        st.lock_keys();
+        // The file holds the encrypted keys from here: whatever fails next, the keys end locked, and the copy from
+        // before the first write, which holds them unencrypted, goes (`spec/06` SE-084).
+        let rest = (|| {
+            st.lock_keys();
+            if !state.unlock(st, passphrase)? {
+                return Ok(false);
+            }
+            let generation = state.setup_wallet_generation(st);
+            st.lock_keys();
+            generation?;
 
-        let _ = st.database().rewrite();
-        if let Store::File(open) = &st.store
-            && open.close_and_reopen().is_err()
-        {
-            return Err(WalletError::Fatal(
-                "The wallet file could not be opened again after it was encrypted",
-            ));
-        }
+            let _ = st.database().rewrite();
+            if let Store::File(open) = &st.store
+                && open.close_and_reopen().is_err()
+            {
+                return Err(WalletError::Fatal(
+                    "The wallet file could not be opened again after it was encrypted",
+                ));
+            }
+            Ok(true)
+        })();
+        st.lock_keys();
         self.delete_copies();
-        Ok(true)
+        rest
     }
 
     /// `ChangeWalletPassphrase` (`core:src/wallet/wallet.cpp:647-677`).

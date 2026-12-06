@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use rbw_args::ArgsManager;
 use rbw_ipc::{
     CHILD_FRAME_LIMIT, HelloMismatch, Message, MessageReader, RecvError, Role, SendError,
-    write_message, write_worker_link,
+    write_message, write_message_now, write_worker_link,
 };
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -339,6 +339,26 @@ impl OwnChild {
     ) -> Result<(), Vec<u8>> {
         let sent = write_message(&self.channel, message);
         self.delivered(context, sent)
+    }
+
+    /// Answers a question the child asked (`log_sync`, `wallet_opened`, `wallet_closed`) and waits for nothing: a child
+    /// that reads its channel has room for the answer, as it asks again only after it has read the last one. One whose
+    /// channel has no room does not read it: it is killed, and that is its failure (`06` SE-024).
+    pub(crate) fn answer(
+        &mut self,
+        context: &mut StartContext<'_>,
+        message: &Message,
+    ) -> Result<(), Vec<u8>> {
+        let outcome = match write_message_now(&self.channel, message) {
+            Ok(true) => return Ok(()),
+            Ok(false) => {
+                self.failed = true;
+                Err(format!("{} does not read its control channel.", self.name).into_bytes())
+            }
+            Err(error) => self.delivered(context, Err(error)),
+        };
+        self.kill();
+        outcome
     }
 
     /// [`OwnChild::deliver`] of a `worker_link`: the child's end of its pair to `peer` (`06` SE-023).
