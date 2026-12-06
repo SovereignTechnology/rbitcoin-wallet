@@ -79,7 +79,8 @@ echo "filesystem of ${work}: $(stat -f -c %T "${work}")"
 # `createwallet` (lab of 2026-12-02). The tests get a local filesystem at a short path instead (unix socket paths under
 # the runner come within a few bytes of their 108-byte limit), in this order: a tmpfs mounted there, capped (the job
 # is root, but the agentrun guest's job may not mount: lab of 2026-12-06); /dev/shm behind a link of the same length,
-# when it has room; and only when neither is there, the shared disk with the conformance build told to open wallets
+# when it has room (16 GiB: the guest's 4 GiB were full 7 s into a run of 8 jobs, lab of 2026-12-06, pipeline 8740);
+# and only when neither is there, the shared disk with the conformance build told to open wallets
 # on it (conformance/conformance-mode.toml CM-027), which this prints. The runner removes each group's test
 # directories once it has their logs, so the cap holds one group's worth.
 refused_fs() {
@@ -99,7 +100,7 @@ fi
 if refused_fs "${tests_dir}"; then
     shm_kib="$( (df -k --output=avail /dev/shm 2>/dev/null || true) | tail -1 | tr -dc 0-9)"
     echo "/dev/shm: $(stat -f -c %T /dev/shm 2>/dev/null || echo missing), ${shm_kib:-0} KiB free"
-    if [[ "$(stat -f -c %T /dev/shm 2>/dev/null)" == tmpfs ]] && ((${shm_kib:-0} >= 3 * 1024 * 1024)) \
+    if [[ "$(stat -f -c %T /dev/shm 2>/dev/null)" == tmpfs ]] && ((${shm_kib:-0} >= 16 * 1024 * 1024)) \
         && [[ ! -e /tmp/s || -L /tmp/s ]]; then
         mkdir -p /dev/shm/rbw-f
         ln -sfn /dev/shm/rbw-f /tmp/s
