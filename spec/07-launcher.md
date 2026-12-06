@@ -1345,7 +1345,12 @@ and the table of messages. Here: what the launcher does with it, and in which or
   message from a child's channel before the lines the child wrote to its stderr before that message are in
   `debug.log`: it takes the message, waits until the child's stderr pipe is empty while its reader is between two
   reads, and writes the lines it queued (`own_child.rs`, `OwnChild::read`). Its own lines about a wallet that was
-  opened then follow the wallet's. *Verified by:* the edge's spawn tests (every line of every run is checked against
+  opened then follow the wallet's. A wallet process's reply goes to the edge, not through the launcher, so the
+  process MUST NOT reply to a call before the lines it wrote until then are in `debug.log`: when it wrote any since
+  the last answer, it sends `log_sync` with a number and waits for `log_synced` with the same number, which the
+  launcher sends after it has taken the question and so written those lines (`rbw-walletproc` `Launcher::sync_log`;
+  `06` §3.1 table). It does not wait once the launcher is gone or has asked it to stop. Without it a test that reads
+  `debug.log` at once after the reply missed the wallet's line (`wallet_groups.py`, lab of 2026-12-06). *Verified by:* the edge's spawn tests (every line of every run is checked against
   the form); the launcher's spawn tests (step S10 of `docs/m0-plan.md`); the edge test
   `the_wallets_of_the_startup_are_opened_in_order_before_the_warmup_ends`.
 - **LA-215** **Signals and the launcher's children.** A child of the launcher's own cannot change what a signal

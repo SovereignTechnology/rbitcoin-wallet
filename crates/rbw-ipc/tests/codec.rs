@@ -294,6 +294,8 @@ fn samples() -> Vec<Message> {
         },
         Message::SettingsUpdated { ok: true },
         Message::SettingsUpdated { ok: false },
+        Message::LogSync { seq: 1 },
+        Message::LogSynced { seq: u64::MAX },
         Message::Shutdown,
         Message::ListenersBound {
             addrs: vec![addr("127.0.0.1:8332"), addr("[::1]:8332")],

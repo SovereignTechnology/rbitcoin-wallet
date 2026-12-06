@@ -5,6 +5,7 @@ use std::net::Shutdown;
 use std::num::NonZeroUsize;
 use std::os::unix::net::UnixStream;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -41,6 +42,12 @@ pub struct Launcher {
     channel: Mutex<UnixStream>,
     /// Answers to `wallet_opened` and `wallet_closed`.
     settings: Mutex<Receiver<bool>>,
+    /// Answers to `log_sync`, with the number of the question.
+    synced: Mutex<Receiver<u64>>,
+    /// How many of this process's lines are known to be in `debug.log`.
+    logged: AtomicU64,
+    /// The number of the last `log_sync`.
+    asked_sync: AtomicU64,
     told: Mutex<Told>,
 }
 
@@ -97,6 +104,33 @@ impl Launcher {
 
     fn told(&self) -> Told {
         *lock(&self.told)
+    }
+
+    /// Waits until every line this process wrote before now is in `debug.log`, as Core's are before its reply
+    /// (`spec/07-launcher.md` LA-214): the launcher answers `log_sync` once it has written the lines that came before
+    /// it. Nothing is asked when no line was written since the last answer; nothing is waited for once the launcher
+    /// is gone or has asked the process to stop.
+    pub fn sync_log(&self) {
+        let written = crate::log::lines_written();
+        if written <= self.logged.load(Ordering::SeqCst) {
+            return;
+        }
+        let synced = lock(&self.synced);
+        // Another call's question, answered while this one waited for the lock, may have covered these lines.
+        if written <= self.logged.load(Ordering::SeqCst) {
+            return;
+        }
+        let seq = self
+            .asked_sync
+            .fetch_add(1, Ordering::SeqCst)
+            .wrapping_add(1);
+        self.say(&Message::LogSync { seq });
+        while let Ok(answer) = synced.recv() {
+            if answer == seq {
+                self.logged.fetch_max(written, Ordering::SeqCst);
+                return;
+            }
+        }
     }
 }
 
@@ -176,6 +210,8 @@ impl<E: Engine> Handler for Calls<E> {
         if answer.is_err() && self.launcher.told() == Told::Nothing {
             self.launcher.closed(None);
         }
+        // The lines of the call are in `debug.log` before the reply leaves: Core's tests read it at once.
+        self.launcher.sync_log();
         answer
     }
 
@@ -235,9 +271,14 @@ fn run_until_told<E: Engine>(
     let at_startup = config.purpose == WalletPurpose::Startup;
     // At most one question is open (`Launcher::ask`), so that the reading never waits here.
     let (answers, settings): (SyncSender<bool>, _) = sync_channel(1);
+    // As many `log_sync` as are open: one (`Launcher::sync_log`).
+    let (syncs, synced): (SyncSender<u64>, _) = sync_channel(1);
     let launcher = Arc::new(Launcher {
         channel: Mutex::new(channel),
         settings: Mutex::new(settings),
+        synced: Mutex::new(synced),
+        logged: AtomicU64::new(0),
+        asked_sync: AtomicU64::new(0),
         told: Mutex::new(Told::Nothing),
     });
     let engine = Arc::new(make(Setup {
@@ -291,11 +332,17 @@ fn run_until_told<E: Engine>(
                     break Err(channel_fault(&"settings_updated where nothing was asked"));
                 }
             }
+            Ok(Message::LogSynced { seq }) => {
+                if syncs.try_send(seq).is_err() {
+                    break Err(channel_fault(&"log_synced where nothing was asked"));
+                }
+            }
             other => break told_to_stop(other),
         }
     };
     // Who waits for the launcher's word waits no more.
     drop(answers);
+    drop(syncs);
     // Calls that take long end; those that run are finished and answered, and no more are read.
     engine.interrupt();
     let _ = stopping.shutdown(Shutdown::Read);

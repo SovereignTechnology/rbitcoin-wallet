@@ -568,6 +568,17 @@ pub enum Message {
         /// Whether the file could be written, or did not have to be.
         ok: bool,
     },
+    /// **Wallet to launcher**, before the reply to a call that logged: the lines the process wrote are to be in
+    /// `debug.log` before the reply goes, as Core's are (`spec/07-launcher.md` LA-214).
+    LogSync {
+        /// The question's number, which the answer repeats.
+        seq: u64,
+    },
+    /// **Launcher to wallet**: the answer to [`Message::LogSync`], once what the process wrote before it is in the log.
+    LogSynced {
+        /// The question's number.
+        seq: u64,
+    },
     /// **Child to launcher**: a warning. The launcher writes it to `debug.log` as a warning line;
     /// nothing goes to its stderr (LA-007). Ordinary log lines do not travel here: they are the
     /// child's stderr.
@@ -579,7 +590,7 @@ pub enum Message {
 
 impl Message {
     /// The `type` tag of every message, in the order of the variants.
-    pub const TAGS: [&'static str; 25] = [
+    pub const TAGS: [&'static str; 27] = [
         "hello",
         "edge_config",
         "util_config",
@@ -604,6 +615,8 @@ impl Message {
         "wallet_closed",
         "wallet_transaction",
         "settings_updated",
+        "log_sync",
+        "log_synced",
         "warning",
     ];
 
@@ -634,6 +647,8 @@ impl Message {
             Self::WalletClosed { .. } => "wallet_closed",
             Self::WalletTransaction { .. } => "wallet_transaction",
             Self::SettingsUpdated { .. } => "settings_updated",
+            Self::LogSync { .. } => "log_sync",
+            Self::LogSynced { .. } => "log_synced",
             Self::Warning { .. } => "warning",
         }
     }
@@ -702,6 +717,7 @@ impl Message {
                 }),
             ),
             Self::SettingsUpdated { ok } => obj.flag("ok", *ok),
+            Self::LogSync { seq } | Self::LogSynced { seq } => obj.uint("seq", *seq),
             Self::ListenersBound { addrs } => obj.list("addrs", addrs, display_value),
             Self::ChainTip {
                 hash,
@@ -806,6 +822,12 @@ impl Message {
                 })?,
             },
             "settings_updated" => Self::SettingsUpdated { ok: f.flag("ok")? },
+            "log_sync" => Self::LogSync {
+                seq: f.uint("seq")?,
+            },
+            "log_synced" => Self::LogSynced {
+                seq: f.uint("seq")?,
+            },
             "warning" => Self::Warning {
                 text: f.text("text")?,
             },

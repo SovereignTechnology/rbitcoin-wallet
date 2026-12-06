@@ -707,6 +707,10 @@ impl Wallets {
                 self.notified(context, &one.name, &txid, block.as_ref());
                 Ok(Ok(()))
             }
+            // Its lines before it are in `debug.log` already: a message is taken only after them (LA-214).
+            (Message::LogSync { seq }, Stage::Configured { .. } | Stage::Open | Stage::Closed) => {
+                Ok(one.child.deliver(context, &Message::LogSynced { seq }))
+            }
             (other, _) => Ok(Err(one.child.unexpected(&other))),
         }
     }
@@ -843,6 +847,11 @@ impl Wallets {
                     }
                     (Message::Warning { text }, _) => {
                         context.log(Level::Warning, text.as_bytes());
+                        continue;
+                    }
+                    (Message::LogSync { seq }, _) => {
+                        // One that does not get it is gone.
+                        let _ = one.child.deliver(context, &Message::LogSynced { seq });
                         continue;
                     }
                     // Its end is judged when it is stopped.

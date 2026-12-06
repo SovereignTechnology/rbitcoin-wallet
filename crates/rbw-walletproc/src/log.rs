@@ -2,6 +2,16 @@
 //! `<category> <level> <message>`.
 
 use std::io::Write;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// How many lines this process has written: a reply waits until the launcher has those in `debug.log`
+/// (`Launcher::sync_log`).
+static WRITTEN: AtomicU64 = AtomicU64::new(0);
+
+/// How many lines have been written so far.
+pub fn lines_written() -> u64 {
+    WRITTEN.load(Ordering::SeqCst)
+}
 
 /// The level of a line, as Core names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +44,7 @@ pub fn log_line_bytes(category: &str, level: Level, message: &[u8]) {
     line.push(b'\n');
     // Nothing to do about a log that cannot be written.
     let _ = std::io::stderr().lock().write_all(&line);
+    WRITTEN.fetch_add(1, Ordering::SeqCst);
 }
 
 fn level_name(level: Level) -> &'static str {
