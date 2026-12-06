@@ -118,8 +118,11 @@ fn errors() {
         &mut errors
     ));
     assert_eq!(errors.keys().copied().collect::<Vec<_>>(), [4, 5, 6, 7]);
-    transaction.inputs.truncate(4);
-    assert_eq!(verify(&transaction, &coins), [Ok(()); 4]);
+    // The signatures commit to all eight inputs, so the transaction is verified whole; the input that spends nothing
+    // known gets an empty output to stand for it.
+    let mut all = coins.clone();
+    all.insert(transaction.inputs[6].prevout, TxOut::default());
+    assert_eq!(verify(&transaction, &all)[..4], [Ok(()); 4]);
 }
 
 /// A witness signs the amount. `signrawtransactionwithkey` gives an output of `MAX_MONEY` when it is not told the amount

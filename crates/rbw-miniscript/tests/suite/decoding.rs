@@ -31,7 +31,7 @@ fn script(converter: Converter, words: &str) -> Script {
         } else if let Ok(number) = word.parse() {
             script.int(number)
         } else {
-            script.op((0..=MAX_OPCODE)
+            script.op((0..=u8::MAX)
                 .find(|op| op_name(*op) == format!("OP_{word}"))
                 .expect(word))
         };

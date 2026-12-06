@@ -58,7 +58,7 @@ pub const MINISCRIPTS: &[&str] = &[
     "wsh(or_d(pk($0),pkh($1)))",
     "wsh(or_i(and_v(v:pkh($0),pkh($1)),pk($2)))",
     "wsh(thresh(2,pk($0),s:pk($1),s:pk($2)))",
-    "wsh(and_v(v:multi(2,$0,$1,$2),pk($0)))",
+    "wsh(and_v(v:multi(2,$0,$1),pk($2)))",
     "sh(wsh(andor(pk($0),pk($1),pk($2))))",
     "tr($H,and_v(v:pk($0),pk($1)))",
     "tr($H,multi_a(2,$0,$1,$2))",

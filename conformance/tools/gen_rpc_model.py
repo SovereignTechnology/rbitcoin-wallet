@@ -74,7 +74,7 @@ EXPECTED_METHODS = 176
 
 OWNERS = {"wallet": "Wallet", "gapfill": "Gapfill", "local": "Local", "rewrite": "Rewrite", "proxy": "Proxy",
           "proxy-observed": "ProxyObserved", "node-absent": "NodeAbsent"}
-MILESTONES = {"M0": "M0", "M1": "M1", "M2": "M2", "M3": "M3", "late": "Late"}
+MILESTONES = {"M0": "M0", "M1": "M1", "M2": "M2", "M3": "M3", "M4": "M4", "late": "Late"}
 # RPCArg::Type (core:src/rpc/util.h:187-204) -> (Rust variant, label of RPCArg::ToDescriptionString
 # core:src/rpc/util.cpp:948-980, whether GetArgMap calls it a string core:src/rpc/util.cpp:851-852)
 KINDS = {

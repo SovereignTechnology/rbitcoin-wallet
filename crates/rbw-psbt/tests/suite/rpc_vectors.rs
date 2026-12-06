@@ -27,8 +27,16 @@ fn invalid() {
     assert_eq!(invalid.len(), 63);
     for (index, base64) in invalid.into_iter().enumerate() {
         let error = decode_base64_psbt(base64).expect_err("an invalid PSBT");
-        // They are all base64, and none is refused for what comes after a PSBT that is one.
-        assert!(matches!(error, DecodeError::Parse(_)), "{index}: {error}");
+        // Two are not base64 by Core's rule: their lengths are no multiple of four (core:src/util/strencodings.cpp:126).
+        // None is refused for what comes after a PSBT that is one.
+        if [18, 44].contains(&index) {
+            assert!(
+                matches!(error, DecodeError::InvalidBase64),
+                "{index}: {error}"
+            );
+        } else {
+            assert!(matches!(error, DecodeError::Parse(_)), "{index}: {error}");
+        }
     }
 }
 

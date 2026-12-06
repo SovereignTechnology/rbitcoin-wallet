@@ -193,7 +193,7 @@ fn every_option_has_one_overlay_row_and_one_disposition() {
             count(Disposition::AcceptedNoEffect),
             count(Disposition::Refused)
         ],
-        [73, 52, 41, 31]
+        [73, 53, 41, 30]
     );
 }
 
@@ -540,8 +540,9 @@ fn no_text_holds_a_sensitive_value() {
         assert!(!format!("{finding:?}").contains(CANARY), "{finding:?}");
     }
     assert_eq!(sensitive_lines, 1);
-    // The six that are set, and Core's two default listeners.
-    assert_eq!(found.len(), 8);
+    // The six that are set, and Core's three default listeners: bind on any address, both families, and its
+    // default onion target (core:src/init.cpp:2215, :2270-2278).
+    assert_eq!(found.len(), 9);
     // No SENSITIVE option is refused or warned about, so no such text could name its value at all.
     for row in option_table().iter().filter(|row| row.is_sensitive()) {
         assert!(matches!(

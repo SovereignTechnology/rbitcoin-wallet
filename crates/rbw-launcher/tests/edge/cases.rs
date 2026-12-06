@@ -496,6 +496,10 @@ impl Sandbox {
             .on("uptime", Answer::result("3"))
             .write_to(&sandbox.node_dir())
             .unwrap();
+        // The node's script made the chain's directory, which a first start never finds there: Core's
+        // InitConfig, and the launcher's, make `wallets` only with a new chain directory
+        // (core:src/common/init.cpp:60-63). So what a first start makes is made here.
+        fs::create_dir(sandbox.net().join("wallets")).unwrap();
         sandbox
     }
 
@@ -2229,11 +2233,13 @@ fn a_wallet_process_that_dies_takes_its_wallet_along_and_no_other() {
         launcher.wallet_call("/wallet/doomed", "getwalletinfo", "[]"),
         wallet_error(-18, "Requested wallet does not exist or is not loaded")
     );
-    let log = launcher.log();
-    assert!(
-        log.contains("rbw-walletd exited unexpectedly (exit status 7)."),
-        "{log}"
-    );
+    // The edge sees the process go at its socket; the launcher logs the exit when it reaps the process, a
+    // moment later.
+    launcher.wait_for("the exit to be logged", |run| {
+        run.log()
+            .contains("rbw-walletd exited unexpectedly (exit status 7).")
+            .then_some(())
+    });
     assert!(
         launcher
             .wallet_call("/wallet/other", "getwalletinfo", "[]")

@@ -994,7 +994,8 @@ fn log_lines_follow_the_logging_options() {
     ]);
     let rest = after_stamp(&all, true).unwrap();
     assert!(
-        rest.starts_with("[init] [") && rest.ends_with(&format!("] [start] [all:info] {banner}")),
+        rest.starts_with("[init] [")
+            && rest.ends_with(&format!("] [app_init] [all:info] {banner}")),
         "{all}"
     );
     // A warning carries its level (core:src/logging.cpp:352), with -loglevelalways the category too.

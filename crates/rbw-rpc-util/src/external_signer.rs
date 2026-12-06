@@ -509,13 +509,12 @@ mod tests {
     fn a_psbt_comes_back() {
         let mut signed = psbt(1);
         signed.inputs[0].final_script_witness = vec![vec![1]];
-        let line = format!(
-            r#"{{"psbt":"{}","complete":true}}"#,
-            signed.to_base64().unwrap()
-        );
-        let link = writes(line);
+        let text = signed.to_base64().unwrap();
+        let link = writes(format!(r#"{{"psbt":"{text}","complete":true}}"#));
         let found = signer(&link).sign_transaction(&psbt(1), false).unwrap();
-        assert!(found == Ok(signed));
+        // A final input is written without its key paths (core:src/psbt.h:371), so what comes back is what the text holds.
+        assert!(found == Ok(decode_psbt(&text).unwrap()));
+        assert!(found != Ok(signed));
         let asked = link.asked.into_inner().unwrap();
         assert!(
             asked

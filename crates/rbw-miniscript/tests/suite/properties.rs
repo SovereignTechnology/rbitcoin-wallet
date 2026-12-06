@@ -97,9 +97,11 @@ fn sizes_grow_with_the_tree() {
                 node.stack_size().is_none(),
                 "{text}"
             );
-            // What has no satisfaction in the sizes has none when everything can be met.
-            if node.is_valid_top_level() && node.is_not_satisfiable() {
-                assert!(!node.is_satisfiable(|_| true), "{text}");
+            // What has no satisfaction when everything can be met has none in the sizes. Not the other way round: the
+            // sizes give a hash no dissatisfaction (core:src/script/miniscript.h:1087-1093), so a `thresh` that needs
+            // one for its other branches has no size while it can be satisfied, in Core too.
+            if node.is_valid_top_level() && !node.is_satisfiable(|_| true) {
+                assert!(node.is_not_satisfiable(), "{text}");
             }
         });
     }

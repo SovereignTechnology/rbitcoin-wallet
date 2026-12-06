@@ -177,6 +177,8 @@ pub enum Milestone {
     M2,
     /// `M3`
     M3,
+    /// `M4`: legacy wallets (`spec/10-milestones.md`, after M2 and beside M3).
+    M4,
     /// `late`: the optional tier.
     Late,
 }
