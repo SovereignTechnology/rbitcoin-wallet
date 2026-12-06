@@ -4,6 +4,7 @@
 use std::sync::atomic::Ordering;
 
 use rbw_ipc::WalletOption;
+use rbw_json::Value;
 use rbw_keys::{Script, Transaction, Txid};
 
 use super::{COIN, Fixture, at, call, done, js, len, new_address, refused, script_of, st, string};
@@ -23,6 +24,11 @@ pub(super) fn foreign_address(n: u8) -> String {
 
 /// A process with a new wallet and these options.
 pub(super) fn wallet_with(fixture: &Fixture, options: &[(&str, &str)]) -> Process {
+    wallet_with_made(fixture, options).0
+}
+
+/// [`wallet_with`], and the reply to its `createwallet`.
+pub(super) fn wallet_with_made(fixture: &Fixture, options: &[(&str, &str)]) -> (Process, Value) {
     fixture.chain.relay_min_fee.store(100, Ordering::Relaxed);
     let mut config = fixture.config();
     for (name, value) in options {
@@ -32,8 +38,8 @@ pub(super) fn wallet_with(fixture: &Fixture, options: &[(&str, &str)]) -> Proces
         });
     }
     let process = fixture.process_with(config);
-    done(&process, "createwallet", r#"["w"]"#);
-    process
+    let made = done(&process, "createwallet", r#"["w"]"#);
+    (process, made)
 }
 
 /// Coins of these values to a new address each, confirmed.

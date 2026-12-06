@@ -718,7 +718,8 @@ mod tests {
                 "node_log_needles",
                 "refuse_chain",
                 "signer_any_transaction",
-                "wallet_compiled"
+                "wallet_compiled",
+                "wallets_on_shared_fs"
             ]
         );
         assert!(answered[edge].is_empty());

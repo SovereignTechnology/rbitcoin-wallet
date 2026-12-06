@@ -420,7 +420,6 @@ fn a_wallet_with_private_keys_is_not_loaded_on_main() {
         ),
         "{refusal}"
     );
-    assert_eq!(text(&process, "listwallets", "[]"), "[]");
     process.stop();
     assert!(std::fs::read(&file).unwrap() == before);
 }

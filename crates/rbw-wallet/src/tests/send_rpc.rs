@@ -11,7 +11,7 @@ use rbw_psbt::{PartiallySignedTransaction, decode_base64_psbt};
 
 use super::spend_rpc::{
     FALLBACK, assert_fee_amount, fee_at, fee_of, foreign_address, fund, receive, rich, sent,
-    value_to, wallet_with,
+    value_to, wallet_with, wallet_with_made,
 };
 use super::{
     COIN, Fixture, NOW, at, done, js, json, len, new_address, refused, script_of, st, string,
@@ -489,6 +489,9 @@ fn sendmany() {
         refused(&process, "sendmany", r#"["", {}]"#),
         "-6: Transaction must have at least one recipient"
     );
+    // The change of the first is confirmed: a coin of an unconfirmed parent with a lower rate makes the wallet pay for
+    // the parent too (core:src/wallet/spend.cpp:512-516, :788-800), and the fee is then above the rate.
+    confirm(&fixture);
     let verbose = done(
         &process,
         "sendmany",
@@ -948,7 +951,16 @@ fn fallback_fee() {
         (vec![("-fallbackfee", "0.01000001")], true),
     ] {
         let fixture = Fixture::new();
-        let process = wallet_with(&fixture, &options);
+        let (process, made) = wallet_with_made(&fixture, &options);
+        // Core warns of the option for each wallet it makes or loads (core:src/wallet/wallet.cpp:3059-3067), among the
+        // wallet's warnings.
+        let warned = json(&made).contains("-fallbackfee is set very high! This is the transaction fee you may pay when fee estimates are not available.");
+        assert_eq!(
+            warned,
+            options == [("-fallbackfee", "0.01000001")],
+            "{}",
+            json(&made)
+        );
         fund(&fixture, &process, &[20 * COIN, 20 * COIN]);
         let to = foreign_address(9);
         let raw = encode_hex_tx(&crate::played::tx(&[], &[(COIN, foreign(9))]));
@@ -980,15 +992,6 @@ fn fallback_fee() {
                 );
             }
         }
-        // Core warns of the option for each wallet it makes or loads (core:src/wallet/wallet.cpp:3059-3067): a wallet that
-        // is made has it among its warnings. A second one is made, after the calls that name none.
-        let second = json(&done(&process, "createwallet", r#"["second"]"#));
-        let warned = second.contains("-fallbackfee is set very high! This is the transaction fee you may pay when fee estimates are not available.");
-        assert_eq!(
-            warned,
-            options == [("-fallbackfee", "0.01000001")],
-            "{second}"
-        );
     }
 }
 

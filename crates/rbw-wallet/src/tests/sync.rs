@@ -172,7 +172,10 @@ fn touches_what_is_ours() {
     // A spend of the wallet's coin that the wallet never heard of: its removal changes nothing, as in Core's
     // `transactionRemovedFromMempool`, which looks at the transaction and at the wallet's spends of its inputs only.
     assert!(!wallet.touches(&spend(&coinbase, COIN, &foreign(1))));
-    assert!(wallet.touches(&tx(&[OutPoint::default()], &[(1, script)])));
+    // Core records no spend for a coinbase (core:src/wallet/wallet.cpp:843-844): a transaction whose input is the null
+    // outpoint, as a coinbase's is, touches nothing, even one that pays the wallet. The wallet's own one does.
+    assert!(!wallet.touches(&tx(&[OutPoint::default()], &[(1, script)])));
+    assert!(wallet.touches(&coinbase));
 }
 
 #[test]

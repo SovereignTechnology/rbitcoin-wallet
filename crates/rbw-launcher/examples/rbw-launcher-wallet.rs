@@ -62,8 +62,9 @@ impl Played {
         if self.name() == "warned" {
             self.setup.launcher.warning("The played wallet is warned.");
         }
-        let updated = self.setup.launcher.opened(load_on_startup);
+        // Logged before the launcher is told, as walletd logs `Wallet completed loading` before its answer.
         log_line("all", Level::Info, "played: opened");
+        let updated = self.setup.launcher.opened(load_on_startup);
         format!(r#"{{"name":"{}","updated":{updated}}}"#, self.name()).into_bytes()
     }
 
