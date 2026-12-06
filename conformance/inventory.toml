@@ -2066,8 +2066,8 @@ upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = false
 status = "skip"
-reason = "not-yet"
-gate = "M1"
+reason = "node-gap"
+note = "restarts its node with a higher `-minrelaytxfee` to empty the mempool; the node reloads its saved mempool without re-checking it (spec/11 U10, lab of 2026-12-06)"
 
 [[test]]
 name = "wallet_address_types.py"
@@ -2339,6 +2339,7 @@ reason = "not-yet"
 gate = "M1"
 nodepin_needs = "starts its nodes with `-maxfeerate`, an option added after 32.1 (`Invalid parameter` on 32.1)"
 needs = "wallet encryption"
+note = "blocked for now by a node gap: it reads `getnetworkinfo.relayfee` as its fee rate after starting its nodes with `-minrelaytxfee=0.00001000`; the node prints its built-in 0.1 sat/vB there (spec/11 U8). The rest of the script is not yet reached (lab of 2026-12-06)"
 
 [[test]]
 name = "wallet_gethdkeys.py"
@@ -2452,8 +2453,8 @@ upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = false
 status = "skip"
-reason = "not-yet"
-gate = "M1"
+reason = "node-dialect"
+note = "its `test_cant_read_block` moves `blocks/blk00000.dat`, a Core storage file the node does not have; the sections before it pass (lab of 2026-12-06)"
 
 [[test]]
 name = "wallet_listtransactions.py"
@@ -2548,8 +2549,8 @@ upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = true
 status = "skip"
-reason = "not-yet"
-gate = "M1"
+reason = "node-dialect"
+note = "its `test_coinbase_automatic_abandon_during_startup` copies Core's `chainstate` directory, which the node does not have; the sections before it pass (lab of 2026-12-06)"
 
 [[test]]
 name = "wallet_rescan_unconfirmed.py"
@@ -2566,8 +2567,8 @@ upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = true
 status = "skip"
-reason = "not-yet"
-gate = "M1"
+reason = "node-gap"
+note = "waits for the wallet's resend to be announced to a new peer; the node announces nothing when a transaction it already holds is sent again (spec/11 U9, lab of 2026-12-06)"
 
 [[test]]
 name = "wallet_send.py"
