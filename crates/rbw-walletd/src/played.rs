@@ -193,7 +193,9 @@ impl PlayedNode {
             }],
             ..Transaction::default()
         };
-        let time = 1_000_000 + 600 * made;
+        // After the birthday of any wallet a test makes: a wallet does not look into a block from before it
+        // (`core:src/wallet/wallet.cpp:1582-1584`), and one at 1_000_000 hid every payment of the tests.
+        let time = 2_000_000_000 + 600 * made;
         let mut header = [0u8; 80];
         header[..4].copy_from_slice(&1u32.to_le_bytes());
         if let Some(prev) = &prev {
