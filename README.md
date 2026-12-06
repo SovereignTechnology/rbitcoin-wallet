@@ -14,9 +14,10 @@ client, like Bitcoin Core's `bitcoind` with its wallet, plus a Rust desktop GUI 
 >   Core's wallet tests do not pass yet. Its keys, wallet files and transactions may be wrong in ways that lose funds,
 >   and a wallet file it writes may damage a wallet Bitcoin Core opens. Use regtest or signet only, with keys and
 >   coins you can afford to lose.
-> - **Mainnet is not blocked yet.** The specification requires a compiled-in refusal of private keys on mainnet
->   until milestone M3 ([`spec/06-security.md`](spec/06-security.md) SE-082). Until that refusal is built, nothing in
->   the code stops mainnet use: do not run it on mainnet.
+> - **No private keys on mainnet.** Until milestone M3 the wallet refuses, by a rule compiled in, to create, import
+>   or load private keys on mainnet ([`spec/06-security.md`](spec/06-security.md) SE-082): a wallet file that holds
+>   keys, Bitcoin Core's included, is not opened there and is left as it was. Only watch-only wallets open on
+>   mainnet, and they are as unreviewed as the rest: do not rely on them.
 > - **No warranty.** It is provided "as is", without warranty of any kind, as both licenses below state.
 
 **Status: milestone M1 (regtest and signet hot wallet) is being built.** The build order is in

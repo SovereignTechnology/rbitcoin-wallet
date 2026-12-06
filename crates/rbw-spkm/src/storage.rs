@@ -58,7 +58,7 @@ pub trait WalletStorage {
 
     /// Whether a private key may come into the wallet. **In M1 not on `main`** (`spec/10` M1): every function that adds one
     /// asks here, and answers [`SpkmError::PrivateKeysRefused`]. A wallet asks [`private_keys_refused`] earlier, to give the
-    /// caller its text before anything is done. A key that a file already holds is loaded, and is not added.
+    /// caller its text before anything is done. A file that holds a key is not opened on such a chain at all (SE-082).
     fn private_keys_allowed(&self) -> bool {
         !private_keys_refused(self.params())
     }
@@ -71,7 +71,8 @@ pub trait WalletStorage {
     fn notify_first_key_time_changed(&self, _manager: DescriptorId, _birth_time: i64) {}
 }
 
-/// Whether creating and importing private keys is refused on this chain: on `main`, in M1 (`spec/10` M1).
+/// Whether private keys are refused on this chain: on `main` until M3 (`spec/06` SE-082, `spec/10` M1). They are not created,
+/// imported or loaded; the wallet refuses a file that holds some before it writes to it.
 pub fn private_keys_refused(chain: &AddressParams) -> bool {
     *chain == params::MAIN
 }

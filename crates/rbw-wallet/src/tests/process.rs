@@ -387,6 +387,44 @@ fn no_private_keys_on_main() {
     process.stop();
 }
 
+/// `spec/06` SE-082: a wallet file that holds a private key is not loaded on the main chain, and is left as it was.
+#[test]
+fn a_wallet_with_private_keys_is_not_loaded_on_main() {
+    // Made on regtest, with a key whose descriptor names no chain.
+    let made = Fixture::new();
+    let process = made.process();
+    done(&process, "createwallet", r#"["w",false,true]"#);
+    let private = super::with_checksum(&format!(
+        "pkh({})",
+        key_io::encode_secret(&key(5), &params::REGTEST).expose()
+    ));
+    let result = done(
+        &process,
+        "importdescriptors",
+        &format!(r#"[[{{"desc":"{private}","timestamp":"now"}}]]"#),
+    );
+    assert_eq!(js(&result, "0.success"), "true");
+    done(&process, "unloadwallet", r#"["w"]"#);
+    process.stop();
+
+    let main = Fixture::on(&params::MAIN);
+    let file = main.dir.path().join("w").join("wallet.dat");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::copy(made.dir.path().join("w").join("wallet.dat"), &file).unwrap();
+    let before = std::fs::read(&file).unwrap();
+    let process = main.process();
+    let refusal = refused(&process, "loadwallet", r#"["w"]"#);
+    assert!(
+        refusal.contains(
+            "The wallet holds private keys, and this experimental version opens none on the main chain."
+        ),
+        "{refusal}"
+    );
+    assert_eq!(text(&process, "listwallets", "[]"), "[]");
+    process.stop();
+    assert!(std::fs::read(&file).unwrap() == before);
+}
+
 /// SE-001: what the log is given as public has none of what is secret.
 #[test]
 fn the_log_has_no_secrets() {

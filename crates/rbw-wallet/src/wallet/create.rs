@@ -129,6 +129,9 @@ fn creation_failed(text: String) -> Failure {
     refused(Status::Create, format!("Wallet creation failed. {text}"))
 }
 
+/// Why a wallet with private keys is not loaded on the main chain (`spec/06` SE-082).
+pub(crate) const MAIN_KEYS_REFUSED: &str = "The wallet holds private keys, and this experimental version opens none on the main chain. A watch-only wallet can be loaded.";
+
 fn load_failed(text: impl Into<String>) -> Failure {
     refused(Status::Load, text)
 }
@@ -472,7 +475,10 @@ impl Wallet {
             let mut guard = wallet.lock();
             let (st, state) = guard.split();
             let wallet_file = st.database().file_name();
-            let result = state.populate_from_db(st)?;
+            let result = state.populate_from_db(st).map_err(|error| match error {
+                WalletError::PrivateKeysRefused => load_failed(MAIN_KEYS_REFUSED),
+                error => error.into(),
+            })?;
             match result.message(&wallet_file, client_name) {
                 Some(LoadMessage::Warning(text)) => warnings.push(text),
                 Some(LoadMessage::Error(text)) => return Err(load_failed(text)),
@@ -700,6 +706,15 @@ impl State {
             Ok(loaded) => loaded,
             Err(result) => return Ok(result),
         };
+        // `spec/06` SE-082: on the main chain a wallet that holds private keys is not opened, whoever made it. So far the file
+        // was only read; what follows may write to it.
+        if rbw_spkm::private_keys_refused(st.params)
+            && loaded.descriptors.values().any(|descriptor| {
+                !descriptor.keys.is_empty() || !descriptor.crypted_keys.is_empty()
+            })
+        {
+            return Err(WalletError::PrivateKeysRefused);
+        }
         for tx in loaded.txs.values_mut() {
             update_stored_state(tx, st.chain.as_ref())?;
         }
