@@ -76,13 +76,20 @@ impl State {
     }
 
     /// Whether the mempool's removal of a transaction can change the wallet: it has the transaction, or one that spends the same
-    /// output. `transactionRemovedFromMempool` does nothing for another.
+    /// output, or the transaction is the TRUC child it noted for one of its own (`truc_child_in_mempool`, which the removal
+    /// clears also for a child of somebody else's: `core:src/wallet/wallet.cpp:1550-1566`). `transactionRemovedFromMempool`
+    /// does nothing for another.
     pub fn touches(&self, tx: &Transaction) -> bool {
-        self.txs.contains_key(&tx.txid())
-            || tx
-                .inputs
-                .iter()
-                .any(|input| self.tx_spends.contains_key(&input.prevout))
+        let txid = tx.txid();
+        self.txs.contains_key(&txid)
+            || tx.inputs.iter().any(|input| {
+                self.tx_spends.contains_key(&input.prevout)
+                    || (tx.version == super::TRUC_VERSION
+                        && self
+                            .txs
+                            .get(&input.prevout.txid)
+                            .is_some_and(|parent| parent.truc_child_in_mempool == Some(txid)))
+            })
     }
 
     /// The transactions by their position in the list: `wtxOrdered`.

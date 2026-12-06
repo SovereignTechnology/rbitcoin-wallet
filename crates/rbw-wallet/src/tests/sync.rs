@@ -13,6 +13,7 @@ use super::{
 use crate::chain::{RemovalReason, TxBroadcast};
 use crate::played::{foreign, out, tx};
 use crate::process::Process;
+use crate::wallet::TRUC_VERSION;
 
 /// A coinbase of 50 coins to a new address, mature.
 fn coin(fixture: &Fixture, process: &Process) -> Transaction {
@@ -174,8 +175,34 @@ fn touches_what_is_ours() {
     assert!(!wallet.touches(&spend(&coinbase, COIN, &foreign(1))));
     // Core records no spend for a coinbase (core:src/wallet/wallet.cpp:843-844): a transaction whose input is the null
     // outpoint, as a coinbase's is, touches nothing, even one that pays the wallet. The wallet's own one does.
-    assert!(!wallet.touches(&tx(&[OutPoint::default()], &[(1, script)])));
+    assert!(!wallet.touches(&tx(&[OutPoint::default()], &[(1, script.clone())])));
     assert!(wallet.touches(&coinbase));
+    drop(wallet);
+
+    // A TRUC child of somebody else's that spends an output of an unconfirmed transaction of the wallet: once the wallet
+    // noted it as the parent's child, its removal frees the parent again, so it is told of it (Core's `wallet_v3_txs.py`,
+    // `v3_conflict_removed_from_mempool`).
+    let payment = tx(
+        &[OutPoint {
+            txid: Txid([2; 32]),
+            index: 0,
+        }],
+        &[(COIN, script), (COIN, foreign(2))],
+    );
+    let mut child = tx(
+        &[OutPoint {
+            txid: payment.txid(),
+            index: 1,
+        }],
+        &[(1, foreign(3))],
+    );
+    child.version = TRUC_VERSION;
+    fixture.chain.add_to_mempool(&payment);
+    fixture.chain.deliver();
+    assert!(!process.wallet().unwrap().touches(&child));
+    fixture.chain.add_to_mempool(&child);
+    fixture.chain.deliver();
+    assert!(process.wallet().unwrap().touches(&child));
 }
 
 #[test]
