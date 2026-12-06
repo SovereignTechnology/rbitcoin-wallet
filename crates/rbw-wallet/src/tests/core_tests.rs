@@ -411,6 +411,11 @@ fn wallet_load_descriptors() {
         let wallet = mock_wallet_on(&chain, &host, &params::MAIN);
         wallet.lock_and(|st, state| {
             let mut batch = st.batch().unwrap();
+            // Core's test writes no flags; a file without them is refused here (spec/05 WF-121), so it is a descriptor
+            // wallet's.
+            batch
+                .write_wallet_flags(WalletFlags::new(WalletFlags::DESCRIPTORS).unwrap())
+                .unwrap();
             let value = WalletDescriptor {
                 descriptor: rbw_keys::SecretBytes::new(text.as_bytes().to_vec()),
                 creation_time: 0,

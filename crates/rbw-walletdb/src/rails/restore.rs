@@ -82,7 +82,9 @@ pub struct Restored {
 pub fn restore_file(backup: &Path, dir: &Path, rails: &Rails) -> Result<Restored, DatabaseError> {
     let made = !check_restore(backup, dir)?;
     let journal = dir.join(JOURNAL_FILE);
-    if !missing(&journal) {
+    // A directory that is still to be made holds no journal; asked through a part of the way that is a file, the
+    // journal would seem to be there, and Core's error is the one of making the directory.
+    if !made && !missing(&journal) {
         return Err(rail(
             Rail::Journal,
             format!("{} is there without a wallet", path_text(&journal)),

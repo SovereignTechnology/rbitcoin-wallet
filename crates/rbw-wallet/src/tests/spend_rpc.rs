@@ -85,6 +85,20 @@ pub(super) fn fee_at(tx: &Transaction, rate: i64) -> i64 {
     rbw_coinselect::FeeRate::from_sat_per_kvb(rate).fee(size)
 }
 
+/// `assert_fee_amount` (`core:test/functional/test_framework/util.py:60-69`): the fee is at least the one of the rate, and the
+/// wallet's estimate of the size may be two bytes over, as a signature is sized before it is ground.
+#[track_caller]
+pub(super) fn assert_fee_amount(fee: i64, tx: &Transaction, rate: i64) {
+    let size = int(virtual_size_of(tx));
+    let rate = rbw_coinselect::FeeRate::from_sat_per_kvb(rate);
+    assert!(fee >= rate.fee(size), "fee {fee} below {}", rate.fee(size));
+    assert!(
+        fee <= rate.fee(size + 2),
+        "fee {fee} above {}",
+        rate.fee(size + 2)
+    );
+}
+
 /// The fee of a transaction of the wallet's, from `gettransaction`.
 pub(super) fn fee_of(process: &Process, txid: &str) -> i64 {
     let fee = js(
@@ -114,7 +128,7 @@ fn sendtoaddress() {
     let tx = sent(&fixture, &txid);
     assert_eq!(tx.outputs.len(), 2);
     assert_eq!(value_to(&tx, &foreign(9)), Some(10 * COIN));
-    assert_eq!(fee_of(&process, &txid), fee_at(&tx, 20_000));
+    assert_fee_amount(fee_of(&process, &txid), &tx, 20_000);
     // The wallet's default is to signal replaceability, and the lock time is against fee sniping.
     assert_eq!(tx.inputs[0].sequence, 0xffff_fffd);
     let height = u32::try_from(fixture.chain.tip().1).unwrap();
@@ -277,7 +291,7 @@ fn a_transaction_that_is_not_taken_is_kept() {
         }
         config
     };
-    done(&process, "unloadwallet", "[]");
+    done(&process, "unloadwallet", r#"["w"]"#);
     let process = fixture.process_with(config());
     done(&process, "loadwallet", r#"["w"]"#);
     let txid = string(&process, "sendtoaddress", &format!("[{to:?}, 0.5]"));

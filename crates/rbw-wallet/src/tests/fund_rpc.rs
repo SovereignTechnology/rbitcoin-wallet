@@ -124,7 +124,8 @@ fn fundrawtransaction() {
     for (params, text) in [
         (
             format!("[{four:?}, true]"),
-            "-3: JSON value of type bool is not of expected type object",
+            // core:test/functional/wallet_fundrawtransaction.py:298 matches the end of this.
+            "-3: Wrong type passed:\n{\n    \"Position 2 (options)\": \"JSON value of type bool is not of expected type object\"\n}",
         ),
         (
             arguments(&four, r#""foo": "bar""#),
@@ -1077,7 +1078,10 @@ fn unconfirmed_relatives() {
     let rate = wallet.fee(&child) / virtual_size_of(&child);
     assert!(rate >= TARGET);
 
-    // A cluster that is too large to say (`core:src/wallet/spend.cpp:796`).
+    // A cluster that is too large to say. The bump fees of each coin are asked first, for every coin, and come back as
+    // none: `AvailableCoins` takes one with `at()` (core:src/wallet/spend.cpp:516, core:src/node/mini_miner.cpp:311), and
+    // the call ends with what the exception says. The text of `:796` would need the larger question to work and the
+    // smaller one to fail.
     let wallet = Unconfirmed::new(1);
     wallet.send(true, 100, 1);
     wallet
@@ -1089,10 +1093,7 @@ fn unconfirmed_relatives() {
         "sendtoaddress",
         &format!("[{to:?}, 0.5, null, null, null, null, null, null, null, {TARGET}]"),
     );
-    assert_eq!(
-        error,
-        "-6: Failed to calculate bump fees, because unconfirmed UTXOs depend on an enormous cluster of unconfirmed transactions."
-    );
+    assert_eq!(error, "-1: map::at");
 }
 
 /// What somebody pays the wallet in a transaction of a version, not confirmed, with another output to [`foreign`] 3.
@@ -1198,7 +1199,8 @@ fn topology_of_truc() {
         refused(
             &process,
             "send",
-            &format!("[{{{to:?}: 10}}, null, null, null, {{\"version\": 3}}]")
+            // `version` is an argument of `send` of its own, and an option of `sendall` (core:src/wallet/rpc/spend.cpp:1241, :1349).
+            &format!("[{{{to:?}: 10}}, null, null, null, null, 3]")
         ),
         NOT_ENOUGH
     );
@@ -1230,14 +1232,15 @@ fn weights_of_truc() {
         ),
         own
     );
-    for weight in ["151", "400001"] {
+    // MIN_STANDARD_TX_NONWITNESS_SIZE is 65 (core:src/policy/policy.h:40, core:src/wallet/spend.cpp:1079).
+    for weight in ["259", "400001"] {
         assert_eq!(
             not_funded(
                 &process,
                 &bulk(2, 500),
                 &format!("\"max_tx_weight\": {weight}")
             ),
-            "-4: Maximum transaction weight must be between 152 and 400000"
+            "-4: Maximum transaction weight must be between 260 and 400000"
         );
     }
     let recipients = |count: u8| -> String {

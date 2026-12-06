@@ -102,7 +102,13 @@ fn create_unload_load() {
         format!(r#"{{"{address}":{{"purpose":"receive"}}}}"#)
     );
     let again = done(&process, "getwalletinfo", "[]");
-    assert_eq!(json(&again), json(&info));
+    // A wallet that is loaded has its keypool topped up (core:src/wallet/wallet.cpp:3218-3219): the key handed out is
+    // replaced.
+    assert_eq!(js(&again, "keypoolsize"), "40");
+    assert_eq!(
+        json(&again),
+        json(&info).replace(r#""keypoolsize":39"#, r#""keypoolsize":40"#)
+    );
     process.stop();
     process.stop();
 

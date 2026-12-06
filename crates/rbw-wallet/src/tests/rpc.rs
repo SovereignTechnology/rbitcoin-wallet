@@ -118,6 +118,11 @@ fn addresses_and_labels() {
 
     assert_eq!(
         refused(&process, "getaddressinfo", r#"["x"]"#),
+        // "x" is Base58 without a checksum (core:src/key_io.cpp:121-126).
+        "-5: Invalid checksum or length of Base58 address (P2PKH or P2SH)"
+    );
+    assert_eq!(
+        refused(&process, "getaddressinfo", r#"["0"]"#),
         "-5: Invalid or unsupported Segwit (Bech32) or Base58 encoding."
     );
     let script = foreign(9);
@@ -901,8 +906,9 @@ fn import_a_range() {
         ),
     );
     assert_eq!(st(&result, "0.error.message"), "next_index is out of range");
+    // Importing keeps a blank wallet blank (core:test/functional/wallet_blank.py:24-34).
     let info = done(&process, "getwalletinfo", "[]");
-    assert_eq!(js(&info, "blank"), "false");
+    assert_eq!(js(&info, "blank"), "true");
 
     let listed = done(&process, "listdescriptors", "[]");
     assert_eq!(keys(&listed), ["wallet_name", "descriptors"]);

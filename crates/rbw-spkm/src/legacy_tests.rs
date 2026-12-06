@@ -9,6 +9,7 @@ use rbw_keys::key::Key;
 use rbw_keys::params;
 use rbw_keys::pubkey::PubKey;
 use rbw_keys::script::Script;
+use rbw_keys::serialize::write_compact_size;
 use rbw_keys::solver::script_for_raw_pub_key;
 use rbw_walletdb::error::DbErrors;
 use rbw_walletdb::log::Log;
@@ -19,8 +20,10 @@ fn key(byte: u8, compressed: bool) -> Key {
     Key::from_slice(&[byte; 32], compressed).unwrap()
 }
 
+/// The bytes after their `CompactSize` length: an uncompressed key's DER is longer than one byte can say.
 fn compact(bytes: &[u8]) -> Vec<u8> {
-    let mut out = vec![u8::try_from(bytes.len()).unwrap()];
+    let mut out = Vec::new();
+    write_compact_size(&mut out, u64::try_from(bytes.len()).unwrap());
     out.extend_from_slice(bytes);
     out
 }

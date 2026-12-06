@@ -169,7 +169,9 @@ fn touches_what_is_ours() {
         &[(1, foreign(1))],
     );
     assert!(!wallet.touches(&nothing));
-    assert!(wallet.touches(&spend(&coinbase, COIN, &foreign(1))));
+    // A spend of the wallet's coin that the wallet never heard of: its removal changes nothing, as in Core's
+    // `transactionRemovedFromMempool`, which looks at the transaction and at the wallet's spends of its inputs only.
+    assert!(!wallet.touches(&spend(&coinbase, COIN, &foreign(1))));
     assert!(wallet.touches(&tx(&[OutPoint::default()], &[(1, script)])));
 }
 

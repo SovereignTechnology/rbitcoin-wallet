@@ -10,9 +10,12 @@ use rbw_keys::{OutPoint, Script, Transaction, Txid};
 use rbw_psbt::{PartiallySignedTransaction, decode_base64_psbt};
 
 use super::spend_rpc::{
-    FALLBACK, fee_at, fee_of, foreign_address, fund, receive, rich, sent, value_to, wallet_with,
+    FALLBACK, assert_fee_amount, fee_at, fee_of, foreign_address, fund, receive, rich, sent,
+    value_to, wallet_with,
 };
-use super::{COIN, Fixture, NOW, at, done, js, len, new_address, refused, script_of, st, string};
+use super::{
+    COIN, Fixture, NOW, at, done, js, json, len, new_address, refused, script_of, st, string,
+};
 use crate::chain::Chain;
 use crate::played::{foreign, out};
 use crate::policy::virtual_size_of;
@@ -148,19 +151,19 @@ fn fee_rates_of_send() {
         &process,
         ", \"conf_target\": 10, \"estimate_mode\": \"economical\"",
     );
-    assert_eq!(fee_of_made(&economical), fee_at(&economical, 10_000));
+    assert_fee_amount(fee_of_made(&economical), &economical, 10_000);
     let conservative = made(
         &process,
         ", \"conf_target\": 10, \"estimate_mode\": \"conservative\"",
     );
-    assert_eq!(fee_of_made(&conservative), fee_at(&conservative, 10_500));
+    assert_fee_amount(fee_of_made(&conservative), &conservative, 10_500);
     let to = foreign_address(9);
     let result = done(
         &process,
         "send",
         &format!("[{{{to:?}: 1}}, 10, \"economical\", null, {{\"add_to_wallet\": false}}]"),
     );
-    assert_eq!(fee_of_made(&hex(&result)), fee_at(&hex(&result), 10_000));
+    assert_fee_amount(fee_of_made(&hex(&result)), &hex(&result), 10_000);
 
     let too_low = |rate: &str| {
         format!(
@@ -491,10 +494,11 @@ fn sendmany() {
         "sendmany",
         &format!("[\"\", {{{one:?}: 1}}, null, \"a comment\", null, null, null, null, 25, true]"),
     );
-    assert_eq!(st(&verbose, "fee_reason"), "Fallback fee");
+    // A rate that is given is the user's (core:src/wallet/fees.cpp:40-48).
+    assert_eq!(st(&verbose, "fee_reason"), "User Specified Fee");
     let txid = st(&verbose, "txid");
     let tx = sent(&fixture, &txid);
-    assert_eq!(fee_of(&process, &txid), fee_at(&tx, 25_000));
+    assert_fee_amount(fee_of(&process, &txid), &tx, 25_000);
     let info = done(&process, "gettransaction", &format!("[{txid:?}]"));
     assert_eq!(st(&info, "comment"), "a comment");
 }
@@ -516,7 +520,7 @@ fn sendall() {
     let tx = sent(&fixture, &txid);
     assert_eq!((tx.inputs.len(), tx.outputs.len()), (2, 1));
     assert_eq!(tx.outputs[0].value + fee_of(&process, &txid), 21 * COIN);
-    assert_eq!(fee_of(&process, &txid), fee_at(&tx, 20_000));
+    assert_fee_amount(fee_of(&process, &txid), &tx, 20_000);
     assert_eq!(trusted(&process), 0);
     confirm(&fixture);
 
@@ -772,8 +776,11 @@ fn anti_fee_sniping() {
     let found = sweep("\"replaceable\": false");
     assert!(found <= height && found + 100 > height);
     assert_eq!(sweep("\"locktime\": 0"), 0);
+    // One final input among others, which signal replaceability as the wallet's default asks: with the final one alone,
+    // Core refuses the default (core:src/rpc/rawtransaction_util.cpp:181).
     let last = input(&unspent, 0).replace('}', ", \"sequence\": 4294967295}");
-    assert_eq!(sweep(&format!("\"inputs\": [{last}]")), 0);
+    let other = input(&unspent, 1);
+    assert_eq!(sweep(&format!("\"inputs\": [{last}, {other}]")), 0);
 }
 
 /// `core:test/functional/wallet_create_tx.py:53-86`.
@@ -973,12 +980,15 @@ fn fallback_fee() {
                 );
             }
         }
-        let warned = fixture
-            .launcher
-            .told()
-            .iter()
-            .any(|text| text.contains("-fallbackfee is set very high! This is the transaction fee you may pay when fee estimates are not available."));
-        assert_eq!(warned, options == [("-fallbackfee", "0.01000001")]);
+        // Core warns of the option for each wallet it makes or loads (core:src/wallet/wallet.cpp:3059-3067): a wallet that
+        // is made has it among its warnings. A second one is made, after the calls that name none.
+        let second = json(&done(&process, "createwallet", r#"["second"]"#));
+        let warned = second.contains("-fallbackfee is set very high! This is the transaction fee you may pay when fee estimates are not available.");
+        assert_eq!(
+            warned,
+            options == [("-fallbackfee", "0.01000001")],
+            "{second}"
+        );
     }
 }
 
@@ -1049,14 +1059,14 @@ fn version_of_transactions() {
     let mut versions = BTreeSet::new();
     versions.insert(made(&process, "").version);
     assert_eq!(versions, BTreeSet::from([2]));
-    assert_eq!(made(&process, ", \"version\": 3").version, 3);
+    // `version` is an argument of `send` of its own, after the options (core:src/wallet/rpc/spend.cpp:1241).
     let to = foreign_address(9);
+    let with_version = |version: u32| {
+        format!("[{{{to:?}: 1}}, null, null, null, {{\"add_to_wallet\": false}}, {version}]")
+    };
+    assert_eq!(hex(&done(&process, "send", &with_version(3))).version, 3);
     assert_eq!(
-        refused(
-            &process,
-            "send",
-            &format!("[{{{to:?}: 1}}, null, null, null, {{\"version\": 4}}]")
-        ),
+        refused(&process, "send", &with_version(4)),
         "-8: Invalid parameter, version out of range(1~3)"
     );
 }

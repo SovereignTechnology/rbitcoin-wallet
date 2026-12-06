@@ -334,7 +334,7 @@ mod tests {
             [
                 b"\x01\x02\x03\x04\x05\x06\x07\x08".as_slice(),
                 b"\0\0\0\x0fvalidateaddress",
-                b"\0\0\0\x06us\xffer",
+                b"\0\0\0\x05us\xffer",
                 b"\x01\0\0\0\x0b127.0.0.1:5",
                 b"\x01\0\0\0\0",
                 b"[\"a\"]",
@@ -360,7 +360,8 @@ mod tests {
             wallet: None,
             params: Vec::new(),
         };
-        for (id, call) in [(0, call()), (u64::MAX, bare)] {
+        // Id 0 is no call's: it is the interrupt.
+        for (id, call) in [(1, call()), (u64::MAX, bare)] {
             let frame = call_frame(id, &call).unwrap();
             assert_eq!(read_call(payload(&frame)).unwrap(), (id, call));
         }
@@ -402,7 +403,7 @@ mod tests {
     #[test]
     fn a_bad_tag_or_length_is_malformed() {
         let mut frame = call_frame(1, &call()).unwrap();
-        let peer_tag = 4 + 8 + 4 + 15 + 4 + 6;
+        let peer_tag = 4 + 8 + 4 + 15 + 4 + 5;
         assert_eq!(frame[peer_tag], 1);
         frame[peer_tag] = 2;
         assert!(matches!(read_call(&frame[4..]), Err(FrameError::Malformed)));
