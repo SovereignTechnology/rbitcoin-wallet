@@ -269,6 +269,8 @@ const SYNC: &str = "syncwithvalidationinterfacequeue";
 
 impl<C: WalletChain + Send + Sync + 'static> rbw_walletproc::Engine for Engine<C> {
     fn open(&self) -> Result<(), String> {
+        // A wallet of the startup is opened as the node starts too: it is attached once the node serves.
+        self.node.wait_until_serving();
         self.process.open()
     }
 

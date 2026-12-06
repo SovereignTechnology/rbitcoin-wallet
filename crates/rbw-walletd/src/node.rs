@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+use std::time::Duration;
 
 use rbw_chainlink::{
     self as link, BasicFilter, Broadcast, COINS_MAX, ENTRIES_MAX, FILTERS_MAX, QueryError,
@@ -109,6 +111,9 @@ impl<C> fmt::Debug for Node<C> {
     }
 }
 
+/// How often [`Node::wait_until_serving`] asks again.
+const NOT_SERVING_PAUSE: Duration = Duration::from_millis(100);
+
 fn away(error: &QueryError) -> ChainError {
     ChainError(error.to_string())
 }
@@ -153,6 +158,19 @@ impl<C: WalletChain + Send + Sync + 'static> Node<C> {
     /// Calls that take long end: `shutdownRequested` is true from now on.
     pub fn interrupt(&self) {
         self.stopping.store(true, Ordering::SeqCst);
+    }
+
+    /// Waits until the node serves, or the process is told to stop. Core loads its wallets once its chain is loaded
+    /// (`core:src/init.cpp:1885`, `:2003-2005`); a node that has not served since it started has no chain to attach a wallet
+    /// to yet (`spec/04-chain-sync.md` section 8), and a restarted node serves within its own start. Any other answer ends
+    /// the wait: the open that follows meets it.
+    pub fn wait_until_serving(&self) {
+        while !self.stopping.load(Ordering::SeqCst) {
+            match self.chain.state() {
+                Err(QueryError::NotServing) => thread::sleep(NOT_SERVING_PAUSE),
+                _ => return,
+            }
+        }
     }
 
     /// [`Follower::follow`] for a call.

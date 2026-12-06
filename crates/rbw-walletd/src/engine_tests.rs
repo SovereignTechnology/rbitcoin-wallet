@@ -253,6 +253,33 @@ fn the_calls_the_edge_makes_of_its_own() {
     wallet.engine.stop();
 }
 
+/// A wallet of the startup whose node has not served yet is opened once it serves, as Core opens its wallets once its
+/// chain is loaded (`core:src/init.cpp:1885`, `:2003-2005`).
+#[test]
+fn a_wallet_is_opened_once_the_node_serves() {
+    let dir = TempDir::new("walletd-wait").unwrap();
+    let node = PlayedNode::new(1);
+    let made = process(dir.path(), &node, &[]);
+    made.call("createwallet", r#"["w"]"#);
+    made.call("unloadwallet", r#"["w"]"#);
+    made.engine.stop();
+
+    node.lock().away = true;
+    let back = {
+        let node = Arc::clone(&node);
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            node.lock().away = false;
+        })
+    };
+    let again = process(dir.path(), &node, &[]);
+    again.engine.open().unwrap();
+    back.join().unwrap();
+    assert_eq!(again.said.take(), ["opened None"]);
+    assert_eq!(again.balances(), NOTHING);
+    again.engine.stop();
+}
+
 #[test]
 fn a_wallet_that_is_not_there_is_not_opened() {
     let dir = TempDir::new("walletd-none").unwrap();
