@@ -66,6 +66,11 @@ const MESSAGES: usize = 64;
 /// How long a process whose control channel has ended may take to exit before it is killed.
 const EXIT_AFTER_CLOSE: Duration = Duration::from_secs(10);
 
+/// How long a write to a wallet process's channel may wait for the process to read: a process can ask for answers
+/// as often as it likes (`log_sync`), and one that does not read them would otherwise fill its channel and hold the
+/// launcher's loop, which serves every process (`06` SE-024).
+const WRITE_AT_MOST: Duration = Duration::from_secs(10);
+
 /// Core's text about a setting that is no name (`core:src/wallet/load.cpp:80-83`).
 const INVALID_SETTING: &str = "Invalid value detected for '-wallet' or '-nowallet'. '-wallet' requires a string value, while '-nowallet' accepts only '1' to disable all wallets";
 
@@ -470,6 +475,11 @@ impl Wallets {
             );
         }
         let mut child = OwnChild::start(WALLETD, self.program.clone())?;
+        if let Err(error) = child.bound_writes(WRITE_AT_MOST) {
+            child.kill();
+            let reason = sys_error_string(&error);
+            return Err(format!("Unable to start {WALLETD}: {reason}").into_bytes());
+        }
         // The name is not in the line: what a wallet is called is the operator's.
         let line = format!("Started {WALLETD} (pid {}).", child.pid());
         context.log(Level::Info, line.as_bytes());
@@ -709,7 +719,12 @@ impl Wallets {
             }
             // Its lines before it are in `debug.log` already: a message is taken only after them (LA-214).
             (Message::LogSync { seq }, Stage::Configured { .. } | Stage::Open | Stage::Closed) => {
-                Ok(one.child.deliver(context, &Message::LogSynced { seq }))
+                let answered = one.child.deliver(context, &Message::LogSynced { seq });
+                if answered.is_err() {
+                    // A process that does not read its channel is not written to again (SE-024).
+                    one.child.kill();
+                }
+                Ok(answered)
             }
             (other, _) => Ok(Err(one.child.unexpected(&other))),
         }
@@ -850,8 +865,15 @@ impl Wallets {
                         continue;
                     }
                     (Message::LogSync { seq }, _) => {
-                        // One that does not get it is gone.
-                        let _ = one.child.deliver(context, &Message::LogSynced { seq });
+                        if one
+                            .child
+                            .deliver(context, &Message::LogSynced { seq })
+                            .is_err()
+                        {
+                            // As in `said` (SE-024).
+                            one.child.kill();
+                            break;
+                        }
                         continue;
                     }
                     // Its end is judged when it is stopped.

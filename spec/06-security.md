@@ -206,6 +206,12 @@ decision D22 there). This section defines the channel; the launcher's side is `0
   two candidates `07` §10b left open, and is the one of them that also serves a wallet process started while the
   others run. Verified by: the link tests of `rbw-ipc` (a missing, an extra and a second descriptor; frames that
   arrive in pieces and together); the spawn tests of the edge, of `rbw-util` and of the launcher.
+- **SE-024** **A wallet process cannot hold the launcher.** The launcher's loop serves every child, and a wallet
+  process can ask it for an answer as often as it likes (`log_sync`, `07` LA-214). A write to a wallet process's
+  channel MUST therefore be bounded in time: one the process does not take in 10 seconds fails as a broken channel
+  does, the process is taken as failed and killed, and the launcher goes on with the others. A process that runs as it should
+  reads its channel on a thread of its own and never leaves an answer unread that long. *Verified by:* review
+  (`rbw-launcher-core` `wallets.rs` `WRITE_AT_MOST`, `own_child.rs` `OwnChild::bound_writes`).
 - **SE-019** **Secrets.** A secret meant for a child (the value of a `SENSITIVE` option, `07` LA-027; the
   cookie's password) MUST reach it over the control channel and no other way: not argv, not the environment,
   not a file written for the child. In a message every credential is held in a type whose debug output is a

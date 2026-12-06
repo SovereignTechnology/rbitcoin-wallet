@@ -291,6 +291,12 @@ impl OwnChild {
         })
     }
 
+    /// Bounds each write to the child's channel: one that the child does not take in `at_most` fails, as a broken
+    /// channel does, instead of holding the launcher (`06` SE-024).
+    pub(crate) fn bound_writes(&self, at_most: Duration) -> io::Result<()> {
+        self.channel.set_write_timeout(Some(at_most))
+    }
+
     /// The child's process id, for the line that says it was started.
     pub(crate) fn pid(&self) -> u32 {
         self.child.id()
