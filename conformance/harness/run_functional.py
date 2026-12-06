@@ -250,13 +250,25 @@ def mask(text):
     return text
 
 
+# Per failed test directory, the masked tail of each node's debug.log: {test: {"node0": [lines]}}.
+NODE_TAILS = {}
+
+
 def keep_failure_log(log, out, limit_lines):
-    """The masked tail of a failed test's own log, kept under `out/failed/<its directory>`."""
+    """The masked tail of a failed test's own log, kept under `out/failed/<its directory>`, and that of each of its
+    nodes' `debug.log` without the edge's HTTP lines, which are most of it."""
     lines = log.read_text(encoding="utf-8", errors="replace").splitlines()[-limit_lines:]
     lines = [mask(line)[:400] for line in lines]
     dest = out / "failed" / log.parent.name
     dest.mkdir(parents=True, exist_ok=True)
     (dest / "test_framework.log.tail").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    nodes = {}
+    for debug in sorted(log.parent.glob("node*/regtest/debug.log")):
+        node = debug.parent.parent.name
+        kept = [line for line in debug.read_text(encoding="utf-8", errors="replace").splitlines() if "[http]" not in line]
+        nodes[node] = [mask(line)[:400] for line in kept[-limit_lines:]]
+        (dest / f"{node}.debug.log.tail").write_text("\n".join(nodes[node]) + "\n", encoding="utf-8")
+    NODE_TAILS[log.parent.name] = nodes
     return lines
 
 
@@ -355,6 +367,8 @@ def main():
     ap.add_argument("--emit", action="store_true", help="print the summary between marker lines")
     ap.add_argument("--emit-logs", type=int, default=0, metavar="N",
                     help="include the last N lines of each failed test's own log in the summary, masked")
+    ap.add_argument("--emit-node-logs", type=int, default=0, metavar="N",
+                    help="also the last N lines of each of its nodes' debug.log, masked, without HTTP lines")
     args = ap.parse_args()
 
     pins = inv.load_toml(inv.PINS)
@@ -502,6 +516,11 @@ def main():
 
     if args.emit_logs:
         summary["failure_logs"] = {name: lines[-args.emit_logs:] for name, lines in sorted(failure_logs.items())}
+    if args.emit_node_logs:
+        summary["node_logs"] = {
+            name: {node: lines[-args.emit_node_logs:] for node, lines in sorted(nodes.items())}
+            for name, nodes in sorted(NODE_TAILS.items())
+        }
 
     totals = {}
     for t in summary["tests"]:

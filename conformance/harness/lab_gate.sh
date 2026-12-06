@@ -135,7 +135,7 @@ rc=0
 python3 "${here}/run_functional.py" --tree v32_1 --tree-dir "${work}/tree-v32_1" --bindir "${bin}" \
     "${select[@]}" --client-name "${name}" \
     --client-name-file "${bin}/rbw-conformance-client-name" --no-wallet-file "${bin}/rbw-conformance-no-wallet" --prebuild-cache --out "${work}/out-${gate}" "${releases[@]}" \
-    --pass-arg=--v2transport --jobs "${jobs}" --timeout-factor 4 --label "${label}" --emit --emit-logs 60 \
+    --pass-arg=--v2transport --jobs "${jobs}" --timeout-factor 4 --label "${label}" --emit --emit-logs 60 --emit-node-logs 120 \
     --tmpdirprefix "${tests_dir}" || rc=$?
 # What one node's cached datadir takes, used and as its files say: the measure for SHM_PER_JOB_KIB.
 cache="${work}/out-${gate}/cache/node0"
