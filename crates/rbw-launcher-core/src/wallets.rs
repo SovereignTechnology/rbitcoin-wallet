@@ -609,7 +609,7 @@ impl Wallets {
         };
         let at_most = if gone { usize::MAX } else { MESSAGES };
         for _ in 0..at_most {
-            match one.child.read_ready() {
+            match one.child.read_ready(context) {
                 Ok(None) => break,
                 Ok(Some(message)) => {
                     if let Err(text) = self.said(context, edge, chain, one, message)? {
@@ -824,7 +824,7 @@ impl Wallets {
         let mut children = std::mem::take(&mut self.children);
         for one in &mut children {
             one.child.log_lines(context);
-            while let Ok(Some(message)) = one.child.read_ready() {
+            while let Ok(Some(message)) = one.child.read_ready(context) {
                 let load_on_startup = match (message, &one.stage) {
                     (Message::WalletTransaction { txid, block }, _) => {
                         self.notified(context, &one.name, &txid, block.as_ref());

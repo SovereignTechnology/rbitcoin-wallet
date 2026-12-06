@@ -1341,9 +1341,13 @@ and the table of messages. Here: what the launcher does with it, and in which or
   SHOULD write a line to `debug.log` as soon as it has read it, not at its loop's next look: Core writes a line
   before it acts on what the line says, and Core's tests read `debug.log` once, at once, after a reply
   (`core:test/functional/test_framework/test_node.py:612-642`, `timeout=0`). The reader of a child's stderr
-  wakes the loop for each line (`rbw-launcher-core` `own_child.rs`, `wait_for_any`). *Verified by:*
-  the edge's spawn tests (every line of every run is checked against the form); the launcher's spawn tests (step
-  S10 of `docs/m0-plan.md`).
+  wakes the loop for each line (`rbw-launcher-core` `own_child.rs`, `wait_for_any`). The launcher MUST NOT act on a
+  message from a child's channel before the lines the child wrote to its stderr before that message are in
+  `debug.log`: it takes the message, waits until the child's stderr pipe is empty while its reader is between two
+  reads, and writes the lines it queued (`own_child.rs`, `OwnChild::read`). Its own lines about a wallet that was
+  opened then follow the wallet's. *Verified by:* the edge's spawn tests (every line of every run is checked against
+  the form); the launcher's spawn tests (step S10 of `docs/m0-plan.md`); the edge test
+  `the_wallets_of_the_startup_are_opened_in_order_before_the_warmup_ends`.
 - **LA-215** **Signals and the launcher's children.** A child of the launcher's own cannot change what a signal
   does to it: the standard library has no call for that, and first-party code has no `unsafe` (`06` SE-050).
   SIGINT, SIGTERM, SIGHUP and SIGQUIT therefore end such a child at once; SIGPIPE alone is ignored, by the

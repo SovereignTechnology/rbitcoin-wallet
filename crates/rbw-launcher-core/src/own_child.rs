@@ -2,14 +2,15 @@
 //! section 10b, LA-209 to LA-216): the edge, `rbw-util` and `rbw-chain`. How a child is started, watched and stopped is
 //! here; what is said to it in between is the module [`edge`](crate::edge)'s.
 
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, Read, Write};
 use std::net::Shutdown;
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStderr, ExitStatus};
+use std::process::{Child, ExitStatus};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -20,6 +21,7 @@ use rbw_ipc::{
 };
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::io::Errno;
 
 use crate::exec;
 use crate::files::sys_error_string;
@@ -111,28 +113,65 @@ pub(crate) fn own_binary(args: &ArgsManager, option: &str, name: &str) -> Result
 }
 
 /// The thread `<name>-stderr`: every line of the child's standard error, without its line feed, to
-/// `lines`, until the pipe ends (LA-214), and after each a byte to `wake`, which the main loop waits on
+/// `lines`, until the pipe ends (LA-214), and after them a byte to `wake`, which the main loop waits on
 /// ([`wait_for_any`]). It never waits for the main thread: `wake` does not block, and when it is full a
-/// byte is waiting there already.
-fn read_lines(stderr: ChildStderr, lines: &Sender<Vec<u8>>, mut wake: UnixStream) {
-    let mut reader = BufReader::new(stderr);
+/// byte is waiting there already. It holds `relay` from the moment it takes bytes out of the pipe until their
+/// lines are queued, so that whoever holds `relay` and finds the pipe empty knows that every line written before
+/// is queued ([`OwnChild::read`]). `stderr` does not block.
+fn read_lines(stderr: &OwnedFd, relay: &Mutex<()>, lines: &Sender<Vec<u8>>, mut wake: UnixStream) {
+    let mut pending = Vec::new();
+    let mut chunk = vec![0_u8; 64 * 1024];
     loop {
-        let mut line = Vec::new();
-        match (&mut reader).take(MAX_LINE).read_until(b'\n', &mut line) {
-            Ok(0) => return,
-            Ok(_) => {
-                if line.last() == Some(&b'\n') {
-                    line.pop();
-                }
-                // A receiver that is gone (the launcher is stopping) still has the pipe read empty.
-                let _ = lines.send(line);
-                let _ = wake.write(&[0]);
-            }
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+        let mut fds = [PollFd::new(stderr, PollFlags::IN)];
+        match poll(&mut fds, None) {
+            Ok(_) | Err(Errno::INTR) => {}
             Err(_) => return,
+        }
+        let guard = relay.lock().unwrap_or_else(PoisonError::into_inner);
+        let ended = loop {
+            match rustix::io::read(stderr, &mut chunk) {
+                Ok(0) => break true,
+                Ok(got) => pending.extend_from_slice(&chunk[..got]),
+                Err(Errno::AGAIN) => break false,
+                Err(Errno::INTR) => {}
+                Err(_) => break true,
+            }
+        };
+        let mut queued = false;
+        while let Some(line) = take_line(&mut pending, ended) {
+            // A receiver that is gone (the launcher is stopping) still has the pipe read empty.
+            let _ = lines.send(line);
+            queued = true;
+        }
+        drop(guard);
+        if queued {
+            let _ = wake.write(&[0]);
+        }
+        if ended {
+            return;
         }
     }
 }
+
+/// The next line of `pending`, without its line feed: one of at most [`MAX_LINE`] bytes, the line feed counted, is
+/// cut there; what is left at the end of the pipe is a line of its own.
+fn take_line(pending: &mut Vec<u8>, ended: bool) -> Option<Vec<u8>> {
+    let most = usize::try_from(MAX_LINE).unwrap_or(usize::MAX);
+    match pending.iter().take(most).position(|byte| *byte == b'\n') {
+        Some(at) => {
+            let mut line: Vec<u8> = pending.drain(..=at).collect();
+            line.pop();
+            Some(line)
+        }
+        None if pending.len() >= most => Some(pending.drain(..most).collect()),
+        None if ended && !pending.is_empty() => Some(std::mem::take(pending)),
+        None => None,
+    }
+}
+
+/// How long a read waits at most for the thread `<name>-stderr` to empty the pipe ([`OwnChild::read`]): it does so
+/// at once unless it has ended, which only the pipe's end does.
+const SYNC_AT_MOST: Duration = Duration::from_millis(200);
 
 /// A child process and its control channel.
 #[derive(Debug)]
@@ -168,6 +207,9 @@ pub(crate) struct OwnChild {
     /// reads an end of file once the thread has ended, which a poll would report as ready on every turn.
     _waker: UnixStream,
     stderr: Option<JoinHandle<()>>,
+    /// The read end of the standard error pipe, to see whether bytes are left in it, and the lock the thread that
+    /// reads it holds while it queues their lines ([`read_lines`]).
+    relay: Option<(OwnedFd, Arc<Mutex<()>>)>,
 }
 
 impl OwnChild {
@@ -208,19 +250,25 @@ impl OwnChild {
                 return Err(failed("socket pair: ", &error));
             }
         };
+        let relay = Arc::new(Mutex::new(()));
         let thread = child.stderr.take().map(|stderr| {
-            std::thread::Builder::new()
+            let stderr = OwnedFd::from(stderr);
+            rustix::io::ioctl_fionbio(&stderr, true)?;
+            let seen = stderr.try_clone()?;
+            let held = Arc::clone(&relay);
+            let handle = std::thread::Builder::new()
                 .name(format!("{name}-stderr"))
-                .spawn(move || read_lines(stderr, &sender, wake))
+                .spawn(move || read_lines(&stderr, &held, &sender, wake))?;
+            io::Result::Ok((handle, seen))
         });
-        let stderr = match thread {
-            Some(Ok(handle)) => Some(handle),
+        let (stderr, relay) = match thread {
+            Some(Ok((handle, seen))) => (Some(handle), Some((seen, relay))),
             Some(Err(error)) => {
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(failed("cannot start a thread: ", &error));
             }
-            None => None,
+            None => (None, None),
         };
         Ok(OwnChild {
             name,
@@ -239,6 +287,7 @@ impl OwnChild {
             woken,
             _waker: waker,
             stderr,
+            relay,
         })
     }
 
@@ -336,14 +385,24 @@ impl OwnChild {
     }
 
     /// Reads one message for at most `timeout`; `None` when none came. A channel that cannot be read
-    /// any more is waited on for `timeout` all the same, so that this paces a loop.
-    pub(crate) fn read(&mut self, timeout: Duration) -> Result<Option<Message>, RecvError> {
+    /// any more is waited on for `timeout` all the same, so that this paces a loop. A message is given only once
+    /// the lines the child wrote to its standard error before it are in `debug.log`: Core writes its lines before it
+    /// acts, and the launcher's own lines about the message come after them.
+    pub(crate) fn read(
+        &mut self,
+        context: &mut StartContext<'_>,
+        timeout: Duration,
+    ) -> Result<Option<Message>, RecvError> {
         if !self.readable {
             std::thread::sleep(timeout);
             return Ok(None);
         }
         match self.reader.read_message(Some(timeout)) {
-            Ok(message) => Ok(Some(message)),
+            Ok(message) => {
+                self.sync_lines();
+                self.log_lines(context);
+                Ok(Some(message))
+            }
             Err(RecvError::TimedOut) => Ok(None),
             // A peer that exits with the launcher's bytes unread resets the socket: that is its end too.
             Err(RecvError::Io(error)) if peer_gone(&error) => {
@@ -357,11 +416,18 @@ impl OwnChild {
         }
     }
 
-    /// The next message that is there, without waiting for one.
-    pub(crate) fn read_ready(&mut self) -> Result<Option<Message>, RecvError> {
+    /// The next message that is there, without waiting for one; as [`OwnChild::read`], after the lines before it.
+    pub(crate) fn read_ready(
+        &mut self,
+        context: &mut StartContext<'_>,
+    ) -> Result<Option<Message>, RecvError> {
         let message = match self.reader.read_message(Some(Duration::ZERO)) {
-            Ok(message) => Ok(Some(message)),
-            Err(RecvError::TimedOut) if readable(&self.channel) => self.read(READ),
+            Ok(message) => {
+                self.sync_lines();
+                self.log_lines(context);
+                Ok(Some(message))
+            }
+            Err(RecvError::TimedOut) if readable(&self.channel) => self.read(context, READ),
             Err(RecvError::TimedOut) => Ok(None),
             Err(error) => {
                 self.readable = false;
@@ -370,6 +436,24 @@ impl OwnChild {
         };
         self.more = matches!(message, Ok(Some(_)));
         message
+    }
+
+    /// Waits until every line the child wrote to its standard error before now is queued: the pipe is empty while
+    /// the thread that reads it is between two reads ([`read_lines`]). Not longer than [`SYNC_AT_MOST`].
+    fn sync_lines(&self) {
+        let Some((pipe, relay)) = &self.relay else {
+            return;
+        };
+        let begun = Instant::now();
+        loop {
+            let guard = relay.lock().unwrap_or_else(PoisonError::into_inner);
+            let left = rustix::io::ioctl_fionread(pipe).unwrap_or(0);
+            drop(guard);
+            if left == 0 || begun.elapsed() >= SYNC_AT_MOST {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// Once the child is gone: its last lines, the reader thread joined.
@@ -494,7 +578,7 @@ impl OwnChild {
                     context.log(Level::Info, line.as_bytes());
                 }
                 // What the child says while it stops: a warning is logged, the rest is moot now.
-                if let Ok(Some(Message::Warning { text })) = self.read(ManagedNode::POLL) {
+                if let Ok(Some(Message::Warning { text })) = self.read(context, ManagedNode::POLL) {
                     context.log(Level::Warning, text.as_bytes());
                 }
             }
@@ -507,5 +591,33 @@ impl OwnChild {
             }
             _ => Ok(()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lines_are_cut_at_line_feeds_at_the_cap_and_at_the_end() {
+        let mut pending = b"one\ntwo\npart".to_vec();
+        assert_eq!(take_line(&mut pending, false), Some(b"one".to_vec()));
+        assert_eq!(take_line(&mut pending, false), Some(b"two".to_vec()));
+        // A line without its line feed waits for the rest, unless the pipe has ended.
+        assert_eq!(take_line(&mut pending, false), None);
+        assert_eq!(pending, b"part");
+        assert_eq!(take_line(&mut pending, true), Some(b"part".to_vec()));
+        assert_eq!(take_line(&mut pending, true), None);
+
+        let most = usize::try_from(MAX_LINE).unwrap();
+        let mut long = vec![b'x'; most + 3];
+        long.push(b'\n');
+        assert_eq!(take_line(&mut long, false), Some(vec![b'x'; most]));
+        assert_eq!(take_line(&mut long, false), Some(b"xxx".to_vec()));
+        // A line feed that is the last byte of the cap belongs to its line.
+        let mut exact = vec![b'y'; most - 1];
+        exact.extend_from_slice(b"\nz\n");
+        assert_eq!(take_line(&mut exact, false), Some(vec![b'y'; most - 1]));
+        assert_eq!(take_line(&mut exact, false), Some(b"z".to_vec()));
     }
 }

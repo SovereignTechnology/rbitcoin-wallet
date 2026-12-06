@@ -238,7 +238,7 @@ impl ManagedChildren {
             // Seen before the channel is read: what a child said before it exited, such as the edge's
             // `init_error`, is read before its end is judged.
             let gone = child.try_exit()?.is_some();
-            match child.read(ManagedNode::POLL) {
+            match child.read(context, ManagedNode::POLL) {
                 Ok(None) if gone => return Err(child.unexpected_end(context)),
                 Ok(Some(Message::StopRequested)) => bring_up.stop = true,
                 Ok(Some(Message::Warning { text })) => context.log(Level::Warning, text.as_bytes()),
@@ -438,7 +438,7 @@ impl ManagedChildren {
         context: &mut StartContext<'_>,
     ) -> Result<(), Vec<u8>> {
         for _ in 0..CHAIN_MESSAGES {
-            let command = match chain.read_ready() {
+            let command = match chain.read_ready(context) {
                 Ok(None) => return Ok(()),
                 Ok(Some(Message::ChainTip {
                     hash,
@@ -482,7 +482,7 @@ impl ManagedChildren {
         context: &mut StartContext<'_>,
     ) -> Result<bool, Vec<u8>> {
         loop {
-            match edge.read_ready() {
+            match edge.read_ready(context) {
                 Ok(None) => return Ok(true),
                 Ok(Some(Message::NodeServing)) => {
                     context.log(Level::Info, SERVING_LINE);
@@ -561,7 +561,7 @@ impl ManagedChildren {
                 }
             }
             Self::hear_chain(chain, &mut self.commands, hooks, context)?;
-            match util.read_ready() {
+            match util.read_ready(context) {
                 Ok(None) => {}
                 Ok(Some(Message::Warning { text })) => {
                     context.log(Level::Warning, text.as_bytes());
