@@ -135,7 +135,7 @@ pub fn usage_text<H: Hooks>(hooks: &H, args: &ArgsManager) -> Result<String, Arg
     let mut usage = format!("{client} daemon version {} bitcoind\n", hooks.version());
     if args.get_bool_arg_or("-version", false)? {
         let license = format!(
-            "Implements the bitcoind interface of Bitcoin Core {} in front of an rbitcoin node.\n\nThis is experimental software.\nDistributed under the MIT software license or the Apache License 2.0, see the accompanying files LICENSE-MIT and LICENSE-APACHE.\n",
+            "Implements the bitcoind interface of Bitcoin Core {} in front of an rbitcoin node.\n\nThis is experimental software, not part of Bitcoin Core or rbitcoin and not endorsed by their developers: do not use it with real funds.\nDistributed under the MIT software license or the Apache License 2.0, see the accompanying files LICENSE-MIT and LICENSE-APACHE.\n",
             hooks.core_version()
         );
         usage.push_str(&format_paragraph(&license, 79, 0));

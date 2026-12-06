@@ -97,7 +97,8 @@ fn the_version_text_has_cores_first_line_shape() {
              Implements the bitcoind interface of Bitcoin Core v32.1.0 in front of an\n\
              rbitcoin node.\n\
              \n\
-             This is experimental software.\n\
+             This is experimental software, not part of Bitcoin Core or rbitcoin and not\n\
+             endorsed by their developers: do not use it with real funds.\n\
              Distributed under the MIT software license or the Apache License 2.0, see the\n\
              accompanying files LICENSE-MIT and LICENSE-APACHE.\n"
         )

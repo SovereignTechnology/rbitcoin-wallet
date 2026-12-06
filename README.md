@@ -3,9 +3,25 @@
 A Rust wallet for the [rbitcoin](https://github.com/rbitcoin-org/rbitcoin) full node that looks, to every
 client, like Bitcoin Core's `bitcoind` with its wallet, plus a Rust desktop GUI with Bitcoin-Qt's features.
 
-**Status: specification, and the start of milestone M0.** There is no wallet code in this repository yet. Nothing here
-can hold funds. The build order is in [`docs/m0-plan.md`](docs/m0-plan.md); the Core tests the wallet must pass are
-tracked one by one in [`conformance/inventory.toml`](conformance/inventory.toml)
+> **Unofficial and experimental. Do not use it with real money.**
+>
+> - **Not Bitcoin Core.** This project is not part of Bitcoin Core and is not made, reviewed or endorsed by Bitcoin
+>   Core's developers. "Bitcoin Core", `bitcoind`, `bitcoin-cli` and Bitcoin-Qt are named only to say what it aims to
+>   be compatible with.
+> - **Not part of rbitcoin.** rbitcoin's developers do not make, review or endorse it; rbitcoin itself has no wallet
+>   and says it never will. This is an independent project that runs beside a stock, unpatched rbitcoin node.
+> - **Experimental.** It is unfinished, has had no release, no outside review and no audit, and most of Bitcoin
+>   Core's wallet tests do not pass yet. Its keys, wallet files and transactions may be wrong in ways that lose funds,
+>   and a wallet file it writes may damage a wallet Bitcoin Core opens. Use regtest or signet only, with keys and
+>   coins you can afford to lose.
+> - **Mainnet is not blocked yet.** The specification requires a compiled-in refusal of private keys on mainnet
+>   until milestone M3 ([`spec/06-security.md`](spec/06-security.md) SE-082). Until that refusal is built, nothing in
+>   the code stops mainnet use: do not run it on mainnet.
+> - **No warranty.** It is provided "as is", without warranty of any kind, as both licenses below state.
+
+**Status: milestone M1 (regtest and signet hot wallet) is being built.** The build order is in
+[`docs/m0-plan.md`](docs/m0-plan.md) and [`docs/m1-plan.md`](docs/m1-plan.md); the Core tests the wallet must pass
+are tracked one by one in [`conformance/inventory.toml`](conformance/inventory.toml)
 (`python3 conformance/tools/check_inventory.py --git <rbitcoin checkout>` prints the count that is green).
 
 The gate runs in a Kata VM, never on a workstation: `kata-run --net --cwd <checkout> -- bash tools/check.sh ci`.

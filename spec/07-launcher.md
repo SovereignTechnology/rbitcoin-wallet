@@ -117,7 +117,8 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
   for help (`core:src/bitcoind.cpp:148-160`). The product prints in that place, wrapped the same way, a text of
   its own (D2), which names the Core release whose `bitcoind` interface it implements and its own licences: the
   paragraph `Implements the bitcoind interface of Bitcoin Core v32.1.0 in front of an rbitcoin node.`, an empty
-  line, the line `This is experimental software.`, and the paragraph `Distributed under the MIT software license
+  line, the paragraph `This is experimental software, not part of Bitcoin Core or rbitcoin and not endorsed by their
+  developers: do not use it with real funds.` (`00-overview.md` §1, N9), and the paragraph `Distributed under the MIT software license
   or the Apache License 2.0, see the accompanying files LICENSE-MIT and LICENSE-APACHE.` The help text
   lists Core's options in Core's groups and order (the order of `OptionsCategory`, by name within a group;
   `core:src/common/args.cpp:720-810`, `core:src/common/args.h:53-75`), adds an `-rbw` group, and

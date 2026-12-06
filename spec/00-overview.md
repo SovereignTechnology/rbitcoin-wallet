@@ -11,6 +11,12 @@ A wallet for the rbitcoin full node, written in Rust, with two faces:
 
 The requirement that drives every document: software written against `bitcoind`'s wallet works unchanged.
 
+**Unofficial and experimental.** This is not Bitcoin Core and not part of rbitcoin. Neither project's developers
+make, review or endorse it; their names, and `bitcoind`, `bitcoin-cli` and Bitcoin-Qt, appear only to state what it is
+compatible with. Until a release passes M3's exit gate (`10-milestones.md`), including outside review, it is
+experimental: for regtest and signet with keys and coins one can afford to lose, never for real funds. Every
+document, binary and GUI surface that describes the project says so (N9, `08-gui.md` GU-108).
+
 ## 2. Why it has to be a separate project
 
 rbitcoin states that it will never contain a wallet:
@@ -55,6 +61,7 @@ its Electrum and Esplora listeners and its health listener.
 | N5 | Making node RPCs more Core-like than the node is | The envelope a client sees is Core's; the node's result and error values pass through byte for byte, apart from a closed rewrite list (`01-transport.md` TR-082 to TR-086). |
 | N6 | `gettxoutsetinfo` and anything else that needs a UTXO set | "No UTXO set and no descriptor scan" (`rbitcoin:docs/rpc.md:217`). |
 | N8 | Feature parity with Go wallets and nodes (Neutrino, neutrino-api, btcwallet/btcd) | Decided: not wanted, as long as G8 holds. joinmarket-ng's other backend, which talks to neutrino-api, keeps working against the node directly as it does today and is unaffected by this project. |
+| N9 | Presenting this project as Bitcoin Core, as part of rbitcoin, or as fit for real funds before M3 | It is neither project's, and it is experimental (§1). Compatibility with Core's interfaces, file formats and messages is the goal; Core's identity is not: where Bitcoin-Qt shows its own name, the GUI shows this project's (`08-gui.md` GU-108). |
 | N7 | Platforms other than Linux in the first releases | rbitcoin: "Linux is the supported IO target" (`rbitcoin:README.md:142`). Nothing in the design blocks others later; the sandbox is Linux-only. |
 
 ## 5. The compatibility tiers
@@ -98,6 +105,7 @@ supports begins. The first supported release is 0.10.0, when it ships (§7).
 | Process split: a network-facing edge with no wallet data, a wallet process that never listens or execs, a launcher that is the only process to exec | plan after adversarial review, approved | 2026-11-26 |
 | Milestone order: regtest/signet hot wallet first with mainnet keys refused, then mainnet watch-only, then mainnet keys | plan after review, approved | 2026-11-26 |
 | Descriptor wallets only; legacy RPC emulation and BDB migration late and optional | plan, approved | 2026-11-26 |
+| The project is unofficial and experimental, and its documentation says so plainly | The maintainer ("make sure that this wallet is not offical and should be treated as exprimental") | 2026-12-06 |
 | The name is `rbitcoin-wallet`, for good | The maintainer | 2026-11-26 |
 | License `MIT OR Apache-2.0` | The maintainer | 2026-11-26 |
 | The repository goes public after M1's exit gate | The maintainer | 2026-11-26 |

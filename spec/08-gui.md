@@ -89,6 +89,15 @@ Attached mode (D2) is the same picture without the launcher and the health route
   and PSBT creation; G2 encryption, sign and verify, PSBT operations, external signer, fee bumping, tray,
   notifications, URIs, autostart, translations and the remaining options and arguments. Each matrix row carries
   its milestone. *Verified by:* the milestone exit gates of `10-milestones.md`.
+- **GU-108** The GUI MUST NOT present itself as Bitcoin Core, Bitcoin-Qt or part of rbitcoin (`00-overview.md` §1,
+  N9). Where Qt shows `CLIENT_NAME` or its own icon (window title, `display.window_title`; About, `menu.about`;
+  splash; tray tooltip; the desktop entry and its icon), the GUI shows this project's name and icon. The About dialog
+  and the first-run intro MUST say that the GUI is unofficial and experimental, that neither project's developers make
+  or endorse it, and that it is not for real funds; until the mainnet-keys gate is lifted (`06` SE-082) the intro
+  says so on every start on mainnet. Texts Qt shows that a client or a user matches on (RPC errors, the scam warning
+  of the console) are kept as Qt's. *Verified by:* `simulator: identity-texts` (window title, About, intro, splash,
+  tray tooltip and desktop entry read for the notice and for the absence of "Bitcoin Core" as the application's own
+  name).
 
 ## 2. Matching Bitcoin-Qt on Linux
 
