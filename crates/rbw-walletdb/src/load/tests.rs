@@ -528,6 +528,15 @@ fn descriptor_keys() {
     both.put(&crypted);
     both.put(&mkey(1));
     both.corrupt("Wallet contains both unencrypted and encrypted keys");
+    // Also when the encrypted one is a record WF-040 refuses: Core's `wallet_descriptor.py` writes one with the value of an
+    // unencrypted key, which Core reads as an encrypted key and more.
+    let mixed = Wallet::with_descriptor(0);
+    mixed.put(&plain);
+    mixed.put(&mkey(1));
+    let longer: &dyn Fn(&mut Vec<u8>, &mut Vec<u8>) = &|_, v| v.push(0);
+    let (k, v) = changed(&crypted, longer);
+    mixed.raw(&k, &v);
+    mixed.corrupt("Wallet contains both unencrypted and encrypted keys");
     // Keys of a descriptor that is not there are not read, as in Core.
     let wallet = Wallet::new();
     wallet.put(&plain);

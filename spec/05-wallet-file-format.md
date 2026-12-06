@@ -750,7 +750,9 @@ Load (core:src/wallet/walletdb.cpp:840-905):
 - The encrypted key needs a valid pubkey (896). It is not decrypted at load.
 - Plain and encrypted keys in the same descriptor fail with `Wallet contains both unencrypted and encrypted keys`
   (core:src/wallet/scriptpubkeyman.cpp:857-859), and the load is `CORRUPT`
-  (test core:test/functional/wallet_descriptor.py:274-291).
+  (test core:test/functional/wallet_descriptor.py:274-291). The records count, not the keys read from them: a key
+  record that WF-040 refuses still makes the pair, as that test's encrypted key has an unencrypted key's value, which
+  Core reads and we refuse (core:src/wallet/walletdb.cpp:899-902).
 - Core creates one key record per descriptor id. The default wallet therefore holds the same master key 8 times
   (core:src/wallet/scriptpubkeyman.cpp:877-880; core:src/wallet/wallet.cpp:3650-3658).
 

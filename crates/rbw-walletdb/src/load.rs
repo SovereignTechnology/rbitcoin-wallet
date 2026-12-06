@@ -479,7 +479,9 @@ impl Loader<'_, '_> {
                 result = result.max(crypted_keys.result);
                 encrypted = crypted_keys.records;
 
-                if !descriptor.keys.is_empty() && !descriptor.crypted_keys.is_empty() {
+                // By the records there are, as Core has read both kinds when it looks
+                // (`core:src/wallet/walletdb.cpp:887-913`): a record that WF-040 refused still counts.
+                if plain > 0 && encrypted > 0 {
                     return Err(corrupt(
                         "Wallet contains both unencrypted and encrypted keys",
                     ));
