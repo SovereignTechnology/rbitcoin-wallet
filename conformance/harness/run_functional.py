@@ -125,8 +125,16 @@ def prepare_build_dir(out, group, tree_dir, config_text):
     return build
 
 
-def run_group(build, tokens, env, log_path, csv_path, args):
-    """One test_runner.py call. Returns its exit status and the wall time in seconds."""
+# A test's line when it failed: `  3/32 - wallet_basic.py failed (exit code 1), Duration: 10 s`, with arguments after the name
+# for some.
+FAILED_LINE = re.compile(r" - ([A-Za-z0-9_]+)\.py(?: [^,]*)? failed ")
+
+
+def run_group(build, tokens, env, log_path, csv_path, args, reap=None):
+    """One test_runner.py call. Returns its exit status and the wall time in seconds.
+
+    `reap` is given the names of the scripts that failed since its last call, at the next test's line: by then
+    `test_runner.py` has printed what it prints of a failed test's directory (core:test/functional/test_runner.py:663-690)."""
     cmd = [
         sys.executable,
         str(build / "test" / "functional" / "test_runner.py"),
@@ -142,12 +150,19 @@ def run_group(build, tokens, env, log_path, csv_path, args):
     with open(log_path, "w", encoding="utf-8", errors="replace") as log:
         proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, errors="replace", cwd=str(build))
+        failed = []
         for line in proc.stdout:
             log.write(line)
             # The runner prints one such line per finished test; the rest stays in the log file.
             if ", Duration:" in line or line.startswith(("ALL ", "Runtime:", "WARNING")):
                 plain = re.sub(r"\x1b\[[0-9;]*m", "", line.rstrip())
                 print("  " + plain.encode("ascii", "replace").decode(), flush=True)
+                if reap is not None and failed:
+                    reap(failed)
+                    failed = []
+                found = FAILED_LINE.search(plain)
+                if found:
+                    failed.append(found.group(1))
         status = proc.wait()
     return status, round(time.monotonic() - started, 1)
 
@@ -180,6 +195,8 @@ def prebuild_cache(build, tree_dir, env, out, args):
     with open(log_path, "w", encoding="utf-8", errors="replace") as log:
         status = subprocess.run(cmd, env=env, stdout=log, stderr=subprocess.STDOUT, cwd=str(build)).returncode
     seconds = round(time.monotonic() - started, 1)
+    # The tests' room is small on a tmpfs: what the build left there goes (its log is in `out`).
+    shutil.rmtree(Path(args.tmpdirprefix) / "cachebuild", ignore_errors=True)
     if status != 0 or not (cache / "node0").is_dir():
         print(f"== chain cache: NOT built (exit {status}, {seconds} s)", flush=True)
         print_log_tail(log_path, 80)
@@ -233,6 +250,16 @@ def mask(text):
     return text
 
 
+def keep_failure_log(log, out, limit_lines):
+    """The masked tail of a failed test's own log, kept under `out/failed/<its directory>`."""
+    lines = log.read_text(encoding="utf-8", errors="replace").splitlines()[-limit_lines:]
+    lines = [mask(line)[:400] for line in lines]
+    dest = out / "failed" / log.parent.name
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / "test_framework.log.tail").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return lines
+
+
 def keep_failure_logs(tmp_prefix, before, out, limit_lines):
     """Core's framework leaves the directory of a failed test behind. Keep the masked tail of its own log
     for the directories this call created, then remove them."""
@@ -241,16 +268,32 @@ def keep_failure_logs(tmp_prefix, before, out, limit_lines):
         if run_dir in before:
             continue
         for log in sorted(run_dir.glob("*/test_framework.log")):
-            test_dir = log.parent.name
-            if test_dir == "cache":
+            if log.parent.name == "cache":
                 continue
-            lines = log.read_text(encoding="utf-8", errors="replace").splitlines()[-limit_lines:]
-            lines = [mask(line)[:400] for line in lines]
-            dest = out / "failed" / test_dir
-            dest.mkdir(parents=True, exist_ok=True)
-            (dest / "test_framework.log.tail").write_text("\n".join(lines) + "\n", encoding="utf-8")
-            kept[test_dir] = lines
+            kept[log.parent.name] = keep_failure_log(log, out, limit_lines)
         shutil.rmtree(run_dir, ignore_errors=True)
+    return kept
+
+
+def reap_failed(names, tmp_prefix, before, binaries, out, limit_lines):
+    """What a failed test left while the others run: its daemons end, the tail of its log is kept, and its
+    directory goes. Its datadirs hold a copy of the cached chain each (240 MiB with rbitcoin's store), and on a
+    tmpfs the failures of one group filled 4 GiB (lab of 2026-12-06, pipeline 8761). A directory is taken only
+    once its log says the test failed: another run of the same script may still be going."""
+    kept = {}
+    for run_dir in sorted(Path(tmp_prefix).glob("test_runner_*")):
+        if run_dir in before:
+            continue
+        for name in names:
+            for test_dir in sorted(run_dir.glob(f"{name}_*")):
+                log = test_dir / "test_framework.log"
+                if not re.fullmatch(rf"{re.escape(name)}_\d+", test_dir.name) or not log.is_file():
+                    continue
+                if "Test failed." not in log.read_text(encoding="utf-8", errors="replace"):
+                    continue
+                kill_leftovers(binaries, str(test_dir) + "/")
+                kept[test_dir.name] = keep_failure_log(log, out, limit_lines)
+                shutil.rmtree(test_dir, ignore_errors=True)
     return kept
 
 
@@ -422,7 +465,12 @@ def main():
             csv_path = out / f"results-{group}.csv"
             log_path = out / f"runner-{group}.log"
             before = set(Path(args.tmpdirprefix).glob("test_runner_*"))
-            status, seconds = run_group(build, tokens, env, log_path, csv_path, args)
+            limit = max(args.emit_logs, 400)
+
+            def reap(names, before=before):
+                failure_logs.update(reap_failed(names, args.tmpdirprefix, before, binaries, out, limit))
+
+            status, seconds = run_group(build, tokens, env, log_path, csv_path, args, reap)
             results = read_results(csv_path)
             if not results:
                 print(f"  the runner exited {status} after {seconds} s without a result", flush=True)
@@ -430,7 +478,7 @@ def main():
             killed = kill_leftovers(binaries, args.tmpdirprefix)
             if killed:
                 print(f"  ended {killed} daemon(s) a failed test left running", flush=True)
-            failure_logs.update(keep_failure_logs(args.tmpdirprefix, before, out, max(args.emit_logs, 400)))
+            failure_logs.update(keep_failure_logs(args.tmpdirprefix, before, out, limit))
         summary["groups"][group] = {"runner_exit": status, "seconds": seconds, "missing": missing}
         for row in group_rows:
             result, entries = row_result(row, results)
