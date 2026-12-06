@@ -994,8 +994,15 @@ mod tests {
         theirs.write_all(b"\0\0").unwrap();
         assert!(ask(&mut broker, account(0)) == Reply::Line(b"{}".to_vec()));
         drop(theirs);
-        broker.turn();
-        assert!(broker.askers.is_empty());
+        // Let go once the broker has seen the hang-up, which a turn need not see at once (gate of 2026-12-06).
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !broker.askers.is_empty() {
+            assert!(Instant::now() < deadline, "a link that hung up is kept");
+            broker.turn();
+            let timeout = Timespec::try_from(broker.timeout(Duration::from_millis(25))).unwrap();
+            let mut fds = broker.descriptors();
+            let _ = poll(&mut fds, Some(&timeout));
+        }
     }
 
     #[test]
