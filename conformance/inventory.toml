@@ -2166,6 +2166,7 @@ reason = "not-yet"
 gate = "M1"
 nodepin_needs = "calls `fundrawtransaction` with the named parameter `lock_unspents`, which 32.1 does not know"
 needs = "its last section restarts every node with `-reindex`: the launcher must accept it and the wallet must rescan (07, option table)"
+note = "blocked for now by a node gap: node0 mines its own sends and the coinbase of the node's `generate` leaves out their fees (spec/11 U12, lab of 2026-12-06)"
 
 [[test]]
 name = "wallet_blank.py"
@@ -2212,8 +2213,8 @@ upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = false
 status = "skip"
-reason = "not-yet"
-gate = "M1"
+reason = "node-gap"
+note = "its last section invalidates eleven blocks and expects the deepest one's transaction to stay out of the mempool, as Core leaves it; the node puts it back (spec/11 U13). The sections before it pass (lab of 2026-12-06)"
 
 [[test]]
 name = "wallet_create_tx.py"
@@ -2531,8 +2532,8 @@ upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = false
 status = "skip"
-reason = "not-yet"
-gate = "M2"
+reason = "node-gap"
+note = "its last section reconsiders the orphaned block and expects the node back on the original tip; the node also clears the invalidated sibling fork and goes to the heavier one (spec/11 U14). The wallet's checks before it pass (lab of 2026-12-06)"
 
 [[test]]
 name = "wallet_reindex.py"
@@ -2708,5 +2709,5 @@ upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = true
 status = "skip"
-reason = "not-yet"
-gate = "M3"
+reason = "node-gap"
+note = "the node drops a TRUC child of a non-TRUC parent that a reorg brings back, which Core keeps (spec/11 U11); the sections before `test_coins_availability_reorg` pass (lab of 2026-12-06)"
