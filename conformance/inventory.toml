@@ -2186,6 +2186,7 @@ status = "skip"
 reason = "not-yet"
 gate = "M3"
 nodepin_needs = "error text names `-maxfeerate` (`New fee rate ... cannot be higher than -maxfeerate`); 32.1 words it with `-maxtxfee`"
+note = "blocked for now at `test_bumpfee_with_abandoned_descendant_succeeds` by a node gap: it restarts the node with a higher `-minrelaytxfee` to drop a child, and the node reloads its saved mempool unchecked (spec/11 U10, lab of 2026-12-06)"
 
 [[test]]
 name = "wallet_change_address.py"
@@ -2365,8 +2366,8 @@ upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = false
 status = "skip"
-reason = "not-yet"
-gate = "M3"
+reason = "node-dialect"
+note = "its restore of a backup deletes Core's `blocks` and `chainstate` directories to reset the node's chain; the node keeps its chain in `store/`. The sections before it pass (lab of 2026-12-06)"
 
 [[test]]
 name = "wallet_importdescriptors.py"
