@@ -25,6 +25,8 @@ here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "${here}/../.." && pwd)"
 jobs="$(nproc)"
 [[ "${jobs}" -gt 8 ]] && jobs=8
+# Room on /dev/shm for one job: its nodes' datadirs, copied from the cache, and their wallets.
+SHM_PER_JOB_KIB=$((1536 * 1024))
 
 # Whether a selected row has profile previous-releases: a gate runs its rows and those of the earlier gates.
 wants_releases() {
@@ -79,7 +81,10 @@ echo "filesystem of ${work}: $(stat -f -c %T "${work}")"
 # `createwallet` (lab of 2026-12-02). The tests get a local filesystem at a short path instead (unix socket paths under
 # the runner come within a few bytes of their 108-byte limit), in this order: a tmpfs mounted there, capped (the job
 # is root, but the agentrun guest's job may not mount: lab of 2026-12-06); /dev/shm behind a link of the same length,
-# when it has room (16 GiB: the guest's 4 GiB were full 7 s into a run of 8 jobs, lab of 2026-12-06, pipeline 8740);
+# with fewer jobs, one per SHM_PER_JOB_KIB of its room (the guest's 4 GiB were full 7 s into a run of 8 jobs as the
+# cached datadirs were copied, pipeline 8740: rbitcoin's store allocates its files ahead, and a copy fills them in;
+# on the shared disk instead the nodes took a median 20 s and up to 172 s to start, and four scripts timed out in
+# `generatetoaddress`, pipeline 8749);
 # and only when neither is there, the shared disk with the conformance build told to open wallets
 # on it (conformance/conformance-mode.toml CM-027), which this prints. The runner removes each group's test
 # directories once it has their logs, so the cap holds one group's worth.
@@ -100,11 +105,14 @@ fi
 if refused_fs "${tests_dir}"; then
     shm_kib="$( (df -k --output=avail /dev/shm 2>/dev/null || true) | tail -1 | tr -dc 0-9)"
     echo "/dev/shm: $(stat -f -c %T /dev/shm 2>/dev/null || echo missing), ${shm_kib:-0} KiB free"
-    if [[ "$(stat -f -c %T /dev/shm 2>/dev/null)" == tmpfs ]] && ((${shm_kib:-0} >= 16 * 1024 * 1024)) \
+    shm_jobs=$((${shm_kib:-0} / SHM_PER_JOB_KIB))
+    if [[ "$(stat -f -c %T /dev/shm 2>/dev/null)" == tmpfs ]] && ((shm_jobs >= 1)) \
         && [[ ! -e /tmp/s || -L /tmp/s ]]; then
         mkdir -p /dev/shm/rbw-f
         ln -sfn /dev/shm/rbw-f /tmp/s
         tests_dir=/tmp/s
+        ((shm_jobs < jobs)) && jobs="${shm_jobs}"
+        echo "/dev/shm for the tests: ${jobs} jobs"
     fi
 fi
 if refused_fs "${tests_dir}"; then
@@ -123,8 +131,15 @@ if [[ $# -gt 0 ]]; then
     case "${gate}" in M*) select+=(--wallet) ;; *) select+=(--no-wallet) ;; esac
     label="ours-named-on-v32_1"
 fi
+rc=0
 python3 "${here}/run_functional.py" --tree v32_1 --tree-dir "${work}/tree-v32_1" --bindir "${bin}" \
     "${select[@]}" --client-name "${name}" \
     --client-name-file "${bin}/rbw-conformance-client-name" --no-wallet-file "${bin}/rbw-conformance-no-wallet" --prebuild-cache --out "${work}/out-${gate}" "${releases[@]}" \
     --pass-arg=--v2transport --jobs "${jobs}" --timeout-factor 4 --label "${label}" --emit --emit-logs 60 \
-    --tmpdirprefix "${tests_dir}"
+    --tmpdirprefix "${tests_dir}" || rc=$?
+# What one node's cached datadir takes, used and as its files say: the measure for SHM_PER_JOB_KIB.
+cache="${work}/out-${gate}/cache/node0"
+if [[ -d "${cache}" ]]; then
+    echo "cached node0: $(du -sk "${cache}" | cut -f1) KiB used, $(du -sk --apparent-size "${cache}" | cut -f1) KiB apparent"
+fi
+exit "${rc}"
