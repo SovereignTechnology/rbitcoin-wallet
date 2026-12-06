@@ -1,7 +1,7 @@
 # The crates behind `rbw-walletdb`, the library that reads and writes wallet files, private keys among the records (spec/06
 # SE-061), checked by tools/check-deps.sh against `cargo tree -e normal -p rbw-walletdb`. They are those of
 # `deps/rbw-keys.allow` and of `deps/rbw-walletdir.allow`, and SQLite:
-#   libsqlite3-sys               SQLite 3.53.2 itself (C, vendored, compiled with `cc` in a build script with the flags
+#   libsqlite3-sys               SQLite 3.54.1 itself (C, vendored, compiled with `cc` in a build script with the flags
 #                                of tools/sqlite-flags.sh) and its raw interface. Build time only, linked into nothing:
 #                                cc, find-msvc-tools and shlex; pkg-config and vcpkg, which its default feature names,
 #                                which `rusqlite` leaves on, and which a bundled build does not call

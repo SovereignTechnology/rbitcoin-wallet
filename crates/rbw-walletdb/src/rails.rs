@@ -711,7 +711,7 @@ fn check_journal(
 ) -> Result<Journal, DatabaseError> {
     let wal = dir.join(WAL_FILE);
     if !missing(&wal) {
-        // SQLite reads it whatever the header says (crate:libsqlite3-sys-0.38.2/sqlite3/sqlite3.c:62944-62972).
+        // SQLite reads it whatever the header says (crate:libsqlite3-sys-0.39.1/sqlite3/sqlite3.c:62352-62380).
         return Err(rail(
             Rail::Wal,
             format!(

@@ -141,7 +141,7 @@ pub fn read_plain<T>(
 }
 
 /// Whether another process holds one of SQLite's locks on the file: the bytes from `PENDING_BYTE`
-/// (crate:libsqlite3-sys-0.38.2/sqlite3/sqlite3.c:16718-16724). It asks and locks nothing. A lock of this process is not seen, and
+/// (crate:libsqlite3-sys-0.39.1/sqlite3/sqlite3.c:16890-16896). It asks and locks nothing. A lock of this process is not seen, and
 /// the file must not be on the list.
 pub fn is_locked(path: &Path) -> Result<bool, PlainError> {
     read_plain(path, |file, _| {

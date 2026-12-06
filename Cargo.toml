@@ -100,12 +100,15 @@ rustix = { version = "=1.1.6", default-features = false, features = ["std"] }
 # neither memchr nor aho-corasick, only its own two crates; Cargo.lock lists those two all the same, because `regex`
 # names them for `perf` (`cargo tree -p rbw-launcher-conformance` does not).
 regex = { version = "=1.13.1", default-features = false, features = ["std", "unicode-perl"] }
-# SQLite, for `wallet.dat` (rbw-walletdb): `bundled` compiles SQLite 3.53.2 from the source inside `libsqlite3-sys`
+# SQLite, for `wallet.dat` (rbw-walletdb): `bundled` compiles SQLite 3.54.1 from the source inside `libsqlite3-sys`
 # with `cc`, offline, and never looks for the system's library; `backup` is the backup API `backupwallet` uses. The
 # compile options are ours (`tools/sqlite-flags.sh`), and the crate refuses to run without them. `libsqlite3-sys`'
 # default feature, which rusqlite leaves on, names `pkg-config` and `vcpkg` as build dependencies: cargo builds them
 # with the build script, where a bundled build does not call them, and links them into nothing.
-rusqlite = { version = "=0.40.2", default-features = false, features = ["bundled", "backup"] }
+# Not older than 0.41 (libsqlite3-sys 0.39, SQLite 3.54): RUSTSEC-2026-0459, where a crafted `-wal` file beside a
+# database makes SQLite before 3.54.0 return uninitialized memory. The rails refuse such a file before SQLite opens the
+# wallet (spec/05 WF-024, WF-171), so the bump closes the hole a second time.
+rusqlite = { version = "=0.41.1", default-features = false, features = ["bundled", "backup"] }
 # libsecp256k1 with a safe interface (rbw-keys): the C library Core signs and verifies with, built by `cc` from the
 # source inside `secp256k1-sys`, offline. `std` is the per-thread context, `recovery` the compact signatures of
 # message signing. No random numbers, no hashes of its own: `std` names `rand` through a weak feature, which puts
