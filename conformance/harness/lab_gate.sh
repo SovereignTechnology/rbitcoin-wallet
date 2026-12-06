@@ -76,19 +76,41 @@ echo "client name: ${name}"
 echo "filesystem of ${work}: $(stat -f -c %T "${work}")"
 # Core's tests make their datadirs, wallets included, under the runner's --tmpdirprefix. In the guest that is the
 # shared FUSE disk, where walletd refuses a wallet as it would for a user (WF-174), so every wallet test failed at
-# `createwallet` (lab of 2026-12-02). The tests get a local filesystem at the same short path instead (unix socket
-# paths under the runner come within a few bytes of their 108-byte limit): a tmpfs, capped; the job is root. The
-# runner removes each group's test directories once it has their logs, so the cap holds one group's worth.
+# `createwallet` (lab of 2026-12-02). The tests get a local filesystem at a short path instead (unix socket paths under
+# the runner come within a few bytes of their 108-byte limit), in this order: a tmpfs mounted there, capped (the job
+# is root, but the agentrun guest's job may not mount: lab of 2026-12-06); /dev/shm behind a link of the same length,
+# when it has room; and only when neither is there, the shared disk with the conformance build told to open wallets
+# on it (conformance/conformance-mode.toml CM-027), which this prints. The runner removes each group's test
+# directories once it has their logs, so the cap holds one group's worth.
+refused_fs() {
+    case "$(stat -f -L -c %T "$1")" in
+        fuse* | nfs* | smb* | cifs | v9fs | afs | ceph) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+shared_fs_file="${bin}/rbw-conformance-shared-fs"
+rm -f "${shared_fs_file}"
 tests_dir=/tmp/f
 mkdir -p "${tests_dir}"
-case "$(stat -f -c %T "${tests_dir}")" in
-    fuse* | nfs* | smb* | cifs | 9p | v9fs | afs | ceph)
-        if [[ "$(id -u)" == 0 ]] && ! mountpoint -q "${tests_dir}"; then
-            mount -t tmpfs -o size=4g,mode=1777 rbw-tests "${tests_dir}"
-        fi
-        ;;
-esac
-echo "filesystem of ${tests_dir}: $(stat -f -c %T "${tests_dir}")"
+if refused_fs "${tests_dir}" && [[ "$(id -u)" == 0 ]] && ! mountpoint -q "${tests_dir}"; then
+    mount -t tmpfs -o size=4g,mode=1777 rbw-tests "${tests_dir}" 2>/dev/null \
+        || echo "tmpfs at ${tests_dir}: this job may not mount"
+fi
+if refused_fs "${tests_dir}"; then
+    shm_kib="$( (df -k --output=avail /dev/shm 2>/dev/null || true) | tail -1 | tr -dc 0-9)"
+    echo "/dev/shm: $(stat -f -c %T /dev/shm 2>/dev/null || echo missing), ${shm_kib:-0} KiB free"
+    if [[ "$(stat -f -c %T /dev/shm 2>/dev/null)" == tmpfs ]] && ((${shm_kib:-0} >= 3 * 1024 * 1024)) \
+        && [[ ! -e /tmp/s || -L /tmp/s ]]; then
+        mkdir -p /dev/shm/rbw-f
+        ln -sfn /dev/shm/rbw-f /tmp/s
+        tests_dir=/tmp/s
+    fi
+fi
+if refused_fs "${tests_dir}"; then
+    : >"${shared_fs_file}"
+    echo "NO LOCAL FILESYSTEM for the tests: wallets open on $(stat -f -L -c %T "${tests_dir}") (CM-027)"
+fi
+echo "filesystem of ${tests_dir}: $(stat -f -L -c %T "${tests_dir}")"
 ( cd "${bin}" && sha256sum bitcoind rbw-edge-conformance rbw-util rbw-chain rbw-walletd rbitcoin-node bitcoin-cli | cut -c1-80 )
 
 select=(--gate "${gate}")

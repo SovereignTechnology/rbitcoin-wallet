@@ -913,10 +913,11 @@ impl Common {
             threads: config.limits.rpc_threads,
             options,
             deprecated_rpc: context.args.get_args("-deprecatedrpc").map_err(fail)?,
-            allow_network_fs: context
-                .args
-                .get_bool_arg_or("-rbwallownetfs", false)
-                .map_err(fail)?,
+            allow_network_fs: context.hooks.wallets_on_shared_fs()
+                || context
+                    .args
+                    .get_bool_arg_or("-rbwallownetfs", false)
+                    .map_err(fail)?,
             force_journal: context.args.get_args("-rbwforcejournal").map_err(fail)?,
             log: config.log.clone(),
         })

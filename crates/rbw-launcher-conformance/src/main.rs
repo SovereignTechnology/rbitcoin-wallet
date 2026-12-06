@@ -25,6 +25,8 @@
 //!   by the lines rbitcoin's map gives for it ([`node_log`]).
 //! * `wallet_compiled`: false when the file [`NO_WALLET_FILE`] is beside the binary: a Core built without the
 //!   wallet, which has no wallets whatever the options say.
+//! * `wallets_on_shared_fs`: true when the file [`SHARED_FS_FILE`] is beside the binary: wallets are opened on a
+//!   network or FUSE filesystem as with `-rbwallownetfs`.
 //! * `conformance_verdicts`: the options of [`ANSWERED`] (LA-144). `-noconnect` and `connect=0` are
 //!   `no_seeds=1`, `-maxmempool=n` is `mempool_size_mb=4n`, `-acceptnonstdtxn` has no effect, and a second
 //!   `-bind=…=onion` is a plain listener.
@@ -59,6 +61,11 @@ pub const CLIENT_NAME_FILE: &str = "rbw-conformance-client-name";
 /// (`core:test/functional/test_framework/test_framework.py:1137-1139`) sets no `-disablewallet` and expects no
 /// wallet methods (`core:test/functional/rpc_help.py:141-142`). Its content is not read.
 pub const NO_WALLET_FILE: &str = "rbw-conformance-no-wallet";
+
+/// The file beside the binary that opens wallets on network and FUSE filesystems as `-rbwallownetfs` does (CM-027).
+/// Core's tests make their wallets under the runner's `--tmpdirprefix`; the lab job puts that on a local filesystem
+/// and writes this file only where it cannot (`conformance/harness/lab_gate.sh`). Its content is not read.
+pub const SHARED_FS_FILE: &str = "rbw-conformance-shared-fs";
 
 /// The names a profile can give: Core's own (`core:CMakeLists.txt:29`) and ours (decision D1).
 const CLIENT_NAMES: [&str; 2] = ["Bitcoin Core", "rbitcoin-wallet"];
@@ -165,7 +172,17 @@ fn read_profile(dir: Option<&Path>) -> Result<&'static str, ()> {
 /// Whether this build has the wallet: not when [`NO_WALLET_FILE`] is in `dir`. A directory that cannot be read
 /// counts as without the file, the product's answer.
 fn wallet_compiled(dir: Option<&Path>) -> bool {
-    !dir.is_some_and(|dir| dir.join(NO_WALLET_FILE).try_exists().unwrap_or(false))
+    !has_file(dir, NO_WALLET_FILE)
+}
+
+/// Whether wallets are opened on a shared filesystem: when [`SHARED_FS_FILE`] is in `dir`. A directory that cannot be
+/// read gives the product's answer.
+fn wallets_on_shared_fs(dir: Option<&Path>) -> bool {
+    has_file(dir, SHARED_FS_FILE)
+}
+
+fn has_file(dir: Option<&Path>, name: &str) -> bool {
+    dir.is_some_and(|dir| dir.join(name).try_exists().unwrap_or(false))
 }
 
 /// The directory of this executable, every link resolved, as the launcher finds the node and the edge
@@ -185,6 +202,7 @@ struct ConformanceHooks {
     node_log: Option<node_log::NodeLogMap>,
     /// False for a Core without the wallet ([`NO_WALLET_FILE`]).
     wallet_compiled: bool,
+    wallets_on_shared_fs: bool,
 }
 
 impl Hooks for ConformanceHooks {
@@ -246,6 +264,10 @@ impl Hooks for ConformanceHooks {
         self.wallet_compiled
     }
 
+    fn wallets_on_shared_fs(&self) -> bool {
+        self.wallets_on_shared_fs
+    }
+
     fn conformance_verdicts(
         &self,
         option: &'static OptionRow,
@@ -269,6 +291,7 @@ fn main() -> ExitCode {
         client_name: read_profile(dir.as_deref()),
         node_log: node_log::NodeLogMap::new().ok(),
         wallet_compiled: wallet_compiled(dir.as_deref()),
+        wallets_on_shared_fs: wallets_on_shared_fs(dir.as_deref()),
     };
     launcher_main(&hooks, &mut ManagedChildren::new())
 }
@@ -288,7 +311,25 @@ mod tests {
             client_name,
             node_log: None,
             wallet_compiled: true,
+            wallets_on_shared_fs: false,
         }
+    }
+
+    #[test]
+    fn the_shared_fs_file_opens_wallets_on_a_shared_filesystem() {
+        let dir =
+            std::env::temp_dir().join(format!("rbw-conformance-sharedfs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(SHARED_FS_FILE);
+        let _ = std::fs::remove_file(&file);
+        assert!(!wallets_on_shared_fs(Some(&dir)));
+        assert!(!wallets_on_shared_fs(None));
+        std::fs::write(&file, b"").unwrap();
+        assert!(wallets_on_shared_fs(Some(&dir)));
+        std::fs::remove_file(&file).unwrap();
+        assert!(!wallets_on_shared_fs(Some(&dir)));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(!ProductHooks.wallets_on_shared_fs());
     }
 
     #[test]

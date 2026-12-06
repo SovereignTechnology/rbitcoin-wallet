@@ -201,6 +201,17 @@ hook = "wallet_compiled"
 status = "built"
 
 [[row]]
+id = "CM-027"
+difference = "Wallets on a shared filesystem"
+product = "a wallet on a network or FUSE filesystem is refused unless -rbwallownetfs is given (spec/05-wallet-file-format.md WF-174)"
+conformance = "with the file rbw-conformance-shared-fs beside the binary, such a wallet is opened as with -rbwallownetfs"
+needed_by = "every wallet test, where the lab can give the runner's --tmpdirprefix no local filesystem: the kata-run guest's disk is FUSE and its job may not mount a tmpfs (lab of 2026-12-06); the lab job writes the file only then and says so (conformance/harness/lab_gate.sh)"
+why = "on such a filesystem locks do not keep another program out of a wallet file"
+binary = "rbw-launcher-conformance"
+hook = "wallets_on_shared_fs"
+status = "built"
+
+[[row]]
 id = "CM-026"
 difference = "A second -bind=...=onion"
 product = "refused: the node takes one =onion listener, on a specific address (rbitcoin:crates/rbitcoin-node/src/config.rs:845-861)"

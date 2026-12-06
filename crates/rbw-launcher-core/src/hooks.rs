@@ -117,6 +117,13 @@ pub trait Hooks {
     fn wallet_compiled(&self) -> bool {
         true
     }
+
+    /// Whether wallets are opened on network and FUSE filesystems without `-rbwallownetfs`
+    /// (`spec/05-wallet-file-format.md` WF-174): never in the product. In the conformance build, when the lab can give
+    /// Core's tests no local filesystem (`conformance/conformance-mode.toml` CM-027).
+    fn wallets_on_shared_fs(&self) -> bool {
+        false
+    }
 }
 
 /// The product's hooks: our own name and version, never Core's (`spec/07-launcher.md` decisions D1 and
