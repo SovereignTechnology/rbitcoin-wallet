@@ -74,6 +74,21 @@ name="$("${bin}/bitcoind" -version | head -1 | sed 's/ daemon version .*//')"
 echo "client name: ${name}"
 # spec/05 WF-174: wallets are refused on network and FUSE filesystems.
 echo "filesystem of ${work}: $(stat -f -c %T "${work}")"
+# Core's tests make their datadirs, wallets included, under the runner's --tmpdirprefix. In the guest that is the
+# shared FUSE disk, where walletd refuses a wallet as it would for a user (WF-174), so every wallet test failed at
+# `createwallet` (lab of 2026-12-02). The tests get a local filesystem at the same short path instead (unix socket
+# paths under the runner come within a few bytes of their 108-byte limit): a tmpfs, capped; the job is root. The
+# runner removes each group's test directories once it has their logs, so the cap holds one group's worth.
+tests_dir=/tmp/f
+mkdir -p "${tests_dir}"
+case "$(stat -f -c %T "${tests_dir}")" in
+    fuse* | nfs* | smb* | cifs | 9p | v9fs | afs | ceph)
+        if [[ "$(id -u)" == 0 ]] && ! mountpoint -q "${tests_dir}"; then
+            mount -t tmpfs -o size=4g,mode=1777 rbw-tests "${tests_dir}"
+        fi
+        ;;
+esac
+echo "filesystem of ${tests_dir}: $(stat -f -c %T "${tests_dir}")"
 ( cd "${bin}" && sha256sum bitcoind rbw-edge-conformance rbw-util rbw-chain rbw-walletd rbitcoin-node bitcoin-cli | cut -c1-80 )
 
 select=(--gate "${gate}")
@@ -88,4 +103,5 @@ fi
 python3 "${here}/run_functional.py" --tree v32_1 --tree-dir "${work}/tree-v32_1" --bindir "${bin}" \
     "${select[@]}" --client-name "${name}" \
     --client-name-file "${bin}/rbw-conformance-client-name" --no-wallet-file "${bin}/rbw-conformance-no-wallet" --prebuild-cache --out "${work}/out-${gate}" "${releases[@]}" \
-    --pass-arg=--v2transport --jobs "${jobs}" --timeout-factor 4 --label "${label}" --emit --emit-logs 60
+    --pass-arg=--v2transport --jobs "${jobs}" --timeout-factor 4 --label "${label}" --emit --emit-logs 60 \
+    --tmpdirprefix "${tests_dir}"
