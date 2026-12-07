@@ -16,6 +16,7 @@ CF-032 Signing: both sides sign Core's funded transaction or PSBT, so a differen
 CF-034 For the imported descriptors only: `getdescriptorinfo` and `deriveaddresses` answer alike.
 CF-040 Dump equality: after the same operations, `bitcoin-wallet dump` of the two wallets is equal record for
        record. The list of records allowed to differ is empty: the wallet is not encrypted, and the clock is fixed.
+       A control compares against a wallet with other records and must see a difference.
 
 Run by conformance/harness/run_oracle.py with Core's framework on the path, never on a workstation. A difference
 is reported by field path, record type, fee or size only: the values hold addresses and descriptors (spec/06 SE-001).
@@ -103,6 +104,23 @@ class DifferentialTest(WalletFilesTest):
         ours, core = self.both(call)
         self.compare(f"CF-030/032 {name}", ours, core)
         return core.get("hex") if core.get("complete") else None
+
+    def dump_differences(self, ours, core):
+        """CF-040: the records only one side has, or that differ in bytes, counted by record type."""
+        mine, theirs = dict(ours), dict(core)
+        counts = {}
+        for key in set(mine) | set(theirs):
+            if key not in theirs:
+                kind = "only ours"
+            elif key not in mine:
+                kind = "only Core's"
+            elif mine[key] != theirs[key]:
+                kind = "other bytes"
+            else:
+                continue
+            label = f"{record_type(key)}: {kind}"
+            counts[label] = counts.get(label, 0) + 1
+        return [f"{label} ({count})" for label, count in sorted(counts.items())]
 
     # -- the scenario -------------------------------------------------------------------------------------------
 
@@ -224,22 +242,12 @@ class DifferentialTest(WalletFilesTest):
             node.unloadwallet(NAME)
         ours_dump = self.dump(self.wallet_file(ours_node, NAME), "ours")
         core_dump = self.dump(self.wallet_file(core_node, NAME), "core")
-        mine = dict(ours_dump)
-        theirs = dict(core_dump)
-        problems = {}
-        for key in set(mine) | set(theirs):
-            if key not in theirs:
-                kind = "only ours"
-            elif key not in mine:
-                kind = "only Core's"
-            elif mine[key] != theirs[key]:
-                kind = "other bytes"
-            else:
-                continue
-            label = f"{record_type(key)}: {kind}"
-            problems[label] = problems.get(label, 0) + 1
-        self.log.info(f"CHECK CF-040 records: ours {len(mine)}, Core's {len(theirs)}")
-        self.check("CF-040 dump equality", [f"{label} ({count})" for label, count in sorted(problems.items())])
+        self.log.info(f"CHECK CF-040 records: ours {len(ours_dump)}, Core's {len(core_dump)}")
+        self.check("CF-040 dump equality", self.dump_differences(ours_dump, core_dump))
+        # The control: Core's wallet of the same keys before the import, which holds other records, must differ.
+        keys_dump = self.dump(self.wallet_file(core_node, "keys"), "keys")
+        seen = self.dump_differences(ours_dump, keys_dump)
+        self.check("CF-040 control (a wallet with other records)", [] if seen else ["no difference was found"])
 
         assert not self.failures, f"checks that found a difference: {self.failures}"
 

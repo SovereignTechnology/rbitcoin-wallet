@@ -178,6 +178,15 @@ of expected permanent skips shrank to one: `wallet_assumeutxo` (`node-gap`, CF-0
 The same script runs against (a) real Core 32.1 and (b) stock rbitcoin plus this project, and the outputs are
 compared.
 
+CF-030 to CF-032, CF-034 for the descriptors Core makes for a new wallet, and CF-040 are
+`conformance/oracles/differential.py`, run by `conformance/harness/lab_gate.sh oracles`. Eight spends cover
+`fundrawtransaction`, `walletcreatefundedpsbt`, `send` and `sendall`, inputs of all four address types, a fee taken
+from the output, and `ALL|ANYONECANPAY`. Both wallets run on one `setmocktime` clock, so the closed list of CF-031
+is empty there. Each spend is sent to both nodes, because with the clock fixed the two nodes relay nothing; a
+wallet learning of a spend from its node's mempool alone is left to Core's two-node tests. Not yet covered:
+`bumpfee` and `psbtbumpfee`, anti-fee-sniping (random by design, so only its bounds can be checked), and CF-034's
+generator over the whole grammar.
+
 - **CF-030** Determinism is engineered, not hoped for: both sides import the same private descriptors (regtest
   test vectors generated in the VM), share one chain (the Core node mines; the rbitcoin node syncs from it over
   P2P), and every spend fixes inputs, change position, fee rate and locktime. Then the comparison is **byte
@@ -201,8 +210,8 @@ CF-041, CF-042 for Core 32.1, CF-043, CF-047, and CF-045 for a wallet named by a
 release on one chain, in Core's test framework, run by `conformance/harness/lab_gate.sh oracles`. It reports a
 difference by field path or record type only, and carries a control that must see a write. CF-042 for the older
 releases and CF-044 are Core's `wallet_backwards_compatibility.py` (inventory row, M4 for its `migratewallet` part).
-The rest of this section has no script yet, nor CF-045's `-walletdir` layout or its `probe:lock-drop`
-measurement.
+CF-040 is `conformance/oracles/differential.py` (§5). The rest of this section has no script yet, nor CF-045's
+`-walletdir` layout or its `probe:lock-drop` measurement.
 
 - **CF-040** **Dump equality.** The same scripted operations (CF-030 conditions) are applied to a wallet under
   Core and a wallet under us. `bitcoin-wallet dump` of both, with a closed list of records allowed to differ
