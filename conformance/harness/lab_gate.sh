@@ -125,7 +125,14 @@ echo "filesystem of ${tests_dir}: $(stat -f -L -c %T "${tests_dir}")"
 # `lab_gate.sh oracles <work dir> <script...>`: our own oracle scripts (conformance/oracles/) instead of Core's tests,
 # with the 32.1 release beside our binaries (spec/09 §6).
 if [[ "${gate}" == oracles ]]; then
-    python3 "${here}/run_oracle.py" --tree-dir "${work}/tree-v32_1" --bindir "${bin}" \
+    # The product's launcher and edge as well, for the oracles that must run the product (canaries.py, CF-090):
+    # with the rest beside them, where the product launcher looks.
+    ( cd "${root}" && CARGO_TARGET_DIR="${work}/target" cargo build --locked --release -p rbw-launcher -p rbw-edge 2>&1 | tail -2 )
+    product="${bin}/product"
+    rm -rf "${product}" && mkdir -p "${product}"
+    for b in rbw-launcher rbw-edge rbw-util rbw-chain rbw-walletd; do cp "${work}/target/release/${b}" "${product}/${b}"; done
+    cp "${work}/node/rbitcoin-node" "${product}/rbitcoin-node"
+    RBW_PRODUCT_BIN="${product}" python3 "${here}/run_oracle.py" --tree-dir "${work}/tree-v32_1" --bindir "${bin}" \
         --core-release "${work}/core-release" --client-name "${name}" \
         --client-name-file "${bin}/rbw-conformance-client-name" --no-wallet-file "${bin}/rbw-conformance-no-wallet" \
         --out "${work}/out-oracles" --tmpdirprefix "${tests_dir}" --pass-arg=--v2transport --timeout-factor 4 "$@"

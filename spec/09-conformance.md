@@ -297,7 +297,9 @@ edge-to-wallet protocol, BIP158 filter matching, the `bitcoin:` URI parser.
 - **CF-090** Test wallets are created from fixed regtest keys whose encodings are known to the checker. After a
   run the checker scans, positively, every log of every process, the node's log and API log, process command
   lines sampled during the run, metrics output and core-dump directories. Any canary found fails the run. The
-  checker reports counts and file names, never the matched text.
+  checker reports counts and file names, never the matched text. It is `conformance/oracles/canaries.py`, run
+  by `conformance/harness/lab_gate.sh oracles` against the product build in managed mode with every debug
+  category on (the conformance build is excluded by SE-002).
 
 ## 13. Oracle 11: the GUI
 
