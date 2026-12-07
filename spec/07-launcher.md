@@ -1225,8 +1225,9 @@ SE-014, SE-015; `04-chain-sync.md` §2a). The launcher is what makes that work.
 - **LA-205** `backupwallet <destination>`: the wallet process writes the backup inside its own folder and the
   launcher moves it to the destination with Core's error behaviour for an unwritable or existing destination.
   `restorewallet <name> <source>`: the launcher copies the source into the new wallet's folder, then starts the
-  process, which runs the hostile-file checks before opening it. *Verified by:*
-  `test/functional/wallet_backup.py`.
+  process, which runs the hostile-file checks before opening it. *As built:* not yet. The wallet process writes the
+  backup and reads the source itself (`06` §7). *Verified by:*
+  `test/functional/wallet_backup.py`, `conformance/oracles/isolation.py` (Core's errors for these calls).
 - **LA-206** If a wallet process exits unexpectedly, the launcher records it, that wallet is reported as not
   loaded (-18 for its RPCs, absent from `listwallets`), every other wallet keeps working, and the process is not
   restarted automatically: an unexpected exit may mean a damaged file, and the next `loadwallet` runs the full

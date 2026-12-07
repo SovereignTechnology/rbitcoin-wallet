@@ -345,6 +345,23 @@ that it opens nothing and connects to nothing is true of its code and is enforce
 a process of its own without a listening socket, an environment that holds one constant, no argument, and
 libsecp256k1's context blinded with random bytes on every thread that signs.
 
+Three things the table does not settle. They were found on 2026-12-07 while the oracle of `09` CF-048 was being
+written, and have to be decided before step S16 is built:
+- A Landlock rule covers a file, or a directory and everything beneath it, and no rule takes access away. "Its own
+  wallet folder" therefore gives more than one wallet in two cases. The default wallet's folder is the wallet
+  directory itself (`05` §1.2), which holds every other wallet's folder. A folder can also hold another wallet's
+  folder, as `sub` holds `sub/w5` (Core's names may hold `/`). Such a process needs a rule that names `wallet.dat`
+  itself. SQLite also makes and removes `wallet.dat-journal` beside it, and a file that does not exist yet cannot be
+  named by a rule.
+- `backupwallet`, `exportwatchonlywallet` and `restorewallet` use the caller's path from inside `rbw-walletd`
+  (`rbw-walletdb` `Database::backup`, `rbw-wallet` `wallet/export.rs`, `rbw-walletdb` `rails/restore.rs`). `07` LA-205
+  says the launcher does this, but that is not built. Under the table these calls would fail, so LA-205 has to come
+  first. `conformance/oracles/isolation.py` records Core's behaviour for those calls, so the move can be checked
+  against it.
+- `rbw-wallet-copies/` is one directory for every wallet (`05` WF-170). Read-write on it gives each wallet process
+  the copies of all the others, unencrypted ones included. A directory per wallet, as `rbw-wallet-state/` has, would
+  close that.
+
 The edge reads no configuration file and no cookie: its configuration comes over the control channel (§3.1), and
 the launcher writes the cookie (`07` LA-212). The node's unix socket is reached with `connect`; what that asks
 of the filesystem rules is settled with the sandbox (step S16 of `docs/m0-plan.md`).

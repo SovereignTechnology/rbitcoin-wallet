@@ -167,10 +167,11 @@ impl Restored {
             out.sync_all()?;
             sync_dir(&self.dir)
         });
-        // `fs::copy_file`, as libstdc++ has it.
+        // `fs::copy_file`, as libstdc++ has it. A source that is no regular file is `EINVAL` in the 32.1 release, as
+        // `conformance/oracles/isolation.py` saw it restore from a directory (lab of 2026-12-07).
         let error = match copied {
             Ok(()) => return Ok(()),
-            Err(PlainError::NotRegular) => Errno::OPNOTSUPP.into(),
+            Err(PlainError::NotRegular) => Errno::INVAL.into(),
             Err(PlainError::OpenHere) => Errno::BUSY.into(),
             Err(PlainError::Io(error)) => error,
         };

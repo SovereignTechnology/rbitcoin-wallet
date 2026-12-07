@@ -185,6 +185,7 @@ class IsolationTest(WalletFilesTest):
     def comparable(self, wallet, addresses):
         out = self.read_out(wallet, addresses)
         out["getwalletinfo"].pop("walletname", None)
+        out["listdescriptors"].pop("wallet_name", None)
         return out
 
     def outside(self, miner):

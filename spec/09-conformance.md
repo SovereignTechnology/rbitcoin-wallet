@@ -214,7 +214,11 @@ CF-040 is `conformance/oracles/differential.py` (§5). CF-046, and the half of C
 is reported as not loaded, are `conformance/oracles/crash.py`: `rbw-walletd` is killed under a workload, half the
 kills aimed at the moment the journal's header shows a write under way, and the rounds go on until three kills
 came inside a write. Core opens the file as the kill left it, journal included, and our side recovers its own crash
-(spec/05 WF-171 (a)). The rest of this section has no script yet, nor CF-045's `-walletdir` layout or its
+(spec/05 WF-171 (a)). The rest of CF-048 is `conformance/oracles/isolation.py`. That covers one of two wallet
+processes killed while both answer calls, and a wallet named by an absolute path that loads, backs up and restores
+outside either datadir. Nine failing backup and restore calls are compared with Core, code and text. The negative
+tests inside the confined process wait for step S16 of `docs/m0-plan.md`, which `06` §7 says is not built and has
+three questions open. The rest of this section has no script yet, nor CF-045's `-walletdir` layout or its
 `probe:lock-drop` measurement.
 
 - **CF-040** **Dump equality.** The same scripted operations (CF-030 conditions) are applied to a wallet under

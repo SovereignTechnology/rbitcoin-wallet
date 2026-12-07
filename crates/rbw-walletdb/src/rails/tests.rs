@@ -1116,7 +1116,7 @@ fn what_cannot_be_restored() {
     assert_eq!(
         failed(home, &dir),
         unexpected(format!(
-            "cannot copy file: Operation not supported [{}] [{}]",
+            "cannot copy file: Invalid argument [{}] [{}]",
             path_text(home),
             path_text(&wallet.file())
         ))
