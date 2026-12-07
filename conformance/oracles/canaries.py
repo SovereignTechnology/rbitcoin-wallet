@@ -119,6 +119,13 @@ class Stack:
             try:
                 with urllib.request.urlopen(f"http://{addr}/{target}", timeout=30) as reply:
                     (self.console.parent / f"health-{target}.txt").write_bytes(reply.read())
+            except urllib.error.HTTPError as error:
+                # The node serves /metrics only with its --metrics, which is off by default and which the launcher
+                # never turns on (rbitcoin:crates/rbitcoin-node/src/health.rs:353-354): nothing to scan then.
+                if target == "metrics" and error.code == 404:
+                    print("CHECK /metrics: not served in managed mode (the node's --metrics is off)")
+                else:
+                    problems.append(f"/{target} not read: HTTP {error.code}")
             except OSError as error:
                 problems.append(f"/{target} not read: {type(error).__name__}")
         return problems
