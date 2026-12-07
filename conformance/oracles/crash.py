@@ -2,8 +2,10 @@
 """Oracle 4, CF-046 (spec/09 §6): crash safety. Node 0 is ours, node 1 is Bitcoin Core 32.1, on one chain.
 
 A workload runs against one wallet of ours: new addresses of every type with labels, labels changed, payments
-out, coins locked for good. At a random moment `rbw-walletd`, the process that holds the wallet, is killed with
-SIGKILL. Then, in each round:
+out, coins locked for good. `rbw-walletd`, the process that holds the wallet, is killed with SIGKILL: in odd rounds
+at a random moment, in even rounds the moment the journal's header shows a write under way (a kill at a random
+moment almost never lands inside one: 0 of 20 did). Reading the journal from this process cannot drop the wallet
+process's lock, which is on `wallet.dat` and belongs to that process (spec/05 §2.5). Then, in each round:
 
 - the wallet is reported as not loaded (CF-048's crash half), and the call in flight was answered;
 - `wallet.dat` is copied as the kill left it, with its journal when there is one, into Core's wallet directory;
@@ -136,6 +138,18 @@ class CrashTest(WalletFilesTest):
         super().set_test_params()
         self.extra_args = [["-keypool=100", "-fallbackfee=0.0002"], ["-keypool=100"]]
 
+    def kill_inside_write(self, journal, pid, seconds):
+        """SIGKILL `pid` as soon as the journal's header is that of a write under way, or after `seconds`."""
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            try:
+                with open(journal, "rb") as f:
+                    if f.read(8) == JOURNAL_MAGIC:
+                        break
+            except FileNotFoundError:
+                pass
+        os.kill(pid, signal.SIGKILL)
+
     def run_test(self):
         ours_node, core_node = self.nodes
         seed = int(os.environ.get("CRASH_SEED", time.time()))
@@ -164,8 +178,12 @@ class CrashTest(WalletFilesTest):
                 break
             work = Workload(url, rng, payee, f"r{r}")
             work.start()
-            time.sleep(rng.uniform(0.02, 0.8))
-            os.kill(pids[0], signal.SIGKILL)
+            aimed = r % 2 == 0
+            if aimed:
+                self.kill_inside_write(ours_node.wallets_path / NAME / "wallet.dat-journal", pids[0], 10)
+            else:
+                time.sleep(rng.uniform(0.02, 0.8))
+                os.kill(pids[0], signal.SIGKILL)
             work.join(45)
             problems = []
             if work.is_alive():
@@ -221,7 +239,8 @@ class CrashTest(WalletFilesTest):
             # CF-041: Core's read-out of the copy equals ours of the recovered wallet.
             addresses = sorted(work.addresses)
             problems += differing_paths(self.read_out(ours, addresses), self.read_out(core, addresses))
-            self.log.info(f"CHECK CF-046 round {r}: {work.done} acknowledged, journal {journal}, "
+            self.log.info(f"CHECK CF-046 round {r} ({'aimed' if aimed else 'random'}): {work.done} acknowledged, "
+                          f"journal {journal}, "
                           f"ended by {work.ended}")
             self.check(f"CF-046 round {r}", problems)
 
