@@ -276,16 +276,18 @@ fn run_until_told<E: Engine>(
     let Some(chain) = link_to(Role::Chain)? else {
         return Ok(());
     };
-    let chain = ChainClient::new(chain).map_err(|e| format!("link to rbw-chain: {e}"))?;
     let signer = if config.signer {
         let Some(signer) = link_to(Role::Launcher)? else {
             return Ok(());
         };
-        Some(SignerClient::new(signer))
+        Some(signer)
     } else {
         None
     };
+    // Every link is here, and no client of one has started its thread yet.
     confine()?;
+    let chain = ChainClient::new(chain).map_err(|e| format!("link to rbw-chain: {e}"))?;
+    let signer = signer.map(SignerClient::new);
     let threads = usize::try_from(config.threads)
         .ok()
         .and_then(NonZeroUsize::new)
