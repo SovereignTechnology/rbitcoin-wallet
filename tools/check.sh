@@ -13,6 +13,9 @@ shift || true
 step() { printf '\n== check: %s\n' "$*"; }
 # A test that hangs ends with its binary, not with the job: the longest binaries take a minute or two.
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="timeout --kill-after=10 600"
+# The wallet process's confinement is tried for real (rbw-sandbox tests/wallet_policy.rs): a VM without seccomp or
+# Landlock fails the gate instead of passing with nothing tried (docs/m0-plan.md E8).
+export RBW_SANDBOX_REQUIRE=1
 
 case "${mode}" in
 ci)

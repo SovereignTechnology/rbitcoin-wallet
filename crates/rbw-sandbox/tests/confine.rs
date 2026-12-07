@@ -1,6 +1,7 @@
-//! The wallet process's confinement, applied for real in a child process and tried from inside it: this test binary
-//! runs again with only the `child` test and a scenario in its environment, applies the policy a wallet process applies
-//! (`rbw_sandbox::WALLET_DENIED`), and prints one line per thing it tries (`spec/09-conformance.md` CF-048).
+//! Parts of the confinement, applied for real in a child process and tried from inside it: this test binary runs again
+//! with only the `child` test and a scenario in its environment, and prints one line per thing it tries. The wallet
+//! process's whole policy is tried by `tests/wallet_policy.rs`; here, the x32 kill and the path rules that
+//! `rbw-walletd` does not apply yet (`spec/06-security.md` §7).
 
 #![allow(
     clippy::print_stdout,
@@ -13,8 +14,6 @@ use std::collections::BTreeMap;
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io;
-use std::net::TcpListener;
-use std::os::unix::net::UnixStream;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -46,115 +45,6 @@ fn errno(returned: i64) -> io::Result<()> {
 fn parent_pid() -> i32 {
     // SAFETY: getppid has no arguments and always succeeds.
     unsafe { libc::getppid() }
-}
-
-fn status_field(name: &str) -> String {
-    let status = fs::read_to_string("/proc/self/status").expect("status");
-    status
-        .lines()
-        .find_map(|line| line.strip_prefix(&format!("{name}:")))
-        .map(|value| value.trim().to_owned())
-        .unwrap_or_default()
-}
-
-/// The calls a wallet process gives up, and some it keeps.
-fn calls() {
-    harden().expect("harden");
-    match deny_calls(WALLET_DENIED).expect("seccomp") {
-        Outcome::Applied(what) => println!("probe outcome: {what}"),
-        Outcome::Unavailable(why) => {
-            println!("probe unavailable: {why}");
-            return;
-        }
-    }
-    say("socket", TcpListener::bind("127.0.0.1:0").map(drop));
-    say("socketpair", UnixStream::pair().map(drop));
-    say("execve", Command::new("/bin/true").status().map(drop));
-    let parent = parent_pid();
-    // SAFETY: signal 0 sends nothing; it asks whether the parent could be signalled.
-    say("kill", errno(i64::from(unsafe { libc::kill(parent, 0) })));
-    // SAFETY: PTRACE_ATTACH takes a pid and two null pointers, which are not read.
-    let attached = unsafe {
-        libc::ptrace(
-            libc::PTRACE_ATTACH,
-            parent,
-            std::ptr::null_mut::<libc::c_void>(),
-            std::ptr::null_mut::<libc::c_void>(),
-        )
-    };
-    say("ptrace", errno(attached));
-    // SAFETY: pidfd_open takes a pid and flags.
-    say(
-        "pidfd_open",
-        errno(unsafe {
-            libc::syscall(
-                libc::SYS_pidfd_open,
-                parent as libc::c_long,
-                0 as libc::c_ulong,
-            )
-        }),
-    );
-    let mut params = [0u64; 16];
-    // SAFETY: `params` is larger than `io_uring_params` and lives for the call.
-    say(
-        "io_uring_setup",
-        errno(unsafe {
-            libc::syscall(
-                libc::SYS_io_uring_setup,
-                1 as libc::c_ulong,
-                params.as_mut_ptr(),
-            )
-        }),
-    );
-    // What a wallet process needs goes on working.
-    say("read", fs::read("/proc/self/status").map(drop));
-    say(
-        "thread",
-        thread::spawn(|| ())
-            .join()
-            .map_err(|_| io::Error::other("the thread panicked")),
-    );
-    // SAFETY: tgkill with signal 0 on this very thread sends nothing.
-    let own = unsafe {
-        libc::syscall(
-            libc::SYS_tgkill,
-            std::process::id() as libc::c_long,
-            libc::c_long::from(gettid()),
-            0 as libc::c_long,
-        )
-    };
-    say("tgkill self", errno(own));
-    println!("probe Seccomp: {}", status_field("Seccomp"));
-    println!("probe NoNewPrivs: {}", status_field("NoNewPrivs"));
-    // SAFETY: PR_GET_DUMPABLE takes no further argument and returns the flag.
-    let dumpable = unsafe {
-        libc::prctl(
-            libc::PR_GET_DUMPABLE,
-            0 as libc::c_ulong,
-            0 as libc::c_ulong,
-            0 as libc::c_ulong,
-            0 as libc::c_ulong,
-        )
-    };
-    println!("probe dumpable: {dumpable}");
-    let limits = fs::read_to_string("/proc/self/limits").expect("limits");
-    let core = limits
-        .lines()
-        .find(|line| line.starts_with("Max core file size"))
-        .unwrap_or_default();
-    println!(
-        "probe core: {}",
-        core.split_whitespace()
-            .skip(4)
-            .take(2)
-            .collect::<Vec<_>>()
-            .join(" ")
-    );
-}
-
-fn gettid() -> i32 {
-    // SAFETY: gettid has no arguments and always succeeds.
-    unsafe { libc::gettid() }
 }
 
 /// An x32 call, which the architecture check alone would let by, kills the process.
@@ -243,7 +133,6 @@ fn child() {
         return;
     };
     match scenario.as_str() {
-        "calls" => calls(),
         "x32" => x32(),
         "paths" => paths(&PathBuf::from(env::var(DIR).expect("dir"))),
         other => panic!("no scenario {other}"),
@@ -294,34 +183,6 @@ fn expect(ran: &Ran, name: &str, verdict: &str) {
         "{name}: {:?}",
         ran.probes
     );
-}
-
-#[test]
-fn a_wallet_process_makes_no_socket_runs_nothing_and_reaches_no_other_process() {
-    let ran = run("calls", &env::temp_dir());
-    assert_eq!(ran.code, Some(0), "{:?}", ran.probes);
-    if let Some(why) = ran.probes.get("unavailable") {
-        println!("seccomp is not in this kernel, nothing was tried: {why}");
-        return;
-    }
-    for name in [
-        "socket",
-        "socketpair",
-        "execve",
-        "kill",
-        "ptrace",
-        "pidfd_open",
-        "io_uring_setup",
-    ] {
-        expect(&ran, name, "denied");
-    }
-    for name in ["read", "thread", "tgkill self"] {
-        expect(&ran, name, "ok");
-    }
-    expect(&ran, "Seccomp", "2");
-    expect(&ran, "NoNewPrivs", "1");
-    expect(&ran, "dumpable", "0");
-    expect(&ran, "core", "0 0");
 }
 
 #[test]

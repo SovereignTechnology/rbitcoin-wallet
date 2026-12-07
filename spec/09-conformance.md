@@ -216,10 +216,14 @@ kills aimed at the moment the journal's header shows a write under way, and the 
 came inside a write. Core opens the file as the kill left it, journal included, and our side recovers its own crash
 (spec/05 WF-171 (a)). The rest of CF-048 is `conformance/oracles/isolation.py`. That covers one of two wallet
 processes killed while both answer calls, and a wallet named by an absolute path that loads, backs up and restores
-outside either datadir. Nine failing backup and restore calls are compared with Core, code and text. The calls a
-wallet process gives up are tried from inside a process under the same policy by
-`crates/rbw-sandbox/tests/confine.rs`, and `isolation.py` reads from `/proc` that every wallet process has that policy.
-Landlock is not built for the wallet process yet (`06` §7), so the tests that it cannot open other paths wait for it. The rest of this section has no script yet, nor CF-045's `-walletdir` layout or its
+outside either datadir. Nine failing backup and restore calls are compared with Core, code and text. What a
+wallet process gives up is tried from inside a process that calls the same function,
+`rbw_sandbox::confine_wallet_process`, by `crates/rbw-sandbox/tests/wallet_policy.rs`. The gate sets
+`RBW_SANDBOX_REQUIRE=1` there, so a VM without seccomp or Landlock fails it instead of passing with nothing tried.
+`isolation.py` reads from `/proc` that every wallet process has a filter of its own (one more than its parent's), no new
+privileges, no core file, and is not dumpable. Landlock's path rules are not built for the wallet process yet (`06`
+§7), so the tests that it cannot open other paths wait for them; `crates/rbw-sandbox/tests/confine.rs` tries the rules
+themselves. The rest of this section has no script yet, nor CF-045's `-walletdir` layout or its
 `probe:lock-drop` measurement.
 
 - **CF-040** **Dump equality.** The same scripted operations (CF-030 conditions) are applied to a wallet under

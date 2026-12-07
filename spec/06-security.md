@@ -343,17 +343,36 @@ Partial mitigations, applied where the platform supports them, and described to 
 The table is what step S16 of `docs/m0-plan.md` builds. `rbw-chain` writes no file yet: what it keeps is in memory
 (`04` §2a).
 
-**As built (2026-12-07).** `rbw-walletd` has its row, except for Landlock. It sets no new privileges, not dumpable and
-no core file. Its seccomp filter, `rbw-sandbox` `WALLET_DENIED`, answers these calls with `EPERM`: `execve`,
-`execveat`, `socket`, `socketpair`, `ptrace`, `process_vm_readv`, `process_vm_writev`, `pidfd_open`, `pidfd_getfd`,
-`pidfd_send_signal`, `kill`, `tkill`, `rt_sigqueueinfo`, `rt_tgsigqueueinfo` and the three io_uring calls. Seccomp does
-not see io_uring's operations, so io_uring itself is refused. The filter kills the process for a call made under
-another architecture, or through the x32 ABI, either of which would get past a list of numbers. `tgkill` stays, since
-`abort` signals its own thread with it.
+**As built (2026-12-07).** `rbw-walletd` has its row except for Landlock's path rules and `mlock`, which nothing
+calls yet. `rbw-sandbox` `confine_wallet_process` applies, in this order:
+- no new privileges, not dumpable and no core file;
+- a seccomp filter, `WALLET_DENIED`, that answers with `EPERM`:
+  - `execve`, `execveat`, `socket`, `socketpair`, `ptrace`, `process_vm_readv`, `process_vm_writev`, `pidfd_open`,
+    `pidfd_getfd`, `pidfd_send_signal`, `kill`, `tkill`, `rt_sigqueueinfo` and `rt_tgsigqueueinfo`;
+  - the three io_uring calls, since seccomp does not see io_uring's operations;
+  - `keyctl`, `add_key`, `request_key`, `unshare`, `setns`, `bpf`, `perf_event_open` and `userfaultfd`, which reach
+    state the kernel shares with the user's other processes or with itself;
+  - `tgkill` aimed at another process. It stays for the process's own threads, since `abort` signals its own thread
+    with it;
+  - `fcntl` `F_SETOWN` and `F_SETOWN_EX`, and `ioctl` `FIOSETOWN` and `SIOCSPGRP`, with which a descriptor would
+    signal another process.
+
+  The filter kills the process for a call made under another architecture, or through the x32 ABI, either of which
+  would get past a list of numbers;
+- a Landlock domain without path rules. It takes away running a file and nothing else of the filesystem; being in a
+  domain is what counts. The process can no longer trace a process outside it, nor open that process's memory,
+  environment, descriptors or executable through `/proc`, which the same check guards. Without the domain, a process
+  of the same user can write the launcher's memory through `/proc/<pid>/mem` wherever the kernel's ptrace setting
+  allows it (Yama 0, as measured on a Debian 13 host on 2026-12-07), and the launcher stays dumpable (below). Where
+  the kernel has Landlock's scopes (ABI 6, Linux 6.12), the domain also stops signals to processes outside it and
+  connections to abstract unix sockets made outside it.
 
 All of this is applied once the process holds its links, and before it starts a thread or reads its wallet. A kernel
-without seccomp filters gets a warning in `debug.log`, and the process goes on (`docs/m0-plan.md` E8). Any other
-failure ends the process.
+built without seccomp, or without Landlock or with Landlock switched off, gets a warning in `debug.log`, and the
+process goes on (`docs/m0-plan.md` E8). Any other failure ends the process: an architecture other than x86_64 and
+aarch64, a kernel older than 4.14 (it cannot kill a process from a filter), or an outer sandbox that refuses the calls.
+Not dumpable and the core limit could be set back by the process itself (`prctl` and `setrlimit` are not denied): they
+protect it from others, and a process that has been taken over gains nothing by setting them back.
 
 `rbw-edge`, `rbw-chain` and `rbw-util` are not confined yet. That `rbw-util` opens nothing and connects to nothing is
 true of its code and enforced by nothing. What it does have is a process of its own without a listening socket, an
@@ -564,9 +583,17 @@ time, the default posture toward a wallet we did not create is suspicion:
 14. A wallet process that was sent `shutdown` and does not exit is waited for without a deadline (`07` LA-010), so a
     compromised one holds the launcher's stop until the service manager kills it. The other wallets close when their
     channels end.
-15. Until Landlock is built for it (§7), a wallet process can open any file its user can: other wallets, the cookie,
-    the node's data. A flaw exploited through one wallet's data therefore reaches them, and SE-014's claim waits for
-    that step. Once Landlock is built, the claim still fails in two cases: the default wallet's process, and a wallet
+15. Until Landlock's path rules are built for it (§7), a wallet process can open any file its user can: other
+    wallets, the cookie, the node's data. A flaw exploited through one wallet's data therefore reaches them, and
+    SE-014's claim waits for that step. Writing files also gives it running programs by proxy: a line in the user's
+    shell profile, a systemd user unit, or a `-walletnotify` or `-blocknotify` command in `bitcoin.conf`, which the
+    launcher runs. So "no `execve`" holds for the process, not for the user, until then. It cannot reach another
+    process already: trace it, read or write it through `/proc`, take its descriptors, or signal it. The `/proc` part
+    holds only on a kernel with Landlock (§7). The filter does not read `clone`'s flags, so the process can still make
+    a user namespace with `clone`; `unshare` and `setns` are denied.
+    Once the path rules are built, the claim still fails in two cases: the default wallet's process, and a wallet
     whose folder holds other wallets' folders. Each can reach the wallets beneath it, since its rule covers its whole
     folder. When the wallet directory is the network datadir itself (no `wallets/`, `05` §1.1), that also includes
-    the cookie.
+    the cookie. Landlock does not cover changing a file's mode, owner, times or extended attributes, so even then a
+    wallet process could make another wallet's file in its folder unreadable: a denial of service, not a read. A rule
+    on a path that is a symbolic link covers the link's target, as Core follows a linked wallet folder.

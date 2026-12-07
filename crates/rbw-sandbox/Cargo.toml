@@ -27,3 +27,9 @@ multiple_unsafe_ops_per_block = "deny"
 [dependencies]
 # The system calls that have no safe wrapper: `prctl`, `setrlimit`, `seccomp` and Landlock's three.
 libc.workspace = true
+
+# The wallet process's whole policy refuses a process with more than one thread, and libtest runs every test on a
+# thread of its own: this test has its own `main`.
+[[test]]
+name = "wallet_policy"
+harness = false

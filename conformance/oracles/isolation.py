@@ -122,12 +122,23 @@ class IsolationTest(WalletFilesTest):
         pids = self.walletds()
         if not pids:
             return ["no wallet process"]
+        def status_of(pid):
+            return {key: value.strip() for key, value in
+                    (line.split(":", 1) for line in Path(f"/proc/{pid}/status").read_text().splitlines()
+                     if ":" in line)}
+
         for pid in pids:
-            status = dict(line.split(":", 1) for line in Path(f"/proc/{pid}/status").read_text().splitlines()
-                          if ":" in line)
+            status = status_of(pid)
             for field, want in (("Seccomp", "2"), ("NoNewPrivs", "1")):
-                if status.get(field, "").strip() != want:
-                    problems.append(f"{field} is {status.get(field, '').strip() or 'missing'}, not {want}")
+                if status.get(field, "") != want:
+                    problems.append(f"{field} is {status.get(field, '') or 'missing'}, not {want}")
+            # A filter of an outer sandbox, inherited, also reads "Seccomp: 2": the wallet process's own is one more
+            # than its parent's (the field is in Linux 5.9 and later).
+            parent = status_of(status["PPid"])
+            if "Seccomp_filters" in status and "Seccomp_filters" in parent:
+                want = int(parent["Seccomp_filters"]) + 1
+                if int(status["Seccomp_filters"]) != want:
+                    problems.append(f"Seccomp_filters is {status['Seccomp_filters']}, not its parent's + 1 = {want}")
             core = next((line.split()[4:6] for line in Path(f"/proc/{pid}/limits").read_text().splitlines()
                          if line.startswith("Max core file size")), None)
             if core != ["0", "0"]:

@@ -1,16 +1,25 @@
 //! What a process of ours gives up, once and early in its life (`spec/06-security.md` §7):
 //!
 //! - [`harden`]: no new privileges, not dumpable, no core file;
-//! - [`deny_calls`]: a seccomp filter that answers the listed system calls with `EPERM`, and kills the process for a
-//!   call made under another architecture or through the x32 ABI, either of which would pass a list of numbers by;
+//! - [`deny_calls`]: a seccomp filter that answers the listed system calls with `EPERM`, some of them only for certain
+//!   arguments, and kills the process for a call made under another architecture or through the x32 ABI, either of
+//!   which would pass a list of numbers by;
+//! - [`scope_process`]: a Landlock domain without path rules, so that the process can no longer trace, or read through
+//!   `/proc`, any process outside it, and where the kernel has the scopes, nor signal one;
 //! - [`restrict_paths`]: Landlock, so that the filesystem can be reached only beneath the paths given.
 //!
-//! All three are for good: nothing in the process can undo them, and every thread and child made afterwards has them.
-//! The seccomp filter is put on every thread of the process at once. Landlock is put on the calling thread only, so a
-//! process calls [`restrict_paths`] while it has one thread ([`single_threaded`]).
+//! [`confine_wallet_process`] is the wallet process's policy, all of it, as `rbw-walletd` applies it.
 //!
-//! A kernel without seccomp filters or without Landlock gives [`Outcome::Unavailable`], which the process logs and goes
-//! on with (`docs/m0-plan.md` E8). Any other failure is an error, and the process must not go on half confined.
+//! No new privileges, the seccomp filter and a Landlock domain are for good: nothing in the process can undo them, and
+//! every thread and child made afterwards has them. Not dumpable and the core limit protect the process from others, and
+//! the process itself could set them back (`prctl` and `setrlimit` are not denied); a process that has been taken over
+//! gains nothing by that. The seccomp filter is put on every thread of the process at once. Landlock is put on the
+//! calling thread only, so a process applies it while it has one thread ([`single_threaded`]).
+//!
+//! A kernel built without seccomp, or without Landlock or with it switched off, gives [`Outcome::Unavailable`], which
+//! the process logs and goes on with (`docs/m0-plan.md` E8). Any other failure is an error, and the process must not go
+//! on half confined: that includes an architecture without a filter here, a kernel too old to kill a process from a
+//! filter, and a filter of an outer sandbox that refuses the calls.
 //!
 //! This is the one crate of the workspace where unsafe code is allowed (SE-050). Each unsafe block is one call into the
 //! C library, and says why it is sound.
@@ -85,41 +94,90 @@ fn no_new_privs() -> io::Result<()> {
 
 // -- seccomp -------------------------------------------------------------------------------------------------------
 
-/// A system call: its name, and its number on this architecture.
+/// What the filter does with a listed call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rule {
+    /// `EPERM`, always.
+    Deny,
+    /// `EPERM` unless the first argument is this process's own id: `tgkill` on a thread of its own.
+    OwnProcessOnly,
+    /// `EPERM` when the second argument is one of these commands, compared on its low 32 bits, which are all the
+    /// kernel reads of it.
+    DenyCommands(&'static [u32]),
+}
+
+/// A system call: its name, its number on this architecture, and what the filter does with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Syscall {
     /// The name, as in `syscalls(2)`.
     pub name: &'static str,
     /// The number.
     pub number: c_long,
+    /// What the filter does with it.
+    pub rule: Rule,
 }
 
-const fn call(name: &'static str, number: c_long) -> Syscall {
-    Syscall { name, number }
+const fn deny(name: &'static str, number: c_long) -> Syscall {
+    Syscall {
+        name,
+        number,
+        rule: Rule::Deny,
+    }
 }
+
+/// `fcntl`'s commands that make the process's own descriptor signal another process (`linux/fcntl.h`): `F_SETOWN`,
+/// `F_SETOWN_EX`.
+const FCNTL_SET_OWNER: &[u32] = &[8, 15];
+/// `ioctl`'s commands that do the same for a socket (`asm-generic/sockios.h`): `FIOSETOWN`, `SIOCSPGRP`.
+const IOCTL_SET_OWNER: &[u32] = &[0x8901, 0x8902];
 
 /// What a wallet process gives up (`spec/06-security.md` §7): running a program; making a socket; reaching another
-/// process by tracing it, through its memory, by taking its descriptors, or with a signal; and io_uring, whose
-/// operations no seccomp filter sees. `tgkill` stays, because `abort` signals its own thread with it; Landlock's signal
-/// scope covers it where the kernel has one ([`restrict_paths`]).
+/// process by tracing it, through its memory, by taking its descriptors, or with a signal, sent or asked for through a
+/// descriptor; io_uring, whose operations no seccomp filter sees; and the kernel's state shared with the user's other
+/// processes or with the kernel itself: keyrings, new namespaces, BPF programs, performance counters and userfaultfd.
+/// `tgkill` stays for the process's own threads, because `abort` signals its own thread with it. Reaching another
+/// process through `/proc` is [`scope_process`]'s.
 pub const WALLET_DENIED: &[Syscall] = &[
-    call("execve", libc::SYS_execve),
-    call("execveat", libc::SYS_execveat),
-    call("socket", libc::SYS_socket),
-    call("socketpair", libc::SYS_socketpair),
-    call("ptrace", libc::SYS_ptrace),
-    call("process_vm_readv", libc::SYS_process_vm_readv),
-    call("process_vm_writev", libc::SYS_process_vm_writev),
-    call("pidfd_open", libc::SYS_pidfd_open),
-    call("pidfd_getfd", libc::SYS_pidfd_getfd),
-    call("pidfd_send_signal", libc::SYS_pidfd_send_signal),
-    call("kill", libc::SYS_kill),
-    call("tkill", libc::SYS_tkill),
-    call("rt_sigqueueinfo", libc::SYS_rt_sigqueueinfo),
-    call("rt_tgsigqueueinfo", libc::SYS_rt_tgsigqueueinfo),
-    call("io_uring_setup", libc::SYS_io_uring_setup),
-    call("io_uring_enter", libc::SYS_io_uring_enter),
-    call("io_uring_register", libc::SYS_io_uring_register),
+    deny("execve", libc::SYS_execve),
+    deny("execveat", libc::SYS_execveat),
+    deny("socket", libc::SYS_socket),
+    deny("socketpair", libc::SYS_socketpair),
+    deny("ptrace", libc::SYS_ptrace),
+    deny("process_vm_readv", libc::SYS_process_vm_readv),
+    deny("process_vm_writev", libc::SYS_process_vm_writev),
+    deny("pidfd_open", libc::SYS_pidfd_open),
+    deny("pidfd_getfd", libc::SYS_pidfd_getfd),
+    deny("pidfd_send_signal", libc::SYS_pidfd_send_signal),
+    deny("kill", libc::SYS_kill),
+    deny("tkill", libc::SYS_tkill),
+    deny("rt_sigqueueinfo", libc::SYS_rt_sigqueueinfo),
+    deny("rt_tgsigqueueinfo", libc::SYS_rt_tgsigqueueinfo),
+    deny("io_uring_setup", libc::SYS_io_uring_setup),
+    deny("io_uring_enter", libc::SYS_io_uring_enter),
+    deny("io_uring_register", libc::SYS_io_uring_register),
+    deny("keyctl", libc::SYS_keyctl),
+    deny("add_key", libc::SYS_add_key),
+    deny("request_key", libc::SYS_request_key),
+    deny("unshare", libc::SYS_unshare),
+    deny("setns", libc::SYS_setns),
+    deny("bpf", libc::SYS_bpf),
+    deny("perf_event_open", libc::SYS_perf_event_open),
+    deny("userfaultfd", libc::SYS_userfaultfd),
+    Syscall {
+        name: "tgkill",
+        number: libc::SYS_tgkill,
+        rule: Rule::OwnProcessOnly,
+    },
+    Syscall {
+        name: "fcntl",
+        number: libc::SYS_fcntl,
+        rule: Rule::DenyCommands(FCNTL_SET_OWNER),
+    },
+    Syscall {
+        name: "ioctl",
+        number: libc::SYS_ioctl,
+        rule: Rule::DenyCommands(IOCTL_SET_OWNER),
+    },
 ];
 
 /// The architecture a call is made under, in the filter's terms (`linux/audit.h`: the ELF machine, 64-bit,
@@ -135,9 +193,12 @@ const AUDIT_ARCH: Option<u32> = None;
 /// (`asm/unistd.h`, `__X32_SYSCALL_BIT`).
 const X32_BIT: u32 = 0x4000_0000;
 
-/// Where `seccomp_data` holds the call's number and its architecture.
+/// Where `seccomp_data` holds the call's number, its architecture, and the low 32 bits of its first two arguments
+/// (both architectures here are little-endian).
 const OFFSET_NR: u32 = 0;
 const OFFSET_ARCH: u32 = 4;
+const OFFSET_ARG0: u32 = 16;
+const OFFSET_ARG1: u32 = 24;
 
 /// `SECCOMP_GET_ACTION_AVAIL` (`linux/seccomp.h`).
 const SECCOMP_GET_ACTION_AVAIL: c_ulong = 2;
@@ -156,46 +217,99 @@ fn jump(code: u32, k: u32, jt: u8, jf: u8) -> sock_filter {
     }
 }
 
-/// The filter: another architecture or an x32 call kills the process, a listed call gets `EPERM`, any other call is
-/// allowed. `None` for an architecture without a filter here, or a list longer than a jump can pass.
-pub fn filter(denied: &[Syscall]) -> Option<Vec<sock_filter>> {
+/// The filter for a process whose id is `own`: another architecture or an x32 call kills the process, a listed call
+/// gets `EPERM` as its rule says, any other call is allowed. `None` for an architecture without a filter here, or a
+/// list longer than a jump can pass.
+///
+/// The program: the architecture and x32 checks; one comparison per listed call; ALLOW; EPERM; then, for each call
+/// whose rule reads an argument, a block that loads it and ends in its own ALLOW and EPERM, since a filter only jumps
+/// forward.
+pub fn filter(calls: &[Syscall], own: u32) -> Option<Vec<sock_filter>> {
     use libc::{BPF_ABS, BPF_JEQ, BPF_JGE, BPF_JMP, BPF_K, BPF_LD, BPF_RET, BPF_W};
     let arch = AUDIT_ARCH?;
-    let count = u8::try_from(denied.len()).ok()?;
     let kill = libc::SECCOMP_RET_KILL_PROCESS;
+    let allow = libc::SECCOMP_RET_ALLOW;
+    let eperm = libc::SECCOMP_RET_ERRNO | u32::try_from(libc::EPERM).ok()?;
+    let load = |offset| statement(BPF_LD | BPF_W | BPF_ABS, offset);
+    let ret = |action| statement(BPF_RET | BPF_K, action);
     let mut program = vec![
-        statement(BPF_LD | BPF_W | BPF_ABS, OFFSET_ARCH),
+        load(OFFSET_ARCH),
         jump(BPF_JMP | BPF_JEQ | BPF_K, arch, 1, 0),
-        statement(BPF_RET | BPF_K, kill),
-        statement(BPF_LD | BPF_W | BPF_ABS, OFFSET_NR),
+        ret(kill),
+        load(OFFSET_NR),
     ];
     if cfg!(target_arch = "x86_64") {
         program.push(jump(BPF_JMP | BPF_JGE | BPF_K, X32_BIT, 0, 1));
-        program.push(statement(BPF_RET | BPF_K, kill));
+        program.push(ret(kill));
     }
-    for (index, call) in denied.iter().enumerate() {
-        let index = u8::try_from(index).ok()?;
+    let first = program.len();
+    let denied_at = first + calls.len() + 1;
+    let mut blocks = Vec::new();
+    for (index, call) in calls.iter().enumerate() {
+        let at = first + index;
+        let target = match call.rule {
+            Rule::Deny => denied_at,
+            Rule::OwnProcessOnly => {
+                let start = denied_at + 1 + blocks.len();
+                blocks.extend([
+                    load(OFFSET_ARG0),
+                    jump(BPF_JMP | BPF_JEQ | BPF_K, own, 0, 1),
+                    ret(allow),
+                    ret(eperm),
+                ]);
+                start
+            }
+            Rule::DenyCommands(commands) => {
+                let start = denied_at + 1 + blocks.len();
+                blocks.push(load(OFFSET_ARG1));
+                for (rank, command) in commands.iter().enumerate() {
+                    // A match jumps past the commands left and the ALLOW after them, to the block's EPERM.
+                    let past = u8::try_from(commands.len() - rank).ok()?;
+                    blocks.push(jump(BPF_JMP | BPF_JEQ | BPF_K, *command, past, 0));
+                }
+                blocks.extend([ret(allow), ret(eperm)]);
+                start
+            }
+        };
         let number = u32::try_from(call.number).ok()?;
-        // A match jumps past the rest of the list and the ALLOW after it, to the EPERM at the end.
-        program.push(jump(BPF_JMP | BPF_JEQ | BPF_K, number, count - index, 0));
+        let offset = u8::try_from(target - at - 1).ok()?;
+        program.push(jump(BPF_JMP | BPF_JEQ | BPF_K, number, offset, 0));
     }
-    program.push(statement(BPF_RET | BPF_K, libc::SECCOMP_RET_ALLOW));
-    let eperm = u32::try_from(libc::EPERM).ok()?;
-    program.push(statement(BPF_RET | BPF_K, libc::SECCOMP_RET_ERRNO | eperm));
+    program.push(ret(allow));
+    program.push(ret(eperm));
+    program.extend(blocks);
     Some(program)
 }
 
-/// Puts [`filter`] of `denied` on every thread of the process, after [`harden`]'s "no new privileges".
-pub fn deny_calls(denied: &[Syscall]) -> io::Result<Outcome> {
-    let Some(mut program) = filter(denied) else {
-        if AUDIT_ARCH.is_none() {
-            return Ok(Outcome::Unavailable(
-                "seccomp: no filter is written for this architecture".into(),
-            ));
-        }
+/// Puts [`filter`] of `calls` on every thread of the process, after [`harden`]'s "no new privileges".
+pub fn deny_calls(calls: &[Syscall]) -> io::Result<Outcome> {
+    // A kernel built without seccomp answers PR_GET_SECCOMP with EINVAL: the one case in which the process goes on
+    // without the filter. Under an outer filter, the mode is 2 and the calls below must work all the same.
+    // SAFETY: PR_GET_SECCOMP takes integers only and touches no memory of ours.
+    let mode = unsafe {
+        libc::prctl(
+            libc::PR_GET_SECCOMP,
+            0 as c_ulong,
+            0 as c_ulong,
+            0 as c_ulong,
+            0 as c_ulong,
+        )
+    };
+    if mode < 0 {
+        let error = io::Error::last_os_error();
+        return match error.raw_os_error() {
+            Some(libc::EINVAL) => Ok(Outcome::Unavailable("seccomp is not in this kernel".into())),
+            _ => Err(error),
+        };
+    }
+    let Some(mut program) = filter(calls, std::process::id()) else {
         return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "seccomp: too many calls for one filter",
+            io::ErrorKind::Unsupported,
+            if AUDIT_ARCH.is_none() {
+                "seccomp: no filter is written for this architecture"
+            } else {
+                "seccomp: too many calls for one filter"
+            },
         ));
     };
     let action = libc::SECCOMP_RET_KILL_PROCESS;
@@ -210,12 +324,12 @@ pub fn deny_calls(denied: &[Syscall]) -> io::Result<Outcome> {
     };
     if available != 0 {
         let error = io::Error::last_os_error();
-        return match error.raw_os_error() {
-            Some(libc::ENOSYS | libc::EINVAL | libc::EOPNOTSUPP) => Ok(Outcome::Unavailable(
-                format!("seccomp filters are not in this kernel ({error})"),
-            )),
-            _ => Err(error),
-        };
+        return Err(io::Error::new(
+            error.kind(),
+            format!(
+                "seccomp: this kernel cannot kill a process from a filter (Linux 4.14 or later can): {error}"
+            ),
+        ));
     }
     no_new_privs()?;
     let len =
@@ -236,8 +350,8 @@ pub fn deny_calls(denied: &[Syscall]) -> io::Result<Outcome> {
     };
     match set {
         0 => Ok(Outcome::Applied(format!(
-            "seccomp: {} calls denied",
-            denied.len()
+            "seccomp: {} calls filtered",
+            calls.len()
         ))),
         -1 => Err(io::Error::last_os_error()),
         thread => Err(io::Error::other(format!(
@@ -270,6 +384,7 @@ pub struct PathRule<'a> {
 // `linux/landlock.h`.
 const CREATE_RULESET_VERSION: c_ulong = 1;
 const RULE_PATH_BENEATH: c_ulong = 1;
+const FS_EXECUTE: u64 = 1 << 0;
 const FS_WRITE_FILE: u64 = 1 << 1;
 const FS_READ_FILE: u64 = 1 << 2;
 const FS_READ_DIR: u64 = 1 << 3;
@@ -325,7 +440,8 @@ fn allowed(access: Access, directory: bool) -> u64 {
     }
 }
 
-/// The Landlock ABI of the kernel, or `None` without Landlock.
+/// The Landlock ABI of the kernel, or `None` when the kernel has no Landlock or has it switched off. A kernel whose
+/// security modules list Landlock but whose calls are refused sits under an outer filter that hides them: an error.
 pub fn landlock_abi() -> io::Result<Option<u32>> {
     // SAFETY: with the version flag, a null attribute of size 0 asks for the ABI version and nothing is read.
     let version = unsafe {
@@ -341,21 +457,45 @@ pub fn landlock_abi() -> io::Result<Option<u32>> {
     }
     let error = io::Error::last_os_error();
     match error.raw_os_error() {
-        Some(libc::ENOSYS | libc::EOPNOTSUPP) => Ok(None),
-        _ => Err(error),
+        Some(libc::EOPNOTSUPP) => Ok(None),
+        Some(libc::ENOSYS) if !listed_landlock() => Ok(None),
+        _ => Err(io::Error::new(
+            error.kind(),
+            format!("Landlock is in this kernel, and its calls are refused: {error}"),
+        )),
     }
+}
+
+/// Whether the kernel's list of active security modules names Landlock. An unreadable list says nothing.
+fn listed_landlock() -> bool {
+    std::fs::read_to_string("/sys/kernel/security/lsm")
+        .is_ok_and(|list| list.trim().split(',').any(|name| name == "landlock"))
 }
 
 /// Lets the calling thread, and what it makes afterwards, reach the filesystem only as `rules` say. Where the kernel
 /// has the scopes (ABI 6), it can also no longer signal a process outside its domain, nor reach an abstract unix
 /// socket made outside it.
 pub fn restrict_paths(rules: &[PathRule<'_>]) -> io::Result<Outcome> {
+    landlock(handled_fs, rules)
+}
+
+/// Puts the calling thread, and what it makes afterwards, in a Landlock domain of its own that takes away running a
+/// file and nothing else of the filesystem. Being in a domain is what counts: a process in one can no longer trace a
+/// process outside it, nor open what of that process `/proc` guards with the same check (its memory, environment,
+/// descriptors and executable), whatever the kernel's ptrace setting. Where the kernel has the scopes (ABI 6), it can
+/// also no longer signal a process outside its domain, by a call or through a descriptor's owner, nor reach an abstract
+/// unix socket made outside it.
+pub fn scope_process() -> io::Result<Outcome> {
+    landlock(|_| FS_EXECUTE, &[])
+}
+
+fn landlock(handled_for: fn(u32) -> u64, rules: &[PathRule<'_>]) -> io::Result<Outcome> {
     let Some(abi) = landlock_abi()? else {
         return Ok(Outcome::Unavailable(
             "Landlock is not in this kernel, or is switched off".into(),
         ));
     };
-    let handled = handled_fs(abi);
+    let handled = handled_for(abi);
     let scoped = if abi >= 6 {
         SCOPE_ABSTRACT_UNIX_SOCKET | SCOPE_SIGNAL
     } else {
@@ -427,7 +567,7 @@ pub fn restrict_paths(rules: &[PathRule<'_>]) -> io::Result<Outcome> {
         return Err(io::Error::last_os_error());
     }
     Ok(Outcome::Applied(format!(
-        "Landlock ABI {abi}: {} paths{}",
+        "Landlock ABI {abi}: {} path rules{}",
         rules.len(),
         if scoped == 0 {
             ""
@@ -435,6 +575,30 @@ pub fn restrict_paths(rules: &[PathRule<'_>]) -> io::Result<Outcome> {
             ", signals and abstract sockets scoped"
         }
     )))
+}
+
+// -- the wallet process --------------------------------------------------------------------------------------------
+
+/// What [`confine_wallet_process`] got from the kernel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Confinement {
+    /// The seccomp filter of [`WALLET_DENIED`].
+    pub calls: Outcome,
+    /// The Landlock domain of [`scope_process`].
+    pub domain: Outcome,
+}
+
+/// The wallet process's policy, all of it, in its order (`spec/06-security.md` §7): one thread or an error, then
+/// [`harden`], the filter of [`WALLET_DENIED`], and [`scope_process`]. `rbw-walletd` calls it once it holds its links
+/// and before it starts a thread or reads its wallet; the tests call the same function.
+pub fn confine_wallet_process() -> io::Result<Confinement> {
+    if !single_threaded()? {
+        return Err(io::Error::other("the process has more than one thread"));
+    }
+    harden()?;
+    let calls = deny_calls(WALLET_DENIED)?;
+    let domain = scope_process()?;
+    Ok(Confinement { calls, domain })
 }
 
 #[cfg(test)]
