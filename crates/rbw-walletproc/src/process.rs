@@ -220,6 +220,27 @@ impl<E: Engine> Handler for Calls<E> {
     }
 }
 
+/// What the process gives up (`spec/06-security.md` §7), once it holds its links and before it makes a thread or reads a
+/// byte of its wallet: no new privileges, not dumpable, no core file, and the calls of
+/// [`rbw_sandbox::WALLET_DENIED`]. A kernel without seccomp filters is said in the log, and the process goes on
+/// (`docs/m0-plan.md` E8); any other failure ends it.
+fn confine() -> Result<(), String> {
+    let fault = |e: &dyn Display| format!("confinement: {e}");
+    if !rbw_sandbox::single_threaded().map_err(|e| fault(&e))? {
+        return Err(fault(&"the process has more than one thread"));
+    }
+    rbw_sandbox::harden().map_err(|e| fault(&e))?;
+    match rbw_sandbox::deny_calls(rbw_sandbox::WALLET_DENIED).map_err(|e| fault(&e))? {
+        rbw_sandbox::Outcome::Applied(_) => {}
+        rbw_sandbox::Outcome::Unavailable(why) => crate::log::log_line(
+            "all",
+            crate::log::Level::Warning,
+            &format!("The wallet process is not confined: {why}"),
+        ),
+    }
+    Ok(())
+}
+
 fn run_until_told<E: Engine>(
     build: &str,
     make: impl FnOnce(Setup) -> Result<E, String>,
@@ -264,6 +285,7 @@ fn run_until_told<E: Engine>(
     } else {
         None
     };
+    confine()?;
     let threads = usize::try_from(config.threads)
         .ok()
         .and_then(NonZeroUsize::new)

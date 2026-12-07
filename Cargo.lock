@@ -437,6 +437,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rbw-sandbox"
+version = "0.0.1"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "rbw-script"
 version = "0.0.1"
 dependencies = [
@@ -582,6 +589,7 @@ dependencies = [
  "rbw-chainlink",
  "rbw-ipc",
  "rbw-rpc-model",
+ "rbw-sandbox",
  "rbw-signerlink",
  "rbw-worker",
 ]

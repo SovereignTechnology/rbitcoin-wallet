@@ -13,6 +13,8 @@ workspace = true
 [dependencies]
 rbw-chainlink.workspace = true
 rbw-ipc.workspace = true
+# What the process gives up before it reads its wallet (spec/06 §7).
+rbw-sandbox.workspace = true
 rbw-rpc-model.workspace = true
 rbw-signerlink.workspace = true
 rbw-worker.workspace = true

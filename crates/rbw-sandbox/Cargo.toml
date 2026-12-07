@@ -1,0 +1,29 @@
+[package]
+name = "rbw-sandbox"
+description = "What a process of ours gives up (spec/06 §7): seccomp, Landlock, no core file, not dumpable. The one crate where unsafe code is allowed (SE-050)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The workspace's lints but one: `unsafe_code` is denied there and allowed here, where every unsafe block says why it
+# is sound (spec/06 SE-050). A workspace table cannot be taken in part, so it is copied.
+[lints.rust]
+missing_docs = "warn"
+unexpected_cfgs = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unwrap_used = "deny"
+expect_used = "warn"
+print_stdout = "deny"
+print_stderr = "deny"
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+
+[dependencies]
+# The system calls that have no safe wrapper: `prctl`, `setrlimit`, `seccomp` and Landlock's three.
+libc.workspace = true

@@ -77,13 +77,17 @@ def children(pid):
 
 
 def walletd_pids(root):
+    """By the name in `/proc/<pid>/status`: a wallet process is not dumpable (spec/06 §7), so its `exe` link is not
+    readable by another process."""
     pids = []
     for pid in children(root):
         try:
-            if os.path.basename(os.readlink(f"/proc/{pid}/exe")) == WALLETD:
-                pids.append(pid)
-        except OSError:
+            with open(f"/proc/{pid}/status") as f:
+                name = f.readline().split(None, 1)[1].strip()
+        except (OSError, IndexError):
             continue
+        if name == WALLETD:
+            pids.append(pid)
     return pids
 
 

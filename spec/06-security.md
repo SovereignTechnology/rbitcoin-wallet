@@ -87,7 +87,8 @@ rbw-launcher  parent of all. Reads configuration, resolves wallet names to paths
   exploited through one wallet's data reaches neither another wallet nor anything else on disk; one wallet's
   crash does not stop the others; and because the lock holder is a process that opens the file exactly once,
   nothing in our own software can drop that lock by inspecting wallet directories (the launcher lists them from
-  another process). Verified by: `09` CF-048.
+  another process). *As built:* the folder is not enforced yet, and two layouts fall outside the claim (§7, §12 item
+  15). Verified by: `09` CF-048.
 - **SE-015** `rbw-chain` holds no wallet data. It sends every block and every mempool transaction to every
   wallet process and so does not learn which ones mattered; what it does learn from a wallet process (outpoints,
   txids, block ranges) it MUST NOT log (`04` CS-007). From `rbw-util` it learns the same kind of thing, what a client
@@ -340,27 +341,51 @@ Partial mitigations, applied where the platform supports them, and described to 
 | Network | listen addresses and the node link | the node link only | none | none |
 
 The table is what step S16 of `docs/m0-plan.md` builds. `rbw-chain` writes no file yet: what it keeps is in memory
-(`04` §2a). Until then no process is confined, `rbw-util` included:
-that it opens nothing and connects to nothing is true of its code and is enforced by nothing. What it does have is
-a process of its own without a listening socket, an environment that holds one constant, no argument, and
-libsecp256k1's context blinded with random bytes on every thread that signs.
+(`04` §2a).
 
-Three things the table does not settle. They were found on 2026-12-07 while the oracle of `09` CF-048 was being
-written, and have to be decided before step S16 is built:
-- A Landlock rule covers a file, or a directory and everything beneath it, and no rule takes access away. "Its own
-  wallet folder" therefore gives more than one wallet in two cases. The default wallet's folder is the wallet
-  directory itself (`05` §1.2), which holds every other wallet's folder. A folder can also hold another wallet's
-  folder, as `sub` holds `sub/w5` (Core's names may hold `/`). Such a process needs a rule that names `wallet.dat`
-  itself. SQLite also makes and removes `wallet.dat-journal` beside it, and a file that does not exist yet cannot be
-  named by a rule.
-- `backupwallet`, `exportwatchonlywallet` and `restorewallet` use the caller's path from inside `rbw-walletd`
-  (`rbw-walletdb` `Database::backup`, `rbw-wallet` `wallet/export.rs`, `rbw-walletdb` `rails/restore.rs`). `07` LA-205
-  says the launcher does this, but that is not built. Under the table these calls would fail, so LA-205 has to come
-  first. `conformance/oracles/isolation.py` records Core's behaviour for those calls, so the move can be checked
+**As built (2026-12-07).** `rbw-walletd` has its row, except for Landlock. It sets no new privileges, not dumpable and
+no core file. Its seccomp filter, `rbw-sandbox` `WALLET_DENIED`, answers these calls with `EPERM`: `execve`,
+`execveat`, `socket`, `socketpair`, `ptrace`, `process_vm_readv`, `process_vm_writev`, `pidfd_open`, `pidfd_getfd`,
+`pidfd_send_signal`, `kill`, `tkill`, `rt_sigqueueinfo`, `rt_tgsigqueueinfo` and the three io_uring calls. Seccomp does
+not see io_uring's operations, so io_uring itself is refused. The filter kills the process for a call made under
+another architecture, or through the x32 ABI, either of which would get past a list of numbers. `tgkill` stays, since
+`abort` signals its own thread with it.
+
+All of this is applied once the process holds its links, and before it starts a thread or reads its wallet. A kernel
+without seccomp filters gets a warning in `debug.log`, and the process goes on (`docs/m0-plan.md` E8). Any other
+failure ends the process.
+
+`rbw-edge`, `rbw-chain` and `rbw-util` are not confined yet. That `rbw-util` opens nothing and connects to nothing is
+true of its code and enforced by nothing. What it does have is a process of its own without a listening socket, an
+environment that holds one constant, no argument, and libsecp256k1's context blinded with random bytes on every thread
+that signs.
+
+**Landlock for `rbw-walletd`** comes next. The decisions for it, taken on 2026-12-07:
+- **Folders that overlap.** A Landlock rule covers a file, or a directory with everything beneath it, and no rule takes
+  access away. The default wallet's folder is the wallet directory itself (`05` §1.2), which holds every other
+  wallet's folder. A folder can also hold another wallet's folder, as `sub` holds `sub/w5` (Core's names may hold `/`).
+  Such a process gets its whole folder all the same. A rule that names only `wallet.dat` cannot work, because SQLite
+  makes `wallet.dat-journal` beside it, and a file that does not exist yet cannot be named by a rule. §12 item 15
+  states what that costs.
+- **Folders that do not exist yet** (`createwallet`, `restorewallet`) cannot be named by a rule either. The wallet
+  process makes the folder before it confines itself. If the call fails before the point where Core would have made
+  the folder, it removes what it made.
+- **Paths of the caller.** `backupwallet`, `exportwatchonlywallet` and `restorewallet` take a path from the call. Today
+  the wallet process opens it (`rbw-walletdb` `Database::backup`, `rbw-wallet` `wallet/export.rs`, `rbw-walletdb`
+  `rails/restore.rs`). Instead, the launcher opens it, on the word of the edge, which is the process that parsed the
+  call. The descriptor reaches the wallet process with the call. A wallet process can then open nothing outside its
+  rules, and cannot get the launcher to open anything for it. A request from the edge adds nothing to what an RPC
+  client can already do.
+  This replaces `07` LA-205's design, in which the wallet process names a destination and the launcher moves the file
+  there. `conformance/oracles/isolation.py` records Core's behaviour for these calls, so the change can be checked
   against it.
-- `rbw-wallet-copies/` is one directory for every wallet (`05` WF-170). Read-write on it gives each wallet process
-  the copies of all the others, unencrypted ones included. A directory per wallet, as `rbw-wallet-state/` has, would
-  close that.
+- **Copies.** `rbw-wallet-copies/` becomes one directory per wallet, named
+  `rbw-wallet-copies/<SHA-256 of the canonical path of wallet.dat>/`, as `rbw-wallet-state/` is (`05` WF-170,
+  WF-172). Today it is one directory for every wallet, and read-write on it would give each wallet process the copies
+  of all the others, unencrypted ones included.
+- **`/proc`.** The open marker's checks read `/proc` (`05` WF-172): this process's start time, the boot id, and whether
+  an earlier opener's pid still runs. The last of these needs other processes' entries, so that check moves to the
+  launcher. The first two get read rules of their own.
 
 The edge reads no configuration file and no cookie: its configuration comes over the control channel (§3.1), and
 the launcher writes the cookie (`07` LA-212). The node's unix socket is reached with `connect`; what that asks
@@ -539,3 +564,9 @@ time, the default posture toward a wallet we did not create is suspicion:
 14. A wallet process that was sent `shutdown` and does not exit is waited for without a deadline (`07` LA-010), so a
     compromised one holds the launcher's stop until the service manager kills it. The other wallets close when their
     channels end.
+15. Until Landlock is built for it (§7), a wallet process can open any file its user can: other wallets, the cookie,
+    the node's data. A flaw exploited through one wallet's data therefore reaches them, and SE-014's claim waits for
+    that step. Once Landlock is built, the claim still fails in two cases: the default wallet's process, and a wallet
+    whose folder holds other wallets' folders. Each can reach the wallets beneath it, since its rule covers its whole
+    folder. When the wallet directory is the network datadir itself (no `wallets/`, `05` §1.1), that also includes
+    the cookie.

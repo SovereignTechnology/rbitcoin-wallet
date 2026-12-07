@@ -20,8 +20,11 @@ A wallet outside the wallet directory, on each side:
   file that is no wallet, an earlier backup as destination, a source that is missing, a directory or no wallet, a
   name that is loaded, and an existing directory as the new wallet's path.
 
-Not here: the negative tests inside the confined wallet process (no path outside its folder, no other wallet's
-file, no socket). They wait for the confinement itself, step S16 of docs/m0-plan.md, which is not built.
+What each wallet process gave up, read from outside it in `/proc` (spec/06 §7): a seccomp filter, no new
+privileges, no core file, and not dumpable, so that another process of the same user cannot read its `exe` link.
+What the filter refuses is tried from inside a process under the same policy, `rbw_sandbox::WALLET_DENIED`, by
+`crates/rbw-sandbox/tests/confine.rs`. Not here yet: Landlock, so a wallet process can still open paths outside its
+folder (spec/06 §7 says what it waits for).
 
 Run by conformance/harness/run_oracle.py with Core's framework on the path, never on a workstation. A difference is
 reported by field path, case name, error code, or Core's text with the paths replaced; never by an address or a
@@ -112,6 +115,30 @@ class IsolationTest(WalletFilesTest):
 
     def walletds(self):
         return walletd_pids(self.nodes[0].process.pid)
+
+    def confined(self):
+        """What each wallet process gave up, as `/proc` shows it to another process."""
+        problems = []
+        pids = self.walletds()
+        if not pids:
+            return ["no wallet process"]
+        for pid in pids:
+            status = dict(line.split(":", 1) for line in Path(f"/proc/{pid}/status").read_text().splitlines()
+                          if ":" in line)
+            for field, want in (("Seccomp", "2"), ("NoNewPrivs", "1")):
+                if status.get(field, "").strip() != want:
+                    problems.append(f"{field} is {status.get(field, '').strip() or 'missing'}, not {want}")
+            core = next((line.split()[4:6] for line in Path(f"/proc/{pid}/limits").read_text().splitlines()
+                         if line.startswith("Max core file size")), None)
+            if core != ["0", "0"]:
+                problems.append(f"the core file limit is {core}, not 0")
+            try:
+                os.readlink(f"/proc/{pid}/exe")
+                problems.append("its exe link is readable: the process is dumpable")
+            except PermissionError:
+                pass
+        self.log.info(f"CHECK CF-048 confinement seen from outside: {len(pids)} wallet processes")
+        return problems
 
     # -- one wallet process each --------------------------------------------------------------------------------
 
@@ -296,12 +323,13 @@ class IsolationTest(WalletFilesTest):
         self.generate(core_node, 1)
         assert sorted(ours_node.listwallets()) == sorted(WALLETS), "this oracle starts with exactly its two wallets"
 
+        self.check("CF-048 the wallet processes are confined", self.confined())
         for r in range(1, ROUNDS + 1):
             self.check(f"CF-048 round {r}", self.kill_one(r, rng, payee))
 
         sides = self.outside(miner)
         self.failures_alike(sides)
-        self.log.info("CF-048 confinement: not tested here; step S16 of docs/m0-plan.md is not built")
+        self.check("CF-048 the wallet processes are confined, at the end", self.confined())
         assert not self.failures, f"checks that found a difference: {self.failures}"
 
 

@@ -1,12 +1,13 @@
 # The crates the `rbw-walletd` binary links (spec/06 SE-061), checked by tools/check-deps.sh against
-# `cargo tree -e normal -p rbw-walletd`. The process holds one wallet. It adds no third-party crate to those of
-# `rbw-wallet`, whose list says where they come from.
+# `cargo tree -e normal -p rbw-walletd`. The process holds one wallet. To those of `rbw-wallet`, whose list says where
+# they come from, it adds one third-party crate: `libc`, through `rbw-sandbox`, for the containment calls (spec/06 SE-050).
 bitcoin-consensus-encoding
 bitcoin-internals
 bitcoin_hashes
 bitflags
 fallible-iterator
 fallible-streaming-iterator
+libc
 libsqlite3-sys
 linux-raw-sys
 rbw-bdb
@@ -21,6 +22,7 @@ rbw-miniscript
 rbw-psbt
 rbw-rpc-model
 rbw-rpc-util
+rbw-sandbox
 rbw-script
 rbw-sign
 rbw-signerlink

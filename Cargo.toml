@@ -24,6 +24,7 @@ members = [
     "crates/rbw-psbt",
     "crates/rbw-rpc-model",
     "crates/rbw-rpc-util",
+    "crates/rbw-sandbox",
     "crates/rbw-script",
     "crates/rbw-signerlink",
     "crates/rbw-spkm",
@@ -68,6 +69,7 @@ rbw-nodelink = { path = "crates/rbw-nodelink" }
 rbw-psbt = { path = "crates/rbw-psbt" }
 rbw-rpc-model = { path = "crates/rbw-rpc-model" }
 rbw-rpc-util = { path = "crates/rbw-rpc-util" }
+rbw-sandbox = { path = "crates/rbw-sandbox" }
 rbw-script = { path = "crates/rbw-script" }
 rbw-signerlink = { path = "crates/rbw-signerlink" }
 rbw-spkm = { path = "crates/rbw-spkm" }
@@ -93,6 +95,9 @@ bitcoin_hashes = { version = "=1.2.0", default-features = false }
 # the node link a connect to a unix socket with a time limit (`net`); the wallet file statfs(2) (`fs`), the question
 # whether another process has a lock (`process`), getrandom(2) for a temporary file's name (`rand`) and uname(2) for
 # the host name in its open marker (`system`).
+# The containment calls of `rbw-sandbox` that have no safe wrapper (spec/06 SE-050); in `Cargo.lock` before, for
+# `signal-hook` and `errno`.
+libc = { version = "=0.2.191", default-features = false }
 rustix = { version = "=1.1.6", default-features = false, features = ["std"] }
 # Regular expressions, for the conformance launcher alone: rbitcoin's map from the node's log lines to the lines Core's
 # tests look for in `debug.log` is written as patterns (conformance/conformance-mode.toml CM-020). No released binary
