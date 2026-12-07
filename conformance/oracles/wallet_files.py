@@ -203,8 +203,14 @@ class WalletFilesTest(BitcoinTestFramework):
         wallet = maker.get_wallet_rpc(name)
         addresses = self.use(wallet, miner)
         made = self.read_out(wallet, addresses)
+        # Something to compare: the payments in and out, and the records of a wallet that has them.
+        assert len(made["listtransactions"]) >= len(addresses), "the wallet has fewer transactions than addresses"
         maker.unloadwallet(name)
         before = self.dump(self.wallet_file(maker, name), f"{name}-before")
+        types = {record_type(key) for key, _ in before}
+        assert {"walletdescriptor", "walletdescriptorcache", "tx", "bestblock_nomerkle"} <= types, sorted(types)
+        self.log.info(f"{name}: {len(before)} records, {len(made['listtransactions'])} transactions, "
+                      f"{len(addresses)} addresses")
         self.move(maker, opener, name)
 
         opener.loadwallet(name)
@@ -214,6 +220,22 @@ class WalletFilesTest(BitcoinTestFramework):
         after = self.dump(self.wallet_file(opener, name), f"{name}-after")
         self.check(f"CF-043 records after the other side's load and unload, {direction}",
                    self.record_changes(before, after))
+        return after
+
+    def control(self, name, before):
+        """The comparison sees a write: Core opens the wallet again with a larger keypool, and tops it up, which
+        must show as added cache records (spec/05 §7.3 W9). Then node 1 is as it was."""
+        core = self.nodes[1]
+        self.restart_node(1, extra_args=["-keypool=150"])
+        self.connect_nodes(0, 1)
+        core.loadwallet(name)
+        core.unloadwallet(name)
+        after = self.dump(self.wallet_file(core, name), f"{name}-control")
+        changes = self.record_changes(before, after)
+        seen = any(change.startswith("added") and change.endswith(" walletdescriptorcache") for change in changes)
+        self.check("control: a top-up by Core is seen as added records", [] if seen else ["no added cache records"])
+        self.restart_node(1, extra_args=self.extra_args[1])
+        self.connect_nodes(0, 1)
 
     def encryption(self, maker, other, name, miner):
         """CF-047: encrypted on `maker`, unlocked and re-keyed on `other`, unlocked with the new passphrase on
@@ -262,7 +284,11 @@ class WalletFilesTest(BitcoinTestFramework):
         miner = core.get_wallet_rpc("miner")
         self.generatetoaddress(core, 110, miner.getnewaddress())
 
-        self.round_trip(ours, core, "made_by_ours", miner)
+        after_core = self.round_trip(ours, core, "made_by_ours", miner)
+        self.control("made_by_ours", after_core)
+        # The restarts closed the miner's wallet and its connection.
+        core.loadwallet("miner")
+        miner = core.get_wallet_rpc("miner")
         self.round_trip(core, ours, "made_by_core", miner)
         self.encryption(ours, core, "encrypted_by_ours", miner)
         self.encryption(core, ours, "encrypted_by_core", miner)
