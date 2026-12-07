@@ -31,6 +31,11 @@ from test_framework.util import assert_raises_rpc_error
 CORE = 320100
 ADDRESS_TYPES = ("legacy", "p2sh-segwit", "bech32", "bech32m")
 DUMP_FRAME = {"BITCOIN_CORE_WALLET_DUMP", "format", "checksum"}
+# Core's refusal of a wallet another process has locked (core:src/wallet/sqlite.cpp:295), and ours once Core has
+# dropped its lock (spec/06 SE-081: after its own listwalletdir and the like) and only its journal is left
+# (spec/05 WF-171, rbw-walletdb rails.rs `check_journal`).
+LOCK_TEXT = "Unable to obtain an exclusive lock"
+JOURNAL_TEXT = "Another program has it open"
 
 
 def canonical(value):
@@ -287,7 +292,7 @@ class WalletFilesTest(BitcoinTestFramework):
     def locking(self, holder, other, name):
         """CF-045 with an absolute path: `holder` loads a wallet, `other` asks for it by its path."""
         direction = "ours holds, Core asks" if holder.index == 0 else "Core holds, ours asks"
-        problems = []
+        problems, guards = [], []
         holder.createwallet(wallet_name=name)
         path = str(holder.wallets_path / name)
 
@@ -295,9 +300,14 @@ class WalletFilesTest(BitcoinTestFramework):
             try:
                 other.loadwallet(path)
             except JSONRPCException as error:
+                code, message = error.error["code"], error.error["message"]
                 # Core's own assertion for this case (core:test/functional/wallet_multiwallet.py:458).
-                if error.error["code"] != -4 or "Unable to obtain an exclusive lock" not in error.error["message"]:
-                    problems.append(f"{when}: refused with code {error.error['code']} and another text")
+                if code == -4 and LOCK_TEXT in message:
+                    guards.append(f"{when}: the lock")
+                elif code == -4 and other.index == 0 and JOURNAL_TEXT in message:
+                    guards.append(f"{when}: the journal rule")
+                else:
+                    problems.append(f"{when}: refused with code {code} and another text")
                 return
             problems.append(f"{when}: the other side opened it")
             other.unloadwallet(path)
@@ -318,6 +328,7 @@ class WalletFilesTest(BitcoinTestFramework):
             other.unloadwallet(path)
         except JSONRPCException as error:
             problems.append(f"once unloaded, the other side could not open it: code {error.error['code']}")
+        self.log.info(f"CF-045 {direction}: refused by {guards}")
         self.check(f"CF-045 locking by absolute path, {direction}", problems)
 
     def run_test(self):
