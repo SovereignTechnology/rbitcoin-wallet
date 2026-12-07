@@ -6,6 +6,9 @@ CF-042 Core writes, we read (32.1 only here; the older releases are wallet_backw
 CF-043 zero unexplained writes: the other side opens and closes the wallet, and no record changes. Both sides run
        with the same `-keypool` and one chain, and the mempool is empty, so every write of spec/05 §7.3 rewrites a
        record with the bytes it had.
+CF-045 locking, for a wallet named by absolute path: while one side has it loaded the other cannot open it, also
+       after the holder ran `listwalletdir`, `backupwallet` and a `loadwallet` by that path; once it is unloaded,
+       the other side can. (A shared datadir is kept from both by the datadir lock; a shared `-walletdir` is open.)
 CF-047 encryption: a wallet encrypted on either side unlocks with the same passphrase on the other, and a
        passphrase change on one side is the one the other asks for.
 
@@ -20,6 +23,7 @@ import subprocess
 from decimal import Decimal
 from pathlib import Path
 
+from test_framework.authproxy import JSONRPCException
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_raises_rpc_error
 
@@ -223,8 +227,9 @@ class WalletFilesTest(BitcoinTestFramework):
         return after
 
     def control(self, name, before):
-        """The comparison sees a write: Core opens the wallet again with a larger keypool, and tops it up, which
-        must show as added cache records (spec/05 §7.3 W9). Then node 1 is as it was."""
+        """The comparison sees a write: Core opens the wallet again with a larger keypool and tops it up, which
+        rewrites every active descriptor's record with a larger range end (spec/05 §7.3 W9; these descriptors derive
+        unhardened, so no cache record is added: the lab of 2026-12-07 found none). Then node 1 is as it was."""
         core = self.nodes[1]
         self.restart_node(1, extra_args=["-keypool=150"])
         self.connect_nodes(0, 1)
@@ -232,8 +237,10 @@ class WalletFilesTest(BitcoinTestFramework):
         core.unloadwallet(name)
         after = self.dump(self.wallet_file(core, name), f"{name}-control")
         changes = self.record_changes(before, after)
-        seen = any(change.startswith("added") and change.endswith(" walletdescriptorcache") for change in changes)
-        self.check("control: a top-up by Core is seen as added records", [] if seen else ["no added cache records"])
+        seen = any(change.startswith("changed") and change.endswith(" walletdescriptor") for change in changes)
+        self.log.info(f"control: {changes}")
+        self.check("control: a top-up by Core is seen as rewritten descriptor records",
+                   [] if seen else [f"not seen; the changes were {changes}"])
         self.restart_node(1, extra_args=self.extra_args[1])
         self.connect_nodes(0, 1)
 
@@ -277,6 +284,42 @@ class WalletFilesTest(BitcoinTestFramework):
         maker.unloadwallet(name)
         self.check(f"CF-047 encryption, {direction}", problems)
 
+    def locking(self, holder, other, name):
+        """CF-045 with an absolute path: `holder` loads a wallet, `other` asks for it by its path."""
+        direction = "ours holds, Core asks" if holder.index == 0 else "Core holds, ours asks"
+        problems = []
+        holder.createwallet(wallet_name=name)
+        path = str(holder.wallets_path / name)
+
+        def refused(when):
+            try:
+                other.loadwallet(path)
+            except JSONRPCException as error:
+                # Core's own assertion for this case (core:test/functional/wallet_multiwallet.py:458).
+                if error.error["code"] != -4 or "Unable to obtain an exclusive lock" not in error.error["message"]:
+                    problems.append(f"{when}: refused with code {error.error['code']} and another text")
+                return
+            problems.append(f"{when}: the other side opened it")
+            other.unloadwallet(path)
+
+        refused("while loaded")
+        holder.listwalletdir()
+        refused("after listwalletdir")
+        holder.get_wallet_rpc(name).backupwallet(str(Path(self.options.tmpdir) / f"{name}.backup"))
+        refused("after backupwallet")
+        try:
+            holder.loadwallet(path)
+        except JSONRPCException:
+            pass
+        refused("after a loadwallet by the absolute path on the holder")
+        holder.unloadwallet(name)
+        try:
+            other.loadwallet(path)
+            other.unloadwallet(path)
+        except JSONRPCException as error:
+            problems.append(f"once unloaded, the other side could not open it: code {error.error['code']}")
+        self.check(f"CF-045 locking by absolute path, {direction}", problems)
+
     def run_test(self):
         ours, core = self.nodes
         assert ours.wallets_path.parent.is_dir(), "our datadir has no chain folder where Core's has one"
@@ -292,6 +335,8 @@ class WalletFilesTest(BitcoinTestFramework):
         self.round_trip(core, ours, "made_by_core", miner)
         self.encryption(ours, core, "encrypted_by_ours", miner)
         self.encryption(core, ours, "encrypted_by_core", miner)
+        self.locking(ours, core, "locked_by_ours")
+        self.locking(core, ours, "locked_by_core")
 
         assert not self.failures, f"checks that found a difference: {self.failures}"
 
