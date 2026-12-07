@@ -18,6 +18,8 @@ client, like Bitcoin Core's `bitcoind` with its wallet, plus a Rust desktop GUI 
 >   or load private keys on mainnet ([`spec/06-security.md`](spec/06-security.md) SE-082): a wallet file that holds
 >   keys, Bitcoin Core's included, is not opened there and is left as it was. Only watch-only wallets open on
 >   mainnet, and they are as unreviewed as the rest: do not rely on them.
+> - **No release.** There is no release, tag or package, and there will be none until the wallet is usable. The
+>   source is public so that its design and tests can be read.
 > - **No warranty.** It is provided "as is", without warranty of any kind, as both licenses below state.
 
 **Status: milestone M1 (regtest and signet hot wallet) is being built.** The build order is in

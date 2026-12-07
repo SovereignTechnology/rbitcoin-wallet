@@ -108,7 +108,7 @@ supports begins. The first supported release is 0.10.0, when it ships (§7).
 | The project is unofficial and experimental, and its documentation says so plainly | The maintainer ("make sure that this wallet is not offical and should be treated as exprimental") | 2026-12-06 |
 | The name is `rbitcoin-wallet`, for good | The maintainer | 2026-11-26 |
 | License `MIT OR Apache-2.0` | The maintainer | 2026-11-26 |
-| The repository goes public after M1's exit gate | The maintainer | 2026-11-26 |
+| The repository is public on GitHub from 2026-12-07, before M1's exit gate (this replaces "public after M1's exit gate", 2026-11-26); there is no release until the wallet is usable | The maintainer | 2026-12-07 |
 | First supported rbitcoin release: 0.10.0, when it ships | The maintainer | 2026-11-26 |
 | Identity: our own name everywhere; the front rewrites nothing in `getnetworkinfo`, so clients see the node's own `version` number (190000 unless the operator raises it with the node's flag) and the node's `subversion` | The maintainer | 2026-11-26 |
 | Deprecated-but-supported result fields are included by default (compat profile); a strict listener exists for Core's own tests | The maintainer | 2026-11-26 |
