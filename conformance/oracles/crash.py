@@ -30,8 +30,20 @@ from test_framework.authproxy import AuthServiceProxy, JSONRPCException
 from wallet_files import ADDRESS_TYPES, WalletFilesTest, differing_paths
 
 NAME = "crash"
-ROUNDS = 8
+ROUNDS = 12
 WALLETD = "rbw-walletd"
+# The first bytes of a SQLite rollback journal's header while it holds pages to play back
+# (crate:libsqlite3-sys-0.39.1/sqlite3/sqlite3.c:59716-59718). A journal kept after a commit has a zeroed header.
+JOURNAL_MAGIC = bytes([0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7])
+
+
+def journal_state(path):
+    """none, zeroed (nothing to play back) or hot (the kill came inside a write transaction)."""
+    try:
+        head = path.read_bytes()[:8]
+    except FileNotFoundError:
+        return "none"
+    return "hot" if head == JOURNAL_MAGIC else "zeroed"
 
 
 def children(pid):
@@ -142,7 +154,7 @@ class CrashTest(WalletFilesTest):
         assert ours_node.listwallets() == [NAME], "this oracle needs exactly one wallet loaded on our side"
 
         url = f"{ours_node.url}/wallet/{NAME}"
-        journals = 0
+        journals = {}
         acknowledged = 0
         endings = {}
         for r in range(1, ROUNDS + 1):
@@ -176,7 +188,8 @@ class CrashTest(WalletFilesTest):
             for name in ("wallet.dat", "wallet.dat-journal"):
                 if (folder / name).exists():
                     shutil.copyfile(folder / name, copy / name)
-            journals += (copy / "wallet.dat-journal").exists()
+            journal = journal_state(copy / "wallet.dat-journal")
+            journals[journal] = journals.get(journal, 0) + 1
 
             try:
                 ours_node.loadwallet(NAME)
@@ -208,16 +221,18 @@ class CrashTest(WalletFilesTest):
             # CF-041: Core's read-out of the copy equals ours of the recovered wallet.
             addresses = sorted(work.addresses)
             problems += differing_paths(self.read_out(ours, addresses), self.read_out(core, addresses))
-            self.log.info(f"CHECK CF-046 round {r}: {work.done} acknowledged, journal "
-                          f"{'left' if (copy / 'wallet.dat-journal').exists() else 'none'}, ended by {work.ended}")
+            self.log.info(f"CHECK CF-046 round {r}: {work.done} acknowledged, journal {journal}, "
+                          f"ended by {work.ended}")
             self.check(f"CF-046 round {r}", problems)
 
             core_node.unloadwallet(NAME)
             shutil.rmtree(copy)
             self.generate(core_node, 1)
 
-        self.log.info(f"CHECK CF-046 totals: {acknowledged} operations acknowledged, {journals} of {ROUNDS} kills "
-                      f"left a journal, calls in flight ended by {sorted(endings.items())}")
+        self.log.info(f"CHECK CF-046 totals: {acknowledged} operations acknowledged; journals {sorted(journals.items())}; "
+                      f"calls in flight ended by {sorted(endings.items())}")
+        if not journals.get("hot"):
+            self.log.info("CHECK CF-046 note: no kill came inside a write, so no round played a journal back")
         ours_node.unloadwallet(NAME)
         self.wallet_file(ours_node, NAME)
         assert not self.failures, f"checks that found a difference: {self.failures}"
