@@ -2146,6 +2146,7 @@ status = "skip"
 reason = "not-yet"
 gate = "M4"
 needs = "nine previous releases as peer nodes; `migratewallet`"
+note = "Lab of 2026-12-07 (pipeline 8828): every part before line 546 passes with the nine releases as peers: wallets made on ours open on 31.1 down to 0.21, 0.20 refuses a descriptor wallet and 0.21 one with `tr()`, wallets go from each release to ours and back, and legacy wallets are refused with Core's migration text. It stops at `migratewallet` (line 157), which is M4."
 
 [[test]]
 name = "wallet_balance.py"
