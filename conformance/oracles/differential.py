@@ -6,7 +6,9 @@ CF-030 Both wallets import the same private descriptors, which Core makes in thi
        is one `setmocktime`. Every spend fixes its inputs, change position, fee rate and locktime. The results are
        compared whole: the transaction or PSBT, the fee, the change position. Then the read-out of both wallets is
        compared, with the spends in the mempool and again once they are mined.
-CF-031 Normalisation: none. The fixed clock makes the times of receipt equal, so no field is set aside.
+CF-031 Normalisation: none. The fixed clock makes the times of receipt equal, so no field is set aside. Each spend
+       is sent to both nodes, so this oracle does not cover a wallet learning of a spend from its node's mempool
+       alone; Core's own two-node wallet tests in the lab do.
 CF-032 Signing: both sides sign Core's funded transaction or PSBT, so a difference in funding does not hide one in
        signing. Legacy, P2SH-SegWit, SegWit and Taproot inputs are signed, with the default sighash and with
        ALL|ANYONECANPAY. Core grinds ECDSA signatures to low R and signs Schnorr with zero auxiliary randomness
@@ -200,13 +202,15 @@ class DifferentialTest(WalletFilesTest):
                 "inputs": [coin[("bech32m", 2)]], "add_inputs": False, "change_position": 0, "fee_rate": 9,
                 "locktime": self.locktime, "add_to_wallet": False})))
 
-        # Core's signed transactions go out, half through each node, so both wallets go on from the same state
-        # even where a step above differed.
+        # Core's signed transactions go out, so both wallets go on from the same state even where a step above
+        # differed. Each goes to both nodes, first to ours or to Core's in turn: with the clock fixed the nodes
+        # relayed none of them in 240 s (run of 2026-12-07), and a relayed copy would arrive at another time.
         for n, spend in enumerate(spends):
             if spend is None:
                 self.check(f"CF-030 spend {n + 1} broadcast", ["Core made no complete transaction"])
                 continue
-            self.nodes[n % 2].sendrawtransaction(spend)
+            for node in (self.nodes if n % 2 == 0 else self.nodes[::-1]):
+                node.sendrawtransaction(spend)
         self.settle()
         self.compare("CF-030 read-out, spends in the mempool", self.read_out(self.wallets[0], issued),
                      self.read_out(self.wallets[1], issued))
