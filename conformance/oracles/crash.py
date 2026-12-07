@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""Oracle 4, CF-046 (spec/09 §6): crash safety. Node 0 is ours, node 1 is Bitcoin Core 32.1, on one chain.
+
+A workload runs against one wallet of ours: new addresses of every type with labels, labels changed, payments
+out, coins locked for good. At a random moment `rbw-walletd`, the process that holds the wallet, is killed with
+SIGKILL. Then, in each round:
+
+- the wallet is reported as not loaded (CF-048's crash half), and the call in flight was answered;
+- `wallet.dat` is copied as the kill left it, with its journal when there is one, into Core's wallet directory;
+- our side loads the wallet again, which is the recovery of its own crash (spec/05 WF-171 (a));
+- Core loads the copy, and plays the journal back itself;
+- every operation that had been acknowledged is in Core's copy, and Core's read-out equals ours (CF-041).
+
+The seed of the random moments and choices is printed, so a failing round can be replayed.
+
+Run by conformance/harness/run_oracle.py with Core's framework on the path, never on a workstation. A difference
+is reported by field path, operation kind or count only: the values hold addresses and descriptors (spec/06 SE-001).
+"""
+import os
+import random
+import shutil
+import signal
+import threading
+import time
+from decimal import Decimal
+from pathlib import Path
+
+from test_framework.authproxy import AuthServiceProxy, JSONRPCException
+
+from wallet_files import ADDRESS_TYPES, WalletFilesTest, differing_paths
+
+NAME = "crash"
+ROUNDS = 8
+WALLETD = "rbw-walletd"
+
+
+def children(pid):
+    """Every process below `pid`, read from /proc."""
+    parent = {}
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            for line in (entry / "status").read_text().splitlines():
+                if line.startswith("PPid:"):
+                    parent[int(entry.name)] = int(line.split()[1])
+                    break
+        except OSError:
+            continue
+    below, todo = set(), [pid]
+    while todo:
+        current = todo.pop()
+        for child, up in parent.items():
+            if up == current and child not in below:
+                below.add(child)
+                todo.append(child)
+    return below
+
+
+def walletd_pids(root):
+    pids = []
+    for pid in children(root):
+        try:
+            if os.path.basename(os.readlink(f"/proc/{pid}/exe")) == WALLETD:
+                pids.append(pid)
+        except OSError:
+            continue
+    return pids
+
+
+class Workload(threading.Thread):
+    """Operations on our wallet over a connection of its own, each recorded once it is acknowledged."""
+
+    def __init__(self, url, rng, payee, tag):
+        super().__init__(daemon=True)
+        self.rpc = AuthServiceProxy(url, timeout=30)
+        self.rng = rng
+        self.payee = payee
+        self.tag = tag
+        self.addresses = {}   # address -> its label as last acknowledged
+        self.txids = []
+        self.locks = []
+        self.done = 0
+        self.ended = None     # how the call in flight ended: an RPC error code, or the exception's type name
+
+    def run(self):
+        n = 0
+        while True:
+            n += 1
+            pick = self.rng.random()
+            try:
+                if pick < 0.4 or not self.addresses:
+                    kind = self.rng.choice(ADDRESS_TYPES)
+                    label = f"{self.tag}-{n}"
+                    address = self.rpc.getnewaddress(label, kind)
+                    self.addresses[address] = label
+                elif pick < 0.7:
+                    amount = Decimal(self.rng.randint(1, 50)) / 1000
+                    self.txids.append(self.rpc.sendtoaddress(self.payee, amount))
+                elif pick < 0.85:
+                    address = self.rng.choice(sorted(self.addresses))
+                    label = f"{self.tag}-{n}-relabel"
+                    self.rpc.setlabel(address, label)
+                    self.addresses[address] = label
+                else:
+                    coins = [c for c in self.rpc.listunspent(1) if c["amount"] < Decimal("0.6")]
+                    if len(self.locks) >= 4 or not coins:
+                        continue
+                    coin = self.rng.choice(coins)
+                    outpoint = {"txid": coin["txid"], "vout": coin["vout"]}
+                    if self.rpc.lockunspent(False, [outpoint], True):
+                        self.locks.append(outpoint)
+                self.done += 1
+            except JSONRPCException as e:
+                self.ended = e.error["code"]
+                return
+            except Exception as e:  # the connection itself: reset, closed, timed out
+                self.ended = type(e).__name__
+                return
+
+
+class CrashTest(WalletFilesTest):
+    def set_test_params(self):
+        super().set_test_params()
+        self.extra_args = [["-keypool=100", "-fallbackfee=0.0002"], ["-keypool=100"]]
+
+    def run_test(self):
+        ours_node, core_node = self.nodes
+        seed = int(os.environ.get("CRASH_SEED", time.time()))
+        rng = random.Random(seed)
+        self.log.info(f"CHECK CF-046 seed {seed} (CRASH_SEED replays it)")
+
+        core_node.createwallet(wallet_name="miner")
+        miner = core_node.get_wallet_rpc("miner")
+        self.generatetoaddress(core_node, 110, miner.getnewaddress())
+        payee = miner.getnewaddress()
+
+        ours_node.createwallet(wallet_name=NAME)
+        ours = ours_node.get_wallet_rpc(NAME)
+        miner.sendmany("", {ours.getnewaddress(): Decimal("1") for _ in range(30)})
+        self.generate(core_node, 1)
+        assert ours_node.listwallets() == [NAME], "this oracle needs exactly one wallet loaded on our side"
+
+        url = f"{ours_node.url}/wallet/{NAME}"
+        journals = 0
+        acknowledged = 0
+        endings = {}
+        for r in range(1, ROUNDS + 1):
+            pids = walletd_pids(ours_node.process.pid)
+            if len(pids) != 1:
+                self.check(f"CF-046 round {r}", [f"{len(pids)} {WALLETD} processes, not one"])
+                break
+            work = Workload(url, rng, payee, f"r{r}")
+            work.start()
+            time.sleep(rng.uniform(0.02, 0.8))
+            os.kill(pids[0], signal.SIGKILL)
+            work.join(45)
+            problems = []
+            if work.is_alive():
+                problems.append("the call in flight had no answer within 45 s")
+            endings[str(work.ended)] = endings.get(str(work.ended), 0) + 1
+            acknowledged += work.done
+
+            # CF-048, the crash half: the wallet is reported as not loaded.
+            deadline = time.time() + 20
+            while NAME in ours_node.listwallets() and time.time() < deadline:
+                time.sleep(0.2)
+            if NAME in ours_node.listwallets():
+                problems.append("still listed as loaded 20 s after its process was killed")
+
+            # The file as the kill left it, journal and all, goes to Core.
+            folder = ours_node.wallets_path / NAME
+            copy = core_node.wallets_path / NAME
+            shutil.rmtree(copy, ignore_errors=True)
+            copy.mkdir(parents=True)
+            for name in ("wallet.dat", "wallet.dat-journal"):
+                if (folder / name).exists():
+                    shutil.copyfile(folder / name, copy / name)
+            journals += (copy / "wallet.dat-journal").exists()
+
+            try:
+                ours_node.loadwallet(NAME)
+            except JSONRPCException as e:
+                problems.append(f"our side did not load the wallet again: {e.error['code']} {e.error['message']}")
+                self.check(f"CF-046 round {r}", problems)
+                break
+            core_node.loadwallet(NAME)
+            core = core_node.get_wallet_rpc(NAME)
+            self.sync_mempools()
+            for node in self.nodes:
+                node.syncwithvalidationinterfacequeue()
+
+            # Every acknowledged operation is in Core's copy.
+            for address, label in work.addresses.items():
+                info = core.getaddressinfo(address)
+                if not info["ismine"]:
+                    problems.append("an acknowledged address is not the wallet's")
+                elif info["labels"] != [label]:
+                    problems.append("an acknowledged label is not the address's label")
+            for txid in work.txids:
+                try:
+                    core.gettransaction(txid)
+                except JSONRPCException:
+                    problems.append("an acknowledged payment is not in the wallet")
+            locked = core.listlockunspent()
+            problems += ["an acknowledged lock is not held" for lock in work.locks if lock not in locked]
+
+            # CF-041: Core's read-out of the copy equals ours of the recovered wallet.
+            addresses = sorted(work.addresses)
+            problems += differing_paths(self.read_out(ours, addresses), self.read_out(core, addresses))
+            self.log.info(f"CHECK CF-046 round {r}: {work.done} acknowledged, journal "
+                          f"{'left' if (copy / 'wallet.dat-journal').exists() else 'none'}, ended by {work.ended}")
+            self.check(f"CF-046 round {r}", problems)
+
+            core_node.unloadwallet(NAME)
+            shutil.rmtree(copy)
+            self.generate(core_node, 1)
+
+        self.log.info(f"CHECK CF-046 totals: {acknowledged} operations acknowledged, {journals} of {ROUNDS} kills "
+                      f"left a journal, calls in flight ended by {sorted(endings.items())}")
+        ours_node.unloadwallet(NAME)
+        self.wallet_file(ours_node, NAME)
+        assert not self.failures, f"checks that found a difference: {self.failures}"
+
+
+if __name__ == "__main__":
+    CrashTest(__file__).main()
