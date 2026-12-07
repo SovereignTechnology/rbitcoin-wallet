@@ -122,6 +122,16 @@ fi
 echo "filesystem of ${tests_dir}: $(stat -f -L -c %T "${tests_dir}")"
 ( cd "${bin}" && sha256sum bitcoind rbw-edge-conformance rbw-util rbw-chain rbw-walletd rbitcoin-node bitcoin-cli | cut -c1-80 )
 
+# `lab_gate.sh oracles <work dir> <script...>`: our own oracle scripts (conformance/oracles/) instead of Core's tests,
+# with the 32.1 release beside our binaries (spec/09 §6).
+if [[ "${gate}" == oracles ]]; then
+    python3 "${here}/run_oracle.py" --tree-dir "${work}/tree-v32_1" --bindir "${bin}" \
+        --core-release "${work}/core-release" --client-name "${name}" \
+        --client-name-file "${bin}/rbw-conformance-client-name" --no-wallet-file "${bin}/rbw-conformance-no-wallet" \
+        --out "${work}/out-oracles" --tmpdirprefix "${tests_dir}" --pass-arg=--v2transport --timeout-factor 4 "$@"
+    exit $?
+fi
+
 select=(--gate "${gate}")
 label="ours-${gate}-on-v32_1"
 if [[ $# -gt 0 ]]; then
