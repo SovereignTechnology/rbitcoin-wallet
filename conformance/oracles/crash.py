@@ -5,7 +5,8 @@ A workload runs against one wallet of ours: new addresses of every type with lab
 out, coins locked for good. `rbw-walletd`, the process that holds the wallet, is killed with SIGKILL: in odd rounds
 at a random moment, in even rounds the moment the journal's header shows a write under way (a kill at a random
 moment almost never lands inside one: 0 of 20 did). Reading the journal from this process cannot drop the wallet
-process's lock, which is on `wallet.dat` and belongs to that process (spec/05 §2.5). Then, in each round:
+process's lock, which is on `wallet.dat` and belongs to that process (spec/05 §2.5). Rounds go on until three
+kills came inside a write, and none in 40 rounds fails the oracle. Then, in each round:
 
 - the wallet is reported as not loaded (CF-048's crash half), and the call in flight was answered;
 - `wallet.dat` is copied as the kill left it, with its journal when there is one, into Core's wallet directory;
@@ -32,7 +33,11 @@ from test_framework.authproxy import AuthServiceProxy, JSONRPCException
 from wallet_files import ADDRESS_TYPES, WalletFilesTest, differing_paths
 
 NAME = "crash"
+# At least ROUNDS rounds, then more until HOT kills came inside a write, up to ROUNDS_MAX. An aimed kill lands inside
+# one about a third of the time (2 of 6 on 2026-12-07); no such kill in ROUNDS_MAX rounds fails the oracle.
 ROUNDS = 12
+ROUNDS_MAX = 40
+HOT = 3
 WALLETD = "rbw-walletd"
 # The first bytes of a SQLite rollback journal's header while it holds pages to play back
 # (crate:libsqlite3-sys-0.39.1/sqlite3/sqlite3.c:59716-59718). A journal kept after a commit has a zeroed header.
@@ -171,7 +176,9 @@ class CrashTest(WalletFilesTest):
         journals = {}
         acknowledged = 0
         endings = {}
-        for r in range(1, ROUNDS + 1):
+        r = 0
+        while r < ROUNDS or (journals.get("hot", 0) < HOT and r < ROUNDS_MAX):
+            r += 1
             pids = walletd_pids(ours_node.process.pid)
             if len(pids) != 1:
                 self.check(f"CF-046 round {r}", [f"{len(pids)} {WALLETD} processes, not one"])
@@ -250,8 +257,8 @@ class CrashTest(WalletFilesTest):
 
         self.log.info(f"CHECK CF-046 totals: {acknowledged} operations acknowledged; journals {sorted(journals.items())}; "
                       f"calls in flight ended by {sorted(endings.items())}")
-        if not journals.get("hot"):
-            self.log.info("CHECK CF-046 note: no kill came inside a write, so no round played a journal back")
+        self.check(f"CF-046 a kill inside a write, in {r} rounds",
+                   [] if journals.get("hot") else ["none: no round played a journal back"])
         ours_node.unloadwallet(NAME)
         self.wallet_file(ours_node, NAME)
         assert not self.failures, f"checks that found a difference: {self.failures}"

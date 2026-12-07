@@ -210,8 +210,12 @@ CF-041, CF-042 for Core 32.1, CF-043, CF-047, and CF-045 for a wallet named by a
 release on one chain, in Core's test framework, run by `conformance/harness/lab_gate.sh oracles`. It reports a
 difference by field path or record type only, and carries a control that must see a write. CF-042 for the older
 releases and CF-044 are Core's `wallet_backwards_compatibility.py` (inventory row, M4 for its `migratewallet` part).
-CF-040 is `conformance/oracles/differential.py` (§5). The rest of this section has no script yet, nor CF-045's
-`-walletdir` layout or its `probe:lock-drop` measurement.
+CF-040 is `conformance/oracles/differential.py` (§5). CF-046, and the half of CF-048 that a killed wallet process
+is reported as not loaded, are `conformance/oracles/crash.py`: `rbw-walletd` is killed under a workload, half the
+kills aimed at the moment the journal's header shows a write under way, and the rounds go on until three kills
+came inside a write. Core opens the file as the kill left it, journal included, and our side recovers its own crash
+(spec/05 WF-171 (a)). The rest of this section has no script yet, nor CF-045's `-walletdir` layout or its
+`probe:lock-drop` measurement.
 
 - **CF-040** **Dump equality.** The same scripted operations (CF-030 conditions) are applied to a wallet under
   Core and a wallet under us. `bitcoin-wallet dump` of both, with a closed list of records allowed to differ
