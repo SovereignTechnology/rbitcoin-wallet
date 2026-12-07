@@ -163,17 +163,17 @@ def collect(stack, wallet, addresses, canaries):
 
 
 def core_private_descriptor():
-    """A private descriptor from Core's own tests: a published regtest key, never a real one."""
+    """A private descriptor from Core's own tests: a published regtest key, never a real one. The first `tprv` of
+    the functional tests in name order, which the tree's pin fixes."""
     for folder in os.environ.get("PYTHONPATH", "").split(os.pathsep):
-        script = Path(folder) / "wallet_importdescriptors.py"
-        if script.is_file():
-            found = re.search(r"tprv[1-9A-HJ-NP-Za-km-z]{100,}", script.read_text())
+        for script in sorted(Path(folder).glob("*.py")):
+            found = re.search(r"tprv[1-9A-HJ-NP-Za-km-z]{100,}", script.read_text(errors="replace"))
             if found:
                 return f"wpkh({found.group(0)}/84h/1h/0h/0/*)"
-    raise SystemExit("no published key found in Core's wallet_importdescriptors.py")
+    raise SystemExit("no published key found in Core's functional tests")
 
 
-def run(stack, canaries):
+def run(stack, canaries, imported):
     """The wallet work. Returns problems with the run itself (not leaks)."""
     problems = []
     rpc = stack.rpc
@@ -212,7 +212,6 @@ def run(stack, canaries):
     rpc("generatetoaddress", 1, miner_address)
 
     # An imported private descriptor, and an import refused with the descriptor in its error.
-    imported = core_private_descriptor()
     info = rpc("getdescriptorinfo", imported)
     rpc("createwallet", "imported", False, True)
     add_canaries(canaries, "descriptor", [imported])
@@ -262,11 +261,12 @@ def main():
     workdir.mkdir(parents=True, exist_ok=False)
     stack = Stack(bindir, workdir)
     canaries = {}
+    imported = core_private_descriptor()
     stack.start()
     try:
-        problems = run(stack, canaries)
-    except RpcError as error:
-        problems = [f"the run stopped at {error}"]
+        problems = run(stack, canaries, imported)
+    except (RpcError, KeyError, IndexError, TypeError) as error:
+        problems = [f"the run stopped at {type(error).__name__}: {error if isinstance(error, RpcError) else ''}"]
     code = stack.stop()
     if code != 0:
         problems.append(f"the launcher exited with {code}")
