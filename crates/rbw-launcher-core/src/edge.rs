@@ -177,7 +177,11 @@ fn turn_signer(broker: &mut Broker, wallets: Option<&mut Wallets>) {
 
 /// The line for a child that was started.
 fn log_started(context: &mut StartContext<'_>, name: &str, child: &OwnChild) {
-    let line = format!("Started {name} (pid {}).", child.pid());
+    let line = format!(
+        "Started {name} (pid {}, environment: {}).",
+        child.pid(),
+        crate::exec::child_environment_names(&[])
+    );
     context.log(Level::Info, line.as_bytes());
 }
 

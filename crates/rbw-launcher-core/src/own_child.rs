@@ -9,7 +9,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ExitStatus};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -31,6 +32,12 @@ use crate::start::StartContext;
 
 /// How long a child whose control channel has ended may take to exit before it is killed.
 const EXIT_AFTER_CLOSE: Duration = Duration::from_secs(10);
+
+/// How long a child that was told `shutdown` may take to exit before it is killed (LA-010): a wallet
+/// process that does not answer is killed rather than hold the stop forever. The wallet honours
+/// `shutdown` by draining its calls and closing; a rescan or a signature that is not interrupted
+/// outlasts this and is killed — SQLite commits are atomic, so the wallet recovers on the next start.
+const EXIT_AFTER_SHUTDOWN: Duration = Duration::from_secs(60);
 
 /// How often a stop that takes its time is logged (as LA-069 has it for the node).
 const REPORT_INTERVAL: Duration = Duration::from_secs(10);
@@ -118,7 +125,13 @@ pub(crate) fn own_binary(args: &ArgsManager, option: &str, name: &str) -> Result
 /// byte is waiting there already. It holds `relay` from the moment it takes bytes out of the pipe until their
 /// lines are queued, so that whoever holds `relay` and finds the pipe empty knows that every line written before
 /// is queued ([`OwnChild::read`]). `stderr` does not block.
-fn read_lines(stderr: &OwnedFd, relay: &Mutex<()>, lines: &Sender<Vec<u8>>, mut wake: UnixStream) {
+fn read_lines(
+    stderr: &OwnedFd,
+    relay: &Mutex<()>,
+    lines: &SyncSender<Vec<u8>>,
+    mut wake: UnixStream,
+    dropped: &std::sync::atomic::AtomicU64,
+) {
     let mut pending = Vec::new();
     let mut chunk = vec![0_u8; 64 * 1024];
     loop {
@@ -139,8 +152,12 @@ fn read_lines(stderr: &OwnedFd, relay: &Mutex<()>, lines: &Sender<Vec<u8>>, mut 
         };
         let mut queued = false;
         while let Some(line) = take_line(&mut pending, ended) {
-            // A receiver that is gone (the launcher is stopping) still has the pipe read empty.
-            let _ = lines.send(line);
+            // The receiver gone (the launcher is stopping) still has the pipe read empty. A full queue drops the
+            // line rather than block here: the launcher drains it every loop turn, so this is a bound, not a loss,
+            // and the drop is counted for the log.
+            if lines.try_send(line).is_err() {
+                dropped.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
             queued = true;
         }
         drop(guard);
@@ -173,6 +190,32 @@ fn take_line(pending: &mut Vec<u8>, ended: bool) -> Option<Vec<u8>> {
 /// at once unless it has ended, which only the pipe's end does.
 const SYNC_AT_MOST: Duration = Duration::from_millis(200);
 
+/// The log rate limit for one child: `LINES_PER_MINUTE` lines per window, the rest dropped and counted.
+#[derive(Debug)]
+struct LogRate {
+    window: std::time::Instant,
+    lines: u32,
+    dropped: u64,
+}
+
+impl LogRate {
+    const LINES_PER_MINUTE: u32 = 10_000;
+
+    fn new() -> Self {
+        Self {
+            window: std::time::Instant::now(),
+            lines: 0,
+            dropped: 0,
+        }
+    }
+}
+
+impl Default for LogRate {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// A child process and its control channel.
 #[derive(Debug)]
 pub(crate) struct OwnChild {
@@ -198,6 +241,10 @@ pub(crate) struct OwnChild {
     /// Whether the last [`OwnChild::read_ready`] had a message: there may be another that no poll would show.
     more: bool,
     lines: Receiver<Vec<u8>>,
+    /// The log rate limit: at most this many lines per minute are written per child, the rest are dropped and counted.
+    log_rate: LogRate,
+    /// Lines dropped because the queue was full.
+    dropped: Arc<AtomicU64>,
     /// Readable when the thread that reads the child's standard error has queued a line: the loop waits on it
     /// beside the channel ([`wait_for_any`]), so that a line reaches `debug.log` as it is written, and not one
     /// turn later. Core writes its own lines before it acts on what they say, and its tests read `debug.log`
@@ -235,7 +282,10 @@ impl OwnChild {
             .map_err(|error| failed("socket pair: ", &error))?;
         let mut child = exec::spawn_child(&program, OwnedFd::from(theirs))
             .map_err(|error| failed("", &error))?;
-        let (sender, lines) = mpsc::channel();
+        // A bounded queue: a child that writes stderr faster than the launcher writes the log backs the
+        // pipe up instead of growing memory without end, and the rate limit below caps the log itself.
+        let (sender, lines) = mpsc::sync_channel(4096);
+        let dropped = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let wake_pair = UnixStream::pair().and_then(|(waker, woken)| {
             waker.set_nonblocking(true)?;
             woken.set_nonblocking(true)?;
@@ -256,9 +306,10 @@ impl OwnChild {
             rustix::io::ioctl_fionbio(&stderr, true)?;
             let seen = stderr.try_clone()?;
             let held = Arc::clone(&relay);
+            let dropped_for_thread = Arc::clone(&dropped);
             let handle = std::thread::Builder::new()
                 .name(format!("{name}-stderr"))
-                .spawn(move || read_lines(&stderr, &held, &sender, wake))?;
+                .spawn(move || read_lines(&stderr, &held, &sender, wake, &dropped_for_thread))?;
             io::Result::Ok((handle, seen))
         });
         let (stderr, relay) = match thread {
@@ -284,6 +335,8 @@ impl OwnChild {
             asked: false,
             more: false,
             lines,
+            log_rate: LogRate::new(),
+            dropped,
             woken,
             _waker: waker,
             stderr,
@@ -321,12 +374,36 @@ impl OwnChild {
     }
 
     /// Writes what the child wrote to its standard error into `debug.log` (LA-214). The wake bytes go first: a
-    /// line queued after them leaves a byte of its own, so none waits for the next turn unseen.
-    pub(crate) fn log_lines(&self, context: &mut StartContext<'_>) {
+    /// line queued after them leaves a byte of its own, so none waits for the next turn unseen. Lines beyond
+    /// [`LogRate::LINES_PER_MINUTE`] per minute are dropped and counted; one line at window end says how many.
+    pub(crate) fn log_lines(&mut self, context: &mut StartContext<'_>) {
         let mut sink = [0_u8; 256];
         while matches!((&self.woken).read(&mut sink), Ok(got) if got > 0) {}
+        let dropped = self.dropped.swap(0, Ordering::Relaxed);
+        if dropped > 0 {
+            self.log_rate.dropped = self.log_rate.dropped.saturating_add(dropped);
+        }
+        let now = std::time::Instant::now();
+        if now.duration_since(self.log_rate.window) >= std::time::Duration::from_secs(60) {
+            if self.log_rate.dropped > 0 {
+                context.log_child(
+                    self.name,
+                    format!(
+                        "{} lines dropped (log is rate limited or the queue was full)",
+                        self.log_rate.dropped
+                    )
+                    .as_bytes(),
+                );
+            }
+            self.log_rate = LogRate::new();
+        }
         while let Ok(line) = self.lines.try_recv() {
-            context.log_child(self.name, &line);
+            if self.log_rate.lines < LogRate::LINES_PER_MINUTE {
+                self.log_rate.lines += 1;
+                context.log_child(self.name, &line);
+            } else {
+                self.log_rate.dropped += 1;
+            }
         }
     }
 
@@ -584,6 +661,18 @@ impl OwnChild {
                 match self.try_exit() {
                     Ok(Some(_)) => break,
                     Ok(None) if !judged && begun.elapsed() >= EXIT_AFTER_CLOSE => {
+                        self.kill();
+                        break;
+                    }
+                    Ok(None) if judged && begun.elapsed() >= EXIT_AFTER_SHUTDOWN => {
+                        context.log(
+                            Level::Warning,
+                            format!(
+                                "{} did not exit within 60 s of shutdown; killing it",
+                                self.name
+                            )
+                            .as_bytes(),
+                        );
                         self.kill();
                         break;
                     }

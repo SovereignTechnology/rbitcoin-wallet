@@ -831,14 +831,14 @@ fn import_and_rescan() {
     let params = descriptor(&wpkh, r#","timestamp":"now","label":"found""#);
     assert_eq!(
         text(&process, "importdescriptors", &params),
-        r#"[{"success":true}]"#
+        r#"[{"success":true,"warnings":["This descriptor contains private keys; anyone who sees it can spend this wallet's funds"]}]"#
     );
     assert_eq!(text(&process, "getbalance", "[]"), "0.00000000");
     // They are.
     let params = descriptor(&wpkh, r#","timestamp":0,"label":"found""#);
     assert_eq!(
         text(&process, "importdescriptors", &params),
-        r#"[{"success":true}]"#
+        r#"[{"success":true,"warnings":["This descriptor contains private keys; anyone who sees it can spend this wallet's funds"]}]"#
     );
     assert_eq!(text(&process, "getbalance", "[]"), "50.00000000");
     assert_eq!(text(&process, "listlabels", "[]"), r#"["found"]"#);
@@ -886,7 +886,7 @@ fn import_a_range() {
     assert_eq!(js(&result, "0.success"), "true");
     assert_eq!(
         js(&result, "0.warnings"),
-        r#"["Range not given, using default keypool range"]"#
+        r#"["This descriptor contains private keys; anyone who sees it can spend this wallet's funds","Range not given, using default keypool range"]"#
     );
     let result = done(
         &process,
@@ -896,7 +896,10 @@ fn import_a_range() {
             r#","timestamp":"now","active":true,"internal":true,"range":[2,5],"next_index":3"#,
         ),
     );
-    assert_eq!(json(&result), r#"[{"success":true}]"#);
+    assert_eq!(
+        json(&result),
+        r#"[{"success":true,"warnings":["This descriptor contains private keys; anyone who sees it can spend this wallet's funds"]}]"#
+    );
     let result = done(
         &process,
         "importdescriptors",

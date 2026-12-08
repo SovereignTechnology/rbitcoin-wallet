@@ -15,6 +15,8 @@ rbw-chainlink.workspace = true
 rbw-ipc.workspace = true
 # What the process gives up before it reads its wallet (spec/06 §7).
 rbw-sandbox.workspace = true
+# The hash the per-wallet directories of `spec/05` WF-170/WF-172 are named by.
+rbw-keys.workspace = true
 rbw-rpc-model.workspace = true
 rbw-signerlink.workspace = true
 rbw-worker.workspace = true

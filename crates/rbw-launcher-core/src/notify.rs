@@ -135,22 +135,45 @@ fn reap(running: &mut Vec<Running>) -> Vec<Vec<u8>> {
     lines
 }
 
+/// How many notify commands may run at once, and how many may be started per minute (LA-127). A wallet
+/// process decides when to send `wallet_transaction`; this is what stops a compromised one from making the
+/// launcher spawn shells without end.
+const MAX_RUNNING: usize = 32;
+const MAX_PER_MINUTE: u32 = 60;
+
 /// The commands that nothing waits for: Core detaches their threads. They are never killed (LA-123), and
 /// those that still run when the launcher exits go on without it.
 #[derive(Debug, Default)]
 pub(crate) struct Commands {
     running: Vec<Running>,
+    window_start: Option<std::time::Instant>,
+    window_count: u32,
 }
 
 impl Commands {
     /// Starts `command`; an empty one is none (`core:src/common/system.cpp:50`). The line to log, as a
-    /// warning, if it cannot be started.
+    /// warning, if it cannot be started, or if the limits are reached (the command is then dropped).
     pub(crate) fn start(&mut self, command: Vec<u8>) -> Option<Vec<u8>> {
         if command.is_empty() {
             return None;
         }
+        let now = std::time::Instant::now();
+        let window = self.window_start.get_or_insert(now);
+        if now.duration_since(*window) >= std::time::Duration::from_secs(60) {
+            *window = now;
+            self.window_count = 0;
+        }
+        if self.running.len() >= MAX_RUNNING {
+            return Some(b"wallet notify: too many commands running; dropping one".to_vec());
+        }
+        if self.window_count >= MAX_PER_MINUTE {
+            return Some(
+                b"wallet notify: more than 60 commands in a minute; dropping one".to_vec(),
+            );
+        }
         match start(command) {
             Ok(running) => {
+                self.window_count += 1;
                 self.running.push(running);
                 None
             }

@@ -23,6 +23,13 @@ ci)
     cargo fmt --all -- --check
     step "clippy"
     cargo clippy --locked --workspace --all-targets -- -D warnings
+    # The launcher test suites start their examples (the fake node, the conformance binaries) and cargo never
+    # verifies an example binary exists, only its fingerprint: on a shared, space-pruned build cache the
+    # binaries can be gone while cargo calls them fresh, and every spawn test then fails with "not built".
+    # Rebuild every package that ships examples so the binaries are there before the tests look for them.
+    step "examples"
+    cargo clean -p rbw-edge -p rbw-launcher -p rbw-launcher-conformance -p rbw-testkit
+    cargo build --locked --workspace --examples
     # All of them even when one fails: a round on the shared runner can wait for hours.
     step "test"
     cargo test --locked --workspace --no-fail-fast

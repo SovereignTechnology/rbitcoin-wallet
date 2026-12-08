@@ -482,6 +482,7 @@ ends that request.
 
 - A two-way multipath descriptor imports its second element as internal (`core:src/wallet/rpc/backup.cpp:236-237`). An inactive import
   with a known output type deactivates any matching active slot (`core:src/wallet/rpc/backup.cpp:300-303`).
+- rbw only: a request whose descriptor contains private keys adds the warning `This descriptor contains private keys; anyone who sees it can spend this wallet's funds` to that request's `warnings` whenever the request yields a result object (success or per-request failure). The wallet's log carries one line naming no descriptor, only that one was imported with private keys. Core has no such warning (`core:src/wallet/rpc/backup.cpp`).
 - The per-request result is `{success, error?:{code, message}, warnings?}`, and `warnings` is kept on failure
   (`core:src/wallet/rpc/backup.cpp:307-313`).
 - `timestamp`: `"now"` is the tip's median time past; the floor is 1. A non-number gives -3 `Expected number or
@@ -513,6 +514,7 @@ cache, keeping the descriptor object (`core:src/wallet/scriptpubkeyman.cpp:1617-
 | WK-307 | A missing or invalid `timestamp` MUST fail the whole call with -3 after earlier requests in the batch were applied, as Core does. | probe:import-timestamp-partial |
 | WK-308 | The rescan and the rescan-failure rewrite MUST follow 3.6. | `test/functional/wallet_importdescriptors.py`, `wallet_reorgsrestore.py` |
 | WK-309 | Range updates MUST obey 3.7 and MUST keep the stored descriptor string and id. | `test/functional/wallet_importdescriptors.py`, probe:apostrophe-mixed |
+| WK-310 | A descriptor whose parse yields private keys MUST add the private-keys warning of 3.6 to its request's `warnings` whenever the request yields a result object, and the wallet MUST log one line saying a descriptor with private keys was imported, without naming it. | the unit tests of `rpc::backup`, `tests/rpc.rs` |
 
 ---
 

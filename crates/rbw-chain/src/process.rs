@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
 use rbw_chainlink::{serve_queries, serve_wallet_queries};
-use rbw_ipc::child::{control_channel, install_panic_hook, own_error};
+use rbw_ipc::child::{
+    CATEGORY_ALL, control_channel, install_panic_hook, own_error, write_log_line,
+};
 use rbw_ipc::{
     BlockHashText, Hello, LinkReader, MAX_FRAME_LEN, Message, RecvError, Role, write_message,
 };
@@ -125,6 +127,28 @@ fn serve(stream: UnixStream, peer: Role, questions: &Arc<Questions>) -> Result<A
     Ok(Asker { stream, thread })
 }
 
+/// Gives up what the chain does not need (`spec/06-security.md` §7), before any thread is started: no exec, no
+/// access to any other process, and, of the filesystem, only the directory holding the node's token file
+/// (TCP links only), so an atomically replaced cookie stays readable. A kernel
+/// without Landlock is said so and the process goes on; anything else fails.
+fn confine(token_file: Option<&std::path::Path>) -> Result<(), String> {
+    let confinement =
+        rbw_sandbox::confine_chain(token_file).map_err(|e| format!("confinement: {e}"))?;
+    for outcome in [confinement.calls, confinement.domain]
+        .into_iter()
+        .chain(confinement.paths)
+    {
+        if let rbw_sandbox::Outcome::Unavailable(why) = outcome {
+            write_log_line(
+                CATEGORY_ALL,
+                "warning",
+                format!("rbw-chain: the chain process is not fully confined: {why}").as_bytes(),
+            );
+        }
+    }
+    Ok(())
+}
+
 fn run_until_told(build: &str) -> Result<(), String> {
     let channel = control_channel().map_err(|e| channel_fault(&e))?;
     let reading = channel.try_clone().map_err(|e| channel_fault(&e))?;
@@ -144,6 +168,15 @@ fn run_until_told(build: &str) -> Result<(), String> {
         Ok((Message::ChainConfig(config), _)) => config,
         other => return told_to_stop(other.map(|(message, _)| message)),
     };
+    let token_file = match &config.node {
+        rbw_ipc::NodeLink::Tcp { token_file, .. } => {
+            let parent = token_file.parent();
+            let reachable = parent.is_some_and(|dir| dir.is_dir()) || token_file.is_file();
+            reachable.then_some(token_file.as_path())
+        }
+        _ => None,
+    };
+    confine(token_file)?;
     let network = Network::by_chain_name(config.chain.name())
         .ok_or_else(|| channel_fault(&"a chain without a genesis block"))?;
     let chain = Chain::new(NodeLink::new(target(config.node), Limits::default()));

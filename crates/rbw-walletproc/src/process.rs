@@ -220,13 +220,91 @@ impl<E: Engine> Handler for Calls<E> {
     }
 }
 
+fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+}
+
 /// What the process gives up (`spec/06-security.md` §7), once it holds its links and before it makes a thread or reads a
 /// byte of its wallet: [`rbw_sandbox::confine_wallet_process`]. A kernel without seccomp, or without Landlock, is said
 /// in the log, and the process goes on (`docs/m0-plan.md` E8); any other failure ends it.
-fn confine() -> Result<(), String> {
-    let confinement =
-        rbw_sandbox::confine_wallet_process().map_err(|e| format!("confinement: {e}"))?;
-    for outcome in [confinement.calls, confinement.domain] {
+///
+/// The path rules of the second Landlock domain: the wallet's folder read-write, its copies and state directories
+/// read-write, and `/proc` read-only (the open marker reads `/proc/<pid>/stat` and the boot id). Everything else of
+/// the filesystem is denied. The wallet's own encrypt-then-delete copies and the sidecars stay inside them; another
+/// wallet's files are unreachable. `-rbwallowfs` (WF for the launcher) leaves the filesystem as it was.
+/// The path rules the wallet process takes (`spec/06-security.md` §7), making what must exist for them to work.
+/// Empty when the operator passed `-rbwallowfs`.
+fn path_rules(
+    config: &WalletConfig,
+) -> Result<Vec<(std::path::PathBuf, rbw_sandbox::Access)>, String> {
+    if config.allow_fs {
+        return Ok(Vec::new());
+    }
+    let net = std::path::Path::new(&config.net_datadir);
+    let mut rules = Vec::new();
+    // The wallet folder. Created here for a wallet that is about to be made or restored (Core creates it
+    // before the file), left alone otherwise. Leaf directories carry 0700.
+    if let rbw_ipc::WalletPlace::Folder(folder) = &config.place {
+        let making = matches!(
+            config.purpose,
+            WalletPurpose::Create | WalletPurpose::Restore
+        );
+        if making && !folder.exists() {
+            private_dir(folder).map_err(|e| {
+                format!(
+                    "cannot create the wallet's folder {}: {e}",
+                    folder.display()
+                )
+            })?;
+        }
+        // A wallet whose folder is missing cannot open (the launcher said so, or it is not there any more):
+        // no rules and no directories.
+        if folder.exists() {
+            let real = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.clone());
+            rules.push((real, rbw_sandbox::Access::ReadWrite));
+            let (copies, state) = crate::wallet_area(net, &folder.join("wallet.dat"));
+            for dir in [&copies, &state] {
+                // The shared parent too (`05` WF-170: both directories 0700), then the per-wallet one.
+                if let Some(parent) = dir.parent() {
+                    private_dir(parent)
+                        .map_err(|e| format!("cannot make {}: {e}", parent.display()))?;
+                }
+                private_dir(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
+            }
+            rules.push((copies, rbw_sandbox::Access::ReadWrite));
+            rules.push((state, rbw_sandbox::Access::ReadWrite));
+        }
+    }
+    // Read-only `/proc`: the open marker reads /proc/<pid>/stat and /proc/sys/kernel/random/boot_id. The
+    // evidence (another process's memory, environment, descriptors) is behind Landlock's scope instead.
+    rules.push((std::path::PathBuf::from("/proc"), rbw_sandbox::Access::Read));
+    Ok(rules)
+}
+
+fn confine(config: &WalletConfig) -> Result<(), String> {
+    let rules_owned = path_rules(config)?;
+    let rules: Vec<rbw_sandbox::PathRule<'_>> = rules_owned
+        .iter()
+        .map(|(path, access)| rbw_sandbox::PathRule {
+            path: path.as_path(),
+            access: *access,
+        })
+        .collect();
+    let confinement = rbw_sandbox::confine_wallet_process(if config.allow_fs {
+        None
+    } else {
+        Some(rules.as_slice())
+    })
+    .map_err(|e| format!("confinement: {e}"))?;
+    for outcome in [confinement.calls, confinement.domain]
+        .into_iter()
+        .chain(confinement.paths)
+    {
         if let rbw_sandbox::Outcome::Unavailable(why) = outcome {
             crate::log::log_line(
                 "all",
@@ -281,8 +359,9 @@ fn run_until_told<E: Engine>(
     } else {
         None
     };
-    // Every link is here, and no client of one has started its thread yet.
-    confine()?;
+    // The wallet is confined before a link client starts a thread and before anything of the wallet is read.
+    // The links arrive as descriptors the launcher made; no filesystem is needed for them.
+    confine(&config)?;
     let chain = ChainClient::new(chain).map_err(|e| format!("link to rbw-chain: {e}"))?;
     let signer = signer.map(SignerClient::new);
     let threads = usize::try_from(config.threads)
@@ -375,4 +454,159 @@ fn run_until_told<E: Engine>(
     }
     engine.stop();
     told.and(served)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use rbw_ipc::WalletPlace;
+
+    /// A directory that removes itself. Flat unique name: the tests may run in parallel.
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let unique = std::env::temp_dir().join(format!(
+                "rbw-walletproc-{name}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            ));
+            std::fs::create_dir_all(&unique).expect("temp dir");
+            Self(unique)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn config(temp: &TempDir, place: WalletPlace, purpose: WalletPurpose) -> WalletConfig {
+        WalletConfig {
+            chain: rbw_ipc::Chain::Regtest,
+            magic: [0; 4],
+            client_name: "test".to_owned(),
+            wallet: b"w".to_vec(),
+            purpose,
+            place,
+            restore_to: None,
+            net_datadir: temp.0.clone(),
+            allow_network_fs: true,
+            allow_fs: false,
+            force_journal: false,
+            threads: 1,
+            signer: false,
+            signer_any_transaction: false,
+            options: Vec::new(),
+            deprecated_rpc: Vec::new(),
+            log: Vec::new(),
+        }
+    }
+
+    fn rules_for(config: &WalletConfig) -> Vec<(PathBuf, rbw_sandbox::Access)> {
+        path_rules(config).expect("rules")
+    }
+
+    #[test]
+    fn allow_fs_grants_nothing_and_makes_nothing() {
+        let temp = TempDir::new("allowfs");
+        let mut config = config(
+            &temp,
+            WalletPlace::Folder(temp.0.join("w")),
+            WalletPurpose::Create,
+        );
+        config.allow_fs = true;
+        assert!(rules_for(&config).is_empty());
+        assert!(!temp.0.join("w").exists(), "nothing may be made");
+    }
+
+    #[test]
+    fn a_new_wallet_gets_its_folder_and_the_two_per_wallet_dirs() {
+        let temp = TempDir::new("create");
+        let folder = temp.0.join("wallets").join("mine");
+        let config = config(
+            &temp,
+            WalletPlace::Folder(folder.clone()),
+            WalletPurpose::Create,
+        );
+        let rules = rules_for(&config);
+        // The folder, the two per-wallet directories, /proc.
+        assert_eq!(rules.len(), 4);
+        let folder = std::fs::canonicalize(&folder).expect("folder made");
+        assert!(rules[0] == (folder.clone(), rbw_sandbox::Access::ReadWrite));
+        // The per-wallet directories are named for the canonical wallet.dat path.
+        let (copies, state) = crate::wallet_area(&temp.0, &folder.join("wallet.dat"));
+        assert!(rules[1] == (copies, rbw_sandbox::Access::ReadWrite));
+        assert!(rules[2] == (state, rbw_sandbox::Access::ReadWrite));
+        assert!(rules[3] == (PathBuf::from("/proc"), rbw_sandbox::Access::Read));
+        for dir in [&rules[1].0, &rules[2].0] {
+            let mode = std::os::unix::fs::PermissionsExt::mode(
+                &std::fs::metadata(dir).expect("dir").permissions(),
+            );
+            assert_eq!(mode & 0o777, 0o700, "{dir:?} is not private");
+            assert_eq!(
+                std::os::unix::fs::PermissionsExt::mode(
+                    &std::fs::metadata(dir.parent().unwrap())
+                        .unwrap()
+                        .permissions()
+                ) & 0o777,
+                0o700,
+                "{dir:?}'s parent is not private"
+            );
+        }
+    }
+
+    #[test]
+    fn an_existing_wallet_is_not_recreated() {
+        let temp = TempDir::new("open");
+        let folder = temp.0.join("mine");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("wallet.dat"), b"db").unwrap();
+        let config = config(
+            &temp,
+            WalletPlace::Folder(folder.clone()),
+            WalletPurpose::Load,
+        );
+        let rules = rules_for(&config);
+        assert_eq!(rules.len(), 4);
+        assert_eq!(std::fs::read(folder.join("wallet.dat")).unwrap(), b"db");
+    }
+
+    #[test]
+    fn a_missing_folder_of_an_existing_wallet_is_not_invented() {
+        let temp = TempDir::new("missing");
+        let folder = temp.0.join("nope");
+        let config = config(
+            &temp,
+            WalletPlace::Folder(folder.clone()),
+            WalletPurpose::Load,
+        );
+        let rules = rules_for(&config);
+        assert!(!folder.exists(), "loading does not create the folder");
+        // Only /proc: nothing to write to.
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].1, rbw_sandbox::Access::Read);
+    }
+
+    #[test]
+    fn a_refused_place_gets_no_folder_rules() {
+        let temp = TempDir::new("refused");
+        let config = config(
+            &temp,
+            WalletPlace::Refused {
+                status: rbw_ipc::WalletStatus::BadPath,
+                text: "nope".to_owned(),
+            },
+            WalletPurpose::Load,
+        );
+        let rules = rules_for(&config);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].0, PathBuf::from("/proc"));
+    }
 }

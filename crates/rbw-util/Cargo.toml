@@ -11,6 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+rbw-sandbox.workspace = true
 rbw-chainlink.workspace = true
 rbw-coreutil.workspace = true
 rbw-descriptor.workspace = true

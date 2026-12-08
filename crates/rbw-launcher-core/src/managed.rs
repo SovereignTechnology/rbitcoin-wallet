@@ -763,7 +763,11 @@ impl ManagedNode {
             let reason = sys_error_string(&error);
             format!("Unable to start rbitcoin-node: {reason}").into_bytes()
         })?;
-        let started = format!("Started rbitcoin-node (pid {}).", child.id());
+        let started = format!(
+            "Started rbitcoin-node (pid {}, environment: {}).",
+            child.id(),
+            crate::exec::child_environment_names(context.hooks.node_environment())
+        );
         self.child = Some(child);
         context.log(Level::Info, &cat(&[started.as_bytes(), &self.log_note()]));
 

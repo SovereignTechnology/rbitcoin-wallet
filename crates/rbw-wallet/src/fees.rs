@@ -5,6 +5,27 @@ use rbw_coinselect::FeeRate;
 use crate::chain::ChainError;
 use crate::coincontrol::{CoinControl, FeeEstimateMode};
 use crate::wallet::Environment;
+use rbw_walletdb::log::Log;
+
+/// The ceiling for a feerate the node reported: `-rbwmaxfeerate`. A node that is compromised or
+/// malicious can report any rate; the wallet never pays more than this without the user setting it.
+/// Applies to estimates, the mempool minimum and the relay minimum. Not to a feerate the user set.
+pub(crate) fn clamp_node_feerate(
+    log: &Log,
+    args: &crate::wallet::WalletArgs,
+    rate: FeeRate,
+    what: &str,
+) -> FeeRate {
+    let ceiling = args.max_fee_rate;
+    if rate.sat_per_kvb() > ceiling {
+        log.warning(format!(
+            "The node reported a {what} of {} sat/kvB, above the -rbwmaxfeerate ceiling of {ceiling}; using the ceiling",
+            rate.sat_per_kvb()
+        ));
+        return FeeRate::from_sat_per_kvb(ceiling);
+    }
+    rate
+}
 
 /// `FeeReason` (`core:src/util/fees.h:25-31`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,9 +83,15 @@ pub fn required_fee(wallet: &Environment, virtual_bytes: i32) -> Result<i64, Cha
     Ok(required_fee_rate(wallet)?.fee(virtual_bytes))
 }
 
-/// `GetRequiredFeeRate` (`core:src/wallet/fees.cpp:27-30`).
+/// `GetRequiredFeeRate` (`core:src/wallet/fees.cpp:27-30`). The relay minimum is the node's; it is
+/// clamped to `-rbwmaxfeerate`.
 pub fn required_fee_rate(wallet: &Environment) -> Result<FeeRate, ChainError> {
-    let relay = FeeRate::from_sat_per_kvb(wallet.chain.relay_min_fee()?);
+    let relay = clamp_node_feerate(
+        &wallet.log,
+        &wallet.args,
+        FeeRate::from_sat_per_kvb(wallet.chain.relay_min_fee()?),
+        "minrelaytxfee",
+    );
     Ok(greater(
         FeeRate::from_sat_per_kvb(wallet.args.min_fee),
         relay,
@@ -107,6 +134,7 @@ pub fn minimum_fee_rate(
     };
     let estimation = wallet.chain.fee_rate_estimate(target, conservative)?;
     let mut fee_rate = FeeRate::from_sat_per_kvb(estimation.map_or(0, |one| one.fee_rate));
+    fee_rate = clamp_node_feerate(&wallet.log, &wallet.args, fee_rate, "estimatesmartfee");
     let mut reason = FeeReason::FeeRateEstimator;
     let mut returned_target = estimation.map(|one| one.returned_target);
     if fee_rate == FeeRate::from_sat_per_kvb(0) {
@@ -118,7 +146,12 @@ pub fn minimum_fee_rate(
         }
     }
 
-    let mempool_minimum = FeeRate::from_sat_per_kvb(wallet.chain.mempool_min_fee()?);
+    let mempool_minimum = clamp_node_feerate(
+        &wallet.log,
+        &wallet.args,
+        FeeRate::from_sat_per_kvb(wallet.chain.mempool_min_fee()?),
+        "mempoolminfee",
+    );
     if fee_rate < mempool_minimum {
         fee_rate = mempool_minimum;
         reason = FeeReason::MempoolMin;
@@ -137,12 +170,22 @@ pub fn discard_rate(wallet: &Environment) -> Result<FeeRate, ChainError> {
     let highest = wallet.chain.maximum_fee_estimation_target_blocks()?;
     let estimation = wallet.chain.fee_rate_estimate(highest, false)?;
     let own = FeeRate::from_sat_per_kvb(wallet.args.discard_rate);
-    let estimated = FeeRate::from_sat_per_kvb(estimation.map_or(0, |one| one.fee_rate));
+    let estimated = clamp_node_feerate(
+        &wallet.log,
+        &wallet.args,
+        FeeRate::from_sat_per_kvb(estimation.map_or(0, |one| one.fee_rate)),
+        "estimatesmartfee",
+    );
     let rate = if estimated == FeeRate::from_sat_per_kvb(0) || own < estimated {
         own
     } else {
         estimated
     };
-    let dust = FeeRate::from_sat_per_kvb(wallet.chain.relay_dust_fee()?);
+    let dust = clamp_node_feerate(
+        &wallet.log,
+        &wallet.args,
+        FeeRate::from_sat_per_kvb(wallet.chain.relay_dust_fee()?),
+        "relaydustfee",
+    );
     Ok(greater(rate, dust))
 }

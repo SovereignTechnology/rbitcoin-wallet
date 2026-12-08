@@ -49,6 +49,10 @@ const AFTER_ERROR: Duration = Duration::from_secs(1);
 /// How many blocks are in memory at once.
 const BLOCKS_AT_ONCE: u32 = 6;
 
+/// How far back the walk to the common block goes before the wallet gives up and says it needs a rescan.
+/// `RECENT` of `spec/04` section 3: how many blocks of the chain the wallet keeps for a reorganization.
+const RECENT: u32 = 2016;
+
 /// How often a pass begins again because the chain moved, and how long it waits before.
 const FRUITLESS_MAX: u32 = 200;
 const BEFORE_AGAIN: Duration = Duration::from_millis(25);
@@ -124,6 +128,8 @@ pub enum FollowError {
     Malformed(&'static str),
     /// The chain moved all the time.
     Moving,
+    /// No common block within `RECENT`; the wallet needs a rescan.
+    Unsettled,
     /// [`Follower::detach`].
     Stopped,
 }
@@ -147,6 +153,9 @@ impl fmt::Display for FollowError {
             Self::Wallet(error) => error.fmt(f),
             Self::Malformed(text) => f.write_str(text),
             Self::Moving => f.write_str("the chain does not stand still"),
+            Self::Unsettled => f.write_str(
+                "the wallet shares no block with the node within 2016 blocks; a rescan is required",
+            ),
             Self::Stopped => f.write_str("the wallet is being closed"),
         }
     }
@@ -189,6 +198,7 @@ fn interval(took: Duration) -> Duration {
 /// A block of the wallet's chain that is not of the node's.
 struct Gone {
     hash: BlockHash,
+    prev: BlockHash,
     height: i32,
 }
 
@@ -224,6 +234,8 @@ struct Look {
 /// The follower.
 pub struct Follower<C> {
     chain: Arc<C>,
+    /// The floor for the compact `nBits` of a header, or none to only check the hash against its own target.
+    pow_floor: Option<u32>,
     told: Mutex<Told>,
     /// How many calls came.
     arrivals: AtomicU64,
@@ -244,9 +256,12 @@ impl<C> fmt::Debug for Follower<C> {
 
 impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
     /// A follower of nobody yet.
-    pub fn new(chain: Arc<C>) -> Self {
+    /// `pow_floor`: the genesis `nBits` of the chain (mainnet, testnet3, testnet4, signet), or `None` (regtest, or a
+    /// chain whose floor is unknown): every header must still satisfy its own `nBits`.
+    pub fn new(chain: Arc<C>, pow_floor: Option<u32>) -> Self {
         Self {
             chain,
+            pow_floor,
             told: Mutex::default(),
             arrivals: AtomicU64::new(0),
             listener: Mutex::new(None),
@@ -314,8 +329,13 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
                     if last.as_ref() != Some(&error) {
                         complain(&error);
                     }
+                    let slow = error == FollowError::Unsettled;
                     last = Some(error);
-                    thread::sleep(AFTER_ERROR);
+                    thread::sleep(if slow {
+                        Duration::from_secs(30)
+                    } else {
+                        AFTER_ERROR
+                    });
                 }
             }
         }
@@ -419,6 +439,11 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
         let Some(tip) = self.chain.header(best)? else {
             return Ok(None);
         };
+        if !tip.pow_ok(self.pow_floor) {
+            return Err(FollowError::Malformed(
+                "the node's best block does not satisfy its nBits",
+            ));
+        }
         if tip.prev.as_ref().map(convert::block_hash) == Some(last) {
             return Ok(Some(straight(vec![best_hash], true)));
         }
@@ -461,8 +486,15 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
         let (mut theirs, mut their_height) = (convert::block_hash(&tip.hash), tip_height);
         let (mut ours, mut our_height) = (last, height);
         let mut reaches = true;
+        // The wallet remembers the last `RECENT` blocks back; deeper than that it cannot follow, and a node
+        // that reports a height far above the wallet's must not turn the walk into an unbounded number of calls.
+        let mut walked = 0u32;
         while theirs != ours {
             self.go_on()?;
+            walked += 1;
+            if walked > RECENT + BLOCKS_AT_ONCE {
+                return Err(FollowError::Unsettled);
+            }
             let (of, at) = if their_height >= our_height {
                 (theirs, their_height)
             } else {
@@ -476,6 +508,11 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
                 }
                 return Ok(None);
             };
+            if !header.pow_ok(self.pow_floor) {
+                return Err(FollowError::Malformed(
+                    "a header of the walk does not satisfy its nBits",
+                ));
+            }
             let below = at.saturating_sub(1);
             let Some(prev) = header.prev.as_ref().map(convert::block_hash) else {
                 return Err(FollowError::Malformed(
@@ -492,6 +529,7 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
             } else {
                 gone.push(Gone {
                     hash: ours,
+                    prev,
                     height: our_height,
                 });
                 (ours, our_height) = (prev, below);
@@ -516,6 +554,11 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
                 Err(QueryError::BlockUnknown) => return Ok(None),
                 raw => raw?,
             };
+            if !link::pow_ok(raw.header(), self.pow_floor) {
+                return Err(FollowError::Malformed(
+                    "a block does not satisfy its header's nBits",
+                ));
+            }
             // CS-021.
             if convert::block_hash(&raw.prev()) != prev {
                 return Ok(None);
@@ -618,16 +661,13 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
     ) -> Result<(), FollowError> {
         for block in &step.gone {
             self.go_on()?;
-            let raw = self.chain.raw_block(&convert::to_link(&block.hash))?;
-            let transactions: Vec<Transaction> = transactions_of(&raw)?
-                .into_iter()
-                .map(|(_, tx)| tx)
-                .collect();
+            // CS-023: the disconnect needs no block body, so a pruned node can serve it. The wallet
+            // finds the transactions to inactivate in its own records; `transactions` is empty here.
             listener.block_disconnected(&BlockInfo {
                 hash: block.hash,
-                prev_hash: Some(convert::block_hash(&raw.prev())),
+                prev_hash: Some(block.prev),
                 height: block.height,
-                transactions: &transactions,
+                transactions: &[],
                 chain_time_max: 0,
             })?;
             told.confirmed.retain(|(hash, _)| *hash != block.hash);

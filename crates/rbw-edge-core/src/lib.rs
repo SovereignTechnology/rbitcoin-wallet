@@ -33,7 +33,9 @@
 //! (`spec/07-launcher.md` LA-067); and `stop_requested`, once, after the reply to the first `stop` call
 //! is written (LA-009). The credentials of `edge_config` are taken into `auth::Credentials` before the
 //! server starts; the configuration is dropped right after and nothing else keeps them. The one file the
-//! edge ever reads is the node's token file, when the link is TCP.
+//! edge ever reads is the directory holding the node's token file, when the link is TCP; Landlock
+//! denies everything else on the filesystem
+//! (`spec/06-security.md` §7).
 //!
 //! # Threads and locks
 //!
@@ -261,6 +263,42 @@ pub fn run(hooks: impl Hooks, build: &str) -> ExitCode {
 
 /// The steps of [`run`]. An error is the text of an `rbw-edge: ` log line, or empty when the failure
 /// was reported already.
+/// Gives up what the edge does not need (`spec/06-security.md` §7), before any thread is started and before
+/// a socket is bound: no exec, no access to any other process, and, of the filesystem, only the node's token
+/// file (TCP links only). A kernel without Landlock is logged and the process goes on; anything else fails.
+fn confine(ctx: &Arc<Ctx>, config: &rbw_ipc::EdgeConfig) -> Result<(), String> {
+    // The cookie may not exist yet; what matters is that the directory holding it does. The confinement grants
+    // read access to that directory, so an atomically replaced cookie stays readable (`spec/06-security.md` §7).
+    let token_file = match &config.node {
+        rbw_ipc::NodeLink::Tcp { token_file, .. } => {
+            let parent = token_file.parent();
+            let reachable = parent.is_some_and(|dir| dir.is_dir()) || token_file.is_file();
+            if reachable {
+                Some(token_file.as_path())
+            } else {
+                ctx.log.warning(format!(
+                    "the directory of the node's token file {} does not exist; the edge will not read the token",
+                    token_file.display()
+                ));
+                None
+            }
+        }
+        rbw_ipc::NodeLink::Unix { .. } => None,
+    };
+    let confinement =
+        rbw_sandbox::confine_edge(token_file).map_err(|e| format!("confinement: {e}"))?;
+    for outcome in [confinement.calls, confinement.domain]
+        .into_iter()
+        .chain(confinement.paths)
+    {
+        if let rbw_sandbox::Outcome::Unavailable(why) = outcome {
+            ctx.log
+                .warning(format!("The edge is not fully confined: {why}"));
+        }
+    }
+    Ok(())
+}
+
 fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
     let fault = |what: &str, error: &dyn std::fmt::Display| format!("{what}: {error}");
     let channel = control_channel().map_err(|e| fault("control channel", &e))?;
@@ -285,6 +323,7 @@ fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
         Message::EdgeConfig(config) => config,
         other => return Err(unexpected(&other)),
     };
+    confine(ctx, &config)?;
     // The socket to `rbw-util` (SE-023), before anything is bound.
     let mut util = None;
     if config.util {

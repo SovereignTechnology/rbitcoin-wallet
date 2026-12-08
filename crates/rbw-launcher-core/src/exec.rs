@@ -64,6 +64,17 @@ pub const CHILD_ENVIRONMENT: [(&str, &str); 1] = [(
     "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 )];
 
+/// The names of the variables [`command`] gives the child, and of `extra`, joined with `", "`. For the
+/// “Started … (environment: …)” log line: names only, never values (LA-062, LA-214).
+pub(crate) fn child_environment_names(extra: &[(&str, &str)]) -> String {
+    CHILD_ENVIRONMENT
+        .iter()
+        .map(|(name, _)| *name)
+        .chain(extra.iter().map(|(name, _)| *name))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// How long `<node> --version` may take (LA-060).
 const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 

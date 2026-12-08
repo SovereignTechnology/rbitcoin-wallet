@@ -112,7 +112,7 @@ impl Helper {
     fn pid(self, log: &str) -> i32 {
         log.split(&format!("Started {} (pid ", self.name))
             .nth(1)
-            .and_then(|rest| rest.split(')').next())
+            .and_then(|rest| rest.split([',', ')']).next())
             .and_then(|pid| pid.parse().ok())
             .unwrap_or_else(|| panic!("no pid of {} in\n{log}", self.name))
     }
@@ -176,16 +176,28 @@ fn is_edge(pid: i32) -> bool {
     is_process_of(pid, b"edge\0") || is_process_of(pid, format!("/{EDGE_NAME}\0").as_bytes())
 }
 
-/// The names of the variables in the environment of `pid`, never their values.
-fn environment_names(pid: i32) -> Vec<String> {
-    let environ = fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
-    environ
-        .split(|&byte| byte == 0)
-        .filter(|entry| !entry.is_empty())
-        .map(|entry| {
-            let name = entry.split(|&byte| byte == b'=').next().unwrap_or_default();
-            String::from_utf8_lossy(name).into_owned()
-        })
+/// The names of the variables in the environment of a child, from the launcher's own account of what it
+/// passed (LA-062). The child is not dumpable once it is confined, so `/proc/<pid>/environ` is not readable;
+/// the launcher logs the names in its `Started` line, and that line is what this reads. `name` is what the
+/// launcher prints (`rbw-edge`, `rbw-chain`, `rbw-util`, `rbw-walletd`, `rbitcoin-node`).
+fn started_environment(lines: &[&str], name: &str) -> Vec<String> {
+    let prefix = format!("Started {name} (pid ");
+    let line = lines
+        .iter()
+        .find(|line| line.starts_with(&prefix))
+        .unwrap_or_else(|| panic!("no line starting {prefix:?} in\n{}", lines.join("\n")));
+    let start = line
+        .find("environment: ")
+        .map(|at| at + "environment: ".len())
+        .unwrap_or_else(|| panic!("no environment in {line:?}"));
+    let rest = &line[start..];
+    let end = rest
+        .find(')')
+        .unwrap_or_else(|| panic!("unterminated environment in {line:?}"));
+    rest[..end]
+        .split(", ")
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
         .collect()
 }
 
@@ -354,7 +366,7 @@ impl Running {
             let pid = log
                 .split("Started rbw-edge (pid ")
                 .nth(1)
-                .and_then(|rest| rest.split(')').next())
+                .and_then(|rest| rest.split([',', ')']).next())
                 .and_then(|pid| pid.parse().ok());
             self.edge.set(pid);
         }
@@ -689,7 +701,7 @@ fn a_start_serves_rpc_with_the_cookie_and_stop_ends_everything_in_order() {
     for (helper, pid) in helpers {
         // LA-062, SE-019: neither has an argument (Helper::is), or any environment but the launcher's constant PATH.
         assert!(helper.is(pid));
-        assert_eq!(environment_names(pid), ["PATH"]);
+        assert_eq!(started_environment(&lines, helper.name), ["PATH"]);
     }
     assert!(generated < perms && perms < using && using < done, "{log}");
     // Section 8 (LA-140, LA-141): this build's rows of conformance/conformance-mode.toml that a start
@@ -985,16 +997,26 @@ fn plain_and_hashed_credentials_authenticate_and_never_leak() {
         RT_SALT.as_bytes(),
         RT_HASH.as_bytes(),
     ];
-    for (pid, expected) in [(edge, vec!["PATH"]), (node, node_environment())] {
+    // LA-062: what the launcher passed each child. The node writes its own environment to its start file
+    // (checked at 717), the edge's the launcher logs; the secrets appear in neither.
+    for (name, expected) in [
+        ("rbw-edge", vec!["PATH"]),
+        ("rbitcoin-node", node_environment()),
+    ] {
+        let mut names = started_environment(&lines, name);
+        names.sort_unstable();
+        assert_eq!(names, expected, "{name}");
+    }
+    for pid in [edge, node] {
         let cmdline = fs::read(format!("/proc/{pid}/cmdline")).unwrap();
-        let environ = fs::read(format!("/proc/{pid}/environ")).unwrap();
         for secret in secrets {
             assert!(!contains(&cmdline, secret), "argv of {pid}");
-            assert!(!contains(&environ, secret), "environment of {pid}");
         }
-        let mut names = environment_names(pid);
-        names.sort_unstable();
-        assert_eq!(names, expected, "pid {pid}");
+    }
+    // The node is not confined: its environment is readable directly, and carries none of the secrets.
+    let environ = fs::read(format!("/proc/{node}/environ")).unwrap();
+    for secret in secrets {
+        assert!(!contains(&environ, secret), "environment of {node}");
     }
     // The edge is started with no argument at all (LA-209).
     let cmdline = fs::read(format!("/proc/{edge}/cmdline")).unwrap();
@@ -1954,7 +1976,7 @@ impl Running {
         self.log()
             .split("Started rbw-walletd (pid ")
             .skip(1)
-            .map(|rest| rest.split(')').next().unwrap().parse().unwrap())
+            .map(|rest| rest.split([',', ')']).next().unwrap().parse().unwrap())
             .collect()
     }
 

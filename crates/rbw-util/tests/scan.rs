@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use rbw_chainlink::{
     BlockFilter, BlockHash, ChainSource, Coin, Header, Mempool, OutPoint, QueryError, RawBlock,
-    RawTransaction, Txid, sha256d,
+    RawTransaction, Txid, merkle_root, pow_ok, sha256d,
 };
 use rbw_coreutil::{hex_str, try_parse_hex};
 use rbw_json::Value;
@@ -93,12 +93,27 @@ impl Chain {
         // As BIP30 asks, no two coinbases are the same.
         let commitment = [&[0x6a, 8][..], &height.to_le_bytes()].concat();
         let coinbase = transaction(&[nothing], &[(50 * COIN, script), (0, &commitment)]);
+        let mut txids = vec![Txid::from_bytes(sha256d(&[&coinbase.1]))];
+        txids.extend(
+            transactions
+                .iter()
+                .map(|tx| Txid::from_bytes(sha256d(&[*tx]))),
+        );
         let mut raw = 4u32.to_le_bytes().to_vec();
         let parent = self.active.last().map(|hash| *hash.as_bytes());
         raw.extend_from_slice(&parent.unwrap_or_default());
-        raw.extend_from_slice(&[0x77; 32]);
-        raw.extend_from_slice(&[0x33; 12]);
-        let hash = BlockHash::from_bytes(sha256d(&[&raw]));
+        raw.extend_from_slice(&merkle_root(&txids));
+        raw.extend_from_slice(&[0x33; 4]);
+        raw.extend_from_slice(&0x207fffffu32.to_le_bytes());
+        raw.extend_from_slice(&[0; 4]);
+        let hash = loop {
+            let hash = BlockHash::from_bytes(sha256d(&[&raw]));
+            if pow_ok(&raw, None) {
+                break hash;
+            }
+            let nonce = u32::from_le_bytes(raw[76..80].try_into().unwrap()).wrapping_add(1);
+            raw[76..80].copy_from_slice(&nonce.to_le_bytes());
+        };
         raw.push(u8::try_from(transactions.len() + 1).unwrap());
         raw.extend_from_slice(&coinbase.1);
         for transaction in transactions {

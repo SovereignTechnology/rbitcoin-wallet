@@ -77,7 +77,7 @@ const INVALID_SETTING: &str = "Invalid value detected for '-wallet' or '-nowalle
 /// The options a wallet process is told of, if they are set: those of `core:src/wallet/init.cpp:44-85` that are not the
 /// launcher's, and those of the node that Core's wallet reads through `interfaces::Chain`. `-signer` and
 /// `-walletnotify` are commands, which the launcher runs: the process learns that they are set.
-const OPTIONS: [&str; 24] = [
+const OPTIONS: [&str; 25] = [
     "-addresstype",
     "-avoidpartialspends",
     "-changetype",
@@ -102,6 +102,7 @@ const OPTIONS: [&str; 24] = [
     "-limitdescendantcount",
     "-minrelaytxfee",
     "-mocktime",
+    "-rbwmaxfeerate",
 ];
 
 /// The options whose value is a command: the process is told `1`, and nothing of the command.
@@ -133,6 +134,8 @@ struct Common {
     options: Vec<WalletOption>,
     deprecated_rpc: Vec<Vec<u8>>,
     allow_network_fs: bool,
+    /// `-rbwallowfs`: the wallet process is not confined to its folders (a development escape hatch, see spec/06 §7).
+    allow_fs: bool,
     /// The wallets `-rbwforcejournal` names.
     force_journal: Vec<Vec<u8>>,
     log: Vec<rbw_ipc::LogCategory>,
@@ -481,7 +484,11 @@ impl Wallets {
             return Err(format!("Unable to start {WALLETD}: {reason}").into_bytes());
         }
         // The name is not in the line: what a wallet is called is the operator's.
-        let line = format!("Started {WALLETD} (pid {}).", child.pid());
+        let line = format!(
+            "Started {WALLETD} (pid {}, environment: {}).",
+            child.pid(),
+            crate::exec::child_environment_names(&[])
+        );
         context.log(Level::Info, line.as_bytes());
         child.deliver(
             context,
@@ -781,6 +788,7 @@ impl Wallets {
                 .then(|| abs_path_join(&self.dir(context), &path_of(&one.name))),
             net_datadir: context.datadir_net.to_path_buf(),
             allow_network_fs: self.common.allow_network_fs,
+            allow_fs: self.common.allow_fs,
             force_journal: self.common.force_journal.contains(&one.name),
             threads: self.common.threads,
             signer: signer_end.is_some(),
@@ -947,6 +955,10 @@ impl Common {
                     .args
                     .get_bool_arg_or("-rbwallownetfs", false)
                     .map_err(fail)?,
+            allow_fs: context
+                .args
+                .get_bool_arg_or("-rbwallowfs", false)
+                .map_err(fail)?,
             force_journal: context.args.get_args("-rbwforcejournal").map_err(fail)?,
             log: config.log.clone(),
         })

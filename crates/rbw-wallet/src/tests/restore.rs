@@ -49,7 +49,7 @@ fn a_backup_is_restored() {
     let process = fixture.restoring("res0");
     assert_eq!(
         text(&process, "restorewallet", &params("res0", &path)),
-        r#"{"name":"res0"}"#
+        r#"{"name":"res0","warnings":["This wallet was restored from the backup file given to this call; its keys are whatever that file holds. Restore only a backup you made or trust completely"]}"#
     );
     assert_eq!(fixture.launcher.told(), ["opened None"]);
     assert!(text(&process, "getaddressesbylabel", r#"["kept"]"#).contains("receive"));

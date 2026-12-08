@@ -91,7 +91,7 @@ mod tests {
     fn block(seed: u8, len: usize) -> RawBlock {
         let bytes = vec![seed; len];
         let hash = BlockHash::from_bytes(sha256d(&[&bytes[..80]]));
-        RawBlock::checked(bytes, &hash).unwrap()
+        RawBlock::unchecked(bytes, &hash).unwrap()
     }
 
     fn held(cache: &mut BlockCache, blocks: &[&RawBlock]) -> Vec<bool> {

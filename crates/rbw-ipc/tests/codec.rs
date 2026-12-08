@@ -182,6 +182,7 @@ fn samples() -> Vec<Message> {
             restore_to: None,
             net_datadir: "/d/regtest".into(),
             allow_network_fs: true,
+            allow_fs: false,
             force_journal: false,
             threads: 16,
             signer: true,
@@ -206,6 +207,7 @@ fn samples() -> Vec<Message> {
             restore_to: None,
             net_datadir: "/d".into(),
             allow_network_fs: false,
+            allow_fs: false,
             force_journal: true,
             threads: 1,
             signer: false,
@@ -227,6 +229,7 @@ fn samples() -> Vec<Message> {
             restore_to: Some(std::ffi::OsStr::from_bytes(b"/d/signet/wallets/./w\xff").into()),
             net_datadir: "/d/signet".into(),
             allow_network_fs: false,
+            allow_fs: false,
             force_journal: false,
             threads: 1,
             signer: true,
@@ -392,7 +395,7 @@ fn the_bytes_are_the_documented_ones() {
     let hello = Message::Hello(Hello::new(Role::Edge, "b1"));
     assert_eq!(
         hello.encode().unwrap(),
-        frame(br#"{"type":"hello","protocol":8,"role":"edge","build":"b1"}"#)
+        frame(br#"{"type":"hello","protocol":9,"role":"edge","build":"b1"}"#)
     );
     assert_eq!(
         Message::UtilConfig(full_util_config()).encode().unwrap(),

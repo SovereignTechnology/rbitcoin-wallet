@@ -3,7 +3,7 @@
 //! Not here: `TransactionCanBeBumped`, which only the GUI asks.
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet};
+
 use std::fmt;
 
 use rbw_coinselect::FeeRate;
@@ -23,7 +23,7 @@ use rbw_walletdb::flags::WalletFlags;
 use crate::chain::ChainError;
 use crate::coincontrol::CoinControl;
 use crate::error::WalletError;
-use crate::fees::{minimum_fee_rate, required_fee};
+use crate::fees::{clamp_node_feerate, minimum_fee_rate, required_fee};
 use crate::policy::{SCALE, input_weight, int, virtual_size_of};
 use crate::spend::{Recipient, SpendError, create_transaction, maximum_signed_tx_size};
 use crate::transaction::WalletTx;
@@ -225,7 +225,12 @@ fn check_fee_rate(
     max_size: i32,
     old_fee: i64,
 ) -> Result<(), BumpError> {
-    let mempool_min = FeeRate::from_sat_per_kvb(st.chain.mempool_min_fee()?);
+    let mempool_min = clamp_node_feerate(
+        &st.log,
+        &st.args,
+        FeeRate::from_sat_per_kvb(st.chain.mempool_min_fee()?),
+        "mempoolminfee",
+    );
     if new_rate.sat_per_kvb() < mempool_min.sat_per_kvb() {
         return refused(
             Refusal::WalletError,
@@ -244,7 +249,13 @@ fn check_fee_rate(
         );
     };
     let new_total = new_rate.fee(max_size).saturating_add(bump_fee);
-    let incremental = FeeRate::from_sat_per_kvb(st.chain.relay_incremental_fee()?).fee(max_size);
+    let relay_incremental = clamp_node_feerate(
+        &st.log,
+        &st.args,
+        FeeRate::from_sat_per_kvb(st.chain.relay_incremental_fee()?),
+        "relayincrementalfee",
+    );
+    let incremental = relay_incremental.fee(max_size);
     let min_total = old_fee.saturating_add(incremental);
     if new_total < min_total {
         return refused(
@@ -291,7 +302,12 @@ fn estimate_fee_rate(
 ) -> Result<FeeRate, ChainError> {
     let mut rate = FeeRate::from_fee(old_fee, int(virtual_size_of(old)));
     rate += FeeRate::from_sat_per_kvb(1);
-    let incremental = FeeRate::from_sat_per_kvb(st.chain.relay_incremental_fee()?);
+    let incremental = clamp_node_feerate(
+        &st.log,
+        &st.args,
+        FeeRate::from_sat_per_kvb(st.chain.relay_incremental_fee()?),
+        "relayincrementalfee",
+    );
     rate += if incremental < WALLET_INCREMENTAL_RELAY_FEE {
         WALLET_INCREMENTAL_RELAY_FEE
     } else {
@@ -377,27 +393,48 @@ pub fn create_rate_bump_transaction(
     }
 
     // The coins it spends, which the replacement spends as well.
-    let prevouts: BTreeSet<OutPoint> = tx.inputs.iter().map(|input| input.prevout).collect();
-    let prevouts: Vec<OutPoint> = prevouts.into_iter().collect();
-    let found = st.chain.find_coins(&prevouts)?;
-    let coins: BTreeMap<OutPoint, _> = prevouts.into_iter().zip(found).collect();
-    let mut input_value = 0i64;
-    let mut spent = Vec::with_capacity(tx.inputs.len());
-    for input in &tx.inputs {
-        let Some(Some(coin)) = coins.get(&input.prevout) else {
+    //
+    // Spentness is the node's to say: it is the only one with the current UTXO set, and the answer is what makes the
+    // "-1 <outpoint> is already spent" refusal (WT-604), exactly as Core asks `findCoins` for every input.
+    // The VALUE and the script come from the wallet's record where there is one (WT-608): a node that overstates
+    // an input's value would inflate `old_fee`, the estimated rate and the replacement's fee with it, and the
+    // record is the wallet's own data. Only an input the wallet has never seen (a foreign input of a bumped
+    // transaction) is valued by the node, and that answer is bounded only by -maxtxfee.
+    let prevouts: Vec<OutPoint> = tx.inputs.iter().map(|input| input.prevout).collect();
+    let at_node = if prevouts.is_empty() {
+        Vec::new()
+    } else {
+        st.chain.find_coins(&prevouts)?
+    };
+    let mut coins: Vec<Option<TxOut>> = Vec::with_capacity(tx.inputs.len());
+    for (index, input) in tx.inputs.iter().enumerate() {
+        let from_node = at_node.get(index).cloned().flatten();
+        // A coin the node does not have is spent (WT-604 "already spent"), whatever the record thinks: the bump
+        // is refused before any fee is computed.
+        let Some(from_node) = from_node else {
             let OutPoint { txid, index } = input.prevout;
             return refused(
                 Refusal::MiscError,
                 format!("{txid}:{index} is already spent"),
             );
         };
+        let coin = state
+            .output(&input.prevout)
+            .cloned()
+            .unwrap_or(from_node.out);
+        coins.push(Some(coin));
+    }
+    let mut input_value = 0i64;
+    let mut spent = Vec::with_capacity(tx.inputs.len());
+    for (input, coin) in tx.inputs.iter().zip(coins) {
+        let Some(coin) = coin else { unreachable!() };
         let mine = state.is_mine_output(st, &input.prevout);
         let preset = new_control.select(input.prevout);
         if !mine {
-            preset.output = Some(coin.out.clone());
+            preset.output = Some(coin.clone());
         }
-        input_value = input_value.saturating_add(coin.out.value);
-        spent.push(coin.out.clone());
+        input_value = input_value.saturating_add(coin.value);
+        spent.push(coin);
     }
     let data = PrecomputedTransactionData::new(tx, spent.clone(), true)
         .ok_or_else(|| WalletError::internal("The spent outputs are not those of the inputs"))?;

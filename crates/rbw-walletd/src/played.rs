@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use rbw_chainlink::{
     BasicFilter, BlockFilter, BlockHash, Broadcast, ChainSource, ChainState, Coin, FeeEstimate,
     Header, Mempool, MempoolEntry, OutPoint, Policy, QueryError, RawBlock, RawTransaction, Txid,
-    WalletChain, sha256d,
+    WalletChain, merkle_root, pow_ok, sha256d, txid_of,
 };
 use rbw_keys::serialize::{Sink, write_compact_size};
 use rbw_keys::{Transaction, TxIn, TxOut};
@@ -196,16 +196,29 @@ impl PlayedNode {
         // After the birthday of any wallet a test makes: a wallet does not look into a block from before it
         // (`core:src/wallet/wallet.cpp:1582-1584`), and one at 1_000_000 hid every payment of the tests.
         let time = 2_000_000_000 + 600 * made;
+        let mut all = vec![coinbase];
+        all.extend_from_slice(txs);
+        let txids: Vec<Txid> = all
+            .iter()
+            .map(|tx| txid_of(&tx.to_bytes()).expect("the fixture's transactions parse"))
+            .collect();
+        let root = merkle_root(&txids);
         let mut header = [0u8; 80];
         header[..4].copy_from_slice(&1u32.to_le_bytes());
         if let Some(prev) = &prev {
             header[4..36].copy_from_slice(prev.as_bytes());
         }
-        header[36..40].copy_from_slice(&made.to_le_bytes());
+        header[36..68].copy_from_slice(&root);
         header[68..72].copy_from_slice(&time.to_le_bytes());
-        let hash = BlockHash::from_bytes(sha256d(&[&header]));
-        let mut all = vec![coinbase];
-        all.extend_from_slice(txs);
+        header[72..76].copy_from_slice(&0x207f_ffffu32.to_le_bytes());
+        let hash = loop {
+            let hash = BlockHash::from_bytes(sha256d(&[&header]));
+            if pow_ok(&header, None) {
+                break hash;
+            }
+            let nonce = u32::from_le_bytes(header[76..80].try_into().unwrap()).wrapping_add(1);
+            header[76..80].copy_from_slice(&nonce.to_le_bytes());
+        };
         inner.blocks.insert(
             hash,
             Block {

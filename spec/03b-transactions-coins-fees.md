@@ -574,6 +574,16 @@ target is `estimatesmartfee 1008 economical` on rbitcoin. Verified by: `test/fun
 **WT-506** MUST NOT. rbw does not accept `-paytxfee`, `settxfee`, or any fee option Core 32.1 lacks; such a flag is
 refused at start, as Core refuses an unknown option. Verified by: `probe:paytxfee-refused`.
 
+**WT-507** MUST. Every feerate the **node** reports is capped at `-rbwmaxfeerate` (default 0.01 BTC/kvB = 1000 sat/vB;
+`07-launcher.md` §2.4). The cap applies to `estimatesmartfee`, `getmempoolinfo`'s `mempoolminfee`, `relayminfee`
+(`getnetworkinfo`), `incrementalrelayfee`, `dustrelayfee` and the fee used as the `-maxtxfee` comparison floor. A node
+that reports more is capped at the ceiling, the wallet logs a warning naming the option and the reported rate, and
+the capped value is used. The cap does not apply to a feerate the user set explicitly (`-mintxfee`, a `fee_rate` in
+`send`'s options, `settxfee`-style explicit rates), which is bounded only by `-maxtxfee`. Rationale: the node is
+trusted for chain validity, not for what the user should pay; a compromised or broken estimator must not be able to
+make the wallet sign transactions that overpay. Core has no such cap; this is an rbw addition. Verified by:
+`differential` fee cases with a node that reports an inflated `estimatesmartfee`; a unit test per capped source.
+
 ## 6. Fee bumping
 
 **WT-601** MUST. Preconditions, in Core's order and with Core's texts and codes (core:src/wallet/feebumper.cpp:24-58):
@@ -624,6 +634,24 @@ errors}` with fees in BTC. Verified by: `test/functional/wallet_bumpfee.py`.
 
 **WT-606** MUST. Commit of a bump stores the original's `comment`/`to` and `replaces_txid`, broadcasts per section 7,
 then runs `MarkReplaced` (core:src/wallet/feebumper.cpp:352-381). Verified by: `test/functional/wallet_bumpfee.py`.
+
+**WT-608** MUST. The value and script of every input come from the wallet's record of that output, when the
+wallet has one; never from the node. Whether an input is *spent* comes from the node, always, because the node
+holds the UTXO set: the bump asks `gettxout` for every input, and a coin the node does not have refuses with
+"%s:%u is already spent" (WT-604), before any fee is computed. Only an input the wallet has no record of (a foreign
+input of a bumped transaction) is valued by the node, and such a bump is bounded by -maxtxfee. Core takes values
+from the node (`core:src/wallet/feebumper.cpp:160-330` via `Chain::findCoins`); rbw does not, because a node that
+overstates an input value inflates `old_fee`, the estimated rate and the replacement's fee without bound.
+Verified by: a unit test where the fake node reports inflated values and the bump fee stays the wallet-record value.
+
+**WT-609** MUST. The maximum-fee check (`-maxtxfee`, `check_result`) runs before the transaction is signed; a
+transaction the wallet refuses to commit is never signed. Verified by: a test asserting no signature is produced for
+a transaction above the cap.
+
+**WT-610** MUST. The `mempoolminfee` the bump path compares against is the `-rbwmaxfeerate`-capped value of
+WT-507; the incremental relay fee from the node is capped likewise. The cap never raises a floor: a capped floor is
+simply not raised by the node. Verified by: the same unit test as WT-507 with a node reporting an inflated
+`mempoolminfee`.
 
 ## 7. Commit and broadcast
 

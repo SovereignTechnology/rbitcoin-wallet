@@ -74,11 +74,11 @@ pub use client::ChainClient;
 pub use error::QueryError;
 pub use filter::BasicFilter;
 pub use hash::{BlockHash, OutPoint, Txid, bytes_of_hex, sha256d};
-pub use header::{ChainWork, HEADER_SIZE, Header};
+pub use header::{ChainWork, HEADER_SIZE, Header, compact_to_target, pow_ok};
 pub use query::COINS_MAX;
 pub use server::{serve_queries, serve_wallet_queries};
 pub use source::ChainSource;
-pub use tx::{BlockTransaction, Output, txid_of};
+pub use tx::{BlockTransaction, Output, merkle_root, txid_of};
 pub use wallet::{
     BlockFilter, Broadcast, ChainState, ENTRIES_MAX, FILTERS_MAX, FeeEstimate, Mempool,
     MempoolEntry, Policy, REASON_MAX, TRANSACTIONS_MAX, WAIT_MAX, WalletChain,

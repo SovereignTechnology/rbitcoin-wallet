@@ -89,7 +89,9 @@ impl Listener for Ear {
     fn block_disconnected(&self, block: &BlockInfo<'_>) -> Result<(), WalletError> {
         let mut inner = self.lock();
         assert_eq!(inner.last, Some((block.hash, block.height)));
-        assert!(block.transactions[0].is_coin_base());
+        // A disconnect needs no block body (CS-023): the wallet finds the confirmed transactions of the
+        // block in its own records, so the follower carries none.
+        assert!(block.transactions.is_empty());
         inner.last = Some((block.prev_hash.unwrap(), block.height - 1));
         inner.events.push(Disconnected(block.height));
         Ok(())
@@ -131,7 +133,7 @@ impl Stage {
             convert::block_hash(&node.tip()),
             i32::try_from(blocks).unwrap(),
         ));
-        let follower = Arc::new(Follower::new(Arc::clone(&node)));
+        let follower = Arc::new(Follower::new(Arc::clone(&node), None));
         let listener: Arc<dyn Listener> = Arc::<Ear>::clone(&ear);
         follower.attach(&listener);
         Self {

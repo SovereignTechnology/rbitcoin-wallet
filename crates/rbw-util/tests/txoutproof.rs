@@ -360,7 +360,7 @@ fn a_block_that_is_not_the_headers() {
     let mut bytes = block_with_root(2, &[tx], [0; 32]).bytes().to_vec();
     bytes.push(0);
     let junk_hash = BlockHash::from_bytes(rbw_chainlink::sha256d(&[&bytes[..80]]));
-    let junk = RawBlock::checked(bytes, &junk_hash).unwrap();
+    let junk = RawBlock::unchecked(bytes, &junk_hash).unwrap();
     list.blocks.insert(junk_hash, junk);
     let list = Arc::new(list);
     let node = Node::new(&list, false);

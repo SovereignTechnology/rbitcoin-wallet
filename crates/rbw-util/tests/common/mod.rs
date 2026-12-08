@@ -59,7 +59,7 @@ pub fn block_with_root(nonce: u32, transactions: &[RawTransaction], root: [u8; 3
     for transaction in transactions {
         raw.extend_from_slice(transaction.bytes());
     }
-    RawBlock::checked(raw, &hash).unwrap()
+    RawBlock::unchecked(raw, &hash).unwrap()
 }
 
 /// How long one end of a [`Gate`] waits for the other, so that a test that fails does not hang.

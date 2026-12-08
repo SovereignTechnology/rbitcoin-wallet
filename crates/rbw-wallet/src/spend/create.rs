@@ -621,6 +621,11 @@ fn create_transaction_internal(
     if plan.change.script.as_bytes().is_empty() && change_position.is_some() {
         return Err(plan.change.error.into());
     }
+    // The fee limit is checked before signing, not after: a transaction the wallet refuses to
+    // commit is never signed.
+    if fee > st.args.max_tx_fee {
+        return Err(MAX_FEE_EXCEEDED.into());
+    }
     if sign && !state.sign_own_transaction(st, &mut tx) {
         return Err("Signing transaction failed".into());
     }

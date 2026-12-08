@@ -185,7 +185,9 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
   it wrote one (LA-212); (6) the pid file is removed and the locks released. The launcher MUST keep the shape
   of Core's two shutdown lines (§1.1, "Shutdown"): step (1) comes before `Shutdown in progress...`, steps (2) to
   (5) between the two lines, then the pid file is removed, then `Shutdown done` is logged. A socket directory
-  the launcher made (LA-063) is removed after step (5). In the code step (1) is the start sequence's own and the rest is the seam's second method:
+  the launcher made (LA-063) is removed after step (5). A child that was sent `shutdown` and has not exited within
+  60 s is killed, and the kill is logged; a wallet killed this way recovers on its next start from SQLite's journal.
+  In the code step (1) is the start sequence's own and the rest is the seam's second method:
   `Children::run` returns when shutdown is to begin, whether it was asked for or a child failed; the launcher
   logs the first line and calls `Children::stop`, which stops whatever `run` started, in this order, and
   returns when it is gone; the launcher then removes the pid file and logs the last line. An error that `stop`
@@ -283,13 +285,16 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
 | `-rbwcontrolfd=<n>` | both | an inherited descriptor from the GUI (§10) |
 | `-rbwforcejournal=<wallet>` | both | open this wallet although its `wallet.dat-journal` exists and is not ours, after the operator has confirmed no other program has it open (`05-wallet-file-format.md` WF-171). One wallet per use; never a default |
 | `-rbwallownetfs` | both | accept wallets on network and FUSE filesystems, where the lock test cannot see another host (`05-wallet-file-format.md` WF-174). Needed in Kata guests, whose shared directories are virtiofs |
+| `-rbwmaxfeerate=<amt>` | both | ceiling for the feerates the node reports (`03b` WT-507); the wallet never pays more than this rate without the user asking for it explicitly (default: 0.01 BTC/kvB) |
+| `-rbwallowfs` | both | do not confine a wallet process to its folders (`06-security.md` §7). Until the launcher passes the opened file to the wallet (fd handoff), `backupwallet`, `restorewallet` and `exportwatchonlywallet` cannot reach paths outside the wallet's rules; this restores the old behavior. Not for production |
 
-As built at steps S10, S14, S18 and S21 of `docs/m0-plan.md` and W2 and W3 of `docs/m1-plan.md`, eight of these exist:
-`-rbwnodebin`, `-rbwnoderpcport`, `-rbwedgebin`, `-rbwutilbin`, `-rbwchainbin`, `-rbwwalletdbin`, `-rbwallownetfs` and
-`-rbwforcejournal`. All are registered hidden, so that `-help` and `-help-debug` stay Core's texts until the help has
+As built, ten of these exist:
+`-rbwnodebin`, `-rbwnoderpcport`, `-rbwedgebin`, `-rbwutilbin`, `-rbwchainbin`, `-rbwwalletdbin`, `-rbwallownetfs`,
+`-rbwforcejournal`, `-rbwmaxfeerate` and `-rbwallowfs`. All are registered hidden, so that `-help` and `-help-debug` stay Core's texts until the help has
 its `-rbw` group (LA-002; §3.9), and all follow Core's precedence like any other option (LA-020). The others are
 not registered yet: on the command line they are `Invalid parameter`, in a configuration file an unknown key
-(LA-022).
+(LA-022). `-rbwallowfs` is a development escape hatch: like `-rbwforcejournal` it is one wallet's worth of
+mistrust, and it undoes the Landlock rules of `06` §7 for every wallet of the process.
 
 - `-rbwnodebin`: the default is `rbitcoin-node` in the directory of the launcher's own executable as
   `/proc/self/exe` names it, with every link resolved: where the launcher is installed under a second name by
@@ -1052,9 +1057,13 @@ instead (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:146-148`).
   stdio and every descriptor not marked close-on-exec; `probe:core-notify-shell` records what Core passes so the
   difference is listed exactly. Two more differences: each has a process group of its own (LA-062), and SIGPIPE has
   its default action, which Core's children inherit as ignored. *Verified by:* `probe:core-notify-shell`.
-- **LA-127** The broker MAY bound the number of hook processes running at once, queueing the rest in order; Core
-  has no bound. Any bound is logged when reached. The external signer has one that is not logged, since nothing is
-  lost by it: each process that asks has one call at a time, and its next one waits. *Verified by:* `differential`.
+- **LA-127** Hooks MUST be bounded: at most 32 hook processes may run at once and at most 60 may be started per
+  minute, with one count shared by the edge's hook commands (`-blocknotify`/`-alertnotify`/`-startupnotify`) and
+  one by the wallets' (`-walletnotify`). A hook beyond either bound is dropped and a warning line names the bound.
+  Core has no bound; the bound exists because a wallet process that a bug lets act on its own behalf can ask for a
+  hook per event. Any bound reached is logged. The external signer has one that is not logged, since nothing is
+  lost by it: each process that asks has one call at a time, and its next one waits. *Verified by:* the tests of
+  `rbw-launcher-core` and `differential`.
 - **LA-128** **The end of a signer.** Core waits for a signer as long as it takes, and a device waits for a person, so no call has a time limit.
   A call MUST NOT hold up anything but its asker: the launcher has no thread for it and waits for nothing in it. When the launcher stops, calls
   go on while the processes stop that may wait for them, for 30 s at most, so that a person who is about to press the button can; after that a program is sent SIGTERM, and its
@@ -1343,7 +1352,11 @@ and the table of messages. Here: what the launcher does with it, and in which or
   SHOULD write a line to `debug.log` as soon as it has read it, not at its loop's next look: Core writes a line
   before it acts on what the line says, and Core's tests read `debug.log` once, at once, after a reply
   (`core:test/functional/test_framework/test_node.py:612-642`, `timeout=0`). The reader of a child's stderr
-  wakes the loop for each line (`rbw-launcher-core` `own_child.rs`, `wait_for_any`). The launcher MUST NOT act on a
+  wakes the loop for each line (`rbw-launcher-core` `own_child.rs`, `wait_for_any`). The queue between the reader
+  and the loop holds at most 4096 lines: a child that writes faster than the log drains backs its pipe up instead
+  of growing memory without bound. At most `10_000` lines per child per minute are written to `debug.log`; the
+  rest are dropped and counted, and one line at the end of the minute says how many were dropped, as
+  `-logratelimit` would. The launcher MUST NOT act on a
   message from a child's channel before the lines the child wrote to its stderr before that message are in
   `debug.log`: it takes the message, waits until the child's stderr pipe is empty while its reader is between two
   reads, and writes the lines it queued (`own_child.rs`, `OwnChild::read`). Its own lines about a wallet that was

@@ -11,6 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+rbw-sandbox.workspace = true
 # HMAC-SHA256 for Core's `-rpcauth` check (`core:src/httprpc.cpp:72-74`), with no feature on: the
 # hash engines need neither `std` nor `alloc`.
 bitcoin_hashes.workspace = true
