@@ -29,3 +29,32 @@ mod process;
 
 pub use crate::log::{Level, log_line, log_line_bytes};
 pub use crate::process::{Engine, Launcher, Setup, run};
+
+use std::path::{Path, PathBuf};
+
+/// The per-wallet directories under the network data directory, derived from the wallet file's canonical path
+/// (spec/05 WF-170, WF-172; spec/06 section 7): `rbw-wallet-copies/<hash>` for the copies of the wallet made before it
+/// is opened, and `rbw-wallet-state/<hash>` for its sidecars. `<hash>` is the SHA-256 of the canonical path of
+/// `wallet.dat`, which is what `rbw-walletdb` uses for the sidecar's home, so the two rules cover exactly the bytes the
+/// wallet writes. `wallet_file` is `<folder>/wallet.dat` under the wallet's folder.
+pub fn wallet_area(net_datadir: &Path, wallet_file: &Path) -> (PathBuf, PathBuf) {
+    // The folder, canonicalized, then the file: the rails hash the same path, and the file need not exist yet.
+    let parent = wallet_file
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default();
+    let real = std::fs::canonicalize(&parent)
+        .map(|dir| dir.join("wallet.dat"))
+        .unwrap_or_else(|_| {
+            std::path::absolute(wallet_file).unwrap_or_else(|_| wallet_file.to_path_buf())
+        });
+    let mut name = String::with_capacity(64);
+    use std::fmt::Write;
+    for byte in rbw_keys::hash::sha256(real.as_os_str().as_encoded_bytes()) {
+        let _ = write!(name, "{byte:02x}");
+    }
+    (
+        net_datadir.join("rbw-wallet-copies").join(&name),
+        net_datadir.join("rbw-wallet-state").join(&name),
+    )
+}

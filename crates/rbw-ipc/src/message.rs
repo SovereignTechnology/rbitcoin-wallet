@@ -23,7 +23,9 @@ use crate::wire::{self, Fields, Obj, display_value, path_value};
 /// The version of this protocol: the frame, the set of messages and their fields. A change to any of
 /// them raises it. [`Message::Hello`] is the exception: its encoding never changes, so that two builds
 /// can always tell each other apart.
-pub const PROTOCOL_VERSION: u32 = 8;
+/// The protocol version. 9 since `-rbwallowfs` joined `wallet_config`; a peer that speaks 8 is
+/// refused as every other mismatch is.
+pub const PROTOCOL_VERSION: u32 = 9;
 
 /// Which program a process is (`docs/m0-plan.md` section 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

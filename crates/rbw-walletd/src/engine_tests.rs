@@ -71,6 +71,7 @@ fn process(dir: &Path, node: &Arc<PlayedNode>, options: &[(&str, &str)]) -> Wall
         net_datadir: dir.to_path_buf(),
         // The tests' guests share their folders.
         allow_network_fs: true,
+        allow_fs: false,
         force_journal: false,
         threads: 1,
         signer: false,
@@ -95,6 +96,7 @@ fn process(dir: &Path, node: &Arc<PlayedNode>, options: &[(&str, &str)]) -> Wall
         clock,
         host,
         said.clone(),
+        None,
     )
     .unwrap();
     Wallet { engine, said }

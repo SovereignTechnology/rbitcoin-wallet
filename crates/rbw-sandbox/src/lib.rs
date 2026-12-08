@@ -586,19 +586,257 @@ pub struct Confinement {
     pub calls: Outcome,
     /// The Landlock domain of [`scope_process`].
     pub domain: Outcome,
+    /// The Landlock domain of [`restrict_paths`]: the path rules, or none applied (`-rbwallowfs`).
+    pub paths: Option<Outcome>,
 }
 
 /// The wallet process's policy, all of it, in its order (`spec/06-security.md` §7): one thread or an error, then
-/// [`harden`], the filter of [`WALLET_DENIED`], and [`scope_process`]. `rbw-walletd` calls it once it holds its links
-/// and before it starts a thread or reads its wallet; the tests call the same function.
-pub fn confine_wallet_process() -> io::Result<Confinement> {
+/// [`harden`], the filter of [`WALLET_DENIED`], [`scope_process`] and, when `rules` are given, a Landlock domain
+/// of path rules (`spec/06-security.md` §7: the wallet folder read-write, its state and copies directories, and
+/// read-only `/proc`). `rbw-walletd` calls it once it holds its links and before it starts a thread or reads its
+/// wallet; the tests call the same function. `None` for the rules keeps the file system as it was (`-rbwallowfs`).
+pub fn confine_wallet_process(rules: Option<&[PathRule<'_>]>) -> io::Result<Confinement> {
     if !single_threaded()? {
         return Err(io::Error::other("the process has more than one thread"));
     }
     harden()?;
     let calls = deny_calls(WALLET_DENIED)?;
     let domain = scope_process()?;
-    Ok(Confinement { calls, domain })
+    let paths = rules.map(restrict_paths).transpose()?;
+    Ok(Confinement {
+        calls,
+        domain,
+        paths,
+    })
+}
+
+/// What the edge gives up: like the wallet, but it keeps `socket`/`socketpair` (it listens) and opens nothing
+/// but the node's token file, which the rule lets it read.
+pub const EDGE_DENIED: &[Syscall] = &[
+    deny("execve", libc::SYS_execve),
+    deny("execveat", libc::SYS_execveat),
+    deny("ptrace", libc::SYS_ptrace),
+    deny("process_vm_readv", libc::SYS_process_vm_readv),
+    deny("process_vm_writev", libc::SYS_process_vm_writev),
+    deny("pidfd_open", libc::SYS_pidfd_open),
+    deny("pidfd_getfd", libc::SYS_pidfd_getfd),
+    deny("pidfd_send_signal", libc::SYS_pidfd_send_signal),
+    deny("kill", libc::SYS_kill),
+    deny("tkill", libc::SYS_tkill),
+    deny("rt_sigqueueinfo", libc::SYS_rt_sigqueueinfo),
+    deny("rt_tgsigqueueinfo", libc::SYS_rt_tgsigqueueinfo),
+    deny("io_uring_setup", libc::SYS_io_uring_setup),
+    deny("io_uring_enter", libc::SYS_io_uring_enter),
+    deny("io_uring_register", libc::SYS_io_uring_register),
+    deny("keyctl", libc::SYS_keyctl),
+    deny("add_key", libc::SYS_add_key),
+    deny("request_key", libc::SYS_request_key),
+    deny("unshare", libc::SYS_unshare),
+    deny("setns", libc::SYS_setns),
+    deny("bpf", libc::SYS_bpf),
+    deny("perf_event_open", libc::SYS_perf_event_open),
+    deny("userfaultfd", libc::SYS_userfaultfd),
+    Syscall {
+        name: "tgkill",
+        number: libc::SYS_tgkill,
+        rule: Rule::OwnProcessOnly,
+    },
+    Syscall {
+        name: "fcntl",
+        number: libc::SYS_fcntl,
+        rule: Rule::DenyCommands(FCNTL_SET_OWNER),
+    },
+    Syscall {
+        name: "ioctl",
+        number: libc::SYS_ioctl,
+        rule: Rule::DenyCommands(IOCTL_SET_OWNER),
+    },
+];
+
+/// The rule that lets the process read `token_file` — today and after an atomic replacement (write a temp
+/// file, rename), which is how a cookie rotates. A rule on the file itself pins one inode and the rotation
+/// breaks the read until the process restarts, so the rule covers the parent directory. A token at the root of
+/// the filesystem keeps the narrower file rule (a read rule on `/` is the whole filesystem); a file whose
+/// parent does not exist yet gets the file rule if it exists, and no rule at all otherwise — the caller is
+/// expected to warn.
+fn token_rule(token_file: &Path) -> Option<PathRule<'_>> {
+    let parent = token_file.parent().filter(|parent| {
+        *parent != Path::new("/") && !parent.as_os_str().is_empty() && parent.is_dir()
+    });
+    match parent {
+        Some(dir) => Some(PathRule {
+            path: dir,
+            access: Access::Read,
+        }),
+        None => token_file.is_file().then_some(PathRule {
+            path: token_file,
+            access: Access::Read,
+        }),
+    }
+}
+
+/// The edge's confinement: no exec, no other process, and read access to the directory holding the node's
+/// token file when there is one (TCP links only); nothing else of the filesystem.
+pub fn confine_edge(token_file: Option<&Path>) -> io::Result<Confinement> {
+    if !single_threaded()? {
+        return Err(io::Error::other("the process has more than one thread"));
+    }
+    harden()?;
+    let calls = deny_calls(EDGE_DENIED)?;
+    let domain = scope_process()?;
+    let rules: Vec<PathRule<'_>> = token_file.and_then(token_rule).into_iter().collect();
+    let paths = Some(restrict_paths(&rules)?);
+    Ok(Confinement {
+        calls,
+        domain,
+        paths,
+    })
+}
+
+/// The chain's filter: [`EDGE_DENIED`] and, in addition, the calls a listener needs. It connects to the node and
+/// serves questions on descriptors it was handed; it never binds, listens or accepts.
+pub const CHAIN_DENIED: &[Syscall] = &[
+    deny("execve", libc::SYS_execve),
+    deny("execveat", libc::SYS_execveat),
+    deny("ptrace", libc::SYS_ptrace),
+    deny("process_vm_readv", libc::SYS_process_vm_readv),
+    deny("process_vm_writev", libc::SYS_process_vm_writev),
+    deny("pidfd_open", libc::SYS_pidfd_open),
+    deny("pidfd_getfd", libc::SYS_pidfd_getfd),
+    deny("pidfd_send_signal", libc::SYS_pidfd_send_signal),
+    deny("kill", libc::SYS_kill),
+    deny("tkill", libc::SYS_tkill),
+    deny("rt_sigqueueinfo", libc::SYS_rt_sigqueueinfo),
+    deny("rt_tgsigqueueinfo", libc::SYS_rt_tgsigqueueinfo),
+    deny("io_uring_setup", libc::SYS_io_uring_setup),
+    deny("io_uring_enter", libc::SYS_io_uring_enter),
+    deny("io_uring_register", libc::SYS_io_uring_register),
+    deny("keyctl", libc::SYS_keyctl),
+    deny("add_key", libc::SYS_add_key),
+    deny("request_key", libc::SYS_request_key),
+    deny("unshare", libc::SYS_unshare),
+    deny("setns", libc::SYS_setns),
+    deny("bpf", libc::SYS_bpf),
+    deny("perf_event_open", libc::SYS_perf_event_open),
+    deny("userfaultfd", libc::SYS_userfaultfd),
+    deny("bind", libc::SYS_bind),
+    deny("listen", libc::SYS_listen),
+    deny("accept", libc::SYS_accept),
+    deny("accept4", libc::SYS_accept4),
+    Syscall {
+        name: "tgkill",
+        number: libc::SYS_tgkill,
+        rule: Rule::OwnProcessOnly,
+    },
+    Syscall {
+        name: "fcntl",
+        number: libc::SYS_fcntl,
+        rule: Rule::DenyCommands(FCNTL_SET_OWNER),
+    },
+    Syscall {
+        name: "ioctl",
+        number: libc::SYS_ioctl,
+        rule: Rule::DenyCommands(IOCTL_SET_OWNER),
+    },
+];
+
+/// What `rbw-util` gives up: it opens nothing, connects to nothing, and runs nothing. It answers the
+/// calls its pair asks, over the link it was handed.
+pub const UTIL_DENIED: &[Syscall] = &[
+    deny("execve", libc::SYS_execve),
+    deny("execveat", libc::SYS_execveat),
+    deny("socket", libc::SYS_socket),
+    deny("socketpair", libc::SYS_socketpair),
+    deny("connect", libc::SYS_connect),
+    deny("bind", libc::SYS_bind),
+    deny("listen", libc::SYS_listen),
+    deny("accept", libc::SYS_accept),
+    deny("accept4", libc::SYS_accept4),
+    deny("openat", libc::SYS_openat),
+    deny("openat2", libc::SYS_openat2),
+    deny("open_by_handle_at", libc::SYS_open_by_handle_at),
+    deny("name_to_handle_at", libc::SYS_name_to_handle_at),
+    deny("ptrace", libc::SYS_ptrace),
+    deny("process_vm_readv", libc::SYS_process_vm_readv),
+    deny("process_vm_writev", libc::SYS_process_vm_writev),
+    deny("pidfd_open", libc::SYS_pidfd_open),
+    deny("pidfd_getfd", libc::SYS_pidfd_getfd),
+    deny("pidfd_send_signal", libc::SYS_pidfd_send_signal),
+    deny("kill", libc::SYS_kill),
+    deny("tkill", libc::SYS_tkill),
+    deny("rt_sigqueueinfo", libc::SYS_rt_sigqueueinfo),
+    deny("rt_tgsigqueueinfo", libc::SYS_rt_tgsigqueueinfo),
+    deny("io_uring_setup", libc::SYS_io_uring_setup),
+    deny("io_uring_enter", libc::SYS_io_uring_enter),
+    deny("io_uring_register", libc::SYS_io_uring_register),
+    deny("keyctl", libc::SYS_keyctl),
+    deny("add_key", libc::SYS_add_key),
+    deny("request_key", libc::SYS_request_key),
+    deny("unshare", libc::SYS_unshare),
+    deny("setns", libc::SYS_setns),
+    deny("bpf", libc::SYS_bpf),
+    deny("perf_event_open", libc::SYS_perf_event_open),
+    deny("userfaultfd", libc::SYS_userfaultfd),
+    Syscall {
+        name: "tgkill",
+        number: libc::SYS_tgkill,
+        rule: Rule::OwnProcessOnly,
+    },
+    Syscall {
+        name: "fcntl",
+        number: libc::SYS_fcntl,
+        rule: Rule::DenyCommands(FCNTL_SET_OWNER),
+    },
+    Syscall {
+        name: "ioctl",
+        number: libc::SYS_ioctl,
+        rule: Rule::DenyCommands(IOCTL_SET_OWNER),
+    },
+];
+
+/// `open(2)` and `creat(2)`: they exist on x86_64 and i386 (on aarch64 and the other ports, `openat` is all there
+/// is). Applied as a second filter, because a const cannot concatenate slices.
+#[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
+pub const UTIL_DENIED_LEGACY: &[Syscall] =
+    &[deny("open", libc::SYS_open), deny("creat", libc::SYS_creat)];
+
+/// `rbw-util`'s confinement: no socket, no file, no exec, and a domain that denies the filesystem entirely.
+pub fn confine_util() -> io::Result<Confinement> {
+    if !single_threaded()? {
+        return Err(io::Error::other("the process has more than one thread"));
+    }
+    harden()?;
+    let calls = deny_calls(UTIL_DENIED)?;
+    #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
+    let calls = match deny_calls(UTIL_DENIED_LEGACY)? {
+        Outcome::Unavailable(why) => Outcome::Unavailable(why),
+        Outcome::Applied(_) => calls,
+    };
+    let domain = scope_process()?;
+    let paths = Some(restrict_paths(&[])?);
+    Ok(Confinement {
+        calls,
+        domain,
+        paths,
+    })
+}
+
+/// The chain's confinement: like the edge's but no `bind`/`listen`/`accept`, and no file access at all beyond
+/// the directory holding the node's token file (TCP only).
+pub fn confine_chain(token_file: Option<&Path>) -> io::Result<Confinement> {
+    if !single_threaded()? {
+        return Err(io::Error::other("the process has more than one thread"));
+    }
+    harden()?;
+    let calls = deny_calls(CHAIN_DENIED)?;
+    let domain = scope_process()?;
+    let rules: Vec<PathRule<'_>> = token_file.and_then(token_rule).into_iter().collect();
+    let paths = Some(restrict_paths(&rules)?);
+    Ok(Confinement {
+        calls,
+        domain,
+        paths,
+    })
 }
 
 #[cfg(test)]

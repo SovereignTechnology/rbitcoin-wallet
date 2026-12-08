@@ -29,7 +29,7 @@ struct Stage {
 impl Stage {
     fn new(blocks: usize) -> Self {
         let played = PlayedNode::new(blocks);
-        let follower = Arc::new(Follower::new(Arc::clone(&played)));
+        let follower = Arc::new(Follower::new(Arc::clone(&played), None));
         let own = Arc::new(Own::default());
         let process: Arc<dyn Process> = Arc::<Own>::clone(&own);
         Self {

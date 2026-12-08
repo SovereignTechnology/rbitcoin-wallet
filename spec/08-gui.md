@@ -719,6 +719,14 @@ No fact about iced is stated here; each item is a question a G0 spike answers in
   operation that needed it ends, fails or is cancelled. If the wallet relocked before the keyed call, the GUI asks
   again; it MUST NOT keep the passphrase to retry. *Verified by:* `simulator: unlock-flows` (send, sign message,
   PSBT sign, change passphrase; `getwalletinfo.unlocked_until` checked after each).
+- **GU-913** Restore and import flows MUST show the caller what the response's `warnings` say, and MUST require an
+  explicit confirmation naming the consequence before `restorewallet` is called and before `importdescriptors` is
+  called with any descriptor that carries a private key. The confirmation for a restore names the chosen file; the
+  confirmation for a private-key import names the number of descriptors with private keys. The GUI MUST NOT start
+  either silently from a file double-click or a drag-and-drop. Until `06` SE-053 (fd handoff) lands, the wallet
+  process cannot read a backup outside its own folder (`06` §7): the restore flow MUST say so when the chosen file
+  is outside it, and the operator's way out is `-rbwallowfs` (`07` §2.4) or moving the file into the wallet's folder.
+  *Verified by:* `simulator: provenance-confirmations`.
 - **GU-912** The GUI is in the GUI workspace with its own lockfile and dependency budget and the audits of SE-060 to
   SE-062. *Verified by:* CI (`cargo deny`, `cargo vet`).
 

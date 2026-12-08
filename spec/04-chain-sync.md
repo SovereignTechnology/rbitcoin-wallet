@@ -181,6 +181,27 @@ height is one more than the parent's is checked on every step.
 - **CS-026** `listsinceblock` must report transactions removed by a reorg (`removed`), for a block hash the node
   may no longer know. The follower therefore keeps a reorg journal: for each disconnected block within `RECENT`,
   its hash, height and the wallet transactions it held. Verified by: Core `wallet_listsinceblock.py`.
+- **CS-027** Every block the follower fetches is verified: the header bytes hash to the hash they were asked for,
+  the transactions parse as Core's serialization with nothing left over, and the merkle root of their txids
+  equals the merkle root in the header. A block that fails any of the three is rejected; the pass ends and the
+  wallet's state is untouched. A node cannot fabricate a confirmed payment into the wallet without doing the work
+  of a valid block. Verified by: a test feeding the follower a block whose merkle root does not match its
+  transactions; `probe:block-merkle`.
+- **CS-028** Every header the follower accepts must satisfy its own `nBits`: the compact target decodes to a
+  256-bit value (no sign bit, no overflow), and the hash is not above it. On mainnet, testnet3 and testnet4 the
+  target must also be no easier than genesis's (`0x1d00ffff`); on signet, no easier than `0x1e0377ae`; regtest has
+  no floor. The wallet does not re-validate the difficulty adjustment schedule itself; the floor blocks a node
+  that invents headers with a trivial target. Verified by: a test whose node serves headers with `0x2100ffff`;
+  per-chain floors are asserted in the conformance suite.
+- **CS-032** The walk of §4.2 is bounded: it stops with `Unsettled` ("a rescan is required") after
+  `RECENT + BLOCKS_AT_ONCE` steps, and the tip height the node reports is not trusted to stretch it. A node that
+  reports a height of 2 × 10⁹ cannot make the follower compute two billion headers. `Unsettled` is retried by the
+  follower at a slower cadence (30 s), and is surfaced to the caller of `block_until_synced_to_current_chain`
+  as an error, not as a hang.
+- **CS-033** Blocks whose time is more than `2 * TIMESTAMP_WINDOW` below the wallet's birth are not examined. If
+  the wallet's birth predates the block, the block is never skipped for this reason. A skip is logged at debug
+  level with the height and hash; a wallet that is inside an initial sync logs one summary line when it begins
+  skipping and one when it is done, so a silent gap is visible in `debug.log`.
 
 ### 4.3 Pruned nodes
 
@@ -220,6 +241,16 @@ the live cursor, so the wallet keeps following the tip and keeps answering `getw
      (fetched once per transaction). BIP158 filters include the scripts a block spends, so a block that
      double-spends an input the wallet does not own still matches. Core's own fast rescan does not do this and
      can leave such a transaction inactive where a full scan marks it conflicted; we follow the full scan.
+  5. A filter that does not match is not proof that the block holds nothing of the wallet's: the node that made
+     the block made the filter, and it can omit the wallet's scripts. The wallet therefore keeps the list of
+     blocks skipped on a filter's word, and at the end of the scan fetches a sample of them in full, evenly
+     spaced, at most 16, and checks them with its own eyes: any transaction paying the wallet, or spending an
+     output of the wallet's, fails the scan (`ScanStatus::Failure`, `last_failed_block` set) and the wallet says
+     so. A wallet that is never told this is one that silently lost a payment. The spot check catches a node
+     that lies systematically; a node that lies in at most the sample rate can still pass, which is why the log
+     line says how many blocks were skipped, and why a paranoid run disables the filter index on the node and
+     rescans without it. Verified by: a test with a node whose filters are built without the wallet's scripts:
+     the scan fails on the spot check instead of reporting success.
   Verified by: Core `wallet_fast_rescan.py` (it runs with a tiny keypool, so rule 1 is exercised constantly);
   `differential`: filter rescan and full rescan of the same wallet must write identical records.
 - **CS-043** Blocks are identified by hash and checked for parent linkage, as in CS-021. If the chain changes

@@ -6,6 +6,10 @@
 #   bitflags       rustix's flag types (RecvFlags, GetRandomFlags)
 #   linux-raw-sys  the kernel's constants and structures for rustix, generated from its headers; rustix
 #                  makes the system calls itself on Linux and links no libc
+#   rbw-sandbox     the containment calls (`06` section 7): seccomp filter, Landlock domain and the path domain
+#                  (rbw-util's is empty)
+#   libc           the system calls rbw-sandbox makes itself (prctl, seccomp, Landlock); the rustix rule
+#                  above does not cover it
 # The reasons of the others are in deps/rbw-keys.allow. `rbw-chainlink` is the questions to `rbw-chain` and the
 # checks of its answers; what talks to the node (`rbw-nodelink`, `rbw-http`) is not here. `rbw-signerlink` is the
 # questions to the launcher about the external signer.
@@ -13,6 +17,7 @@ bitcoin-consensus-encoding
 bitcoin-internals
 bitcoin_hashes
 bitflags
+libc
 linux-raw-sys
 rbw-chainlink
 rbw-coreutil
@@ -24,6 +29,7 @@ rbw-miniscript
 rbw-psbt
 rbw-rpc-model
 rbw-rpc-util
+rbw-sandbox
 rbw-script
 rbw-sign
 rbw-signerlink

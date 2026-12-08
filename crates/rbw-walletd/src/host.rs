@@ -251,6 +251,7 @@ mod tests {
             restore_to: None,
             net_datadir: "/nowhere".into(),
             allow_network_fs: false,
+            allow_fs: false,
             force_journal: false,
             threads: 1,
             signer: false,

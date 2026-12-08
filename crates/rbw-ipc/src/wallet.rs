@@ -136,6 +136,10 @@ pub struct WalletConfig {
     pub net_datadir: PathBuf,
     /// `-rbwallownetfs` (WF-174).
     pub allow_network_fs: bool,
+    /// `-rbwallowfs`: the wallet process is not confined to its folders (`06` §7). A development
+    /// escape hatch; the operator's path-taking RPCs (`backupwallet`, `restorewallet`,
+    /// `exportwatchonlywallet`) only work outside the wallet folder with this.
+    pub allow_fs: bool,
     /// Whether `-rbwforcejournal` names this wallet (WF-171).
     pub force_journal: bool,
     /// How many calls run at once: the edge's `-rpcthreads`.
@@ -184,6 +188,7 @@ pub(crate) fn wallet_config_fields(obj: Obj, config: &WalletConfig) -> Obj {
         )
         .put("net_datadir", path_value(&config.net_datadir))
         .flag("allow_network_fs", config.allow_network_fs)
+        .flag("allow_fs", config.allow_fs)
         .flag("force_journal", config.force_journal)
         .uint("threads", config.threads)
         .flag("signer", config.signer)
@@ -229,6 +234,7 @@ pub(crate) fn read_wallet_config(f: &mut Fields<'_>) -> Result<WalletConfig, Dec
         })?,
         net_datadir: f.path("net_datadir")?,
         allow_network_fs: f.flag("allow_network_fs")?,
+        allow_fs: f.flag("allow_fs")?,
         force_journal: f.flag("force_journal")?,
         threads: f.uint("threads")?,
         signer: f.flag("signer")?,

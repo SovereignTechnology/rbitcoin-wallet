@@ -102,11 +102,15 @@ pub(super) fn restore_wallet(request: &Request<'_>) -> Outcome {
     let backup = Path::new(OsStr::from_bytes(backup));
     check_name(request, request.param(0))?;
     let load_on_startup = optional_flag(request.param(2))?;
-    let mut warnings = Vec::new();
+    let mut warnings = vec![
+        "This wallet was restored from the backup file given to this call; its keys are whatever that file holds. Restore only a backup you made or trust completely"
+            .to_owned(),
+    ];
     let wallet = request
         .process
         .restore(backup, load_on_startup, &mut warnings)
         .map_err(handle_wallet_error)?;
+    wallet.wallet_log("restorewallet: the wallet was restored from a caller-supplied backup file");
     Ok(opened(&wallet.name, &warnings))
 }
 
@@ -188,6 +192,18 @@ fn import(
             ));
         }
         internal = Some(data.find_value("internal").get_bool()?);
+    }
+
+    // An imported descriptor that carries private keys hands the funds to whoever sees it. Say so, in the
+    // result and in the wallet's log; the caller may log the descriptor, and we never log it ourselves.
+    if !keys.keys.is_empty() {
+        warnings.push(
+            "This descriptor contains private keys; anyone who sees it can spend this wallet's funds"
+                .to_owned(),
+        );
+        st.wallet_log(
+            "importdescriptors: a descriptor with private keys was imported; its holder can spend the wallet's funds",
+        );
     }
 
     let ranged = first.is_range();

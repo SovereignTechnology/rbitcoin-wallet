@@ -16,8 +16,8 @@ use rbw_wallet::process::{self, Process, ProcessConfig};
 use rbw_wallet::wallet::FileOptions;
 use rbw_wallet::{WalletError, rpc};
 use rbw_walletdb::network::MessageStart;
-use rbw_walletdb::rails::{COPIES_DIR, STATE_DIR};
-use rbw_walletproc::{Level, Setup, log_line};
+use rbw_walletdb::rails::STATE_DIR;
+use rbw_walletproc::{Level, Setup, log_line, wallet_area};
 use rbw_worker::Call;
 
 use crate::follow::{FollowError, Follower};
@@ -108,6 +108,7 @@ fn process_config(config: &WalletConfig) -> Result<ProcessConfig, String> {
     let chain = config.chain.name();
     let params =
         AddressParams::by_chain_name(chain).ok_or_else(|| format!("no chain {chain:?}"))?;
+    let (copies, _) = wallet_area(&config.net_datadir, &wallet_file_of(&config.place));
     Ok(ProcessConfig {
         wallet: config.wallet.clone(),
         params,
@@ -119,12 +120,21 @@ fn process_config(config: &WalletConfig) -> Result<ProcessConfig, String> {
             network: MessageStart(config.magic),
             client_name: config.client_name.clone(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
-            copies_dir: config.net_datadir.join(COPIES_DIR),
+            copies_dir: copies,
             state_dir: config.net_datadir.join(STATE_DIR),
             allow_network_fs: config.allow_network_fs,
             force_journal: config.force_journal,
         },
     })
+}
+
+/// The `wallet.dat` of a wallet place (`spec/05` §1.2), for the per-wallet directory names.
+fn wallet_file_of(place: &rbw_ipc::WalletPlace) -> std::path::PathBuf {
+    match place {
+        rbw_ipc::WalletPlace::Folder(folder) => folder.join("wallet.dat"),
+        // Never opened; only a name for the directories.
+        rbw_ipc::WalletPlace::Refused { .. } => std::path::PathBuf::from("wallet.dat"),
+    }
 }
 
 /// Makes the engine, and starts the thread that follows the chain and the one that does what is due.
@@ -143,6 +153,12 @@ pub fn make(setup: Setup) -> Result<Engine<rbw_chainlink::ChainClient>, String> 
     );
     let signer = signer.map(|signer| Box::new(signer) as Box<dyn Signer>);
     let host = Arc::new(host.with_signer(signer));
+    // The floor for the work of a header: the chain's genesis nBits. Regtest has none.
+    let pow_floor = match config.chain {
+        rbw_ipc::Chain::Main | rbw_ipc::Chain::Test | rbw_ipc::Chain::Testnet4 => Some(0x1d00ffff),
+        rbw_ipc::Chain::Signet => Some(0x1e0377ae),
+        rbw_ipc::Chain::Regtest => None,
+    };
     let to_launcher = Arc::new(ToLauncher(launcher));
     Engine::start(
         process_config(&config)?,
@@ -150,6 +166,7 @@ pub fn make(setup: Setup) -> Result<Engine<rbw_chainlink::ChainClient>, String> 
         clock,
         host,
         to_launcher,
+        pow_floor,
     )
 }
 
@@ -160,9 +177,10 @@ impl<C: WalletChain + Send + Sync + 'static> Engine<C> {
         clock: Arc<Clock>,
         host: Arc<Host>,
         launcher: Arc<dyn process::Launcher>,
+        pow_floor: Option<u32>,
     ) -> Result<Self, String> {
         let no_thread = |error: std::io::Error| format!("cannot start a thread: {error}");
-        let follower = Arc::new(Follower::new(Arc::clone(&chain)));
+        let follower = Arc::new(Follower::new(Arc::clone(&chain), pow_floor));
         let node = Node::new(chain, Arc::clone(&follower), Arc::<Host>::clone(&host));
         let options = NodeOptions::of(&rbw_wallet::wallet::Options(&config.options));
         let node = Arc::new(node.with_options(options));

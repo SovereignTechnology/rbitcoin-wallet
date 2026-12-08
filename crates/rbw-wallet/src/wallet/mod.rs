@@ -96,6 +96,8 @@ pub struct Shared {
     scanning_with_passphrase: AtomicBool,
     scanning_start: AtomicU64,
     scanning_progress: AtomicU64,
+    /// Blocks younger than the wallet's birth that were skipped for being older than birth minus the window.
+    skipped_old_blocks: AtomicU64,
 }
 
 impl Deref for Shared {
@@ -462,6 +464,7 @@ impl Wallet {
             scanning_with_passphrase: AtomicBool::new(false),
             scanning_start: AtomicU64::new(0),
             scanning_progress: AtomicU64::new(0),
+            skipped_old_blocks: AtomicU64::new(0),
         });
         let storage = Storage {
             shared: Arc::clone(&shared),

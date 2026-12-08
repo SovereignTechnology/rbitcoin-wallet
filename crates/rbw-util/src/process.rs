@@ -9,7 +9,9 @@ use std::process::ExitCode;
 use std::thread;
 
 use rbw_chainlink::ChainClient;
-use rbw_ipc::child::{control_channel, install_panic_hook, own_error};
+use rbw_ipc::child::{
+    CATEGORY_ALL, control_channel, install_panic_hook, own_error, write_log_line,
+};
 use rbw_ipc::{Hello, LinkReader, MAX_FRAME_LEN, Message, RecvError, Role, write_message};
 use rbw_keys::AddressParams;
 use rbw_signerlink::SignerClient;
@@ -52,6 +54,27 @@ fn told_to_stop(read: Result<Message, RecvError>) -> Result<(), String> {
     }
 }
 
+/// Gives up what this process does not need (`spec/06-security.md` §7), before any thread is started: no exec,
+/// no socket of its own, no file at all, and no access to any other process. A kernel without Landlock is said
+/// so and the process goes on; anything else fails. Everything this process needs arrives on descriptors it
+/// inherited.
+fn confine() -> Result<(), String> {
+    let confinement = rbw_sandbox::confine_util().map_err(|e| format!("confinement: {e}"))?;
+    for outcome in [confinement.calls, confinement.domain]
+        .into_iter()
+        .chain(confinement.paths)
+    {
+        if let rbw_sandbox::Outcome::Unavailable(why) = outcome {
+            write_log_line(
+                CATEGORY_ALL,
+                "warning",
+                format!("rbw-util: not fully confined: {why}").as_bytes(),
+            );
+        }
+    }
+    Ok(())
+}
+
 fn run_until_told(build: &str) -> Result<(), String> {
     let channel = control_channel().map_err(|e| channel_fault(&e))?;
     let reading = channel.try_clone().map_err(|e| channel_fault(&e))?;
@@ -71,6 +94,8 @@ fn run_until_told(build: &str) -> Result<(), String> {
         Ok((Message::UtilConfig(config), _)) => config,
         other => return told_to_stop(other.map(|(message, _)| message)),
     };
+    // Confine before any thread exists and before anything but inherited fds is used (`spec/06-security.md` §7).
+    confine()?;
     let params = AddressParams::by_chain_name(config.chain.name())
         .ok_or_else(|| channel_fault(&"a chain without address parameters"))?;
     let mut link_to = |role: Role| -> Result<Option<UnixStream>, String> {

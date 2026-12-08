@@ -50,7 +50,8 @@ tests assert on may be written to the test datadir's `debug.log`. Conformance mo
 rbw-edge      network-facing. Parses HTTP and the JSON-RPC envelope, authenticates, applies the whitelist,
               routes. Holds: listening sockets, client credentials, a node link for proxied calls, one socket
               to rbw-util and one to each loaded wallet's process. Holds NO wallet data. Reads exactly ONE
-              file: the node's token file, and that only when its node link is TCP (SE-041).
+              place: the directory holding the node's token file, and that only when its node link is TCP
+              (SE-041) — a file rule would pin one inode and lose the token at the next rotation.
 rbw-chain     follows the node for every wallet: tip, blocks, filters, mempool. Holds the node link for that
               and a cache. Holds NO wallet data and no keys. Never listens. Never runs a command.
 rbw-util      answers the RPCs that need keys, addresses, descriptors or blocks and no wallet. Holds nothing
@@ -93,7 +94,8 @@ rbw-launcher  parent of all. Reads configuration, resolves wallet names to paths
   wallet process and so does not learn which ones mattered; what it does learn from a wallet process (outpoints,
   txids, block ranges) it MUST NOT log (`04` CS-007). From `rbw-util` it learns the same kind of thing, what a client
   asked a proof or a scan for, and the rule is the same. The process exists since step S21 of `docs/m0-plan.md`. It
-  holds the node link, opens the node's token file when that link is TCP (SE-041), and its other channels are its
+  holds the node link, reads the node's token file (via its parent directory, so an atomically replaced cookie
+  stays readable) when that link is TCP (SE-041, §7), and its other channels are its
   control channel and the pairs that come over it (SE-023). It asks nothing of another process: the pairs carry
   questions one way and answers the other (`04` CS-085). No text of the node's crosses such a pair, since the node can
   repeat in an error what it was asked; an asker gets one of a closed list of failures, or words of `rbw-chain`'s
@@ -237,6 +239,7 @@ added `chain_config`, `chain_tip`, `chain_warning` and the field `tx_index` of `
 `docs/m1-plan.md`, which added the messages about wallet processes and the field `wallets` of `edge_config`. It is 6
 since step W3, which added `wallet_transaction`, 7 since `wallet_start` can be a `restorewallet`, and 8 since
 the external signer: the field `signer` of `util_config` and of `wallet_config`, and `signer_any_transaction` of the latter.
+It is 9 since `-rbwallowfs`: the field `allow_fs` of `wallet_config` (`06` §7).
 
 | `type` | Direction | Meaning |
 |---|---|---|
@@ -245,7 +248,7 @@ the external signer: the field `signer` of `util_config` and of `wallet_config`,
 | `util_config` | launcher to `rbw-util`, once, after the hellos | the chain, how many calls it may run at once (`-rpcthreads`), since version 4 whether Core would have its transaction index (`-txindex`; `01` TR-080), and since version 8 `signer`, whether there is a `-signer`: a third `worker_link` then follows. The command is not in it (`03a` §8.3) |
 | `chain_config` | launcher to `rbw-chain`, once, after the hellos | the chain and the node link, as in `edge_config` |
 | `worker_link` | launcher to child, right after the child's configuration | which child the socket that comes with it leads to: `util` for the edge; `edge` and then `chain` for `rbw-util`; `util` for `rbw-chain`, which takes as many as there are processes that ask, at any time; `wallet` for the edge, each right after its `wallet_started`; `edge` and then `chain` for a wallet process (SE-023); and for `rbw-util` and a wallet process that were told of a signer, last, `launcher` |
-| `wallet_config` | launcher to a wallet process, once, after the hellos | the chain and its message start, `CLIENT_NAME`, the wallet's name, what the process is for, the folder the launcher resolved the name to or Core's error in its place, for `restorewallet` also the folder by the bare name (`05` §1.7), the network data directory, `-rbwallownetfs`, whether `-rbwforcejournal` names the wallet, the wallet options that are set, `-deprecatedrpc`, the log categories; and, since version 8, `signer`, as in `util_config`, and `signer_any_transaction`, which is false but in the conformance build (SE-033) |
+| `wallet_config` | launcher to a wallet process, once, after the hellos | the chain and its message start, `CLIENT_NAME`, the wallet's name, what the process is for, the folder the launcher resolved the name to or Core's error in its place, for `restorewallet` also the folder by the bare name (`05` §1.7), the network data directory, `-rbwallownetfs`, whether `-rbwforcejournal` names the wallet, the wallet options that are set, `-deprecatedrpc`, the log categories; and, since version 8, `signer`, as in `util_config`, and `signer_any_transaction`, which is false but in the conformance build (SE-033); and, since version 9, `allow_fs`, whether `-rbwallowfs` was passed (§7) |
 | `wallet_start` | edge to launcher, for each `createwallet`, `loadwallet` and `restorewallet` | a number, the wallet's name, and which of the three; no other parameter of the call (`07` LA-203) |
 | `wallet_started`, `wallet_start_failed` | launcher to edge | the answer to `wallet_start` with its number, or number 0 and the name for a wallet opened at startup |
 | `wallet_gone` | launcher to edge | the process of a wallet ended unasked (`07` LA-206) |
@@ -313,7 +316,8 @@ separate program.
   argv or environment, and never logged. It does not travel on the control channel either: the edge is told the
   file's path (`edge_config`, §3.1) and reads the file itself, at start and once more after the node answers 401
   (`01` TR-105), so that a node restarted with a new token is picked up without the launcher. The edge's
-  confinement therefore leaves it that one file to read (§7).
+  confinement therefore leaves it that one file to read — via its parent directory, which the confinement grants
+  read access to, so that the file may be replaced atomically (§7).
   As built at step S13 of `docs/m0-plan.md`, "at start" is the first request on the link, which is the first try
   of the edge's probe, after `listeners_bound`: the edge reads the file when it builds a request for a TCP link
   and holds no token, once more in a call the node answered 401, and before every request for as long as the file
@@ -334,87 +338,85 @@ Partial mitigations, applied where the platform supports them, and described to 
 
 | Mechanism | `rbw-edge` | `rbw-chain` | `rbw-util` | `rbw-walletd` (each) |
 |---|---|---|---|---|
-| Filesystem (landlock) | read: the node's token file, when the node link is TCP (SE-041); nothing else | read-write: its cache directory | nothing | read-write: its own wallet folder, its own directory under `rbw-wallet-state/` (`05` WF-172), `rbw-wallet-copies/` (WF-170); nothing else |
+| Filesystem (landlock) | read: only the directory holding the node's token file, and only when the node link is TCP (SE-041); nothing else | read: the same directory when the link is TCP; nothing else | nothing | read-write: its own wallet folder, its own directory under `rbw-wallet-state/` (`05` WF-172), `rbw-wallet-copies/` (WF-170); nothing else |
 | System calls (seccomp) | no `execve` | no `execve`, no `listen`/`accept` | no `execve`, no `socket`, no `ptrace`, no `open` | no `execve`, no `socket`, no `ptrace` |
 | Not dumpable, no core dumps | yes | yes | yes | yes |
 | Locked memory for secrets | n/a | n/a | best effort (`mlock`), with zeroize on drop | best effort (`mlock`), with zeroize on drop |
 | Network | listen addresses and the node link | the node link only | none | none |
 
-The table is what step S16 of `docs/m0-plan.md` builds. `rbw-chain` writes no file yet: what it keeps is in memory
+The table is what the code does (as built, 2026-12-08). `rbw-chain` writes no file: what it keeps is in memory
 (`04` §2a).
 
-**As built (2026-12-07).** `rbw-walletd` has its row except for Landlock's path rules and `mlock`, which nothing
-calls yet. `rbw-sandbox` `confine_wallet_process` applies, in this order:
-- no new privileges, not dumpable and no core file;
-- a seccomp filter, `WALLET_DENIED`, that answers with `EPERM`:
-  - `execve`, `execveat`, `socket`, `socketpair`, `ptrace`, `process_vm_readv`, `process_vm_writev`, `pidfd_open`,
-    `pidfd_getfd`, `pidfd_send_signal`, `kill`, `tkill`, `rt_sigqueueinfo` and `rt_tgsigqueueinfo`;
-  - the three io_uring calls, since seccomp does not see io_uring's operations;
-  - `keyctl`, `add_key`, `request_key`, `unshare`, `setns`, `bpf`, `perf_event_open` and `userfaultfd`, which reach
-    state the kernel shares with the user's other processes or with itself;
-  - `tgkill` aimed at another process. It stays for the process's own threads, since `abort` signals its own thread
-    with it;
-  - `fcntl` `F_SETOWN` and `F_SETOWN_EX`, and `ioctl` `FIOSETOWN` and `SIOCSPGRP`, with which a descriptor would
-    signal another process.
+**As built (2026-12-08).** All four processes confine themselves with `rbw-sandbox`, after their configuration is
+read and before any thread exists or any file is opened. Each:
+- gives up no new privileges, is not dumpable, and has no core file;
+- takes a seccomp filter that answers with `EPERM` (the filter kills the process for a call made under another
+  architecture, or through the x32 ABI, either of which would get past a list of numbers);
+- enters a Landlock domain without path rules, which takes away running a file and, being in a domain, tracing
+  any process outside it, or opening that process's memory, environment, descriptors or executable through
+  `/proc`. Where the kernel has Landlock's scopes (ABI 6, Linux 6.12), the domain also stops signals to processes
+  outside it and connections to abstract unix sockets made outside it.
 
-  The filter kills the process for a call made under another architecture, or through the x32 ABI, either of which
-  would get past a list of numbers;
-- a Landlock domain without path rules. It takes away running a file and nothing else of the filesystem; being in a
-  domain is what counts. The process can no longer trace a process outside it, nor open that process's memory,
-  environment, descriptors or executable through `/proc`, which the same check guards. Without the domain, a process
-  of the same user can write the launcher's memory through `/proc/<pid>/mem` wherever the kernel's ptrace setting
-  allows it (Yama 0, as measured on a Debian 13 host on 2026-12-07), and the launcher stays dumpable (below). Where
-  the kernel has Landlock's scopes (ABI 6, Linux 6.12), the domain also stops signals to processes outside it and
-  connections to abstract unix sockets made outside it.
+`rbw-walletd` adds the filter of `WALLET_DENIED` (as listed under `rbw-walletd` below) and a second Landlock domain
+with path rules: read-write on its own wallet folder, on `rbw-wallet-state/<SHA-256 of the canonical path of
+wallet.dat>/` (WF-172) and on `rbw-wallet-copies/<same digest>/` (WF-170), and read-only on `/proc` (the open
+marker reads `/proc/<pid>/stat` and the boot id). Nothing else of the filesystem is reachable. `-rbwallowfs` turns
+the path rules off (below).
 
-All of this is applied once the process holds its links, and before it starts a thread or reads its wallet. A kernel
-built without seccomp, or without Landlock or with Landlock switched off, gets a warning in `debug.log`, and the
-process goes on (`docs/m0-plan.md` E8). Any other failure ends the process: an architecture other than x86_64 and
-aarch64, a kernel older than 4.14 (it cannot kill a process from a filter), or an outer sandbox that refuses the calls.
-Not dumpable and the core limit could be set back by the process itself (`prctl` and `setrlimit` are not denied): they
-protect it from others, and a process that has been taken over gains nothing by setting them back.
+`rbw-walletd`'s filter, `WALLET_DENIED`:
+- `execve`, `execveat`, `socket`, `socketpair`, `ptrace`, `process_vm_readv`, `process_vm_writev`, `pidfd_open`,
+  `pidfd_getfd`, `pidfd_send_signal`, `kill`, `tkill`, `rt_sigqueueinfo` and `rt_tgsigqueueinfo`;
+- the three io_uring calls, since seccomp does not see io_uring's operations;
+- `keyctl`, `add_key`, `request_key`, `unshare`, `setns`, `bpf`, `perf_event_open` and `userfaultfd`, which reach
+  state the kernel shares with the user's other processes or with itself;
+- `tgkill` aimed at another process. It stays for the process's own threads, since `abort` signals its own thread
+  with it;
+- `fcntl` `F_SETOWN` and `F_SETOWN_EX`, and `ioctl` `FIOSETOWN` and `SIOCSPGRP`, with which a descriptor would
+  signal another process.
 
-`rbw-edge`, `rbw-chain` and `rbw-util` are not confined yet. That `rbw-util` opens nothing and connects to nothing is
-true of its code and enforced by nothing. What it does have is a process of its own without a listening socket, an
-environment that holds one constant, no argument, and libsecp256k1's context blinded with random bytes on every thread
-that signs.
+`rbw-edge`: the same filter with `execve`/`execveat` instead of the socket calls (it listens and serves; it needs
+them), the same Landlock scope, and a path domain that permits only the node's token file — read access to its
+parent directory, so an atomic replacement (write temp file, rename) stays readable after the node rotates the
+cookie, and only when the node link is TCP (`SE-041`). A token file at the root of the filesystem keeps the
+narrower file rule. Unix links, and everything else on the filesystem, open nothing. It keeps `socket`, `bind`,
+`listen` and `accept4`, which the HTTP server is made of.
 
-**Landlock for `rbw-walletd`** comes next. The decisions for it, taken on 2026-12-07:
-- **Folders that overlap.** A Landlock rule covers a file, or a directory with everything beneath it, and no rule takes
-  access away. The default wallet's folder is the wallet directory itself (`05` §1.2), which holds every other
-  wallet's folder. A folder can also hold another wallet's folder, as `sub` holds `sub/w5` (Core's names may hold `/`).
-  Such a process gets its whole folder all the same. A rule that names only `wallet.dat` cannot work, because SQLite
-  makes `wallet.dat-journal` beside it, and a file that does not exist yet cannot be named by a rule. §12 item 15
-  states what that costs.
-- **Folders that do not exist yet** (`createwallet`, `restorewallet`) cannot be named by a rule either. The wallet
-  process makes the folder before it confines itself. If the call fails before the point where Core would have made
-  the folder, it removes what it made.
-- **Paths of the caller.** `backupwallet`, `exportwatchonlywallet` and `restorewallet` take a path from the call. Today
-  the wallet process opens it (`rbw-walletdb` `Database::backup`, `rbw-wallet` `wallet/export.rs`, `rbw-walletdb`
-  `rails/restore.rs`). Instead, the launcher opens it, on the word of the edge, which is the process that parsed the
-  call. The descriptor reaches the wallet process with the call. A wallet process can then open nothing outside its
-  rules, and cannot get the launcher to open anything for it. A request from the edge adds nothing to what an RPC
-  client can already do.
-  This replaces `07` LA-205's design, in which the wallet process names a destination and the launcher moves the file
-  there. `conformance/oracles/isolation.py` records Core's behaviour for these calls, so the change can be checked
-  against it.
-- **Copies.** `rbw-wallet-copies/` becomes one directory per wallet, named
-  `rbw-wallet-copies/<SHA-256 of the canonical path of wallet.dat>/`, as `rbw-wallet-state/` is (`05` WF-170,
-  WF-172). Today it is one directory for every wallet, and read-write on it would give each wallet process the copies
-  of all the others, unencrypted ones included.
-- **`/proc`.** The open marker's checks read `/proc` (`05` WF-172): this process's start time, the boot id, and whether
-  an earlier opener's pid still runs. The last of these needs other processes' entries, so that check moves to the
-  launcher. The first two get read rules of their own.
+`rbw-chain`: like `rbw-edge`, and in addition `bind`, `listen`, `accept` and `accept4` are denied — it connects to
+the node and serves questions on descriptors it was handed; it never listens.
+
+`rbw-util`: like `rbw-edge`, plus `socket`, `socketpair`, `connect`, `open`, `openat`, `openat2`, `creat` — it
+opens no file and connects to nothing; every descriptor it uses is one it was handed. Its path domain permits
+nothing at all.
+
+One kernel caveat: on a kernel with Landlock ABI 6 (Linux 6.12) the scope stops a confined process from connecting
+to an abstract unix socket made outside its domain. A node reached over an abstract socket cannot serve the edge or
+the chain; use a path socket or TCP.
+
+All of this is applied once, before the process does anything else. A kernel built without seccomp, or without
+Landlock or with Landlock switched off, gets a warning in `debug.log`, and the process goes on (`docs/m0-plan.md`
+E8). Any other failure ends the process: an architecture other than x86_64 and aarch64, a kernel older than 4.14
+(it cannot kill a process from a filter), or an outer sandbox that refuses the calls. Not dumpable and the core
+limit could be set back by the process itself (`prctl` and `setrlimit` are not denied): they protect it from
+others, and a process that has been taken over gains nothing by setting them back.
+
+**What remains of the Landlock path rules.** `backupwallet`, `restorewallet` and `exportwatchonlywallet` take a
+path from the RPC call; a path outside the wallet folder (or outside what the caller may name at all) cannot be
+opened by the wallet process any more. The launcher-opens-it design (SE-053) is not built; until it is, the
+`-rbwallowfs` launcher option leaves the wallet's filesystem unrestricted (a development escape hatch: the operator
+runs the wallet with the filesystem as it was). Copies-of-record (WF-170) and sidecars (WF-172) need no flag: they
+live under the two directories the rules grant. A path rule covers a whole directory tree, so a wallet whose
+folder holds another wallet's folder (the default wallet in the bare network datadir) still reaches that folder:
+item 15 of section 12 states the residual.
 
 The edge reads no configuration file and no cookie: its configuration comes over the control channel (§3.1), and
-the launcher writes the cookie (`07` LA-212). The node's unix socket is reached with `connect`; what that asks
-of the filesystem rules is settled with the sandbox (step S16 of `docs/m0-plan.md`).
+the launcher writes the cookie (`07` LA-212). The node's unix socket is reached with `connect`; on a kernel with
+Landlock ABI 6 that socket must be a path socket, not an abstract one (above).
 
 The launcher is not in this table: it is the parent that confines the others. One row binds it all the same.
 The node is started through a shim of the launcher that proves its parent is its launcher by reading the
 parent's executable through `/proc` (`07` LA-070), and a process that is not dumpable does not let its children
-read that. The launcher MUST therefore stay dumpable, or that check MUST be replaced, when the containment of
-step S16 is built.
+read that. The launcher therefore stays dumpable, even though everything it starts is not (§7): the shim check
+would otherwise fail.
 
 - **SE-050** First-party crates are `#![forbid(unsafe_code)]`. The containment calls come from vetted crates, or
   from one small first-party crate that is the only place `unsafe` is permitted, reviewed line by line.
@@ -575,25 +577,41 @@ time, the default posture toward a wallet we did not create is suspicion:
     `Wallets::observe`), so after `-rpcthreads` such calls no client is served. Core waits there too
     (`core:src/node/transaction.cpp:109-126`), in one process; the split makes a stuck or compromised wallet
     process able to stop the others. Open: a bound on that wait, and what a call answers when a wallet passes it.
-12. With `-walletnotify` set, a compromised wallet process can make the launcher start any number of shells, one per
-    `wallet_transaction` it sends. Core also starts one per transaction (`core:src/wallet/wallet.cpp:1172-1199`), but
-    there the trigger is a real transaction.
-13. `-logratelimit` is not built: a child can fill the disk through its log lines or `warning` messages, where Core 32
-    limits the lines it writes whatever `-debug` says. The launcher reads a child's stderr into a queue without a bound.
-14. A wallet process that was sent `shutdown` and does not exit is waited for without a deadline (`07` LA-010), so a
-    compromised one holds the launcher's stop until the service manager kills it. The other wallets close when their
-    channels end.
-15. Until Landlock's path rules are built for it (§7), a wallet process can open any file its user can: other
-    wallets, the cookie, the node's data. A flaw exploited through one wallet's data therefore reaches them, and
-    SE-014's claim waits for that step. Writing files also gives it running programs by proxy: a line in the user's
-    shell profile, a systemd user unit, or a `-walletnotify` or `-blocknotify` command in `bitcoin.conf`, which the
-    launcher runs. So "no `execve`" holds for the process, not for the user, until then. It cannot reach another
-    process already: trace it, read or write it through `/proc`, take its descriptors, or signal it. The `/proc` part
-    holds only on a kernel with Landlock (§7). The filter does not read `clone`'s flags, so the process can still make
-    a user namespace with `clone`; `unshare` and `setns` are denied.
-    Once the path rules are built, the claim still fails in two cases: the default wallet's process, and a wallet
-    whose folder holds other wallets' folders. Each can reach the wallets beneath it, since its rule covers its whole
-    folder. When the wallet directory is the network datadir itself (no `wallets/`, `05` §1.1), that also includes
-    the cookie. Landlock does not cover changing a file's mode, owner, times or extended attributes, so even then a
-    wallet process could make another wallet's file in its folder unreadable: a denial of service, not a read. A rule
-    on a path that is a symbolic link covers the link's target, as Core follows a linked wallet folder.
+12. A compromised wallet process cannot make the launcher start shells without bound: `-walletnotify` commands are
+    limited to 32 running at once and 60 per minute (`07` LA-127); more are dropped with a warning line. It can
+    still start one shell per transaction the wallet genuinely reports, as Core does (`core:src/wallet/wallet.cpp:1172-1199`).
+13. A child can no longer fill the disk through its log lines: at most 10,000 lines per child per minute reach
+    `debug.log`, the rest are dropped and counted (`07` LA-214), and the queue between the reader thread and the
+    loop holds at most 4096 lines. Core has no such limit at all; `-logratelimit` is not built and this is the
+    substitute for it.
+14. A wallet process that was sent `shutdown` and does not exit is now killed after 60 s (`07` LA-010); the kill is
+    logged and the wallet recovers from SQLite's journal on its next start. A wedged wallet can still hold the
+    stop for those 60 s.
+15. A wallet process is confined to its own folder, its per-wallet `rbw-wallet-state`/`rbw-wallet-copies`
+    directories and a read-only `/proc` (§7), so it cannot open the cookie, the node's data or another wallet that
+    lives outside its folder. What remains: (a) the wallet folder itself may hold other wallets' folders (the
+    default wallet in the bare network datadir, or any folder that nests wallets, `05` §1.2) — the rule covers the
+    whole folder, and Landlock has no way to carve out the sub-folders; (b) `backupwallet`, `restorewallet` and
+    `exportwatchonlywallet` cannot reach a path outside the rules, so they fail for such paths unless the operator
+    starts with `-rbwallowfs` (or the fd-handoff of SE-053 is built); (c) writing files still gives a process
+    programs by proxy — a line in the user's shell profile, a systemd user unit, or a `-walletnotify` command in
+    `bitcoin.conf`, which the launcher runs — so "no `execve`" holds for the process, not for the user; (d) Landlock
+    does not cover changing a file's mode, owner, times or extended attributes, so a wallet could make another
+    wallet's file in its folder unreadable: a denial of service, not a read; (e) a rule on a path that is a symbolic
+    link covers the link's target, as Core follows a linked wallet folder. The process cannot reach another process
+    (trace it, read or write it through `/proc`, take its descriptors, or signal it) wherever a kernel with Landlock
+    and its scopes is in use; the `/proc` part holds only there (§7), and the filter does not read `clone`'s flags,
+    so the process can still make a user namespace with `clone`; `unshare` and `setns` are denied.
+16. The wallet's proofs of its chain come from the node it trusts (`04` §4): every fetched block's merkle root is
+    verified against its header and every accepted header must satisfy its own `nBits` (CS-027, CS-028), so a node
+    cannot conjure payments that were never in a block. What a stronger node can still do: give the wallet a
+    different, honestly-mined fork than the one the rest of the network sees (the fork-choice input is the node's),
+    lie in `estimatesmartfee` within the `-rbwmaxfeerate` ceiling, and make a filter "no" that is not the truth —
+    the rescan spot-check (CS-042 rule 5) catches systematic lies, not one-off ones; fetch with the filter index
+    disabled to rule even that out.
+17. The restore and import paths trust the operator: a `restorewallet` of an attacker-supplied file or an
+    `importdescriptors` of descriptors carrying private keys the attacker chose gives the attacker the keys or a view
+    of the wallet. Both calls now carry a warning in the reply (`05` §1.7, `03a` §3.6) and the GUI confirms the
+    consequence before either is called (`08` GU-913); the wallet log records that one happened. What remains open:
+    a user who ignores the warning, and descriptors that carry keys the GUI cannot see as such before import. There
+    is no technical fix for choosing a bad counterparty.

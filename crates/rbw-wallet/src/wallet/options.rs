@@ -65,6 +65,11 @@ pub struct WalletArgs {
     pub discard_rate: i64,
     /// `m_default_max_tx_fee`.
     pub max_tx_fee: i64,
+    /// The ceiling for feerates the node reports (`estimatesmartfee`, `mempoolminfee`,
+    /// `relayminfee`), in the same unit as `min_fee` (satoshis per 1000 virtual bytes).
+    /// Not a Core option: `-rbwmaxfeerate`. The node is trusted for chain validity, not for
+    /// what the user should pay.
+    pub max_fee_rate: i64,
     /// `m_consolidate_feerate`.
     pub consolidate_feerate: i64,
     /// `m_confirm_target`.
@@ -87,8 +92,11 @@ pub struct WalletArgs {
     pub reject_long_chains: bool,
 }
 
+/// The default ceiling for node-reported feerates: 1000 sat/vB.
+const DEFAULT_MAX_FEE_RATE: i64 = 1_000_000;
+
 impl Default for WalletArgs {
-    /// Core's defaults (`core:src/wallet/wallet.h:104-141`).
+    /// Core's defaults (`core:src/wallet/wallet.h:104-141`), plus `-maxfeerate`.
     fn default() -> Self {
         Self {
             address_type: OutputType::Bech32,
@@ -98,6 +106,7 @@ impl Default for WalletArgs {
             fallback_fee: 0,
             discard_rate: 10_000,
             max_tx_fee: COIN / 10,
+            max_fee_rate: DEFAULT_MAX_FEE_RATE,
             consolidate_feerate: 10_000,
             confirm_target: 6,
             spend_zero_conf_change: true,
@@ -193,6 +202,22 @@ impl WalletArgs {
                 ));
             }
             args.discard_rate = fee;
+        }
+
+        if let Some(text) = options.get("-rbwmaxfeerate") {
+            let Some(fee) = parse_money(&text) else {
+                return Ok(Err(amount_error("rbwmaxfeerate", &text)));
+            };
+            if fee < 0 {
+                return Ok(Err(amount_error("rbwmaxfeerate", &text)));
+            }
+            if fee > HIGH_TX_FEE_PER_KB {
+                warnings.push(format!(
+                    "{} The wallet will never pay more than this fee rate, but it is well above what is normally needed.",
+                    amount_high("-rbwmaxfeerate")
+                ));
+            }
+            args.max_fee_rate = fee;
         }
 
         if let Some(text) = options.get("-maxtxfee") {

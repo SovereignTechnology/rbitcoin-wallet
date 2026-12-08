@@ -557,7 +557,7 @@ fn a_start_reaches_running_and_sigterm_stops_the_node_first() {
                 sandbox.node_bin().display()
             ),
             format!(
-                "Started rbitcoin-node (pid {node}). Its log is {}.",
+                "Started rbitcoin-node (pid {node}, environment: PATH). Its log is {}.",
                 node_dir.join("node.log").display()
             ),
             format!(

@@ -798,7 +798,12 @@ fn which_coins() {
 #[test]
 fn approximate_best_subset() {
     let fixture = Fixture::new();
-    let process = wallet_with(&fixture, &[FALLBACK, ("-discardfee", "0")]);
+    // The mocked node charges 10,000 sat/vB for relay: the default -rbwmaxfeerate (1,000 sat/vB) would clamp it,
+    // and half the assertions here exist to see the fee at the full relay rate. Raise the operator ceiling instead.
+    let process = wallet_with(
+        &fixture,
+        &[FALLBACK, ("-discardfee", "0"), ("-rbwmaxfeerate", "10")],
+    );
     fixture
         .chain
         .relay_min_fee

@@ -221,6 +221,7 @@ dependencies = [
  "rbw-ipc",
  "rbw-json",
  "rbw-nodelink",
+ "rbw-sandbox",
  "rbw-testkit",
 ]
 
@@ -290,6 +291,7 @@ dependencies = [
  "rbw-ipc",
  "rbw-json",
  "rbw-rpc-model",
+ "rbw-sandbox",
  "rbw-worker",
  "rustix",
 ]
@@ -512,6 +514,7 @@ dependencies = [
  "rbw-psbt",
  "rbw-rpc-model",
  "rbw-rpc-util",
+ "rbw-sandbox",
  "rbw-sign",
  "rbw-signerlink",
  "rbw-worker",
@@ -588,6 +591,7 @@ version = "0.0.1"
 dependencies = [
  "rbw-chainlink",
  "rbw-ipc",
+ "rbw-keys",
  "rbw-rpc-model",
  "rbw-sandbox",
  "rbw-signerlink",

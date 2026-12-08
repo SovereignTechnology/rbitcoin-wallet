@@ -43,6 +43,61 @@ pub struct Header {
     pub bytes: [u8; HEADER_SIZE],
 }
 
+/// The target a compact `nBits` names, or `None` when it names none: a set sign bit, or one that does
+/// not fit 32 bytes.
+pub fn compact_to_target(bits: u32) -> Option<[u8; 32]> {
+    let size = (bits >> 24) as usize;
+    if bits & 0x0080_0000 != 0 {
+        return None;
+    }
+    let mantissa = bits & 0x007f_ffff;
+    let mut target = [0u8; 32];
+    if size <= 3 {
+        let shifted = mantissa >> (8 * (3 - size));
+        target[31] = (shifted & 0xff) as u8;
+        if size >= 2 {
+            target[30] = ((shifted >> 8) & 0xff) as u8;
+        }
+        if size == 3 {
+            target[29] = ((shifted >> 16) & 0xff) as u8;
+        }
+        return Some(target);
+    }
+    let offset = size - 3;
+    if offset > 29 {
+        return None;
+    }
+    target[29 - offset] = ((mantissa >> 16) & 0xff) as u8;
+    target[30 - offset] = ((mantissa >> 8) & 0xff) as u8;
+    target[31 - offset] = (mantissa & 0xff) as u8;
+    Some(target)
+}
+
+/// Whether an 80-byte header is work that its `nBits` pays for: the hash does not exceed the target, and the
+/// target is not easier than `floor` (a compact `nBits`), when one is given. The chain's genesis `nBits` is the
+/// floor for mainnet and testnet; `None` checks the header against itself only.
+pub fn pow_ok(header: &[u8], floor: Option<u32>) -> bool {
+    let Ok(field) = <&[u8; 4]>::try_from(header.get(72..76).unwrap_or(&[0; 4])) else {
+        return false;
+    };
+    let bits = u32::from_le_bytes(*field);
+    let Some(target) = compact_to_target(bits) else {
+        return false;
+    };
+    if let Some(floor) = floor {
+        let Some(floor_target) = compact_to_target(floor) else {
+            return false;
+        };
+        if target > floor_target {
+            return false;
+        }
+    }
+    let hash = sha256d(&[header]);
+    let mut big_endian = hash;
+    big_endian.reverse();
+    big_endian <= target
+}
+
 impl fmt::Debug for Header {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Header").finish_non_exhaustive()
@@ -61,5 +116,11 @@ impl Header {
         let parent = self.prev.as_ref().map_or(&no_parent, BlockHash::as_bytes);
         sha256d(&[&self.bytes]) == *self.hash.as_bytes()
             && self.bytes.get(4..36) == Some(&parent[..])
+    }
+
+    /// How much work the header shows: its `nBits` as a target, compared against `floor`
+    /// (`pow_ok`).
+    pub fn pow_ok(&self, floor: Option<u32>) -> bool {
+        pow_ok(&self.bytes, floor)
     }
 }

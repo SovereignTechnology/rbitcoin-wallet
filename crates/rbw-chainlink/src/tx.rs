@@ -220,6 +220,27 @@ pub(crate) fn output_count(raw: &[u8]) -> Option<u32> {
     one_transaction(raw).and_then(|walked| u32::try_from(walked.outputs).ok())
 }
 
+/// The merkle root of the block for `txids`, in the order they appear in the block.
+pub fn merkle_root(txids: &[Txid]) -> [u8; 32] {
+    let mut level: Vec<[u8; 32]> = txids.iter().map(|txid| *txid.as_bytes()).collect();
+    if level.is_empty() {
+        return [0; 32];
+    }
+    while level.len() > 1 {
+        if level.len() % 2 == 1 {
+            let last = *level.last().unwrap_or(&[0; 32]);
+            level.push(last);
+        }
+        let mut next = Vec::with_capacity(level.len() / 2);
+        let chunks = level.as_chunks::<2>();
+        for pair in chunks.0 {
+            next.push(sha256d(&[&pair[0], &pair[1]]));
+        }
+        level = next;
+    }
+    level[0]
+}
+
 /// The txids of the block `raw`, in its order; `None` when it is none.
 pub(crate) fn block_txids(raw: &[u8]) -> Option<Vec<Txid>> {
     let mut reader = Reader { bytes: raw, at: 0 };

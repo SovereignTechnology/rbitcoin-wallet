@@ -40,6 +40,7 @@ fn header_bytes(prev: Option<BlockHash>) -> [u8; 80] {
     let mut bytes = [0x5a; 80];
     let prev = prev.map_or([0; 32], |prev| *prev.as_bytes());
     bytes[4..36].copy_from_slice(&prev);
+    bytes[36..68].copy_from_slice(txid().as_bytes());
     bytes
 }
 

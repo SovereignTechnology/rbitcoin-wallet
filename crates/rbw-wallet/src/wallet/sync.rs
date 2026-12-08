@@ -27,9 +27,22 @@ impl State {
     fn block_connected(&mut self, st: &Storage, block: &BlockInfo<'_>) -> Result<(), WalletError> {
         self.set_last_block_processed_in_mem(block.height, block.hash);
 
-        // Blocks from before the wallet's birthday have nothing for it.
+        // Blocks from before the wallet's birthday have nothing for it. Counted and logged, so a silent gap is visible.
         if block.chain_time_max < st.birth_time().saturating_sub(TIMESTAMP_WINDOW * 2) {
+            let skipped = st.skipped_old_blocks.fetch_add(1, Ordering::Relaxed) + 1;
+            if skipped == 1 {
+                st.wallet_log(format!(
+                    "Skipping blocks older than the wallet's birth: block {} at height {} and every one before it",
+                    block.hash, block.height
+                ));
+            }
             return Ok(());
+        }
+        let skipped = st.skipped_old_blocks.swap(0, Ordering::Relaxed);
+        if skipped > 0 {
+            st.wallet_log(format!(
+                "Skipped {skipped} blocks older than the wallet's birth"
+            ));
         }
 
         let mut updated = false;
@@ -50,39 +63,56 @@ impl State {
     }
 
     /// `blockDisconnected` (`core:src/wallet/wallet.cpp:1599-1644`). Core asserts that the block has a parent.
+    /// The disconnect is done from the wallet's own records, not from the block body, so a pruned node can
+    /// disconnect a block it no longer holds (`spec/04` CS-023). `block.transactions` may be empty.
     fn block_disconnected(
         &mut self,
         st: &Storage,
         block: &BlockInfo<'_>,
     ) -> Result<(), WalletError> {
-        for (index, tx) in block.transactions.iter().enumerate() {
-            let txid = tx.txid();
+        // The wallet transactions this block confirmed, with their positions in it; the body is not needed.
+        let disconnected: Vec<(Txid, Transaction, i32)> = self
+            .txs
+            .iter()
+            .filter_map(|(txid, wtx)| match wtx.state {
+                TxState::Confirmed {
+                    block: hash,
+                    position,
+                    ..
+                } if hash == block.hash => Some((*txid, wtx.tx().clone(), position)),
+                _ => None,
+            })
+            .collect();
+        for (txid, tx, position) in disconnected {
             let inactive = SyncTxState::Inactive {
-                abandoned: index == 0,
+                abandoned: position == 0,
             };
-            self.sync_transaction(st, tx, &txid, inactive, false)?;
-
-            for input in &tx.inputs {
-                let spends: Vec<Txid> = self.spends(&input.prevout).to_vec();
-                for spend in &spends {
-                    if !self
-                        .txs
-                        .get(spend)
-                        .is_some_and(|wtx| wtx.is_block_conflicted())
-                    {
-                        continue;
-                    }
-                    let mut batch = st.batch()?;
-                    self.recursive_update_tx_state(Some(&mut batch), spend, &mut |wtx| match wtx
-                        .state
-                    {
-                        TxState::BlockConflicted { height, .. } if height >= block.height => {
+            self.sync_transaction(st, &tx, &txid, inactive, false)?;
+        }
+        // Lift every conflict this block caused, found by the block hash stored with each conflicted
+        // transaction (CS-023).
+        let conflicted: Vec<Txid> = self
+            .txs
+            .iter()
+            .filter(|(_, wtx)| {
+                matches!(wtx.state, TxState::BlockConflicted { block: hash, .. } if hash == block.hash)
+            })
+            .map(|(txid, _)| *txid)
+            .collect();
+        if !conflicted.is_empty() {
+            let mut batch = st.batch()?;
+            for txid in conflicted {
+                self.recursive_update_tx_state(
+                    Some(&mut batch),
+                    &txid,
+                    &mut |wtx| match wtx.state {
+                        TxState::BlockConflicted { block: hash, .. } if hash == block.hash => {
                             wtx.state = TxState::Inactive { abandoned: false };
                             true.into()
                         }
                         _ => false.into(),
-                    })?;
-                }
+                    },
+                )?;
             }
         }
         let previous = block

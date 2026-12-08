@@ -86,7 +86,7 @@ fn start_time(pid: i32) -> io::Result<()> {
 fn child(dir: &Path) {
     // SAFETY: getppid has no arguments and always succeeds.
     let parent = unsafe { libc::getppid() };
-    let confinement = match confine_wallet_process() {
+    let confinement = match confine_wallet_process(None) {
         Ok(confinement) => confinement,
         Err(e) => {
             println!("probe confinement: error {e}");

@@ -11,10 +11,15 @@
 #   bitcoin-internals           macros and helpers of the rust-bitcoin crates; pulled in by bitcoin_hashes
 #   bitcoin-consensus-encoding  the encoder traits bitcoin_hashes implements for its hash types; pulled
 #                               in by bitcoin_hashes, not called here
+#   rbw-sandbox     the containment calls (`06` §7): seccomp filter, Landlock domain and path rule for
+#                  the token file's directory (spec/06 SE-041)
+#   libc           the system calls rbw-sandbox makes itself (prctl, seccomp, Landlock); the rustix rule
+#                  above does not cover it
 bitcoin-consensus-encoding
 bitcoin-internals
 bitcoin_hashes
 bitflags
+libc
 linux-raw-sys
 rbw-chain
 rbw-chainlink
@@ -24,5 +29,6 @@ rbw-ipc
 rbw-json
 rbw-nodelink
 rbw-rpc-model
+rbw-sandbox
 rbw-worker
 rustix

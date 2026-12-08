@@ -285,6 +285,8 @@ pub fn scan_for_wallet_transactions(
     let mut current_time = start_time;
     let mut block_hash = start_block;
     let mut result = ScanResult::default();
+    // The blocks the filters said to skip; sampled and checked after the scan (spec/04 CS-042 rule 5).
+    let mut skipped: Vec<(i32, BlockHash)> = Vec::new();
 
     let mut filter = if chain.has_block_filter_index()? {
         let managers = wallet.with(|_, state| state.all_script_pub_key_mans());
@@ -341,6 +343,7 @@ pub fn scan_for_wallet_transactions(
                     ),
                 ),
                 Some(false) => {
+                    skipped.push((block_height, block_hash));
                     result.last_scanned_block = Some(block_hash);
                     result.last_scanned_height = Some(block_height);
                     fetch_block = false;
@@ -411,6 +414,57 @@ pub fn scan_for_wallet_transactions(
         tip_hash = wallet.with(|_, state| state.last_block_hash());
         if max_height.is_none() && previous_tip != tip_hash {
             progress_end = chain.guess_verification_progress(&tip_hash)?;
+        }
+    }
+    // A filter can refuse a block that holds a payment of the wallet's, and the wallet believes it.
+    // Spot-check a sample of the skipped blocks: fetch them and look with our own eyes. A node that lies
+    // in its filters is caught here, or the lie stands where no one looked (`spec/04` CS-042 rule 5).
+    if !skipped.is_empty() && result.status == ScanStatus::Success {
+        const SPOT_CHECK: usize = 16;
+        let step = skipped.len().div_ceil(SPOT_CHECK);
+        let mut checked = 0usize;
+        let mut liar: Option<(i32, BlockHash)> = None;
+        for (into, &(height, hash)) in skipped.iter().enumerate() {
+            if into % step != 0 {
+                continue;
+            }
+            checked += 1;
+            let txs = chain.block(&hash)?;
+            let Some(transactions) = txs else {
+                // The filter said "no" and the node cannot show the block to check: the scan cannot claim
+                // it covered this block.
+                shared.wallet_log(format!(
+                    "Fast rescan: the node cannot serve block {height} ({hash}), which the filters had skipped; the scan failed"
+                ));
+                result.status = ScanStatus::Failure;
+                result.last_failed_block = Some(hash);
+                break;
+            };
+            let found = wallet.with(|st, state| {
+                transactions.iter().any(|tx| {
+                    tx.outputs.iter().any(|out| st.is_mine(&out.script_pub_key))
+                        || tx
+                            .inputs
+                            .iter()
+                            .any(|input| state.is_mine_output(st, &input.prevout))
+                })
+            });
+            if found {
+                liar = Some((height, hash));
+                break;
+            }
+        }
+        if let Some((height, hash)) = liar {
+            shared.wallet_log(format!(
+                "Fast rescan: the filter of block {height} ({hash}) denies it holds a transaction of ours, and it does; the node's filters cannot be trusted"
+            ));
+            result.status = ScanStatus::Failure;
+            result.last_failed_block = Some(hash);
+        } else {
+            shared.wallet_log(format!(
+                "Fast rescan: {} blocks skipped by the filters, {checked} of them checked by hand",
+                skipped.len(),
+            ));
         }
     }
     if max_height.is_none() {

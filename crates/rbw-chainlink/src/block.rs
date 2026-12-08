@@ -16,9 +16,29 @@ pub struct RawBlock {
 }
 
 impl RawBlock {
-    /// `None` when `bytes` do not begin with the header of `hash`, or are nothing but a header: a block
-    /// has transactions.
+    /// `None` when `bytes` do not begin with the header of `hash`, are nothing but a header, the
+    /// transactions do not parse, or their merkle root is not the header's (`spec/04` CS-027).
     pub fn checked(bytes: Vec<u8>, hash: &BlockHash) -> Option<Self> {
+        let header = bytes.get(..HEADER_SIZE)?;
+        let is_block = bytes.len() > HEADER_SIZE && sha256d(&[header]) == *hash.as_bytes();
+        if !is_block {
+            return None;
+        }
+        let txids = crate::tx::block_txids(&bytes)?;
+        if crate::tx::merkle_root(&txids) != header[36..68] {
+            return None;
+        }
+        // The merkle root was consistent with the transactions, so they are exactly the transactions of the block.
+        Some(Self {
+            hash: *hash,
+            bytes: Arc::new(bytes),
+        })
+    }
+
+    /// As [`RawBlock::checked`], without the merkle check. Only for fixtures whose header is not the one the
+    /// transactions make: tests that exercise blocks the chain would never carry.
+    #[doc(hidden)]
+    pub fn unchecked(bytes: Vec<u8>, hash: &BlockHash) -> Option<Self> {
         let header = bytes.get(..HEADER_SIZE)?;
         let is_block = bytes.len() > HEADER_SIZE && sha256d(&[header]) == *hash.as_bytes();
         is_block.then(|| Self {
@@ -136,20 +156,56 @@ impl fmt::Debug for Coin {
 mod tests {
     use super::RawBlock;
     use crate::hash::{BlockHash, sha256d};
+    use crate::tx::{merkle_root, txid_of};
+    use rbw_coreutil::try_parse_hex;
+
+    /// The coinbase of block 0 of every chain (`core:src/kernel/chainparams.cpp:37-68`).
+    const GENESIS_COINBASE: &str = concat!(
+        "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff4d",
+        "04ffff001d0104455468652054696d65732030332f4a616e2f32303039204368616e63656c6c6f72206f6e20",
+        "6272696e6b206f66207365636f6e64206261696c6f757420666f722062616e6b73ffffffff0100f2052a0100",
+        "0000434104678afdb0fe5548271967f1a67130b7105cd6a828e03909a67962e0ea1f61deb649f6bc3f4cef38c4",
+        "f35504e51ec112de5c384df7ba0b8d578a4c702b6bf11d5fac00000000"
+    );
+
+    /// A block of the one transaction, its header committing to its root.
+    fn single_tx_block() -> (Vec<u8>, BlockHash) {
+        let coinbase = try_parse_hex(GENESIS_COINBASE).unwrap();
+        let txid = txid_of(&coinbase).unwrap();
+        let mut header = [0u8; 80];
+        header[4..36].fill(0x22);
+        header[36..68].copy_from_slice(&merkle_root(&[txid]));
+        let hash = BlockHash::from_bytes(sha256d(&[&header]));
+        let mut bytes = header.to_vec();
+        bytes.push(1);
+        bytes.extend_from_slice(&coinbase);
+        (bytes, hash)
+    }
 
     #[test]
     fn a_block_is_its_header_and_something() {
-        let mut bytes = vec![0x11; 80];
-        bytes[4..36].fill(0x22);
-        let hash = BlockHash::from_bytes(sha256d(&[&bytes]));
-        assert!(RawBlock::checked(bytes.clone(), &hash).is_none());
-        bytes.push(0);
+        let (bytes, hash) = single_tx_block();
         let block = RawBlock::checked(bytes.clone(), &hash).unwrap();
         assert_eq!(block.hash(), &hash);
-        assert_eq!(block.bytes(), bytes);
+        assert_eq!(block.bytes(), bytes.as_slice());
         assert_eq!(block.prev(), BlockHash::from_bytes([0x22; 32]));
-        bytes[79] ^= 1;
-        assert!(RawBlock::checked(bytes, &hash).is_none());
-        assert!(RawBlock::checked(vec![0; 79], &hash).is_none());
+        // No header.
+        assert!(RawBlock::checked(bytes[..79].to_vec(), &hash).is_none());
+        // A header and nothing else.
+        assert!(RawBlock::checked(bytes[..80].to_vec(), &hash).is_none());
+        // A hash of another header.
+        let other = BlockHash::from_bytes([0x33; 32]);
+        assert!(RawBlock::checked(bytes.clone(), &other).is_none());
+        // A block whose merkle root is not the transactions'.
+        let mut wrong = bytes.clone();
+        wrong[36] ^= 1;
+        let wrong_hash = BlockHash::from_bytes(sha256d(&[&wrong[..80]]));
+        assert!(RawBlock::checked(wrong, &wrong_hash).is_none());
+        // One byte past the transactions.
+        let mut longer = bytes.clone();
+        longer.push(0);
+        let longer_hash = BlockHash::from_bytes(sha256d(&[&longer[..80]]));
+        assert_eq!(longer_hash, hash);
+        assert!(RawBlock::checked(longer, &hash).is_none());
     }
 }
