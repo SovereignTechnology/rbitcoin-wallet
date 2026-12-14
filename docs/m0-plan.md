@@ -1033,8 +1033,9 @@ miniscript is S29 (`rbw-miniscript`), signing is S31 (`rbw-sign`), and `rbw-spkm
   regtest; Core's message vectors (`core:src/test/util_tests.cpp`); the process with a played launcher and edge; the
   edge with a played `rbw-util`; the launcher with the real three. `rpc_invalid_address_message.py` is in G-b now;
   `rpc_validateaddress.py` cannot be run, since it is on mainnet (LA-143).
-- Not built: the confinement (S16; since 2026-12-07 `rbw-walletd` has all of it but Landlock's path rules and `mlock`, `06` §7); a deadline for a call (a call waits for as long as it runs, as in Core); a process
-  that is restarted after it died. Not run: Core's Python tests; anything on the fleet.
+- The confinement is built (S16; `rbw-walletd` has all of it since 2026-12-08, the secret buffers of `rbw-keys` locked
+  with `mlock` since 2026-12-14, `06` §7). Not built: a deadline for a call (a call waits for as long as it runs, as
+  in Core); a process that is restarted after it died. Not run: Core's Python tests; anything on the fleet.
 
 **S23, first part (`-startupnotify`, `-shutdownnotify`).** Written and linted, not yet run in the gate.
 

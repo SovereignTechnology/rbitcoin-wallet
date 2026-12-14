@@ -1,8 +1,9 @@
-//! Buffers that hold a secret and wipe it.
+//! Buffers that hold a secret, in memory locked where the kernel allows it, and wipe it (`spec/06-security.md` §7).
 
 use std::fmt;
 
 use rbw_coreutil::timing_resistant_equal;
+use rbw_sandbox::LockedBytes;
 use zeroize::{Zeroize, Zeroizing};
 
 /// `Debug` as the type's name and `<redacted>`, for types that hold key material.
@@ -17,26 +18,29 @@ macro_rules! redacted_debug {
 }
 pub(crate) use redacted_debug;
 
-/// Bytes that are a private key or hold one. Overwritten when dropped, compared without regard to where they differ,
-/// and never printed: [`SecretBytes::expose`] is the only way to them.
+/// Bytes that are a private key or hold one. In memory locked where the kernel allows it (best effort,
+/// `spec/06-security.md` §7), overwritten when dropped, compared without regard to where they differ, and never
+/// printed: [`SecretBytes::expose`] is the only way to them.
 #[derive(Clone)]
-pub struct SecretBytes(Zeroizing<Vec<u8>>);
+pub struct SecretBytes(LockedBytes);
 
 impl SecretBytes {
-    /// Wraps the bytes. The vector is wiped with the value; an earlier copy of it is not.
-    pub fn new(bytes: Vec<u8>) -> Self {
-        Self(Zeroizing::new(bytes))
+    /// Wraps the bytes, wiping the vector they came from: an earlier copy of that vector is not wiped.
+    pub fn new(mut bytes: Vec<u8>) -> Self {
+        let own = Self(LockedBytes::from_slice(&bytes));
+        bytes.zeroize();
+        own
     }
 
     /// The bytes. Never pass them to a log line, an error text, argv or an environment variable.
     pub fn expose(&self) -> &[u8] {
-        &self.0
+        self.0.expose()
     }
 }
 
 impl PartialEq for SecretBytes {
     fn eq(&self, other: &Self) -> bool {
-        timing_resistant_equal(&self.0, &other.0)
+        timing_resistant_equal(self.0.expose(), other.0.expose())
     }
 }
 
@@ -45,23 +49,25 @@ impl Eq for SecretBytes {}
 /// Text that is a private key or is handled as one: a WIF key, an extended key, a descriptor. The rules of
 /// [`SecretBytes`].
 #[derive(Clone)]
-pub struct SecretString(Zeroizing<String>);
+pub struct SecretString(LockedBytes);
 
 impl SecretString {
-    /// Wraps the text. It is wiped with the value; an earlier copy of it is not.
-    pub fn new(text: Zeroizing<String>) -> Self {
-        Self(text)
+    /// Wraps the text, wiping the text it came from: an earlier copy of that text is not wiped.
+    pub fn new(mut text: Zeroizing<String>) -> Self {
+        let own = Self(LockedBytes::from_slice(text.as_bytes()));
+        text.zeroize();
+        own
     }
 
     /// The text. Only an answer to the authenticated caller may hold it.
     pub fn expose(&self) -> &str {
-        &self.0
+        std::str::from_utf8(self.0.expose()).unwrap_or_default()
     }
 }
 
 impl PartialEq for SecretString {
     fn eq(&self, other: &Self) -> bool {
-        timing_resistant_equal(self.0.as_bytes(), other.0.as_bytes())
+        timing_resistant_equal(self.0.expose(), other.0.expose())
     }
 }
 
@@ -72,32 +78,27 @@ redacted_debug! {
     SecretString => "SecretString",
 }
 
-/// Thirty-two bytes on the heap that are overwritten when dropped: Core's `secure_unique_ptr<KeyType>`
-/// (`core:src/key.h:57-63`), without its locked memory.
-pub(crate) struct SecretArray(Box<[u8; 32]>);
+/// Thirty-two bytes on the heap, locked where the kernel allows it and overwritten when dropped: Core's
+/// `secure_unique_ptr<KeyType>` (`core:src/key.h:57-63`), with its locked memory (best effort, `spec/06-security.md` §7).
+pub(crate) struct SecretArray(LockedBytes);
 
 impl SecretArray {
-    /// Copies the bytes straight to the heap.
+    /// Copies the bytes into a buffer of their own.
     pub(crate) fn copy_of(bytes: &[u8; 32]) -> Self {
-        let mut own = Self(Box::new([0; 32]));
-        own.0.copy_from_slice(bytes);
-        own
+        Self(LockedBytes::from_slice(bytes))
     }
 
     pub(crate) fn bytes(&self) -> &[u8; 32] {
-        &self.0
+        match self.0.expose().first_chunk::<32>() {
+            Some(bytes) => bytes,
+            None => panic!("a SecretArray holds 32 bytes"),
+        }
     }
 }
 
 impl Clone for SecretArray {
     fn clone(&self) -> Self {
-        Self::copy_of(&self.0)
-    }
-}
-
-impl Drop for SecretArray {
-    fn drop(&mut self) {
-        self.0.zeroize();
+        Self(self.0.clone())
     }
 }
 

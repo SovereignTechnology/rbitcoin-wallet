@@ -7,7 +7,7 @@
 #   linux-raw-sys  the kernel's constants and structures for rustix, generated from its headers; rustix
 #                  makes the system calls itself on Linux and links no libc
 #   rbw-sandbox     the containment calls (`06` section 7): seccomp filter, Landlock domain and the path domain
-#                  (rbw-util's is empty)
+#                  (rbw-util's is empty), and the locked buffers of the secret types
 #   libc           the system calls rbw-sandbox makes itself (prctl, seccomp, Landlock); the rustix rule
 #                  above does not cover it
 # The reasons of the others are in deps/rbw-keys.allow. `rbw-chainlink` is the questions to `rbw-chain` and the

@@ -323,6 +323,7 @@ dependencies = [
  "rbw-coreutil",
  "rbw-json",
  "rbw-rpc-model",
+ "rbw-sandbox",
  "secp256k1",
  "zeroize",
 ]

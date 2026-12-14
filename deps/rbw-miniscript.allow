@@ -1,12 +1,15 @@
 # The crates behind `rbw-miniscript`, the library that reads miniscripts from outside and satisfies them (spec/06
 # SE-061), checked by tools/check-deps.sh against `cargo tree -e normal -p rbw-miniscript`. It adds no third-party crate
-# to those of `rbw-keys`, whose list says what they are for.
+# to those of `rbw-keys`, whose list says what they are for, `rbw-sandbox` and `libc` included (the locked buffers of
+# the secret types).
 bitcoin-consensus-encoding
 bitcoin-internals
 bitcoin_hashes
+libc
 rbw-coreutil
 rbw-keys
 rbw-miniscript
+rbw-sandbox
 secp256k1
 secp256k1-sys
 zeroize

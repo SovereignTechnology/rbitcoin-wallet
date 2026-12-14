@@ -10,11 +10,16 @@
 #   bitcoin-internals           macros and helpers of the rust-bitcoin crates; pulled in by bitcoin_hashes
 #   bitcoin-consensus-encoding  the encoder traits bitcoin_hashes implements for its hash types; pulled in
 #                               by bitcoin_hashes, not called
+#   rbw-sandbox                 the locked buffers of the secret types (`LockedBytes`): mmap, mlock, munlock and
+#                               munmap, best effort (spec/06 section 7)
+#   libc                        the system calls rbw-sandbox makes itself
 bitcoin-consensus-encoding
 bitcoin-internals
 bitcoin_hashes
+libc
 rbw-coreutil
 rbw-keys
+rbw-sandbox
 secp256k1
 secp256k1-sys
 zeroize

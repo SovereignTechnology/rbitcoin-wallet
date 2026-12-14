@@ -344,8 +344,8 @@ Partial mitigations, applied where the platform supports them, and described to 
 | Locked memory for secrets | n/a | n/a | best effort (`mlock`), with zeroize on drop | best effort (`mlock`), with zeroize on drop |
 | Network | listen addresses and the node link | the node link only | none | none |
 
-The table is what the code does (as built, 2026-12-08). `rbw-chain` writes no file: what it keeps is in memory
-(`04` §2a).
+The table is what the code does (as built, 2026-12-08; the locked-memory row, 2026-12-14). `rbw-chain` writes no file:
+what it keeps is in memory (`04` §2a).
 
 **As built (2026-12-08).** All four processes confine themselves with `rbw-sandbox`, after their configuration is
 read and before any thread exists or any file is opened. Each:
@@ -399,6 +399,16 @@ E8). Any other failure ends the process: an architecture other than x86_64 and a
 limit could be set back by the process itself (`prctl` and `setrlimit` are not denied): they protect it from
 others, and a process that has been taken over gains nothing by setting them back.
 
+**As built (2026-12-14): locked memory.** The buffers of the values that are secret for their whole life are locked
+with `mlock` where the kernel allows it: a private key (`Key`'s 32 bytes), and the bytes and texts of `SecretBytes`
+and `SecretString` (crypted keys, WIF and extended keys, descriptor texts). Each is a page-rounded anonymous mapping
+of its own (`rbw-sandbox`'s `LockedBytes`), overwritten with volatile writes and unlocked and unmapped when dropped.
+The lock is best effort: the limit of locked memory (`RLIMIT_MEMLOCK`) reached, or a kernel or outer sandbox that
+refuses the call, leaves the buffer usable and unlocked, and the process goes on; every live buffer costs at least a
+page of that limit. Not locked: the temporary buffers the values pass through (base58 and hash scratch, `SE-051`),
+libsecp256k1's stack copies (`SE-051`), and the credential types of `rbw-ipc` (`SE-019`). Both `rbw-util` and
+`rbw-walletd` link `rbw-keys`, so both columns of the table hold.
+
 **What remains of the Landlock path rules.** `backupwallet`, `restorewallet` and `exportwatchonlywallet` take a
 path from the RPC call; a path outside the wallet folder (or outside what the caller may name at all) cannot be
 opened by the wallet process any more. The launcher-opens-it design (SE-053) is not built; until it is, the
@@ -439,7 +449,8 @@ would otherwise fail.
   section or `.cargo/config.toml`.
 - **SE-061** Each binary has a dependency budget: an explicit list of permitted crates, enforced in CI by
   `cargo deny` bans plus a check of `cargo tree`. Adding a crate to `rbw-walletd` is a reviewed change.
-  Expected: what `rbw-keys` links (`secp256k1`, `bitcoin_hashes`, `zeroize`; `deps/rbw-keys.allow`), `miniscript`
+  Expected: what `rbw-keys` links (`secp256k1`, `bitcoin_hashes`, `zeroize`, and `rbw-sandbox` for the locked buffers
+  of §7; `deps/rbw-keys.allow`), `miniscript`
   for inner use only if step S29 takes it, `rusqlite` over a trimmed SQLite build, and the
   containment crates. No cipher crate: `rbw-spkm` has a port of Core's AES. No async runtime.
   `rbw-edge` links three third-party crates as built at step S11 of `docs/m0-plan.md`: `rustix`, for the `poll`
@@ -615,3 +626,8 @@ time, the default posture toward a wallet we did not create is suspicion:
     consequence before either is called (`08` GU-913); the wallet log records that one happened. What remains open:
     a user who ignores the warning, and descriptors that carry keys the GUI cannot see as such before import. There
     is no technical fix for choosing a bad counterparty.
+18. Locked memory is best effort and partial (§7): a lock the kernel or an outer sandbox refuses leaves the secret
+    swappable, and only the long-lived buffers of `rbw-keys` are locked — the temporary buffers a key passes through,
+    libsecp256k1's stack copies and the IPC credential types are not (`SE-019`, `SE-051`). Every live locked buffer
+    costs at least a page, so a process with many keys reaches `RLIMIT_MEMLOCK` and locks nothing further. The
+    locked-pool accounting of Core's `getmemoryinfo`, which says how much of the limit was used, is not built.

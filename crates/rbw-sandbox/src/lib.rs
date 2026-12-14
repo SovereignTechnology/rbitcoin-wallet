@@ -6,7 +6,9 @@
 //!   which would pass a list of numbers by;
 //! - [`scope_process`]: a Landlock domain without path rules, so that the process can no longer trace, or read through
 //!   `/proc`, any process outside it, and where the kernel has the scopes, nor signal one;
-//! - [`restrict_paths`]: Landlock, so that the filesystem can be reached only beneath the paths given.
+//! - [`restrict_paths`]: Landlock, so that the filesystem can be reached only beneath the paths given;
+//! - [`LockedBytes`]: a buffer for a secret, locked into memory with `mlock` when the kernel allows it (best effort),
+//!   overwritten and unmapped when dropped.
 //!
 //! [`confine_wallet_process`] is the wallet process's policy, all of it, as `rbw-walletd` applies it.
 //!
@@ -32,6 +34,10 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 use libc::{c_long, c_ulong, sock_filter};
+
+mod locked;
+
+pub use locked::LockedBytes;
 
 /// What the kernel did with a request.
 #[derive(Debug, Clone, PartialEq, Eq)]

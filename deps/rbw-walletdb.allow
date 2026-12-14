@@ -16,10 +16,12 @@ bitcoin_hashes
 bitflags
 fallible-iterator
 fallible-streaming-iterator
+libc
 libsqlite3-sys
 linux-raw-sys
 rbw-coreutil
 rbw-keys
+rbw-sandbox
 rbw-walletdb
 rbw-walletdir
 rusqlite

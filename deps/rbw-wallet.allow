@@ -7,6 +7,7 @@ bitcoin_hashes
 bitflags
 fallible-iterator
 fallible-streaming-iterator
+libc
 libsqlite3-sys
 linux-raw-sys
 rbw-bdb
@@ -20,6 +21,7 @@ rbw-miniscript
 rbw-psbt
 rbw-rpc-model
 rbw-rpc-util
+rbw-sandbox
 rbw-script
 rbw-sign
 rbw-signerlink
