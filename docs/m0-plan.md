@@ -953,8 +953,9 @@ real node or Core's test framework.)
   `bip341_wallet_vectors.json`, `tx_valid.json` and `tx_invalid.json` as serialization round trips, and the signatures of
   `tx_valid.json` whose script needs no interpreter.
 - Not built: `TaprootBuilder`, ElligatorSwift, `SigHashCache`, the interpreter's signature checkers,
-  `CheckTransaction`. Weaker than it could be (SE-051): memory is not locked, libsecp256k1's values and the hash
-  engines are not wiped, and that a dropped key is overwritten is not seen by a test.
+  `CheckTransaction`. Weaker than it could be (SE-051, SE-061): the long-lived secret buffers are locked with `mlock`
+  and wiped (S16, `06` §7), but libsecp256k1's stack copies and the hash engines are not wiped, temporary derivation
+  buffers are not locked, and that a dropped key is overwritten is not seen by a test.
 - Not run: the RPCs of S18 to S20 against this crate, and Core's Python tests of them.
 
 **S20, S27, S28 (`rbw-descriptor`).** Written on 2026-12-01 and left out of the plan until 2026-12-02. Since then

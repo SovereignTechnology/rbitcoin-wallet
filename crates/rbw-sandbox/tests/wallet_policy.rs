@@ -1,7 +1,8 @@
 //! The wallet process's policy, through the very function `rbw-walletd` calls
 //! (`rbw_sandbox::confine_wallet_process`), applied in a child process and tried from inside it
 //! (`spec/09-conformance.md` CF-048). The child's parent is this test, a process of the same user that is not confined,
-//! as the launcher is to a wallet process.
+//! as the launcher is to a wallet process. The path rules are the wallet's own kind: read-write on its folder,
+//! read-only on `/proc`; a sibling file and `/etc/hostname` are refused.
 //!
 //! The test has its own `main`, not libtest's: libtest runs each test on a thread of its own, and the policy refuses a
 //! process with more than one thread.
@@ -29,14 +30,18 @@ use std::process::{self, Command};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rbw_sandbox::{Outcome, confine_wallet_process};
+use rbw_sandbox::{Access, Outcome, PathRule, confine_wallet_process};
 
 const CHILD: &str = "RBW_SANDBOX_WALLET_CHILD";
+const OUTSIDE: &str = "RBW_SANDBOX_WALLET_OUTSIDE";
 const REQUIRE: &str = "RBW_SANDBOX_REQUIRE";
 
 fn main() {
     match env::var_os(CHILD) {
-        Some(dir) => child(Path::new(&dir)),
+        Some(dir) => {
+            let outside = env::var_os(OUTSIDE).expect("outside path");
+            child(Path::new(&dir), Path::new(&outside))
+        }
         None => process::exit(parent()),
     }
 }
@@ -83,33 +88,47 @@ fn start_time(pid: i32) -> io::Result<()> {
         .ok_or_else(|| io::Error::other("no start time"))
 }
 
-fn child(dir: &Path) {
+fn child(dir: &Path, outside: &Path) {
     // SAFETY: getppid has no arguments and always succeeds.
     let parent = unsafe { libc::getppid() };
-    let confinement = match confine_wallet_process(None) {
+    let rules = [
+        PathRule {
+            path: dir,
+            access: Access::ReadWrite,
+        },
+        PathRule {
+            path: Path::new("/proc"),
+            access: Access::Read,
+        },
+    ];
+    let confinement = match confine_wallet_process(Some(&rules)) {
         Ok(confinement) => confinement,
         Err(e) => {
             println!("probe confinement: error {e}");
             process::exit(3);
         }
     };
-    let mut on = [false; 2];
-    for (index, (name, outcome)) in [
-        ("calls", &confinement.calls),
-        ("domain", &confinement.domain),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    fn report(name: &str, outcome: &Outcome) -> bool {
         match outcome {
             Outcome::Applied(what) => {
-                on[index] = true;
                 println!("probe {name}: applied, {what}");
+                true
             }
-            Outcome::Unavailable(why) => println!("probe {name}: unavailable, {why}"),
+            Outcome::Unavailable(why) => {
+                println!("probe {name}: unavailable, {why}");
+                false
+            }
         }
     }
-    let [calls, domain] = on;
+    let calls = report("calls", &confinement.calls);
+    let domain = report("domain", &confinement.domain);
+    let paths = match &confinement.paths {
+        Some(outcome) => report("paths", outcome),
+        None => {
+            println!("probe paths: none");
+            false
+        }
+    };
 
     if calls {
         say("socket", TcpListener::bind("127.0.0.1:0").map(drop));
@@ -236,6 +255,10 @@ fn child(dir: &Path) {
         "own file",
         fs::write(&own, b"x").and_then(|()| fs::read(&own).map(drop)),
     );
+    if paths {
+        say("outside file", fs::read(outside).map(drop));
+        say("etc hostname", fs::read("/etc/hostname").map(drop));
+    }
     say(
         "thread",
         thread::spawn(|| ())
@@ -289,13 +312,18 @@ fn parent() -> i32 {
         .duration_since(UNIX_EPOCH)
         .expect("time")
         .as_nanos();
-    let dir = env::temp_dir().join(format!("rbw-sandbox-wallet-{}-{nanos}", process::id()));
+    let root = env::temp_dir().join(format!("rbw-sandbox-wallet-{}-{nanos}", process::id()));
+    let dir = root.join("wallet");
     fs::create_dir_all(&dir).expect("scratch");
+    let outside = root.join("other").join("secret");
+    fs::create_dir_all(outside.parent().expect("parent")).expect("other folder");
+    fs::write(&outside, b"not the wallet's").expect("outside file");
     let out = Command::new(env::current_exe().expect("test binary"))
         .env(CHILD, &dir)
+        .env(OUTSIDE, &outside)
         .output()
         .expect("child");
-    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&root);
     let text = String::from_utf8_lossy(&out.stdout);
     let probes: BTreeMap<&str, &str> = text
         .lines()
@@ -323,6 +351,7 @@ fn parent() -> i32 {
     };
     let calls = on("calls", &mut failures);
     let domain = on("domain", &mut failures);
+    let paths = on("paths", &mut failures);
     let mut checked = 0;
     let mut expect = |name: &str, want: &str| {
         checked += 1;
@@ -356,6 +385,10 @@ fn parent() -> i32 {
         for name in ["parent mem", "parent environ", "parent fd", "parent exe"] {
             expect(name, "denied");
         }
+    }
+    if paths {
+        expect("outside file", "denied");
+        expect("etc hostname", "denied");
     }
     for name in [
         "parent start time",

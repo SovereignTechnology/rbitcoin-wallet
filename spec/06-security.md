@@ -88,8 +88,8 @@ rbw-launcher  parent of all. Reads configuration, resolves wallet names to paths
   exploited through one wallet's data reaches neither another wallet nor anything else on disk; one wallet's
   crash does not stop the others; and because the lock holder is a process that opens the file exactly once,
   nothing in our own software can drop that lock by inspecting wallet directories (the launcher lists them from
-  another process). *As built:* the folder is not enforced yet, and two layouts fall outside the claim (§7, §12 item
-  15). Verified by: `09` CF-048.
+  another process). *As built:* the folder is enforced by the path domain of §7 (Landlock; `-rbwallowfs` turns it off),
+  and two layouts fall outside the claim (§7, §12 item 15). Verified by: `09` CF-048.
 - **SE-015** `rbw-chain` holds no wallet data. It sends every block and every mempool transaction to every
   wallet process and so does not learn which ones mattered; what it does learn from a wallet process (outpoints,
   txids, block ranges) it MUST NOT log (`04` CS-007). From `rbw-util` it learns the same kind of thing, what a client

@@ -57,9 +57,11 @@ class Stack:
         self.samples = []  # (label, bytes): command lines and environments, kept in memory only
 
     def start(self):
+        # The backup below is outside the datadir; until the launcher hands the opened file to the wallet (SE-053),
+        # that call needs the file system left as it was (`-rbwallowfs`).
         args = [str(self.bindir / "rbw-launcher"), f"-datadir={self.datadir}", "-regtest", "-server=1",
                 f"-rpcport={self.rpcport}", f"-port={free_port()}", "-debug=1",
-                "-fallbackfee=0.0002", "-keypool=20"]
+                "-fallbackfee=0.0002", "-keypool=20", "-rbwallowfs"]
         self.out = open(self.console, "wb")
         self.process = subprocess.Popen(args, stdout=self.out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         deadline = time.monotonic() + 300

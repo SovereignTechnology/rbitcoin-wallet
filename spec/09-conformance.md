@@ -182,7 +182,9 @@ CF-030 to CF-032, CF-034 for the descriptors Core makes for a new wallet, and CF
 `conformance/oracles/differential.py`, run by `conformance/harness/lab_gate.sh oracles`. Eight spends cover
 `fundrawtransaction`, `walletcreatefundedpsbt`, `send` and `sendall`, inputs of all four address types, a fee taken
 from the output, and `ALL|ANYONECANPAY`. Both wallets run on one `setmocktime` clock, so the closed list of CF-031
-is empty there. Each spend is sent to both nodes, because with the clock fixed the two nodes relay nothing; a
+is empty there; the rbw-only `importdescriptors` private-keys warning (`03a` WK-310) is checked for and set aside
+before the results compare, Core having no such warning. Each spend is sent to both nodes, because with the clock fixed
+the two nodes relay nothing; a
 wallet learning of a spend from its node's mempool alone is left to Core's two-node tests. Not yet covered:
 `bumpfee` and `psbtbumpfee`, anti-fee-sniping (random by design, so only its bounds can be checked), and CF-034's
 generator over the whole grammar.
@@ -221,10 +223,11 @@ wallet process gives up is tried from inside a process that calls the same funct
 `rbw_sandbox::confine_wallet_process`, by `crates/rbw-sandbox/tests/wallet_policy.rs`. The gate sets
 `RBW_SANDBOX_REQUIRE=1` there, so a VM without seccomp or Landlock fails it instead of passing with nothing tried.
 `isolation.py` reads from `/proc` that every wallet process has a filter of its own (one more than its parent's), no new
-privileges, no core file, and is not dumpable. Landlock's path rules are not built for the wallet process yet (`06`
-§7), so the tests that it cannot open other paths wait for them; `crates/rbw-sandbox/tests/confine.rs` tries the rules
-themselves. The rest of this section has no script yet, nor CF-045's `-walletdir` layout or its
-`probe:lock-drop` measurement.
+privileges, no core file, and is not dumpable. Its backups and restores go outside the datadir, so it starts node 0
+with `-rbwallowfs`: the launcher's fd handoff (SE-053) is not built. `wallet_policy.rs` applies the path rules of `06`
+§7 through the same function and tries them: the wallet folder and `/proc` read work, a sibling file and
+`/etc/hostname` do not; `crates/rbw-sandbox/tests/confine.rs` tries the rules themselves. The rest of this section has
+no script yet, nor CF-045's `-walletdir` layout or its `probe:lock-drop` measurement.
 
 - **CF-040** **Dump equality.** The same scripted operations (CF-030 conditions) are applied to a wallet under
   Core and a wallet under us. `bitcoin-wallet dump` of both, with a closed list of records allowed to differ

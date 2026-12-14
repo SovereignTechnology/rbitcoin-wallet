@@ -84,7 +84,9 @@ class WalletFilesTest(BitcoinTestFramework):
     def set_test_params(self):
         self.setup_clean_chain = True
         self.num_nodes = 2
-        self.extra_args = [["-keypool=100"], ["-keypool=100"]]
+        # CF-045's backupwallet names a path outside the wallet's folder; until the launcher hands the opened file to
+        # the wallet (SE-053), that call needs the file system left as it was (`-rbwallowfs`).
+        self.extra_args = [["-keypool=100", "-rbwallowfs"], ["-keypool=100"]]
         self.failures = []
 
     def skip_test_if_missing_module(self):

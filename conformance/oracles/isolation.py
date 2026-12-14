@@ -23,8 +23,9 @@ A wallet outside the wallet directory, on each side:
 What each wallet process gave up, read from outside it in `/proc` (spec/06 §7): a seccomp filter, no new
 privileges, no core file, and not dumpable, so that another process of the same user cannot read its `exe` link.
 What the filter refuses is tried from inside a process under the same policy, `rbw_sandbox::WALLET_DENIED`, by
-`crates/rbw-sandbox/tests/confine.rs`. Not here yet: Landlock, so a wallet process can still open paths outside its
-folder (spec/06 §7 says what it waits for).
+`crates/rbw-sandbox/tests/confine.rs`. The path rules (Landlock, spec/06 §7) are not active in this oracle: it backs up
+and restores outside the datadir and the launcher's fd handoff (SE-053) is not built, so node 0 runs `-rbwallowfs`.
+`crates/rbw-sandbox/tests/wallet_policy.rs` tries the rules themselves.
 
 Run by conformance/harness/run_oracle.py with Core's framework on the path, never on a workstation. A difference is
 reported by field path, case name, error code, or Core's text with the paths replaced; never by an address or a
@@ -111,7 +112,9 @@ class Caller(threading.Thread):
 class IsolationTest(WalletFilesTest):
     def set_test_params(self):
         super().set_test_params()
-        self.extra_args = [["-keypool=100", "-fallbackfee=0.0002"], ["-keypool=100"]]
+        # Backups and restores name paths outside the datadir; until the launcher hands the opened file to the wallet
+        # (SE-053), those need the file system left as it was (`-rbwallowfs`).
+        self.extra_args = [["-keypool=100", "-fallbackfee=0.0002", "-rbwallowfs"], ["-keypool=100"]]
 
     def walletds(self):
         return walletd_pids(self.nodes[0].process.pid)

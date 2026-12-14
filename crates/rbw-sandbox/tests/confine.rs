@@ -1,7 +1,7 @@
 //! Parts of the confinement, applied for real in a child process and tried from inside it: this test binary runs again
 //! with only the `child` test and a scenario in its environment, and prints one line per thing it tries. The wallet
-//! process's whole policy is tried by `tests/wallet_policy.rs`; here, the x32 kill and the path rules that
-//! `rbw-walletd` does not apply yet (`spec/06-security.md` §7).
+//! process's whole policy, path rules included, is tried by `tests/wallet_policy.rs`; here, the x32 kill and the path
+//! rules themselves (`spec/06-security.md` §7).
 
 #![allow(
     clippy::print_stdout,
