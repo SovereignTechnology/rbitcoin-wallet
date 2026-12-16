@@ -165,7 +165,10 @@ Ten of these encrypt a wallet somewhere in the script (`wallet_createwallet`, `w
 `wallet_keypool`, `wallet_listdescriptors`, `wallet_multiwallet`, `wallet_blank`, `wallet_importdescriptors`,
 `wallet_fundrawtransaction`, `wallet_signrawtransactionwithwallet`, `interface_bitcoin_cli`), so wallet
 encryption is built in M1 and not in M3 (`10`). `wallet_basic` ends by restarting every node with `-reindex`,
-which the launcher therefore accepts with a warning (`07`, option table).
+which the launcher therefore accepts with a warning (`07`, option table). Some name a backup or restore file
+outside the wallet folder (`wallet_fast_rescan`), which the product's path rules refuse until the launcher's fd
+handoff (SE-053) is built: the lab's conformance launcher starts wallet processes as with `-rbwallowfs` (CM-029),
+and the confinement itself is tried by `wallet_policy.rs` and `isolation.py`, never by Core's tests.
 
 Later tranches by milestone are in `10-milestones.md`. Read against the scripts on 2026-11-30, the earlier list
 of expected permanent skips shrank to one: `wallet_assumeutxo` (`node-gap`, CF-025). `wallet_reindex` passes no
@@ -182,8 +185,7 @@ CF-030 to CF-032, CF-034 for the descriptors Core makes for a new wallet, and CF
 `conformance/oracles/differential.py`, run by `conformance/harness/lab_gate.sh oracles`. Eight spends cover
 `fundrawtransaction`, `walletcreatefundedpsbt`, `send` and `sendall`, inputs of all four address types, a fee taken
 from the output, and `ALL|ANYONECANPAY`. Both wallets run on one `setmocktime` clock, so the closed list of CF-031
-is empty there; the rbw-only `importdescriptors` private-keys warning (`03a` WK-310) is checked for and set aside
-before the results compare, Core having no such warning. Each spend is sent to both nodes, because with the clock fixed
+is empty there. Each spend is sent to both nodes, because with the clock fixed
 the two nodes relay nothing; a
 wallet learning of a spend from its node's mempool alone is left to Core's two-node tests. Not yet covered:
 `bumpfee` and `psbtbumpfee`, anti-fee-sniping (random by design, so only its bounds can be checked), and CF-034's
@@ -224,7 +226,8 @@ wallet process gives up is tried from inside a process that calls the same funct
 `RBW_SANDBOX_REQUIRE=1` there, so a VM without seccomp or Landlock fails it instead of passing with nothing tried.
 `isolation.py` reads from `/proc` that every wallet process has a filter of its own (one more than its parent's), no new
 privileges, no core file, and is not dumpable. Its backups and restores go outside the datadir, so it starts node 0
-with `-rbwallowfs`: the launcher's fd handoff (SE-053) is not built. `wallet_policy.rs` applies the path rules of `06`
+with `-rbwallowfs`: the launcher's fd handoff (SE-053) is not built. Core's functional tests get the same from CM-029
+through the lab's conformance launcher. `wallet_policy.rs` applies the path rules of `06`
 §7 through the same function and tries them: the wallet folder and `/proc` read work, a sibling file and
 `/etc/hostname` do not; `crates/rbw-sandbox/tests/confine.rs` tries the rules themselves. The rest of this section has
 no script yet, nor CF-045's `-walletdir` layout or its `probe:lock-drop` measurement.

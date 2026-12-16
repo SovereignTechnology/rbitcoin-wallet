@@ -194,13 +194,10 @@ fn import(
         internal = Some(data.find_value("internal").get_bool()?);
     }
 
-    // An imported descriptor that carries private keys hands the funds to whoever sees it. Say so, in the
-    // result and in the wallet's log; the caller may log the descriptor, and we never log it ourselves.
+    // An imported descriptor that carries private keys hands the funds to whoever sees it. Say so in the wallet's
+    // log; the caller may log the descriptor, and we never log it ourselves. The reply carries no warning: Core's
+    // functional tests assert that `importdescriptors` reports none for a private descriptor.
     if !keys.keys.is_empty() {
-        warnings.push(
-            "This descriptor contains private keys; anyone who sees it can spend this wallet's funds"
-                .to_owned(),
-        );
         st.wallet_log(
             "importdescriptors: a descriptor with private keys was imported; its holder can spend the wallet's funds",
         );

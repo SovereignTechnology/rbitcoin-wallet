@@ -67,6 +67,12 @@ cp "${work}/target/release/rbw-util" "${bin}/rbw-util"
 cp "${work}/target/release/rbw-chain" "${bin}/rbw-chain"
 cp "${work}/target/release/rbw-walletd" "${bin}/rbw-walletd"
 cp "${work}/node/rbitcoin-node" "${bin}/rbitcoin-node"
+# spec/09 CF-023 CM-029: Core's tests name backup and restore files outside the wallet folder, which the product's
+# path rules refuse until the launcher's fd handoff (SE-053) is built. The conformance build reads this file beside
+# itself and starts wallet processes as with -rbwallowfs. Confinement is proved by wallet_policy.rs and the isolation
+# oracle, not by Core's tests, so the oracles run with the path rules (the ones that name such a file say
+# -rbwallowfs themselves).
+[[ "${gate}" == oracles ]] || : > "${bin}/rbw-conformance-allow-fs"
 for tool in bitcoin-cli bitcoin-tx bitcoin-util; do
     cp "${work}/core-release/bin/${tool}" "${bin}/${tool}"
 done

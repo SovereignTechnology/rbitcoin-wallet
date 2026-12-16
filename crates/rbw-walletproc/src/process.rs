@@ -255,12 +255,11 @@ fn path_rules(
             WalletPurpose::Create | WalletPurpose::Restore
         );
         if making && !folder.exists() {
-            private_dir(folder).map_err(|e| {
-                format!(
-                    "cannot create the wallet's folder {}: {e}",
-                    folder.display()
-                )
-            })?;
+            // Core attempts this in its database layer and reports the failure through the call, which is how
+            // `createwallet("w8/bad")` gets -4 when `w8` is a file. Refusing to start the process here would
+            // replace that answer with "The wallet process has stopped", so a failure only means no rule: the
+            // attempt is then denied in the wallet and its RPC reports it.
+            let _ = private_dir(folder);
         }
         // A wallet whose folder is missing cannot open (the launcher said so, or it is not there any more):
         // no rules and no directories.
@@ -592,6 +591,24 @@ mod tests {
         // Only /proc: nothing to write to.
         assert_eq!(rules.len(), 1);
         assert_eq!(rules[0].1, rbw_sandbox::Access::Read);
+    }
+
+    #[test]
+    fn an_uncreatable_folder_leaves_the_answer_to_the_call() {
+        let temp = TempDir::new("uncreatable");
+        // `w8/bad`: a part of the name is a file, so no folder can be made (`createwallet("w8/bad")`).
+        std::fs::write(temp.0.join("w8"), b"db").unwrap();
+        let folder = temp.0.join("w8").join("bad");
+        let config = config(
+            &temp,
+            WalletPlace::Folder(folder.clone()),
+            WalletPurpose::Create,
+        );
+        let rules = rules_for(&config);
+        assert!(!folder.exists());
+        // Only /proc: the process starts without a rule for the folder, so that the call reports the failure.
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].0, PathBuf::from("/proc"));
     }
 
     #[test]

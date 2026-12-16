@@ -212,6 +212,17 @@ hook = "wallets_on_shared_fs"
 status = "built"
 
 [[row]]
+id = "CM-029"
+difference = "A confined wallet process"
+product = "a wallet process is confined to its folders: the Landlock path rules of spec/06-security.md section 7"
+conformance = "with the file rbw-conformance-allow-fs beside the binary, wallet processes run without those path rules, as with -rbwallowfs"
+needed_by = "the wallet tests that name a backup or restore file outside the wallet folder, such as wallet_fast_rescan.py:38 (node.datadir_path / 'wallet.bak'); the launcher's fd handoff (SE-053) is not built, so the product's rules refuse them"
+why = "the product confines a wallet process to its own folder; -rbwallowfs is the operator's development escape hatch, never a default"
+binary = "rbw-launcher-conformance"
+hook = "wallets_unconfined"
+status = "built"
+
+[[row]]
 id = "CM-026"
 difference = "A second -bind=...=onion"
 product = "refused: the node takes one =onion listener, on a specific address (rbitcoin:crates/rbitcoin-node/src/config.rs:845-861)"

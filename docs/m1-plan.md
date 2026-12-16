@@ -213,7 +213,7 @@ when a transaction of the wallet changed and every 144 blocks, by `blockDisconne
    load carry the wallet's name.
 7. An import whose range ends above 2^31 - 1 is an error; Core's conversion wraps. Sums of amounts are checked.
 8. After `encryptwallet` the file is closed and opened again, and the copies of it from before are deleted (WF-170, WF-178).
-9. `backupwallet` writes where it is told, as the wallet's process and from its folder. SE-053 wants the launcher for that.
+9. `backupwallet` writes where it is told, as the wallet's process and from its folder. SE-053 wants the launcher for that. Until it is built, the conformance build starts wallet processes as with `-rbwallowfs` (`09` CF-023 CM-029), so Core's tests that name a backup file outside the folder still run.
 10. A passphrase in the parameters of a call is in a `Value` that is not wiped. What is made of it is.
 
 **Tests.** A chain that is played (`played`): blocks, reorganizations, a mempool, pruning, block filters, a node that is away.
@@ -249,7 +249,8 @@ written with `Database::backup`. Nothing of it can ask the node or stop what the
 
 1. The wallet process reads the backup of `restorewallet` and writes the file of `exportwatchonlywallet`, as it writes the one
    of `backupwallet`. LA-205 and SE-053 have the launcher copy them; LA-203 says that it never sees a parameter. A process that
-   is confined to its folder can do neither. The spec was not changed for this: one of the two has to be.
+   is confined to its folder can do neither. The spec was not changed for this: one of the two has to be. Core's functional
+   tests, which name such paths, run against the conformance build with that confinement off (CM-029); the product keeps it.
 2. `restorewallet` says what is wrong with the name, or that the wallet is loading, before it copies (WF-007). Core copies
    first and takes the copy away. The order of the texts is the same.
 3. The restored file is its owner's alone (0600), where Core's has the mode of the backup. A copy that is not whole is

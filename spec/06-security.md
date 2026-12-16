@@ -413,7 +413,9 @@ libsecp256k1's stack copies (`SE-051`), and the credential types of `rbw-ipc` (`
 path from the RPC call; a path outside the wallet folder (or outside what the caller may name at all) cannot be
 opened by the wallet process any more. The launcher-opens-it design (SE-053) is not built; until it is, the
 `-rbwallowfs` launcher option leaves the wallet's filesystem unrestricted (a development escape hatch: the operator
-runs the wallet with the filesystem as it was). Copies-of-record (WF-170) and sidecars (WF-172) need no flag: they
+runs the wallet with the filesystem as it was). The conformance build starts wallet processes as with `-rbwallowfs`
+when the lab writes `rbw-conformance-allow-fs` beside it (`09` CF-023 CM-029): Core's tests name backup files outside
+the folder, and the rules themselves are tried by `wallet_policy.rs`, not by Core's tests. Copies-of-record (WF-170) and sidecars (WF-172) need no flag: they
 live under the two directories the rules grant. A path rule covers a whole directory tree, so a wallet whose
 folder holds another wallet's folder (the default wallet in the bare network datadir) still reaches that folder:
 item 15 of section 12 states the residual.
@@ -622,8 +624,8 @@ time, the default posture toward a wallet we did not create is suspicion:
     disabled to rule even that out.
 17. The restore and import paths trust the operator: a `restorewallet` of an attacker-supplied file or an
     `importdescriptors` of descriptors carrying private keys the attacker chose gives the attacker the keys or a view
-    of the wallet. Both calls now carry a warning in the reply (`05` §1.7, `03a` §3.6) and the GUI confirms the
-    consequence before either is called (`08` GU-913); the wallet log records that one happened. What remains open:
+    of the wallet. `restorewallet` carries a warning in the reply (`05` §1.7), the GUI confirms the consequence before
+    either is called (`08` GU-913), and the wallet log records that one happened. What remains open:
     a user who ignores the warning, and descriptors that carry keys the GUI cannot see as such before import. There
     is no technical fix for choosing a bad counterparty.
 18. Locked memory is best effort and partial (§7): a lock the kernel or an outer sandbox refuses leaves the secret

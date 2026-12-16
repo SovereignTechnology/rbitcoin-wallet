@@ -955,10 +955,11 @@ impl Common {
                     .args
                     .get_bool_arg_or("-rbwallownetfs", false)
                     .map_err(fail)?,
-            allow_fs: context
-                .args
-                .get_bool_arg_or("-rbwallowfs", false)
-                .map_err(fail)?,
+            allow_fs: context.hooks.wallets_unconfined()
+                || context
+                    .args
+                    .get_bool_arg_or("-rbwallowfs", false)
+                    .map_err(fail)?,
             force_journal: context.args.get_args("-rbwforcejournal").map_err(fail)?,
             log: config.log.clone(),
         })

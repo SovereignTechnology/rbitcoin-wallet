@@ -14,8 +14,8 @@ CF-032 Signing: both sides sign Core's funded transaction or PSBT, so a differen
        ALL|ANYONECANPAY. Core grinds ECDSA signatures to low R and signs Schnorr with zero auxiliary randomness
        (core:src/script/sign.cpp:112-113), so equal keys must give equal bytes.
 CF-034 For the imported descriptors only: `getdescriptorinfo` and `deriveaddresses` answer alike.
-CF-030/031 The rbw-only private-keys warning on `importdescriptors` (spec/03a WK-310) is checked for once per result
-       and set aside before the results compare; Core has no such warning.
+CF-030/031 Normalisation: none beyond CF-031's closed list. Core's functional tests require `importdescriptors` to
+       carry no warning for a private descriptor, so neither side has one and the results compare whole.
 CF-040 Dump equality: after the same operations, `bitcoin-wallet dump` of the two wallets is equal record for
        record. The list of records allowed to differ is empty: the wallet is not encrypted, and the clock is fixed.
        A control compares against a wallet with other records and must see a difference.
@@ -34,8 +34,6 @@ NAME = "diff"
 KEYPOOL = 20
 # Three funded addresses of each type; a spend takes its coins by (type, index), and no coin is spent twice.
 PER_TYPE = 3
-# The rbw-only warning of spec/03a WK-310 that Core's importdescriptors results do not carry.
-PRIVATE_KEYS_WARNING = "This descriptor contains private keys; anyone who sees it can spend this wallet's funds"
 
 
 class DifferentialTest(WalletFilesTest):
@@ -73,28 +71,6 @@ class DifferentialTest(WalletFilesTest):
                     if field == "hex" and a.get("vsize") != b.get("vsize"):
                         problems.append(f"vsize: ours {a.get('vsize')}, Core's {b.get('vsize')}")
         self.check(name, problems)
-
-    def without_private_keys_warning(self, results):
-        """WK-310: check ours added its private-keys warning once to every result, and set it aside."""
-        if not isinstance(results, list):
-            return results, []
-        problems, normalized = [], []
-        for i, result in enumerate(results):
-            if not isinstance(result, dict):
-                normalized.append(result)
-                problems.append(f"$[{i}]: not a result object")
-                continue
-            warnings = result.get("warnings")
-            if not isinstance(warnings, list) or warnings.count(PRIVATE_KEYS_WARNING) != 1:
-                normalized.append(result)
-                problems.append(f"$[{i}].warnings: the private-keys warning is not there once")
-                continue
-            rest = [warning for warning in warnings if warning != PRIVATE_KEYS_WARNING]
-            result = {key: value for key, value in result.items() if key != "warnings"}
-            if rest:
-                result["warnings"] = rest
-            normalized.append(result)
-        return normalized, problems
 
     def settle(self):
         """Both mempools hold the same transactions, and both wallets have seen them."""
@@ -170,8 +146,6 @@ class DifferentialTest(WalletFilesTest):
             node.createwallet(wallet_name=NAME, blank=True)
         self.wallets = [node.get_wallet_rpc(NAME) for node in self.nodes]
         ours, core = self.both(lambda w: w.importdescriptors(requests))
-        ours, problems = self.without_private_keys_warning(ours)
-        self.check("CF-030 importdescriptors WK-310 warning", problems)
         self.compare("CF-030 importdescriptors", ours, core)
 
         public = [d["desc"] for d in self.wallets[1].listdescriptors()["descriptors"]]
