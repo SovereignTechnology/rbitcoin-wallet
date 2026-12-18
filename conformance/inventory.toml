@@ -547,8 +547,7 @@ name = "feature_settings.py"
 upstream = "core-internal"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "M1"
 note = "the launcher's `settings.json`"
 
@@ -1638,11 +1637,9 @@ name = "rpc_deprecated.py"
 upstream = "core-internal"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "M1"
 nodepin_needs = "asserts the `-deprecatedrpc=confTarget` hint, a deprecation made after 32.1"
-note = "no gate names it yet"
 
 [[test]]
 name = "rpc_deriveaddresses.py"
@@ -2074,8 +2071,7 @@ name = "wallet_address_types.py"
 upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "M1"
 
 [[test]]
@@ -2153,8 +2149,7 @@ name = "wallet_balance.py"
 upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "M1"
 
 [[test]]
@@ -2174,8 +2169,7 @@ name = "wallet_blank.py"
 upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "M1"
 needs = "wallet encryption"
 
@@ -2195,8 +2189,7 @@ name = "wallet_change_address.py"
 upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "M1"
 
 [[test]]
@@ -2204,8 +2197,7 @@ name = "wallet_coinbase_category.py"
 upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "M1"
 
 [[test]]
@@ -2222,8 +2214,7 @@ name = "wallet_create_tx.py"
 upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "M1"
 nodepin_needs = "error text `Fee exceeds maximum configured by user (maxtxfee)`; 32.1 says `(e.g. -maxtxfee, maxfeerate)`"
 
@@ -2232,8 +2223,7 @@ name = "wallet_createwallet.py"
 upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "M1"
 nodepin_needs = "asserts a `debug.log` line in which a newline inside a wallet name is escaped: log hardening made after 32.1"
 needs = "wallet encryption"
@@ -2280,8 +2270,7 @@ name = "wallet_descriptor.py"
 upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "M1"
 needs = "wallet encryption"
 
@@ -2300,8 +2289,7 @@ name = "wallet_encryption.py"
 upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "M1"
 nodepin_needs = "wrong-passphrase error text reworded after 32.1 (`The wallet passphrase entered is incorrect. It contains a null character`)"
 
@@ -2319,8 +2307,7 @@ name = "wallet_fallbackfee.py"
 upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "M1"
 
 [[test]]
@@ -2328,8 +2315,7 @@ name = "wallet_fast_rescan.py"
 upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "M1"
 
 [[test]]
@@ -2376,8 +2362,7 @@ name = "wallet_importdescriptors.py"
 upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "M1"
 nodepin_needs = "one import whose `success` the newer script expects to differ from what 32.1 answers"
 needs = "wallet encryption"
@@ -2397,8 +2382,7 @@ name = "wallet_keypool.py"
 upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "M1"
 nodepin_needs = "calls `walletcreatefundedpsbt` with the named parameter `subtract_fee_from_outputs`, which 32.1 does not know"
 needs = "wallet encryption"
@@ -2408,8 +2392,7 @@ name = "wallet_keypool_topup.py"
 upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "M1"
 
 [[test]]
@@ -2417,8 +2400,7 @@ name = "wallet_labels.py"
 upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "M1"
 
 [[test]]
@@ -2426,8 +2408,7 @@ name = "wallet_listdescriptors.py"
 upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "M1"
 needs = "wallet encryption"
 
@@ -2446,8 +2427,7 @@ name = "wallet_listreceivedby.py"
 upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "M1"
 
 [[test]]
@@ -2464,8 +2444,7 @@ name = "wallet_listtransactions.py"
 upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "M1"
 nodepin_needs = "calls `listunspent` with the named parameter `minimum_amount`, which 32.1 does not know"
 
@@ -2512,8 +2491,7 @@ name = "wallet_multiwallet.py"
 upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "M1"
 needs = "wallet encryption"
 
@@ -2560,8 +2538,7 @@ name = "wallet_rescan_unconfirmed.py"
 upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "M1"
 
 [[test]]
@@ -2597,8 +2574,7 @@ name = "wallet_sendmany.py"
 upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "M1"
 
 [[test]]
@@ -2626,8 +2602,7 @@ name = "wallet_signrawtransactionwithwallet.py"
 upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "M1"
 needs = "wallet encryption"
 
@@ -2654,8 +2629,7 @@ name = "wallet_startup.py"
 upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "M1"
 nodepin_needs = "asserts a `debug.log` line in which a newline inside a wallet name is escaped: log hardening made after 32.1"
 
@@ -2691,8 +2665,7 @@ name = "wallet_txn_clone.py"
 upstream = "run-on-stand-in"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "M1"
 
 [[test]]
@@ -2700,8 +2673,7 @@ name = "wallet_txn_doublespend.py"
 upstream = "run-on-stand-in"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "M1"
 
 [[test]]
