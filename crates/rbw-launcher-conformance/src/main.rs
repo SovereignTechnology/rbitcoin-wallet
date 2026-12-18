@@ -31,12 +31,13 @@
 //!   without the Landlock path rules, as with `-rbwallowfs`, because Core's tests name backup and restore files
 //!   outside the wallet folder (CM-029).
 //! * `conformance_verdicts`: the options of [`ANSWERED`] (LA-144). `-noconnect` and `connect=0` are
-//!   `no_seeds=1`, `-maxmempool=n` is `mempool_size_mb=4n`, `-acceptnonstdtxn` has no effect, and a second
-//!   `-bind=…=onion` is a plain listener.
+//!   `no_seeds=1`, `-maxmempool=n` is `mempool_size_mb=4n`, `-acceptnonstdtxn` has no effect, a second
+//!   `-bind=…=onion` is a plain listener, and `-blocksdir` is the launcher's: Core's existence check and
+//!   `blocks/.lock` only (CM-012).
 //!
 //! It fabricates nothing (LA-142): no hook writes a file of the node's, a log line that is not the node's
-//! or Core's words for one of its lines, or an answer the node did not give. The rows for `-addnode` and `-blocksdir` are listed in the
-//! table as pending: those two are refused here too.
+//! or Core's words for one of its lines, or an answer the node did not give. The row for `-addnode` is listed in
+//! the table as pending: it is refused here too.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -47,7 +48,7 @@ mod node_log;
 
 use rbw_args::{ArgsManager, ChainType};
 use rbw_launcher_core::{
-    Hooks, ManagedChildren, NodeConf, OptionRow, ProductHooks, Timestamp, Verdict,
+    Hooks, ManagedChildren, NodeConf, OptionRow, Owner, ProductHooks, Timestamp, Verdict,
     bind_extra_onions_plain, launcher_main,
 };
 
@@ -115,7 +116,13 @@ pub const BAD_PROFILE: &str = "The file rbw-conformance-client-name beside the l
 pub const BANNER: &str = "Conformance mode: this is rbw-launcher-conformance, which differs from the product as conformance/conformance-mode.toml lists";
 
 /// The options whose verdicts this build replaces: one built row of the table each (LA-144).
-pub const ANSWERED: [&str; 4] = ["-acceptnonstdtxn", "-bind", "-connect", "-maxmempool"];
+pub const ANSWERED: [&str; 5] = [
+    "-acceptnonstdtxn",
+    "-bind",
+    "-blocksdir",
+    "-connect",
+    "-maxmempool",
+];
 
 /// The warning for `-acceptnonstdtxn`, which the product refuses: rbitcoin's own adapter ignores it
 /// (`rbitcoin:scripts/core-functional/bitcoind:162-242`).
@@ -291,6 +298,12 @@ impl Hooks for ConformanceHooks {
     ) -> Option<Vec<Verdict>> {
         match option.name {
             "-bind" => bind_extra_onions_plain(option, args, args.get_chain_type().ok()?).ok(),
+            // CM-012: the launcher's own check and lock (`-blocksdir` is `Owner::Launcher`), not the node's.
+            // The product refuses the option; here it is taken as far as the blocks directory goes, which
+            // Core's `feature_filelock.py` alone needs (the node keeps no block files).
+            "-blocksdir" => args
+                .is_arg_set(option.name)
+                .then(|| vec![Verdict::Emulated(Owner::Launcher)]),
             "-connect" => connect(args),
             "-maxmempool" => maxmempool(args, product),
             "-acceptnonstdtxn" => (!product.is_empty())
@@ -608,7 +621,13 @@ mod tests {
                 &["refused"],
                 &["refused"],
             ),
-            ("-blocksdir", &["-blocksdir=/x"], &["refused"], &["refused"]),
+            // CM-012: the launcher's existence check and lock; `-addnode` alone is still pending.
+            (
+                "-blocksdir",
+                &["-blocksdir=/x"],
+                &["refused"],
+                &["emulated"],
+            ),
             ("-par", &[], &[], &[]),
         ];
         for (option, argv, product, conformance) in cases {

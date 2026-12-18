@@ -129,8 +129,7 @@ why = "the node has no block files (spec/07 section 3)"
 binary = "rbw-launcher-conformance"
 hook = "conformance_verdicts"
 option = "-blocksdir"
-status = "pending"
-step = "S26"
+status = "built"
 
 [[row]]
 id = "CM-013"
