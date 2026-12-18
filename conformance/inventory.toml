@@ -280,8 +280,7 @@ name = "feature_filelock.py"
 upstream = "harness"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "M1"
 note = "the launcher's datadir lock and the wallet directory lock"
 
