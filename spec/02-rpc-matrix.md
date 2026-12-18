@@ -12,10 +12,10 @@ Bitcoin Core `/Satoshi:32.1.0/` (version 320100); rbitcoin `0e2d21f19`.
 |---|---|---|
 | `wallet` | answered by `rbw-walletd` | 59 |
 | `gapfill` | the node lacks it; answered by the front (tier T2) | 27 |
-| `local` | the node has it, but the front answers itself and never forwards | 4 |
+| `local` | the node has it, but the front answers itself and never forwards | 5 |
 | `rewrite` | forwarded; named reply fields replaced (`01-transport.md` TR-086) | 0 |
 | `proxy-observed` | as proxy; the reply is held until the wallet has processed the effect | 11 |
-| `proxy` | forwarded; the node's result or error value returned byte for byte | 54 |
+| `proxy` | forwarded; the node's result or error value returned byte for byte | 53 |
 | `node-absent` | the node lacks it and the front does not supply it; the edge answers `Method not found` | 21 |
 
 Total: 176 methods.
@@ -25,8 +25,8 @@ Total: 176 methods.
 | Milestone | Methods |
 |---|---|
 | - | 21 |
-| M0 | 82 |
-| M1 | 53 |
+| M0 | 81 |
+| M1 | 54 |
 | M2 | 7 |
 | M3 | 12 |
 | M4 | 1 |
@@ -141,6 +141,7 @@ Total: 176 methods.
 |---|---|---|---|---|---|---|---|
 | `getrpcinfo` | control | present | M0 | 01 |  |  |  |
 | `help` | control | present | M0 | 01 |  |  |  |
+| `logging` | control | present | M1 | 01 |  |  | the edge answers Core's 30 categories and changes them at run time (feature_logging.py); the node's own set is rbitcoin's prefixes, not Core's |
 | `stop` | control | present | M0 | 07 |  |  |  |
 | `validateaddress` | util | present | M0 | 01 |  |  |  |
 
@@ -212,7 +213,6 @@ Total: 176 methods.
 | `gettxout` | blockchain | present | M0 | 01 |  |  |  |
 | `gettxspendingprevout` | blockchain | present | M0 | 01 |  |  |  |
 | `importmempool` | blockchain | present | M0 | 01 |  |  |  |
-| `logging` | control | present | M0 | 01 |  |  |  |
 | `ping` | network | present | M0 | 01 |  |  |  |
 | `preciousblock` | blockchain | present | M0 | 01 |  |  |  |
 | `prioritisetransaction` | mining | present | M0 | 01 |  |  |  |

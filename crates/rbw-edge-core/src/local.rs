@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use rbw_json::Value;
 use rbw_rpc_model::{Method, RpcError, RpcErrorCode, help_result};
 
+use crate::log::Log;
 use crate::pool::lock;
 
 /// Core's status while its RPC server is in warmup and nothing has reported yet
@@ -116,6 +117,9 @@ pub(crate) enum Local {
     /// `syncwithvalidationinterfacequeue` (`core:src/rpc/blockchain.cpp:513-528`): null. The edge
     /// has no queue; with a wallet this is where its barrier goes (`spec/04-chain-sync.md` CS-062).
     SyncWithValidationInterfaceQueue,
+    /// `logging` (`core:src/rpc/node.cpp:228-310`): Core's categories, read and changed at run time.
+    /// The node's own `logging` names rbitcoin's prefixes, which are not Core's set (`TR-080`).
+    Logging,
 }
 
 /// What a local method reads of the server.
@@ -128,6 +132,8 @@ pub(crate) struct LocalContext<'a> {
     pub(crate) active: &'a ActiveCommands,
     /// The OpenRPC document of this listener, made at the first call that asks for it.
     pub(crate) openrpc: &'a OnceLock<Vec<u8>>,
+    /// The process's log, whose categories `logging` reads and changes.
+    pub(crate) log: &'a Log,
 }
 
 /// The recorded `getopenrpcinfo` of the 32.1 release binary, hidden methods and arguments left out
@@ -214,6 +220,37 @@ pub(crate) fn run(
         }
         Local::GetZmqNotifications => done(Value::array()),
         Local::SyncWithValidationInterfaceQueue => done(Value::NULL),
+        // `core:src/rpc/node.cpp:247-310`: `include` first, then `exclude`, each name applied as it
+        // comes; an unknown one is -8 `unknown logging category <name>` after the names before it
+        // took effect. An element that is not a string is `get_str`'s type error.
+        Local::Logging => {
+            for (index, enable) in [(0, true), (1, false)] {
+                let names = params.at(index);
+                if !names.is_array() {
+                    continue;
+                }
+                for entry in names.values() {
+                    let name = entry.get_str_bytes().map_err(|error| {
+                        RpcError::new(RpcErrorCode::TypeError, error.to_string())
+                    })?;
+                    let applied = if enable {
+                        context.log.enable(name)
+                    } else {
+                        context.log.disable(name)
+                    };
+                    if !applied {
+                        let mut message = b"unknown logging category ".to_vec();
+                        message.extend_from_slice(name);
+                        return Err(RpcError::new(RpcErrorCode::InvalidParameter, message));
+                    }
+                }
+            }
+            let mut result = Value::object();
+            for (name, active) in context.log.categories() {
+                let _ = result.push_kv(name, Value::bool(active));
+            }
+            done(result)
+        }
     }
 }
 
@@ -223,14 +260,20 @@ mod tests {
     use rbw_rpc_model::Owner;
 
     static OPENRPC: OnceLock<Vec<u8>> = OnceLock::new();
+    static LOG: Log = Log::new();
 
-    fn context(active: &ActiveCommands) -> LocalContext<'_> {
+    fn context_with<'a>(active: &'a ActiveCommands, log: &'a Log) -> LocalContext<'a> {
         LocalContext {
             client_name: "Test Core",
             log_path: b"/data/regtest/debug.log",
             active,
             openrpc: &OPENRPC,
+            log,
         }
+    }
+
+    fn context(active: &ActiveCommands) -> LocalContext<'_> {
+        context_with(active, &LOG)
     }
 
     fn all(_: &Method) -> bool {
@@ -442,5 +485,60 @@ mod tests {
         assert_eq!(text(run_it(Local::GetOpenRpcInfo, "[null]")), discovered);
         let error = run_it(Local::GetOpenRpcInfo, "[true]").unwrap_err();
         assert_eq!(error.code, RpcErrorCode::MiscError);
+    }
+
+    /// `core:test/functional/feature_logging.py:103-123` and `core:src/rpc/node.cpp:247-310`: every
+    /// category is answered, `include` goes on before `exclude` comes off, and an unknown name is -8
+    /// after the names before it took effect.
+    #[test]
+    fn logging_answers_every_category_and_changes_them_in_order() {
+        let active = ActiveCommands::default();
+        let log = Log::new();
+        let run_it = |params: &str| {
+            run(
+                Local::Logging,
+                &Value::read(params).unwrap(),
+                &context_with(&active, &log),
+                all,
+            )
+        };
+
+        let reply = Value::read(text(run_it("[]"))).unwrap();
+        assert_eq!(reply.len(), 30);
+        assert_eq!(
+            reply.keys().first().map(Vec::as_slice),
+            Some(&b"addrman"[..])
+        );
+        assert_eq!(reply.keys().last().map(Vec::as_slice), Some(&b"zmq"[..]));
+        assert!(reply.values().iter().all(|value| !value.is_true()));
+
+        // A name in both arrays ends up off: `include` is applied first.
+        let reply = Value::read(text(run_it(r#"[[ "rpc", "http" ], [ "http" ]]"#))).unwrap();
+        assert!(reply.find_value("rpc").is_true());
+        assert!(!reply.find_value("http").is_true());
+        let reply = Value::read(text(run_it(r#"[["all"]]"#))).unwrap();
+        assert!(reply.values().iter().all(Value::is_true));
+        let reply = Value::read(text(run_it(r#"[[], ["1"]]"#))).unwrap();
+        assert!(reply.values().iter().all(|value| !value.is_true()));
+
+        // Names before the unknown one have taken effect; the error stops the rest.
+        let error = run_it(r#"[[ "net", "abc" ]]"#).unwrap_err();
+        assert_eq!(error.code, RpcErrorCode::InvalidParameter);
+        assert_eq!(error.message, b"unknown logging category abc");
+        let reply = Value::read(text(run_it("[]"))).unwrap();
+        assert!(reply.find_value("net").is_true());
+        assert!(!reply.find_value("rpc").is_true());
+
+        // An element that is not a string is `get_str`'s error.
+        let error = run_it("[[1]]").unwrap_err();
+        assert_eq!(error.code, RpcErrorCode::TypeError);
+        assert_eq!(
+            error.message,
+            b"JSON value of type number is not of expected type string"
+        );
+
+        // The deprecated name warns and changes nothing.
+        let before = text(run_it("[]"));
+        assert_eq!(text(run_it(r#"[["libevent"]]"#)), before);
     }
 }

@@ -1868,10 +1868,11 @@ help_sha256 = "3ff11cc3da2f581de324618b156f7f70a7367cd9a8d026e308c503594ff7a429"
 [[rpc]]
 name = "logging"
 category = "control"
-owner = "proxy"
+owner = "local"
 node = "present"
-milestone = "M0"
+milestone = "M1"
 spec = "01"
+note = "the edge answers Core's 30 categories and changes them at run time (feature_logging.py); the node's own set is rbitcoin's prefixes, not Core's"
 usage = "logging ( [\"include_category\",...] [\"exclude_category\",...] )"
 args = [
   { name = "include", type = "json array", required = false },

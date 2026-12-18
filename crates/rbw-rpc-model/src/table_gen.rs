@@ -11,7 +11,7 @@ use crate::table::{Arg, ArgKind, Method, Milestone, Owner};
 pub(crate) const REPO_INPUTS: &[(&str, &str)] = &[
     ("conformance/probes/core-32.1/results/help.json", "fc85fda91517190f52424aaa3906c5f4addf61e5cfbdbcd85becc78923b2335a"),
     ("conformance/probes/core-32.1/results/openrpc.json", "d68a9f1c970f71f27e95546a6f06aa180b8fa83ac5e94540f88ecf0526098c24"),
-    ("spec/02-rpc-overlay.toml", "d42014cc21bd0f7ccff8d521885239b35c9eb9be511696abf329bd76c3c6eb24"),
+    ("spec/02-rpc-overlay.toml", "937e1e3e2f1dd9e003e613e1692cae19d99efe7b597ee64f18787223a9b06d08"),
 ];
 
 /// sha256 of each file of Bitcoin Core v32.1 the generator read, by path from the checkout's root.
@@ -1388,8 +1388,8 @@ pub(crate) static METHODS: [Method; 176] = [
     Method {
         name: "logging",
         category: "control",
-        owner: Owner::Proxy,
-        milestone: Some(Milestone::M0),
+        owner: Owner::Local,
+        milestone: Some(Milestone::M1),
         args: &[
             Arg { names: "include", kind: ArgKind::Arr, optional: true, hidden: false, skip_type_check: false, also_positional: false, members: &[] },
             Arg { names: "exclude", kind: ArgKind::Arr, optional: true, hidden: false, skip_type_check: false, also_positional: false, members: &[] },

@@ -704,10 +704,10 @@ come out equal in status, header set and body. Nothing ran against a real node o
   with a fixed label, and has no random source (`spec/07-launcher.md` LA-212). The credentials are taken into
   `auth::Credentials`, whose `Debug` prints a count, before the server starts; the configuration is dropped
   before `listeners_bound`.
-- Routing is the overlay's owner column and eight names (`rpc::route`). Answered by the edge: `help`,
-  `getrpcinfo`, `stop` (`local`) and `getopenrpcinfo`, `rpc.discover`, `getzmqnotifications`,
-  `syncwithvalidationinterfacequeue` (`gapfill`; the plan had the last under S21, and what S21 owes it is the
-  wallet's barrier, which has nothing to wait for before M1). Forwarded: `proxy` and `proxy-observed`, `uptime`
+- Routing is the overlay's owner column and nine names (`rpc::route`). Answered by the edge: `help`,
+  `getrpcinfo`, `stop`, `logging` (`local`; `logging` from M1) and `getopenrpcinfo`, `rpc.discover`,
+  `getzmqnotifications`, `syncwithvalidationinterfacequeue` (`gapfill`; the plan had the last under S21, and what
+  S21 owes it is the wallet's barrier, which has nothing to wait for before M1). Forwarded: `proxy` and `proxy-observed`, `uptime`
   among them, with no hold yet. `Method not found`, with the parameters not looked at and no place in `help`:
   `wallet`, the other 22 `gapfill` methods, `validateaddress`, `node-absent`, and `generatetodescriptor`, whose
   descriptor must not reach the node (`spec/01-transport.md` TR-080, TR-081). `/wallet/<name>` is served and its

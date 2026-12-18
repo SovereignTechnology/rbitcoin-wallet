@@ -150,7 +150,7 @@ listwallets                      = { owner = "wallet", milestone = "M1", spec = 
 loadtxoutset                     = { owner = "node-absent" }
 loadwallet                       = { owner = "wallet", milestone = "M1", spec = "05", consumers = ["jmng", "jmcs", "harness"] }
 lockunspent                      = { owner = "wallet", milestone = "M1", spec = "03b" }
-logging                          = { owner = "proxy", milestone = "M0", spec = "01" }
+logging                          = { owner = "local", milestone = "M1", spec = "01", note = "the edge answers Core's 30 categories and changes them at run time (feature_logging.py); the node's own set is rbitcoin's prefixes, not Core's" }
 migratewallet                    = { owner = "wallet", milestone = "M4", spec = "05" }
 mockscheduler                    = { owner = "proxy-observed", milestone = "M1", spec = "04" }
 ping                             = { owner = "proxy", milestone = "M0", spec = "01" }

@@ -213,6 +213,7 @@ fn the_routing_table() {
             "getrpcinfo",
             "getzmqnotifications",
             "help",
+            "logging",
             "rpc.discover",
             "stop",
             "syncwithvalidationinterfacequeue",
@@ -221,7 +222,7 @@ fn the_routing_table() {
     // Every method of owner `proxy` or `proxy-observed` but `generatetodescriptor`, whose
     // parameter is a descriptor (TR-081), and no other.
     let forwarded = by_route(|r| r == Route::Forward);
-    assert_eq!(forwarded.len(), 64);
+    assert_eq!(forwarded.len(), 63);
     for name in [
         "getblockcount",
         "uptime",
@@ -241,7 +242,7 @@ fn the_routing_table() {
     let nobody = by_route(|r| r == Route::NotFound);
     assert_eq!(
         nobody.len(),
-        176 - 7 - 64 - UTIL_METHODS.len() - 1 - WALLET_METHODS.len() - 2
+        176 - 8 - 63 - UTIL_METHODS.len() - 1 - WALLET_METHODS.len() - 2
     );
     assert!(nobody.contains(&"gettxoutsetinfo"));
     for m in rbw_rpc_model::methods() {

@@ -249,6 +249,7 @@ pub(crate) fn route(method: &Method) -> Route {
         "rpc.discover" => Route::Local(Local::RpcDiscover),
         "getzmqnotifications" => Route::Local(Local::GetZmqNotifications),
         "syncwithvalidationinterfacequeue" => Route::Local(Local::SyncWithValidationInterfaceQueue),
+        "logging" => Route::Local(Local::Logging),
         // Its parameter is a descriptor, and a descriptor is never forwarded (TR-081): the node
         // can log every call with its parameters. It gets the script (`spec/04-chain-sync.md` CS-084).
         "generatetodescriptor" => Route::Convert,
@@ -881,6 +882,7 @@ impl Rpc {
                     log_path: &self.log_path,
                     active: &self.active,
                     openrpc: &self.openrpc,
+                    log: caller.log,
                 };
                 run.ran = true;
                 let (util, wallets) = (self.util.is_some(), self.wallets.is_some());

@@ -344,7 +344,7 @@ lifecycle requests (`createwallet`, `loadwallet`, `unloadwallet`, `restorewallet
 **What a holder of credentials can do.** Authentication is Core's, and so is what it grants: everything (`06` §2,
 adversary C). For the edge as built at step S13 of `docs/m0-plan.md`, a user with no whitelist (TR-026) can: call
 `stop`; reach every `proxy` and `proxy-observed` method of the node, among them `setmocktime`,
-`generatetoaddress`, `invalidateblock`, `addnode`, `disconnectnode`, `logging`, and `importmempool` and
+`generatetoaddress`, `invalidateblock`, `addnode`, `disconnectnode`, and `importmempool` and
 `savemempool`, which name a file on the node's side; occupy every worker for as long as it likes, with long polls
 (TR-101) or with `stop`'s `wait`, which Core allows as well (`core:src/rpc/server.cpp:175-177`); fill the link's
 budget with slow calls, so that other clients' forwarded calls wait (TR-101); and make the edge hold and spend
@@ -811,11 +811,11 @@ start on a steady clock (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:385-38
   found` from the edge and is never forwarded. (The node's own text for many unsupported Core names is
   `<method> is not supported (see docs/rpc.md)`, `rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:704-830`.)
   As built at steps S12, S13, S18 to S21, S30, S31, S34, S35 and S37 of `docs/m0-plan.md`, the edge's table is the owner
-  column and 32 names (`route` in `crates/rbw-edge-core/src/rpc.rs`):
+  column and 33 names (`route` in `crates/rbw-edge-core/src/rpc.rs`):
 
   | Methods | Owner in the overlay | Answer today |
   |---|---|---|
-  | `help`, `getrpcinfo`, `stop` | `local` | the edge (TR-072 to TR-074) |
+  | `help`, `getrpcinfo`, `stop`, `logging` | `local` | the edge (TR-072 to TR-074); `logging` from M1: Core's 30 categories, read and changed at run time (`core:src/rpc/node.cpp:247-310`) |
   | `getopenrpcinfo`, `rpc.discover`, `getzmqnotifications`, `syncwithvalidationinterfacequeue` | `gapfill` | the edge: these four need nothing but the edge. TR-075; an empty list, there being no notifier (`core:src/zmq/zmqrpc.cpp:23-58`); `null`, after the barrier of every loaded wallet (`04` CS-062) |
   | `validateaddress` | `local` | `rbw-util` (TR-086) |
   | `signmessagewithprivkey`, `verifymessage`, `createrawtransaction`, `createmultisig`, `deriveaddresses`, `getdescriptorinfo`, `combinerawtransaction`, `signrawtransactionwithkey`, `gettxoutproof`, `verifytxoutproof`, `scantxoutset` | `gapfill` | `rbw-util`, which asks `rbw-chain` for what the last five need (`04` CS-085, CS-046) |
@@ -823,7 +823,7 @@ start on a steady clock (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:385-38
   | `getdescriptoractivity`, `scanblocks` | `gapfill` | `rbw-util`, which asks `rbw-chain` for blocks, filters, the mempool and the transactions whose outputs are spent (`04` CS-046, CS-085) |
   | `enumeratesigners` | `gapfill` | `rbw-util`, which asks the launcher for the external signer (`03a` §8.3, `07` LA-121) |
   | 59 methods | `wallet` | the wallet's process, for the methods of `rbw_worker::WALLET_METHODS`; the edge and the launcher for `listwallets` and `listwalletdir`; -32601 for the others until they are built (`docs/m1-plan.md`), and for all of them with `-disablewallet` |
-  | 54 and 10 methods | `proxy`, `proxy-observed` | forwarded (TR-082); the answers of the 10 are held for the wallets (TR-086) |
+  | 53 and 10 methods | `proxy`, `proxy-observed` | forwarded (TR-082); the answers of the 10 are held for the wallets (TR-086) |
   | `generatetodescriptor` | `proxy-observed` | forwarded with its descriptor converted by `rbw-util` (TR-081) |
   | 21 methods, and any other name | `node-absent` | -32601 |
 

@@ -402,7 +402,7 @@ Disconnect; Core has the same RPCs, so they work in attached mode too.
 
 | Action | Where | RPC | rbitcoin behaviour |
 |---|---|---|---|
-| Debug categories on/off | Node tab, "Runtime" group | `logging` | categories are rbitcoin's prefixes (`api`, `electrum`, `i2p`, `ibd`, `mempool`, `node`, `p2p`, `query`, `store`, `sv2`, `tip`, `tor`, `txrelay`); process-local, lost at restart (`rbitcoin:docs/rpc.md:165`) |
+| Debug categories on/off | Node tab, "Runtime" group | `logging` | Core's 30 categories, answered and changed by the edge at run time; process-local, lost at restart. The node's own `logging` uses rbitcoin's prefixes and is not changed by this call (`rbitcoin:docs/rpc.md:165`) |
 | Add or remove a peer, try once | Node tab and Peers tab | `addnode add/remove/onetry` | hostnames resolve at dial; `add` retries until live (`rbitcoin:docs/rpc.md:176`) |
 | Disconnect a peer | Peers context menu | `disconnectnode` by `nodeid` | `rbitcoin:docs/rpc.md:176` |
 | Prioritise a transaction | Node tab, "Runtime" group | `prioritisetransaction <txid> 0 <sat>` | local mining fee delta; dummy must be 0 (`rbitcoin:docs/rpc.md:189`) |
