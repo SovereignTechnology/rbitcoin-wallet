@@ -384,7 +384,7 @@ same = true
 status = "skip"
 reason = "not-yet"
 gate = "M1"
-note = "no gate names it yet; asserts `debug.log` options the launcher owns and Core's category names"
+note = "the edge's `logging` and the launcher's log files pass; blocked for now by a node gap: its P2P log lines carry no peer address under `-logips` (spec/11 U15, lab of 2026-12-18)"
 
 [[test]]
 name = "feature_maxtipage.py"
