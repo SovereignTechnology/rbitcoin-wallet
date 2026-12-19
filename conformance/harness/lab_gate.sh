@@ -157,14 +157,20 @@ hash_files=(bitcoind rbw-edge-conformance rbw-util rbw-chain rbw-walletd rbitcoi
 [[ -f "${bin}/rbitcoin-node.real" ]] && hash_files+=(rbitcoin-node.real)
 ( cd "${bin}" && sha256sum "${hash_files[@]}" | cut -c1-80 )
 
-# `lab_gate.sh M1-faults`: the first tranche's `run` rows, repeated through the fault proxy (spec/09 CF-061).
+# `lab_gate.sh M1-faults`: the first tranche's `run` rows, repeated through the fault proxy (spec/09 CF-061). With
+# test names, only those, with wallets: to look at one finding again.
 if [[ "${gate}" == M1-faults ]]; then
     rm -rf "${work}/out-M1-faults-pass"*
+    fault_select=(--first-tranche --scope run)
+    if [[ $# -gt 0 ]]; then
+        fault_select=()
+        for test in "$@"; do fault_select+=(--name "${test}"); done
+    fi
     rc=0
     for (( pass = 1; pass <= fault_passes; pass++ )); do
         echo "== M1-faults pass ${pass}/${fault_passes}: latency ${fault_latency} ms, 503 every ${fault_every} requests"
         python3 "${here}/run_functional.py" --tree v32_1 --tree-dir "${work}/tree-v32_1" --bindir "${bin}" \
-            --first-tranche --scope run --wallet --client-name "${name}" \
+            "${fault_select[@]}" --wallet --client-name "${name}" \
             --client-name-file "${bin}/rbw-conformance-client-name" --no-wallet-file "${bin}/rbw-conformance-no-wallet" \
             --prebuild-cache --out "${work}/out-M1-faults-pass${pass}" \
             --pass-arg=--v2transport --jobs "${jobs}" --timeout-factor 4 \
