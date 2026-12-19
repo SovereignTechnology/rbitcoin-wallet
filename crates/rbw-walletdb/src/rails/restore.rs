@@ -125,6 +125,9 @@ pub struct Restored {
     file: Option<FileId>,
     /// The directory of the sidecar.
     sidecar: Option<PathBuf>,
+    /// Whether that directory was there before. A confined wallet process is given it, made, and cannot remove it
+    /// (`spec/06-security.md` §7); one the restore made goes with the rest.
+    sidecar_was_there: bool,
     copies_dir: PathBuf,
     wallet_name: String,
     /// The copies (WF-170) that were there before.
@@ -159,6 +162,7 @@ pub fn restore_file<'a>(
         made,
         file: None,
         sidecar: None,
+        sidecar_was_there: false,
         copies_dir: rails.copies_dir.clone(),
         wallet_name: rails.wallet_name.clone(),
         copies: copies(&rails.copies_dir, &rails.wallet_name).unwrap_or_default(),
@@ -206,7 +210,9 @@ fn make_dir(dir: &Path) -> Result<(), DatabaseError> {
 impl Restored {
     fn fill(&mut self, backup: Backup<'_>, rails: &Rails) -> Result<(), DatabaseError> {
         // A sidecar of a wallet that was here before says nothing of this one: its records are audited, whatever they are.
-        self.sidecar = Some(sidecar_home(&rails.state_dir, &real_file(&self.dir)?));
+        let home = sidecar_home(&rails.state_dir, &real_file(&self.dir)?);
+        self.sidecar_was_there = fs::symlink_metadata(&home).is_ok();
+        self.sidecar = Some(home);
         self.forget().map_err(|e| {
             rail(
                 Rail::Sidecar,
@@ -244,8 +250,8 @@ impl Restored {
         )))
     }
 
-    /// There is no sidecar of the path. Its directory stays, empty: it is one of the two a confined wallet process is
-    /// given (`spec/06-security.md` §7), which it can write in and cannot remove.
+    /// There is no sidecar of the path. Its directory stays, empty, if it was there: it may be one of the two a confined
+    /// wallet process is given (`spec/06-security.md` §7), which it can write in and cannot remove.
     fn forget(&self) -> io::Result<()> {
         let Some(home) = &self.sidecar else {
             return Ok(());
@@ -253,7 +259,11 @@ impl Restored {
         for file in [SIDECAR_FILE, SIDECAR_TEMPORARY] {
             gone(fs::remove_file(home.join(file)))?;
         }
-        Ok(())
+        if self.sidecar_was_there {
+            Ok(())
+        } else {
+            gone(fs::remove_dir(home))
+        }
     }
 
     /// The wallet could not be loaded, and no connection has it (`core:src/wallet/wallet.cpp:523-533`): what was made goes, and so do
