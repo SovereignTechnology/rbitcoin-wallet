@@ -13,8 +13,8 @@ use crate::header::Header;
 use crate::query::Query;
 use crate::source::ChainSource;
 use crate::wallet::{
-    BlockFilter, Broadcast, ChainState, FILTERS_MAX, FeeEstimate, Mempool, MempoolEntry, Policy,
-    WAIT_MAX, WalletChain,
+    ANCESTORS_MAX, Ancestor, BlockFilter, Broadcast, ChainState, FILTERS_MAX, FeeEstimate, Mempool,
+    MempoolEntry, Policy, WAIT_MAX, WalletChain,
 };
 use crate::wallet_query::WalletQuery;
 use crate::wire::Reader;
@@ -85,6 +85,18 @@ impl ChainClient {
         }
         .ok_or_else(QueryError::malformed)
     }
+}
+
+/// Whether a list can be the ancestors of `block` that were asked for: no more than `count`, the block itself last if it is
+/// among them, and a list that is shorter ends with it.
+fn ancestors_fit(ancestors: &[Ancestor], block: &BlockHash, count: u32) -> bool {
+    let at = ancestors
+        .iter()
+        .position(|ancestor| ancestor.hash == *block);
+    let len = ancestors.len();
+    u32::try_from(len).is_ok_and(|len| len <= count)
+        && at.is_none_or(|at| at + 1 == len)
+        && (at.is_some() || len == 0 || u32::try_from(len) == Ok(count))
 }
 
 fn read_error(number: u8, rest: Reader<'_>) -> QueryError {
@@ -212,6 +224,27 @@ impl WalletChain for ChainClient {
             min_height,
         };
         self.ask_wallet(&query, |reader| reader.option(Reader::block_hash))
+    }
+
+    fn ancestors(
+        &self,
+        block: &BlockHash,
+        from: u32,
+        count: u32,
+    ) -> Result<Option<Vec<Ancestor>>, QueryError> {
+        let count = count.min(ANCESTORS_MAX);
+        let query = WalletQuery::Ancestors {
+            block: *block,
+            from,
+            count,
+        };
+        self.ask_wallet(&query, |reader| {
+            let ancestors = reader.option(Reader::ancestors)?;
+            let fits = ancestors
+                .as_deref()
+                .is_none_or(|ancestors| ancestors_fit(ancestors, block, count));
+            fits.then_some(ancestors)
+        })
     }
 
     fn mempool_entries(&self, txids: &[Txid]) -> Result<Vec<Option<MempoolEntry>>, QueryError> {

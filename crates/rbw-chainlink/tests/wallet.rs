@@ -9,10 +9,10 @@ use std::thread;
 use std::time::Duration;
 
 use rbw_chainlink::{
-    BasicFilter, BlockFilter, BlockHash, Broadcast, COINS_MAX, ChainClient, ChainSource,
-    ChainState, Coin, ENTRIES_MAX, FILTERS_MAX, FeeEstimate, Header, Mempool, MempoolEntry,
-    OutPoint, Policy, QueryError, REASON_MAX, RawBlock, RawTransaction, TRANSACTIONS_MAX, Txid,
-    WAIT_MAX, WalletChain, serve_queries, serve_wallet_queries, txid_of,
+    ANCESTORS_MAX, Ancestor, BasicFilter, BlockFilter, BlockHash, Broadcast, COINS_MAX,
+    ChainClient, ChainSource, ChainState, Coin, ENTRIES_MAX, FILTERS_MAX, FeeEstimate, Header,
+    Mempool, MempoolEntry, OutPoint, Policy, QueryError, REASON_MAX, RawBlock, RawTransaction,
+    TRANSACTIONS_MAX, Txid, WAIT_MAX, WalletChain, serve_queries, serve_wallet_queries, txid_of,
 };
 use rbw_coreutil::try_parse_hex;
 use rbw_rpc_model::RpcError;
@@ -91,6 +91,13 @@ fn refused(reason: &str) -> Broadcast {
     }
 }
 
+fn ancestor(n: u8) -> Ancestor {
+    Ancestor {
+        hash: hash(n),
+        max_time: -i64::from(n),
+    }
+}
+
 /// What the other end answers; every question that came.
 #[derive(Default)]
 struct Played {
@@ -98,6 +105,8 @@ struct Played {
     fails: Option<QueryError>,
     reason: Option<String>,
     filters: Vec<BlockFilter>,
+    /// What `ancestors` answers, whatever was asked.
+    ancestors: Option<Vec<Ancestor>>,
 }
 
 impl Played {
@@ -167,6 +176,15 @@ impl WalletChain for Played {
         self.note(format!("first_at_least {time} {height}"))?;
         Ok((height == 0).then(|| hash(2)))
     }
+    fn ancestors(
+        &self,
+        block: &BlockHash,
+        from: u32,
+        count: u32,
+    ) -> Result<Option<Vec<Ancestor>>, QueryError> {
+        self.note(format!("ancestors {} {from} {count}", block.to_hex()))?;
+        Ok(self.ancestors.clone())
+    }
     fn mempool_entries(&self, txids: &[Txid]) -> Result<Vec<Option<MempoolEntry>>, QueryError> {
         self.note(format!("mempool_entries {}", txids.len()))?;
         Ok(txids
@@ -226,6 +244,7 @@ fn ask_own(client: &ChainClient) -> Vec<Result<(), QueryError>> {
         client.state().map(|_| ()),
         client.max_time(&hash(1)).map(|_| ()),
         client.first_at_least(0, 0).map(|_| ()),
+        client.ancestors(&hash(1), 0, 1).map(|_| ()),
         client.mempool_entries(&[id(1)]).map(|_| ()),
         client.mempool_cluster(&id(1)).map(|_| ()),
         client.spenders(&[output(1)]).map(|_| ()),
@@ -254,6 +273,8 @@ fn every_question_there_and_back() {
     assert_eq!(client.max_time(&hash(2)), Ok(None));
     assert_eq!(client.first_at_least(-7200, 0), Ok(Some(hash(2))));
     assert_eq!(client.first_at_least(i64::MAX, 5), Ok(None));
+    assert_eq!(client.ancestors(&hash(1), 7, 2), Ok(None));
+    assert_eq!(client.ancestors(&hash(1), 0, u32::MAX), Ok(None));
     let mempool = client.mempool().unwrap().unwrap();
     assert_eq!(
         (mempool.sequence, mempool.txids),
@@ -296,6 +317,8 @@ fn every_question_there_and_back() {
             format!("max_time {}", hash(2).to_hex()),
             "first_at_least -7200 0".into(),
             format!("first_at_least {} 5", i64::MAX),
+            format!("ancestors {} 7 2", hash(1).to_hex()),
+            format!("ancestors {} 0 {ANCESTORS_MAX}", hash(1).to_hex()),
             "mempool".into(),
             "transactions 3".into(),
             "mempool_entries 2".into(),
@@ -337,6 +360,43 @@ fn filters() {
             Err(QueryError::Failed(_))
         ));
     }
+}
+
+/// The ancestors of the block that was asked for, and no more than were asked for: a list that is shorter ends with the
+/// block itself, which is last if it is among them.
+#[test]
+fn ancestors() {
+    let answered = |ancestors: Vec<Ancestor>| {
+        connect(Played {
+            ancestors: Some(ancestors),
+            ..Played::default()
+        })
+        .0
+    };
+    let malformed = Err(QueryError::Failed(
+        "rbw-chain sent something that is no answer".into(),
+    ));
+    let full = vec![ancestor(3), ancestor(4), ancestor(5)];
+    let client = answered(full.clone());
+    assert_eq!(client.ancestors(&hash(5), 3, 3), Ok(Some(full.clone())));
+    assert_eq!(client.ancestors(&hash(9), 3, 3), Ok(Some(full.clone())));
+    assert_eq!(client.ancestors(&hash(5), 3, 4), Ok(Some(full.clone())));
+    // One more than was asked for; one that stops before the block it is of.
+    assert_eq!(client.ancestors(&hash(5), 3, 2), malformed);
+    assert_eq!(client.ancestors(&hash(9), 3, 4), malformed);
+    // The block in the middle.
+    assert_eq!(client.ancestors(&hash(4), 3, 3), malformed);
+    let client = answered(Vec::new());
+    assert_eq!(client.ancestors(&hash(5), 9, 3), Ok(Some(Vec::new())));
+    assert_eq!(client.ancestors(&hash(5), 0, 0), Ok(Some(Vec::new())));
+    // The most there may be, and what the question takes.
+    let most: Vec<Ancestor> = (0..ANCESTORS_MAX)
+        .map(|n| ancestor((n % 200) as u8))
+        .collect();
+    let client = answered(most.clone());
+    assert_eq!(client.ancestors(&hash(250), 0, u32::MAX), Ok(Some(most)));
+    // `Debug` shows nothing of them.
+    assert!(!format!("{:?}", ancestor(7)).contains('7'));
 }
 
 #[test]

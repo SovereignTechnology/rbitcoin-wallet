@@ -64,8 +64,9 @@ calls answer -18 from then on (LA-206). The other wallets go on.
 ### 1.6 What a wallet is told of the chain
 
 `rbw_walletd::Follower` takes the place of Core's validation interface. It keeps one cursor, the wallet's own last block, and
-a pass goes from there to the node's best block: the way by headers, the blocks in full, then the mempool's list against the
-list of the pass before. A pass counts when the best block is the same at its end. What changed is told in Core's order:
+a pass goes from there to the node's best block: the way as the best block's ancestors, which `rbw-chain` answers for every
+wallet from the chain it has walked, or by headers back to a block the wallet has; the blocks in full; then the mempool's list
+against the list of the pass before. A pass counts when the best block is the same at its end. What changed is told in Core's order:
 blocks that went, transactions that a block contradicts, what came into the mempool (parents first), what left it, blocks
 that came, the tip (CC-205). A thread makes a pass at each new tip and every two seconds; every call of Core's that waits for
 the queue (`BlockUntilSyncedToCurrentChain`) makes one of its own, or shares one that began after it came.

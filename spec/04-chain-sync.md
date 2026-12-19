@@ -82,8 +82,15 @@ for what is applied to the wallet.
 As built at step S21 of `docs/m0-plan.md`, `rbw-chain` is a process of the launcher's (`07` LA-218) that follows the
 node's tip with the walk of §4.2, reports tips and warnings to the launcher for its notify hooks (`07` LA-124), keeps a
 64 MiB cache of raw blocks in memory, and answers the questions of `rbw-util` (CS-085). Step W4 of `docs/m1-plan.md`
-added those of the wallet processes (CS-086). Filters are not built yet, and neither are a cache of the mempool's
-transactions and a batch of the barriers of several wallets: the node is asked each time.
+added those of the wallet processes (CS-086). The header chain it has walked (CS-005) is a table by height from the
+genesis block on, as far as somebody asked, of each block's hash and greatest time. It is read in batches of hashes and
+raw headers, and a header is taken in only when its bytes name the table's last block as its parent, so each block in it
+has its true ancestors below it; the last 2016 are found by hash. A wallet process asks the way to the node's best block
+as that block's ancestors from its own last block on, and `rbw-chain` answers from the table: the wallets of a barrier
+cost the node one walk, and a block that several of them ask for at once is read once. What the table says of a block
+is true of it after the block has left the active chain: its ancestors and its greatest time never change. Filters
+are not built yet, and neither are a cache of the mempool's transactions and a batch of the barriers of several
+wallets: each wallet asks the node for the best block and the mempool's list itself.
 
 ## 3. State
 
@@ -453,7 +460,8 @@ tip (`04a` synchronisation section names the function and the RPCs that call it)
 - **CS-086** A wallet process may ask what `rbw-util` may (CS-085), and beyond it, from a closed list that no other
   process has: how far the node is (its heights, its initial block download, its prune height); the greatest time
   among a block and its ancestors, and the first block of the active chain with at least a time and a height (`04a`
-  CC-103); up to 1000 mempool entries; a mempool
+  CC-103); the ancestors of a block from a height on, up to 1000, each with that greatest time, which `rbw-chain`
+  answers from the chain it has walked (CS-005); up to 1000 mempool entries; a mempool
   cluster; the mempool's spenders of up to 1000 outputs; the node's policy values; a fee estimate; to have a transaction
   sent; and to wait until the tip is another than one it names. The wait is a hint to look and no answer. What is
   sent to the node is never sent twice (`01` TR-103). The node's reason for a refusal is passed on, which is what

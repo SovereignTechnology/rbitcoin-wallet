@@ -5,6 +5,7 @@
 
 mod common;
 
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
@@ -17,6 +18,7 @@ use rbw_ipc::{
     BUILD_IDENTITY, CHILD_FRAME_LIMIT, Chain, ChainConfig, Hello, Message, MessageReader, NodeLink,
     PROTOCOL_VERSION, RecvError, Role, write_message, write_worker_link,
 };
+use rbw_json::Value;
 use rbw_testkit::Answer;
 
 use common::{GENESIS, GENESIS_COINBASE, Node, PATIENCE, hash};
@@ -603,5 +605,199 @@ fn the_greatest_times() {
     assert_eq!(max_time(&branch[29]), Some(time(&branch[29])));
     // Nothing is known of what the node does not know.
     assert_eq!(max_time(&"ab".repeat(32)), None);
+    process.stop();
+}
+
+/// Waits until the watcher waits for the next block and has asked nothing for a while, and forgets what was asked until
+/// then. Until the next block it asks only `waitforblockheight`, `getblockchaininfo` and `getbestblockhash`.
+fn settle(node: &Node) {
+    let start = Instant::now();
+    let mut waits = false;
+    loop {
+        std::thread::sleep(Duration::from_millis(50));
+        let taken = node.fake.take_requests();
+        if waits && taken.is_empty() {
+            return;
+        }
+        waits |= taken
+            .iter()
+            .any(|request| request.method.as_deref() == Some("waitforblockheight"));
+        assert!(start.elapsed() < PATIENCE, "the watcher does not settle");
+    }
+}
+
+/// What was asked of the node about blocks since the last look: each call of a batch on its own, the raw headers apart
+/// from the others, and how many batches. Not what the watcher asks while it waits.
+fn cost(node: &Node) -> BTreeMap<String, usize> {
+    let name = |method: &str, params: &Value| {
+        if method == "getblockheader" && params.at(1).is_false() {
+            "getblockheader raw".to_owned()
+        } else {
+            method.to_owned()
+        }
+    };
+    let mut names = Vec::new();
+    for request in node.fake.take_requests() {
+        match &request.method {
+            Some(method) => {
+                let params = request
+                    .params
+                    .as_ref()
+                    .map(|params| Value::read(params).unwrap());
+                names.push(name(method, &params.unwrap_or_else(Value::array)));
+            }
+            None => {
+                let batch = Value::read(&request.body).unwrap();
+                for call in batch.get_values().unwrap() {
+                    let method = call.find_value("method").get_str().unwrap();
+                    names.push(name(method, call.find_value("params")));
+                }
+                names.push("batch".to_owned());
+            }
+        }
+    }
+    let mut cost = BTreeMap::new();
+    for name in names {
+        if ![
+            "getbestblockhash",
+            "getblockchaininfo",
+            "waitforblockheight",
+        ]
+        .contains(&name.as_str())
+        {
+            *cost.entry(name).or_default() += 1;
+        }
+    }
+    cost
+}
+
+/// What a wallet process asks to go from its last block to the node's best, as `rbw-walletd` asks it: the best block, the
+/// way to it from the chain the process has walked, and the blocks.
+fn catch_up(wallet: &ChainClient, mut last: BlockHash, mut height: u32) {
+    loop {
+        let best = wallet.best_hash().unwrap();
+        if best == last {
+            return;
+        }
+        let ancestors = wallet.ancestors(&best, height, 7).unwrap().unwrap();
+        assert_eq!(ancestors[0].hash, last);
+        for ancestor in &ancestors[1..] {
+            let block = wallet.raw_block(&ancestor.hash).unwrap();
+            assert_eq!(block.prev(), last);
+            last = ancestor.hash;
+            height += 1;
+        }
+    }
+}
+
+/// Wallets that follow the same blocks cost the node what one does (`spec/04` CS-005, CS-008): each block is read once,
+/// and so is the way to it. Only the best block is asked for by each of them.
+#[test]
+fn several_wallets_cost_the_node_as_one() {
+    let node = Node::with_blocks(10);
+    let mut process = Process::of(&node);
+    let wallets: Vec<ChainClient> = (0..6).map(|_| process.asker(Role::Wallet)).collect();
+    until(&Ok(10), || wallets[0].state().map(|state| state.blocks));
+    // The watcher has found the tip, which is no news, and waits for the next block.
+    settle(&node);
+    let mut costs = Vec::new();
+    // The first time the process walks the chain from the genesis block on.
+    for wallets in [&wallets[..1], &wallets[..1], &wallets[..], &wallets[..3]] {
+        let (last, height) = (hash(&node.chain.tip()), node.chain.lock().active.len() - 1);
+        let mined = node.chain.mine(20);
+        for _ in &mined {
+            assert!(matches!(process.next(), Message::ChainTip { .. }));
+        }
+        settle(&node);
+        std::thread::scope(|scope| {
+            for wallet in wallets {
+                scope.spawn(move || catch_up(wallet, last, u32::try_from(height).unwrap()));
+            }
+        });
+        costs.push(cost(&node));
+    }
+    // Twenty blocks, and the way to them: the best block's header, then their hashes and raw headers, in a batch each.
+    let one = BTreeMap::from([
+        ("batch".to_owned(), 2),
+        ("getblock".to_owned(), 20),
+        ("getblockhash".to_owned(), 20),
+        ("getblockheader".to_owned(), 1),
+        ("getblockheader raw".to_owned(), 20),
+    ]);
+    assert_eq!(costs[1], one, "one wallet");
+    assert_eq!(costs[2], one, "six wallets");
+    assert_eq!(costs[3], one, "three wallets");
+    process.stop();
+}
+
+/// A block's ancestors, from the chain the process has walked: what is above a block, a reorganization in the middle of
+/// the walk, a block that left the chain, a tip that goes down, and a block the node does not know.
+#[test]
+fn the_ancestors_of_a_block() {
+    let node = Node::with_blocks(30);
+    let mut process = Process::of(&node);
+    let wallet = process.asker(Role::Wallet);
+    until(&Ok(30), || wallet.state().map(|state| state.blocks));
+    let ancestors = |block: &str, from, count| -> Option<Vec<String>> {
+        let list = wallet.ancestors(&hash(block), from, count).unwrap()?;
+        Some(list.iter().map(|ancestor| ancestor.hash.to_hex()).collect())
+    };
+    let active = |heights: std::ops::RangeInclusive<usize>| -> Vec<String> {
+        heights.map(|height| node.chain.at(height)).collect()
+    };
+    let tip = node.chain.tip();
+    // A block is its own ancestor at its height, and nothing above it is.
+    assert_eq!(ancestors(&tip, 28, 7), Some(active(28..=30)));
+    assert_eq!(ancestors(&tip, 31, 7), Some(Vec::new()));
+    assert_eq!(ancestors(&tip, 0, 2), Some(active(0..=1)));
+    assert_eq!(ancestors(&tip, 5, 0), Some(Vec::new()));
+    assert_eq!(ancestors(&node.chain.at(10), 4, 7), Some(active(4..=10)));
+    // With their greatest times: a second more for each block.
+    let all = wallet.ancestors(&hash(&tip), 0, 1000).unwrap().unwrap();
+    assert_eq!(all.len(), 31);
+    for (height, ancestor) in all.iter().enumerate() {
+        let block = node.chain.at(height);
+        assert_eq!(ancestor.max_time, i64::from(node.chain.block(&block).time));
+    }
+    // What the process has walked costs the node nothing.
+    settle(&node);
+    assert_eq!(ancestors(&node.chain.at(17), 12, 7), Some(active(12..=17)));
+    assert_eq!(ancestors(&tip, 25, 7), Some(active(25..=30)));
+    assert_eq!(cost(&node), BTreeMap::new());
+
+    // Ten blocks more, and another branch from 35 on while they are walked: between their hashes and their headers.
+    let old = node.chain.mine(10);
+    for _ in &old {
+        assert!(matches!(process.next(), Message::ChainTip { .. }));
+    }
+    settle(&node);
+    let branch = node.chain.branch(&node.chain.at(35), 10, 7);
+    let tip = branch.last().unwrap().clone();
+    let moved = tip.clone();
+    node.chain
+        .before("getblockheader", 2, move |chain| chain.activate(&moved));
+    // What is said of the old tip is of its chain, or nothing; never of the other branch.
+    let of_old = ancestors(&old[9], 30, 11);
+    assert!(
+        of_old.is_none() || of_old == Some([active(30..=30), old.clone()].concat()),
+        "{of_old:?}"
+    );
+    // The new tip's are its own, and so are those of a block of the branch, after the process has read on.
+    let new = [active(30..=35), branch.clone()].concat();
+    assert_eq!(ancestors(&tip, 30, 16), Some(new.clone()));
+    assert_eq!(ancestors(&branch[3], 33, 16), Some(new[3..10].to_vec()));
+    // The old tip is no longer of the active chain, and the process now holds what is.
+    assert_eq!(ancestors(&old[9], 30, 11), None);
+    assert_eq!(ancestors(&old[5], 31, 9), None);
+    // Below the branch the chains are one.
+    assert_eq!(ancestors(&old[2], 31, 9), Some(old[..3].to_vec()));
+    assert_eq!(ancestors(&old[0], 31, 5), Some(vec![old[0].clone()]));
+
+    // A tip that goes down: what is said of a block of the branch does not change.
+    node.chain.activate(&branch[1]);
+    assert_eq!(ancestors(&branch[1], 30, 16), Some(new[..8].to_vec()));
+    assert_eq!(ancestors(&tip, 44, 2), Some(new[14..].to_vec()));
+    // A block the node does not know.
+    assert_eq!(ancestors(&"ab".repeat(32), 0, 7), None);
     process.stop();
 }

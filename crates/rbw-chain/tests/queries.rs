@@ -225,6 +225,51 @@ fn a_block_that_is_not_the_one_asked_for() {
     assert_eq!(chain.cached_bytes(), 0);
 }
 
+/// A block that several ask for at once is read once (`spec/04` CS-008). One that does not come is no block for those who
+/// waited for it: the next of them reads it.
+#[test]
+fn a_block_is_read_once_for_all_who_want_it() {
+    let node = Node::with_blocks(2);
+    let chain = node.connect();
+    let read_by_four = |block| {
+        std::thread::scope(|scope| {
+            let readers: Vec<_> = (0..4)
+                .map(|_| scope.spawn(|| chain.raw_block(&block, bulk()).map(|raw| *raw.hash())))
+                .collect();
+            let mut read: Vec<_> = readers
+                .into_iter()
+                .map(|reader| reader.join().unwrap())
+                .collect();
+            read.sort_by_key(Result::is_ok);
+            read
+        })
+    };
+    let slow = || std::thread::sleep(Duration::from_millis(300));
+    let tip = hash(&node.chain.tip());
+    node.chain.before("getblock", 1, move |_| slow());
+    assert_eq!(read_by_four(tip), vec![Ok(tip); 4]);
+    assert_eq!(node.asked("getblock"), 1);
+
+    let parent = hash(&node.chain.at(1));
+    node.chain
+        .lock()
+        .refused
+        .insert(parent.to_hex(), (-1, "Block not available (pruned data)"));
+    node.chain.before("getblock", 1, move |_| slow());
+    node.chain
+        .before("getblock", 2, |chain| chain.lock().refused.clear());
+    assert_eq!(
+        read_by_four(parent),
+        [
+            Err(ChainError::BlockPruned),
+            Ok(parent),
+            Ok(parent),
+            Ok(parent)
+        ]
+    );
+    assert_eq!(node.asked("getblock"), 3);
+}
+
 #[test]
 fn coins() {
     let node = Node::with_blocks(1);

@@ -4,7 +4,8 @@
 //!
 //! * [`run`]: the process. It answers the questions of [`rbw_chainlink`] from the node and tells the launcher about
 //!   tips and warnings.
-//! * [`Chain`]: queries over a [`rbw_nodelink::NodeLink`], and a cache of raw blocks by bytes.
+//! * [`Chain`]: queries over a [`rbw_nodelink::NodeLink`], and a cache of raw blocks by bytes, each read once whoever
+//!   asks for it meanwhile.
 //! * [`Follower`]: the recent chain and the walk that keeps it at the node's tip (`spec/04` section 4.2).
 //! * [`Watcher`]: the loop over both, and the tip and warning events of the launcher's notify hooks (D19).
 //!
@@ -34,7 +35,7 @@ mod network;
 mod process;
 mod query;
 mod source;
-mod times;
+mod walked;
 mod watch;
 
 pub use error::ChainError;

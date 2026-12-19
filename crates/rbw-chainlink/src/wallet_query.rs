@@ -4,7 +4,7 @@ use crate::block::RawTransaction;
 use crate::hash::{BlockHash, OutPoint, Txid};
 use crate::query::{COINS_MAX, txids};
 use crate::tx::txid_of;
-use crate::wallet::ENTRIES_MAX;
+use crate::wallet::{ANCESTORS_MAX, ENTRIES_MAX};
 use crate::wire::{Reader, put_hash, put_out_point, put_txid};
 
 /// A question that only a wallet process asks.
@@ -19,6 +19,11 @@ pub(crate) enum WalletQuery {
     FirstAtLeast {
         min_time: i64,
         min_height: u32,
+    },
+    Ancestors {
+        block: BlockHash,
+        from: u32,
+        count: u32,
     },
     MempoolEntries(Vec<Txid>),
     MempoolCluster(Txid),
@@ -41,6 +46,7 @@ impl WalletQuery {
             Self::State => "state",
             Self::MaxTime(_) => "max_time",
             Self::FirstAtLeast { .. } => "first_at_least",
+            Self::Ancestors { .. } => "ancestors",
             Self::MempoolEntries(_) => "mempool_entries",
             Self::MempoolCluster(_) => "mempool_cluster",
             Self::Spenders(_) => "spenders",
@@ -65,6 +71,11 @@ impl WalletQuery {
             } => {
                 out.extend_from_slice(&min_time.to_be_bytes());
                 out.extend_from_slice(&min_height.to_be_bytes());
+            }
+            Self::Ancestors { block, from, count } => {
+                put_hash(&mut out, block);
+                out.extend_from_slice(&from.to_be_bytes());
+                out.extend_from_slice(&count.to_be_bytes());
             }
             Self::MempoolEntries(txids) => {
                 for txid in txids {
@@ -109,6 +120,15 @@ impl WalletQuery {
                 min_time: reader.i64()?,
                 min_height: reader.u32()?,
             },
+            b"ancestors" => {
+                let block = reader.block_hash()?;
+                let from = reader.u32()?;
+                let count = reader.u32()?;
+                if count > ANCESTORS_MAX {
+                    return None;
+                }
+                Self::Ancestors { block, from, count }
+            }
             b"mempool_entries" => Self::MempoolEntries(txids(&mut reader, ENTRIES_MAX)?),
             b"mempool_cluster" => Self::MempoolCluster(reader.txid()?),
             b"spenders" => {
@@ -150,7 +170,7 @@ mod tests {
     use crate::hash::{BlockHash, OutPoint, Txid};
     use crate::query::{COINS_MAX, Query};
     use crate::tx::txid_of;
-    use crate::wallet::ENTRIES_MAX;
+    use crate::wallet::{ANCESTORS_MAX, ENTRIES_MAX};
 
     /// The coinbase of block 0 (`core:src/kernel/chainparams.cpp:37-68`).
     const COINBASE: &str = concat!(
@@ -193,6 +213,16 @@ mod tests {
                 min_time: -7200,
                 min_height: 3,
             },
+            WalletQuery::Ancestors {
+                block: BlockHash::from_bytes([4; 32]),
+                from: u32::MAX,
+                count: ANCESTORS_MAX,
+            },
+            WalletQuery::Ancestors {
+                block: BlockHash::from_bytes([5; 32]),
+                from: 0,
+                count: 0,
+            },
             WalletQuery::MempoolEntries(txids(2)),
             WalletQuery::MempoolEntries(txids(ENTRIES_MAX)),
             WalletQuery::MempoolCluster(Txid::from_bytes([3; 32])),
@@ -231,6 +261,13 @@ mod tests {
             // None of them is a question, and it is cheap to answer.
             assert!(WalletQuery::read(name, b"").is_some());
         }
+        let many = [
+            &[4; 32][..],
+            &0u32.to_be_bytes(),
+            &(ANCESTORS_MAX + 1).to_be_bytes(),
+        ]
+        .concat();
+        assert_eq!(WalletQuery::read(b"ancestors", &many), None);
         assert_eq!(WalletQuery::read(b"best_hash", b""), None);
         assert_eq!(WalletQuery::read(b"", b""), None);
         assert_eq!(WalletQuery::read(b"broadcast", b"\x01"), None);

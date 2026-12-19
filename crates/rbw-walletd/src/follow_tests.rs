@@ -191,6 +191,62 @@ fn a_wallet_far_behind_is_told_every_block_once() {
     assert_eq!(connected, (4..24).map(Connected).collect::<Vec<_>>());
     assert_eq!(events.last(), Some(&Tip));
     assert_eq!(stage.node.asked("raw_block"), 20);
+    // The way is asked of `rbw-chain` as the best block's ancestors, six blocks at a time, with their times: it answers
+    // that from the chain it has walked, for every wallet (CS-005, CS-008).
+    assert_eq!(stage.node.asked("ancestors"), 4);
+    for question in ["hash_at", "header", "max_time"] {
+        assert_eq!(stage.node.asked(question), 0, "{question}");
+    }
+}
+
+/// A reorganization after the way was asked for and before the blocks are read: the wallet is told the blocks the node had
+/// on its chain when it was asked, then the reorganization, as it would be if the node had moved a moment later.
+#[test]
+fn a_reorganization_after_the_way_was_asked_for() {
+    let stage = Stage::new(3);
+    for _ in 0..8 {
+        stage.node.mine(&[]);
+    }
+    stage.node.once("raw_block", 1, |node| {
+        node.reorganize(6, &[&[] as &[Transaction]; 8]);
+    });
+    let events: Vec<Event> = stage.follow().into_iter().filter(|e| *e != Tip).collect();
+    let expected: Vec<Event> = (4..=9)
+        .map(Connected)
+        .chain((6..=9).rev().map(Disconnected))
+        .chain((6..=13).map(Connected))
+        .collect();
+    assert_eq!(events, expected);
+}
+
+/// A reorganization between the best block and the question about its way: `rbw-chain` has no answer for a block that left
+/// the chain, and the way is found by headers.
+#[test]
+fn a_reorganization_before_the_way_is_asked_for() {
+    let stage = Stage::new(3);
+    for _ in 0..8 {
+        stage.node.mine(&[]);
+    }
+    stage.node.once("ancestors", 1, |node| {
+        node.reorganize(6, &[&[] as &[Transaction]; 8]);
+    });
+    let events: Vec<Event> = stage.follow().into_iter().filter(|e| *e != Tip).collect();
+    assert_eq!(events, (4..=13).map(Connected).collect::<Vec<_>>());
+    assert!(stage.node.asked("header") > 0);
+}
+
+/// Ancestors that do not lead from the wallet's block are not the way: it is found by headers.
+#[test]
+fn ancestors_of_another_chain_are_not_the_way() {
+    let stage = Stage::new(3);
+    stage.node.reorganize(3, &[&[], &[]]);
+    // The wallet's block left the chain: the wallet goes back to the fork, then on.
+    assert_eq!(
+        stage.follow(),
+        [Disconnected(3), Connected(3), Connected(4), Tip]
+    );
+    assert_eq!(stage.node.asked("ancestors"), 1);
+    assert!(stage.node.asked("header") > 0);
 }
 
 #[test]
@@ -563,7 +619,7 @@ fn after_detach_nothing_is_told() {
     thread::scope(|scope| {
         let (entered, is_in) = channel();
         stage.node.hook(move |_, name| {
-            if name == "max_time" {
+            if name == "raw_block" {
                 entered.send(()).unwrap();
             }
         });

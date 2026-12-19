@@ -13,9 +13,9 @@ use crate::source::ChainSource;
 use crate::wallet::WalletChain;
 use crate::wallet_query::WalletQuery;
 use crate::wire::{
-    put_broadcast, put_chain_state, put_coin, put_fee_estimate, put_filters, put_hash, put_header,
-    put_i64, put_mempool, put_mempool_entry, put_option, put_policy, put_transaction, put_txid,
-    put_txids,
+    put_ancestors, put_broadcast, put_chain_state, put_coin, put_fee_estimate, put_filters,
+    put_hash, put_header, put_i64, put_mempool, put_mempool_entry, put_option, put_policy,
+    put_transaction, put_txid, put_txids,
 };
 
 fn no_question() -> QueryError {
@@ -66,6 +66,12 @@ fn wallet_answer(source: &impl WalletChain, query: &WalletQuery) -> Result<Vec<u
         } => {
             let first = source.first_at_least(*min_time, *min_height)?;
             put_option(&mut out, first.as_ref(), put_hash);
+        }
+        WalletQuery::Ancestors { block, from, count } => {
+            let ancestors = source.ancestors(block, *from, *count)?;
+            put_option(&mut out, ancestors.as_ref(), |out, ancestors| {
+                put_ancestors(out, ancestors);
+            });
         }
         WalletQuery::MempoolEntries(txids) => {
             for entry in source.mempool_entries(txids)? {

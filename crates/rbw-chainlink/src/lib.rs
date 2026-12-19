@@ -35,6 +35,7 @@
 //! | `state` | | heights of the tip and of the best header: u32, download, pruned: u8, option of the prune height: u32 |
 //! | `max_time` | hash | option of i64 |
 //! | `first_at_least` | time: i64, height: u32 | option of hash |
+//! | `ancestors` | hash, height: u32, number: u32, at most [`ANCESTORS_MAX`] | option of the list of hashes, each with its greatest time: i64 |
 //! | `mempool_entries` | txids, at most [`ENTRIES_MAX`] | an option of an entry for each |
 //! | `mempool_cluster` | txid | option of the list of txids |
 //! | `spenders` | txid and index: u32, for each output, at most [`COINS_MAX`] | an option of a txid for each |
@@ -80,6 +81,7 @@ pub use server::{serve_queries, serve_wallet_queries};
 pub use source::ChainSource;
 pub use tx::{BlockTransaction, Output, merkle_root, txid_of};
 pub use wallet::{
-    BlockFilter, Broadcast, ChainState, ENTRIES_MAX, FILTERS_MAX, FeeEstimate, Mempool,
-    MempoolEntry, Policy, REASON_MAX, TRANSACTIONS_MAX, WAIT_MAX, WalletChain,
+    ANCESTORS_MAX, Ancestor, BlockFilter, Broadcast, ChainState, ENTRIES_MAX, FILTERS_MAX,
+    FeeEstimate, Mempool, MempoolEntry, Policy, REASON_MAX, TRANSACTIONS_MAX, WAIT_MAX,
+    WalletChain,
 };

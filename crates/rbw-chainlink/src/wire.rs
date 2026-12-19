@@ -6,7 +6,8 @@ use crate::hash::{BlockHash, OutPoint, Txid};
 use crate::header::{HEADER_SIZE, Header};
 use crate::tx::txid_of;
 use crate::wallet::{
-    BlockFilter, Broadcast, ChainState, FeeEstimate, Mempool, MempoolEntry, Policy, REASON_MAX,
+    Ancestor, BlockFilter, Broadcast, ChainState, FeeEstimate, Mempool, MempoolEntry, Policy,
+    REASON_MAX,
 };
 
 /// What is left of some bytes. `None` ends the reading.
@@ -196,6 +197,15 @@ impl<'a> Reader<'a> {
         })
     }
 
+    pub(crate) fn ancestors(&mut self) -> Option<Vec<Ancestor>> {
+        self.list(|reader| {
+            Some(Ancestor {
+                hash: reader.block_hash()?,
+                max_time: reader.i64()?,
+            })
+        })
+    }
+
     pub(crate) fn fee_estimate(&mut self) -> Option<FeeEstimate> {
         Some(FeeEstimate {
             rate: self.option(Self::i64)?,
@@ -313,6 +323,15 @@ pub(crate) fn put_filters(out: &mut Vec<u8>, filters: &[BlockFilter]) {
         put_option(out, row.filter.as_ref(), |out, filter| {
             put_bytes(out, filter.bytes());
         });
+    }
+}
+
+pub(crate) fn put_ancestors(out: &mut Vec<u8>, ancestors: &[Ancestor]) {
+    // At most `ANCESTORS_MAX`.
+    put_u32(out, &u32::try_from(ancestors.len()).unwrap_or(u32::MAX));
+    for ancestor in ancestors {
+        put_hash(out, &ancestor.hash);
+        put_i64(out, &ancestor.max_time);
     }
 }
 

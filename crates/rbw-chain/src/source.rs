@@ -6,26 +6,30 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use rbw_chainlink::{
-    BlockFilter, BlockHash, Broadcast, ChainSource, ChainState, Coin, FeeEstimate, Header, Mempool,
-    MempoolEntry, OutPoint, Policy, QueryError, RawBlock, RawTransaction, Txid, WAIT_MAX,
-    WalletChain,
+    Ancestor, BlockFilter, BlockHash, Broadcast, ChainSource, ChainState, Coin, FeeEstimate,
+    Header, Mempool, MempoolEntry, OutPoint, Policy, QueryError, RawBlock, RawTransaction, Txid,
+    WAIT_MAX, WalletChain,
 };
 use rbw_nodelink::{LinkError, Urgency};
 
 use crate::error::ChainError;
 use crate::network::Network;
 use crate::query::Chain;
-use crate::times::Times;
+use crate::walked::Walked;
 
 /// The chain as the processes without a network see it. Nothing is answered before the node is known to be of the
 /// right network (`spec/04` CS-002): by the watcher, or by the first question that comes before it has looked.
+///
+/// The chain it has walked is one for all who ask, and so is the cache of raw blocks ([`Chain::raw_block`]): what several
+/// wallets ask of the same blocks costs the node what one wallet's questions do (`spec/04` CS-005, CS-008). Who reads
+/// further on in the walked chain holds it meanwhile, and the others wait for what it reads.
 pub(crate) struct Questions {
     chain: Chain,
     network: Network,
     verified: AtomicBool,
     board: Mutex<Board>,
     changed: Condvar,
-    times: Mutex<Times>,
+    walked: Mutex<Walked>,
 }
 
 /// What those see who wait for a tip.
@@ -72,7 +76,7 @@ impl Questions {
             verified: AtomicBool::new(false),
             board: Mutex::default(),
             changed: Condvar::new(),
-            times: Mutex::default(),
+            walked: Mutex::default(),
         }
     }
 
@@ -187,7 +191,18 @@ impl WalletChain for Questions {
     }
 
     fn max_time(&self, hash: &BlockHash) -> Result<Option<i64>, QueryError> {
-        self.ask(|chain, urgency| lock(&self.times).max_time(chain, hash, urgency))
+        self.ask(|chain, urgency| {
+            if let Some(time) = lock(&self.walked).known_max_time(hash) {
+                return Ok(Some(time));
+            }
+            // Asked without the walked chain held: a block deep down, which a rescan asks about, is no other's.
+            let Some(header) = chain.header(hash, urgency)? else {
+                return Ok(None);
+            };
+            lock(&self.walked)
+                .max_time(chain, header, urgency)
+                .map(Some)
+        })
     }
 
     fn first_at_least(
@@ -196,8 +211,17 @@ impl WalletChain for Questions {
         min_height: u32,
     ) -> Result<Option<BlockHash>, QueryError> {
         self.ask(|chain, urgency| {
-            lock(&self.times).first_at_least(chain, min_time, min_height, urgency)
+            lock(&self.walked).first_at_least(chain, min_time, min_height, urgency)
         })
+    }
+
+    fn ancestors(
+        &self,
+        block: &BlockHash,
+        from: u32,
+        count: u32,
+    ) -> Result<Option<Vec<Ancestor>>, QueryError> {
+        self.ask(|chain, urgency| lock(&self.walked).ancestors(chain, block, from, count, urgency))
     }
 
     fn mempool_entries(&self, txids: &[Txid]) -> Result<Vec<Option<MempoolEntry>>, QueryError> {

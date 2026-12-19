@@ -14,6 +14,11 @@
 //! between, the mempool's list and what is new in it, and only then tells the wallet. What it read is of one tip: the best
 //! block is asked for again after the list (CS-060 step 4).
 //!
+//! The way to the best block is asked of `rbw-chain` as the best block's ancestors from the wallet's last block on, which it
+//! answers for every wallet from the chain it has walked (`spec/04` CS-005, CS-008). An answer of that kind is of the block
+//! asked about and never changes. When the wallet's last block is not among them, or `rbw-chain` cannot say, the way is
+//! found by headers, back from the best block to a block the wallet has.
+//!
 //! # The mempool
 //!
 //! The txids of the last list are kept. Of the transactions themselves those are kept which the wallet has something to do
@@ -211,6 +216,9 @@ struct Block {
     transactions: Vec<(Txid, Transaction)>,
 }
 
+/// Blocks to read, oldest first, each with its greatest time when that is known.
+type Path = Vec<(BlockHash, Option<i64>)>;
+
 /// The way from the wallet's last block to the node's best.
 struct Step {
     /// Newest first.
@@ -218,8 +226,8 @@ struct Step {
     /// The block below what follows, and its height.
     fork: BlockHash,
     fork_height: i32,
-    /// Oldest first. Not all of them, if they are many.
-    path: Vec<BlockHash>,
+    /// Not all of them, if they are many.
+    path: Path,
     /// The end of the path is the best block.
     reaches: bool,
 }
@@ -426,7 +434,7 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
         height: i32,
     ) -> Result<Option<Step>, FollowError> {
         let best_hash = convert::block_hash(best);
-        let straight = |path: Vec<BlockHash>, reaches: bool| Step {
+        let straight = |path: Path, reaches: bool| Step {
             gone: Vec::new(),
             fork: last,
             fork_height: height,
@@ -435,6 +443,9 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
         };
         if best_hash == last {
             return Ok(Some(straight(Vec::new(), true)));
+        }
+        if let Some((path, reaches)) = self.ahead(best, last, height)? {
+            return Ok(Some(straight(path, reaches)));
         }
         let Some(tip) = self.chain.header(best)? else {
             return Ok(None);
@@ -445,7 +456,7 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
             ));
         }
         if tip.prev.as_ref().map(convert::block_hash) == Some(last) {
-            return Ok(Some(straight(vec![best_hash], true)));
+            return Ok(Some(straight(vec![(best_hash, None)], true)));
         }
         let (Some(tip_height), Ok(from)) = (tip.height, u32::try_from(height)) else {
             return Ok(None);
@@ -460,15 +471,54 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
                 let Some(hash) = self.chain.hash_at(at)? else {
                     return Ok(None);
                 };
-                path.push(convert::block_hash(&hash));
+                path.push((convert::block_hash(&hash), None));
             }
             let reaches = end == tip_height;
-            if reaches && path.last() != Some(&best_hash) {
+            if reaches && path.last().map(|(hash, _)| hash) != Some(&best_hash) {
                 return Ok(None);
             }
             return Ok(Some(straight(path, reaches)));
         }
         self.reorganized(&tip, tip_height, last, height)
+    }
+
+    /// The way when the wallet's last block is an ancestor of the best one, as `rbw-chain` has walked the chain: the next
+    /// blocks of the best one's chain, and whether the best one is among them. `None` when it is not so, or `rbw-chain`
+    /// cannot say.
+    ///
+    /// The answer is of `best` and holds whatever the chain does meanwhile. A reorganization since `best` was read is
+    /// the next pass's: this one reads blocks that the node has had on its chain, each the child of the one before
+    /// (CS-021 in [`Follower::blocks`]), and comes to its end only at a best block that the node named.
+    fn ahead(
+        &self,
+        best: &link::BlockHash,
+        last: BlockHash,
+        height: i32,
+    ) -> Result<Option<(Path, bool)>, FollowError> {
+        let Ok(from) = u32::try_from(height) else {
+            return Ok(None);
+        };
+        let Some(ancestors) = self.chain.ancestors(best, from, BLOCKS_AT_ONCE + 1)? else {
+            return Ok(None);
+        };
+        let mut ancestors = ancestors.into_iter();
+        if ancestors
+            .next()
+            .map(|first| convert::block_hash(&first.hash))
+            != Some(last)
+        {
+            return Ok(None);
+        }
+        let path: Path = ancestors
+            .map(|ancestor| (convert::block_hash(&ancestor.hash), Some(ancestor.max_time)))
+            .collect();
+        // The best block is above the wallet's last one, so the way is not empty; an answer that says otherwise is not
+        // taken.
+        let Some((end, _)) = path.last() else {
+            return Ok(None);
+        };
+        let reaches = *end == convert::block_hash(best);
+        Ok(Some((path, reaches)))
     }
 
     /// The way over the last common block.
@@ -539,7 +589,7 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
             gone,
             fork: theirs,
             fork_height: their_height,
-            path: path.into(),
+            path: path.into_iter().map(|hash| (hash, None)).collect(),
             reaches,
         }))
     }
@@ -548,7 +598,7 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
     fn blocks(&self, step: &Step) -> Result<Option<Vec<Block>>, FollowError> {
         let mut blocks = Vec::with_capacity(step.path.len());
         let (mut prev, mut height) = (step.fork, step.fork_height);
-        for hash in &step.path {
+        for (hash, max_time) in &step.path {
             self.go_on()?;
             let raw = match self.chain.raw_block(&convert::to_link(hash)) {
                 Err(QueryError::BlockUnknown) => return Ok(None),
@@ -563,8 +613,12 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
             if convert::block_hash(&raw.prev()) != prev {
                 return Ok(None);
             }
-            let Some(max_time) = self.chain.max_time(&convert::to_link(hash))? else {
-                return Ok(None);
+            let max_time = match max_time {
+                Some(max_time) => *max_time,
+                None => match self.chain.max_time(&convert::to_link(hash))? {
+                    Some(max_time) => max_time,
+                    None => return Ok(None),
+                },
             };
             height = height.saturating_add(1);
             blocks.push(Block {

@@ -5,9 +5,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use rbw_chainlink::{
-    BasicFilter, BlockFilter, BlockHash, Broadcast, ChainSource, ChainState, Coin, FeeEstimate,
-    Header, Mempool, MempoolEntry, OutPoint, Policy, QueryError, RawBlock, RawTransaction, Txid,
-    WalletChain, merkle_root, pow_ok, sha256d, txid_of,
+    Ancestor, BasicFilter, BlockFilter, BlockHash, Broadcast, ChainSource, ChainState, Coin,
+    FeeEstimate, Header, Mempool, MempoolEntry, OutPoint, Policy, QueryError, RawBlock,
+    RawTransaction, Txid, WalletChain, merkle_root, pow_ok, sha256d, txid_of,
 };
 use rbw_keys::serialize::{Sink, write_compact_size};
 use rbw_keys::{Transaction, TxIn, TxOut};
@@ -586,6 +586,37 @@ impl WalletChain for PlayedNode {
             .skip(min_height as usize)
             .find(|hash| inner.max_time(hash).is_some_and(|time| time >= min_time))
             .copied())
+    }
+
+    /// As `rbw-chain` answers it: of a block of the active chain alone.
+    fn ancestors(
+        &self,
+        block: &BlockHash,
+        from: u32,
+        count: u32,
+    ) -> Result<Option<Vec<Ancestor>>, QueryError> {
+        assert!(count <= rbw_chainlink::ANCESTORS_MAX);
+        let inner = self.ask("ancestors")?;
+        if inner.known(block).is_none() || !inner.is_active(block) {
+            return Ok(None);
+        }
+        let mut ancestors = Vec::new();
+        let mut at = Some(*block);
+        while let Some(hash) = at {
+            let of = &inner.blocks[&hash];
+            if of.height < from {
+                break;
+            }
+            if of.height - from < count {
+                ancestors.push(Ancestor {
+                    hash,
+                    max_time: inner.max_time(&hash).unwrap(),
+                });
+            }
+            at = of.prev;
+        }
+        ancestors.reverse();
+        Ok(Some(ancestors))
     }
 
     fn mempool_entries(&self, txids: &[Txid]) -> Result<Vec<Option<MempoolEntry>>, QueryError> {

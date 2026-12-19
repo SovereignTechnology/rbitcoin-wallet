@@ -20,8 +20,26 @@ pub const ENTRIES_MAX: usize = 1000;
 /// inputs spend, so that a full block's is at most about 300 kB and as a rule a tenth of that.
 pub const FILTERS_MAX: u32 = 50;
 
+/// How many ancestors one question may ask for: 1000 hashes and times are some 40 kB.
+pub const ANCESTORS_MAX: u32 = 1000;
+
 /// The longest wait of [`WalletChain::wait_for_tip`]. A longer one is cut to it.
 pub const WAIT_MAX: Duration = Duration::from_secs(60);
+
+/// An ancestor of a block, as [`WalletChain::ancestors`] gives it. `Debug` shows nothing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Ancestor {
+    /// Its hash.
+    pub hash: BlockHash,
+    /// The greatest time among it and its ancestors ([`WalletChain::max_time`]).
+    pub max_time: i64,
+}
+
+impl fmt::Debug for Ancestor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Ancestor").finish_non_exhaustive()
+    }
+}
 
 /// How far the node is. Its members are read one after another: they can be of two tips.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -185,6 +203,21 @@ pub trait WalletChain: ChainSource {
         min_time: i64,
         min_height: u32,
     ) -> Result<Option<BlockHash>, QueryError>;
+
+    /// The ancestors of a block at the heights from `from` on, oldest first, as Core's `CBlockIndex::GetAncestor` has
+    /// them, each with its [`WalletChain::max_time`]: at most `count`, and [`ANCESTORS_MAX`], and none above the block,
+    /// which is its own ancestor at its height. None at all when `from` is above it.
+    ///
+    /// A block's ancestors never change, whatever the chain does, so `rbw-chain` answers this from the chain it has walked
+    /// (`spec/04` CS-005), also for a block that has left the node's active chain since it was walked. `None` when that
+    /// chain does not hold the block after it has been read on as far as the node's active chain has the block: the node
+    /// does not know it, the block is not on the node's active chain, or that chain changed while it was being read.
+    fn ancestors(
+        &self,
+        block: &BlockHash,
+        from: u32,
+        count: u32,
+    ) -> Result<Option<Vec<Ancestor>>, QueryError>;
 
     /// The mempool's entries among these, at most [`ENTRIES_MAX`] of them, each in its place.
     fn mempool_entries(&self, txids: &[Txid]) -> Result<Vec<Option<MempoolEntry>>, QueryError>;

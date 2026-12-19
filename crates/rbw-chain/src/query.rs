@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::ops::Range;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use rbw_chainlink::{
@@ -83,7 +83,32 @@ pub struct Tip {
 #[derive(Clone)]
 pub struct Chain {
     link: NodeLink,
-    cache: Arc<Mutex<BlockCache>>,
+    blocks: Arc<Blocks>,
+}
+
+/// The cache of raw blocks, and the word that a block that was being read is there, or is not.
+struct Blocks {
+    cache: Mutex<BlockCache>,
+    fetched: Condvar,
+}
+
+/// A block that is being read from the node. Whether or not it comes, the others that want it are told.
+struct Fetching<'a> {
+    blocks: &'a Blocks,
+    hash: BlockHash,
+}
+
+impl Drop for Fetching<'_> {
+    fn drop(&mut self) {
+        let mut cache = self
+            .blocks
+            .cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        cache.fetching.remove(&self.hash);
+        drop(cache);
+        self.blocks.fetched.notify_all();
+    }
 }
 
 impl fmt::Debug for Chain {
@@ -321,7 +346,10 @@ impl Chain {
     pub fn with_cache_limit(link: NodeLink, limit: usize) -> Self {
         Self {
             link,
-            cache: Arc::new(Mutex::new(BlockCache::new(limit))),
+            blocks: Arc::new(Blocks {
+                cache: Mutex::new(BlockCache::new(limit)),
+                fetched: Condvar::new(),
+            }),
         }
     }
 
@@ -331,7 +359,10 @@ impl Chain {
     }
 
     fn cache(&self) -> MutexGuard<'_, BlockCache> {
-        self.cache.lock().unwrap_or_else(PoisonError::into_inner)
+        self.blocks
+            .cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// How many bytes the cache of raw blocks holds.
@@ -439,16 +470,37 @@ impl Chain {
 
     /// A whole block (`getblock` with verbosity 0), from the cache or from the node. Its header hashes to
     /// `hash`; whether it follows another block is the caller's to check ([`RawBlock::prev`], CS-021).
+    ///
+    /// A block is read once, whoever asks for it while it is being read: they wait for it, and if it does not come,
+    /// one of them reads it (`spec/04` CS-008).
     pub fn raw_block(&self, hash: &BlockHash, urgency: Urgency) -> Result<RawBlock, ChainError> {
         const METHOD: &str = "getblock";
-        if let Some(block) = self.cache().get(hash) {
-            return Ok(block);
+        let mut cache = self.cache();
+        loop {
+            if let Some(block) = cache.get(hash) {
+                return Ok(block);
+            }
+            if !cache.fetching.contains(hash) {
+                break;
+            }
+            cache = self
+                .blocks
+                .fetched
+                .wait(cache)
+                .unwrap_or_else(PoisonError::into_inner);
         }
+        cache.fetching.insert(*hash);
+        drop(cache);
+        let fetching = Fetching {
+            blocks: &self.blocks,
+            hash: *hash,
+        };
         let request = Request::read(METHOD, Params::new().text(&hash.to_hex()).int(0));
         let json = self.call(&request, urgency).map_err(block_error)?;
         let block = RawBlock::checked(hex_result(METHOD, &json)?, hash)
             .ok_or(ChainError::WrongHash(METHOD))?;
         self.cache().insert(&block);
+        drop(fetching);
         Ok(block)
     }
 

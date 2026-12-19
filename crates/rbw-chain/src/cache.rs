@@ -1,6 +1,6 @@
 //! The cache of raw blocks: the least recently used go first, by bytes.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rbw_chainlink::{BlockHash, RawBlock};
 
@@ -17,6 +17,8 @@ pub(crate) struct BlockCache {
     /// The same the other way round: the first is the least recently used.
     by_use: BTreeMap<u64, BlockHash>,
     next_use: u64,
+    /// The blocks that are being read from the node: who wants one of them waits for it.
+    pub(crate) fetching: HashSet<BlockHash>,
 }
 
 fn cost(block: &RawBlock) -> usize {
@@ -31,6 +33,7 @@ impl BlockCache {
             blocks: HashMap::new(),
             by_use: BTreeMap::new(),
             next_use: 0,
+            fetching: HashSet::new(),
         }
     }
 
