@@ -42,6 +42,7 @@ fn call_on<C: ChainSource>(util: &Util<C>, method: &str, params: &str) -> Result
         user: b"user".to_vec(),
         peer: None,
         wallet: None,
+        file: None,
         params: params.into(),
     };
     util.call(&call)

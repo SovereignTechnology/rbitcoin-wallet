@@ -15,6 +15,7 @@ use rbw_json::{GetError, TypeError, Value};
 use rbw_rpc_model::{RpcError, RpcErrorCode, method};
 use rbw_rpc_util::{get_error, psbt_error, type_error};
 use rbw_spkm::SpkmError;
+use rbw_walletdb::Handed;
 use rbw_worker::Call;
 
 use crate::chain::ChainError;
@@ -94,6 +95,13 @@ impl<'a> Request<'a> {
     /// An argument, null when it is not given.
     fn param(&self, index: usize) -> &'a Value {
         self.params.at(index)
+    }
+
+    /// The file the launcher opened at the path of the call, or what it found there instead (`spec/06-security.md`
+    /// SE-053). `None` when the edge asked it for none: the process opens the path, if it can.
+    fn handed(&self) -> Option<Handed> {
+        let id = self.call.file?;
+        Some(self.process.take_file(id))
     }
 
     /// `GetWalletForJSONRPCRequest` (`core:src/wallet/rpc/util.cpp:62-83`). Which wallet it is the edge found out; here it is the process's,
@@ -190,6 +198,15 @@ pub fn methods() -> impl Iterator<Item = &'static str> {
 /// Answers a call: the part of `CRPCTable::execute` after the method is found (`core:src/rpc/server.cpp:865-895`), for a call whose warmup,
 /// whitelist and envelope the edge has dealt with.
 pub fn call(process: &Process, call: &Call) -> Result<Vec<u8>, RpcError> {
+    let answer = answer(process, call);
+    // A file the launcher handed for the call that the call did not take goes with its end.
+    if let Some(id) = call.file {
+        process.drop_file(id);
+    }
+    answer
+}
+
+fn answer(process: &Process, call: &Call) -> Result<Vec<u8>, RpcError> {
     let not_found = || RpcError::new(RpcErrorCode::MethodNotFound, "Method not found");
     if process.is_broken() {
         return Err(RpcError::new(

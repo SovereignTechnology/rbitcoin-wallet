@@ -14,7 +14,9 @@ use rbw_rpc_util::{
     MerkleBlock, descriptor_error, parse_descriptor_range, parse_hash, parse_hex, put,
 };
 use rbw_spkm::{ScriptPubKeyMan, WalletDescriptor};
+use rbw_walletdb::Handed;
 use rbw_walletdb::flags::WalletFlags;
+use rbw_walletdb::rails::Backup;
 use rbw_walletdb::wallet_tx::{BlockHash, TxState};
 
 use super::util::{
@@ -96,11 +98,16 @@ pub(super) fn remove_pruned_funds(request: &Request<'_>) -> Outcome {
     Ok(Value::NULL)
 }
 
-/// `restorewallet` (`core:src/wallet/rpc/backup.cpp:625-650`). A path that is not absolute is one in the process's folder.
+/// `restorewallet` (`core:src/wallet/rpc/backup.cpp:625-650`). The launcher opened the backup for the process
+/// (`spec/06-security.md` SE-053); a path that is not absolute is the launcher's working directory's, as it is Core's.
 pub(super) fn restore_wallet(request: &Request<'_>) -> Outcome {
     let backup = request.param(1).get_str_bytes()?;
-    let backup = Path::new(OsStr::from_bytes(backup));
+    let path = Path::new(OsStr::from_bytes(backup));
     check_name(request, request.param(0))?;
+    let backup = Backup {
+        path,
+        handed: request.handed(),
+    };
     let load_on_startup = optional_flag(request.param(2))?;
     let mut warnings = vec![
         "This wallet was restored from the backup file given to this call; its keys are whatever that file holds. Restore only a backup you made or trust completely"
@@ -545,13 +552,21 @@ pub(super) fn list_descriptors(request: &Request<'_>) -> Outcome {
     Ok(response)
 }
 
-/// `backupwallet` (`core:src/wallet/rpc/backup.cpp:562-592`). A path that is not absolute is one in the process's folder.
+/// `backupwallet` (`core:src/wallet/rpc/backup.cpp:562-592`). A path that is not absolute is the launcher's working directory's, as it
+/// is Core's.
 pub(super) fn backup_wallet(request: &Request<'_>) -> Outcome {
     let wallet = request.wallet()?;
     wallet.block_until_synced_to_current_chain()?;
     let destination = request.param(0).get_str_bytes()?;
     let destination = Path::new(OsStr::from_bytes(destination));
-    if !wallet.backup(destination)? {
+    // The launcher opened the destination for the process (`spec/06-security.md` SE-053). What it could not open is Core's
+    // failure of SQLite's open (`core:src/wallet/sqlite.cpp:359-362`).
+    let backed_up = match request.handed() {
+        None => wallet.backup(destination)?,
+        Some(Handed::File(file)) => wallet.backup_into(file, wallet.copies_dir.as_deref())?,
+        Some(Handed::Status(_) | Handed::Open(_)) => false,
+    };
+    if !backed_up {
         return Err(refused("Error: Wallet backup failed!"));
     }
     Ok(Value::NULL)

@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use rbw_args::ArgsManager;
 use rbw_ipc::{
     CHILD_FRAME_LIMIT, HelloMismatch, Message, MessageReader, RecvError, Role, SendError,
-    write_message, write_message_now, write_worker_link,
+    write_file_handle, write_message, write_message_now, write_worker_link,
 };
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -446,6 +446,23 @@ impl OwnChild {
         link: UnixStream,
     ) -> Result<(), Vec<u8>> {
         let sent = write_worker_link(&self.channel, peer, link);
+        self.delivered(context, sent)
+    }
+
+    /// Hands the child the file a client named for request `id`, or why there is none (`spec/06-security.md` SE-053).
+    pub(crate) fn deliver_file(
+        &mut self,
+        context: &mut StartContext<'_>,
+        id: u64,
+        file: Result<OwnedFd, crate::handoff::Refusal>,
+    ) -> Result<(), Vec<u8>> {
+        let sent = match file {
+            Ok(file) => write_file_handle(&self.channel, id, file),
+            Err((errno, stage)) => {
+                let errno = u32::try_from(errno.raw_os_error()).unwrap_or(0);
+                write_message(&self.channel, &Message::FileRefused { id, errno, stage })
+            }
+        };
         self.delivered(context, sent)
     }
 

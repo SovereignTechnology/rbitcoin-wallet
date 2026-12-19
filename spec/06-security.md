@@ -89,7 +89,8 @@ rbw-launcher  parent of all. Reads configuration, resolves wallet names to paths
   crash does not stop the others; and because the lock holder is a process that opens the file exactly once,
   nothing in our own software can drop that lock by inspecting wallet directories (the launcher lists them from
   another process). *As built:* the folder is enforced by the path domain of §7 (Landlock; `-rbwallowfs` turns it off),
-  and two layouts fall outside the claim (§7, §12 item 15). Verified by: `09` CF-048.
+  the files a call names outside it reach the process as descriptors the launcher opened (SE-053), and two layouts
+  fall outside the claim (§7, §12 item 15). Verified by: `09` CF-048.
 - **SE-015** `rbw-chain` holds no wallet data. It sends every block and every mempool transaction to every
   wallet process and so does not learn which ones mattered; what it does learn from a wallet process (outpoints,
   txids, block ranges) it MUST NOT log (`04` CS-007). From `rbw-util` it learns the same kind of thing, what a client
@@ -202,13 +203,15 @@ decision D22 there). This section defines the channel; the launcher's side is `0
   the other child. The launcher makes the pair, sends each end to its child, and MUST keep no copy of either, so
   that the end of one child is the end of the pair for the other. Descriptors go from the launcher to a child and
   never back: the launcher MUST read its children with calls that take none, so that the kernel closes whatever a
-  child attaches. A child MUST take a `worker_link` without a descriptor, a descriptor without a `worker_link`,
+  child attaches. Two messages carry one: `worker_link`, and `file_handle`, the file the launcher opened for a wallet
+  process's call (SE-053). A child MUST take either of them without a descriptor, a descriptor on any other message,
   and more than one descriptor on a message as a broken channel (SE-017), and MUST mark what it receives
   close-on-exec. The call the standard library lacks is `rustix`'s, whose interface is safe, so SE-016 and SE-050
   stand as they are: this is how a descriptor other than standard input reaches first-party code. It replaces the
   two candidates `07` §10b left open, and is the one of them that also serves a wallet process started while the
-  others run. Verified by: the link tests of `rbw-ipc` (a missing, an extra and a second descriptor; frames that
-  arrive in pieces and together); the spawn tests of the edge, of `rbw-util` and of the launcher.
+  others run. Verified by: the link tests of `rbw-ipc` (a missing, an extra and a second descriptor, on `worker_link`
+  and on `file_handle`, and a descriptor on another message; frames that arrive in pieces and together); the spawn
+  tests of the edge, of `rbw-util` and of the launcher.
 - **SE-024** **A wallet process cannot hold the launcher.** The launcher's loop serves every child, and a wallet
   process can ask it for an answer as often as it likes (`log_sync`, `07` LA-214). The answer to a question the
   process asked (`log_synced`, `settings_updated`) MUST be written without waiting: a process that reads its channel
@@ -240,7 +243,9 @@ added `chain_config`, `chain_tip`, `chain_warning` and the field `tx_index` of `
 since step W3, which added `wallet_transaction`, 7 since `wallet_start` can be a `restorewallet`, and 8 since
 the external signer: the field `signer` of `util_config` and of `wallet_config`, and `signer_any_transaction` of the latter.
 It is 9 since `-rbwallowfs`: the field `allow_fs` of `wallet_config` (`06` §7). It is 10 since the edge answers
-`warmup_finished` with `warmup_ended` (`07` LA-211).
+`warmup_finished` with `warmup_ended` (`07` LA-211), and 11 since the launcher opens the files that `backupwallet`,
+`exportwatchonlywallet` and `restorewallet` name for the wallet process (SE-053, `07` LA-205): `file_open`,
+`file_handle`, `file_refused`, `file_ready`, `file_close`, and the field `file` of `wallet_start`.
 
 | `type` | Direction | Meaning |
 |---|---|---|
@@ -250,12 +255,17 @@ It is 9 since `-rbwallowfs`: the field `allow_fs` of `wallet_config` (`06` §7).
 | `chain_config` | launcher to `rbw-chain`, once, after the hellos | the chain and the node link, as in `edge_config` |
 | `worker_link` | launcher to child, right after the child's configuration | which child the socket that comes with it leads to: `util` for the edge; `edge` and then `chain` for `rbw-util`; `util` for `rbw-chain`, which takes as many as there are processes that ask, at any time; `wallet` for the edge, each right after its `wallet_started`; `edge` and then `chain` for a wallet process (SE-023); and for `rbw-util` and a wallet process that were told of a signer, last, `launcher` |
 | `wallet_config` | launcher to a wallet process, once, after the hellos | the chain and its message start, `CLIENT_NAME`, the wallet's name, what the process is for, the folder the launcher resolved the name to or Core's error in its place, for `restorewallet` also the folder by the bare name (`05` §1.7), the network data directory, `-rbwallownetfs`, whether `-rbwforcejournal` names the wallet, the wallet options that are set, `-deprecatedrpc`, the log categories; and, since version 8, `signer`, as in `util_config`, and `signer_any_transaction`, which is false but in the conformance build (SE-033); and, since version 9, `allow_fs`, whether `-rbwallowfs` was passed (§7) |
-| `wallet_start` | edge to launcher, for each `createwallet`, `loadwallet` and `restorewallet` | a number, the wallet's name, and which of the three; no other parameter of the call (`07` LA-203) |
+| `wallet_start` | edge to launcher, for each `createwallet`, `loadwallet` and `restorewallet` | a number, the wallet's name, and which of the three; since version 11, for a `restorewallet` whose backup is text, `file`, that path, which the launcher opens for the process (SE-053); no other parameter of the call (`07` LA-203) |
 | `wallet_started`, `wallet_start_failed` | launcher to edge | the answer to `wallet_start` with its number, or number 0 and the name for a wallet opened at startup |
 | `wallet_gone` | launcher to edge | the process of a wallet ended unasked (`07` LA-206) |
 | `wallet_dir_query`, `wallet_dir_answer` | edge to launcher and back | `listwalletdir`: a number, and the names with whether each is a Berkeley DB file (`07` LA-202) |
 | `warmup_finished` | launcher to edge, once, when there are wallets | the wallets of the startup are open: the edge ends its warmup (`01` TR-070) and answers `warmup_ended` |
 | `warmup_ended` | edge to launcher, once, in answer to `warmup_finished` | the edge's warmup is over: from now on no call answers -28 with the warmup status (`07` LA-211) |
+| `file_open` | edge to launcher, for each `backupwallet` and `exportwatchonlywallet` of a loaded wallet whose path is text | a number, the wallet's name, the path, and how it is opened: `write` for a backup, `create` for an export (`read` is a restore's, which rides on `wallet_start`) (SE-053, `07` LA-205) |
+| `file_handle` | launcher to wallet process, with a descriptor | the number of the request whose file this is: a regular file, opened as asked. The process keeps it for that call alone (SE-023, SE-053) |
+| `file_refused` | launcher to wallet process | the number of the request, the system's error number, and the stage it came at: `status` (looking at the path) or `open` (opening it, or what is there is no regular file, `EINVAL`, or is a file of the wallet's own, `EBUSY`) |
+| `file_ready` | launcher to edge | the answer to `file_open`: the process has its `file_handle` or `file_refused`, and the edge sends the call with the number; and the answer to `file_close`, after which the client has its reply |
+| `file_close` | edge to launcher, after the call of a `file_open` with `create` | the number, and whether the call failed: then the launcher removes the file it made for it, if the path is still that file, and answers `file_ready` |
 | `wallet_opened`, `wallet_closed` | wallet process to launcher, once each | the wallet is open; nothing of it is open any more, because of `unloadwallet` or because a call that was to open it failed, and the process ends. What the call said of opening it at startup |
 | `wallet_transaction` | wallet process to launcher, when `-walletnotify` is set | a transaction of the wallet came in or changed: its txid, and the block it is in with its height or none (`07` LA-121). The launcher makes the command and knows the wallet's name |
 | `settings_updated` | launcher to wallet process, after each of the two | whether `settings.json` is as the call wanted it |
@@ -269,7 +279,7 @@ It is 9 since `-rbwallowfs`: the field `allow_fs` of `wallet_config` (`06` §7).
 | `warning` | child to launcher | one line for `debug.log` at warning level; nothing goes to the launcher's stderr (`07` LA-007) |
 | `shutdown` | launcher to child | stop: finish what is in flight and exit 0 |
 
-The channel carries no descriptor but that of `worker_link` (SE-023).
+The channel carries no descriptor but those of `worker_link` and `file_handle` (SE-023).
 
 ## 4. Where real key isolation lives
 
@@ -411,16 +421,15 @@ page of that limit. Not locked: the temporary buffers the values pass through (b
 libsecp256k1's stack copies (`SE-051`), and the credential types of `rbw-ipc` (`SE-019`). Both `rbw-util` and
 `rbw-walletd` link `rbw-keys`, so both columns of the table hold.
 
-**What remains of the Landlock path rules.** `backupwallet`, `restorewallet` and `exportwatchonlywallet` take a
-path from the RPC call; a path outside the wallet folder (or outside what the caller may name at all) cannot be
-opened by the wallet process any more. The launcher-opens-it design (SE-053) is not built; until it is, the
-`-rbwallowfs` launcher option leaves the wallet's filesystem unrestricted (a development escape hatch: the operator
-runs the wallet with the filesystem as it was). The conformance build starts wallet processes as with `-rbwallowfs`
-when the lab writes `rbw-conformance-allow-fs` beside it (`09` CF-023 CM-029): Core's tests name backup files outside
-the folder, and the rules themselves are tried by `wallet_policy.rs`, not by Core's tests. Copies-of-record (WF-170) and sidecars (WF-172) need no flag: they
-live under the two directories the rules grant. A path rule covers a whole directory tree, so a wallet whose
-folder holds another wallet's folder (the default wallet in the bare network datadir) still reaches that folder:
-item 15 of section 12 states the residual.
+**The paths a call names.** `backupwallet`, `restorewallet` and `exportwatchonlywallet` take a path from the RPC
+call, which may be anywhere. The wallet process does not open it: the launcher does, on the edge's word, and hands
+the process the descriptor (SE-053). So the path rules hold for these calls too, and Core's tests run with them
+(`09` CF-023: the conformance build has no exception for them). `-rbwallowfs` stays as a development escape hatch
+that leaves the wallet's filesystem as it was; the files of the three calls are handed all the same.
+Copies-of-record (WF-170) and sidecars (WF-172) need no flag: they live under the two directories the rules grant,
+as does the copy a backup is made in before its bytes go to the handed file. A path rule covers a whole directory
+tree, so a wallet whose folder holds another wallet's folder (the default wallet in the bare network datadir) still
+reaches that folder: item 15 of section 12 states the residual.
 
 The edge reads no configuration file and no cookie: its configuration comes over the control channel (§3.1), and
 the launcher writes the cookie (`07` LA-212). The node's unix socket is reached with `connect`; on a kernel with
@@ -437,12 +446,55 @@ would otherwise fail.
 - **SE-051** Limits of zeroing are documented, not hidden: the key type of `secp256k1` is `Copy`
   (`crate:secp256k1-0.33.1/src/key/secret.rs:56`), so copies can remain on the stack and in registers after the
   owning value is cleared. The key types of `rbw-keys` are not `Copy` and are overwritten when they are dropped.
-- **SE-053** Core accepts wallet names that are absolute paths, writes `backupwallet` to any destination and
-  reads `restorewallet` from any source (`05` §1). All three work as in Core without widening any wallet
-  process: a wallet at any path gets its own process confined to that path's folder (SE-014); a backup is
-  written by the wallet process inside its own folder and moved to the destination by the launcher; a restore
-  source is copied by the launcher into the new wallet's folder, where the hostile-file checks (`05` WF-173) run
-  before the file is opened.
+- **SE-053** Core accepts wallet names that are absolute paths, writes `backupwallet` and `exportwatchonlywallet`
+  to any destination and reads `restorewallet` from any source (`05` §1). All of them work as in Core without
+  widening any wallet process: a wallet at any path gets its own process confined to that path's folder (SE-014),
+  and the file a call names reaches the process as a descriptor the launcher opened (`07` LA-205):
+  - **The edge vouches for the path; the wallet process never names one.** The edge reads the path of
+    `backupwallet` and `exportwatchonlywallet` (positional 0, after Core's rules for the arguments) and sends the
+    launcher `file_open` with a number, the wallet, the path and how to open it; the backup of `restorewallet`
+    (positional 1) rides on its `wallet_start`. Nothing else of a call is read. The launcher acts on these two
+    messages from the edge alone: a wallet process has no message that names a path, and one it sends anyway is a
+    broken channel.
+  - **The launcher opens, and moves no byte.** It is the one process that is not confined. A backup's destination
+    is opened `O_RDWR | O_CREAT`, mode 0600, never truncated; an export's is looked at (`stat`), refused if
+    something is there, and made `O_RDWR | O_CREAT | O_EXCL`, mode 0600; a restore's source is looked at and opened
+    `O_RDONLY`. Every open is `O_CLOEXEC | O_NOCTTY | O_NONBLOCK`, so that a terminal never becomes the
+    launcher's and a pipe never holds its loop. A relative path is the launcher's working directory's, which the
+    wallet processes share, as it is Core's. Only a regular file is handed; one whose device and inode are the
+    wallet's own `wallet.dat` or its journal, or a file the launcher holds a lock on, is refused with `EBUSY`
+    without being handed: closing a descriptor of such a file in the process that locked it would drop the lock
+    (SE-081).
+  - **The handoff comes before the call.** The launcher sends the wallet's process `file_handle` with the
+    descriptor (SE-023), or `file_refused` with the system's error number and the stage it came at (looking at
+    the path, or opening it), and only then answers the edge (`file_ready`, or `wallet_started` for a restore). The
+    edge then sends the call with the number. The process waits at most 10 s for a file that has not come (SE-024's
+    bound on the launcher's writes); at most 4 handed files wait for their calls, the oldest going first; and a file
+    its call did not take is closed when the call ends. The edge has one such call per wallet at a time, as Core
+    holds the wallet's lock for each.
+  - **Core's errors stay the wallet process's.** What the launcher could not do is mapped to the text and code
+    Core gives for the same path: for a backup, `Error: Wallet backup failed!`; for an export, the destination that
+    is there, the file that could not be made, or the `filesystem error` of a `stat` that failed; for a restore,
+    `Backup file does not exist` for a `stat` that found nothing, and Core's `cannot copy file` error for an open
+    that failed. A backup is made as before inside the process's own directories, by SQLite's backup API, and its
+    bytes then replace what the handed file holds, which is synced. What SQLite would refuse of the destination is
+    refused first with Core's warning: a file that is not empty and does not begin with SQLite's header
+    (`Unable to continue sqlite backup: file is not a database`), and one another process holds SQLite's lock on
+    (`database is locked`). WF-006 holds for the descriptor: a file this process has open, under any name, or this
+    wallet's journal is refused, and its descriptor is never closed. A restore copies the handed file into the new
+    wallet's folder, where the hostile-file checks (`05` WF-173) run before SQLite opens it; the folder of a restore
+    that fails is removed by the launcher (`07` LA-205). A failed export's
+    file goes as in Core (`core:src/wallet/export.cpp:60-62`): the edge says after the call, with `file_close`,
+    that it failed, the launcher removes the file it made if the path is still that file, and the client has its
+    reply once the launcher has answered.
+
+  *Verified by:* the link and codec tests of `rbw-ipc`; `rbw-launcher-core` `handoff.rs` (how each access opens,
+  pipes, the wallet's own files, a file the launcher has locked, the removal of a failed export's file); the spawn
+  test `the_launcher_opens_the_files_that_wallet_calls_name` (`rbw-launcher`: a confined stand-in wallet process
+  writes and reads files outside its folder through handed descriptors) and the edge's
+  `the_launcher_opens_a_path_before_the_call_goes`; `backups_into_a_handed_file` (`rbw-walletdb`) and the handed
+  cases of `rbw-wallet`'s restore and export tests; `09` CF-048's isolation oracle, whose failing backup and
+  restore calls answer as Core 32.1's byte for byte with the path rules on.
 - **SE-052** The shipped systemd unit adds the usual sandboxing directives and restricts `rbw-walletd`'s network
   to the node address. Platforms without these mechanisms run without them and say so at startup.
 
@@ -606,9 +658,10 @@ time, the default posture toward a wallet we did not create is suspicion:
     directories and a read-only `/proc` (§7), so it cannot open the cookie, the node's data or another wallet that
     lives outside its folder. What remains: (a) the wallet folder itself may hold other wallets' folders (the
     default wallet in the bare network datadir, or any folder that nests wallets, `05` §1.2) — the rule covers the
-    whole folder, and Landlock has no way to carve out the sub-folders; (b) `backupwallet`, `restorewallet` and
-    `exportwatchonlywallet` cannot reach a path outside the rules, so they fail for such paths unless the operator
-    starts with `-rbwallowfs` (or the fd-handoff of SE-053 is built); (c) writing files still gives a process
+    whole folder, and Landlock has no way to carve out the sub-folders; (b) the files `backupwallet`, `restorewallet`
+    and `exportwatchonlywallet` name are opened by the launcher for the process (SE-053), so a process taken over
+    can write the descriptor of the call it is serving, which is what the call asked of it, and nothing else outside
+    its rules; (c) writing files still gives a process
     programs by proxy — a line in the user's shell profile, a systemd user unit, or a `-walletnotify` command in
     `bitcoin.conf`, which the launcher runs — so "no `execve`" holds for the process, not for the user; (d) Landlock
     does not cover changing a file's mode, owner, times or extended attributes, so a wallet could make another
@@ -635,3 +688,10 @@ time, the default posture toward a wallet we did not create is suspicion:
     libsecp256k1's stack copies and the IPC credential types are not (`SE-019`, `SE-051`). Every live locked buffer
     costs at least a page, so a process with many keys reaches `RLIMIT_MEMLOCK` and locks nothing further. The
     locked-pool accounting of Core's `getmemoryinfo`, which says how much of the limit was used, is not built.
+19. The launcher opens the paths of `backupwallet`, `exportwatchonlywallet` and `restorewallet` on the edge's word
+    (SE-053). A compromised edge can therefore have the launcher open any path the user can, for writing (made if
+    missing, never truncated by the launcher) or for reading, and hand it to a wallet process, as a client with a
+    full-RPC credential can in Core (item 1); a wallet process cannot ask for a path at all. The launcher's open
+    waits for the filesystem: one that hangs (a network mount that does not answer) holds the launcher's loop, and
+    every child with it, until it answers. A pipe or a device never does: those are opened without waiting and not
+    handed.

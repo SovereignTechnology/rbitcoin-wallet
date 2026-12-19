@@ -10,25 +10,40 @@
 //! * `doomed`: `getwalletinfo` ends the process.
 //! * `paid's`: `getwalletinfo` says that two transactions came in.
 //! * `signer`: `getwalletinfo` asks the external signer for the descriptors of account 5, and answers with what came of it.
+//!
+//! The files the launcher hands for `backupwallet`, `exportwatchonlywallet` and `restorewallet` (LA-205) are taken as the
+//! real process takes them: `backupwallet` writes `played backup of <name>` into its file, `exportwatchonlywallet`
+//! writes `played export`, or fails when its path has `fail` in it, and `restorewallet` puts what its file holds in
+//! `restored-from` in the new folder. Where there is no file, the call fails with the launcher's errno and stage, and a
+//! restore leaves its folder empty.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::fs;
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::{Read, Seek, Write};
+use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{Condvar, Mutex};
+use std::time::Duration;
 
-use rbw_ipc::{WalletPlace, WalletPurpose};
+use rbw_ipc::{FileStage, WalletPlace, WalletPurpose};
 use rbw_json::Value;
 use rbw_rpc_model::{RpcError, RpcErrorCode, method};
 use rbw_signerlink::{Fingerprint, Reply, Request, Signer};
 use rbw_walletproc::{Engine, Level, Setup, log_line, run};
 use rbw_worker::Call;
 
+/// What the launcher handed for a call.
+type Handed = Result<OwnedFd, (u32, FileStage)>;
+
 struct Played {
     setup: Setup,
     interrupted: Mutex<bool>,
     changed: Condvar,
+    files: Mutex<HashMap<u64, Handed>>,
+    handed: Condvar,
 }
 
 fn refuse(text: &str) -> RpcError {
@@ -56,6 +71,23 @@ impl Played {
         file[68..72].copy_from_slice(&self.setup.config.magic);
         fs::write(folder.join("wallet.dat"), file).unwrap();
         Ok(())
+    }
+
+    /// The file of the call, waited for as the real process waits.
+    fn file(&self, call: &Call) -> Result<File, RpcError> {
+        let id = call.file.ok_or_else(|| refuse("no file"))?;
+        let files = self.files.lock().unwrap();
+        let (mut files, _) = self
+            .handed
+            .wait_timeout_while(files, Duration::from_secs(10), |files| {
+                !files.contains_key(&id)
+            })
+            .unwrap();
+        match files.remove(&id) {
+            Some(Ok(file)) => Ok(File::from(file)),
+            Some(Err((errno, stage))) => Err(refuse(&format!("{errno} {}", stage.name()))),
+            None => Err(refuse("the file did not come")),
+        }
     }
 
     fn opened(&self, load_on_startup: Option<bool>) -> Vec<u8> {
@@ -141,7 +173,10 @@ impl Engine for Played {
                 if folder.join("wallet.dat").exists() {
                     return Err(refuse(&format!("{} is there", folder.display())));
                 }
+                let mut from = Vec::new();
+                self.file(call)?.read_to_end(&mut from).unwrap();
                 self.write()?;
+                fs::write(folder.join("restored-from"), from).unwrap();
                 Ok(self.opened(load_on_startup(2)))
             }
             "getwalletinfo" => {
@@ -174,6 +209,22 @@ impl Engine for Played {
                 }
                 Ok(self.info())
             }
+            "backupwallet" => {
+                let mut file = self.file(call)?;
+                file.set_len(0).unwrap();
+                file.rewind().unwrap();
+                write!(file, "played backup of {}", self.name()).unwrap();
+                Ok(b"null".to_vec())
+            }
+            "exportwatchonlywallet" => {
+                let mut file = self.file(call)?;
+                let path = params.at(0).get_str().unwrap().to_owned();
+                if path.contains("fail") {
+                    return Err(refuse("the played export failed"));
+                }
+                file.write_all(b"played export").unwrap();
+                Ok(format!(r#"{{"exported_file":"{path}"}}"#).into_bytes())
+            }
             "unloadwallet" => {
                 self.setup.launcher.closed(load_on_startup(1));
                 Ok(b"{}".to_vec())
@@ -190,6 +241,11 @@ impl Engine for Played {
     fn stop(&self) {
         log_line("all", Level::Info, "played: stopped");
     }
+
+    fn file(&self, id: u64, file: Handed) {
+        self.files.lock().unwrap().insert(id, file);
+        self.handed.notify_all();
+    }
 }
 
 /// The process.
@@ -199,6 +255,8 @@ pub fn main() -> ExitCode {
             setup,
             interrupted: Mutex::new(false),
             changed: Condvar::new(),
+            files: Mutex::new(HashMap::new()),
+            handed: Condvar::new(),
         })
     })
 }

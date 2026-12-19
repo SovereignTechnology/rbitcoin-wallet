@@ -3,7 +3,9 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use rustix::fs::{FlockOperation, fcntl_lock};
 
@@ -39,6 +41,30 @@ pub enum LockError {
 #[derive(Debug)]
 pub struct DirLock {
     _file: File,
+    /// The lock file's device and inode, on [`LOCKED`] while this lives.
+    id: (u64, u64),
+}
+
+/// The files this process holds a POSIX lock on, by device and inode: the `.lock` of each [`DirLock`]. A path a client
+/// names is opened by this process for a wallet process (`spec/06-security.md` SE-053) and closed again, and the close
+/// of any descriptor of such a file would drop the lock: [`holds_lock_on`] is asked first.
+static LOCKED: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
+
+/// Whether this process holds a lock on the file of this device and inode.
+pub(crate) fn holds_lock_on(dev: u64, ino: u64) -> bool {
+    LOCKED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains(&(dev, ino))
+}
+
+impl Drop for DirLock {
+    fn drop(&mut self) {
+        let mut locked = LOCKED.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(at) = locked.iter().position(|id| *id == self.id) {
+            locked.swap_remove(at);
+        }
+    }
 }
 
 /// Locks `dir` as Core does: `.lock` in it is created if missing by opening it for appending, then opened
@@ -66,7 +92,16 @@ pub fn lock_directory(dir: &Path) -> Result<DirLock, LockError> {
         .map_err(|error| LockError::Lock(sys_error_string(&error)))?;
     fcntl_lock(&file, FlockOperation::NonBlockingLockExclusive)
         .map_err(|errno| LockError::Lock(sys_error_string(&io::Error::from(errno))))?;
-    Ok(DirLock { _file: file })
+    // The lock is held whatever this says: a file whose identity is unknown is one a client cannot name either.
+    let id = file
+        .metadata()
+        .map(|metadata| (metadata.dev(), metadata.ino()))
+        .unwrap_or_default();
+    LOCKED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(id);
+    Ok(DirLock { _file: file, id })
 }
 
 /// The pid file this process wrote (`g_generated_pid`, `core:src/init.cpp:195`).

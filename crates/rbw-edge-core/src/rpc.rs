@@ -328,6 +328,7 @@ fn call_util(util: &Client, method: &Method, params: Vec<u8>, caller: &Caller<'_
         user: caller.user.to_vec(),
         peer: caller.peer.map(Into::into),
         wallet: caller.wallet.map(Into::into),
+        file: None,
         params,
     };
     match util.call(&call) {

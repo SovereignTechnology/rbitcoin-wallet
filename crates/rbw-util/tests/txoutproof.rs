@@ -82,6 +82,7 @@ impl Node {
             user: Vec::new(),
             peer: None,
             wallet: None,
+            file: None,
             params: params.into(),
         };
         self.util

@@ -40,7 +40,7 @@ use crate::wallet_batch::WalletBatch;
 
 mod restore;
 
-pub use restore::{Restored, check_restore, restore_file};
+pub use restore::{Backup, Restored, check_backup, check_restore, restore_file};
 
 /// The directory of the sidecars, in the chain's data directory (WF-172).
 pub const STATE_DIR: &str = "rbw-wallet-state";
@@ -452,6 +452,17 @@ fn create_private(path: &Path) -> io::Result<File> {
         flags,
         Mode::RUSR | Mode::WUSR,
     )?))
+}
+
+/// The name of the copy that [`crate::sqlite::Database::backup_into`] makes before it fills the file of the call. It is
+/// none of [`copies`].
+const BACKUP_SCRATCH: &str = "rbw-backup.tmp";
+
+/// Where [`crate::sqlite::Database::backup_into`] makes its copy: in the wallet's directory of copies (WF-170), one of the
+/// process's own, which is made when it is not there.
+pub fn backup_scratch(copies_dir: &Path) -> io::Result<PathBuf> {
+    private_dir(copies_dir)?;
+    Ok(copies_dir.join(BACKUP_SCRATCH))
 }
 
 /// A directory for its owner alone. It is made when it is not there.

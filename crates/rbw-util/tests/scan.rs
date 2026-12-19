@@ -196,6 +196,7 @@ fn call(util: &Util<Chain>, args: &str) -> Result<Value, RpcError> {
         user: b"user".to_vec(),
         peer: None,
         wallet: None,
+        file: None,
         params: args.into(),
     };
     let result = util.call(&call)?;

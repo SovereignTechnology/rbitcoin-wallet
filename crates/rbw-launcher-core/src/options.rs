@@ -207,9 +207,9 @@ pub fn register_options(args: &mut ArgsManager) -> Result<(), RegisterError> {
 /// * `-rbwallownetfs`: wallets on network and FUSE filesystems are opened (`spec/05-wallet-file-format.md` WF-174).
 /// * `-rbwforcejournal=<wallet>`: this wallet is opened although its journal is somebody else's (WF-171).
 /// * `-rbwmaxfeerate=<amt>`: ceiling for the feerates the node reports (`spec/03b-transactions-coins-fees.md` WT-507); default 0.01 BTC/kvB.
-/// * `-rbwallowfs`: the wallet process is not confined to its folders (`spec/06-security.md` §7); backupwallet,
-///   restorewallet and exportwatchonlywallet can then read and write any path. A development escape hatch until
-///   the launcher passes the opened file to the wallet (the design in §7); do not use it in production.
+/// * `-rbwallowfs`: the wallet process is not confined to its folders (`spec/06-security.md` §7). The files of
+///   backupwallet, restorewallet and exportwatchonlywallet do not need it: the launcher opens them for the process
+///   (SE-053). A development escape hatch; do not use it in production.
 pub const LAUNCHER_OPTIONS: [&str; 10] = [
     "-rbwnodebin",
     "-rbwnoderpcport",

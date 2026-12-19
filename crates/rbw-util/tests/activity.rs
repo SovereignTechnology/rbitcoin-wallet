@@ -30,6 +30,7 @@ fn call(util: &Util<List>, method: &str, params: &str) -> Result<Value, RpcError
         user: b"user".to_vec(),
         peer: None,
         wallet: None,
+        file: None,
         params: params.into(),
     };
     util.call(&call)

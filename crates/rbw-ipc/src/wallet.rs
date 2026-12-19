@@ -41,6 +41,64 @@ impl WalletPurpose {
     }
 }
 
+/// How the launcher opens a path a client named, for the wallet process of the call (`spec/06-security.md` SE-053).
+/// None truncates: what is in a file is the wallet process's to look at. Only a regular file is handed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileAccess {
+    /// `restorewallet`'s backup file: `O_RDONLY`, after a `stat` of the path. Symbolic links are followed, as Core's are.
+    Read,
+    /// `backupwallet`'s destination: `O_RDWR | O_CREAT`, mode 0600, made when it is not there. Symbolic links are
+    /// followed, as SQLite's open follows them.
+    Write,
+    /// `exportwatchonlywallet`'s destination: a `stat` of the path, which must find nothing, then
+    /// `O_RDWR | O_CREAT | O_EXCL`, mode 0600, which makes the file at the path itself. The edge says after the call
+    /// whether the file is to go ([`Message::FileClose`](crate::Message::FileClose)).
+    Create,
+}
+
+impl FileAccess {
+    /// The name on the wire.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Write => "write",
+            Self::Create => "create",
+        }
+    }
+
+    pub(crate) fn parse(name: &str) -> Option<Self> {
+        [Self::Read, Self::Write, Self::Create]
+            .into_iter()
+            .find(|access| access.name() == name)
+    }
+}
+
+/// Where the launcher's attempt at a path stopped, which decides Core's text for it in the wallet process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileStage {
+    /// Looking at the path (`stat`, symbolic links followed): what Core's `fs::exists` and `fs::status` see. For
+    /// [`FileAccess::Create`] a path that is there is refused here with `EEXIST`.
+    Status,
+    /// Opening it, or what was opened is not a regular file (`EINVAL`), or it is a file of the wallet's own (`EBUSY`).
+    Open,
+}
+
+impl FileStage {
+    /// The name on the wire.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Status => "status",
+            Self::Open => "open",
+        }
+    }
+
+    pub(crate) fn parse(name: &str) -> Option<Self> {
+        [Self::Status, Self::Open]
+            .into_iter()
+            .find(|stage| stage.name() == name)
+    }
+}
+
 /// The part of Core's `DatabaseStatus` that the launcher can find (`core:src/wallet/db.h:180-194`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WalletStatus {
@@ -137,8 +195,8 @@ pub struct WalletConfig {
     /// `-rbwallownetfs` (WF-174).
     pub allow_network_fs: bool,
     /// `-rbwallowfs`: the wallet process is not confined to its folders (`06` §7). A development
-    /// escape hatch; the operator's path-taking RPCs (`backupwallet`, `restorewallet`,
-    /// `exportwatchonlywallet`) only work outside the wallet folder with this.
+    /// escape hatch: the files of `backupwallet`, `restorewallet` and `exportwatchonlywallet` reach the
+    /// process as descriptors the launcher opened (`06` SE-053) either way.
     pub allow_fs: bool,
     /// Whether `-rbwforcejournal` names this wallet (WF-171).
     pub force_journal: bool,

@@ -16,6 +16,13 @@
 //! The end of a process that has closed its wallet, or never opened one and exits with 0, is how it ends. Any other end
 //! is logged, and the edge is told with `wallet_gone` if the wallet was open (LA-206). The launcher goes on.
 //!
+//! # Files a client names
+//!
+//! The path of `backupwallet` and `exportwatchonlywallet` comes with `file_open`, and the backup of `restorewallet` with
+//! the request's `wallet_start`: the launcher opens it ([`crate::handoff`]) and hands the process the descriptor with
+//! `file_handle`, or the error with `file_refused`, before the edge is answered (`file_ready`, `wallet_started`). The
+//! edge's word alone opens a path, never a process's (LA-205).
+//!
 //! # The startup
 //!
 //! [`Wallets::verify`] is Core's `VerifyWallets` (`core:src/wallet/load.cpp:27-116`) without the integrity checks of SQLite,
@@ -31,8 +38,8 @@ use std::time::{Duration, Instant};
 
 use rbw_args::{ChainType, SettingsAction, SettingsValue};
 use rbw_ipc::{
-    BUILD_IDENTITY, BlockHashText, EdgeConfig, Hello, Message, RecvError, Role, TxidText,
-    WalletConfig, WalletDirEntry, WalletOption, WalletPlace, WalletPurpose, WalletStatus,
+    BUILD_IDENTITY, BlockHashText, EdgeConfig, FileAccess, Hello, Message, RecvError, Role,
+    TxidText, WalletConfig, WalletDirEntry, WalletOption, WalletPlace, WalletPurpose, WalletStatus,
 };
 use rbw_walletdir::dir::{
     DatabaseOptions, Format, examine, get_wallet_dir, get_wallet_path, is_same_path,
@@ -44,6 +51,7 @@ use rbw_walletdir::path::{abs_path_join, path_bytes, path_of, path_text};
 use rbw_walletdir::{log as walletdir_log, log::LogLine};
 
 use crate::files::sys_error_string;
+use crate::handoff::{self, MadeFiles};
 use crate::log::Level;
 use crate::notify::{Commands, wallet_command};
 use crate::own_child::{OwnChild, own_binary};
@@ -134,7 +142,8 @@ struct Common {
     options: Vec<WalletOption>,
     deprecated_rpc: Vec<Vec<u8>>,
     allow_network_fs: bool,
-    /// `-rbwallowfs`: the wallet process is not confined to its folders (a development escape hatch, see spec/06 §7).
+    /// `-rbwallowfs`: the wallet process is not confined to its folders (a development escape hatch, see spec/06 §7). The
+    /// files of `backupwallet`, `exportwatchonlywallet` and `restorewallet` are handed to it all the same (LA-205).
     allow_fs: bool,
     /// The wallets `-rbwforcejournal` names.
     force_journal: Vec<Vec<u8>>,
@@ -168,6 +177,14 @@ struct WalletChild {
     stage: Stage,
     /// When its channel was seen to end.
     channel_ended: Option<Instant>,
+    /// For a restore, the backup the client named, which the process is handed when it is configured.
+    backup: Option<Vec<u8>>,
+    /// Its wallet's folder, whose files are never handed to it ([`crate::handoff`]).
+    folder: Option<PathBuf>,
+    /// For a restore, its folder when it was not there before the process: the process makes it before it is confined
+    /// (`rbw-walletproc`), and cannot remove it once it is. Core removes the directory it made for a restore that fails
+    /// (`core:src/wallet/wallet.cpp:525-532`), and so does the launcher, while it is empty.
+    made_folder: Option<PathBuf>,
 }
 
 /// What [`Wallets::verify`] leaves to be done.
@@ -189,6 +206,8 @@ pub(crate) struct Wallets {
     pub(crate) warm: bool,
     /// With `-signer`, the launcher's ends of the links that were made since [`Wallets::signer_links`] was called last.
     signer: Option<Vec<UnixStream>>,
+    /// The files made for exports whose calls have not ended.
+    made: MadeFiles,
 }
 
 /// The message start of the chain (`core:src/kernel/chainparams.cpp`).
@@ -305,6 +324,7 @@ impl Wallets {
             queue: VecDeque::new(),
             warm: false,
             signer: is_set(context, "-signer")?.then(Vec::new),
+            made: MadeFiles::default(),
         };
         let dir = wallets.dir(context);
         let line = format!("Using wallet directory {}", path_text(&dir));
@@ -462,10 +482,9 @@ impl Wallets {
     fn start(
         &mut self,
         context: &mut StartContext<'_>,
-        id: u64,
-        name: Vec<u8>,
-        purpose: WalletPurpose,
+        (id, name, purpose): (u64, Vec<u8>, WalletPurpose),
         place: WalletPlace,
+        backup: Option<Vec<u8>>,
     ) -> Result<(), Vec<u8>> {
         let open = self
             .children
@@ -494,6 +513,16 @@ impl Wallets {
             context,
             &Message::Hello(Hello::new(Role::Launcher, BUILD_IDENTITY)),
         )?;
+        let folder = match &place {
+            WalletPlace::Folder(folder) => Some(folder.clone()),
+            WalletPlace::Refused { .. } => None,
+        };
+        // `symlink_metadata`: a link where the folder would be is there, whatever it leads to.
+        let made_folder = folder.clone().filter(|folder| {
+            purpose == WalletPurpose::Restore
+                && std::fs::symlink_metadata(folder)
+                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        });
         self.children.push(WalletChild {
             child,
             id,
@@ -504,25 +533,77 @@ impl Wallets {
                 place,
             },
             channel_ended: None,
+            backup,
+            folder,
+            made_folder,
         });
         Ok(())
     }
 
-    /// The edge asks for a process (`wallet_start`).
+    /// The edge asks for a process (`wallet_start`), with the backup a restore reads.
     pub(crate) fn requested(
         &mut self,
         context: &mut StartContext<'_>,
         edge: &mut OwnChild,
         chain: &mut OwnChild,
         (id, name, purpose): (u64, Vec<u8>, WalletPurpose),
+        backup: Option<Vec<u8>>,
     ) -> Result<(), Vec<u8>> {
         // A process that has ended is none, also if its end is not yet seen.
         self.turn(context, edge, chain)?;
         let place = self.place(context, &name, purpose);
-        match self.start(context, id, name, purpose, place) {
+        let backup = backup.filter(|_| purpose == WalletPurpose::Restore);
+        match self.start(context, (id, name, purpose), place, backup) {
             Ok(()) => Ok(()),
             Err(text) => start_failed(context, edge, id, &text),
         }
+    }
+
+    /// The edge asks for a file for the process of a wallet that is open (`file_open`, LA-205): it is opened and handed to
+    /// the process, or the process is told why there is none, and then the edge is told that it can make the call. A
+    /// wallet that has no process gets nothing: the call finds it gone.
+    pub(crate) fn file_open(
+        &mut self,
+        context: &mut StartContext<'_>,
+        edge: &mut OwnChild,
+        (id, wallet, path, access): (u64, Vec<u8>, Vec<u8>, FileAccess),
+    ) -> Result<(), Vec<u8>> {
+        let one = self.children.iter_mut().find(|one| {
+            one.name == wallet
+                && one.child.configured
+                && matches!(one.stage, Stage::Configured { .. } | Stage::Open)
+        });
+        if let Some(one) = one {
+            let opened = handoff::open(&path, access, one.folder.as_deref());
+            let file = opened.map(|(file, made)| {
+                if made && access == FileAccess::Create {
+                    self.made.add(id, &path, &file);
+                }
+                file
+            });
+            if let Err(text) = one.child.deliver_file(context, id, file) {
+                one.failed(context, edge, &text)?;
+            }
+        }
+        edge.deliver(context, &Message::FileReady { id })
+    }
+
+    /// The edge says that the call of a `file_open` for an export has ended, and whether it failed: then the file made for
+    /// it goes, as Core's export removes it (`core:src/wallet/export.cpp:60-62`). The edge is answered once it is gone, so
+    /// that the client finds the path as Core leaves it.
+    pub(crate) fn file_close(
+        &mut self,
+        context: &mut StartContext<'_>,
+        edge: &mut OwnChild,
+        id: u64,
+        remove: bool,
+    ) -> Result<(), Vec<u8>> {
+        if let Err(error) = self.made.close(id, remove) {
+            let reason = sys_error_string(&error);
+            let line = format!("Unable to remove the file of an export that failed: {reason}");
+            context.log(Level::Warning, line.as_bytes());
+        }
+        edge.deliver(context, &Message::FileReady { id })
     }
 
     /// `listwalletdir` (`wallet_dir_query`, LA-202): `core:src/wallet/rpc/wallet.cpp:163-179`.
@@ -577,7 +658,7 @@ impl Wallets {
             };
             context.log(Level::Info, "init message: Loading wallet…".as_bytes());
             let place = WalletPlace::Folder(path);
-            self.start(context, 0, name, WalletPurpose::Startup, place)?;
+            self.start(context, (0, name, WalletPurpose::Startup), place, None)?;
             return Ok(false);
         }
         edge.deliver(context, &Message::WarmupFinished)?;
@@ -715,6 +796,12 @@ impl Wallets {
                 Ok(settings(context, one, load_on_startup))
             }
             (Message::WalletClosed { load_on_startup }, Stage::Configured { .. } | Stage::Open) => {
+                // A restore that did not open its wallet: the folder made for it goes before the client has the answer.
+                if matches!(one.stage, Stage::Configured { .. })
+                    && let Some(folder) = one.made_folder.take()
+                {
+                    let _ = std::fs::remove_dir(folder);
+                }
                 one.stage = Stage::Closed;
                 Ok(settings(context, one, load_on_startup))
             }
@@ -815,6 +902,14 @@ impl Wallets {
             });
         if told.is_err() {
             return Ok(told);
+        }
+        // The backup of a restore, under the edge's number, which its call names (LA-205).
+        if let Some(backup) = one.backup.take() {
+            let file = handoff::open(&backup, FileAccess::Read, None).map(|(file, _)| file);
+            let handed = one.child.deliver_file(context, one.id, file);
+            if handed.is_err() {
+                return Ok(handed);
+            }
         }
         one.child.configured = true;
         chain.deliver_link(context, Role::Wallet, chain_end)?;
@@ -956,11 +1051,10 @@ impl Common {
                     .args
                     .get_bool_arg_or("-rbwallownetfs", false)
                     .map_err(fail)?,
-            allow_fs: context.hooks.wallets_unconfined()
-                || context
-                    .args
-                    .get_bool_arg_or("-rbwallowfs", false)
-                    .map_err(fail)?,
+            allow_fs: context
+                .args
+                .get_bool_arg_or("-rbwallowfs", false)
+                .map_err(fail)?,
             force_journal: context.args.get_args("-rbwforcejournal").map_err(fail)?,
             log: config.log.clone(),
         })

@@ -166,9 +166,9 @@ Ten of these encrypt a wallet somewhere in the script (`wallet_createwallet`, `w
 `wallet_fundrawtransaction`, `wallet_signrawtransactionwithwallet`, `interface_bitcoin_cli`), so wallet
 encryption is built in M1 and not in M3 (`10`). `wallet_basic` ends by restarting every node with `-reindex`,
 which the launcher therefore accepts with a warning (`07`, option table). Some name a backup or restore file
-outside the wallet folder (`wallet_fast_rescan`), which the product's path rules refuse until the launcher's fd
-handoff (SE-053) is built: the lab's conformance launcher starts wallet processes as with `-rbwallowfs` (CM-029),
-and the confinement itself is tried by `wallet_policy.rs` and `isolation.py`, never by Core's tests.
+outside the wallet folder (`wallet_fast_rescan`): the launcher opens it for the confined wallet process (`06`
+SE-053), so they run with the product's path rules, and the confinement itself is tried by `wallet_policy.rs` and
+`isolation.py`.
 
 Later tranches by milestone are in `10-milestones.md`. Read against the scripts on 2026-11-30, the earlier list
 of expected permanent skips shrank to one: `wallet_assumeutxo` (`node-gap`, CF-025). `wallet_reindex` passes no
@@ -225,9 +225,9 @@ wallet process gives up is tried from inside a process that calls the same funct
 `rbw_sandbox::confine_wallet_process`, by `crates/rbw-sandbox/tests/wallet_policy.rs`. The gate sets
 `RBW_SANDBOX_REQUIRE=1` there, so a VM without seccomp or Landlock fails it instead of passing with nothing tried.
 `isolation.py` reads from `/proc` that every wallet process has a filter of its own (one more than its parent's), no new
-privileges, no core file, and is not dumpable. Its backups and restores go outside the datadir, so it starts node 0
-with `-rbwallowfs`: the launcher's fd handoff (SE-053) is not built. Core's functional tests get the same from CM-029
-through the lab's conformance launcher. `wallet_policy.rs` applies the path rules of `06`
+privileges, no core file, and is not dumpable. Its backups and restores go outside the datadir, through the
+launcher's fd handoff (SE-053), with the path rules on; its failing backup and restore calls answer as Core 32.1's,
+byte for byte. Core's functional tests run the same way. `wallet_policy.rs` applies the path rules of `06`
 §7 through the same function and tries them: the wallet folder and `/proc` read work, a sibling file and
 `/etc/hostname` do not; `crates/rbw-sandbox/tests/confine.rs` tries the rules themselves. The rest of this section has
 no script yet, nor CF-045's `-walletdir` layout or its `probe:lock-drop` measurement.

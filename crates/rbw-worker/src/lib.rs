@@ -3,7 +3,8 @@
 //! `docs/m0-plan.md`.
 //!
 //! A [`Call`] is a method, its `params` as the JSON bytes the client sent, and the envelope: which user, from
-//! where, for which wallet. The edge reads nothing in `params`. A [`Reply`] is the JSON text of the result, or
+//! where, for which wallet, and for the three wallet methods that name a path, the number of the file the launcher
+//! handed the process for it (`spec/06-security.md` SE-053). The edge reads nothing in `params` but those paths. A [`Reply`] is the JSON text of the result, or
 //! an error's code and message.
 //!
 //! # The frame
@@ -16,7 +17,7 @@
 //!
 //! | Payload | Fields, in order |
 //! |---|---|
-//! | call, at most [`MAX_CALL_LEN`] bytes | id: u64, not 0; method: bytes; user: bytes; peer: option; wallet: option; params: the rest |
+//! | call, at most [`MAX_CALL_LEN`] bytes | id: u64, not 0; method: bytes; user: bytes; peer: option; wallet: option; file: `0`, or `1` and a u64; params: the rest |
 //! | interruption, from the end that calls | 0: u64, and nothing else |
 //! | reply, at most [`MAX_REPLY_LEN`] bytes | id: u64; `0`, then the result: the rest; or `1`, the code: i32, then the message: the rest |
 //!

@@ -16,6 +16,7 @@ use rbw_walletdb::flags::WalletFlags;
 use rbw_walletdb::records::Locator;
 use rbw_walletdb::sqlite::{Database, Settings};
 use rbw_walletdb::wallet_tx::{BlockHash, TxState};
+use rbw_walletdb::{Handed, HandedFile};
 
 use super::create::{Failure, read_best_block};
 use super::{Environment, State, Storage, Store, Wallet};
@@ -83,18 +84,29 @@ impl Made {
     }
 }
 
+/// Where the export goes.
+enum Target {
+    /// The path, which this process made.
+    Made(Made),
+    /// The file the launcher made for the call. When the call fails the launcher removes it, on the edge's word.
+    Handed(HandedFile),
+}
+
 impl Wallet {
     /// `ExportWatchOnlyWallet` (`core:src/wallet/export.cpp:47-195`), after the top-up of the RPC. The inner error is Core's text.
+    /// `handed` is the file the launcher made at `destination` for the call, or what it found there instead
+    /// (`spec/06-security.md` SE-053); without it the path is made here.
     ///
     /// The new wallet is in memory. Core's has no chain, and this one a chain without blocks.
     pub fn export_watch_only(
         &self,
         destination: &Path,
+        handed: Option<Handed>,
         settings: Settings,
     ) -> Result<Result<(), String>, WalletError> {
         self.lock_and(|st, state| {
             let _ = state.top_up_key_pool(st, 0)?;
-            match export(st, state, destination, settings) {
+            match export(st, state, (destination, handed), settings) {
                 Ok(()) => Ok(Ok(())),
                 Err(Stop::Core(text)) => Ok(Err(text)),
                 Err(Stop::Wallet(error)) => Err(error),
@@ -103,26 +115,53 @@ impl Wallet {
     }
 }
 
-fn export(st: &Storage, state: &State, destination: &Path, settings: Settings) -> Result<(), Stop> {
+fn export(
+    st: &Storage,
+    state: &State,
+    (destination, handed): (&Path, Option<Handed>),
+    settings: Settings,
+) -> Result<(), Stop> {
     if destination.as_os_str().is_empty() {
         return Err("Error: Export destination cannot be empty".into());
     }
     let shown = destination.to_string_lossy();
-    if exists(destination)
-        .map_err(|e| WalletError::Exception(filesystem_error("status", &e, destination)))?
-    {
-        return Err(format!("Error: Export destination '{shown}' already exists").into());
+    let status =
+        |e: &std::io::Error| WalletError::Exception(filesystem_error("status", e, destination));
+    let there = || format!("Error: Export destination '{shown}' already exists");
+    let not_made = || format!("Error: Could not create file '{shown}'");
+    let target = match handed {
+        None => {
+            if exists(destination).map_err(|e| status(&e))? {
+                return Err(there().into());
+            }
+            Target::Made(Made::new(destination).ok_or_else(not_made)?)
+        }
+        Some(Handed::Status(e)) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err(there().into());
+        }
+        Some(Handed::Status(e)) => return Err(status(&e).into()),
+        Some(Handed::Open(_)) => return Err(not_made().into()),
+        Some(Handed::File(file)) => Target::Handed(file),
+    };
+    match target {
+        Target::Made(made) => {
+            let written = write(st, state, destination, None, settings);
+            if written.is_err() {
+                made.remove(st);
+            }
+            written
+        }
+        Target::Handed(file) => write(st, state, destination, Some(file), settings),
     }
-    let made =
-        Made::new(destination).ok_or_else(|| format!("Error: Could not create file '{shown}'"))?;
-    let written = write(st, state, destination, settings);
-    if written.is_err() {
-        made.remove(st);
-    }
-    written
 }
 
-fn write(st: &Storage, state: &State, destination: &Path, settings: Settings) -> Result<(), Stop> {
+fn write(
+    st: &Storage,
+    state: &State,
+    destination: &Path,
+    file: Option<HandedFile>,
+    settings: Settings,
+) -> Result<(), Stop> {
     let descriptors = export_descriptors(st, state)?;
     if descriptors.is_empty() {
         return Err("Error: Wallet has no descriptors to export".into());
@@ -134,7 +173,11 @@ fn write(st: &Storage, state: &State, destination: &Path, settings: Settings) ->
             copy_records(st, state, own_st, own)
         })
         .and_then(|()| {
-            if watch_only.backup(destination)? {
+            let backed_up = match file {
+                None => watch_only.backup(destination)?,
+                Some(file) => watch_only.backup_into(file, st.copies_dir.as_deref())?,
+            };
+            if backed_up {
                 Ok(())
             } else {
                 Err("Error: Unable to write the exported wallet".into())

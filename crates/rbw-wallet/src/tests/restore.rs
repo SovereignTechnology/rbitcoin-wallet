@@ -1,12 +1,14 @@
 //! `restorewallet`: `core:test/functional/wallet_backup.py`.
 
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use rbw_ipc::{WalletPlace, WalletStatus};
+use rbw_walletdb::Handed;
 use rbw_walletdb::network::MessageStart;
 
-use super::{Fixture, done, len, new_address, refused, st, text};
+use super::{Fixture, call_handed, done, handed_file, len, new_address, refused, st, text};
 use crate::played::foreign;
 
 fn params(name: &str, backup: &Path) -> String {
@@ -85,6 +87,56 @@ fn a_backup_is_restored() {
     let with_setting = format!("[\"res1\",{:?},true]", path.display().to_string());
     done(&process, "restorewallet", &with_setting);
     assert_eq!(fixture.launcher.told(), ["opened Some(true)"]);
+}
+
+/// SE-053: the backup the launcher opened is read, whatever the call names; what the launcher found at the path instead
+/// is Core's error, as when the process looks itself (`core:src/wallet/wallet.cpp:480-482`, `:512`).
+#[test]
+fn a_handed_backup_is_restored() {
+    let fixture = Fixture::new();
+    let path = backup(&fixture);
+    fixture.launcher.told();
+    // What the call names is the client's: the texts quote it.
+    let named = fixture.dir.path().join("outside/w.bak");
+    let process = fixture.restoring("res0");
+    let restored = call_handed(
+        &process,
+        "restorewallet",
+        &params("res0", &named),
+        handed_file(&path, false),
+    )
+    .unwrap();
+    assert_eq!(st(&restored, "name"), "res0");
+    assert_eq!(fixture.launcher.told(), ["opened None"]);
+    assert_eq!(len(&done(&process, "listtransactions", "[]")), 1);
+
+    let process = fixture.restoring("res1");
+    let refused = |handed| {
+        call_handed(&process, "restorewallet", &params("res1", &named), handed)
+            .unwrap_err()
+            .to_string()
+    };
+    assert_eq!(
+        refused(Handed::Status(io::Error::from_raw_os_error(2))),
+        "-8: Backup file does not exist"
+    );
+    let error = refused(Handed::Open(io::Error::from_raw_os_error(22)));
+    assert!(
+        error.contains(&format!(
+            "filesystem error: cannot copy file: Invalid argument [{}]",
+            named.display()
+        )),
+        "{error}"
+    );
+    let junk = fixture.dir.path().join("junk.bak");
+    fs::write(&junk, "invalid_wallet_content").unwrap();
+    let error = refused(handed_file(&junk, false));
+    assert!(
+        error.contains("Data is not in recognized format"),
+        "{error}"
+    );
+    assert!(!fixture.dir.path().join("res1").exists());
+    assert_eq!(fixture.launcher.told(), Vec::<String>::new());
 }
 
 /// `core:test/functional/wallet_backup.py:94-110`.

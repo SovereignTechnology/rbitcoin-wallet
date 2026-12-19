@@ -26,6 +26,10 @@ pub struct Call {
     pub peer: Option<Vec<u8>>,
     /// The wallet the request's path names, decoded; `None` on `/`.
     pub wallet: Option<Vec<u8>>,
+    /// For `backupwallet`, `exportwatchonlywallet` and `restorewallet` with a path: the number under which the launcher
+    /// handed the process the file it opened, or why it could not (`spec/06-security.md` SE-053). `None` for every other
+    /// call.
+    pub file: Option<u64>,
     /// The JSON text of `params`, an array or an object, as the client wrote it; `[]` when it gave none.
     pub params: Vec<u8>,
 }
@@ -165,6 +169,13 @@ pub(crate) fn call_frame(id: u64, call: &Call) -> Result<Vec<u8>, FrameError> {
     put_bytes(&mut out, &call.user)?;
     put_option(&mut out, call.peer.as_deref())?;
     put_option(&mut out, call.wallet.as_deref())?;
+    match call.file {
+        None => out.push(0),
+        Some(file) => {
+            out.push(1);
+            out.extend_from_slice(&file.to_be_bytes());
+        }
+    }
     out.extend_from_slice(&call.params);
     finish(out, MAX_CALL_LEN)
 }
@@ -205,9 +216,14 @@ pub(crate) fn read_call(payload: &[u8]) -> Result<(u64, Call), FrameError> {
         let user = fields.bytes()?;
         let peer = fields.option()?;
         let wallet = fields.option()?;
-        Some((id, method, user, peer, wallet))
+        let file = match fields.array()? {
+            [0] => None,
+            [1] => Some(u64::from_be_bytes(fields.array()?)),
+            _ => return None,
+        };
+        Some((id, method, user, peer, wallet, file))
     };
-    let (id, method, user, peer, wallet) = read().ok_or(FrameError::Malformed)?;
+    let (id, method, user, peer, wallet, file) = read().ok_or(FrameError::Malformed)?;
     if id == INTERRUPT_ID {
         return Err(FrameError::Malformed);
     }
@@ -216,6 +232,7 @@ pub(crate) fn read_call(payload: &[u8]) -> Result<(u64, Call), FrameError> {
         user,
         peer,
         wallet,
+        file,
         params: fields.rest(),
     };
     Ok((id, call))
@@ -315,6 +332,7 @@ mod tests {
             user: b"us\xffer".to_vec(),
             peer: Some(b"127.0.0.1:5".to_vec()),
             wallet: Some(Vec::new()),
+            file: Some(0x0a0b),
             params: b"[\"a\"]".to_vec(),
         }
     }
@@ -337,6 +355,7 @@ mod tests {
                 b"\0\0\0\x05us\xffer",
                 b"\x01\0\0\0\x0b127.0.0.1:5",
                 b"\x01\0\0\0\0",
+                b"\x01\0\0\0\0\0\0\x0a\x0b",
                 b"[\"a\"]",
             ]
             .concat()
@@ -358,6 +377,7 @@ mod tests {
             user: Vec::new(),
             peer: None,
             wallet: None,
+            file: None,
             params: Vec::new(),
         };
         // Id 0 is no call's: it is the interrupt.
@@ -409,6 +429,11 @@ mod tests {
         assert!(matches!(read_call(&frame[4..]), Err(FrameError::Malformed)));
         let mut frame = call_frame(1, &call()).unwrap();
         frame[4 + 8..4 + 8 + 4].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert!(matches!(read_call(&frame[4..]), Err(FrameError::Malformed)));
+        let mut frame = call_frame(1, &call()).unwrap();
+        let file_tag = 4 + 8 + 4 + 15 + 4 + 5 + 1 + 4 + 11 + 1 + 4;
+        assert_eq!(frame[file_tag], 1);
+        frame[file_tag] = 2;
         assert!(matches!(read_call(&frame[4..]), Err(FrameError::Malformed)));
         assert!(matches!(
             read_reply(b"\0\0\0\0\0\0\0\x01\x02x"),

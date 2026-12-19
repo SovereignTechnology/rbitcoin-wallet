@@ -6,6 +6,7 @@ use std::sync::Arc;
 use rbw_ipc::{WalletPlace, WalletStatus};
 use rbw_keys::{AddressParams, Destination, Script, SecretBytes, key_io};
 use rbw_spkm::{LoadCheck, ScriptPubKeyMan, SpkmError, WalletStorage};
+use rbw_walletdb::HandedFile;
 use rbw_walletdb::dir::DatabaseOptions;
 use rbw_walletdb::error::{DatabaseError, DatabaseStatus, DbErrors, LoadMessage};
 use rbw_walletdb::flags::WalletFlags;
@@ -15,7 +16,7 @@ use rbw_walletdb::load::{
 };
 use rbw_walletdb::log::{Log, LogLine};
 use rbw_walletdb::network::MessageStart;
-use rbw_walletdb::rails::{Audit, Rails, make_database};
+use rbw_walletdb::rails::{Audit, Rails, backup_scratch, make_database};
 use rbw_walletdb::records::Locator;
 use rbw_walletdb::sqlite::Settings;
 use rbw_walletdb::wallet_tx::BlockHash;
@@ -627,6 +628,22 @@ impl Wallet {
         let guard = self.lock();
         guard.state.write_best_block(&guard.storage)?;
         Ok(guard.storage.database().backup(destination))
+    }
+
+    /// [`Wallet::backup`] into the file the launcher opened for the call (`spec/06-security.md` SE-053). SQLite's copy is made
+    /// in a directory of copies (`spec/05` WF-170) first, the wallet's or that of the wallet it is exported from: without
+    /// one there is no backup.
+    pub fn backup_into(
+        &self,
+        file: HandedFile,
+        copies_dir: Option<&Path>,
+    ) -> Result<bool, WalletError> {
+        let guard = self.lock();
+        guard.state.write_best_block(&guard.storage)?;
+        Ok(copies_dir.is_some_and(|dir| {
+            backup_scratch(dir)
+                .is_ok_and(|scratch| guard.storage.database().backup_into(file, &scratch))
+        }))
     }
 
     /// The first part of `RemoveWallet` (`core:src/wallet/wallet.cpp:173-196`): the chain tells the wallet nothing any more. The best block is not

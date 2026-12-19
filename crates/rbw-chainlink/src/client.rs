@@ -66,6 +66,7 @@ impl ChainClient {
             user: Vec::new(),
             peer: None,
             wallet: None,
+            file: None,
             params: operands,
         };
         let answer = match self.client.call(&call) {

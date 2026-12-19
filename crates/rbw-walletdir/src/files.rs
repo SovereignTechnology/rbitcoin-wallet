@@ -12,6 +12,7 @@
 use std::collections::BTreeSet;
 use std::fs::{self, File, Metadata};
 use std::io;
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -144,16 +145,103 @@ pub fn read_plain<T>(
 /// (crate:libsqlite3-sys-0.39.1/sqlite3/sqlite3.c:16890-16896). It asks and locks nothing. A lock of this process is not seen, and
 /// the file must not be on the list.
 pub fn is_locked(path: &Path) -> Result<bool, PlainError> {
-    read_plain(path, |file, _| {
-        let lock = Flock {
-            start: 0x4000_0000,
-            length: 512,
-            pid: None,
-            typ: FlockType::WriteLock,
-            offset_type: FlockOffsetType::Set,
+    read_plain(path, |file, _| is_locked_file(&*file))
+}
+
+/// [`is_locked`] of a file that is open.
+pub fn is_locked_file(file: impl AsFd) -> io::Result<bool> {
+    let lock = Flock {
+        start: 0x4000_0000,
+        length: 512,
+        pid: None,
+        typ: FlockType::WriteLock,
+        offset_type: FlockOffsetType::Set,
+    };
+    Ok(fcntl_getlk(file, &lock)?.is_some())
+}
+
+/// A file the launcher opened for a call of this process, which may not open the path itself
+/// (`spec/06-security.md` SE-053), or why there is none: the error of the system, and when it came.
+#[derive(Debug)]
+pub enum Handed {
+    /// The file.
+    File(HandedFile),
+    /// The path could not be looked at, or there is nothing at it: where Core's `fs::exists` throws or says no.
+    Status(io::Error),
+    /// It could not be opened, or what is there is no regular file (`EINVAL`) or one the launcher does not hand (`EBUSY`).
+    Open(io::Error),
+}
+
+impl Handed {
+    /// What a call is left with when the launcher's word did not come.
+    pub fn missing() -> Self {
+        Self::Open(rustix::io::Errno::TIMEDOUT.into())
+    }
+}
+
+/// The descriptor of a [`Handed`] file. It may be of a file on the list, under another name: then its close would drop the
+/// lock of a connection (WF-177), and it is never closed. Not to be dropped while the list is held.
+#[derive(Debug)]
+pub struct HandedFile(Option<OwnedFd>);
+
+impl HandedFile {
+    /// The descriptor the launcher sent.
+    pub fn new(file: OwnedFd) -> Self {
+        Self(Some(file))
+    }
+
+    /// The file and what it is, or `None` when it is on the list, whose descriptor is never closed. The list is held for
+    /// as long as the answer lives.
+    pub fn keep(mut self) -> io::Result<Option<(File, Metadata, OpenFiles)>> {
+        let open = open_files();
+        let Some(file) = self.0.take() else {
+            return Err(io::ErrorKind::InvalidInput.into());
         };
-        Ok(fcntl_getlk(&*file, &lock)?.is_some())
-    })
+        let file = File::from(file);
+        let metadata = match file.metadata() {
+            Ok(metadata) => metadata,
+            Err(error) => {
+                std::mem::forget(file);
+                return Err(error);
+            }
+        };
+        if open.contains(FileId::of(&metadata)) {
+            std::mem::forget(file);
+            return Ok(None);
+        }
+        Ok(Some((file, metadata, open)))
+    }
+}
+
+impl Drop for HandedFile {
+    fn drop(&mut self) {
+        let Some(file) = self.0.take() else {
+            return;
+        };
+        let open = open_files();
+        let file = File::from(file);
+        match file.metadata() {
+            Ok(metadata) if !open.contains(FileId::of(&metadata)) => drop(file),
+            _ => std::mem::forget(file),
+        }
+    }
+}
+
+/// [`read_plain`] of a file the launcher opened.
+pub fn read_handed<T>(
+    file: HandedFile,
+    read: impl FnOnce(&mut File, &Metadata) -> io::Result<T>,
+) -> Result<T, PlainError> {
+    let Some((mut file, metadata, open)) = file.keep()? else {
+        return Err(PlainError::OpenHere);
+    };
+    if !metadata.is_file() {
+        return Err(PlainError::NotRegular);
+    }
+    let result = read(&mut file, &metadata);
+    drop(file);
+    drop(open);
+    Ok(result?)
 }
 
 #[cfg(test)]
@@ -194,6 +282,31 @@ mod tests {
             read(&dir.path().join("missing")),
             Err(PlainError::Io(_))
         ));
+    }
+
+    #[test]
+    fn a_handed_file_on_the_list_is_not_read_and_never_closed() {
+        let dir = crate::testing::TempDir::new("handed");
+        let path = dir.path().join("a");
+        fs::write(&path, b"bytes").expect("write");
+        let read = |file: HandedFile| {
+            read_handed(file, |file, _| {
+                let mut text = String::new();
+                file.read_to_string(&mut text)?;
+                Ok(text)
+            })
+        };
+        let file = || HandedFile::new(OwnedFd::from(File::open(&path).expect("open")));
+        assert_eq!(read(file()).expect("read"), "bytes");
+        let id = FileId::at(&path).expect("stat").expect("there");
+        let registration = open_files().register(id).expect("first");
+        assert!(matches!(read(file()), Err(PlainError::OpenHere)));
+        // Dropped unread, it is not closed either.
+        drop(file());
+        drop(registration);
+        drop(file());
+        let dir_file = HandedFile::new(OwnedFd::from(File::open(dir.path()).expect("open")));
+        assert!(matches!(read(dir_file), Err(PlainError::NotRegular)));
     }
 
     /// A pipe would block an open for as long as nobody writes to it.

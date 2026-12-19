@@ -27,9 +27,6 @@
 //!   wallet, which has no wallets whatever the options say.
 //! * `wallets_on_shared_fs`: true when the file [`SHARED_FS_FILE`] is beside the binary: wallets are opened on a
 //!   network or FUSE filesystem as with `-rbwallownetfs`.
-//! * `wallets_unconfined`: true when the file [`WALLETS_UNCONFINED_FILE`] is beside the binary: wallet processes run
-//!   without the Landlock path rules, as with `-rbwallowfs`, because Core's tests name backup and restore files
-//!   outside the wallet folder (CM-029).
 //! * `conformance_verdicts`: the options of [`ANSWERED`] (LA-144). `-noconnect` and `connect=0` are
 //!   `no_seeds=1`, `-maxmempool=n` is `mempool_size_mb=4n`, `-acceptnonstdtxn` has no effect, a second
 //!   `-bind=…=onion` is a plain listener, and `-blocksdir` is the launcher's: Core's existence check and
@@ -70,13 +67,6 @@ pub const NO_WALLET_FILE: &str = "rbw-conformance-no-wallet";
 /// Core's tests make their wallets under the runner's `--tmpdirprefix`; the lab job puts that on a local filesystem
 /// and writes this file only where it cannot (`conformance/harness/lab_gate.sh`). Its content is not read.
 pub const SHARED_FS_FILE: &str = "rbw-conformance-shared-fs";
-
-/// The file beside the binary that leaves wallet processes unconfined as `-rbwallowfs` does (CM-029): Core's tests
-/// name backup and restore files outside the wallet folder, which the product's Landlock path rules refuse until the
-/// launcher's fd handoff (SE-053) is built. The lab job writes it for Core's tests (`conformance/harness/lab_gate.sh`);
-/// the product's confinement is proved by `wallet_policy.rs` and the isolation oracle, not by Core's tests. Its
-/// content is not read.
-pub const WALLETS_UNCONFINED_FILE: &str = "rbw-conformance-allow-fs";
 
 /// The names a profile can give: Core's own (`core:CMakeLists.txt:29`) and ours (decision D1).
 const CLIENT_NAMES: [&str; 2] = ["Bitcoin Core", "rbitcoin-wallet"];
@@ -220,7 +210,6 @@ struct ConformanceHooks {
     /// False for a Core without the wallet ([`NO_WALLET_FILE`]).
     wallet_compiled: bool,
     wallets_on_shared_fs: bool,
-    wallets_unconfined: bool,
 }
 
 impl Hooks for ConformanceHooks {
@@ -286,10 +275,6 @@ impl Hooks for ConformanceHooks {
         self.wallets_on_shared_fs
     }
 
-    fn wallets_unconfined(&self) -> bool {
-        self.wallets_unconfined
-    }
-
     fn conformance_verdicts(
         &self,
         option: &'static OptionRow,
@@ -320,7 +305,6 @@ fn main() -> ExitCode {
         node_log: node_log::NodeLogMap::new().ok(),
         wallet_compiled: wallet_compiled(dir.as_deref()),
         wallets_on_shared_fs: wallets_on_shared_fs(dir.as_deref()),
-        wallets_unconfined: has_file(dir.as_deref(), WALLETS_UNCONFINED_FILE),
     };
     launcher_main(&hooks, &mut ManagedChildren::new())
 }
@@ -341,7 +325,6 @@ mod tests {
             node_log: None,
             wallet_compiled: true,
             wallets_on_shared_fs: false,
-            wallets_unconfined: false,
         }
     }
 
@@ -360,23 +343,6 @@ mod tests {
         assert!(!wallets_on_shared_fs(Some(&dir)));
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(!ProductHooks.wallets_on_shared_fs());
-    }
-
-    #[test]
-    fn the_allow_fs_file_leaves_the_wallet_unconfined() {
-        let dir =
-            std::env::temp_dir().join(format!("rbw-conformance-allowfs-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join(WALLETS_UNCONFINED_FILE);
-        let _ = std::fs::remove_file(&file);
-        assert!(!has_file(Some(&dir), WALLETS_UNCONFINED_FILE));
-        assert!(!has_file(None, WALLETS_UNCONFINED_FILE));
-        std::fs::write(&file, b"").unwrap();
-        assert!(has_file(Some(&dir), WALLETS_UNCONFINED_FILE));
-        std::fs::remove_file(&file).unwrap();
-        assert!(!has_file(Some(&dir), WALLETS_UNCONFINED_FILE));
-        std::fs::remove_dir_all(&dir).unwrap();
-        assert!(!ProductHooks.wallets_unconfined());
     }
 
     #[test]
@@ -772,8 +738,7 @@ mod tests {
                 "refuse_chain",
                 "signer_any_transaction",
                 "wallet_compiled",
-                "wallets_on_shared_fs",
-                "wallets_unconfined"
+                "wallets_on_shared_fs"
             ]
         );
         assert!(answered[edge].is_empty());

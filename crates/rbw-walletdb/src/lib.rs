@@ -31,6 +31,7 @@ pub mod wallet_batch;
 pub mod wallet_tx;
 
 pub use codec::DecodeError;
+pub use rbw_walletdir::files::{Handed, HandedFile};
 pub use rbw_walletdir::{dir, error, log, network};
 
 use rbw_walletdir::{files, path};

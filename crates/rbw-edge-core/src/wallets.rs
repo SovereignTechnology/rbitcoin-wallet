@@ -4,13 +4,19 @@
 //! A call to a wallet goes to its process as the client wrote it. Four methods are more than that: `createwallet`,
 //! `loadwallet` and `restorewallet` need a process first, which the launcher starts, and after `unloadwallet` the wallet is
 //! gone from the table. What the edge reads of their parameters is the wallet's name.
+//!
+//! Three name a path: `backupwallet` and `exportwatchonlywallet` the file to write, `restorewallet` the backup to read
+//! (`spec/06-security.md` SE-053). A wallet process is confined to its own folders and opens none of them: the edge
+//! reads the path and asks the launcher, which opens it and hands the process the descriptor, or why there is none,
+//! under the number of the request. Then the call goes to the process with that number. The edge reads nothing else
+//! of these calls, and the launcher acts on the edge's word alone.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::sync::Mutex;
 use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::{Arc, Mutex};
 
-use rbw_ipc::{Message, WalletDirEntry, WalletPurpose};
+use rbw_ipc::{FileAccess, Message, WalletDirEntry, WalletPurpose};
 use rbw_json::Value;
 use rbw_rpc_model::{Method, RpcError, RpcErrorCode};
 use rbw_worker::{Call, CallError, Client, Reply, WALLET_METHODS};
@@ -45,6 +51,8 @@ enum Answer {
     Started(Client),
     Failed(String),
     Dir(Vec<WalletDirEntry>),
+    /// What there is of a path is in the process's channel.
+    FileReady,
 }
 
 /// One loaded wallet.
@@ -54,6 +62,9 @@ struct Entry {
     /// Which process it is: a wallet can be unloaded and loaded again.
     number: u64,
     client: Client,
+    /// Held by a call that has the launcher open a path for the process, from the request to the end of the call: at
+    /// most one descriptor of this wallet waits for its call at a time. Core runs the two under the wallet's lock.
+    files: Arc<Mutex<()>>,
 }
 
 #[derive(Debug, Default)]
@@ -127,8 +138,10 @@ impl Wallets {
             "loadwallet" => self.open(call, WalletPurpose::Load),
             "restorewallet" => self.open(call, WalletPurpose::Restore),
             "unloadwallet" => self.unload(call),
+            "backupwallet" => self.with_file(call, FileAccess::Write),
+            "exportwatchonlywallet" => self.with_file(call, FileAccess::Create),
             _ => match self.resolve(call.caller.wallet) {
-                Ok(entry) => Ok(self.ask(&entry, call)),
+                Ok(entry) => Ok(self.ask(&entry, call, None)),
                 // Core's rules for arguments come before the wallet is looked for.
                 Err(error) => Err(call.prepare().err().unwrap_or(error)),
             },
@@ -205,12 +218,53 @@ impl Wallets {
     }
 
     /// Hands a call to a wallet's process. A process that is gone is a wallet that is not loaded (LA-206).
-    fn ask(&self, entry: &Entry, call: WalletCall<'_>) -> Outcome {
-        let outcome = ask(&entry.client, call);
+    fn ask(&self, entry: &Entry, call: WalletCall<'_>, file: Option<u64>) -> Outcome {
+        let outcome = ask(&entry.client, call, file);
         outcome.unwrap_or_else(|| {
             self.remove(entry.number);
             not_loaded().into()
         })
+    }
+
+    /// `backupwallet` (`core:src/wallet/rpc/backup.cpp:562-592`) and `exportwatchonlywallet`
+    /// (`core:src/wallet/rpc/wallet.cpp:914-955`): the launcher opens the destination for the wallet's process, which then
+    /// gets the call (SE-053). Arguments that are not Core's, a destination that is no text, the empty name, and a backup
+    /// to `:memory:`, which make no file in Core, go to the process without a file: what it answers is Core's.
+    fn with_file(&self, call: WalletCall<'_>, access: FileAccess) -> Result<Outcome, RpcError> {
+        let entry = match self.resolve(call.caller.wallet) {
+            Ok(entry) => entry,
+            // Core's rules for arguments come before the wallet is looked for.
+            Err(error) => return Err(call.prepare().err().unwrap_or(error)),
+        };
+        let path = call.prepare().ok().and_then(|positional| {
+            let path = positional.at(0);
+            path.is_str().then(|| path.val_bytes().to_vec())
+        });
+        let path = path.filter(|path| {
+            !path.is_empty() && (access != FileAccess::Write || path.as_slice() != b":memory:")
+        });
+        let Some(path) = path else {
+            return Ok(self.ask(&entry, call, None));
+        };
+        let files = Arc::clone(&entry.files);
+        let _one_at_a_time = lock(&files);
+        let (id, answer) = self.request(|id| Message::FileOpen {
+            id,
+            wallet: entry.name.clone(),
+            path,
+            access,
+        })?;
+        if !matches!(answer, Answer::FileReady) {
+            return Err(misc("Unexpected answer from the launcher"));
+        }
+        let outcome = self.ask(&entry, call, Some(id));
+        if access == FileAccess::Create {
+            // Core removes what it made of a destination when the export fails (`core:src/wallet/export.cpp:60-62`). The
+            // launcher's answer comes before the client's, so that the client finds the path as Core would leave it.
+            let remove = !matches!(outcome, Outcome::Result(_));
+            let _ = self.wait_for(id, Message::FileClose { id, remove });
+        }
+        Ok(outcome)
     }
 
     fn remove(&self, number: u64) {
@@ -225,28 +279,35 @@ impl Wallets {
             name,
             number,
             client,
+            files: Arc::default(),
         });
     }
 
     /// Asks the launcher and waits for its answer; `message` makes the question with its number.
     fn request(&self, message: impl FnOnce(u64) -> Message) -> Result<(u64, Answer), RpcError> {
-        let (sender, receiver) = sync_channel(1);
         let id = {
+            let mut state = lock(&self.state);
+            state.last = state.last.wrapping_add(1);
+            state.last
+        };
+        Ok((id, self.wait_for(id, message(id))?))
+    }
+
+    /// Sends the launcher `message`, which is answered with the number `id`, and waits for that answer.
+    fn wait_for(&self, id: u64, message: Message) -> Result<Answer, RpcError> {
+        let (sender, receiver) = sync_channel(1);
+        {
             let mut state = lock(&self.state);
             if state.ended {
                 return Err(shutting_down());
             }
-            state.last = state.last.wrapping_add(1);
-            let id = state.last;
             state.waiting.insert(id, sender);
-            id
-        };
-        if self.control.send(&message(id)).is_err() {
+        }
+        if self.control.send(&message).is_err() {
             lock(&self.state).waiting.remove(&id);
             return Err(shutting_down());
         }
-        let answer = receiver.recv().map_err(|_| shutting_down())?;
-        Ok((id, answer))
+        receiver.recv().map_err(|_| shutting_down())
     }
 
     /// `listwallets` (`core:src/wallet/rpc/wallet.cpp:200-208`).
@@ -266,7 +327,9 @@ impl Wallets {
         let entries = match self.request(|id| Message::WalletDirQuery { id })?.1 {
             Answer::Dir(entries) => entries,
             Answer::Failed(text) => return Err(misc(text)),
-            Answer::Started(_) => return Err(misc("Unexpected answer from the launcher")),
+            Answer::Started(_) | Answer::FileReady => {
+                return Err(misc("Unexpected answer from the launcher"));
+            }
         };
         let mut wallets = Value::array();
         for entry in entries {
@@ -285,9 +348,14 @@ impl Wallets {
     }
 
     /// `createwallet`, `loadwallet` (`core:src/wallet/rpc/wallet.cpp:249-282`, `:383-441`) and `restorewallet`
-    /// (`core:src/wallet/rpc/backup.cpp:624-651`): a process for the wallet, and then the call to it.
+    /// (`core:src/wallet/rpc/backup.cpp:624-651`): a process for the wallet, and then the call to it. For a restore the
+    /// launcher also opens the backup file for the process (SE-053), under the number of the request.
     fn open(&self, call: WalletCall<'_>, purpose: WalletPurpose) -> Result<Outcome, RpcError> {
-        let name = call.prepare()?.at(0).val_bytes().to_vec();
+        let positional = call.prepare()?;
+        let name = positional.at(0).val_bytes().to_vec();
+        let file = (purpose == WalletPurpose::Restore && positional.at(1).is_str())
+            .then(|| positional.at(1).val_bytes().to_vec());
+        let handed = file.is_some();
         // `core:src/wallet/rpc/wallet.cpp:266-271`
         if purpose == WalletPurpose::Load
             && lock(&self.state)
@@ -304,12 +372,15 @@ impl Wallets {
             id,
             wallet: name.clone(),
             purpose,
+            file,
         })?;
         let client = match answer {
             Answer::Started(client) => client,
             // As for a wallet that cannot be loaded (`core:src/wallet/rpc/util.cpp`, `HandleWalletError`).
             Answer::Failed(text) => return Err(RpcError::new(RpcErrorCode::WalletError, text)),
-            Answer::Dir(_) => return Err(misc("Unexpected answer from the launcher")),
+            Answer::Dir(_) | Answer::FileReady => {
+                return Err(misc("Unexpected answer from the launcher"));
+            }
         };
         {
             let mut state = lock(&self.state);
@@ -320,7 +391,7 @@ impl Wallets {
             state.opening.push((number, client.clone()));
         }
         self.set_clock(&client);
-        let outcome = ask(&client, call);
+        let outcome = ask(&client, call, handed.then_some(number));
         lock(&self.state).opening.retain(|(of, _)| *of != number);
         match outcome {
             Some(outcome @ Outcome::Result(_)) => {
@@ -362,7 +433,7 @@ impl Wallets {
             }
         };
         let entry = self.resolve(Some(name))?;
-        let outcome = self.ask(&entry, call);
+        let outcome = self.ask(&entry, call, None);
         if matches!(outcome, Outcome::Result(_)) {
             self.remove(entry.number);
             entry.client.close();
@@ -393,6 +464,11 @@ impl Wallets {
     /// The launcher has walked the wallet directory.
     pub(crate) fn dir_answer(&self, id: u64, wallets: Vec<WalletDirEntry>) {
         self.answer(id, Answer::Dir(wallets));
+    }
+
+    /// The launcher has handed the process of a call what there is of its path.
+    pub(crate) fn file_ready(&self, id: u64) {
+        self.answer(id, Answer::FileReady);
     }
 
     /// A wallet's process ended (LA-206).
@@ -433,18 +509,20 @@ fn own_call(method: &str, params: Vec<u8>) -> Call {
         user: Vec::new(),
         peer: None,
         wallet: None,
+        file: None,
         params,
     }
 }
 
-/// A call to a process; `None` when it is gone.
-fn ask(client: &Client, call: WalletCall<'_>) -> Option<Outcome> {
+/// A call to a process, with the number of the file the launcher handed it for the call; `None` when it is gone.
+fn ask(client: &Client, call: WalletCall<'_>, file: Option<u64>) -> Option<Outcome> {
     let caller = call.caller;
     let sent = Call {
         method: call.method.name.into(),
         user: caller.user.to_vec(),
         peer: caller.peer.map(Into::into),
         wallet: caller.wallet.map(Into::into),
+        file,
         params: call.params,
     };
     match client.call(&sent) {

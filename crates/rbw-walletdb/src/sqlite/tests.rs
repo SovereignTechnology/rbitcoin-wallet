@@ -977,6 +977,117 @@ fn backups() {
     loaded.verify().expect("verify");
 }
 
+/// `Backup` into a file the launcher opened (`spec/06-security.md` SE-053): what SQLite's backup would find wrong with
+/// the destination is found first, with Core's warning, and WF-006 holds for the file, whatever its name.
+#[test]
+fn backups_into_a_handed_file() {
+    let (dir, lines) = (TempDir::new("handed"), Lines::default());
+    let db = create(&dir, &lines);
+    let mut batch = db.batch().expect("batch");
+    for i in 0..200_u8 {
+        batch.write(&[i], &[i; 100], true).expect("write");
+    }
+    let out = TempDir::new("handed-out");
+    let scratch_dir = TempDir::new("handed-scratch");
+    let scratch = scratch_dir.path().join("scratch");
+    // As the launcher opens it: read-write, made if missing, never truncated.
+    let handed = |path: &Path| {
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)
+            .expect("open");
+        HandedFile::new(std::os::fd::OwnedFd::from(file))
+    };
+    let read_back = |path: &Path| {
+        let copy = TempDir::new("handed-check");
+        fs::copy(path, copy.path().join(DATA_FILE)).expect("copy");
+        let copy = open(&copy, &lines).expect("open");
+        copy.verify().expect("verify");
+        copy.check_contents().expect("contents");
+        all(&copy.batch().expect("batch"))
+    };
+
+    // A new file, an earlier backup, one that was longer, and an empty one.
+    let new = out.path().join("new.bak");
+    assert!(db.backup_into(handed(&new), &scratch));
+    assert_eq!(read_back(&new), all(&batch));
+    assert!(!scratch.exists());
+    batch.write(b"more", b"", true).expect("write");
+    let records = all(&batch);
+    assert!(db.backup_into(handed(&new), &scratch));
+    assert_eq!(read_back(&new), records);
+    let longer = out.path().join("longer");
+    let mut bytes = fs::read(&new).expect("read");
+    bytes.extend_from_slice(&[0xaa; 70_000]);
+    fs::write(&longer, &bytes).expect("write");
+    assert!(db.backup_into(handed(&longer), &scratch));
+    assert_eq!(
+        fs::metadata(&longer).expect("stat").len(),
+        fs::metadata(&new).expect("stat").len()
+    );
+    assert_eq!(read_back(&longer), records);
+    let empty = out.path().join("empty");
+    fs::write(&empty, b"").expect("write");
+    assert!(db.backup_into(handed(&empty), &scratch));
+    assert_eq!(read_back(&empty), records);
+    // One that a backup before left behind is no matter.
+    fs::write(&scratch, b"left").expect("write");
+    assert!(db.backup_into(handed(&empty), &scratch));
+    assert!(!scratch.exists());
+    assert!(lines.take().is_empty());
+
+    // A file that is no database is not written over, as SQLite does not (`SQLITE_NOTADB`), nor one shorter than a header.
+    for (name, text) in [
+        ("text", "some text that is here already".repeat(40)),
+        ("short", "SQLite".into()),
+    ] {
+        let path = out.path().join(name);
+        fs::write(&path, &text).expect("write");
+        assert!(!db.backup_into(handed(&path), &scratch));
+        assert_eq!(fs::read_to_string(&path).expect("read"), text);
+        assert_eq!(
+            lines.take(),
+            ["Unable to continue sqlite backup: file is not a database"]
+        );
+    }
+
+    // The wallet itself under each of its names, its journal, a directory, the scratch file itself: refused, unwritten.
+    let wallet = dir.path().join(DATA_FILE);
+    let hard = out.path().join("hard");
+    fs::hard_link(&wallet, &hard).expect("link");
+    let journal = dir.path().join(JOURNAL_FILE);
+    assert!(journal.exists());
+    let before = fs::read(&wallet).expect("read");
+    for path in [wallet.as_path(), &hard, &journal, &scratch] {
+        assert!(
+            !db.backup_into(handed(path), &scratch),
+            "{}",
+            path.display()
+        );
+    }
+    let directory = HandedFile::new(std::os::fd::OwnedFd::from(
+        fs::File::open(out.path()).expect("open"),
+    ));
+    assert!(!db.backup_into(directory, &scratch));
+    assert_eq!(fs::read(&wallet).expect("read"), before);
+    assert!(lines.take().is_empty());
+    // And the wallet is written as before.
+    batch.write(b"after", b"", true).expect("write");
+    assert_eq!(all(&batch).len(), records.len() + 1);
+    drop(batch);
+    db.verify().expect("verify");
+    let other = TempDir::new("handed-other");
+    let loaded = create(&other, &lines);
+    assert!(
+        !db.backup_into(handed(&other.path().join(DATA_FILE)), &scratch),
+        "another wallet"
+    );
+    loaded.verify().expect("verify");
+}
+
 /// A copy is read and not written, has no journal, and is shown by the name of its wallet.
 #[test]
 fn copies_are_for_reading() {

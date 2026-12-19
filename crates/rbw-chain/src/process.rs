@@ -221,7 +221,7 @@ fn run_until_told(build: &str) -> Result<(), String> {
             )) => {
                 // Those that are gone (a wallet that was unloaded) are let go.
                 askers.retain(|asker| !asker.thread.is_finished());
-                match serve(stream, peer, &questions) {
+                match serve(UnixStream::from(stream), peer, &questions) {
                     Ok(asker) => askers.push(asker),
                     Err(error) => break Err(error),
                 }

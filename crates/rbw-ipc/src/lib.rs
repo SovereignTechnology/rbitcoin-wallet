@@ -26,7 +26,8 @@
 //! * [`Message`] and the types it carries; [`Message::encode`], [`Message::decode`].
 //! * [`Decoder`]: bytes in, messages out, no I/O.
 //! * [`MessageReader`] and [`write_message`]: blocking, over `std::os::unix::net::UnixStream`.
-//! * [`LinkReader`] and [`write_worker_link`]: the same for a child that is handed sockets (below).
+//! * [`LinkReader`], [`write_worker_link`] and [`write_file_handle`]: the same for a child that is handed
+//!   descriptors (below).
 //! * [`child`]: how a child finds its channel and writes its log.
 //! * [`Secret`]: bytes whose `Debug` is a placeholder. Every credential in a message is one, so a
 //!   message can be logged with `{:?}`.
@@ -39,19 +40,20 @@
 //! ([`MAX_FRAME_LEN`]; [`CHILD_FRAME_LIMIT`] on the launcher's side), and `rbw-json` reads without
 //! recursion to a depth of 512.
 //!
-//! # The one descriptor
+//! # Descriptors
 //!
-//! One message comes with a descriptor: [`Message::WorkerLink`], by which the launcher hands a child its
-//! end of a socket pair to another child (`spec/06-security.md` SE-023). The descriptor travels as
-//! ancillary data of the frame (`SCM_RIGHTS`, through `rustix`, whose calls are safe). It goes one way,
-//! from the launcher to a child: the launcher reads with [`MessageReader`], whose plain reads make the
-//! kernel close any descriptor a child would attach.
+//! Two messages come with a descriptor: [`Message::WorkerLink`], by which the launcher hands a child its
+//! end of a socket pair to another child (`spec/06-security.md` SE-023), and [`Message::FileHandle`], by
+//! which it hands a wallet process a file it opened for a call that names a path (SE-053). The
+//! descriptor travels as ancillary data of the frame (`SCM_RIGHTS`, through `rustix`, whose calls are
+//! safe). It goes one way, from the launcher to a child: the launcher reads with [`MessageReader`], whose
+//! plain reads make the kernel close any descriptor a child would attach.
 //!
 //! The order of descriptors is the order of their messages, and a descriptor is there once the first
 //! byte of its frame is: it is attached to the write that begins with that byte, and `unix(7)` ends a
 //! read after the bytes it came with. So [`LinkReader`] keeps descriptors in a queue and takes one for
-//! each [`Message::WorkerLink`]. A message without its descriptor and a descriptor without its message
-//! are errors that end the channel.
+//! each of those two messages. A message without its descriptor, a descriptor without its message and
+//! more than one descriptor on a message are errors that end the channel.
 //!
 //! # What is not here
 //!
@@ -71,7 +73,7 @@ pub use channel::{MessageReader, RecvError, SendError, write_message, write_mess
 pub use frame::{
     CHILD_FRAME_LIMIT, DecodeError, Decoder, EncodeError, HEADER_LEN, MAX_FRAME_LEN, Problem,
 };
-pub use link::{LinkReader, write_worker_link};
+pub use link::{LinkReader, write_file_handle, write_worker_link};
 pub use message::{
     AuthEntry, BlockHashText, Chain, ChainConfig, EdgeConfig, Hello, HelloMismatch, Limits,
     LogCategory, LogLevel, Message, NodeLink, PROTOCOL_VERSION, Role, Subnet, TxidText, UtilConfig,
@@ -79,7 +81,8 @@ pub use message::{
 };
 pub use secret::Secret;
 pub use wallet::{
-    WalletConfig, WalletDirEntry, WalletOption, WalletPlace, WalletPurpose, WalletStatus,
+    FileAccess, FileStage, WalletConfig, WalletDirEntry, WalletOption, WalletPlace, WalletPurpose,
+    WalletStatus,
 };
 
 /// The build identity a binary puts in its `hello` and expects in its peer's

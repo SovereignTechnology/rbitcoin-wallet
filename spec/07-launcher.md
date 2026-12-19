@@ -286,7 +286,7 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
 | `-rbwforcejournal=<wallet>` | both | open this wallet although its `wallet.dat-journal` exists and is not ours, after the operator has confirmed no other program has it open (`05-wallet-file-format.md` WF-171). One wallet per use; never a default |
 | `-rbwallownetfs` | both | accept wallets on network and FUSE filesystems, where the lock test cannot see another host (`05-wallet-file-format.md` WF-174). Needed in Kata guests, whose shared directories are virtiofs |
 | `-rbwmaxfeerate=<amt>` | both | ceiling for the feerates the node reports (`03b` WT-507); the wallet never pays more than this rate without the user asking for it explicitly (default: 0.01 BTC/kvB) |
-| `-rbwallowfs` | both | do not confine a wallet process to its folders (`06-security.md` §7). Until the launcher passes the opened file to the wallet (fd handoff), `backupwallet`, `restorewallet` and `exportwatchonlywallet` cannot reach paths outside the wallet's rules; this restores the old behavior. Not for production |
+| `-rbwallowfs` | both | do not confine a wallet process to its folders (`06-security.md` §7). `backupwallet`, `restorewallet` and `exportwatchonlywallet` need it for no path: the launcher opens their files for the process (LA-205). A development escape hatch; not for production |
 
 As built, ten of these exist:
 `-rbwnodebin`, `-rbwnoderpcport`, `-rbwedgebin`, `-rbwutilbin`, `-rbwchainbin`, `-rbwwalletdbin`, `-rbwallownetfs`,
@@ -1224,7 +1224,8 @@ SE-014, SE-015; `04-chain-sync.md` §2a). The launcher is what makes that work.
   `test/functional/wallet_multiwallet.py`, `test/functional/wallet_createwallet.py`.
 - **LA-203** The edge reads only the wallet name and the load-on-startup flag out of a lifecycle request and asks
   the launcher to start or stop the process. The request itself, with any passphrase, goes from the edge to the
-  new wallet process and nowhere else; the launcher never sees it (`06-security.md` SE-010). *Verified by:*
+  new wallet process and nowhere else; the launcher never sees it (`06-security.md` SE-010). The one other parameter
+  the launcher is told is a path a call names for a file, which it opens for the process (LA-205). *Verified by:*
   `probe:no-secret-on-argv`, `probe:launcher-sees-no-params` *(edge)*.
 - **LA-204** A wallet process is started with: its control channel as its standard input (LA-209), channels to
   the edge and to `rbw-chain`, its wallet folder as its only writable path, no network, an empty environment, and
@@ -1232,13 +1233,25 @@ SE-014, SE-015; `04-chain-sync.md` §2a). The launcher is what makes that work.
   `-signer` there is one more, to the launcher, for the calls of the external signer (LA-121, `06` SE-011).
   Confinement is applied before the wallet file is read. *Verified by:*
   `probe:no-secret-on-argv`, `09-conformance.md` CF-048.
-- **LA-205** `backupwallet <destination>`: the wallet process writes the backup inside its own folder and the
-  launcher moves it to the destination with Core's error behaviour for an unwritable or existing destination.
-  `restorewallet <name> <source>`: the launcher copies the source into the new wallet's folder, then starts the
-  process, which runs the hostile-file checks before opening it. *As built:* not so. The wallet process writes the
-  backup and reads the source itself. To be replaced by the design of `06` §7: the launcher opens the caller's path on
-  the edge's word, and the wallet process gets the descriptor. *Verified by:*
-  `test/functional/wallet_backup.py`, `conformance/oracles/isolation.py` (Core's errors for these calls).
+- **LA-205** The files of `backupwallet <destination>`, `exportwatchonlywallet <destination>` and
+  `restorewallet <name> <backup_file>` are opened by the launcher, on the edge's word, and handed to the wallet
+  process of the call as descriptors (`06-security.md` SE-053, SE-023). The edge reads the path after Core's rules
+  for the arguments and sends `file_open` (a number, the wallet, the path, `write` or `create`); for a restore the
+  path is the `file` of its `wallet_start` (`read`). The launcher opens it as SE-053 says, a relative path against
+  its own working directory as Core's is, never truncating and never reading or writing a byte; sends the wallet's
+  process `file_handle` with the descriptor, or `file_refused` with the error number and the stage; and only then
+  answers the edge, with `file_ready` (for a restore, `wallet_started`). The edge sends the call with the number.
+  After an export the edge says with `file_close` whether it failed; if it did, the launcher removes the file it made
+  while the path is still that file, as Core removes it (`core:src/wallet/export.cpp:60-62`), and answers `file_ready`,
+  which the edge waits for before the client has its reply. The empty name, a backup to
+  `:memory:`, which makes no file in Core, and a path that is no text are not opened: the process answers those as
+  before. What Core says of each failure is the wallet process's (SE-053). The launcher takes no path from
+  a wallet process. A restore that fails leaves no folder, as Core removes the one it made
+  (`core:src/wallet/wallet.cpp:525-532`): the process makes it before it is confined and cannot remove it after, so
+  the launcher removes it, if it was not there before the process and is empty, when the process says `wallet_closed`
+  without having opened the wallet, which is before the client has the answer. *Verified by:* `test/functional/wallet_backup.py`, `test/functional/wallet_exported_watchonly.py`,
+  `conformance/oracles/isolation.py` (Core's errors for these calls, with the path rules on), the spawn test
+  `the_launcher_opens_the_files_that_wallet_calls_name`.
 - **LA-206** If a wallet process exits unexpectedly, the launcher records it, that wallet is reported as not
   loaded (-18 for its RPCs, absent from `listwallets`), every other wallet keeps working, and the process is not
   restarted automatically: an unexpected exit may mean a damaged file, and the next `loadwallet` runs the full

@@ -23,6 +23,10 @@
 #                binary does not override the hook for it yet.
 #   step         for a pending row only.
 #
+# Retired rows keep their numbers: CM-029 (wallet processes without the path rules of spec/06-security.md section 7, for
+# Core's tests that back up and restore outside the wallet folder) went when the launcher came to open those files for
+# the wallet process (spec/06-security.md SE-053).
+#
 # The test `the_table_is_the_hooks_and_the_hooks_are_the_table` in crates/rbw-launcher-conformance/src/main.rs
 # holds the table and the binaries together: every overridden hook has a built row, every row names a hook of
 # its binary's trait, no pending row's hook is overridden, and conformance_verdicts answers for the options of the
@@ -208,17 +212,6 @@ needed_by = "every wallet test, where the lab can give the runner's --tmpdirpref
 why = "on such a filesystem locks do not keep another program out of a wallet file"
 binary = "rbw-launcher-conformance"
 hook = "wallets_on_shared_fs"
-status = "built"
-
-[[row]]
-id = "CM-029"
-difference = "A confined wallet process"
-product = "a wallet process is confined to its folders: the Landlock path rules of spec/06-security.md section 7"
-conformance = "with the file rbw-conformance-allow-fs beside the binary, wallet processes run without those path rules, as with -rbwallowfs"
-needed_by = "the wallet tests that name a backup or restore file outside the wallet folder, such as wallet_fast_rescan.py:38 (node.datadir_path / 'wallet.bak'); the launcher's fd handoff (SE-053) is not built, so the product's rules refuse them"
-why = "the product confines a wallet process to its own folder; -rbwallowfs is the operator's development escape hatch, never a default"
-binary = "rbw-launcher-conformance"
-hook = "wallets_unconfined"
 status = "built"
 
 [[row]]

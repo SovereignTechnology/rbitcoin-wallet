@@ -479,6 +479,7 @@ fn a_peer_that_asks_something_else() {
             user: b"user".to_vec(),
             peer: None,
             wallet: None,
+            file: None,
             params: params.to_vec(),
         })
     };
