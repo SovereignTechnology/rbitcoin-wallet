@@ -279,7 +279,12 @@ resets, reordering of concurrent replies, a stale reply to `getbestblockhash`, a
   than the barrier requires; no hang past the barrier deadline; no wallet-file change that a fault-free run would
   not make; recovery without restart.
 - **CF-061** The first tranche of oracle 2 is run repeatedly through the fault proxy with mild faults (latency and
-  occasional 503). A test that passes only without faults is a barrier bug, not a flaky test.
+  occasional 503). A test that passes only without faults is a barrier bug, not a flaky test. The lab is
+  `conformance/harness/lab_gate.sh M1-faults <work dir>`: the first tranche's `run` rows, three passes, 5 ms
+  before each forwarded request and every 20th request answered with the node's 503 (`RBW_FAULT_PASSES`,
+  `RBW_FAULT_LATENCY_MS`, `RBW_FAULT_503_EVERY` change them). `fault_proxy.py` holds the launcher's node socket
+  and starts the real node behind it; `<work dir>/fault-proxy.log` records each node start, injected 503 and
+  exit.
 
 ## 9. Oracle 7: scale lab
 

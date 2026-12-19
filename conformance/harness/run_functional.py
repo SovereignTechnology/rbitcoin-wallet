@@ -8,6 +8,7 @@ rendered `test/config.ini`, is the layout Core's own build makes and `test_runne
 
     run_functional.py --tree v32_1 --tree-dir CORE --bindir BIN --gate G-b --client-name NAME --out OUT
     run_functional.py --tree v32_1 --tree-dir CORE --bindir BIN --name wallet_basic --wallet --out OUT
+    run_functional.py --tree v32_1 --tree-dir CORE --bindir BIN --first-tranche --scope run --wallet --out OUT
 
 Selection is the inventory's (conformance/tools/inventory.py). Rows are grouped by profile
 (conformance/harness/profiles.toml) and each group is one `test_runner.py` call.
@@ -340,6 +341,8 @@ def main():
     ap.add_argument("--gate", choices=inv.GATES)
     ap.add_argument("--name", action="append", default=[])
     ap.add_argument("--scope", choices=("required", "run", "all"), default="required")
+    ap.add_argument("--first-tranche", action="store_true",
+                    help="only rows of the first tranche (spec/09 §4, conformance/tools/inventory.py FIRST_TRANCHE)")
     ap.add_argument("--skip-same", action="store_true")
     wallet = ap.add_mutually_exclusive_group()
     wallet.add_argument("--wallet", dest="wallet", action="store_true", default=None)
@@ -410,6 +413,8 @@ def main():
     except KeyError as exc:
         print(f"no such test in the inventory: {exc.args[0]}", file=sys.stderr)
         return 2
+    if args.first_tranche:
+        chosen = [r for r in chosen if r["name"] in inv.FIRST_TRANCHE]
     if not chosen:
         print("nothing selected")
         return 0
@@ -438,6 +443,7 @@ def main():
         "tree_commit": want,
         "wallet": args.wallet,
         "client_name": args.client_name,
+        "first_tranche": args.first_tranche,
         "jobs": args.jobs,
         "timeout_factor": args.timeout_factor,
         "binaries": {name: sha256_file(path) for name, path in sorted(binaries.items())},
