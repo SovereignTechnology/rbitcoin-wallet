@@ -39,6 +39,7 @@ mod edge;
 mod edge_config;
 mod exec;
 mod files;
+mod handoff;
 mod health;
 mod hooks;
 mod interaction;

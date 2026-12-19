@@ -1,15 +1,17 @@
 //! The wallet of a process, or none, and what the process is told at start (`docs/m1-plan.md` section 1).
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::ops::Deref;
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rbw_ipc::WalletOption;
 use rbw_keys::AddressParams;
+use rbw_walletdb::Handed;
 use rbw_walletdb::log::Log;
+use rbw_walletdb::rails::Backup;
 
 use crate::chain::{Chain, Host};
 use crate::error::WalletError;
@@ -56,7 +58,20 @@ pub struct Process {
     /// Somebody has the wallet no more.
     released: Condvar,
     broken: AtomicBool,
+    /// The files the launcher handed for calls, by the number of their request, until their call takes them
+    /// (`spec/06-security.md` SE-053). Nothing else is locked while it is.
+    handed: Mutex<VecDeque<(u64, Handed)>>,
+    /// A file was handed.
+    arrived: Condvar,
 }
+
+/// How many handed files wait for their calls at most. The edge has one call with a file per wallet at a time, and the
+/// launcher hands a file before the edge sends its call: the oldest that are still here are of calls that ended first.
+const HANDED_AT_MOST: usize = 4;
+
+/// How long a call waits for its file. It comes on the launcher's channel and the call on the edge's, so the call can come
+/// first; the launcher has written the file before it answers the edge, and its writes are bounded so (SE-024).
+const HANDED_WAIT: Duration = Duration::from_secs(10);
 
 impl fmt::Debug for Process {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -115,7 +130,63 @@ impl Process {
             wallet: Mutex::new(None),
             released: Condvar::new(),
             broken: AtomicBool::new(false),
+            handed: Mutex::new(VecDeque::new()),
+            arrived: Condvar::new(),
         }
+    }
+
+    fn handed(&self) -> MutexGuard<'_, VecDeque<(u64, Handed)>> {
+        self.handed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The launcher handed the file of the call of request `id`, or said why there is none.
+    pub fn hand(&self, id: u64, file: Handed) {
+        let dropped = {
+            let mut handed = self.handed();
+            let dropped = if handed.len() >= HANDED_AT_MOST {
+                handed.pop_front()
+            } else {
+                None
+            };
+            handed.push_back((id, file));
+            dropped
+        };
+        self.arrived.notify_all();
+        drop(dropped);
+    }
+
+    /// The file of the call of request `id`: it is waited for, and [`Handed::missing`] when it does not come.
+    pub(crate) fn take_file(&self, id: u64) -> Handed {
+        let deadline = Instant::now() + HANDED_WAIT;
+        let mut handed = self.handed();
+        loop {
+            if let Some(at) = handed.iter().position(|(one, _)| *one == id)
+                && let Some((_, file)) = handed.remove(at)
+            {
+                return file;
+            }
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                return Handed::missing();
+            };
+            handed = self
+                .arrived
+                .wait_timeout(handed, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    /// The call of request `id` has ended: a file of it that it did not take goes.
+    pub(crate) fn drop_file(&self, id: u64) {
+        let dropped: VecDeque<_> = {
+            let mut handed = self.handed();
+            let (gone, kept): (VecDeque<_>, VecDeque<_>) = std::mem::take(&mut *handed)
+                .into_iter()
+                .partition(|(one, _)| *one == id);
+            *handed = kept;
+            gone
+        };
+        drop(dropped);
     }
 
     fn slot(&self) -> MutexGuard<'_, Option<Arc<Wallet>>> {
@@ -220,7 +291,7 @@ impl Process {
     /// `RestoreWallet`.
     pub(crate) fn restore(
         &self,
-        backup: &Path,
+        backup: Backup<'_>,
         load_on_startup: Option<bool>,
         warnings: &mut Vec<String>,
     ) -> Result<InUse<'_>, Failure> {
@@ -229,7 +300,7 @@ impl Process {
             let _ = self
                 .config
                 .file
-                .check_restore(&self.config.wallet, backup)?;
+                .check_restore(&self.config.wallet, &backup)?;
             return Err(WalletError::internal("The process has a wallet").into());
         }
         let wallet = Wallet::restore(

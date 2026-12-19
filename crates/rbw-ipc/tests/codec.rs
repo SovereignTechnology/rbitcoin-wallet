@@ -9,10 +9,10 @@ use std::path::PathBuf;
 
 use rbw_ipc::{
     AuthEntry, BlockHashText, CHILD_FRAME_LIMIT, Chain, ChainConfig, DecodeError, Decoder,
-    EdgeConfig, EncodeError, HEADER_LEN, Hello, HelloMismatch, Limits, LogCategory, LogLevel,
-    MAX_FRAME_LEN, Message, NodeLink, PROTOCOL_VERSION, Problem, Role, Secret, Subnet, TxidText,
-    UtilConfig, WalletConfig, WalletDirEntry, WalletOption, WalletPlace, WalletPurpose,
-    WalletStatus, WhitelistEntry,
+    EdgeConfig, EncodeError, FileAccess, FileStage, HEADER_LEN, Hello, HelloMismatch, Limits,
+    LogCategory, LogLevel, MAX_FRAME_LEN, Message, NodeLink, PROTOCOL_VERSION, Problem, Role,
+    Secret, Subnet, TxidText, UtilConfig, WalletConfig, WalletDirEntry, WalletOption, WalletPlace,
+    WalletPurpose, WalletStatus, WhitelistEntry,
 };
 
 /// Texts that stand for secrets in the samples. None of them, plain or as hex, may show in `{:?}`.
@@ -242,11 +242,57 @@ fn samples() -> Vec<Message> {
             id: u64::MAX,
             wallet: b"w".to_vec(),
             purpose: WalletPurpose::Load,
+            file: None,
         },
         Message::WalletStart {
             id: 8,
             wallet: b"w".to_vec(),
             purpose: WalletPurpose::Restore,
+            file: Some(b"/backups/w\xff.bak".to_vec()),
+        },
+        Message::WalletStart {
+            id: 9,
+            wallet: b"w".to_vec(),
+            purpose: WalletPurpose::Restore,
+            file: Some(Vec::new()),
+        },
+        Message::FileOpen {
+            id: 1,
+            wallet: b"w \xff".to_vec(),
+            path: b"../x\xff.bak".to_vec(),
+            access: FileAccess::Write,
+        },
+        Message::FileOpen {
+            id: u64::MAX,
+            wallet: Vec::new(),
+            path: Vec::new(),
+            access: FileAccess::Create,
+        },
+        Message::FileOpen {
+            id: 2,
+            wallet: b"w".to_vec(),
+            path: b"/b".to_vec(),
+            access: FileAccess::Read,
+        },
+        Message::FileHandle { id: 3 },
+        Message::FileRefused {
+            id: 3,
+            errno: 2,
+            stage: FileStage::Status,
+        },
+        Message::FileRefused {
+            id: u64::MAX,
+            errno: u32::MAX,
+            stage: FileStage::Open,
+        },
+        Message::FileReady { id: 3 },
+        Message::FileClose {
+            id: 3,
+            remove: true,
+        },
+        Message::FileClose {
+            id: 4,
+            remove: false,
         },
         Message::WalletStarted {
             id: 0,
@@ -393,10 +439,40 @@ fn the_bytes_are_the_documented_ones() {
     assert_eq!(HEADER_LEN, 4);
     assert_eq!(&bound.encode().unwrap()[..4], &[0, 0, 0, 66]);
 
+    let open = Message::FileOpen {
+        id: 5,
+        wallet: b"w".to_vec(),
+        path: b"/b".to_vec(),
+        access: FileAccess::Create,
+    };
+    assert_eq!(
+        open.encode().unwrap(),
+        frame(br#"{"type":"file_open","id":5,"wallet":"77","path":"2f62","access":"create"}"#)
+    );
+    let refused = Message::FileRefused {
+        id: 5,
+        errno: 17,
+        stage: FileStage::Status,
+    };
+    assert_eq!(
+        refused.encode().unwrap(),
+        frame(br#"{"type":"file_refused","id":5,"errno":17,"stage":"status"}"#)
+    );
+    let start = Message::WalletStart {
+        id: 6,
+        wallet: b"w".to_vec(),
+        purpose: WalletPurpose::Restore,
+        file: Some(b"b".to_vec()),
+    };
+    assert_eq!(
+        start.encode().unwrap(),
+        frame(br#"{"type":"wallet_start","id":6,"wallet":"77","purpose":"restore","file":"62"}"#)
+    );
+
     let hello = Message::Hello(Hello::new(Role::Edge, "b1"));
     assert_eq!(
         hello.encode().unwrap(),
-        frame(br#"{"type":"hello","protocol":10,"role":"edge","build":"b1"}"#)
+        frame(br#"{"type":"hello","protocol":11,"role":"edge","build":"b1"}"#)
     );
     assert_eq!(
         Message::UtilConfig(full_util_config()).encode().unwrap(),

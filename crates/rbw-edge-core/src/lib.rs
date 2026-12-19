@@ -328,7 +328,7 @@ fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
     let mut util = None;
     if config.util {
         let stream = match reader.read_message(None).map_err(|e| e.to_string())? {
-            (Message::WorkerLink { peer: Role::Util }, Some(stream)) => stream,
+            (Message::WorkerLink { peer: Role::Util }, Some(stream)) => UnixStream::from(stream),
             (other, _) => return Err(unexpected(&other)),
         };
         util = Some(Client::new(stream).map_err(|e| fault("link to rbw-util", &e))?);
@@ -441,7 +441,9 @@ fn until_shutdown(
             (Message::WalletStarted { id, wallet }, Some(wallets)) => {
                 // The socket to the process is the next message (SE-023).
                 let stream = match reader.read_message(None) {
-                    Ok((Message::WorkerLink { peer: Role::Wallet }, Some(stream))) => stream,
+                    Ok((Message::WorkerLink { peer: Role::Wallet }, Some(stream))) => {
+                        UnixStream::from(stream)
+                    }
                     Ok((other, _)) => return unexpected(&other),
                     Err(error) => return Err(error.to_string()),
                 };
@@ -456,6 +458,7 @@ fn until_shutdown(
                 wallets.start_failed(id, text);
             }
             (Message::WalletGone { wallet }, Some(wallets)) => wallets.gone(&wallet),
+            (Message::FileReady { id }, Some(wallets)) => wallets.file_ready(id),
             (
                 Message::WalletDirAnswer {
                     id,

@@ -100,7 +100,9 @@ fn run_until_told(build: &str) -> Result<(), String> {
         .ok_or_else(|| channel_fault(&"a chain without address parameters"))?;
     let mut link_to = |role: Role| -> Result<Option<UnixStream>, String> {
         match next() {
-            Ok((Message::WorkerLink { peer }, Some(link))) if peer == role => Ok(Some(link)),
+            Ok((Message::WorkerLink { peer }, Some(link))) if peer == role => {
+                Ok(Some(UnixStream::from(link)))
+            }
             other => told_to_stop(other.map(|(message, _)| message)).map(|()| None),
         }
     };

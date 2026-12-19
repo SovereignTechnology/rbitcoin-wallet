@@ -524,8 +524,10 @@ pub(super) fn export_watch_only_wallet(request: &Request<'_>) -> Outcome {
         client_name: file.client_name.clone(),
         log: wallet.log.clone(),
     };
+    // The launcher made the destination for the process (`spec/06-security.md` SE-053).
+    let path = Path::new(OsStr::from_bytes(destination));
     wallet
-        .export_watch_only(Path::new(OsStr::from_bytes(destination)), settings)?
+        .export_watch_only(path, request.handed(), settings)?
         .map_err(|text| error(RpcErrorCode::WalletError, text))?;
     let mut out = Value::object();
     put(&mut out, "exported_file", Value::str(destination.to_vec()));

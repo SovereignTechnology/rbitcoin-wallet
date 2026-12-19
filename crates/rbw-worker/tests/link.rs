@@ -26,6 +26,7 @@ fn call(method: &str, params: &str) -> Call {
         user: b"user".to_vec(),
         peer: None,
         wallet: None,
+        file: None,
         params: params.into(),
     }
 }
@@ -66,6 +67,7 @@ fn a_call_arrives_whole_and_its_outcome_comes_back() {
         user: b"us\xffer".to_vec(),
         peer: Some(b"[::1]:1".to_vec()),
         wallet: Some(b"a/\xfe".to_vec()),
+        file: None,
         params: b"{ \"a\" : 1.10 }".to_vec(),
     };
     assert_eq!(client.call(&call), result("{ \"a\" : 1.10 }"));

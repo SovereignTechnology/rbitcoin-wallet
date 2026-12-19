@@ -124,15 +124,6 @@ pub trait Hooks {
     fn wallets_on_shared_fs(&self) -> bool {
         false
     }
-
-    /// Whether wallet processes run without the Landlock path rules of `spec/06-security.md` §7, as with
-    /// `-rbwallowfs`: never in the product, where that option is the operator's own. In the conformance build, when
-    /// the file `rbw-conformance-allow-fs` is beside the binary: Core's tests name backup and restore files outside
-    /// the wallet folder, which the product's path rules refuse until the launcher's fd handoff (SE-053) is built
-    /// (`conformance/conformance-mode.toml` CM-029).
-    fn wallets_unconfined(&self) -> bool {
-        false
-    }
 }
 
 /// The product's hooks: our own name and version, never Core's (`spec/07-launcher.md` decisions D1 and

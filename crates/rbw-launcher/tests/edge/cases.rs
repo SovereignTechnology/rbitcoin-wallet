@@ -2099,14 +2099,19 @@ fn a_wallet_is_restored_where_its_name_says() {
     launcher.wait_ready();
     let walletdir = sandbox.net().join("wallets");
     let restore = |launcher: &Running, params: &str| launcher.root_call("restorewallet", params);
+    // The backup the launcher hands the process (LA-205).
+    let backup = sandbox.tmp.join("home/w.bak");
+    fs::write(&backup, "a backup").unwrap();
+    let from = backup.display().to_string();
     assert_eq!(
-        restore(&launcher, r#"["w1","/nowhere"]"#),
+        restore(&launcher, &format!(r#"["w1",{from:?}]"#)),
         r#"{"name":"w1","updated":true}"#
     );
     assert!(walletdir.join("w1/wallet.dat").exists());
+    assert_eq!(read(&walletdir.join("w1/restored-from")), "a backup");
     assert_eq!(launcher.wallet_setting(), None);
     assert_eq!(
-        restore(&launcher, r#"["a/b","/nowhere",true]"#),
+        restore(&launcher, &format!(r#"["a/b",{from:?},true]"#)),
         r#"{"name":"a/b","updated":true}"#
     );
     assert!(walletdir.join("a/b/wallet.dat").exists());
@@ -2146,6 +2151,105 @@ fn a_wallet_is_restored_where_its_name_says() {
     launcher.wait_for("the processes of the calls that failed to end", |run| {
         (run.wallets_alive() == 1).then_some(())
     });
+    launcher.stop().stopped_cleanly();
+    let log = launcher.log();
+    assert!(!log.contains("exited unexpectedly"), "{log}");
+}
+
+/// LA-205: the launcher opens the files that `backupwallet`, `exportwatchonlywallet` and `restorewallet` name for the
+/// wallet process of the call, wherever they are, and tells the process what the system said where it could not. A file
+/// an export made goes when the export fails.
+#[test]
+fn the_launcher_opens_the_files_that_wallet_calls_name() {
+    let sandbox = Sandbox::new("wallet-files");
+    let mut launcher = sandbox.start(&[]);
+    launcher.wait_ready();
+    let outside = sandbox.tmp.join("home");
+    let quoted = |path: &Path| format!("[{:?}]", path.display().to_string());
+    assert_eq!(
+        launcher.root_call("createwallet", r#"["w1"]"#),
+        r#"{"name":"w1","updated":true}"#
+    );
+    let call = |method: &str, params: &str| launcher.wallet_call("/wallet/w1", method, params);
+
+    let backup = outside.join("w1.bak");
+    assert_eq!(call("backupwallet", &quoted(&backup)), "null");
+    assert_eq!(read(&backup), "played backup of w1");
+    assert_eq!(
+        fs::metadata(&backup).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    // Over what is there, which the launcher does not truncate: the process does.
+    fs::write(&backup, "x".repeat(100)).unwrap();
+    assert_eq!(call("backupwallet", &quoted(&backup)), "null");
+    assert_eq!(read(&backup), "played backup of w1");
+    // A directory, a missing one, and the wallet's own file.
+    let walletdat = sandbox.net().join("wallets/w1/wallet.dat");
+    for (path, said) in [
+        (outside.clone(), "21 open"),
+        (outside.join("none/w1.bak"), "2 open"),
+        (walletdat, "16 open"),
+    ] {
+        assert_eq!(
+            call("backupwallet", &quoted(&path)),
+            wallet_error(-4, said),
+            "{}",
+            path.display()
+        );
+    }
+    assert!(!outside.join("none").exists());
+
+    let export = outside.join("w1.dat");
+    assert_eq!(
+        call("exportwatchonlywallet", &quoted(&export)),
+        format!(r#"{{"exported_file":"{}"}}"#, export.display())
+    );
+    assert_eq!(read(&export), "played export");
+    assert_eq!(
+        call("exportwatchonlywallet", &quoted(&export)),
+        wallet_error(-4, "17 status")
+    );
+    assert_eq!(read(&export), "played export");
+    let failed = outside.join("fail.dat");
+    // Gone before the client has the answer.
+    assert_eq!(
+        call("exportwatchonlywallet", &quoted(&failed)),
+        wallet_error(-4, "the played export failed")
+    );
+    assert!(!failed.exists());
+
+    let restored = sandbox.net().join("wallets");
+    assert_eq!(
+        launcher.root_call(
+            "restorewallet",
+            &format!(r#"["w2",{:?}]"#, backup.display().to_string())
+        ),
+        r#"{"name":"w2","updated":true}"#
+    );
+    assert_eq!(
+        read(&restored.join("w2/restored-from")),
+        "played backup of w1"
+    );
+    // A restore that fails leaves no folder, as Core's (`core:src/wallet/wallet.cpp:525-532`): the process made it before
+    // it was confined, and the launcher removes it.
+    assert_eq!(
+        launcher.root_call(
+            "restorewallet",
+            &format!(r#"["w3",{:?}]"#, outside.join("none").display().to_string())
+        ),
+        wallet_error(-4, "2 status")
+    );
+    assert!(!restored.join("w3").exists());
+    // One that was there stays.
+    fs::create_dir(restored.join("w4")).unwrap();
+    assert_eq!(
+        launcher.root_call(
+            "restorewallet",
+            &format!(r#"["w4",{:?}]"#, outside.join("none").display().to_string())
+        ),
+        wallet_error(-4, "2 status")
+    );
+    assert!(restored.join("w4").is_dir());
     launcher.stop().stopped_cleanly();
     let log = launcher.log();
     assert!(!log.contains("exited unexpectedly"), "{log}");

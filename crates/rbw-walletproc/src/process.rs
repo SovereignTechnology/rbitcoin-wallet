@@ -3,6 +3,7 @@
 use std::fmt::Display;
 use std::net::Shutdown;
 use std::num::NonZeroUsize;
+use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,7 +14,7 @@ use std::thread;
 use rbw_chainlink::ChainClient;
 use rbw_ipc::child::{control_channel, install_panic_hook, own_error};
 use rbw_ipc::{
-    BlockHashText, Hello, LinkReader, MAX_FRAME_LEN, Message, RecvError, Role, TxidText,
+    BlockHashText, FileStage, Hello, LinkReader, MAX_FRAME_LEN, Message, RecvError, Role, TxidText,
     WalletConfig, WalletPurpose, write_message,
 };
 use rbw_rpc_model::RpcError;
@@ -160,6 +161,13 @@ pub trait Engine: Send + Sync + 'static {
 
     /// No call runs any more and none will come: the wallet is closed, if it is open.
     fn stop(&self);
+
+    /// The launcher handed the file of the call of request `id`, or the system's error and where it came (`file_handle`,
+    /// `file_refused`; `spec/06-security.md` SE-053). The call names `id` and may come before or after it. An engine that
+    /// takes no files lets it go.
+    fn file(&self, id: u64, file: Result<OwnedFd, (u32, FileStage)>) {
+        let _ = (id, file);
+    }
 }
 
 /// Runs the process with standard input as its control channel, and gives its exit status: success after `shutdown`, the
@@ -340,7 +348,9 @@ fn run_until_told<E: Engine>(
     };
     let mut link_to = |role: Role| -> Result<Option<UnixStream>, String> {
         match next() {
-            Ok((Message::WorkerLink { peer }, Some(link))) if peer == role => Ok(Some(link)),
+            Ok((Message::WorkerLink { peer }, Some(link))) if peer == role => {
+                Ok(Some(UnixStream::from(link)))
+            }
             other => told_to_stop(other.map(|(message, _)| message)).map(|()| None),
         }
     };
@@ -425,18 +435,28 @@ fn run_until_told<E: Engine>(
     };
 
     let told = loop {
-        match next().map(|(message, _)| message) {
-            Ok(Message::SettingsUpdated { ok }) => {
+        let (message, file) = match next() {
+            Ok(read) => read,
+            Err(error) => break told_to_stop(Err(error)),
+        };
+        match message {
+            // The reader refuses a file handle without its file, and a file on any other message.
+            Message::FileHandle { id } => match file {
+                Some(file) => engine.file(id, Ok(file)),
+                None => break Err(channel_fault(&"file_handle without its file")),
+            },
+            Message::FileRefused { id, errno, stage } => engine.file(id, Err((errno, stage))),
+            Message::SettingsUpdated { ok } => {
                 if answers.try_send(ok).is_err() {
                     break Err(channel_fault(&"settings_updated where nothing was asked"));
                 }
             }
-            Ok(Message::LogSynced { seq }) => {
+            Message::LogSynced { seq } => {
                 if syncs.try_send(seq).is_err() {
                     break Err(channel_fault(&"log_synced where nothing was asked"));
                 }
             }
-            other => break told_to_stop(other),
+            other => break told_to_stop(Ok(other)),
         }
     };
     // Who waits for the launcher's word waits no more.

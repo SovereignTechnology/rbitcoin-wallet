@@ -1,12 +1,14 @@
 //! The engine in its process: what `rbw_walletproc` asks of it, and what Core's scheduler does.
 
 use std::fmt;
+use std::io;
+use std::os::fd::OwnedFd;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
 use rbw_chainlink::WalletChain;
-use rbw_ipc::WalletConfig;
+use rbw_ipc::{FileStage, WalletConfig};
 use rbw_json::Value;
 use rbw_keys::AddressParams;
 use rbw_rpc_model::{Method, RpcError, RpcErrorCode, method};
@@ -17,6 +19,7 @@ use rbw_wallet::wallet::FileOptions;
 use rbw_wallet::{WalletError, rpc};
 use rbw_walletdb::network::MessageStart;
 use rbw_walletdb::rails::STATE_DIR;
+use rbw_walletdb::{Handed, HandedFile};
 use rbw_walletproc::{Level, Setup, log_line, wallet_area};
 use rbw_worker::Call;
 
@@ -311,6 +314,24 @@ impl<C: WalletChain + Send + Sync + 'static> rbw_walletproc::Engine for Engine<C
         *lock(&self.stopped.0) = true;
         self.stopped.1.notify_all();
         self.process.stop();
+    }
+
+    fn file(&self, id: u64, file: Result<OwnedFd, (u32, FileStage)>) {
+        self.process.hand(id, handed(file));
+    }
+}
+
+/// What the launcher handed, as the wallet takes it.
+fn handed(file: Result<OwnedFd, (u32, FileStage)>) -> Handed {
+    match file {
+        Ok(file) => Handed::File(HandedFile::new(file)),
+        Err((errno, stage)) => {
+            let error = io::Error::from_raw_os_error(i32::try_from(errno).unwrap_or(i32::MAX));
+            match stage {
+                FileStage::Status => Handed::Status(error),
+                FileStage::Open => Handed::Open(error),
+            }
+        }
     }
 }
 

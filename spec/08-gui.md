@@ -723,10 +723,8 @@ No fact about iced is stated here; each item is a question a G0 spike answers in
   explicit confirmation naming the consequence before `restorewallet` is called and before `importdescriptors` is
   called with any descriptor that carries a private key. The confirmation for a restore names the chosen file; the
   confirmation for a private-key import names the number of descriptors with private keys. The GUI MUST NOT start
-  either silently from a file double-click or a drag-and-drop. Until `06` SE-053 (fd handoff) lands, the wallet
-  process cannot read a backup outside its own folder (`06` §7): the restore flow MUST say so when the chosen file
-  is outside it, and the operator's way out is `-rbwallowfs` (`07` §2.4) or moving the file into the wallet's folder.
-  *Verified by:* `simulator: provenance-confirmations`.
+  either silently from a file double-click or a drag-and-drop. A backup anywhere the user can read is restored: the
+  launcher opens it for the confined wallet process (`06` SE-053). *Verified by:* `simulator: provenance-confirmations`.
 - **GU-912** The GUI is in the GUI workspace with its own lockfile and dependency budget and the audits of SE-060 to
   SE-062. *Verified by:* CI (`cargo deny`, `cargo vet`).
 

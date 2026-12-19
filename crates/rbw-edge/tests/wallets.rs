@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use common::{Binary, Edge, Http, Node, cookie_auth, post, rpc_config};
-use rbw_ipc::{Message, Role, WalletDirEntry, WalletPurpose};
+use rbw_ipc::{FileAccess, Message, Role, WalletDirEntry, WalletPurpose};
 use rbw_rpc_model::{RpcError, RpcErrorCode};
 use rbw_testkit::Answer;
 use rbw_worker::{Call, serve};
@@ -71,15 +71,24 @@ fn recv(edge: &mut Edge) -> Message {
 
 /// The edge asks for a process: its number.
 fn asked_for(edge: &mut Edge, name: &[u8], of: WalletPurpose) -> u64 {
+    asked_with(edge, name, of).0
+}
+
+/// The same, and the backup the launcher is to open for a restore.
+fn asked_with(edge: &mut Edge, name: &[u8], of: WalletPurpose) -> (u64, Option<Vec<u8>>) {
     match recv(edge) {
         Message::WalletStart {
             id,
             wallet,
             purpose,
+            file,
         } => {
             assert_eq!((wallet.as_slice(), purpose), (name, of));
             assert_ne!(id, 0);
-            id
+            if of != WalletPurpose::Restore {
+                assert_eq!(file, None);
+            }
+            (id, file)
         }
         other => panic!("{other:?}"),
     }
@@ -260,16 +269,22 @@ fn a_wallet_is_created_by_its_process() {
     edge.shutdown();
 }
 
-/// `restorewallet` is as `createwallet`: the launcher is told the name, and not where the backup is (LA-203).
+/// `restorewallet` is as `createwallet`: the launcher is told the name, and where the backup is, which it opens for the
+/// process (LA-203, LA-205). The call names the request.
 #[test]
 fn a_wallet_is_restored_by_its_process() {
     let (mut edge, addr) = start();
     let params = r#"{"backup_file":"/elsewhere/b.bak","wallet_name":"w1"}"#;
     let client = calling(addr, "/", "restorewallet", params);
-    let id = asked_for(&mut edge, b"w1", WalletPurpose::Restore);
+    let (id, file) = asked_with(&mut edge, b"w1", WalletPurpose::Restore);
+    assert_eq!(file.as_deref(), Some(b"/elsewhere/b.bak".as_slice()));
     let wallet = Wallet::run(&edge, id, b"w1", |_| Ok(br#"{"name":"w1"}"#.to_vec()));
     assert_eq!(client.join().unwrap(), result(r#"{"name":"w1"}"#));
-    assert_eq!(wallet.calls.lock().unwrap()[0].params, params.as_bytes());
+    let restored = wallet.calls.lock().unwrap()[0].clone();
+    assert_eq!(
+        (restored.params.as_slice(), restored.file),
+        (params.as_bytes(), Some(id))
+    );
     assert_eq!(call(addr, "/", "listwallets", "[]"), result(r#"["w1"]"#));
 
     // It is the process that says that there is one.
@@ -287,6 +302,90 @@ fn a_wallet_is_restored_by_its_process() {
     // The rules for arguments come first.
     assert!(call(addr, "/", "restorewallet", r#"["w1"]"#).contains("\"code\":-1,"));
     assert!(call(addr, "/", "restorewallet", r#"["w1",1]"#).contains("\"code\":-3,"));
+    edge.shutdown();
+}
+
+/// The launcher's `file_open` for a call: its number.
+fn file_open(edge: &mut Edge, name: &[u8], path: &[u8], access: FileAccess) -> u64 {
+    match recv(edge) {
+        Message::FileOpen {
+            id,
+            wallet,
+            path: asked,
+            access: how,
+        } => {
+            assert_eq!(
+                (wallet.as_slice(), asked.as_slice(), how),
+                (name, path, access)
+            );
+            id
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// LA-205: the launcher opens the path of `backupwallet` and `exportwatchonlywallet` for the wallet's process, and only
+/// when it has the call goes to the process, with the number of the request. What became of an export is said after it.
+#[test]
+fn the_launcher_opens_a_path_before_the_call_goes() {
+    let (mut edge, addr) = start();
+    let client = calling(addr, "/", "createwallet", r#"["w1"]"#);
+    let id = asked_for(&mut edge, b"w1", WalletPurpose::Create);
+    let wallet = Wallet::run(&edge, id, b"w1", |call| {
+        if call.params.windows(4).any(|part| part == b"fail") {
+            return Err(RpcError::new(RpcErrorCode::WalletError, "failed"));
+        }
+        Ok([b"\"".as_slice(), &call.method, b"\""].concat())
+    });
+    assert_eq!(client.join().unwrap(), result("\"createwallet\""));
+    let last = || wallet.calls.lock().unwrap().last().cloned().unwrap();
+
+    let client = calling(addr, "/wallet/w1", "backupwallet", r#"["/b/w.bak"]"#);
+    let id = file_open(&mut edge, b"w1", b"/b/w.bak", FileAccess::Write);
+    thread::sleep(std::time::Duration::from_millis(200));
+    assert_eq!(wallet.methods(), ["createwallet"]);
+    edge.send(&Message::FileReady { id });
+    assert_eq!(client.join().unwrap(), result("\"backupwallet\""));
+    assert_eq!(last().file, Some(id));
+
+    // To the empty name and `:memory:` Core makes no file, and what is no text is the process's to refuse: nothing is
+    // opened. Nor for a wallet that is not loaded.
+    for params in [r#"[""]"#, r#"[":memory:"]"#, "[1]"] {
+        assert_eq!(
+            call(addr, "/wallet/w1", "backupwallet", params),
+            result("\"backupwallet\"")
+        );
+        assert_eq!(last().file, None);
+    }
+    assert_eq!(
+        call(addr, "/wallet/w2", "backupwallet", r#"["/b/w.bak"]"#),
+        error(-18, NOT_LOADED)
+    );
+
+    // What became of an export is said after it, and the client has its answer once the launcher has done with it.
+    let closed = |edge: &mut Edge, id: u64, failed: bool, client: thread::JoinHandle<String>| {
+        match recv(edge) {
+            Message::FileClose { id: closed, remove } => assert_eq!((closed, remove), (id, failed)),
+            other => panic!("{other:?}"),
+        }
+        thread::sleep(std::time::Duration::from_millis(200));
+        assert!(!client.is_finished());
+        edge.send(&Message::FileReady { id });
+        client.join().unwrap()
+    };
+    let client = calling(addr, "/", "exportwatchonlywallet", r#"["/b/e.dat"]"#);
+    let id = file_open(&mut edge, b"w1", b"/b/e.dat", FileAccess::Create);
+    edge.send(&Message::FileReady { id });
+    assert_eq!(
+        closed(&mut edge, id, false, client),
+        result("\"exportwatchonlywallet\"")
+    );
+    assert_eq!(last().file, Some(id));
+    // A failed export leaves no file (`core:src/wallet/export.cpp:60-62`): the launcher removes the one it made.
+    let client = calling(addr, "/", "exportwatchonlywallet", r#"["/b/fail"]"#);
+    let id = file_open(&mut edge, b"w1", b"/b/fail", FileAccess::Create);
+    edge.send(&Message::FileReady { id });
+    assert_eq!(closed(&mut edge, id, true, client), error(-4, "failed"));
     edge.shutdown();
 }
 

@@ -118,6 +118,7 @@ fn call(method: &str, params: &str) -> Call {
         user: b"__cookie__".to_vec(),
         peer: None,
         wallet: None,
+        file: None,
         params: params.into(),
     }
 }

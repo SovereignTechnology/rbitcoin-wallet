@@ -36,6 +36,7 @@ fn call_on(util: &Util<List>, method: &str, params: &str) -> Result<Value, RpcEr
         user: b"user".to_vec(),
         peer: None,
         wallet: None,
+        file: None,
         params: params.into(),
     };
     util.call(&call)

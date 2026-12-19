@@ -109,6 +109,7 @@ impl Wallet {
             user: Vec::new(),
             peer: None,
             wallet: None,
+            file: None,
             params: params.into(),
         };
         let answer = self.engine.call(&call)?;

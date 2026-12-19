@@ -20,9 +20,9 @@
 
 use std::cell::{Cell, RefCell};
 use std::fmt;
-use std::fs::{self, DirBuilder};
-use std::io;
-use std::os::unix::fs::DirBuilderExt;
+use std::fs::{self, DirBuilder, File};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::{DirBuilderExt, FileExt};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -36,7 +36,7 @@ use rustix::fs::{Mode, OFlags};
 
 use crate::dir::DATA_FILE;
 use crate::error::{DatabaseError, DatabaseStatus, Rail};
-use crate::files::{FileId, Registration, open_files};
+use crate::files::{FileId, HandedFile, OpenFiles, Registration, is_locked_file, open_files};
 use crate::log::Log;
 use crate::network::MessageStart;
 use crate::path::{os_text, path_text};
@@ -288,6 +288,23 @@ pub(crate) fn try_create_directories(dir: &Path) -> Result<(), DatabaseError> {
 }
 
 /// `IsDirWritable` (`core:src/util/fs_helpers.cpp:326-347`).
+/// What `file` holds becomes the bytes of the file at `from`, written through.
+fn replace_with(file: &mut File, from: &Path) -> io::Result<()> {
+    let mut from = File::open(from)?;
+    file.set_len(0)?;
+    file.seek(SeekFrom::Start(0))?;
+    // Keys pass through it when the wallet is not encrypted.
+    let mut buffer = zeroize::Zeroizing::new(vec![0; 1 << 16]);
+    loop {
+        let len = from.read(&mut buffer)?;
+        if len == 0 {
+            break;
+        }
+        file.write_all(buffer.get(..len).unwrap_or_default())?;
+    }
+    file.sync_all()
+}
+
 fn is_dir_writable(dir: &Path) -> Result<bool, DatabaseError> {
     if !fs::metadata(dir).is_ok_and(|m| m.is_dir()) {
         return Err(DatabaseError::load(format!(
@@ -806,6 +823,13 @@ impl Database {
     /// journal is refused before anything is opened (WF-006); so are the empty name and `:memory:`, with which Core makes
     /// a database that is gone afterwards and reports success. A new file is made for its owner alone.
     pub fn backup(&self, destination: &Path) -> bool {
+        // Held until the copy is whole: no other thread opens the destination as a wallet meanwhile.
+        let list = open_files();
+        self.backup_with(destination, &list)
+    }
+
+    /// [`Database::backup`] with the list held.
+    fn backup_with(&self, destination: &Path, list: &OpenFiles) -> bool {
         let Ok(handle) = self.handle.try_borrow() else {
             return false;
         };
@@ -815,8 +839,6 @@ impl Database {
         if destination.as_os_str().is_empty() || destination.as_os_str() == ":memory:" {
             return false;
         }
-        // Held until the copy is whole: no other thread opens the destination as a wallet meanwhile.
-        let list = open_files();
         match FileId::at(destination) {
             Ok(Some(id)) if list.contains(id) => return false,
             Ok(Some(id)) => {
@@ -864,9 +886,86 @@ impl Database {
                 .warning(format!("Unable to continue sqlite backup: {}", errstr(c)));
             return false;
         }
-        let closed = copy.close().is_ok();
+        copy.close().is_ok()
+    }
+
+    /// [`Database::backup`] into a file the launcher opened for the call, read-write and as it was (`spec/06-security.md`
+    /// SE-053): this process may not open the client's path. SQLite's copy is made at `scratch`, in the process's own
+    /// folders, and its bytes then replace what the file holds. What SQLite would find wrong with the destination at the
+    /// first step of Core's backup (`core:src/wallet/sqlite.cpp:371-377`) is found first, with Core's warning: a file that
+    /// is not empty and does not begin with SQLite's header (`SQLITE_NOTADB`), and one another process holds a lock of
+    /// SQLite's on (`SQLITE_BUSY`). As with a path, a file this process has open under whatever name, or this wallet's
+    /// journal, is refused (WF-006), and a file that is no regular one.
+    pub fn backup_into(&self, file: HandedFile, scratch: &Path) -> bool {
+        // On the list: its descriptor is kept open, and nothing is done.
+        let Ok(Some((mut file, metadata, list))) = file.keep() else {
+            return false;
+        };
+        let id = FileId::of(&metadata);
+        if let Kind::File(place) = &self.kind
+            && matches!(FileId::at(&place.journal()), Ok(Some(journal)) if journal == id)
+        {
+            return false;
+        }
+        if !metadata.is_file() || matches!(FileId::at(scratch), Ok(Some(there)) if there == id) {
+            return false;
+        }
+        let warn = |c: i32| {
+            self.settings
+                .log
+                .warning(format!("Unable to continue sqlite backup: {}", errstr(c)));
+        };
+        if metadata.len() > 0 {
+            // SQLite reads what is there of the first page, the rest as zeroes.
+            let mut header = [0_u8; 16];
+            let mut read = 0;
+            while read < header.len() {
+                match file.read_at(header.get_mut(read..).unwrap_or_default(), read as u64) {
+                    Ok(0) => break,
+                    Ok(n) => read += n,
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                    Err(_) => {
+                        warn(rusqlite::ffi::SQLITE_IOERR);
+                        return false;
+                    }
+                }
+            }
+            if &header != b"SQLite format 3\0" {
+                warn(rusqlite::ffi::SQLITE_NOTADB);
+                return false;
+            }
+        }
+        match is_locked_file(&file) {
+            Ok(false) => {}
+            Ok(true) => {
+                warn(rusqlite::ffi::SQLITE_BUSY);
+                return false;
+            }
+            Err(_) => {
+                warn(rusqlite::ffi::SQLITE_IOERR);
+                return false;
+            }
+        }
+        // One that a backup before left behind.
+        let _ = fs::remove_file(scratch);
+        let copied = self.backup_with(scratch, &list) && {
+            let written = replace_with(&mut file, scratch);
+            if let Err(error) = &written {
+                let full = [rustix::io::Errno::NOSPC, rustix::io::Errno::DQUOT]
+                    .iter()
+                    .any(|errno| error.raw_os_error() == Some(errno.raw_os_error()));
+                warn(if full {
+                    rusqlite::ffi::SQLITE_FULL
+                } else {
+                    rusqlite::ffi::SQLITE_IOERR
+                });
+            }
+            written.is_ok()
+        };
+        let _ = fs::remove_file(scratch);
+        drop(file);
         drop(list);
-        closed
+        copied
     }
 
     /// `Close` (`core:src/wallet/sqlite.cpp:383-390`). Closing what is closed is no error.

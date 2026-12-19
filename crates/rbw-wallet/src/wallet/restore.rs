@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use rbw_ipc::WalletPlace;
 use rbw_walletdb::error::DatabaseError;
-use rbw_walletdb::rails::{check_restore, restore_file};
+use rbw_walletdb::rails::{Backup, check_backup, restore_file};
 
 use super::create::{Failure, FileOptions, Status, refused};
 use super::{Environment, Options, Wallet};
@@ -17,14 +17,14 @@ fn failed(error: DatabaseError) -> Failure {
 
 impl FileOptions {
     /// What Core looks at before it makes anything (`core:src/wallet/wallet.cpp:461-500`).
-    pub(crate) fn check_restore(&self, name: &[u8], backup: &Path) -> Result<&Path, Failure> {
+    pub(crate) fn check_restore(&self, name: &[u8], backup: &Backup<'_>) -> Result<&Path, Failure> {
         if name.is_empty() {
             return Err(refused(Status::NewUnnamed, "Wallet name cannot be empty"));
         }
         let Some(target) = &self.restore_to else {
             return Err(WalletError::internal("This process restores no wallet").into());
         };
-        check_restore(backup, target).map_err(failed)?;
+        check_backup(backup, target).map_err(failed)?;
         Ok(target)
     }
 }
@@ -38,10 +38,10 @@ impl Wallet {
         env: Environment,
         options: &Options<'_>,
         file: &FileOptions,
-        backup: &Path,
+        backup: Backup<'_>,
         warnings: &mut Vec<String>,
     ) -> Result<Arc<Self>, Failure> {
-        let target = file.check_restore(&env.name, backup)?;
+        let target = file.check_restore(&env.name, &backup)?;
         match &file.place {
             WalletPlace::Refused { .. } => return Self::load(env, options, file, warnings),
             WalletPlace::Folder(folder) if folder != target => {

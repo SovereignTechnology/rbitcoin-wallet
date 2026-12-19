@@ -74,7 +74,7 @@ fn symlink_status(path: &Path) -> io::Result<Option<FileType>> {
 }
 
 /// `file_type::not_found`: no such file, or a part of the path that is not a directory.
-fn is_not_found(error: &io::Error) -> bool {
+pub fn is_not_found(error: &io::Error) -> bool {
     matches!(
         error.kind(),
         io::ErrorKind::NotFound | io::ErrorKind::NotADirectory

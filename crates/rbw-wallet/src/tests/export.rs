@@ -1,14 +1,16 @@
 //! `exportwatchonlywallet`: `core:test/functional/wallet_exported_watchonly.py`, without what sends.
 
 use std::fs;
+use std::io;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 
 use rbw_keys::{Script, Transaction, extract_destination, params};
+use rbw_walletdb::Handed;
 
 use super::{
-    COIN, Fixture, at, done, js, json, key, key_io, len, new_address, refused, st, string, text,
-    with_checksum,
+    COIN, Fixture, at, call_handed, done, handed_file, js, json, key, key_io, len, new_address,
+    refused, st, string, text, with_checksum,
 };
 use crate::played::{foreign, out, tx};
 use crate::process::Process;
@@ -41,6 +43,57 @@ fn export_and_restore(fixture: &Fixture, wallet: &Process, name: &str) -> Proces
         "false"
     );
     restored
+}
+
+/// SE-053: the file the launcher made is written, and what it found at the path instead is Core's error.
+#[test]
+fn a_handed_destination_is_written() {
+    let fixture = Fixture::new();
+    let wallet = fixture.wallet();
+    let made = path(&fixture, "made");
+    let shown = made.display().to_string();
+    let result = call_handed(
+        &wallet,
+        METHOD,
+        &argument(&fixture, "made"),
+        handed_file(&made, true),
+    )
+    .unwrap();
+    assert_eq!(json(&result), format!(r#"{{"exported_file":{shown:?}}}"#));
+    let restored = fixture.restoring("made");
+    done(&restored, "restorewallet", &format!("[\"made\",{shown:?}]"));
+    assert_eq!(
+        js(
+            &done(&restored, "getwalletinfo", "[]"),
+            "private_keys_enabled"
+        ),
+        "false"
+    );
+    // Nothing of SQLite's copy stays beside the wallet's copies.
+    let scratch = fixture.dir.path().join("rbw-wallet-copies/rbw-backup.tmp");
+    assert!(!scratch.exists());
+
+    let other = path(&fixture, "other");
+    let other_shown = other.display().to_string();
+    let refused = |handed| {
+        call_handed(&wallet, METHOD, &argument(&fixture, "other"), handed)
+            .unwrap_err()
+            .to_string()
+    };
+    assert_eq!(
+        refused(Handed::Status(io::Error::from_raw_os_error(17))),
+        format!("-4: Error: Export destination '{other_shown}' already exists")
+    );
+    assert_eq!(
+        refused(Handed::Open(io::Error::from_raw_os_error(2))),
+        format!("-4: Error: Could not create file '{other_shown}'")
+    );
+    let error = refused(Handed::Status(io::Error::from_raw_os_error(13)));
+    assert!(
+        error.starts_with("-1: filesystem error: status: Permission denied"),
+        "{error}"
+    );
+    assert!(!other.exists());
 }
 
 fn descriptors(process: &Process) -> String {

@@ -1,10 +1,10 @@
-//! Messages that come with a descriptor (`SCM_RIGHTS`, `unix(7)`): the launcher's write and the child's
-//! reader. The crate documentation ("The one descriptor") says why a queue is enough.
+//! Messages that come with a descriptor (`SCM_RIGHTS`, `unix(7)`): the launcher's writes and the child's
+//! reader. The crate documentation ("Descriptors") says why a queue is enough.
 
 use std::collections::VecDeque;
 use std::io::{self, IoSlice, IoSliceMut, Write};
 use std::mem::MaybeUninit;
-use std::os::fd::{AsFd, OwnedFd};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
@@ -26,14 +26,27 @@ const QUEUE_MAX: usize = 4;
 /// Blocks until the whole frame is in the socket; the caller's copy of `link` is closed when this
 /// returns, so that the end of the pair is the child's and nobody else's.
 pub fn write_worker_link(
-    mut stream: &UnixStream,
+    stream: &UnixStream,
     peer: Role,
     link: UnixStream,
 ) -> Result<(), SendError> {
-    let frame = Message::WorkerLink { peer }
-        .encode()
-        .map_err(SendError::Encode)?;
-    let descriptors = [link.as_fd()];
+    write_with(stream, &Message::WorkerLink { peer }, link.as_fd())
+}
+
+/// Writes [`Message::FileHandle`] for the call `id` with `file`, which the launcher opened for it, as its descriptor
+/// (`spec/06-security.md` SE-053). As [`write_worker_link`]: the caller's copy of `file` is closed when this returns.
+pub fn write_file_handle(stream: &UnixStream, id: u64, file: OwnedFd) -> Result<(), SendError> {
+    write_with(stream, &Message::FileHandle { id }, file.as_fd())
+}
+
+/// Writes `message` with `descriptor` attached to its first bytes.
+fn write_with(
+    mut stream: &UnixStream,
+    message: &Message,
+    descriptor: BorrowedFd<'_>,
+) -> Result<(), SendError> {
+    let frame = message.encode().map_err(SendError::Encode)?;
+    let descriptors = [descriptor];
     let mut space = [MaybeUninit::uninit(); cmsg_space!(ScmRights(1))];
     let mut control = SendAncillaryBuffer::new(&mut space);
     if !control.push(SendAncillaryMessage::ScmRights(&descriptors)) {
@@ -82,13 +95,13 @@ impl LinkReader {
         }
     }
 
-    /// Reads one message, with the socket it came with if it is a [`Message::WorkerLink`] and with none
-    /// if it is another. The rules of [`MessageReader::read_message`](crate::MessageReader::read_message)
-    /// hold for `timeout`.
+    /// Reads one message, with the descriptor it came with if it is a [`Message::WorkerLink`] (a socket) or a
+    /// [`Message::FileHandle`] (a file), and with none if it is another. The rules of
+    /// [`MessageReader::read_message`](crate::MessageReader::read_message) hold for `timeout`.
     pub fn read_message(
         &mut self,
         timeout: Option<Duration>,
-    ) -> Result<(Message, Option<UnixStream>), RecvError> {
+    ) -> Result<(Message, Option<OwnedFd>), RecvError> {
         if self.mismatched {
             return Err(RecvError::Descriptor);
         }
@@ -103,16 +116,13 @@ impl LinkReader {
         result
     }
 
-    fn next(
-        &mut self,
-        timeout: Option<Duration>,
-    ) -> Result<(Message, Option<UnixStream>), RecvError> {
+    fn next(&mut self, timeout: Option<Duration>) -> Result<(Message, Option<OwnedFd>), RecvError> {
         let waiting = &mut self.waiting;
         let message = next_message(&self.stream, &mut self.decoder, timeout, |stream, chunk| {
             receive(stream, chunk, waiting)
         })?;
-        let link = match message {
-            Message::WorkerLink { .. } => {
+        let descriptor = match message {
+            Message::WorkerLink { .. } | Message::FileHandle { .. } => {
                 Some(self.waiting.pop_front().ok_or(RecvError::Descriptor)?)
             }
             _ => None,
@@ -121,7 +131,7 @@ impl LinkReader {
         if self.decoder.buffered() == 0 && !self.waiting.is_empty() {
             return Err(RecvError::Descriptor);
         }
-        Ok((message, link.map(UnixStream::from)))
+        Ok((message, descriptor))
     }
 }
 

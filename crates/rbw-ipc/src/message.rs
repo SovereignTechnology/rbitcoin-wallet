@@ -15,17 +15,18 @@ use rbw_json::Value;
 use crate::frame::{DecodeError, EncodeError, Problem, decode_one, encode_frame};
 use crate::secret::Secret;
 use crate::wallet::{
-    WalletConfig, WalletDirEntry, WalletPurpose, dir_entry_value, opt_flag_value, read_dir_entry,
-    read_opt_flag, read_wallet_config, wallet_config_fields,
+    FileAccess, FileStage, WalletConfig, WalletDirEntry, WalletPurpose, dir_entry_value,
+    opt_flag_value, read_dir_entry, read_opt_flag, read_wallet_config, wallet_config_fields,
 };
 use crate::wire::{self, Fields, Obj, display_value, path_value};
 
 /// The version of this protocol: the frame, the set of messages and their fields. A change to any of
 /// them raises it. [`Message::Hello`] is the exception: its encoding never changes, so that two builds
 /// can always tell each other apart.
-/// The protocol version. 10 since `warmup_ended` joined the messages; a peer that speaks 9 is
-/// refused as every other mismatch is.
-pub const PROTOCOL_VERSION: u32 = 10;
+/// The protocol version. 11 since the launcher opens the paths of `backupwallet`, `exportwatchonlywallet` and
+/// `restorewallet` and hands the wallet process the descriptor (`file_open` and the four after it, the field `file` of
+/// `wallet_start`); a peer that speaks 10 is refused as every other mismatch is.
+pub const PROTOCOL_VERSION: u32 = 11;
 
 /// Which program a process is (`docs/m0-plan.md` section 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -506,6 +507,10 @@ pub enum Message {
         wallet: Vec<u8>,
         /// Create, load or restore.
         purpose: WalletPurpose,
+        /// For a restore whose backup file is text, that text. The launcher opens it with [`FileAccess::Read`] and hands
+        /// the process the descriptor, or the refusal, under this request's number before [`Message::WalletStarted`]
+        /// (`spec/06-security.md` SE-053). The edge sends the call with that number.
+        file: Option<Vec<u8>>,
     },
     /// **Launcher to edge**: the process runs, and the [`Message::WorkerLink`] to it is the next message. For a wallet
     /// opened at startup it is open already; otherwise the edge sends the client's call to it.
@@ -546,6 +551,56 @@ pub enum Message {
     /// **Edge to launcher**, once, in answer to [`Message::WarmupFinished`]: the edge has ended its warmup, so no call
     /// answers -28 with the warmup status any more (`spec/07-launcher.md` LA-211).
     WarmupEnded,
+    /// **Edge to launcher**: a client called `backupwallet` or `exportwatchonlywallet` of a loaded wallet, with a path
+    /// (`spec/06-security.md` SE-053). The launcher opens the path as `access` says, a relative one against its own working
+    /// directory as Core would, and gives the wallet's process [`Message::FileHandle`] or [`Message::FileRefused`]
+    /// under this number. Then it answers [`Message::FileReady`], and the edge sends the call with the number. The
+    /// launcher takes this from the edge alone: a wallet process never names a path.
+    FileOpen {
+        /// The edge's number for this request, which the answer repeats. Not 0.
+        id: u64,
+        /// The wallet whose process gets the descriptor: its name, as the edge has it loaded.
+        wallet: Vec<u8>,
+        /// The path, bytes as in the call.
+        path: Vec<u8>,
+        /// How it is opened.
+        access: FileAccess,
+    },
+    /// **Launcher to wallet**, with a descriptor: the file the launcher opened for the call of number `id`, always a
+    /// regular file. Sent with [`write_file_handle`](crate::write_file_handle) and read with
+    /// [`LinkReader`](crate::LinkReader), never without its descriptor. The process keeps it for that call alone, and
+    /// closes it when the call ends.
+    FileHandle {
+        /// The number of the edge's request.
+        id: u64,
+    },
+    /// **Launcher to wallet**: the path of the call of number `id` could not be opened. The process makes Core's error of
+    /// it.
+    FileRefused {
+        /// The number of the edge's request.
+        id: u64,
+        /// The system's error number.
+        errno: u32,
+        /// Where the attempt stopped.
+        stage: FileStage,
+    },
+    /// **Launcher to edge**: the answer to [`Message::FileOpen`], and to [`Message::FileClose`]. To the first, what there
+    /// is for the call is in the process's channel, unless no process of that wallet is open; to the second, the file is
+    /// gone if it was to go.
+    FileReady {
+        /// The number of the request.
+        id: u64,
+    },
+    /// **Edge to launcher**, after the call of a [`Message::FileOpen`] with [`FileAccess::Create`]: whether the file the
+    /// launcher made for it is to be removed, because the call failed. The launcher removes it only while the path is
+    /// still the file it made; `false` forgets it. Answered with [`Message::FileReady`] of the same number, which the edge
+    /// waits for before the client has its answer.
+    FileClose {
+        /// The number of the request.
+        id: u64,
+        /// Whether the call failed.
+        remove: bool,
+    },
     /// **Wallet to launcher**, once: the wallet is open. The launcher brings the `wallet` list of `settings.json` up to
     /// date and answers with [`Message::SettingsUpdated`].
     WalletOpened {
@@ -595,7 +650,7 @@ pub enum Message {
 
 impl Message {
     /// The `type` tag of every message, in the order of the variants.
-    pub const TAGS: [&'static str; 28] = [
+    pub const TAGS: [&'static str; 33] = [
         "hello",
         "edge_config",
         "util_config",
@@ -617,6 +672,11 @@ impl Message {
         "wallet_dir_answer",
         "warmup_finished",
         "warmup_ended",
+        "file_open",
+        "file_handle",
+        "file_refused",
+        "file_ready",
+        "file_close",
         "wallet_opened",
         "wallet_closed",
         "wallet_transaction",
@@ -650,6 +710,11 @@ impl Message {
             Self::WalletDirAnswer { .. } => "wallet_dir_answer",
             Self::WarmupFinished => "warmup_finished",
             Self::WarmupEnded => "warmup_ended",
+            Self::FileOpen { .. } => "file_open",
+            Self::FileHandle { .. } => "file_handle",
+            Self::FileRefused { .. } => "file_refused",
+            Self::FileReady { .. } => "file_ready",
+            Self::FileClose { .. } => "file_close",
             Self::WalletOpened { .. } => "wallet_opened",
             Self::WalletClosed { .. } => "wallet_closed",
             Self::WalletTransaction { .. } => "wallet_transaction",
@@ -703,14 +768,37 @@ impl Message {
                 id,
                 wallet,
                 purpose,
+                file,
             } => obj
                 .uint("id", *id)
                 .bytes("wallet", wallet)
-                .text("purpose", purpose.name()),
+                .text("purpose", purpose.name())
+                .put(
+                    "file",
+                    file.as_ref()
+                        .map_or(Value::NULL, |path| Value::str(wire::hex(path))),
+                ),
             Self::WalletStarted { id, wallet } => obj.uint("id", *id).bytes("wallet", wallet),
             Self::WalletStartFailed { id, text } => obj.uint("id", *id).text("text", text),
             Self::WalletGone { wallet } => obj.bytes("wallet", wallet),
-            Self::WalletDirQuery { id } => obj.uint("id", *id),
+            Self::WalletDirQuery { id } | Self::FileHandle { id } | Self::FileReady { id } => {
+                obj.uint("id", *id)
+            }
+            Self::FileOpen {
+                id,
+                wallet,
+                path,
+                access,
+            } => obj
+                .uint("id", *id)
+                .bytes("wallet", wallet)
+                .bytes("path", path)
+                .text("access", access.name()),
+            Self::FileRefused { id, errno, stage } => obj
+                .uint("id", *id)
+                .uint("errno", *errno)
+                .text("stage", stage.name()),
+            Self::FileClose { id, remove } => obj.uint("id", *id).flag("remove", *remove),
             Self::WalletDirAnswer { id, wallets } => {
                 obj.uint("id", *id)
                     .list("wallets", wallets, dir_entry_value)
@@ -796,6 +884,7 @@ impl Message {
                 id: f.uint("id")?,
                 wallet: f.bytes("wallet")?,
                 purpose: f.parsed("purpose", WalletPurpose::parse)?,
+                file: f.opt("file", wire::bytes)?,
             },
             "wallet_started" => Self::WalletStarted {
                 id: f.uint("id")?,
@@ -809,6 +898,23 @@ impl Message {
                 wallet: f.bytes("wallet")?,
             },
             "wallet_dir_query" => Self::WalletDirQuery { id: f.uint("id")? },
+            "file_open" => Self::FileOpen {
+                id: f.uint("id")?,
+                wallet: f.bytes("wallet")?,
+                path: f.bytes("path")?,
+                access: f.parsed("access", FileAccess::parse)?,
+            },
+            "file_handle" => Self::FileHandle { id: f.uint("id")? },
+            "file_refused" => Self::FileRefused {
+                id: f.uint("id")?,
+                errno: f.uint("errno")?,
+                stage: f.parsed("stage", FileStage::parse)?,
+            },
+            "file_ready" => Self::FileReady { id: f.uint("id")? },
+            "file_close" => Self::FileClose {
+                id: f.uint("id")?,
+                remove: f.flag("remove")?,
+            },
             "wallet_dir_answer" => Self::WalletDirAnswer {
                 id: f.uint("id")?,
                 wallets: f.list("wallets", read_dir_entry)?,

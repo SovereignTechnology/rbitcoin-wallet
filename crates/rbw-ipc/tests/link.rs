@@ -1,18 +1,19 @@
-//! Sockets handed over with a message: each arrives with its own message however the frames are cut, and a
-//! message and a descriptor that do not belong together end the channel.
+//! Sockets and files handed over with a message: each arrives with its own message however the frames are cut,
+//! and a message and a descriptor that do not belong together end the channel.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::io::{IoSlice, Read, Write};
+use std::fs::File;
+use std::io::{IoSlice, Read, Seek, SeekFrom, Write};
 use std::mem::MaybeUninit;
 use std::net::Shutdown;
-use std::os::fd::{AsFd, BorrowedFd};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 use rbw_ipc::{
-    CHILD_FRAME_LIMIT, DecodeError, Hello, LinkReader, MAX_FRAME_LEN, Message, MessageReader,
-    RecvError, Role, write_message, write_worker_link,
+    CHILD_FRAME_LIMIT, DecodeError, FileStage, Hello, LinkReader, MAX_FRAME_LEN, Message,
+    MessageReader, RecvError, Role, write_file_handle, write_message, write_worker_link,
 };
 use rustix::cmsg_space;
 use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
@@ -57,7 +58,7 @@ fn send_with(stream: &UnixStream, bytes: &[u8], descriptors: &[BorrowedFd<'_>]) 
     assert_eq!(sent.unwrap(), bytes.len());
 }
 
-fn is_mismatch(result: Result<(Message, Option<UnixStream>), RecvError>) -> bool {
+fn is_mismatch(result: Result<(Message, Option<OwnedFd>), RecvError>) -> bool {
     matches!(result, Err(RecvError::Descriptor))
 }
 
@@ -75,7 +76,7 @@ fn a_worker_link_comes_with_its_socket() {
     assert!(none.is_none());
     let (second, link) = child.read_message(PATIENCE).unwrap();
     assert_eq!(second, Message::WorkerLink { peer: Role::Util });
-    let link = link.unwrap();
+    let link = UnixStream::from(link.unwrap());
     assert!(connected(&link, &kept, 7) && connected(&kept, &link, 8));
     let (third, none) = child.read_message(PATIENCE).unwrap();
     assert_eq!(third, Message::Shutdown);
@@ -117,7 +118,7 @@ fn every_socket_arrives_with_its_own_message() {
     for _ in 0..6 {
         let (message, link) = child.read_message(PATIENCE).unwrap();
         tags.push(message.tag());
-        links.extend(link);
+        links.extend(link.map(UnixStream::from));
     }
     assert_eq!(
         tags,
@@ -153,7 +154,7 @@ fn a_cut_frame_keeps_its_socket() {
     launcher.write_all(tail).unwrap();
     let (message, link) = child.read_message(PATIENCE).unwrap();
     assert_eq!(message, Message::WorkerLink { peer: Role::Edge });
-    assert!(connected(&link.unwrap(), &kept, 3));
+    assert!(connected(&UnixStream::from(link.unwrap()), &kept, 3));
 }
 
 #[test]
@@ -219,4 +220,138 @@ fn the_launchers_reader_takes_no_socket() {
     let message = reader.read_message(PATIENCE).unwrap();
     assert_eq!(message, Message::WorkerLink { peer: Role::Util });
     assert!(is_orphan(&kept));
+}
+
+/// A file that only this test has: an unnamed temporary one.
+fn file(content: &[u8]) -> File {
+    let dir = std::env::temp_dir();
+    let mut file = tempfile_in(&dir);
+    file.write_all(content).unwrap();
+    file
+}
+
+/// A new file, removed at once from its directory so that only its descriptors hold it.
+fn tempfile_in(dir: &std::path::Path) -> File {
+    for n in 0..100u32 {
+        let path = dir.join(format!("rbw-ipc-link-{}-{n}", std::process::id()));
+        if let Ok(file) = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            std::fs::remove_file(&path).unwrap();
+            return file;
+        }
+    }
+    panic!("no temporary file");
+}
+
+/// What a handed file holds, read from its start.
+fn content(file: OwnedFd) -> Vec<u8> {
+    let mut file = File::from(file);
+    file.seek(SeekFrom::Start(0)).unwrap();
+    let mut out = Vec::new();
+    file.read_to_end(&mut out).unwrap();
+    out
+}
+
+/// A file the launcher opened for a call comes with its `file_handle`, between messages that have none, and is the
+/// same open file: what the child reads is what the launcher wrote.
+#[test]
+fn a_file_handle_comes_with_its_file() {
+    let (launcher, mut child) = channel();
+    let (a, b) = (file(b"first"), file(b"second"));
+    let (handed, kept) = pair();
+    let refused = Message::FileRefused {
+        id: 2,
+        errno: 2,
+        stage: FileStage::Status,
+    };
+    write_file_handle(&launcher, 1, a.into()).unwrap();
+    write_message(&launcher, &refused).unwrap();
+    write_worker_link(&launcher, Role::Chain, handed).unwrap();
+    write_file_handle(&launcher, 3, b.into()).unwrap();
+    write_message(&launcher, &Message::Shutdown).unwrap();
+
+    let (first, descriptor) = child.read_message(PATIENCE).unwrap();
+    assert_eq!(first, Message::FileHandle { id: 1 });
+    assert_eq!(content(descriptor.unwrap()), b"first");
+    let (second, none) = child.read_message(PATIENCE).unwrap();
+    assert_eq!(second, refused);
+    assert!(none.is_none());
+    let (third, link) = child.read_message(PATIENCE).unwrap();
+    assert_eq!(third, Message::WorkerLink { peer: Role::Chain });
+    assert!(connected(&UnixStream::from(link.unwrap()), &kept, 9));
+    let (fourth, descriptor) = child.read_message(PATIENCE).unwrap();
+    assert_eq!(fourth, Message::FileHandle { id: 3 });
+    assert_eq!(content(descriptor.unwrap()), b"second");
+    let (fifth, none) = child.read_message(PATIENCE).unwrap();
+    assert_eq!(fifth, Message::Shutdown);
+    assert!(none.is_none());
+}
+
+/// A `file_handle` without its file is refused, and so is every message after it.
+#[test]
+fn a_file_handle_without_a_file_is_refused() {
+    let (launcher, mut child) = channel();
+    write_message(&launcher, &Message::FileHandle { id: 1 }).unwrap();
+    write_message(&launcher, &Message::Shutdown).unwrap();
+    assert!(is_mismatch(child.read_message(PATIENCE)));
+    assert!(is_mismatch(child.read_message(PATIENCE)));
+}
+
+/// A file attached to a message that has none, `file_refused` among them, is refused and closed.
+#[test]
+fn a_file_on_another_message_is_refused_and_closed() {
+    for message in [
+        Message::FileRefused {
+            id: 1,
+            errno: 13,
+            stage: FileStage::Open,
+        },
+        Message::FileReady { id: 1 },
+        Message::Shutdown,
+    ] {
+        let (launcher, mut child) = channel();
+        let (handed, kept) = pair();
+        send_with(&launcher, &message.encode().unwrap(), &[handed.as_fd()]);
+        drop(handed);
+        assert!(is_mismatch(child.read_message(PATIENCE)), "{message:?}");
+        assert!(is_orphan(&kept), "{message:?}");
+    }
+}
+
+/// Two descriptors on one `file_handle`, and a second `file_handle` frame that carries the first one's extra
+/// descriptor: both end the channel, and every descriptor is closed.
+#[test]
+fn a_second_descriptor_on_a_file_handle_is_refused() {
+    for count in [2usize, 3] {
+        let (launcher, mut child) = channel();
+        let pairs: Vec<_> = (0..count).map(|_| pair()).collect();
+        let handed: Vec<_> = pairs.iter().map(|(handed, _)| handed.as_fd()).collect();
+        let frame = Message::FileHandle { id: 1 }.encode().unwrap();
+        send_with(&launcher, &frame, &handed);
+        assert!(is_mismatch(child.read_message(PATIENCE)), "{count}");
+        let kept: Vec<_> = pairs.into_iter().map(|(_, kept)| kept).collect();
+        assert!(kept.iter().all(is_orphan), "{count}");
+    }
+    // One descriptor too many over two frames: the first `file_handle` takes the first, and the message after it, which
+    // takes none, finds the second waiting.
+    let (launcher, mut child) = channel();
+    let (a, kept_a) = pair();
+    let (b, kept_b) = pair();
+    let two = [
+        Message::FileHandle { id: 1 }.encode().unwrap(),
+        Message::Shutdown.encode().unwrap(),
+    ]
+    .concat();
+    send_with(&launcher, &two, &[a.as_fd(), b.as_fd()]);
+    drop((a, b));
+    let (message, file) = child.read_message(PATIENCE).unwrap();
+    assert_eq!(message, Message::FileHandle { id: 1 });
+    drop(file);
+    assert!(is_orphan(&kept_a));
+    assert!(is_mismatch(child.read_message(PATIENCE)));
+    assert!(is_orphan(&kept_b));
 }

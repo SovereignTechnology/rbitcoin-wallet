@@ -94,12 +94,9 @@ exec "${python}" "${here}/fault_proxy.py" --node "${bin_abs}/rbitcoin-node.real"
 EOF
     chmod +x "${bin}/rbitcoin-node"
 fi
-# spec/09 CF-023 CM-029: Core's tests name backup and restore files outside the wallet folder, which the product's
-# path rules refuse until the launcher's fd handoff (SE-053) is built. The conformance build reads this file beside
-# itself and starts wallet processes as with -rbwallowfs. Confinement is proved by wallet_policy.rs and the isolation
-# oracle, not by Core's tests, so the oracles run with the path rules (the ones that name such a file say
-# -rbwallowfs themselves).
-[[ "${gate}" == oracles ]] || : > "${bin}/rbw-conformance-allow-fs"
+# Core's tests name backup and restore files outside the wallet folder: the launcher opens them for the confined wallet
+# processes (spec/06 SE-053), so they run with the product's path rules. (CM-029, which left the processes unconfined
+# here until then, is retired.)
 for tool in bitcoin-cli bitcoin-tx bitcoin-util; do
     cp "${work}/core-release/bin/${tool}" "${bin}/${tool}"
 done

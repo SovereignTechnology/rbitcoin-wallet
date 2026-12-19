@@ -2,8 +2,11 @@
 //!
 //! The backup is copied byte for byte and SQLite never sees it. The copy is then opened like any file that another program
 //! wrote: [`super::make_database`] looks at its header and audits a copy of it (WF-170, WF-173) before SQLite gets the file.
+//!
+//! A wallet process may not open the client's path: the launcher opens it and hands the process the file, or the error
+//! (`spec/06-security.md` SE-053). [`Backup`] is either.
 
-use std::fs::{self, DirBuilder};
+use std::fs::{self, DirBuilder, File, Metadata};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
@@ -15,9 +18,9 @@ use super::{
     Rails, SIDECAR_FILE, SIDECAR_TEMPORARY, copies, create_private, missing, rail, real_file,
     sidecar_home, sync_dir,
 };
-use crate::dir::{DATA_FILE, exists, filesystem_error, filesystem_error_of_two};
+use crate::dir::{DATA_FILE, exists, filesystem_error, filesystem_error_of_two, is_not_found};
 use crate::error::{DatabaseError, DatabaseStatus, Rail};
-use crate::files::{FileId, PlainError, read_plain};
+use crate::files::{FileId, Handed, PlainError, read_handed, read_plain};
 use crate::path::path_text;
 use crate::sqlite::JOURNAL_FILE;
 
@@ -30,10 +33,63 @@ fn there(path: &Path) -> Result<bool, DatabaseError> {
     exists(path).map_err(|e| unexpected(&filesystem_error("status", &e, path)))
 }
 
+/// The backup of a restore: the path the client named, which Core's texts quote, and the file the launcher opened at it for
+/// this process, or what it found there instead. Without the launcher's word the path is opened here.
+#[derive(Debug)]
+pub struct Backup<'a> {
+    /// The client's path.
+    pub path: &'a Path,
+    /// What the launcher handed.
+    pub handed: Option<Handed>,
+}
+
+impl<'a> From<&'a Path> for Backup<'a> {
+    fn from(path: &'a Path) -> Self {
+        Self { path, handed: None }
+    }
+}
+
+impl<'a> From<&'a PathBuf> for Backup<'a> {
+    fn from(path: &'a PathBuf) -> Self {
+        Self::from(path.as_path())
+    }
+}
+
+impl Backup<'_> {
+    /// Core's `fs::exists` of the backup (`core:src/wallet/wallet.cpp:480`).
+    fn there(&self) -> Result<bool, DatabaseError> {
+        match &self.handed {
+            None => there(self.path),
+            Some(Handed::Status(error)) if is_not_found(error) => Ok(false),
+            Some(Handed::Status(error)) => {
+                Err(unexpected(&filesystem_error("status", error, self.path)))
+            }
+            Some(Handed::File(_) | Handed::Open(_)) => Ok(true),
+        }
+    }
+
+    /// [`read_plain`] of the backup.
+    fn read<T>(
+        self,
+        read: impl FnOnce(&mut File, &Metadata) -> io::Result<T>,
+    ) -> Result<T, PlainError> {
+        match self.handed {
+            None => read_plain(self.path, read),
+            Some(Handed::File(file)) => read_handed(file, read),
+            Some(Handed::Status(error) | Handed::Open(error)) => Err(PlainError::Io(error)),
+        }
+    }
+}
+
 /// What Core looks at before it makes anything (`core:src/wallet/wallet.cpp:480-500`). The answer is whether the wallet's directory
 /// is there.
-pub fn check_restore(backup: &Path, dir: &Path) -> Result<bool, DatabaseError> {
-    if !there(backup)? {
+pub fn check_restore<'a>(backup: impl Into<Backup<'a>>, dir: &Path) -> Result<bool, DatabaseError> {
+    check_backup(&backup.into(), dir)
+}
+
+/// [`check_restore`] of a [`Backup`], which is kept for the copy.
+pub fn check_backup(backup: &Backup<'_>, dir: &Path) -> Result<bool, DatabaseError> {
+    if !backup.there()? {
         return Err(DatabaseError::core(
             DatabaseStatus::FailedInvalidBackupFile,
             "Backup file does not exist",
@@ -69,6 +125,9 @@ pub struct Restored {
     file: Option<FileId>,
     /// The directory of the sidecar.
     sidecar: Option<PathBuf>,
+    /// Whether that directory was there before. A confined wallet process is given it, made, and cannot remove it
+    /// (`spec/06-security.md` §7); one the restore made goes with the rest.
+    sidecar_was_there: bool,
     copies_dir: PathBuf,
     wallet_name: String,
     /// The copies (WF-170) that were there before.
@@ -79,8 +138,13 @@ pub struct Restored {
 ///
 /// Other than Core's, the file is its owner's alone whatever the backup's mode is, a copy that is not whole is removed, and a
 /// journal without a wallet is refused: SQLite would play it back on the file that was restored.
-pub fn restore_file(backup: &Path, dir: &Path, rails: &Rails) -> Result<Restored, DatabaseError> {
-    let made = !check_restore(backup, dir)?;
+pub fn restore_file<'a>(
+    backup: impl Into<Backup<'a>>,
+    dir: &Path,
+    rails: &Rails,
+) -> Result<Restored, DatabaseError> {
+    let backup = backup.into();
+    let made = !check_backup(&backup, dir)?;
     let journal = dir.join(JOURNAL_FILE);
     // A directory that is still to be made holds no journal; asked through a part of the way that is a file, the
     // journal would seem to be there, and Core's error is the one of making the directory.
@@ -98,6 +162,7 @@ pub fn restore_file(backup: &Path, dir: &Path, rails: &Rails) -> Result<Restored
         made,
         file: None,
         sidecar: None,
+        sidecar_was_there: false,
         copies_dir: rails.copies_dir.clone(),
         wallet_name: rails.wallet_name.clone(),
         copies: copies(&rails.copies_dir, &rails.wallet_name).unwrap_or_default(),
@@ -143,9 +208,11 @@ fn make_dir(dir: &Path) -> Result<(), DatabaseError> {
 }
 
 impl Restored {
-    fn fill(&mut self, backup: &Path, rails: &Rails) -> Result<(), DatabaseError> {
+    fn fill(&mut self, backup: Backup<'_>, rails: &Rails) -> Result<(), DatabaseError> {
         // A sidecar of a wallet that was here before says nothing of this one: its records are audited, whatever they are.
-        self.sidecar = Some(sidecar_home(&rails.state_dir, &real_file(&self.dir)?));
+        let home = sidecar_home(&rails.state_dir, &real_file(&self.dir)?);
+        self.sidecar_was_there = fs::symlink_metadata(&home).is_ok();
+        self.sidecar = Some(home);
         self.forget().map_err(|e| {
             rail(
                 Rail::Sidecar,
@@ -153,7 +220,8 @@ impl Restored {
             )
         })?;
         let file = self.dir.join(DATA_FILE);
-        let copied = read_plain(backup, |from, _| {
+        let path = backup.path;
+        let copied = backup.read(|from, _| {
             let mut out = create_private(&file)?;
             self.file = Some(FileId::of(&out.metadata()?));
             let mut buffer = Zeroizing::new(vec![0; 1 << 16]);
@@ -178,11 +246,12 @@ impl Restored {
         Err(unexpected(&filesystem_error_of_two(
             "cannot copy file",
             &error,
-            (backup, &file),
+            (path, &file),
         )))
     }
 
-    /// There is no sidecar of the path.
+    /// There is no sidecar of the path. Its directory stays, empty, if it was there: it may be one of the two a confined
+    /// wallet process is given (`spec/06-security.md` §7), which it can write in and cannot remove.
     fn forget(&self) -> io::Result<()> {
         let Some(home) = &self.sidecar else {
             return Ok(());
@@ -190,7 +259,11 @@ impl Restored {
         for file in [SIDECAR_FILE, SIDECAR_TEMPORARY] {
             gone(fs::remove_file(home.join(file)))?;
         }
-        gone(fs::remove_dir(home))
+        if self.sidecar_was_there {
+            Ok(())
+        } else {
+            gone(fs::remove_dir(home))
+        }
     }
 
     /// The wallet could not be loaded, and no connection has it (`core:src/wallet/wallet.cpp:523-533`): what was made goes, and so do

@@ -31,6 +31,7 @@ use rbw_walletdb::flags::WalletFlags;
 use rbw_walletdb::log::{Log, LogLine};
 use rbw_walletdb::network::MessageStart;
 use rbw_walletdb::sqlite::{Database, Settings};
+use rbw_walletdb::{Handed, HandedFile};
 use rbw_worker::Call;
 
 use crate::chain::{Chain, Host};
@@ -339,9 +340,42 @@ pub(crate) fn call_on(
         user: Vec::new(),
         peer: None,
         wallet: wallet.map(|name| name.as_bytes().to_vec()),
+        file: None,
         params: params.as_bytes().to_vec(),
     };
     crate::rpc::call(process, &call).map(|text| Value::read(&text).unwrap())
+}
+
+/// A call with the file the launcher handed for it, or what it found at the path instead (`spec/06-security.md` SE-053).
+pub(crate) fn call_handed(
+    process: &Process,
+    method: &str,
+    params: &str,
+    handed: Handed,
+) -> Result<Value, RpcError> {
+    const REQUEST: u64 = 7;
+    process.hand(REQUEST, handed);
+    let call = Call {
+        method: method.as_bytes().to_vec(),
+        user: Vec::new(),
+        peer: None,
+        wallet: None,
+        file: Some(REQUEST),
+        params: params.as_bytes().to_vec(),
+    };
+    crate::rpc::call(process, &call).map(|text| Value::read(&text).unwrap())
+}
+
+/// A file as the launcher hands it: read-write, made when it is not there, never truncated; for a restore, read-only.
+pub(crate) fn handed_file(path: &Path, write: bool) -> Handed {
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(write)
+        .create(write)
+        .truncate(false)
+        .open(path)
+        .unwrap();
+    Handed::File(HandedFile::new(std::os::fd::OwnedFd::from(file)))
 }
 
 /// The result of a call that has to have one.

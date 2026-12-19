@@ -37,6 +37,7 @@ fn call_on(params: &'static AddressParams, method: &str, args: &str) -> Result<V
         user: b"user".to_vec(),
         peer: None,
         wallet: None,
+        file: None,
         params: args.into(),
     };
     util.call(&call)

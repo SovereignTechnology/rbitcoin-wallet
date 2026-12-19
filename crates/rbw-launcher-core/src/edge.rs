@@ -519,8 +519,21 @@ impl ManagedChildren {
                             id,
                             wallet,
                             purpose,
-                        } => wallets.requested(context, edge, chain, (id, wallet, purpose))?,
+                            file,
+                        } => {
+                            wallets.requested(context, edge, chain, (id, wallet, purpose), file)?
+                        }
                         Message::WalletDirQuery { id } => wallets.list_dir(context, edge, id)?,
+                        // LA-205: a path the edge vouches for, for the process of a wallet.
+                        Message::FileOpen {
+                            id,
+                            wallet,
+                            path,
+                            access,
+                        } => wallets.file_open(context, edge, (id, wallet, path, access))?,
+                        Message::FileClose { id, remove } => {
+                            wallets.file_close(context, edge, id, remove)?
+                        }
                         other => return Err(edge.unexpected(&other)),
                     }
                 }
