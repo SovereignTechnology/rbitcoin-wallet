@@ -5,7 +5,9 @@
 #
 # <gate> is one of the inventory's gates (G-a, G-b, G-c, M1, ...): every in-scope row of that gate and of the
 # earlier ones is run from the v32.1 tree, in expected-fail mode until rows are marked `run` (spec/09 CF-022,
-# CF-028). With test names, only those are run, with wallets if the gate is M1 or later. The pieces:
+# CF-028). With test names, only those are run, with wallets if the gate is M1 or later. `M1-faults` runs the
+# first tranche's `run` rows through the fault proxy, repeated as many times as `RBW_FAULT_PASSES` says
+# (3; `RBW_FAULT_LATENCY_MS` 5, `RBW_FAULT_503_EVERY` 20: spec/09 CF-061). The pieces:
 #   - Bitcoin Core's release (for the stock bitcoin-cli) and its test tree, fetched by pin;
 #   - the old Core releases of pins.toml, when the run selects a row with profile previous-releases (M4), into
 #     <work dir>/releases, which the tests are given as PREVIOUS_RELEASES_DIR;
@@ -27,6 +29,15 @@ jobs="$(nproc)"
 [[ "${jobs}" -gt 8 ]] && jobs=8
 # Room on /dev/shm for one job: its nodes' datadirs, copied from the cache, and their wallets.
 SHM_PER_JOB_KIB=$((1536 * 1024))
+# CF-061: the fault proxy's settings for `M1-faults`.
+fault_passes="${RBW_FAULT_PASSES:-3}"
+fault_latency="${RBW_FAULT_LATENCY_MS:-5}"
+fault_every="${RBW_FAULT_503_EVERY:-20}"
+if [[ "${gate}" == M1-faults ]]; then
+    [[ "${fault_passes}" =~ ^[1-9][0-9]*$ ]] || { echo "RBW_FAULT_PASSES must be a positive integer, not '${fault_passes}'" >&2; exit 2; }
+    [[ "${fault_latency}" =~ ^[0-9]+([.][0-9]+)?$ ]] || { echo "RBW_FAULT_LATENCY_MS must be a non-negative number, not '${fault_latency}'" >&2; exit 2; }
+    [[ "${fault_every}" =~ ^[0-9]+$ ]] || { echo "RBW_FAULT_503_EVERY must be a non-negative integer, not '${fault_every}'" >&2; exit 2; }
+fi
 
 # Whether a selected row has profile previous-releases: a gate runs its rows and those of the earlier gates.
 wants_releases() {
@@ -67,6 +78,22 @@ cp "${work}/target/release/rbw-util" "${bin}/rbw-util"
 cp "${work}/target/release/rbw-chain" "${bin}/rbw-chain"
 cp "${work}/target/release/rbw-walletd" "${bin}/rbw-walletd"
 cp "${work}/node/rbitcoin-node" "${bin}/rbitcoin-node"
+if [[ "${gate}" == M1-faults ]]; then
+    # CF-061: the launcher starts the proxy, which starts the real node as rbitcoin-node.real. Every path is
+    # absolute: the launcher clears the node's environment to PATH alone (LA-062).
+    mv "${bin}/rbitcoin-node" "${bin}/rbitcoin-node.real"
+    python="$(python3 -c 'import sys; print(sys.executable)')"
+    work_abs="$(cd "${work}" && pwd)"
+    bin_abs="$(cd "${bin}" && pwd)"
+    : > "${work_abs}/fault-proxy.log"
+    cat > "${bin}/rbitcoin-node" <<EOF
+#!/bin/sh
+exec "${python}" "${here}/fault_proxy.py" --node "${bin_abs}/rbitcoin-node.real" \\
+    --latency-ms "${fault_latency}" --503-every "${fault_every}" \\
+    --log "${work_abs}/fault-proxy.log" -- "\$@"
+EOF
+    chmod +x "${bin}/rbitcoin-node"
+fi
 # Core's tests name backup and restore files outside the wallet folder: the launcher opens them for the confined wallet
 # processes (spec/06 SE-053), so they run with the product's path rules. (CM-029, which left the processes unconfined
 # here until then, is retired.)
@@ -123,7 +150,36 @@ if refused_fs "${tests_dir}"; then
     echo "NO LOCAL FILESYSTEM for the tests: wallets open on $(stat -f -L -c %T "${tests_dir}") (CM-027)"
 fi
 echo "filesystem of ${tests_dir}: $(stat -f -L -c %T "${tests_dir}")"
-( cd "${bin}" && sha256sum bitcoind rbw-edge-conformance rbw-util rbw-chain rbw-walletd rbitcoin-node bitcoin-cli | cut -c1-80 )
+hash_files=(bitcoind rbw-edge-conformance rbw-util rbw-chain rbw-walletd rbitcoin-node bitcoin-cli)
+[[ -f "${bin}/rbitcoin-node.real" ]] && hash_files+=(rbitcoin-node.real)
+( cd "${bin}" && sha256sum "${hash_files[@]}" | cut -c1-80 )
+
+# `lab_gate.sh M1-faults`: the first tranche's `run` rows, repeated through the fault proxy (spec/09 CF-061). With
+# test names, only those, with wallets: to look at one finding again.
+if [[ "${gate}" == M1-faults ]]; then
+    rm -rf "${work}/out-M1-faults-pass"*
+    fault_select=(--first-tranche --scope run)
+    if [[ $# -gt 0 ]]; then
+        fault_select=()
+        for test in "$@"; do fault_select+=(--name "${test}"); done
+    fi
+    rc=0
+    for (( pass = 1; pass <= fault_passes; pass++ )); do
+        echo "== M1-faults pass ${pass}/${fault_passes}: latency ${fault_latency} ms, 503 every ${fault_every} requests"
+        python3 "${here}/run_functional.py" --tree v32_1 --tree-dir "${work}/tree-v32_1" --bindir "${bin}" \
+            "${fault_select[@]}" --wallet --client-name "${name}" \
+            --client-name-file "${bin}/rbw-conformance-client-name" --no-wallet-file "${bin}/rbw-conformance-no-wallet" \
+            --prebuild-cache --out "${work}/out-M1-faults-pass${pass}" \
+            --pass-arg=--v2transport --jobs "${jobs}" --timeout-factor 4 \
+            --label "ours-M1-faults-on-v32_1-pass${pass}" --emit --emit-logs "${RBW_EMIT_LOGS:-60}" --emit-node-logs "${RBW_EMIT_NODE_LOGS:-120}" \
+            --tmpdirprefix "${tests_dir}" || rc=$?
+    done
+    log="${work_abs}/fault-proxy.log"
+    if [[ -f "${log}" ]]; then
+        echo "== fault proxy: $(grep -c ' start node=' "${log}" || true) node starts, $(grep -c '503 injected' "${log}" || true) injected 503s, $(grep -c ' exit status=' "${log}" || true) exits"
+    fi
+    exit "${rc}"
+fi
 
 # `lab_gate.sh oracles <work dir> <script...>`: our own oracle scripts (conformance/oracles/) instead of Core's tests,
 # with the 32.1 release beside our binaries (spec/09 §6).

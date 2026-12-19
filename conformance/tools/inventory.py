@@ -18,6 +18,58 @@ TREES = ("v32_1", "nodepin")
 # In the order they are reached. A gate runs its own rows and those of every earlier gate.
 GATES = ("G-a", "G-b", "G-c", "M1", "M2", "M3", "M4")
 MILESTONES = ("M0", "M1", "M2", "M3", "M4")
+# spec/09 §4: the first tranche of oracle 2 (M1 exit gate). The lab runs its `run` rows through the fault
+# proxy (spec/09 CF-061); `validate` keeps every name an inventory row in the v32_1 tree.
+FIRST_TRANCHE = (
+    "wallet_basic.py",
+    "wallet_balance.py",
+    "wallet_createwallet.py",
+    "wallet_multiwallet.py",
+    "wallet_startup.py",
+    "wallet_descriptor.py",
+    "wallet_listdescriptors.py",
+    "wallet_importdescriptors.py",
+    "wallet_keypool.py",
+    "wallet_keypool_topup.py",
+    "wallet_labels.py",
+    "wallet_listtransactions.py",
+    "wallet_listsinceblock.py",
+    "wallet_listreceivedby.py",
+    "wallet_address_types.py",
+    "wallet_change_address.py",
+    "wallet_coinbase_category.py",
+    "wallet_txn_clone.py",
+    "wallet_txn_doublespend.py",
+    "wallet_abandonconflict.py",
+    "wallet_conflicts.py",
+    "wallet_reorgsrestore.py",
+    "wallet_fallbackfee.py",
+    "wallet_create_tx.py",
+    "wallet_sendmany.py",
+    "wallet_signrawtransactionwithwallet.py",
+    "wallet_fundrawtransaction.py",
+    "wallet_blank.py",
+    "wallet_disable.py",
+    "wallet_fast_rescan.py",
+    "wallet_rescan_unconfirmed.py",
+    "wallet_resendwallettransactions.py",
+    "wallet_encryption.py",
+    "rpc_users.py",
+    "rpc_whitelist.py",
+    "interface_rpc.py",
+    "interface_http.py",
+    "interface_bitcoin_cli.py",
+    "rpc_help.py",
+    "rpc_named_arguments.py",
+    "rpc_createmultisig.py",
+    "rpc_deriveaddresses.py",
+    "rpc_getdescriptorinfo.py",
+    "rpc_signrawtransactionwithkey.py",
+    "rpc_rawtransaction.py",
+    "rpc_psbt.py",
+    "feature_filelock.py",
+    "feature_settings.py",
+)
 # spec/09 CF-024. `not-yet` needs a gate, every other reason a note.
 CLOSED_REASONS = (
     "node-gap",
@@ -189,4 +241,19 @@ def validate(rows, profiles=None):
         variants = row.get("variants")
         if variants is not None and (not variants or any(not v.startswith("--") for v in variants)):
             err("`variants` is a non-empty list of runner flags such as --v2transport")
+    if len(FIRST_TRANCHE) != 48:
+        errors.append(f"FIRST_TRANCHE: 48 names, not {len(FIRST_TRANCHE)}")
+    by_name = {row.get("name"): row for row in rows}
+    seen = set()
+    for name in FIRST_TRANCHE:
+        if not name.endswith(".py"):
+            errors.append(f"FIRST_TRANCHE: {name!r} is not a .py name")
+        if name in seen:
+            errors.append(f"FIRST_TRANCHE: {name} is listed twice")
+        seen.add(name)
+        row = by_name.get(name)
+        if row is None:
+            errors.append(f"FIRST_TRANCHE: {name} has no inventory row")
+        elif "v32_1" not in row.get("trees", []):
+            errors.append(f"FIRST_TRANCHE: {name} is not in tree v32_1")
     return errors
