@@ -20,9 +20,9 @@ use rbw_worker::{Call, serve};
 
 /// An edge with wallets whose warmup is over, and its address.
 fn start() -> (Edge, SocketAddr) {
-    let (edge, addr) = start_in_warmup();
+    let (mut edge, addr) = start_in_warmup();
     edge.send(&Message::WarmupFinished);
-    while call(addr, "/", "listwallets", "[]").contains("-28") {}
+    edge.wait_warmup_ended();
     (edge, addr)
 }
 
@@ -62,7 +62,7 @@ fn error(code: i32, message: &str) -> String {
 fn recv(edge: &mut Edge) -> Message {
     loop {
         match edge.recv() {
-            Ok(Message::NodeServing) => {}
+            Ok(Message::NodeServing) | Ok(Message::WarmupEnded) => {}
             Ok(message) => return message,
             Err(error) => panic!("{error:?}\n{}", edge.log_text()),
         }
@@ -152,18 +152,19 @@ const NOT_LOADED: &str = "Requested wallet does not exist or is not loaded";
 /// `-28` until the launcher says that the wallets of the startup are open (TR-070), and then those wallets.
 #[test]
 fn warmup_lasts_until_the_wallets_are_open() {
-    let (edge, addr) = start_in_warmup();
+    let (mut edge, addr) = start_in_warmup();
     assert!(call(addr, "/", "listwallets", "[]").contains("\"code\":-28"));
     assert!(call(addr, "/", "getblockcount", "[]").contains("\"code\":-28"));
     let _first = Wallet::echo(&edge, 0, b"first");
     let second = Wallet::echo(&edge, 0, b"");
     assert!(call(addr, "/", "listwallets", "[]").contains("\"code\":-28"));
     edge.send(&Message::WarmupFinished);
-    let mut listed = call(addr, "/", "listwallets", "[]");
-    while listed.contains("-28") {
-        listed = call(addr, "/", "listwallets", "[]");
-    }
-    assert_eq!(listed, result(r#"["first",""]"#));
+    edge.wait_warmup_ended();
+    // No call answers -28 any more once the edge has answered warmup_ended (LA-211).
+    assert_eq!(
+        call(addr, "/", "listwallets", "[]"),
+        result(r#"["first",""]"#)
+    );
     assert_eq!(
         call(addr, "/wallet/", "unloadwallet", "[]"),
         result("\"unloadwallet\"")
@@ -412,8 +413,8 @@ fn every_wallet_sees_what_a_call_does_to_the_node() {
     edge.send(&Message::WarmupFinished);
     // The calls below reach the node, which the edge calls only once its probe has found it (TR-104); the end of the
     // warmup does not wait for that (gate of 2026-12-06: `-28 Waiting for the node`).
+    edge.wait_warmup_ended();
     edge.wait_node_serving();
-    while call(addr, "/", "listwallets", "[]").contains("-28") {}
     let wallet = |edge: &Edge, id: u64, name: &'static str| {
         let order = Arc::clone(&order);
         Wallet::run(edge, id, name.as_bytes(), move |call| {

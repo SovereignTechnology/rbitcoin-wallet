@@ -675,7 +675,9 @@ HTTP statuses Core uses: 200, 204, 400, 401, 403, 404, 405, 413, 500, 503 (`core
   LA-212), and a client that connects at that moment must not meet `-28` from an edge that has nothing left to
   load. The first build ended the warmup after the message; a spawn test that sent a request the moment it had
   read `listeners_bound` then got HTTP 500 in one gate run, which is what `-28` is for a version 1 call (TR-034).
-  From M1 the wallet's report takes that place, and `listeners_bound` comes long before it.
+  From M1 the wallet's report takes that place, and `listeners_bound` comes long before it. With wallets configured
+  the launcher sends `warmup_finished` once the startup wallets are open and the edge ends its warmup, answering
+  `warmup_ended` (`06` §3.1) only after no call can answer the warmup `-28` any more (`07` LA-211).
   Verified by: `wallet_startup.py`; `probe:warmup-status-strings`.
 - **TR-071 Node not serving.** After edge warmup, a call that needs the node (forwarded methods; wallet and
   gap-fill calls that need chain data, per `04-chain-sync.md` section 8) answers -28. The message is

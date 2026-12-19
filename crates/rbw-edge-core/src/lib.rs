@@ -398,7 +398,7 @@ fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
             .map_err(|e| fault("cannot start a thread", &e));
     }
     if outcome.is_ok() {
-        outcome = until_shutdown(&mut reader, &rpc, wallets.as_deref());
+        outcome = until_shutdown(&mut reader, &rpc, &control, wallets.as_deref());
     }
     match server {
         Some(server) => {
@@ -418,6 +418,7 @@ fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
 fn until_shutdown(
     reader: &mut LinkReader,
     rpc: &Rpc,
+    control: &Control,
     wallets: Option<&Wallets>,
 ) -> Result<(), String> {
     let unexpected =
@@ -432,7 +433,11 @@ fn until_shutdown(
         };
         match (message, wallets) {
             (Message::Shutdown, _) => return Ok(()),
-            (Message::WarmupFinished, Some(_)) => rpc.warmup_finished(),
+            (Message::WarmupFinished, Some(_)) => {
+                rpc.warmup_finished();
+                // The launcher logs `Done loading` only after this answer (LA-211): warmup is over before it.
+                let _ = control.send(&Message::WarmupEnded);
+            }
             (Message::WalletStarted { id, wallet }, Some(wallets)) => {
                 // The socket to the process is the next message (SE-023).
                 let stream = match reader.read_message(None) {

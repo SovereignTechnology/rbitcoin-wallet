@@ -23,9 +23,10 @@
 //!    copy of any end. With `-signer`, `rbw-util` gets one more, whose other end is the launcher's (LA-121).
 //! 6. `listeners_bound` or `init_error` from the edge. On `init_error` its text is the init error (LA-011).
 //! 7. The cookie file (LA-212) and Core's lines about the credentials (`core:src/httprpc.cpp:248-337`).
-//! 8. In the loop below: the wallets of the startup, one after the other, and `warmup_finished` after the last one; without
-//!    wallets the edge's warmup is over at step 6. `-startupnotify` then (decision D16, LA-124): the command is looked at
-//!    again in the loop and is never waited for (LA-123).
+//! 8. In the loop below: the wallets of the startup, one after the other, and `warmup_finished` after the last one.
+//!    Without wallets the edge's warmup is over at step 6; with them the edge's answer `warmup_ended` (`06` §3.1) is
+//!    the moment it is over. `-startupnotify` then (decision D16, LA-124): the command is looked at again in the loop
+//!    and is never waited for (LA-123).
 //!
 //! A request to shut down that arrives at step 1 or 2 ends the start there (`Shutdown requested.
 //! Exiting.`, LA-008). One that arrives during steps 3 to 6, a signal or the edge's `stop_requested`
@@ -48,10 +49,10 @@
 //! `wallets.rs`; the end of a wallet process ends nothing else (LA-206). What `rbw-util` and the wallet processes ask of the external
 //! signer is run in the same loop (`signer.rs`).
 //!
-//! The first `node_serving` after the warmup, or the end of the warmup if that comes later, is followed by the line Core logs when its start is done, `init message: Done
-//! loading` (`core:src/init.cpp:2411`, `core:src/noui.cpp:52-55`). Core logs it once no call answers `-28`
-//! any more (`core:src/init.cpp:2409`); here a call that needs the node answers `-28` until the node
-//! serves (TR-071), and a client that waits for the line calls at once
+//! The line Core logs when its start is done, `init message: Done loading`, is logged once the edge has answered
+//! `warmup_ended` and the node has served, whichever is later (`core:src/init.cpp:2411`, `core:src/noui.cpp:52-55`).
+//! Core logs it once no call answers `-28` any more (`core:src/init.cpp:2409`); here a call that needs the node
+//! answers `-28` until the node serves (TR-071), and a client that waits for the line calls at once
 //! (`core:test/functional/rpc_users.py:125-132`).
 //!
 //! # Stopping (LA-010)
@@ -470,8 +471,8 @@ impl ManagedChildren {
         Ok(())
     }
 
-    /// The line Core logs when its start is done, and `-startupnotify` before it, once: when the wallets of the startup
-    /// are open and the node has served.
+    /// The line Core logs when its start is done, once: when the edge's warmup is over (`warmup_ended`) and the node has
+    /// served. `-startupnotify`, run when the warmup ends, is before it if the node serves by then.
     fn started(&mut self, context: &mut StartContext<'_>) {
         if self.warm && self.served && !std::mem::replace(&mut self.done_loading, true) {
             context.log(Level::Info, b"init message: Done loading");
@@ -493,6 +494,15 @@ impl ManagedChildren {
                     self.node.node_serving();
                     // The node may stop serving and serve again (LA-067).
                     self.served = true;
+                    self.started(context);
+                }
+                Ok(Some(Message::WarmupEnded)) => {
+                    let sent = self.wallets.as_ref().is_some_and(|wallets| wallets.warm);
+                    if !sent || self.warm {
+                        return Err(edge.unexpected(&Message::WarmupEnded));
+                    }
+                    self.warm = true;
+                    self.startup_notify(context)?;
                     self.started(context);
                 }
                 // LA-009: as SIGTERM; the edge has written its reply.
@@ -576,11 +586,8 @@ impl ManagedChildren {
             }
             if let Some(wallets) = self.wallets.as_mut() {
                 wallets.turn(context, edge, chain)?;
-                if wallets.startup_turn(context, edge)? {
-                    self.warm = true;
-                    self.startup_notify(context)?;
-                    self.started(context);
-                }
+                // `warmup_finished` goes out at this turn; the edge's `warmup_ended` (hear_edge) ends the warmup.
+                wallets.startup_turn(context, edge)?;
             }
             if !self.hear_edge(edge, chain, context)? {
                 return Ok(());

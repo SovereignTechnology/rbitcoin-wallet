@@ -53,7 +53,7 @@ frees the name at `wallet_closed`, so that a `loadwallet` after the answer finds
 `-wallet`, the `wallet` list of `settings.json` and an unnamed default wallet, as Core's `VerifyWallets` and
 `LoadWallets` have them (`core:src/wallet/load.cpp`). The launcher starts these processes after `rbw-chain`, with
 `open_at_start`, and the edge stays in warmup (-28) until `warmup_finished`, which comes after the last
-`wallet_opened`. One that cannot be opened is an init error with Core's text. A wallet is verified and loaded in one
+`wallet_opened` and is answered by `warmup_ended`. One that cannot be opened is an init error with Core's text. A wallet is verified and loaded in one
 step; Core verifies all of them first.
 
 ### 1.5 A process that ends

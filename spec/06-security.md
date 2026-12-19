@@ -239,7 +239,8 @@ added `chain_config`, `chain_tip`, `chain_warning` and the field `tx_index` of `
 `docs/m1-plan.md`, which added the messages about wallet processes and the field `wallets` of `edge_config`. It is 6
 since step W3, which added `wallet_transaction`, 7 since `wallet_start` can be a `restorewallet`, and 8 since
 the external signer: the field `signer` of `util_config` and of `wallet_config`, and `signer_any_transaction` of the latter.
-It is 9 since `-rbwallowfs`: the field `allow_fs` of `wallet_config` (`06` §7).
+It is 9 since `-rbwallowfs`: the field `allow_fs` of `wallet_config` (`06` §7). It is 10 since the edge answers
+`warmup_finished` with `warmup_ended` (`07` LA-211).
 
 | `type` | Direction | Meaning |
 |---|---|---|
@@ -253,7 +254,8 @@ It is 9 since `-rbwallowfs`: the field `allow_fs` of `wallet_config` (`06` §7).
 | `wallet_started`, `wallet_start_failed` | launcher to edge | the answer to `wallet_start` with its number, or number 0 and the name for a wallet opened at startup |
 | `wallet_gone` | launcher to edge | the process of a wallet ended unasked (`07` LA-206) |
 | `wallet_dir_query`, `wallet_dir_answer` | edge to launcher and back | `listwalletdir`: a number, and the names with whether each is a Berkeley DB file (`07` LA-202) |
-| `warmup_finished` | launcher to edge, once, when there are wallets | the wallets of the startup are open: the edge's warmup is over (`01` TR-070) |
+| `warmup_finished` | launcher to edge, once, when there are wallets | the wallets of the startup are open: the edge ends its warmup (`01` TR-070) and answers `warmup_ended` |
+| `warmup_ended` | edge to launcher, once, in answer to `warmup_finished` | the edge's warmup is over: from now on no call answers -28 with the warmup status (`07` LA-211) |
 | `wallet_opened`, `wallet_closed` | wallet process to launcher, once each | the wallet is open; nothing of it is open any more, because of `unloadwallet` or because a call that was to open it failed, and the process ends. What the call said of opening it at startup |
 | `wallet_transaction` | wallet process to launcher, when `-walletnotify` is set | a transaction of the wallet came in or changed: its txid, and the block it is in with its height or none (`07` LA-121). The launcher makes the command and knows the wallet's name |
 | `settings_updated` | launcher to wallet process, after each of the two | whether `settings.json` is as the call wanted it |

@@ -543,7 +543,8 @@ impl Wallets {
         edge.deliver(context, &Message::WalletDirAnswer { id, wallets })
     }
 
-    /// One step of `LoadWallets`. `true` once, when the last wallet of the startup is open and the edge's warmup is over.
+    /// One step of `LoadWallets`. `true` once, when the last wallet of the startup is open and `warmup_finished` was
+    /// sent to the edge.
     pub(crate) fn startup_turn(
         &mut self,
         context: &mut StartContext<'_>,

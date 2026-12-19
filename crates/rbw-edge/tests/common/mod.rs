@@ -193,11 +193,25 @@ impl Edge {
     }
 
     /// Reads the edge's next control message, which must be `node_serving`
-    /// (`spec/07-launcher.md` LA-067).
+    /// (`spec/07-launcher.md` LA-067), after any `warmup_ended` answer to a `warmup_finished` it was sent.
     pub fn wait_node_serving(&mut self) {
-        match self.recv() {
-            Ok(Message::NodeServing) => {}
-            other => panic!("no node_serving: {other:?}\n{}", self.log_text()),
+        loop {
+            match self.recv() {
+                Ok(Message::NodeServing) => return,
+                Ok(Message::WarmupEnded) => {}
+                other => panic!("no node_serving: {other:?}\n{}", self.log_text()),
+            }
+        }
+    }
+
+    /// Reads the edge's next control message, which must be `warmup_ended`: its answer to `warmup_finished`.
+    pub fn wait_warmup_ended(&mut self) {
+        loop {
+            match self.recv() {
+                Ok(Message::WarmupEnded) => return,
+                Ok(Message::NodeServing) => {}
+                other => panic!("no warmup_ended: {other:?}\n{}", self.log_text()),
+            }
         }
     }
 

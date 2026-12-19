@@ -23,9 +23,9 @@ use crate::wire::{self, Fields, Obj, display_value, path_value};
 /// The version of this protocol: the frame, the set of messages and their fields. A change to any of
 /// them raises it. [`Message::Hello`] is the exception: its encoding never changes, so that two builds
 /// can always tell each other apart.
-/// The protocol version. 9 since `-rbwallowfs` joined `wallet_config`; a peer that speaks 8 is
+/// The protocol version. 10 since `warmup_ended` joined the messages; a peer that speaks 9 is
 /// refused as every other mismatch is.
-pub const PROTOCOL_VERSION: u32 = 9;
+pub const PROTOCOL_VERSION: u32 = 10;
 
 /// Which program a process is (`docs/m0-plan.md` section 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -328,7 +328,7 @@ pub struct EdgeConfig {
     /// methods it answers are served. False in tests alone.
     pub util: bool,
     /// Whether there are wallet processes, which `-disablewallet` turns off. The wallet methods are then served, and the
-    /// edge is in warmup until [`Message::WarmupFinished`].
+    /// edge is in warmup until [`Message::WarmupFinished`], answered by [`Message::WarmupEnded`].
     pub wallets: bool,
     /// The logging categories that are on.
     pub log: Vec<LogCategory>,
@@ -541,8 +541,11 @@ pub enum Message {
         wallets: Vec<WalletDirEntry>,
     },
     /// **Launcher to edge**, once, with [`EdgeConfig::wallets`]: every wallet that is opened at startup is open. The edge
-    /// ends its warmup (`core:src/init.cpp:2409`).
+    /// ends its warmup (`core:src/init.cpp:2409`) and answers with [`Message::WarmupEnded`].
     WarmupFinished,
+    /// **Edge to launcher**, once, in answer to [`Message::WarmupFinished`]: the edge has ended its warmup, so no call
+    /// answers -28 with the warmup status any more (`spec/07-launcher.md` LA-211).
+    WarmupEnded,
     /// **Wallet to launcher**, once: the wallet is open. The launcher brings the `wallet` list of `settings.json` up to
     /// date and answers with [`Message::SettingsUpdated`].
     WalletOpened {
@@ -592,7 +595,7 @@ pub enum Message {
 
 impl Message {
     /// The `type` tag of every message, in the order of the variants.
-    pub const TAGS: [&'static str; 27] = [
+    pub const TAGS: [&'static str; 28] = [
         "hello",
         "edge_config",
         "util_config",
@@ -613,6 +616,7 @@ impl Message {
         "wallet_dir_query",
         "wallet_dir_answer",
         "warmup_finished",
+        "warmup_ended",
         "wallet_opened",
         "wallet_closed",
         "wallet_transaction",
@@ -645,6 +649,7 @@ impl Message {
             Self::WalletDirQuery { .. } => "wallet_dir_query",
             Self::WalletDirAnswer { .. } => "wallet_dir_answer",
             Self::WarmupFinished => "warmup_finished",
+            Self::WarmupEnded => "warmup_ended",
             Self::WalletOpened { .. } => "wallet_opened",
             Self::WalletClosed { .. } => "wallet_closed",
             Self::WalletTransaction { .. } => "wallet_transaction",
@@ -689,7 +694,11 @@ impl Message {
                 .put("node", node_link_value(&config.node)),
             Self::WalletConfig(config) => wallet_config_fields(obj, config),
             Self::WorkerLink { peer } => obj.text("peer", peer.name()),
-            Self::Shutdown | Self::NodeServing | Self::StopRequested | Self::WarmupFinished => obj,
+            Self::Shutdown
+            | Self::NodeServing
+            | Self::StopRequested
+            | Self::WarmupFinished
+            | Self::WarmupEnded => obj,
             Self::WalletStart {
                 id,
                 wallet,
@@ -805,6 +814,7 @@ impl Message {
                 wallets: f.list("wallets", read_dir_entry)?,
             },
             "warmup_finished" => Self::WarmupFinished,
+            "warmup_ended" => Self::WarmupEnded,
             "wallet_opened" => Self::WalletOpened {
                 load_on_startup: read_opt_flag(&mut f, "load_on_startup")?,
             },

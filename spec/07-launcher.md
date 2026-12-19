@@ -39,7 +39,7 @@ These are the drafter's choices where the plan is silent. Each needs the owner's
 | D13 | Conformance mode is a separate build (`rbw-launcher-conformance`), not a flag or variable in the shipped binary. | "Never in the product" (plan) is then checkable on the release binary. |
 | D14 | The launcher is the only writer of `settings.json`. The GUI sends changes over an inherited control descriptor; `rbw-walletd` sends load-on-startup changes over its broker socket. | Core writes the file from one process (`core:src/common/args.cpp:485-503`); we have three. |
 | D15 | Default datadir: `${XDG_DATA_HOME:-$HOME/.local/share}/<product>`. An unset `HOME` is a start error, not Core's `/.bitcoin`. | Plan: never default to `~/.bitcoin`. |
-| D16 | "Initialization complete" (the `-daemonwait` token, `-startupnotify`) is the moment the edge's warmup ends (`01-transport.md` TR-070): edge bound and startup wallets loaded and attached. A wallet process attaches its wallet once the node serves, as Core loads its wallets after its chain (`core:src/init.cpp:1885`, `:2003-2005`), so a startup wallet waits for the node's own start (`rbw-walletd` `Node::wait_until_serving`; the lab of 2026-12-06 lost ten scripts that restart a node with a wallet to load). Without a startup wallet a node still catching up does not delay it; calls that need the node answer `-28` per TR-071. The log line `init message: Done loading` is not this moment: it follows the first `node_serving` (LA-211). | Core's moment is the end of `AppInitMain`, after wallets load and warmup ends (`core:src/init.cpp:2409`, `:2425`); Core does not wait for sync either. |
+| D16 | "Initialization complete" (the `-daemonwait` token, `-startupnotify`) is the moment the edge's warmup ends (`01-transport.md` TR-070): edge bound and startup wallets loaded and attached. A wallet process attaches its wallet once the node serves, as Core loads its wallets after its chain (`core:src/init.cpp:1885`, `:2003-2005`), so a startup wallet waits for the node's own start (`rbw-walletd` `Node::wait_until_serving`; the lab of 2026-12-06 lost ten scripts that restart a node with a wallet to load). Without a startup wallet a node still catching up does not delay it; calls that need the node answer `-28` per TR-071. The log line `init message: Done loading` is not this moment: it follows both this moment and the first `node_serving` (LA-211). | Core's moment is the end of `AppInitMain`, after wallets load and warmup ends (`core:src/init.cpp:2409`, `:2425`); Core does not wait for sync either. |
 | D17 | The node's log goes to `<net datadir>/rbitcoin/node.log`, not into `debug.log`, outside conformance mode. | Its lines are its own dialect (`rbitcoin:docs/core-functional.md:286-296`); mixing them misleads greps. |
 | D18 | An explicit `-datadir` that holds a real Core's chain data is accepted with a warning; it is never the default. | The plan forbids the default only; wallets there are governed by `05`. |
 | D19 | A GUI that did not start the launcher cannot change shared options while the launcher runs (LA-186). | Keeps D14 without a network-reachable settings writer. |
@@ -1208,7 +1208,8 @@ SE-014, SE-015; `04-chain-sync.md` §2a). The launcher is what makes that work.
   At startup the launcher MUST do what Core's `VerifyWallets` does (`core:src/wallet/load.cpp:27-116`) before it starts
   the node, and what `LoadWallets` does (`:118-165`) once the edge is up: one process after the other, in the order of
   the list. What a process says with `warning` before its wallet is open is shown as Core's `InitWarning`; `init_error`
-  is an init error with its text. After the last one the launcher sends the edge `warmup_finished`. Three things differ
+  is an init error with its text. After the last one the launcher sends the edge `warmup_finished`, and the edge's answer
+  `warmup_ended` (`06` §3.1) is the end of its warmup (LA-211). Three things differ
   from Core, and a client cannot see them: the integrity check of SQLite is made when the wallet is opened, a wallet
   that cannot be opened is found after the node has started, and the line `Using SQLite Version` is the process's.
   *Verified by:* `test/functional/wallet_multiwallet.py`, `test/functional/wallet_startup.py`.
@@ -1296,11 +1297,14 @@ and the table of messages. Here: what the launcher does with it, and in which or
   as soon as it has sent it, so the launcher MUST read what is left in the channel before it takes the exit for an
   unexpected one; the edge's text
   is the one Core shows its user, `Unable to start HTTP server. See debug log for details.`, and the reason is in
-  the edge's log lines (`01` TR-001). Afterwards `node_serving` is logged (LA-067), and after the first one the
-  launcher MUST log Core's `init message: Done loading` (`core:src/init.cpp:2409-2411`), not before: a client
-  that waits for that line calls at once (`core:test/functional/rpc_users.py:125-132`, which met `-28` in the
-  first lab run), and not before the wallets of the startup are open and the edge was told `warmup_finished` (LA-201).
-  `-startupnotify` runs at that moment too (`core:src/init.cpp:2414-2420`). `stop_requested` starts
+  the edge's log lines (`01` TR-001). Afterwards `node_serving` is logged (LA-067). With wallets the edge's warmup ends
+  when the launcher, after the last startup wallet is open, sends `warmup_finished` (LA-201) and the edge answers
+  `warmup_ended` (`06` §3.1); without wallets it ends at step 6. The edge has ended its warmup before it writes that
+  answer, so the launcher MUST NOT run `-startupnotify` or log Core's `init message: Done loading`
+  (`core:src/init.cpp:2409-2411`) before that answer (or step 6 without wallets), and MUST NOT log the line before
+  the first `node_serving`: a client that waits for the line calls at once
+  (`core:test/functional/rpc_users.py:125-132`, which met `-28` in the first lab run). `-startupnotify` runs at the end
+  of the warmup, whether or not the node serves (`core:src/init.cpp:2414-2420`). `stop_requested` starts
   LA-010 (LA-009), and `warning` becomes one `debug.log` line at warning level with nothing on stderr (LA-007,
   D9). *Verified by:* `test/functional/interface_rpc.py`, `test/functional/feature_shutdown.py`, the launcher's
   spawn tests.
