@@ -212,8 +212,12 @@ generator over the whole grammar.
 CF-041, CF-042 for Core 32.1, CF-043, CF-047, and CF-045 in its three layouts, are
 `conformance/oracles/wallet_files.py`: our stack and the 32.1
 release on one chain, in Core's test framework, run by `conformance/harness/lab_gate.sh oracles`. It reports a
-difference by field path or record type only, and carries a control that must see a write. CF-042 for the older
-releases and CF-044 are Core's `wallet_backwards_compatibility.py` (inventory row, M4 for its `migratewallet` part).
+difference by field path or record type only, and carries a control that must see a write. CF-044 is
+`conformance/oracles/old_core.py`: the releases still in maintenance (31.1 and 30.2 at 2026-12) open a wallet our side
+made and read it as CF-041 does. Fields came and went between releases, so where a release's read-out of ours differs
+from what our side read is held against where its read-out of a wallet 32.1 made the same way differs from what
+32.1 read; a path only ours shows is a failure. CF-042 for the older releases, and CF-044 down to 0.21, are Core's
+`wallet_backwards_compatibility.py` (inventory row, M4 for its `migratewallet` part).
 CF-040 is `conformance/oracles/differential.py` (§5). CF-046, and the half of CF-048 that a killed wallet process
 is reported as not loaded, are `conformance/oracles/crash.py`: `rbw-walletd` is killed under a workload, half the
 kills aimed inside a write (the process is stopped when the journal's header shows a write under way, and killed

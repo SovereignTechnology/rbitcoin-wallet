@@ -48,6 +48,9 @@ sys.path.insert(0, str(Path(sys.argv[1]) / "conformance" / "tools"))
 import inventory as inv
 gate, names = sys.argv[2], set(sys.argv[3:])
 rows = [r for r in inv.load_toml(inv.INVENTORY)["test"] if r.get("profile") == "previous-releases"]
+if gate == "oracles":
+    # The oracles that start an older release beside ours (spec/09 §6, CF-044).
+    sys.exit(0 if "old_core.py" in names else 1)
 if names:
     hit = any(r["name"] in names for r in rows)
 else:
@@ -182,7 +185,7 @@ if [[ "${gate}" == M1-faults ]]; then
 fi
 
 # `lab_gate.sh oracles <work dir> <script...>`: our own oracle scripts (conformance/oracles/) instead of Core's tests,
-# with the 32.1 release beside our binaries (spec/09 §6).
+# with the 32.1 release beside our binaries, and for old_core.py the older releases too (spec/09 §6).
 if [[ "${gate}" == oracles ]]; then
     # The product's launcher and edge as well, for the oracles that must run the product (canaries.py, CF-090):
     # with the rest beside them, where the product launcher looks.
@@ -194,7 +197,8 @@ if [[ "${gate}" == oracles ]]; then
     RBW_PRODUCT_BIN="${product}" python3 "${here}/run_oracle.py" --tree-dir "${work}/tree-v32_1" --bindir "${bin}" \
         --core-release "${work}/core-release" --client-name "${name}" \
         --client-name-file "${bin}/rbw-conformance-client-name" --no-wallet-file "${bin}/rbw-conformance-no-wallet" \
-        --out "${work}/out-oracles" --tmpdirprefix "${tests_dir}" --pass-arg=--v2transport --timeout-factor 4 "$@"
+        --out "${work}/out-oracles" --tmpdirprefix "${tests_dir}" --pass-arg=--v2transport --timeout-factor 4 \
+        "${releases[@]}" "$@"
     exit $?
 fi
 
