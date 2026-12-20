@@ -334,6 +334,14 @@ launcher, and the summary compares the two runs test by test. A test that passes
 lab unless `KNOWN` in its `run.sh` names it with a reason. Its first runs found `04` CS-072 and the node gaps `11`
 U16 to U24.
 
+The bisq-musig lab lives in `conformance/labs/bisq-musig/`. bisq-musig (`[lab.bisq-musig]`, unpatched) runs its own
+`cargo test --workspace` twice: once with Core 32.1 as `BITCOIND_EXEC` and once with our launcher, and the summary
+compares the two runs test by test, with the same `KNOWN` rule. Between bisq-musig and the node there is only what
+its test environment starts itself: the launcher answers its JSON-RPC, the electrs release it pins
+(`[[lab.bisq-musig.file]]`) reads the chain over that JSON-RPC, and its compact-filter client speaks P2P to the
+`-bind` address. There is no faucet shim and no relay. Both sides run with `-deprecatedrpc=bip125`, which the
+suite's RPC clients need from Core 32 as well. Its first runs found the node gap `11` U25.
+
 - **CF-080** A lab finding that is a node difference is written up with a reproduction against stock rbitcoin and
   a Core control, and filed upstream only on the owner's go.
 

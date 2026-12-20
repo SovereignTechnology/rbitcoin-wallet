@@ -50,11 +50,17 @@ read -r -a test_args <<<"${LAB_TEST_ARGS:-}"
 BINARY_TIMEOUT="${LAB_BINARY_TIMEOUT:-900}"
 SUITE_TIMEOUT="${LAB_SUITE_TIMEOUT:-1500}"
 FAILURES_SHOWN=12
+# How many lines of each of those failures' output are shown.
+FAILURE_LINES="${LAB_FAILURE_LINES:-6}"
 # Tests that pass on Core and may fail on ours, each with its reason (a spec milestone, a decision, or a written-up node
 # gap). The names are `<test binary>::<test>` (musig_results.py); a trailing `::` names every test of a binary.
 KNOWN=(
     "testenv::tests::test_enable_zmq|the ZMQ publisher is M3 (spec/10)"
     "zmq::test_stream_zmq_async_receives_broadcast_tx|the ZMQ publisher is M3 (spec/10)"
+    "wallet_integration_test::test_cbf_imported|compact-filter sync speaks v1 P2P to the -bind address; the node takes v1 only on a listener of its own (spec/11 U25)"
+    "wallet_integration_test::test_cbf_imported_and_main|compact-filter sync speaks v1 P2P to the -bind address; the node takes v1 only on a listener of its own (spec/11 U25)"
+    "wallet_integration_test::test_cbf_main_wallet|compact-filter sync speaks v1 P2P to the -bind address; the node takes v1 only on a listener of its own (spec/11 U25)"
+    "wallet_integration_test::test_cbf_persistence|compact-filter sync speaks v1 P2P to the -bind address; the node takes v1 only on a listener of its own (spec/11 U25)"
 )
 
 # Logs are printed only through this: no address, key, descriptor, PSBT, mnemonic or long hex string leaves the VM.
@@ -188,7 +194,7 @@ suite() { # target
     if [[ ${failed} -gt 0 ]]; then
         # The first lines of the first failures, and every distinct error line in the log.
         echo "-- ${target}: the first lines of the first ${FAILURES_SHOWN} failures"
-        awk -v n="${FAILURES_SHOWN}" '/^---- .* stdout ----$/ {k++; c = 0} k > 0 && k <= n && c < 6 {print; c++}' \
+        awk -v n="${FAILURES_SHOWN}" -v m="${FAILURE_LINES}" '/^---- .* stdout ----$/ {k++; c = 0} k > 0 && k <= n && c < m {print; c++}' \
             "${logs}/${target}.log" | redact
         echo "-- ${target}: distinct error lines"
         grep -E '^(Error|error|EXCEPTION|thread .* panicked)' "${logs}/${target}.log" | grep -v '^error: test failed' |
