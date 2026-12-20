@@ -350,6 +350,16 @@ its test environment starts itself: the launcher answers its JSON-RPC, the elect
 suite's RPC clients need from Core 32 as well. Its first runs found the node gap `11` U25, and a probe beside them
 the cookie timing of `07` LA-212.
 
+The rust-lightning lab lives in `conformance/labs/rust-lightning/`. Of rust-lightning's release
+(`[lab.rust-lightning]`, unpatched) only `lightning-transaction-sync`'s integration tests start a node. They run once
+per client feature (Esplora blocking, async and async with rustls, Electrum), as upstream's CI runs them, with Core
+32.1 and with our launcher as `BITCOIND_EXE`, and the summary compares the two runs test by test, with the same
+`KNOWN` rule. The crate has no lock file of its own; the lab keeps the one its crates are fetched by. Between the
+tests and the node there is only what their harness starts: the launcher answers their JSON-RPC (the wallet, mining
+and `invalidateblock`), and the electrs release upstream's CI uses (`[[lab.rust-lightning.file]]`) reads the chain over
+that JSON-RPC and serves the sync client's Esplora and Electrum calls. Both sides run with `-deprecatedrpc=bip125`, as
+in the bisq-musig lab. Its first runs found no difference: the nine tests that run pass on both.
+
 - **CF-080** A lab finding that is a node difference is written up with a reproduction against stock rbitcoin and
   a Core control, and filed upstream only on the owner's go.
 
