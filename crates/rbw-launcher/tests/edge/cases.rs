@@ -696,7 +696,7 @@ fn a_start_serves_rpc_with_the_cookie_and_stop_ends_everything_in_order() {
     let (net, port) = (sandbox.net(), launcher.port);
 
     // LA-212, TR-023: the cookie in Core's place, format and mode (core:src/rpc/request.cpp:105-151;
-    // core:test/functional/rpc_users.py:95-108), written once the edge listens.
+    // core:test/functional/rpc_users.py:95-108), written as soon as the sockets are bound.
     let path = net.join(".cookie");
     let content = read(&path);
     let password = content.strip_prefix("__cookie__:").unwrap();
@@ -738,11 +738,13 @@ fn a_start_serves_rpc_with_the_cookie_and_stop_ends_everything_in_order() {
         let start = format!("Started {name} (pid ");
         lines.iter().position(|l| l.starts_with(&start)).unwrap()
     };
-    // LA-218: the node is up before rbw-chain starts, that before rbw-util, and that before the edge; Core's lines
-    // in Core's order after it.
+    // LA-212: Core's lines about the cookie and the credentials before the node is started, as Core logs them
+    // right after its bind (core:src/init.cpp:778-790). LA-218: the node is up before rbw-chain starts, that
+    // before rbw-util, and that before the edge.
     let (chain_started, util_started) = (started_at(CHAIN.name), started_at(UTIL.name));
+    assert!(using < up, "{log}");
     assert!(up < chain_started && chain_started < util_started, "{log}");
-    assert!(util_started < started && started < generated, "{log}");
+    assert!(util_started < started, "{log}");
     let helpers = [CHAIN, UTIL].map(|helper| (helper, helper.pid(&log)));
     for (helper, pid) in helpers {
         // LA-062, SE-019: neither has an argument (Helper::is), or any environment but the launcher's constant PATH.
@@ -1539,9 +1541,52 @@ fn a_taken_port_is_cores_init_error_and_starts_nothing() {
     drop(held);
 }
 
+/// LA-212: the cookie is in place from the bind on, before the node is started, as Core's is right after its
+/// bind (`core:src/init.cpp:778-790`). `bitcoin-cli -rpcwait` reads the cookie once, before it connects, and does
+/// not retry an HTTP 401 (`core:src/bitcoin-cli.cpp:1210-1214`, `:1237-1255`, `:1300-1321`): started beside a
+/// launcher that wrote the cookie only once the edge listened, it found none and failed at once (the bisq-musig
+/// lab, 2026-12-20). A call made with the cookie while the node is still starting waits in the socket's queue and
+/// is answered once the edge is up.
+#[test]
+fn the_cookie_is_in_place_before_the_node_is_started() {
+    let sandbox = Sandbox::new("cookie-first");
+    NodeScript {
+        health_delay: Duration::from_secs(2),
+        ..NodeScript::default()
+    }
+    .on("getblockcount", Answer::result("7"))
+    .write_to(&sandbox.node_dir())
+    .unwrap();
+    let mut launcher = sandbox.start(&[]);
+    let path = sandbox.net().join(".cookie");
+    launcher.wait_for("the cookie", |_| path.exists().then_some(()));
+    // The node has not published its health address yet: nothing but the launcher serves the port.
+    let log = launcher.log();
+    assert!(!log.contains("rbitcoin-node is up: "), "{log}");
+    assert!(!log.contains("Started rbw-edge (pid "), "{log}");
+    let auth = cookie(&sandbox.net());
+    let auth = (auth.0.as_str(), auth.1.as_str());
+    let (status, body) = call(launcher.port, auth, "getblockcount");
+    let log = launcher.log();
+    assert!(log.contains("rbitcoin-node is up: "), "{log}");
+    assert!(
+        status == 200 || (status == 500 && body.contains("\"code\":-28")),
+        "{status} {body}"
+    );
+    launcher.wait_ready();
+    let (status, body) = call(launcher.port, auth, "getblockcount");
+    assert_eq!(
+        (status, body.as_str()),
+        (200, "{\"result\":7,\"error\":null,\"id\":1}\n")
+    );
+    launcher.stop().stopped_cleanly();
+    assert!(!path.exists());
+}
+
 /// `.cookie.tmp` as a directory: Core's warning and init error, and no cookie
-/// (`core:test/functional/rpc_users.py:184-190`, `core:src/rpc/request.cpp:118-121`). The node was up
-/// and is stopped.
+/// (`core:test/functional/rpc_users.py:184-190`, `core:src/rpc/request.cpp:118-121`). The cookie is written
+/// right after the bind (LA-212), so the node is never started, as Core stops before it loads anything
+/// (`core:src/init.cpp:778-790`).
 #[test]
 fn a_cookie_that_cannot_be_written_fails_the_start() {
     let sandbox = Sandbox::new("cookie-dir");
@@ -1554,10 +1599,7 @@ fn a_cookie_that_cannot_be_written_fails_the_start() {
     );
     assert!(log.contains(&warning), "{log}");
     assert!(!sandbox.net().join(".cookie").exists());
-    assert_eq!(
-        read(&sandbox.node_dir().join(STOPPED_FILE_NAME)),
-        NODE_STOPPED
-    );
+    assert!(!sandbox.node_started(), "{log}");
 }
 
 /// The edge binary: `-rbwedgebin` empty, or naming nothing, is an init error once the node is up, and

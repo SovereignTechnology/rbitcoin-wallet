@@ -682,9 +682,8 @@ HTTP statuses Core uses: 200, 204, 400, 401, 403, 404, 405, 413, 500, 503 (`core
   (`core:src/wallet/wallet.cpp:3328`). The ellipsis is U+2026.
   As built at step S12 of `docs/m0-plan.md`, with no wallet process to wait for: the edge is in warmup, with the
   status `RPC server started`, from the moment its workers run, and it MUST end its warmup before it sends
-  `listeners_bound` (`06` §3.1), not after. The launcher writes the cookie when it has read that message (`07`
-  LA-212), and a client that connects at that moment must not meet `-28` from an edge that has nothing left to
-  load. The first build ended the warmup after the message; a spawn test that sent a request the moment it had
+  `listeners_bound` (`06` §3.1), not after: a client that has waited for the launcher's start must not meet `-28`
+  from an edge that has nothing left to load. The cookie is in place earlier, from the bind on (`07` LA-212). The first build ended the warmup after the message; a spawn test that sent a request the moment it had
   read `listeners_bound` then got HTTP 500 in one gate run, which is what `-28` is for a version 1 call (TR-034).
   From M1 the wallet's report takes that place, and `listeners_bound` comes long before it. With wallets configured
   the launcher sends `warmup_finished` once the startup wallets are open and the edge ends its warmup, answering

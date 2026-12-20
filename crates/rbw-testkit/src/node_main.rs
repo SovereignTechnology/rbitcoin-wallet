@@ -571,6 +571,9 @@ fn run(args: &[OsString], terminate: &AtomicUsize) -> Result<u8, Exit> {
             if let Some(progress) = &script.progress {
                 health.set_progress(progress);
             }
+            pause(script.health_delay, &|| {
+                terminate.load(Ordering::SeqCst) != 0
+            });
             let _ = health.publish(&datadir);
             Some(health)
         }

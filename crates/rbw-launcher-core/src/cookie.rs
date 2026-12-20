@@ -56,7 +56,7 @@ pub fn perms_to_symbolic_string(mode: u32) -> String {
         .collect()
 }
 
-/// A cookie that is to be written once the edge has its listeners (LA-212): where, with which mode, and
+/// A cookie that is to be written once the sockets are bound (LA-212): where, with which mode, and
 /// the password. `Debug` shows no password.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CookieFile {

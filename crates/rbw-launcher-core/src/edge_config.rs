@@ -137,15 +137,15 @@ impl From<ArgsError> for RpcOptionsError {
     }
 }
 
-/// What the options make of the edge: its configuration, the cookie file to write once it listens, and
-/// Core's log lines about the options.
+/// What the options make of the edge: its configuration, the cookie file to write once the sockets are
+/// bound, and Core's log lines about the options.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EdgeSetup {
     /// The edge's configuration. Until [`EdgeSetup::with_node`] its node link is an empty path. Its `binds`
     /// are the addresses the [`Binder`] bound, in order.
     pub config: EdgeConfig,
-    /// The cookie file, when a cookie is in use (TR-023): written by the launcher after
-    /// `listeners_bound` (LA-212).
+    /// The cookie file, when a cookie is in use (TR-023): written by the launcher right after it has
+    /// bound the sockets, before anything is started (LA-212).
     pub cookie_file: Option<CookieFile>,
     /// Core's lines about `-rpcbind` and `-rpcallowip` and about each address it binds, in Core's
     /// order (`core:src/httpserver.cpp:222`, `:225`, `:1367-1380`), to be logged when the options

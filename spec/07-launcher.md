@@ -1135,7 +1135,7 @@ non-default datadir.
 | Defaults `-rpcconnect=127.0.0.1`, `-rpcport` per chain, `-rpcclienttimeout=900`, `-rpcwaittimeout=0` | `core:src/bitcoin-cli.cpp:63-66`, `:168-180` | the edge on Core's port (§3.7) |
 | No `-rpcpassword`: reads `.cookie` from the net datadir or `-rpccookiefile` | `core:src/bitcoin-cli.cpp:1200-1235`; `core:src/rpc/request.cpp:86-101` | the cookie in Core's place and format (`01` TR-023; LA-212) |
 | `-ipcconnect=auto` (the default) first tries `<net datadir>/node.sock` and falls back to HTTP | `core:src/bitcoin-cli.cpp:799-830`; `core:src/ipc/interfaces.cpp:97-109`; `core:src/ipc/process.cpp:81` | never a `node.sock` in our net datadir (LA-102) |
-| `-rpcwait` retries each second on a refused connection or `-28` | `core:src/bitcoin-cli.cpp:1286-1321` | `-28` during warmup and while the node is not serving (`01` TR-070, TR-071) |
+| `-rpcwait` retries each second on a refused connection or `-28`, and reads the cookie once, before it connects; an HTTP 401 is not retried | `core:src/bitcoin-cli.cpp:1210-1214`, `:1237-1255`, `:1286-1321` | `-28` during warmup and while the node is not serving (`01` TR-070, TR-071); the cookie in place from the bind on (LA-212) |
 | `-rpcwallet=<name>` goes to `/wallet/<url-encoded name>` | `core:src/bitcoin-cli.cpp:1294` | `01` |
 | Output and exit status: `error code: N` / `error message:` with the wallet hint; exit status `abs(code)`; HTTP 401 names the config file; 503 prints the body; other statuses `server returned HTTP error %d` | `core:src/bitcoin-cli.cpp:1237-1260`, `:1326-1352` | Core's codes and statuses (`01`) |
 | `-getinfo` batches `getnetworkinfo`, `getblockchaininfo`, `getwalletinfo`, `getbalances` (and per-wallet calls); `-netinfo` uses `getpeerinfo` and `getnetworkinfo`; `-generate` uses `getnewaddress` and `generatetoaddress`; `-addrinfo` uses `getaddrmaninfo` | `core:src/bitcoin-cli.cpp:287`, `:330-336`, `:507-508`, `:758-766`, `:1371`, `:1532` | those methods, wallet ones from walletd and node ones passed through |
@@ -1309,13 +1309,14 @@ and the table of messages. Here: what the launcher does with it, and in which or
   addresses itself, with all of Core's lines about them in Core's order (`01` TR-001, TR-002). When no address
   can be bound it logs Core's error line, prints `Error: Unable to start HTTP server. See debug log for details.`
   on stderr and exits 1 with nothing started (LA-008, LA-011). The listening sockets are its own from then on,
-  until the edge has stopped (LA-010); it never accepts on them. (2) The health address is known: in managed
+  until the edge has stopped (LA-010); it never accepts on them. Right after the bind it writes the cookie and logs
+  Core's lines about the credentials (LA-212), as Core's `StartHTTPRPC` does right after `InitHTTPServer` has bound;
+  a cookie it cannot write is the same error with Core's warning before it. (2) The health address is known: in managed
   mode the node has been started and its `run/health.addr` has appeared (LA-064, LA-067), in sidecar mode it is
   `-rbwnodehealth` if that is given (§2.4); (3) the socket pair, the edge, the two hellos (LA-209, LA-210); (4)
   `edge_config`, in which the addresses bound and the `-rpcallowip` subnets are already resolved, then one
   `listener` for each of those addresses, in their order, with the socket (`06` SE-023), then the edge's
-  `worker_link` (LA-218); (5) the launcher waits for `listeners_bound` or `init_error`. On `listeners_bound` it
-  writes the cookie (LA-212). On `init_error` it prints `Error: <text>` on stderr, logs it, shuts down per LA-010
+  `worker_link` (LA-218); (5) the launcher waits for `listeners_bound` or `init_error`. On `init_error` it prints `Error: <text>` on stderr, logs it, shuts down per LA-010
   and exits 1 (LA-008, LA-011); the edge exits as soon as it has sent it, so the launcher MUST read what is left
   in the channel before it takes the exit for an unexpected one; the edge's text is the one Core shows its user,
   `Unable to start HTTP server. See debug log for details.`, which it sends only when it cannot start a thread
@@ -1332,8 +1333,15 @@ and the table of messages. Here: what the launcher does with it, and in which or
   spawn tests.
 - **LA-212** The launcher, not the edge, MUST write and delete the cookie file (`docs/m0-plan.md` D9), so that
   the network-facing process needs no write access to the datadir. With a cookie in use (`01` TR-023) the
-  launcher makes the password, sends it to the edge in `edge_config`, and writes the file as TR-023 has it
-  (content, `.tmp` and rename, permissions, place) only after `listeners_bound`. The cookie crosses as its
+  launcher makes the password, writes the file as TR-023 has it (content, `.tmp` and rename, permissions, place)
+  right after it has bound the RPC sockets, before the node or any child is started (LA-211 (1)), and sends the
+  password to the edge in `edge_config`. Core writes its cookie at the same point, right after its bind
+  (`core:src/init.cpp:778-790`). A client that reads the file and connects before the edge is up waits in the
+  socket's queue and is answered once the edge is; the edge has the password before it accepts. Until 2026-12-20
+  the launcher wrote the file only after `listeners_bound`: `bitcoin-cli -rpcwait` started beside it read no cookie,
+  connected to the bound socket and met HTTP 401, which it does not retry, as it retries only a refused connection
+  and `-28` (`core:src/bitcoin-cli.cpp:1210-1214`, `:1237-1255`, `:1300-1321`; the bisq-musig lab, `09` section
+  10). Every exit after the write deletes the file (LA-010). The cookie crosses as its
   password, and the edge keeps of it only a keyed hash: its entry for the user `__cookie__` is the hex of
   HMAC-SHA256 over the password, keyed with a fixed label (`rbw-edge cookie entry`), where Core's entry is the
   same HMAC keyed with the hex of 16 random bytes (`core:src/httprpc.cpp:284-295`;
@@ -1351,7 +1359,8 @@ and the table of messages. Here: what the launcher does with it, and in which or
   itself (`01` TR-024), so that its plain text never leaves the launcher. The file is known by its open descriptor: a device and
   inode number alone can be given out again as soon as the file is unlinked, so a cookie that another process put
   in its place could look like ours. *Verified by:* `test/functional/rpc_users.py`,
-  `probe:core-signal-shutdown` (no `.cookie` is left).
+  `probe:core-signal-shutdown` (no `.cookie` is left), the launcher's spawn test
+  `the_cookie_is_in_place_before_the_node_is_started`.
 - **LA-213** The launcher stops a child by sending `shutdown` and waiting for its exit. The end of a child's
   control channel MUST be handled as that child's exit: expected after `shutdown`, and otherwise an unexpected
   child exit (LA-008; for a wallet process LA-206). A child takes the end of the channel as `shutdown` (`06`

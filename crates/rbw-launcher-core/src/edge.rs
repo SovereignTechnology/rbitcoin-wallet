@@ -305,12 +305,7 @@ impl ManagedChildren {
         context: &mut StartContext<'_>,
         setup: EdgeSetup,
     ) -> Result<bool, Vec<u8>> {
-        let EdgeSetup {
-            mut config,
-            cookie_file,
-            auth_log,
-            ..
-        } = setup;
+        let EdgeSetup { mut config, .. } = setup;
         config.util = true;
         config.wallets = self.wallets.is_some();
         let tx_index = context
@@ -421,9 +416,22 @@ impl ManagedChildren {
             context.log(Level::Info, b"Shutdown requested. Exiting.");
             return Ok(false);
         }
+        Ok(true)
+    }
 
-        // LA-212: the cookie, now that the edge listens; then Core's lines in Core's order.
-        if let Some(file) = cookie_file {
+    /// The end of step 1 (LA-212): the cookie, right after the sockets are bound and before anything is
+    /// started, as Core's `StartHTTPRPC` writes it right after `InitHTTPServer` has bound
+    /// (`core:src/init.cpp:778-790`), then Core's lines about the credentials. A client that reads the cookie
+    /// and connects before the edge is up waits in the socket's queue and is answered once the edge is.
+    /// Written later, a client that read the file in between found none, and `bitcoin-cli -rpcwait` does not
+    /// retry the HTTP 401 that follows (`core:src/bitcoin-cli.cpp:1210-1214`, `:1237-1255`, `:1300-1321`).
+    /// Every exit after this one deletes the file ([`Children::stop`]).
+    fn write_cookie(
+        &mut self,
+        context: &mut StartContext<'_>,
+        setup: &mut EdgeSetup,
+    ) -> Result<(), Vec<u8>> {
+        if let Some(file) = setup.cookie_file.take() {
             match file.write() {
                 Ok((written, lines)) => {
                     self.cookie = Some(written);
@@ -437,10 +445,10 @@ impl ManagedChildren {
                 }
             }
         }
-        for (level, line) in &auth_log {
+        for (level, line) in &std::mem::take(&mut setup.auth_log) {
             context.log(*level, line);
         }
-        Ok(true)
+        Ok(())
     }
 
     /// `StartupNotify` (`core:src/init.cpp:768-776`, `:2425`): the first value only (LA-124).
@@ -647,8 +655,9 @@ impl Children for ManagedChildren {
             context.log(Level::Info, b"Shutdown requested. Exiting.");
             return Ok(());
         }
-        let (setup, listeners) = Self::options(context)?;
+        let (mut setup, listeners) = Self::options(context)?;
         self.listeners = listeners;
+        self.write_cookie(context, &mut setup)?;
         // As Core does, before it loads anything (`core:src/init.cpp`, step 5).
         self.wallets = Wallets::verify(context, &setup.config)?;
         let command = context

@@ -33,6 +33,9 @@ pub struct NodeScript {
     /// health listener, the lock and the network marker and before any RPC. The node's own init
     /// errors are `Error: <text>` with status 1.
     pub fail_start: Option<(String, u8)>,
+    /// How long after the start `run/health.addr` appears, the health listener already bound: a node that
+    /// is slow to start, which the launcher waits for (LA-064).
+    pub health_delay: Duration,
     /// How long after the start the RPC listeners open: a node that catches up first.
     pub rpc_delay: Duration,
     /// How long an orderly stop takes: a node that flushes its store.
@@ -203,6 +206,7 @@ impl NodeScript {
             ("methods", array(methods)),
             ("faults", array(faults)),
             ("fail_start", fail_start),
+            ("health_delay_ms", millis(self.health_delay)),
             ("rpc_delay_ms", millis(self.rpc_delay)),
             ("exit_delay_ms", millis(self.exit_delay)),
             ("exit_code", Value::uint(u64::from(self.exit_code))),
@@ -260,6 +264,7 @@ impl NodeScript {
             methods,
             faults,
             fail_start,
+            health_delay: Duration::from_millis(number(value, "health_delay_ms")?),
             rpc_delay: Duration::from_millis(number(value, "rpc_delay_ms")?),
             exit_delay: Duration::from_millis(number(value, "exit_delay_ms")?),
             exit_code: number(value, "exit_code")?,
