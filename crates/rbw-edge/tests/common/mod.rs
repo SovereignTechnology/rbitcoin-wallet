@@ -125,6 +125,9 @@ pub struct Edge {
     reader: MessageReader,
     log: Arc<Mutex<Vec<Vec<u8>>>>,
     log_thread: Option<JoinHandle<()>>,
+    /// A `node_serving` that [`Self::wait_warmup_ended`] read before the `warmup_ended`: the probe can find the node
+    /// before the answer to `warmup_finished` is sent, and [`Self::wait_node_serving`] takes it from here.
+    node_serving: bool,
 }
 
 impl Edge {
@@ -160,6 +163,7 @@ impl Edge {
             reader,
             log,
             log_thread: Some(log_thread),
+            node_serving: false,
         }
     }
 
@@ -195,6 +199,9 @@ impl Edge {
     /// Reads the edge's next control message, which must be `node_serving`
     /// (`spec/07-launcher.md` LA-067), after any `warmup_ended` answer to a `warmup_finished` it was sent.
     pub fn wait_node_serving(&mut self) {
+        if std::mem::take(&mut self.node_serving) {
+            return;
+        }
         loop {
             match self.recv() {
                 Ok(Message::NodeServing) => return,
@@ -209,7 +216,7 @@ impl Edge {
         loop {
             match self.recv() {
                 Ok(Message::WarmupEnded) => return,
-                Ok(Message::NodeServing) => {}
+                Ok(Message::NodeServing) => self.node_serving = true,
                 other => panic!("no warmup_ended: {other:?}\n{}", self.log_text()),
             }
         }
