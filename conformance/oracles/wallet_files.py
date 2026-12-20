@@ -371,7 +371,7 @@ class WalletFilesTest(BitcoinTestFramework):
     def datadir_lock(self, running, starter):
         """CF-045 with a shared datadir: the program of `starter` is started on the datadir `running` has, with an empty
         configuration file (and `-allowignoredconf`, since the datadir has a `bitcoin.conf` of its own:
-        core:src/common/init.cpp:84-96) and no settings file, and must stop with Core's lock error
+        core:src/common/init.cpp:67-96) and no settings file, and must stop with Core's lock error
         (core:src/init.cpp:1230-1246) before it starts anything. If it starts, `subprocess.run` kills it at the timeout.
         Another error is reported by its `Error:` line, with the test's directory masked: Core's init texts hold no
         addresses or keys."""
