@@ -209,7 +209,7 @@ generator over the whole grammar.
 
 ## 6. Oracle 4: wallet files
 
-CF-041, CF-042 for Core 32.1, CF-043, CF-047, and CF-045 for a wallet named by absolute path, are
+CF-041, CF-042 for Core 32.1, CF-043, CF-047, and CF-045 in its three layouts, are
 `conformance/oracles/wallet_files.py`: our stack and the 32.1
 release on one chain, in Core's test framework, run by `conformance/harness/lab_gate.sh oracles`. It reports a
 difference by field path or record type only, and carries a control that must see a write. CF-042 for the older
@@ -231,8 +231,11 @@ privileges, no core file, and is not dumpable. Its backups and restores go outsi
 launcher's fd handoff (SE-053), with the path rules on; its failing backup and restore calls answer as Core 32.1's,
 byte for byte. Core's functional tests run the same way. `wallet_policy.rs` applies the path rules of `06`
 §7 through the same function and tries them: the wallet folder and `/proc` read work, a sibling file and
-`/etc/hostname` do not; `crates/rbw-sandbox/tests/confine.rs` tries the rules themselves. The rest of this section has
-no script yet, nor CF-045's `-walletdir` layout or its `probe:lock-drop` measurement.
+`/etc/hostname` do not; `crates/rbw-sandbox/tests/confine.rs` tries the rules themselves. CF-045's shared datadir
+is each program started on the datadir the other runs on, which must stop with Core's lock error; its shared
+`-walletdir` and its wallet by absolute path take the same steps, and at each a process of neither side asks
+SQLite for an exclusive lock (`probe:lock-drop`): refused while ours holds the wallet, recorded while Core does.
+The rest of this section has no script yet.
 
 - **CF-040** **Dump equality.** The same scripted operations (CF-030 conditions) are applied to a wallet under
   Core and a wallet under us. `bitcoin-wallet dump` of both, with a closed list of records allowed to differ

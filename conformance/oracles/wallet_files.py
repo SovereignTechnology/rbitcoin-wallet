@@ -6,9 +6,14 @@ CF-042 Core writes, we read (32.1 only here; the older releases are wallet_backw
 CF-043 zero unexplained writes: the other side opens and closes the wallet, and no record changes. Both sides run
        with the same `-keypool` and one chain, and the mempool is empty, so every write of spec/05 §7.3 rewrites a
        record with the bytes it had.
-CF-045 locking, for a wallet named by absolute path: while one side has it loaded the other cannot open it, also
-       after the holder ran `listwalletdir`, `backupwallet` and a `loadwallet` by that path; once it is unloaded,
-       the other side can. (A shared datadir is kept from both by the datadir lock; a shared `-walletdir` is open.)
+CF-045 locking, in the three layouts of spec/09. For a wallet named by absolute path, and for a wallet named by
+       name in a `-walletdir` both sides share, outside either datadir: while one side has it loaded the other
+       cannot open it, also after the holder ran `listwalletdir`, `backupwallet` and a `loadwallet` by its path;
+       once it is unloaded, the other side can. At each of those points a process of neither side asks SQLite for
+       an exclusive lock on the wallet and rolls back at once (probe:lock-drop): while ours holds the wallet it
+       must be refused; while Core holds it, what it gets is recorded, since Core 32.1 drops its own lock after
+       its `listwalletdir` (spec/11 C1). A shared datadir: either program started on the datadir the other runs
+       on stops with Core's lock error.
 CF-047 encryption: a wallet encrypted on either side unlocks with the same passphrase on the other, and a
        passphrase change on one side is the one the other asks for.
 
@@ -19,6 +24,7 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 from decimal import Decimal
 from pathlib import Path
@@ -36,6 +42,8 @@ DUMP_FRAME = {"BITCOIN_CORE_WALLET_DUMP", "format", "checksum"}
 # (spec/05 WF-171, rbw-walletdb rails.rs `check_journal`).
 LOCK_TEXT = "Unable to obtain an exclusive lock"
 JOURNAL_TEXT = "Another program has it open"
+# Core's error for a datadir another process has locked (core:src/init.cpp:1237), as its user sees it on stderr.
+DATADIR_LOCK_TEXT = "Error: Cannot obtain a lock on directory "
 
 
 def canonical(value):
@@ -291,16 +299,40 @@ class WalletFilesTest(BitcoinTestFramework):
         maker.unloadwallet(name)
         self.check(f"CF-047 encryption, {direction}", problems)
 
-    def locking(self, holder, other, name):
-        """CF-045 with an absolute path: `holder` loads a wallet, `other` asks for it by its path."""
+    @staticmethod
+    def third_opener(wallet_file):
+        """Whether a process of neither side obtains SQLite's exclusive lock on a wallet file: it asks and rolls back
+        at once, writing nothing (probe:lock-drop, conformance/probes/core-32.1/probe.py `p_lock_drop`)."""
+        try:
+            con = sqlite3.connect(f"file:{wallet_file}?mode=rw", uri=True, timeout=0.3, isolation_level=None)
+            try:
+                con.execute("BEGIN EXCLUSIVE")
+                con.execute("ROLLBACK")
+            finally:
+                con.close()
+            return True
+        except sqlite3.Error:
+            return False
+
+    def locking(self, holder, other, name, walletdir=None):
+        """CF-045: `holder` loads a wallet, `other` asks for it: by its absolute path, or by its name when both share
+        `walletdir`."""
         direction = "ours holds, Core asks" if holder.index == 0 else "Core holds, ours asks"
-        problems, guards = [], []
+        layout = "by absolute path" if walletdir is None else "in a shared -walletdir"
+        problems, guards, taken = [], [], []
         holder.createwallet(wallet_name=name)
-        path = str(holder.wallets_path / name)
+        path = str((holder.wallets_path if walletdir is None else Path(walletdir)) / name)
+        asked = path if walletdir is None else name
+        wallet_file = Path(path) / "wallet.dat"
 
         def refused(when):
+            if self.third_opener(wallet_file):
+                if holder.index == 0:
+                    problems.append(f"{when}: a third process obtained the lock")
+                else:
+                    taken.append(when)
             try:
-                other.loadwallet(path)
+                other.loadwallet(asked)
             except JSONRPCException as error:
                 code, message = error.error["code"], error.error["message"]
                 # Core's own assertion for this case (core:test/functional/wallet_multiwallet.py:458).
@@ -312,7 +344,7 @@ class WalletFilesTest(BitcoinTestFramework):
                     problems.append(f"{when}: refused with code {code} and another text")
                 return
             problems.append(f"{when}: the other side opened it")
-            other.unloadwallet(path)
+            other.unloadwallet(asked)
 
         refused("while loaded")
         holder.listwalletdir()
@@ -326,12 +358,37 @@ class WalletFilesTest(BitcoinTestFramework):
         refused("after a loadwallet by the absolute path on the holder")
         holder.unloadwallet(name)
         try:
-            other.loadwallet(path)
-            other.unloadwallet(path)
+            other.loadwallet(asked)
+            other.unloadwallet(asked)
         except JSONRPCException as error:
             problems.append(f"once unloaded, the other side could not open it: code {error.error['code']}")
-        self.log.info(f"CF-045 {direction}: refused by {guards}")
-        self.check(f"CF-045 locking by absolute path, {direction}", problems)
+        self.log.info(f"CF-045 {layout}, {direction}: refused by {guards}")
+        if holder.index == 1:
+            self.log.info(f"CF-045 {layout}, {direction}: probe:lock-drop, a third process obtained Core's lock "
+                          f"{taken or 'at no point'}")
+        self.check(f"CF-045 locking {layout}, {direction}", problems)
+
+    def datadir_lock(self, running, starter):
+        """CF-045 with a shared datadir: the program of `starter` is started on the datadir `running` has, with no
+        configuration or settings file of its own, and must stop with Core's lock error (core:src/init.cpp:1230-1246)
+        before it starts anything. If it starts, `subprocess.run` kills it at the timeout."""
+        direction = "ours runs, Core starts" if running.index == 0 else "Core runs, ours starts"
+        empty = Path(self.options.tmpdir) / "empty.conf"
+        empty.write_text("")
+        argv = starter.binaries.node_argv() + [
+            f"-datadir={running.datadir_path}", f"-conf={empty}", "-nosettings", "-regtest", "-server=0", "-listen=0",
+        ]
+        problems = []
+        try:
+            done = subprocess.run(argv, capture_output=True, timeout=60 * self.options.timeout_factor)
+        except subprocess.TimeoutExpired:
+            problems.append("the second program started on a datadir in use")
+        else:
+            if done.returncode == 0:
+                problems.append("the second program exited 0")
+            elif DATADIR_LOCK_TEXT not in done.stderr.decode(errors="replace"):
+                problems.append(f"the second program exited {done.returncode} without Core's lock error")
+        self.check(f"CF-045 locking in a shared datadir, {direction}", problems)
 
     def run_test(self):
         ours, core = self.nodes
@@ -350,6 +407,15 @@ class WalletFilesTest(BitcoinTestFramework):
         self.encryption(core, ours, "encrypted_by_core", miner)
         self.locking(ours, core, "locked_by_ours")
         self.locking(core, ours, "locked_by_core")
+        self.datadir_lock(ours, core)
+        self.datadir_lock(core, ours)
+        # A `-walletdir` outside either datadir, the same for both.
+        shared = Path(self.options.tmpdir) / "shared-walletdir"
+        shared.mkdir()
+        for node in self.nodes:
+            self.restart_node(node.index, extra_args=self.extra_args[node.index] + [f"-walletdir={shared}"])
+        self.locking(ours, core, "shared_by_ours", walletdir=shared)
+        self.locking(core, ours, "shared_by_core", walletdir=shared)
 
         assert not self.failures, f"checks that found a difference: {self.failures}"
 
