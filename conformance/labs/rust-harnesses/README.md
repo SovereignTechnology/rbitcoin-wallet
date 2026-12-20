@@ -26,10 +26,32 @@ In a throwaway VM with network, never on a workstation:
 kata-run --net --no-setup --max-wait 10800 --timeout 3300 --cwd <checkout> -- bash conformance/labs/rust-harnesses/run.sh
 ```
 
-`run.sh core` and `run.sh ours` run one target. The work directory defaults to `/tmp/rbw-lab`. The summary lists, per
-target and suite, the tests that passed, failed and were ignored, then every test with another outcome on ours than
-on Core. The run fails when a test that passes on Core fails on ours and `KNOWN` in `run.sh` does not name it with a
-reason (a later milestone, or a node gap written up under spec/09 CF-080).
+`run.sh core` and `run.sh ours` run one target. The work directory defaults to `/tmp/rbw-lab`, and `LAB_SUITES`
+(`bitcoind`, `integration`) narrows a run to one suite. The summary lists, per target and suite, the tests that passed,
+failed and were ignored, then every test with another outcome on ours than on Core. The run fails when a test that
+passes on Core fails on ours and `KNOWN` in `run.sh` does not name it with a reason: a later milestone, a decision of
+the specification, or a node gap written up under spec/09 CF-080. A KNOWN entry names one test, as
+`<test binary>::<test>` (`lib::` for the bitcoind crate's own tests), or every test of a binary with a trailing `::`.
+Under each difference KNOWN does not name, the summary prints the test's panic message on ours, and it lists the KNOWN
+entries that no longer differ.
+
+## What it found
+
+At corepc `bd129f4`, Core 32.1 and the node at `0e2d21f19`: Core passes the bitcoind crate's 14 tests and 193 of
+integration_test's 242 (the other 49 fail on Core too: the client's Core 31 types against 32.1). The first runs on ours
+showed a bug of ours: while the node was not serving yet, `createwallet` made the wallet's database and then answered
+`-28`, so the harness's retry met `Database already exists` and no node came up (fixed: spec/04 CS-072). After the fix,
+ours passes 10 of the 14 and 145 of the 242, and every one of the 54 tests with another outcome is in KNOWN:
+
+- 22 call a method the node does not have (spec/02 `node-absent`);
+- 3 start the node with `-coinstatsindex` or `-txospenderindex`, which the launcher refuses (spec/07);
+- 14 meet an answer of the node's in another shape than Core's (spec/11 U16 to U23);
+- 11 start a node with `-connect` and find no peer in `getpeerinfo`: the node does not list the peer it holds while it
+  catches up (spec/11 U24);
+- 2 need the ZMQ publisher (M3), 1 the version number 210000 (spec/01 TR-090, decision D-a), and 1 reads our
+  `restorewallet`, which carries the provenance warning of spec/05 section 1.7.
+
+One test fails on Core and passes on ours.
 
 ## Pins
 

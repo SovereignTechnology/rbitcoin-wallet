@@ -48,6 +48,56 @@ KNOWN=(
     "zmq::|the ZMQ publisher is M3 (spec/10)"
     "lib::test::zmq_interface_enabled|the ZMQ publisher is M3 (spec/10)"
     "lib::test::test_getindexinfo|it asks for version 210000; the node reports its own 190000 until the operator raises it (spec/01 TR-090, decision D-a)"
+    "blockchain::blockchain__dump_tx_out_set__modelled|a call the node does not have (spec/02 node-absent: dumptxoutset)"
+    "blockchain_core::dump_tx_out_set_fields_consistent|a call the node does not have (spec/02 node-absent: dumptxoutset)"
+    "blockchain::blockchain__get_chain_states__modelled|a call the node does not have (spec/02 node-absent: getchainstates)"
+    "blockchain::blockchain__get_chain_tx_stats__modelled|a call the node does not have (spec/02 node-absent: getchaintxstats)"
+    "blockchain_core::get_chain_tx_stats_default_window_has_optional_fields|a call the node does not have (spec/02 node-absent: getchaintxstats)"
+    "blockchain_core::get_chain_tx_stats_pinned_to_block1_has_no_window_fields|a call the node does not have (spec/02 node-absent: getchaintxstats)"
+    "blockchain::blockchain__get_tx_out_set_info__modelled|a call the node does not have (spec/02 node-absent: gettxoutsetinfo; the node keeps no UTXO set, spec/00 N6)"
+    "blockchain_core::get_tx_out_set_info_after_mining|a call the node does not have (spec/02 node-absent: gettxoutsetinfo; the node keeps no UTXO set, spec/00 N6)"
+    "blockchain_core::get_tx_out_set_info_at_genesis|a call the node does not have (spec/02 node-absent: gettxoutsetinfo; the node keeps no UTXO set, spec/00 N6)"
+    "blockchain_core::get_tx_out_set_info_muhash|a call the node does not have (spec/02 node-absent: gettxoutsetinfo; the node keeps no UTXO set, spec/00 N6)"
+    "control::control__get_memory_info|a call the node does not have (spec/02 node-absent: getmemoryinfo; asked upstream, spec/11 U5)"
+    "control_core::get_memory_info_has_locked_key|a call the node does not have (spec/02 node-absent: getmemoryinfo; asked upstream, spec/11 U5)"
+    "hidden::hidden__get_raw_addrman|a call the node does not have (spec/02 node-absent: getrawaddrman)"
+    "network::network__clear_banned|a call the node does not have (spec/02 node-absent: setban, listbanned, clearbanned; asked upstream, spec/11 U4)"
+    "network::network__list_banned|a call the node does not have (spec/02 node-absent: setban, listbanned, clearbanned; asked upstream, spec/11 U4)"
+    "network::network__set_ban|a call the node does not have (spec/02 node-absent: setban, listbanned, clearbanned; asked upstream, spec/11 U4)"
+    "network_core::list_banned_duration_matches_until_minus_created|a call the node does not have (spec/02 node-absent: setban, listbanned, clearbanned; asked upstream, spec/11 U4)"
+    "network::network__set_network_active|a call the node does not have (spec/02 node-absent: setnetworkactive; asked upstream, spec/11 U5)"
+    "network::network__get_added_node_info|a call the node does not have (spec/02 node-absent: getaddednodeinfo; asked upstream, spec/11 U5)"
+    "network_core::get_added_node_info_round_trips_added_node|a call the node does not have (spec/02 node-absent: getaddednodeinfo; asked upstream, spec/11 U5)"
+    "network::network__get_addr_man_info|a call the node does not have (spec/02 node-absent: getaddrmaninfo)"
+    "blockchain::blockchain__get_descriptor_activity__modelled|-coinstatsindex is refused: the node keeps no UTXO set (spec/07 options table, spec/00 N6)"
+    "blockchain::blockchain__scan_tx_out_set__modelled|-coinstatsindex is refused: the node keeps no UTXO set (spec/07 options table, spec/00 N6)"
+    "blockchain::blockchain__get_tx_spending_prevout_spending_tx_and_block_hash__modelled|-txospenderindex is refused until the node is shown to answer confirmed spends (spec/07 options table)"
+    "lib::test::test_p2p|the node's getpeerinfo has no session_id (node gap, spec/11 U16)"
+    "lib::test::test_multi_p2p|the node's getpeerinfo has no session_id (node gap, spec/11 U16)"
+    "blockchain::blockchain__get_block__modelled|the node puts n in each input of a decoded transaction (node gap, spec/11 U17)"
+    "blockchain_core::get_block_verbose_three_non_coinbase_has_prevouts|the node puts n in each input of a decoded transaction (node gap, spec/11 U17)"
+    "blockchain_core::get_block_verbose_two_non_coinbase_has_fee|the node puts n in each input of a decoded transaction (node gap, spec/11 U17)"
+    "raw_transactions::raw_transactions__decode_raw_transaction__modelled|the node's decoderawtransaction adds hex (node gap, spec/11 U18)"
+    "raw_transactions_core::get_raw_transaction_verbose_mined_has_block_hash|the node's getrawtransaction adds in_mempool (node gap, spec/11 U19)"
+    "raw_transactions_core::get_raw_transaction_verbose_mined_has_time_fields|the node's getrawtransaction adds in_mempool (node gap, spec/11 U19)"
+    "raw_transactions_core::get_raw_transaction_verbose_with_blockhash_is_in_active_chain|the node's getrawtransaction adds in_mempool (node gap, spec/11 U19)"
+    "blockchain::blockchain__get_deployment_info__modelled|the node's getdeploymentinfo has no script_flags (node gap, spec/11 U20)"
+    "blockchain_core::get_deployment_info_genesis_vs_tip|the node's getdeploymentinfo has no script_flags (node gap, spec/11 U20)"
+    "blockchain_core::get_blockchain_info_pruned_node_has_prune_fields|the node's getblockchaininfo has no pruneheight before it prunes (node gap, spec/11 U21)"
+    "mining::mining__get_mining_info__modelled|the node's getmininginfo adds bestblockhash (node gap, spec/11 U22)"
+    "hidden::hidden__estimate_raw_fee__modelled|the node's estimaterawfee answers in estimatesmartfee's shape (node gap, spec/11 U23)"
+    "blockchain::blockchain__get_block_from_peer|three_node_network(): a node that catches up does not list its -connect peer in getpeerinfo (node gap, spec/11 U24)"
+    "blockchain::blockchain__wait_for_new_block__modelled|three_node_network(): a node that catches up does not list its -connect peer in getpeerinfo (node gap, spec/11 U24)"
+    "hidden::hidden__add_connection|three_node_network(): a node that catches up does not list its -connect peer in getpeerinfo (node gap, spec/11 U24)"
+    "mining::mining__get_block_template__modelled|three_node_network(): a node that catches up does not list its -connect peer in getpeerinfo (node gap, spec/11 U24)"
+    "mining_core::get_block_template_has_optional_fields|three_node_network(): a node that catches up does not list its -connect peer in getpeerinfo (node gap, spec/11 U24)"
+    "mining_core::get_block_template_includes_mempool_tx|three_node_network(): a node that catches up does not list its -connect peer in getpeerinfo (node gap, spec/11 U24)"
+    "network::network__disconnect_node|three_node_network(): a node that catches up does not list its -connect peer in getpeerinfo (node gap, spec/11 U24)"
+    "network::network__get_peer_info|three_node_network(): a node that catches up does not list its -connect peer in getpeerinfo (node gap, spec/11 U24)"
+    "network_core::get_peer_info_bytes_per_msg_non_empty|three_node_network(): a node that catches up does not list its -connect peer in getpeerinfo (node gap, spec/11 U24)"
+    "network_core::get_peer_info_has_connection_type|three_node_network(): a node that catches up does not list its -connect peer in getpeerinfo (node gap, spec/11 U24)"
+    "network_core::get_peer_info_synced_blocks_le_headers|three_node_network(): a node that catches up does not list its -connect peer in getpeerinfo (node gap, spec/11 U24)"
+    "wallet::wallet__backup_wallet|our restorewallet always carries the provenance warning in warnings (spec/05 section 1.7); corepc's Core 31 type knows only warning"
 )
 
 # Logs are printed only through this: no address, key, descriptor or long hex string leaves the VM.
@@ -192,6 +242,11 @@ from pathlib import Path
 results, known_file, logs, targets = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4:]
 
 
+def covers(entry, name):
+    """A KNOWN entry names one test, or with a trailing `::` every test of a binary."""
+    return name == entry or (entry.endswith("::") and name.startswith(entry))
+
+
 def why_failed(target, suite, name):
     """The panic message of a failed test, from its `---- <test> stdout ----` block."""
     test = name.split("::", 1)[1]
@@ -225,13 +280,18 @@ if len(targets) == 2:
     unexplained = []
     print(f"tests with another outcome on {ours} than on {core}: {len(differ)}")
     for s, n in differ:
-        why = next((reason for prefix, reason in known if n.startswith(prefix)), None)
+        why = next((reason for name, reason in known if covers(name, n)), None)
         a, b = outcome.get((core, s, n), "-"), outcome.get((ours, s, n), "-")
         print(f"  {s} {n}: {a} -> {b}" + (f" (known: {why})" if why else ""))
         if not why and b != "passed":
             unexplained.append(n)
             if b == "failed":
                 print(f"      {why_failed(ours, s, n)}")
+    stale = [name for name, _ in known if not any(covers(name, n) for _, n in differ)]
+    if stale:
+        print(f"KNOWN entries with no difference this run: {len(stale)}")
+        for name in stale:
+            print(f"  {name}")
     print(f"differences not in KNOWN: {len(unexplained)}")
     sys.exit(1 if unexplained else 0)
 sys.exit(0)

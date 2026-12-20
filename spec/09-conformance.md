@@ -328,6 +328,12 @@ The joinmarket-ng lab's regtest run lives in `conformance/labs/joinmarket-ng/` (
 `run.sh ours` the run against our launcher); its consumer is pinned as `[lab.joinmarket-ng]` in
 `conformance/pins.toml` and fetched by `conformance/harness/fetch.py --lab joinmarket-ng`.
 
+The Rust harness lab lives in `conformance/labs/rust-harnesses/`. corepc's `bitcoind` crate and its
+`integration_test` crate (`[lab.corepc]`) run unmodified, once with Core 32.1 as `BITCOIND_EXE` and once with our
+launcher, and the summary compares the two runs test by test. A test that passes on Core and fails on ours fails the
+lab unless `KNOWN` in its `run.sh` names it with a reason. Its first runs found `04` CS-072 and the node gaps `11`
+U16 to U24.
+
 - **CF-080** A lab finding that is a node difference is written up with a reproduction against stock rbitcoin and
   a Core control, and filed upstream only on the owner's go.
 
