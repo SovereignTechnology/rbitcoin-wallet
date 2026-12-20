@@ -43,8 +43,11 @@ jobs="$(nproc)"
 suites="${LAB_SUITES:-bitcoind integration}"
 FAILURES_SHOWN=12
 # Tests that pass on Core and may fail on ours, each with its reason (spec milestone or a written-up node gap).
+# The names are `<test binary>::<test>`: `lib::` for the bitcoind crate's own tests, the file name for integration_test's.
 KNOWN=(
     "zmq::|the ZMQ publisher is M3 (spec/10)"
+    "lib::test::zmq_interface_enabled|the ZMQ publisher is M3 (spec/10)"
+    "lib::test::test_getindexinfo|it asks for version 210000; the node reports its own 190000 until the operator raises it (spec/01 TR-090, decision D-a)"
 )
 
 # Logs are printed only through this: no address, key, descriptor or long hex string leaves the VM.
@@ -179,12 +182,29 @@ echo
 echo "== summary (corepc $(git -C "${corepc}" describe --tags --always 2>/dev/null || echo pinned), feature ${FEATURE})"
 known_file="${results}/known.txt"
 printf '%s\n' "${KNOWN[@]}" >"${known_file}"
+rc=0
 # shellcheck disable=SC2086
-python3 -I - "${results}" "${known_file}" ${targets} <<'PY'
+python3 -I - "${results}" "${known_file}" "${logs}" ${targets} >"${results}/summary.txt" <<'PY' || rc=$?
+import re
 import sys
 from pathlib import Path
 
-results, known_file, targets = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:]
+results, known_file, logs, targets = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4:]
+
+
+def why_failed(target, suite, name):
+    """The panic message of a failed test, from its `---- <test> stdout ----` block."""
+    test = name.split("::", 1)[1]
+    lines = (logs / f"{target}-{suite}.log").read_text(encoding="utf-8", errors="replace").splitlines()
+    try:
+        start = lines.index(f"---- {test} stdout ----")
+    except ValueError:
+        return "no output block"
+    for i in range(start + 1, min(start + 12, len(lines))):
+        if re.search(r" panicked at ", lines[i]) and i + 1 < len(lines):
+            return lines[i + 1].strip()[:240]
+    return "no panic line"
+
 known = [line.split("|", 1) for line in known_file.read_text().splitlines() if line]
 outcome = {}
 for t in targets:
@@ -210,7 +230,11 @@ if len(targets) == 2:
         print(f"  {s} {n}: {a} -> {b}" + (f" (known: {why})" if why else ""))
         if not why and b != "passed":
             unexplained.append(n)
+            if b == "failed":
+                print(f"      {why_failed(ours, s, n)}")
     print(f"differences not in KNOWN: {len(unexplained)}")
     sys.exit(1 if unexplained else 0)
 sys.exit(0)
 PY
+redact <"${results}/summary.txt"
+exit "${rc}"
