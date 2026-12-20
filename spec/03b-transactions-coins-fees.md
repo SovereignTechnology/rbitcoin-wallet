@@ -582,7 +582,11 @@ the capped value is used. The cap does not apply to a feerate the user set expli
 `send`'s options, `settxfee`-style explicit rates), which is bounded only by `-maxtxfee`. Rationale: the node is
 trusted for chain validity, not for what the user should pay; a compromised or broken estimator must not be able to
 make the wallet sign transactions that overpay. Core has no such cap; this is an rbw addition. Verified by:
-`differential` fee cases with a node that reports an inflated `estimatesmartfee`; a unit test per capped source.
+`differential` fee cases with a node that reports an inflated `estimatesmartfee`; a unit test per capped source, each
+with a node that reports 2 BTC/kvB: `an_estimate_is_capped`, `the_mempool_minimum_is_capped`,
+`the_relay_minimum_is_capped`, `the_dust_rate_is_capped` and `the_floor_of_maxtxfee_is_capped` in
+`crates/rbw-wallet/src/tests/node_rates.rs`, and for the incremental relay fee `floors_of_a_bump_are_capped` in
+`crates/rbw-wallet/src/tests/bump_rpc.rs`; the rates the user sets, by `rates_the_user_set_are_not_capped`.
 
 ## 6. Fee bumping
 
@@ -642,16 +646,21 @@ holds the UTXO set: the bump asks `gettxout` for every input, and a coin the nod
 input of a bumped transaction) is valued by the node, and such a bump is bounded by -maxtxfee. Core takes values
 from the node (`core:src/wallet/feebumper.cpp:160-330` via `Chain::findCoins`); rbw does not, because a node that
 overstates an input value inflates `old_fee`, the estimated rate and the replacement's fee without bound.
-Verified by: a unit test where the fake node reports inflated values and the bump fee stays the wallet-record value.
+Verified by: `values_of_inputs_are_the_wallets` in `crates/rbw-wallet/src/tests/bump_rpc.rs` (the fake node reports
+a coin of the wallet's with a bitcoin more and another script; `origfee`, the bump fee and the PSBT's input stay the
+record's), and `descendants` there (a coin the node does not have is "already spent").
 
 **WT-609** MUST. The maximum-fee check (`-maxtxfee`, `check_result`) runs before the transaction is signed; a
-transaction the wallet refuses to commit is never signed. Verified by: a test asserting no signature is produced for
-a transaction above the cap.
+transaction the wallet refuses to commit is never signed. Verified by: `nothing_above_maxtxfee_is_signed` in
+`crates/rbw-wallet/src/tests/signer.rs` (above the cap, `send`, `sendall` and `bumpfee` are refused and the external
+signer is never asked; `CreateTransaction` with a signature, as `sendtoaddress` and `sendmany` call it, refuses
+before it tries to sign).
 
 **WT-610** MUST. The `mempoolminfee` the bump path compares against is the `-rbwmaxfeerate`-capped value of
 WT-507; the incremental relay fee from the node is capped likewise. The cap never raises a floor: a capped floor is
-simply not raised by the node. Verified by: the same unit test as WT-507 with a node reporting an inflated
-`mempoolminfee`.
+simply not raised by the node. Verified by: `floors_of_a_bump_are_capped` in `crates/rbw-wallet/src/tests/bump_rpc.rs`
+(a node reporting an inflated `mempoolminfee` and incremental relay fee, with and without a `fee_rate`; a minimum under
+the ceiling stands), and `the_mempool_minimum_is_capped` in `crates/rbw-wallet/src/tests/node_rates.rs`.
 
 ## 7. Commit and broadcast
 

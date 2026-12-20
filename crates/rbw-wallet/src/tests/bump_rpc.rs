@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 
 use rbw_coinselect::FeeRate;
 use rbw_json::Value;
-use rbw_keys::{OutPoint, Script, Transaction, Txid};
+use rbw_keys::{OutPoint, Script, Transaction, TxOut, Txid};
 use rbw_psbt::{PsbtVersion, decode_base64_psbt};
 
 use super::spend_rpc::{FALLBACK, fee_at, fee_of, foreign_address, fund, sent, wallet_with};
@@ -790,4 +790,103 @@ fn a_replacement_that_is_not_taken_is_kept() {
     // Without a node there is none.
     fixture.chain.away.store(true, Ordering::Relaxed);
     assert!(call(&process, "bumpfee", &format!("[{new:?}]")).is_err());
+}
+
+/// `spec/03b` WT-608: the value and the script of each input are the wallet's record of the coin, whatever the node says
+/// of them. That the coin is there is the node's to say (`descendants`).
+#[test]
+fn values_of_inputs_are_the_wallets() {
+    let fixture = Fixture::new();
+    let process = wallet_with(&fixture, &[]);
+    let funding = fund(&fixture, &process, &[100_000]);
+    let record = funding[0].outputs[0].clone();
+    let old = spend_one_input(&fixture, &process, &foreign(9));
+    let old_tx = sent(&fixture, &old);
+    let coin = old_tx.inputs[0].prevout;
+    assert!(coin == out(&funding[0], 0));
+    // The node says that the coin has a bitcoin more, and that it pays somebody else.
+    fixture.chain.misreport(
+        coin,
+        TxOut {
+            value: record.value + COIN,
+            script_pub_key: foreign(7),
+        },
+    );
+
+    // The fee of the record, 1000 satoshis, and its rate with the increment.
+    let mut rate = FeeRate::from_fee(1000, int(virtual_size_of(&old_tx)));
+    rate += FeeRate::from_sat_per_kvb(5001);
+    let psbt = done(&process, "psbtbumpfee", &format!("[{old:?}]"));
+    let bumped = bump(&process, &old, "");
+    for result in [&psbt, &bumped] {
+        assert_eq!(satoshis(result, "origfee"), 1000);
+        assert_eq!(satoshis(result, "fee"), rate.fee(141));
+    }
+    // The signer is given the record's output.
+    let decoded = decode_base64_psbt(&st(&psbt, "psbt")).unwrap();
+    let input = &decoded.inputs[0];
+    assert!(input.non_witness_utxo.is_some() || !input.witness_utxo.is_null());
+    assert!(input.witness_utxo.is_null() || input.witness_utxo == record);
+    if let Some(parent) = &input.non_witness_utxo {
+        assert!(parent.outputs[0] == record);
+    }
+    // The replacement spends the coin, and pays out what the record says it has.
+    let new = sent(&fixture, &st(&bumped, "txid"));
+    assert_eq!(spends(&new), [coin]);
+    let paid: i64 = new.outputs.iter().map(|output| output.value).sum();
+    assert_eq!(paid + satoshis(&bumped, "fee"), record.value);
+}
+
+/// `spec/03b` WT-610, and the incremental relay fee of WT-507: the mempool minimum and the incremental relay fee a bump
+/// is held to are the node's, capped at `-rbwmaxfeerate`. The cap never raises a floor.
+#[test]
+fn floors_of_a_bump_are_capped() {
+    // A ceiling of 50 sat/vB, and a node that says 2 BTC/kvB of both.
+    const CEILING: i64 = 50_000;
+    const INFLATED: i64 = 200_000_000;
+    let fixture = Fixture::new();
+    let process = wallet_with(&fixture, &[FALLBACK, ("-rbwmaxfeerate", "0.0005")]);
+    fund(&fixture, &process, &[100_000; 3]);
+    fixture.chain.policy(|policy| {
+        policy.mempool_min_fee = INFLATED;
+        policy.incremental_fee = INFLATED;
+    });
+    let warned = |what: &str| {
+        fixture.lines.count(&format!(
+            "The node reported a {what} of {INFLATED} sat/kvB, above the -rbwmaxfeerate ceiling of {CEILING}; using the ceiling"
+        ))
+    };
+
+    // With a rate: under the capped mempool minimum it is refused, with the capped minimum in the text.
+    let old = spend_one_input(&fixture, &process, &foreign(9));
+    assert_eq!(
+        refused_bump(&process, &old, "\"fee_rate\": 40"),
+        "-4: New fee rate (0.0004) is lower than the minimum fee rate (0.0005) to get into the mempool -- "
+    );
+    // Above it the old fee and the capped increment for the size are paid, and the replacement is made.
+    let bumped = bump(&process, &old, "\"fee_rate\": 60");
+    fixture.chain.deliver();
+    let new = sent(&fixture, &st(&bumped, "txid"));
+    assert_eq!(satoshis(&bumped, "fee"), fee_at(&new, 60_000));
+    assert!(warned("mempoolminfee") > 0);
+    assert!(warned("relayincrementalfee") > 0);
+
+    // Without a rate: the old rate, one satoshi for what was rounded, and the capped increment, which is more than
+    // the wallet's 5 sat/vB and than the capped mempool minimum.
+    let old = spend_one_input(&fixture, &process, &foreign(9));
+    let mut rate = FeeRate::from_fee(1000, int(virtual_size_of(&sent(&fixture, &old))));
+    rate += FeeRate::from_sat_per_kvb(1 + CEILING);
+    let bumped = bump(&process, &old, "");
+    fixture.chain.deliver();
+    assert_eq!(satoshis(&bumped, "fee"), rate.fee(141));
+
+    // Under the ceiling the node's minimum stands.
+    fixture
+        .chain
+        .policy(|policy| policy.mempool_min_fee = CEILING / 5);
+    let old = spend_one_input(&fixture, &process, &foreign(9));
+    assert_eq!(
+        refused_bump(&process, &old, "\"fee_rate\": 9"),
+        "-4: New fee rate (0.00009) is lower than the minimum fee rate (0.0001) to get into the mempool -- "
+    );
 }

@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
+use rbw_coinselect::FeeRate;
 use rbw_ipc::WalletOption;
 use rbw_json::Value;
-use rbw_keys::{ExtKey, Transaction, derive_ext_key, key_io, params};
+use rbw_keys::{ExtKey, Transaction, derive_ext_key, extract_destination, key_io, params};
 use rbw_psbt::{PartiallySignedTransaction, PsbtVersion, decode_raw_psbt};
 use rbw_rpc_util::encode_psbt;
 use rbw_signerlink::{AskError, Reply, Request};
@@ -17,8 +18,10 @@ use super::{
     COIN, Fixture, NOW, call, done, import, js, json, key, mock_wallet, new_address, refused,
     set_flag, st, string, text,
 };
+use crate::coincontrol::CoinControl;
 use crate::played::{PlayedChain, PlayedHost, foreign, out, tx};
 use crate::process::Process;
+use crate::spend::{MAX_FEE_EXCEEDED, Recipient, SpendError, create_transaction};
 use crate::wallet::Wallet;
 
 const HARDENED: u32 = 0x8000_0000;
@@ -170,17 +173,29 @@ fn fixture() -> Fixture {
 }
 
 fn process(fixture: &Fixture, name: &str) -> Process {
+    process_of(fixture, name, &[])
+}
+
+/// [`process`], with more options.
+fn process_of(fixture: &Fixture, name: &str, options: &[(&str, &str)]) -> Process {
     let mut config = fixture.config_of(name);
-    config.options.push(WalletOption {
-        name: "-fallbackfee".to_owned(),
-        value: b"0.0002".to_vec(),
-    });
+    for (option, value) in [("-fallbackfee", "0.0002")].iter().chain(options) {
+        config.options.push(WalletOption {
+            name: (*option).to_owned(),
+            value: value.as_bytes().to_vec(),
+        });
+    }
     fixture.process_with(config)
 }
 
 /// A wallet of the signer with this many coins of one bitcoin.
 fn wallet(fixture: &Fixture, coins: usize) -> Process {
-    let process = process(fixture, "w");
+    wallet_of(fixture, coins, &[])
+}
+
+/// [`wallet`], with more options.
+fn wallet_of(fixture: &Fixture, coins: usize, options: &[(&str, &str)]) -> Process {
+    let process = process_of(fixture, "w", options);
     done(&process, "createwallet", CREATE);
     for _ in 0..coins {
         let (_, script) = new_address(&process, "");
@@ -615,6 +630,65 @@ fn the_signer_signs() {
     assert_eq!(js(&all, "complete"), "true");
     assert_eq!(device.calls(), ["enumerate", "signtx"]);
     assert!(!fixture.lines.public().contains("cHNi"));
+}
+
+/// `spec/03b` WT-609: `-maxtxfee` is checked before anything is signed. What is above it is refused, and the signer is
+/// never asked.
+#[test]
+fn nothing_above_maxtxfee_is_signed() {
+    let fixture = fixture();
+    let device = Device::plug(&fixture);
+    let hww = wallet_of(&fixture, 3, &[("-maxtxfee", "0.001")]);
+    device.asked();
+    let to = foreign_address(9);
+
+    // Under the limit the signer signs.
+    let result = done(&hww, "send", &format!(r#"[{{{to:?}:0.1}}]"#));
+    assert_eq!(js(&result, "complete"), "true");
+    assert_eq!(device.calls(), ["enumerate", "signtx"]);
+    let txid = st(&result, "txid");
+
+    // At 1000 sat/vB each of these pays more than 0.001.
+    for (method, params) in [
+        ("send", format!(r#"[{{{to:?}:0.1}},null,"unset",1000]"#)),
+        ("sendall", format!(r#"[[{to:?}],null,"unset",1000]"#)),
+    ] {
+        let error = refused(&hww, method, &params);
+        assert!(error.ends_with(MAX_FEE_EXCEEDED), "{method}: {error}");
+    }
+    let error = refused(
+        &hww,
+        "bumpfee",
+        &format!(r#"[{txid:?},{{"fee_rate":1000}}]"#),
+    );
+    assert!(
+        error.contains("is too high (cannot be higher than -maxtxfee 0.001)"),
+        "{error}"
+    );
+    assert!(device.asked().is_empty());
+    assert_eq!(fixture.chain.mempool().len(), 1);
+
+    // `CreateTransaction` with a signature, as `sendtoaddress` and `sendmany` call it: the keys of this wallet are at
+    // the signer, so where signing is tried it fails. Under the limit it is tried; above it, it is not.
+    let wallet = hww.wallet().unwrap();
+    let create = |rate: i64| {
+        wallet.lock_and(|st, state| {
+            let mut control = CoinControl::new(&st.args);
+            control.fee_rate = Some(FeeRate::from_sat_per_kvb(rate));
+            let recipient = Recipient {
+                destination: extract_destination(&foreign(9)).1,
+                amount: COIN / 10,
+                subtract_fee: false,
+            };
+            match create_transaction(st, state, &[recipient], None, &control, true) {
+                Err(SpendError::Refused(text)) => text,
+                _ => panic!("a transaction at {rate} sat/kvB"),
+            }
+        })
+    };
+    assert_eq!(create(20_000), "Signing transaction failed");
+    assert_eq!(create(1_000_000), MAX_FEE_EXCEEDED);
+    assert!(device.asked().is_empty());
 }
 
 /// Whatever a signer says: nothing is sent, and the log has none of it.
