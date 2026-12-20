@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The Rust harness lab (spec/09 section 10): a Rust crate that spawns `bitcoind` for its tests starts our launcher
-# instead, unmodified. The crate is corepc's `bitcoind` (the harness most Rust Bitcoin projects test with, formerly
-# corepc-node) at the commit of [lab.corepc] (conformance/pins.toml). Two of its suites run, once with Bitcoin Core
+# instead, unmodified. The crate is corepc's `bitcoind`, a utility to run a regtest bitcoind for integration tests,
+# at the commit of [lab.corepc] (conformance/pins.toml). Two of its suites run, once with Bitcoin Core
 # 32.1 as `BITCOIND_EXE` (the control run) and once with our launcher, installed as `bitcoind` in front of the stock
 # rbitcoin node:
 #
@@ -115,7 +115,7 @@ suite() { # target name manifest [cargo args]
     local tmp="/dev/shm/rbw-rust/${target}-${name}"
     rm -rf "${tmp}" && mkdir -p "${tmp}"
     local started=${SECONDS} rc=0
-    TMPDIR="${tmp}" BITCOIND_EXE="${bin}" timeout 2400 cargo test --locked --offline --manifest-path "${manifest}" "$@" \
+    TMPDIR="${tmp}" BITCOIND_EXE="${bin}" timeout 1200 cargo test --locked --offline --manifest-path "${manifest}" "$@" \
         --features "${FEATURE}" --no-fail-fast -- --test-threads "${jobs}" >"${logs}/${target}-${name}.log" 2>&1 || rc=$?
     rm -rf "${tmp}"
     # libtest's own lines, `test <name> ... ok|FAILED|ignored`, named by the test binary cargo says it is running
@@ -144,7 +144,7 @@ PY
     failed=$(grep -c "^TEST ${target} ${name} failed " "${results}/${target}.txt" || true)
     ignored=$(grep -c "^TEST ${target} ${name} ignored " "${results}/${target}.txt" || true)
     echo "SUITE ${target} ${name} passed=${passed} failed=${failed} ignored=${ignored} exit=${rc} $((SECONDS - started)) s"
-    [[ ${rc} == 124 ]] && echo "  the suite was stopped at 2400 s" && show "${logs}/${target}-${name}.log" 30
+    [[ ${rc} == 124 ]] && echo "  the suite was stopped at 1200 s" && show "${logs}/${target}-${name}.log" 30
     if [[ ${failed} -gt 0 ]]; then
         # The first lines of each failure, for the record.
         grep -E -A4 "^---- .* stdout ----$" "${logs}/${target}-${name}.log" | grep -v '^--$' | head -n 400 | redact \
