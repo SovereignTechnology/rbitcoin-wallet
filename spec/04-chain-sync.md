@@ -251,16 +251,24 @@ the live cursor, so the wallet keeps following the tip and keeps answering `getw
      (fetched once per transaction). BIP158 filters include the scripts a block spends, so a block that
      double-spends an input the wallet does not own still matches. Core's own fast rescan does not do this and
      can leave such a transaction inactive where a full scan marks it conflicted; we follow the full scan.
+     **Not built (2026-12-20, open):** the match set holds the scripts of the wallet's managers only, as Core's
+     does (`rbw-wallet` `wallet/scan.rs`, `FastRescanFilter`).
   5. A filter that does not match is not proof that the block holds nothing of the wallet's: the node that made
      the block made the filter, and it can omit the wallet's scripts. The wallet therefore keeps the list of
-     blocks skipped on a filter's word, and at the end of the scan fetches a sample of them in full, evenly
-     spaced, at most 16, and checks them with its own eyes: any transaction paying the wallet, or spending an
-     output of the wallet's, fails the scan (`ScanStatus::Failure`, `last_failed_block` set) and the wallet says
+     blocks skipped on a filter's word, and at the end of the scan fetches a sample of them in full and checks
+     them with its own eyes: all of them when there are at most 16, else 16 drawn with the process's strong
+     randomness, so that the node cannot know which of its filters will be checked. A skipped block is judged by
+     the scripts its filter was asked about: a transaction paying one of them, or spending an output that pays
+     one, fails the scan (`ScanStatus::Failure`, `last_failed_block` set) and the wallet says
      so. A wallet that is never told this is one that silently lost a payment. The spot check catches a node
      that lies systematically; a node that lies in at most the sample rate can still pass, which is why the log
      line says how many blocks were skipped, and why a paranoid run disables the filter index on the node and
-     rescans without it. Verified by: a test with a node whose filters are built without the wallet's scripts:
-     the scan fails on the spot check instead of reporting success.
+     rescans without it. Until 2026-12-20 the sample was evenly spaced, so the node chose which blocks were
+     checked, and a block was judged by the scripts of the scan's end: a block that paid an address past the
+     keypool, which a later block of the same scan made the keypool reach, failed an honest scan. Verified by:
+     `rbw-wallet` `filters_that_hide_a_payment` (a node whose filters leave out the wallet's script: the scan
+     fails on the spot check instead of reporting success) and `a_block_passed_before_the_keypool_reached_it`
+     (the honest case passes, with filters and without).
   Verified by: Core `wallet_fast_rescan.py` (it runs with a tiny keypool, so rule 1 is exercised constantly);
   `differential`: filter rescan and full rescan of the same wallet must write identical records.
 - **CS-043** Blocks are identified by hash and checked for parent linkage, as in CS-021. If the chain changes

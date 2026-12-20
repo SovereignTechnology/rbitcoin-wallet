@@ -180,6 +180,15 @@ impl PlayedChain {
         inner.filters = Some(map);
     }
 
+    /// There are block filters, made without `hidden`: a node that lies in them.
+    pub(crate) fn with_filters_hiding(&self, hidden: &Script) {
+        self.with_filters();
+        let mut inner = self.lock();
+        for scripts in inner.filters.iter_mut().flat_map(BTreeMap::values_mut) {
+            scripts.remove(hidden.as_bytes());
+        }
+    }
+
     pub(crate) fn tip(&self) -> (BlockHash, i32) {
         let inner = self.lock();
         let hash = *inner.active.last().unwrap();
