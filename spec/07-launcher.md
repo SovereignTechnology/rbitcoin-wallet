@@ -345,8 +345,9 @@ The plan's fourth value, "warned", is **accepted-no-effect** here.
   generator of LA-045 rejects a table in which one would be). "At Core's default" MUST be judged
   with the same getter, so that `-par=0`, `-nopar` and no `-par` at all are one case, and with these three rules
   for what a getter cannot settle: an option whose default depends on the chain, the machine or the build, or is
-  an amount (Appendix A; `ParseMoney` is ported for Core's value check, LA-043, but an amount is not compared
-  with its default), counts as changed whenever it is set at all; a negated option that has no value by default
+  an amount the overlay gives no fixed default for (Appendix A), counts as changed whenever it is set at all; an
+  amount with one (`default_amount`, so far `-incrementalrelayfee`) is read with `ParseMoney` (ported for Core's
+  value check, LA-043) and is at the default however it is written, `0.000001` or `0.00000100`; a negated option that has no value by default
   (`-noloadblock`) counts as not set; but a mapping that is a function (LA-046) decides for itself whether its
   option is set, so that `-noconnect` is not `-connect` left out (D21). Only the first refusal or Core error
   (LA-043) is printed, in the order Core registers the options, which is not the order in which Core reports

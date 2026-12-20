@@ -80,7 +80,7 @@ SPEC_OWNERS = {"launcher": "launcher", "node": "node", "walletd": "walletd", "ed
 SPEC_DISPOSITIONS = {"mapped": "mapped", "emulated": "emulated", "refused": "refused",
                      "accepted-no-effect": "accepted-no-effect", "warned": "accepted-no-effect",
                      "mapped / refused": "mapped"}
-OVERLAY_KEYS = {"owner", "disposition", "requirement", "default", "default_varies", "reason", "silent", "mapping",
+OVERLAY_KEYS = {"owner", "disposition", "requirement", "default", "default_varies", "default_amount", "reason", "silent", "mapping",
                 "conversion", "node_key", "refused_when", "function", "warning", "registered", "note", "node_does",
                 "node_follows"}
 # What `bitcoind -help` prints before the option list (core:src/bitcoind.cpp:141-158), for the release binary.
@@ -232,11 +232,15 @@ def check_overlay_row(name, row, flags):
     default = row.get("default")
     if default is not None and not isinstance(default, (bool, int, str)):
         fail(f"{where}: default must be a boolean, an integer or a string")
-    if default is not None and row.get("default_varies"):
-        fail(f"{where}: default and default_varies exclude each other")
+    given = [key for key in ("default", "default_amount") if key in row] + (["default_varies"] if row.get("default_varies") else [])
+    if len(given) > 1:
+        fail(f"{where}: default, default_varies and default_amount exclude each other")
+    amount = row.get("default_amount")
+    if amount is not None and (isinstance(amount, bool) or not isinstance(amount, int) or not 0 <= amount < 10**8):
+        fail(f"{where}: default_amount is an amount in satoshis below 1 BTC")
     allowed = {
         "emulated": set(),
-        "refused": {"default", "default_varies", "reason"},
+        "refused": {"default", "default_varies", "default_amount", "reason"},
         "accepted-no-effect": {"default", "default_varies", "reason", "silent", "node_does", "node_follows"},
         "mapped": {"default", "default_varies", "mapping", "conversion", "node_key", "refused_when", "function",
                    "warning"},
@@ -383,7 +387,8 @@ def render_toml(rows, extra, hashes):
     ]
     out += [f"{quoted(rel)} = {quoted(digest)}" for rel, digest in hashes]
     keys = ["registration", "flags", "category", "hidden", "core", "help", "owner", "disposition", "requirement",
-            "default", "default_varies", "reason", "node_does", "node_follows", "silent", "mapping", "conversion",
+            "default", "default_varies", "default_amount", "reason", "node_does", "node_follows", "silent", "mapping",
+            "conversion",
             "node_key",
             "refused_when", "function", "warning", "note"]
     for row in rows:
@@ -399,6 +404,8 @@ def rust_default(row):
     default = row.get("default")
     if row.get("default_varies"):
         return "CoreDefault::Varies"
+    if "default_amount" in row:
+        return f"CoreDefault::Amount({row['default_amount']})"
     if default is None:
         return "CoreDefault::Unset"
     if isinstance(default, bool):

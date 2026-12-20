@@ -66,9 +66,12 @@ pub enum Disposition {
 pub enum CoreDefault {
     /// Core has no value by default: any value counts as set.
     Unset,
-    /// The default depends on the chain, the machine or the build, or is an amount that cannot be compared
-    /// yet: any explicit value counts as other than the default.
+    /// The default depends on the chain, the machine or the build, or is an amount the overlay gives no default
+    /// for: any explicit value counts as other than the default.
     Varies,
+    /// An amount in satoshis, read with `ParseMoney` (`core:src/util/moneystr.cpp:45-87`): a value that parses to
+    /// it is the default, however it is written (`0.000001`, `0.00000100`).
+    Amount(i64),
     /// Read with `GetBoolArg`.
     Bool(bool),
     /// Read with `GetIntArg`.

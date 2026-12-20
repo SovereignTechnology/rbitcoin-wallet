@@ -10,10 +10,9 @@
 #   core   BITCOIND_EXE = Bitcoin Core 32.1 (the control run)
 #   ours   BITCOIND_EXE = our launcher, installed as `bitcoind` in front of the stock rbitcoin node
 #
-# One argument is taken out on both sides, -incrementalrelayfee=0.00000100 (LAB_INCREMENTALRELAYFEE=keep leaves it
-# in): every test starts bitcoind with it, the value is Core 32.1's default (100 sat/kvB, core:src/policy/policy.h:48)
-# and the node's constant, and the launcher refuses an amount whenever it is set (spec/07 LA-041), so with it no
-# test gets a node on ours.
+# Every test starts bitcoind with -incrementalrelayfee=0.00000100, Core 32.1's default (100 sat/kvB,
+# core:src/policy/policy.h:48) and the node's constant. Until 2026-12-20 the launcher refused any amount that was set
+# (spec/07 LA-041), and the lab took the argument out on both sides; now it reaches both unchanged.
 #
 # The result is per test, and the lab compares the two runs test by test: a test that passes on Core and fails on ours
 # is a difference, unless KNOWN below names it with its reason.
@@ -161,22 +160,9 @@ if [[ "$(stat -f -c %T /dev/shm 2>/dev/null)" != tmpfs ]]; then
     echo "/dev/shm is not a tmpfs: no local filesystem for the nodes" >&2
     exit 4
 fi
-# What BITCOIND_EXE names: a wrapper that leaves out -incrementalrelayfee=0.00000100 (see the top), or the executable
-# itself with LAB_INCREMENTALRELAYFEE=keep.
+# What BITCOIND_EXE names: the target's executable itself.
 exec_for() { # target -> path
-    local bin w
-    case "$1" in core) bin="${core_bin}/bitcoind" ;; ours) bin="${ours_bin}/bitcoind" ;; esac
-    if [[ "${LAB_INCREMENTALRELAYFEE:-drop}" == keep ]]; then
-        echo "${bin}"
-        return
-    fi
-    w="${work}/ldk-exec/$1"
-    mkdir -p "${w}"
-    # shellcheck disable=SC2016
-    printf '#!/bin/sh\nfor a; do shift; [ "$a" = -incrementalrelayfee=0.00000100 ] || set -- "$@" "$a"; done\nexec %s "$@"\n' \
-        "${bin}" >"${w}/bitcoind"
-    chmod 0755 "${w}/bitcoind"
-    echo "${w}/bitcoind"
+    case "$1" in core) echo "${core_bin}/bitcoind" ;; ours) echo "${ours_bin}/bitcoind" ;; esac
 }
 # The pids of processes started from the target's executables or ldk-server's: what the suite left running.
 # The lab's PostgreSQL: a cluster on /dev/shm, on loopback only, that trusts every local connection (a throwaway
@@ -268,18 +254,6 @@ for target in ${targets}; do
     core) echo "== ${target}: Bitcoin Core $("${core_bin}/bitcoind" -version | head -1 | sed 's/.* version //')" ;;
     ours) echo "== ${target}: our launcher as bitcoind, $("${ours_bin}/bitcoind" -version | head -1), node $("${ours_bin}/rbitcoin-node" --version)" ;;
     esac
-    if [[ "${LAB_INCREMENTALRELAYFEE:-drop}" != keep ]]; then
-        echo "   without -incrementalrelayfee=0.00000100"
-        # Why: what the launcher says to it, once, on a datadir of its own (stopped after 20 s should it start).
-        if [[ "${target}" == ours ]]; then
-            probe=/dev/shm/rbw-ldk/probe
-            rm -rf "${probe}" && mkdir -p "${probe}"
-            said="$(timeout --kill-after=10 20 "${ours_bin}/bitcoind" -regtest -datadir="${probe}" -listen=0 \
-                -incrementalrelayfee=0.00000100 2>&1 >/dev/null | head -1)" && probe_rc=0 || probe_rc=$?
-            echo "   with it, our launcher exits ${probe_rc}: ${said}" | redact
-            rm -rf "${probe}"
-        fi
-    fi
     suite "${target}"
 done
 

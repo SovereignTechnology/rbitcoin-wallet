@@ -121,6 +121,10 @@ fn non_default(row: &OptionRow, args: &ArgsManager) -> Result<Option<Vec<u8>>, A
         }
         CoreDefault::Str(default) => Some(given()?).filter(|value| value != default.as_bytes()),
         CoreDefault::Varies => Some(given()?),
+        // A value that is no amount is not the default; Core's own check of it is LA-043's.
+        CoreDefault::Amount(default) => {
+            Some(given()?).filter(|value| mappings::parse_money(value) != Some(default))
+        }
         // A negation gives Core the empty list it has anyway. Where it means more than that
         // (`-noconnect` is not `-connect` left out), the option's mapping is a function.
         CoreDefault::Unset if args.is_arg_negated(name) => None,
