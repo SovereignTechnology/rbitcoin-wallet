@@ -26,6 +26,7 @@ LAUNCHER_MARKERS = [
     b"rbw-edge-conformance",
     b"rbw-conformance-client-name",
     b"rbw-conformance-no-wallet",
+    b"rbw-conformance-shared-fs",
     b"RBITCOIN_RPC_WAIT_TIP_IDLE",
     b"RBITCOIN_RPC_PACKAGE_DIALECT",
     b"Conformance mode: ",

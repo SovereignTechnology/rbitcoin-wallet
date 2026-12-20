@@ -361,6 +361,86 @@ fn a_scan_lengthens_the_keypool() {
     }
 }
 
+/// A wallet restored from `path`, in a folder of its own.
+fn restored(fixture: &Fixture, path: &std::path::Path) -> Process {
+    let folder = fixture.dir.path().join("restored");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::copy(path, folder.join("wallet.dat")).unwrap();
+    let mut config = fixture.config();
+    config.file.place = rbw_ipc::WalletPlace::Folder(folder);
+    fixture.process_with(config)
+}
+
+/// A block that a scan passed by on its filter's word, because it pays an address past the keypool, is not held
+/// against the filters when a later block makes the keypool reach that address: the filter was asked about the
+/// scripts of its own time, and a scan without filters passes the block by as well (`spec/04` CS-042 rules 1 and 5).
+#[test]
+fn a_block_passed_before_the_keypool_reached_it() {
+    for filters in [false, true] {
+        let fixture = Fixture::new();
+        let process = fixture.wallet();
+        let path = fixture.dir.path().join("backup.dat");
+        done(
+            &process,
+            "backupwallet",
+            &format!("[{:?}]", path.display().to_string()),
+        );
+        let scripts: Vec<Script> = (0..20).map(|_| new_address(&process, "").1).collect();
+        process.stop();
+        // Index 15 is past the backup's keypool of ten; index 5 then makes the keypool reach 15.
+        fixture.chain.mine(&scripts[15], &[]);
+        fixture.mine(1);
+        let found = fixture.chain.mine(&scripts[5], &[]);
+        fixture.mine(1);
+        if filters {
+            fixture.chain.with_filters();
+        }
+        let process = restored(&fixture, &path);
+        fixture.lines.clear();
+        done(&process, "loadwallet", r#"["w"]"#);
+        assert_eq!(len(&done(&process, "listtransactions", "[]")), 1);
+        confirmations(&process, &found.txid());
+        assert_eq!(fixture.lines.count("filters cannot be trusted"), 0);
+        assert_eq!(
+            fixture.lines.count("fast variant using block filters") > 0,
+            filters
+        );
+        process.stop();
+    }
+}
+
+/// A node whose filters leave out a script of the wallet's: the spot check fetches the block the filter denied, finds
+/// the payment, and the scan fails rather than lose it (`spec/04` CS-042 rule 5).
+#[test]
+fn filters_that_hide_a_payment() {
+    let fixture = Fixture::new();
+    let process = fixture.wallet();
+    let path = fixture.dir.path().join("backup.dat");
+    done(
+        &process,
+        "backupwallet",
+        &format!("[{:?}]", path.display().to_string()),
+    );
+    let (_, script) = new_address(&process, "");
+    process.stop();
+    fixture.chain.mine(&script, &[]);
+    fixture.mine(3);
+    fixture.chain.with_filters_hiding(&script);
+    let process = restored(&fixture, &path);
+    fixture.lines.clear();
+    let refusal = refused(&process, "loadwallet", r#"["w"]"#);
+    assert!(
+        refusal.contains("Failed to rescan the wallet during initialization"),
+        "{refusal}"
+    );
+    assert_eq!(
+        fixture
+            .lines
+            .count("denies it holds a transaction of ours, and it does"),
+        1
+    );
+}
+
 #[test]
 fn blocks_that_are_pruned() {
     let fixture = Fixture::new();

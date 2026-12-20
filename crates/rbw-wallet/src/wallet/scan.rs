@@ -176,10 +176,44 @@ impl Access<'_> {
     }
 }
 
+/// How many skipped blocks the spot check fetches at most.
+const SPOT_CHECK: usize = 16;
+
+/// The places in a list of `skipped` blocks the spot check fetches, in order: every one, when there are at most
+/// [`SPOT_CHECK`]; else that many, drawn with the host's strong randomness, so that a node cannot know which of its
+/// filters will be checked (`spec/04` CS-042 rule 5).
+fn spot_check_sample(skipped: usize, host: &dyn crate::chain::Host) -> BTreeSet<usize> {
+    if skipped <= SPOT_CHECK {
+        return (0..skipped).collect();
+    }
+    let mut sample = BTreeSet::new();
+    let mut draws = [0u8; 8 * SPOT_CHECK];
+    // Each round adds at least one place unless every draw repeats one already taken; a bound keeps a host whose
+    // randomness repeats from looping for ever.
+    for _ in 0..64 {
+        host.random(&mut draws);
+        for draw in draws.as_chunks::<8>().0 {
+            // The bias of a 64-bit draw taken modulo a count of blocks is below 2^-40.
+            let place = u64::from_le_bytes(*draw) % u64::try_from(skipped).unwrap_or(u64::MAX);
+            if sample.len() < SPOT_CHECK {
+                sample.insert(usize::try_from(place).unwrap_or_default());
+            }
+        }
+        if sample.len() == SPOT_CHECK {
+            break;
+        }
+    }
+    sample
+}
+
 /// `FastWalletRescanFilter` (`core:src/wallet/wallet.cpp:318-371`): the scripts of the wallet, for the filters of blocks.
 struct FastRescanFilter {
     last_range_ends: BTreeMap<DescriptorId, i32>,
     scripts: BTreeSet<Vec<u8>>,
+    /// Ours, for the spot check (`spec/04` CS-042 rule 5): how many times the set has grown, and the count at which
+    /// each script joined it. A block the filters skipped was asked about the scripts of its own time only.
+    grown: u32,
+    joined: BTreeMap<Vec<u8>, u32>,
 }
 
 impl FastRescanFilter {
@@ -187,6 +221,8 @@ impl FastRescanFilter {
         let mut filter = Self {
             last_range_ends: BTreeMap::new(),
             scripts: BTreeSet::new(),
+            grown: 0,
+            joined: BTreeMap::new(),
         };
         for manager in managers {
             filter.add(manager.get_script_pub_keys_from(0));
@@ -200,8 +236,20 @@ impl FastRescanFilter {
     }
 
     fn add(&mut self, scripts: BTreeSet<Script>) {
-        self.scripts
-            .extend(scripts.into_iter().map(|script| script.as_bytes().to_vec()));
+        self.grown = self.grown.saturating_add(1);
+        for script in scripts {
+            let bytes = script.as_bytes().to_vec();
+            if self.scripts.insert(bytes.clone()) {
+                self.joined.insert(bytes, self.grown);
+            }
+        }
+    }
+
+    /// Whether the set held `script` when it had grown `grown` times.
+    fn held(&self, script: &Script, grown: u32) -> bool {
+        self.joined
+            .get(script.as_bytes())
+            .is_some_and(|&joined| joined <= grown)
     }
 
     /// `UpdateIfNeeded`: the scripts a manager made since.
@@ -285,8 +333,9 @@ pub fn scan_for_wallet_transactions(
     let mut current_time = start_time;
     let mut block_hash = start_block;
     let mut result = ScanResult::default();
-    // The blocks the filters said to skip; sampled and checked after the scan (spec/04 CS-042 rule 5).
-    let mut skipped: Vec<(i32, BlockHash)> = Vec::new();
+    // The blocks the filters said to skip, with how often the script set had grown then; sampled and checked after
+    // the scan (spec/04 CS-042 rule 5).
+    let mut skipped: Vec<(i32, BlockHash, u32)> = Vec::new();
 
     let mut filter = if chain.has_block_filter_index()? {
         let managers = wallet.with(|_, state| state.all_script_pub_key_mans());
@@ -343,7 +392,7 @@ pub fn scan_for_wallet_transactions(
                     ),
                 ),
                 Some(false) => {
-                    skipped.push((block_height, block_hash));
+                    skipped.push((block_height, block_hash, filter.grown));
                     result.last_scanned_block = Some(block_hash);
                     result.last_scanned_height = Some(block_height);
                     fetch_block = false;
@@ -419,16 +468,13 @@ pub fn scan_for_wallet_transactions(
     // A filter can refuse a block that holds a payment of the wallet's, and the wallet believes it.
     // Spot-check a sample of the skipped blocks: fetch them and look with our own eyes. A node that lies
     // in its filters is caught here, or the lie stands where no one looked (`spec/04` CS-042 rule 5).
-    if !skipped.is_empty() && result.status == ScanStatus::Success {
-        const SPOT_CHECK: usize = 16;
-        let step = skipped.len().div_ceil(SPOT_CHECK);
-        let mut checked = 0usize;
+    if let Some(filter) = filter.as_ref().filter(|_| !skipped.is_empty())
+        && result.status == ScanStatus::Success
+    {
+        let sample = spot_check_sample(skipped.len(), shared.host.as_ref());
+        let checked = sample.len();
         let mut liar: Option<(i32, BlockHash)> = None;
-        for (into, &(height, hash)) in skipped.iter().enumerate() {
-            if into % step != 0 {
-                continue;
-            }
-            checked += 1;
+        for &(height, hash, grown) in sample.iter().filter_map(|&into| skipped.get(into)) {
             let txs = chain.block(&hash)?;
             let Some(transactions) = txs else {
                 // The filter said "no" and the node cannot show the block to check: the scan cannot claim
@@ -440,13 +486,18 @@ pub fn scan_for_wallet_transactions(
                 result.last_failed_block = Some(hash);
                 break;
             };
-            let found = wallet.with(|st, state| {
+            // Judged by the scripts the filter was asked about: a script the set took in later, when a later block
+            // made a keypool longer, was not in the question, and a full scan passes that block by too (rule 1).
+            let found = wallet.with(|_, state| {
                 transactions.iter().any(|tx| {
-                    tx.outputs.iter().any(|out| st.is_mine(&out.script_pub_key))
-                        || tx
-                            .inputs
-                            .iter()
-                            .any(|input| state.is_mine_output(st, &input.prevout))
+                    tx.outputs
+                        .iter()
+                        .any(|out| filter.held(&out.script_pub_key, grown))
+                        || tx.inputs.iter().any(|input| {
+                            state
+                                .output(&input.prevout)
+                                .is_some_and(|out| filter.held(&out.script_pub_key, grown))
+                        })
                 })
             });
             if found {
@@ -497,4 +548,26 @@ pub fn scan_for_wallet_transactions(
         ));
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SPOT_CHECK, spot_check_sample};
+    use crate::played::PlayedHost;
+
+    /// Every skipped block up to sixteen; past that, sixteen different ones, and not the same sixteen each time.
+    #[test]
+    fn the_spot_check_sample() {
+        let host = PlayedHost::new(0);
+        assert_eq!(spot_check_sample(0, &*host).len(), 0);
+        assert!(
+            spot_check_sample(SPOT_CHECK, &*host)
+                .into_iter()
+                .eq(0..SPOT_CHECK)
+        );
+        let first = spot_check_sample(1000, &*host);
+        assert_eq!(first.len(), SPOT_CHECK);
+        assert!(first.iter().all(|&place| place < 1000));
+        assert_ne!(first, spot_check_sample(1000, &*host));
+    }
 }
