@@ -27,6 +27,9 @@ half while a finding is looked at.
 - joinmarket-ng: `[lab.joinmarket-ng]` in `conformance/pins.toml`, the release tag 0.44.1 checked by its commit, fetched
   by `conformance/harness/fetch.py --lab joinmarket-ng`. Its Python dependencies come from its own hash-pinned
   `requirements.txt` files and, for pytest and its plugins, `jmwallet/requirements-dev.txt` (`pip --require-hashes`).
+  Not pinned: the build tools pip fetches to install joinmarket-ng's own packages in editable mode (setuptools,
+  wheel, setuptools-scm, as each package's `[build-system]` asks, in pip's isolated build). Pinning them by hash
+  and installing with `--no-build-isolation` is still to do.
 - Bitcoin Core: `[core_release]` (32.1, by SHA256), for the control run's `bitcoind` and for the stock `bitcoin-cli`
   every script here uses against either node.
 - The node: `[rbitcoin] node_commit`, built from source by `conformance/harness/build_node.sh`.

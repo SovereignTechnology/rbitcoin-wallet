@@ -5,10 +5,11 @@
 #
 #   bash conformance/labs/joinmarket-ng/run.sh [both|core|ours] [work dir]
 #
-# Fetch step (everything from outside, each item pinned): Core's release and joinmarket-ng's source at the commit of
-# [lab.joinmarket-ng] (conformance/pins.toml, through conformance/harness/fetch.py); for `ours` the stock node
-# (conformance/harness/build_node.sh) and our release binaries; joinmarket-ng's Python packages from its own
-# hash-pinned requirements files. Then the run, which fetches nothing. For each target, on a node of its own:
+# Fetch step (everything from outside, pinned but for one exception below): Core's release and joinmarket-ng's source
+# at the commit of [lab.joinmarket-ng] (conformance/pins.toml, through conformance/harness/fetch.py); for `ours` the
+# stock node (conformance/harness/build_node.sh) and our release binaries; joinmarket-ng's Python packages from its own
+# hash-pinned requirements files (but not the build tools of its own packages' editable installs: README.md, Pins).
+# Then the run, which fetches nothing. For each target, on a node of its own:
 #
 #   scenario  a thin driver around joinmarket-ng's own programs (`jm-directory-server`, `jm-maker start`,
 #             `jm-taker coinjoin`) and its own funding script, on the settings of its docker-compose e2e stack:
