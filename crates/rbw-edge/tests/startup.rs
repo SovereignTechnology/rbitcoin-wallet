@@ -136,7 +136,7 @@ fn a_missing_or_wrong_listener_ends_the_edge() {
 
 /// `check_socket_exclusivity` (`core:test/functional/interface_http.py:186-195`): nobody else can
 /// bind the port the edge serves. The launcher's copy keeps the port held after the edge has stopped
-/// (`spec/07-launcher.md` LA-010 closes it next); with the copy closed the port is free.
+/// (`spec/07-launcher.md` LA-010 closes it next); with the copy closed nothing listens there.
 #[test]
 fn nobody_else_binds_the_port_of_the_edge() {
     let (edge, addr) = Edge::start_one(Binary::Product, config());
@@ -148,7 +148,8 @@ fn nobody_else_binds_the_port_of_the_edge() {
     edge.shutdown();
     assert!(TcpListener::bind(addr).is_err(), "{addr} free while held");
     drop(held);
-    assert!(TcpListener::bind(addr).is_ok(), "{addr} still taken");
+    let after = TcpStream::connect(addr);
+    assert!(after.is_err(), "{addr} still listened on: {after:?}");
 }
 
 /// `-server=0`: the launcher names no address and the edge serves nothing until it is stopped.

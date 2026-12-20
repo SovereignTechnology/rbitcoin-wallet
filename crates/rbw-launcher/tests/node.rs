@@ -73,7 +73,9 @@ fn example(name: &str) -> PathBuf {
 
 /// The arguments for the edge, `rbw-util` and `rbw-chain`, built in this package as examples (S14, S18, S21), for a
 /// test that names its arguments itself. These tests are about the node: they run the edge with `-server=0`, so that it listens
-/// nowhere and writes no cookie (`tests/edge.rs` has the RPC front).
+/// nowhere and writes no cookie (`tests/edge.rs` has the RPC front). The tests that name no edge say `-server=0` too: the
+/// launcher binds the RPC server's port before it starts the node (`spec/01-transport.md` TR-001), and tests that run
+/// at once would otherwise all ask for the chain's default port.
 fn edge_args() -> [String; 4] {
     [
         "-server=0".to_owned(),
@@ -879,6 +881,7 @@ fn a_node_binary_that_is_missing_or_not_the_supported_release_is_refused() {
             "-regtest",
             "-printtoconsole=0",
             "-listen=0",
+            "-server=0",
             &node,
         ];
         sandbox
@@ -925,6 +928,7 @@ fn a_node_binary_that_is_missing_or_not_the_supported_release_is_refused() {
             "-regtest",
             "-printtoconsole=0",
             "-listen=0",
+            "-server=0",
             bad,
         ];
         sandbox
@@ -949,6 +953,7 @@ fn a_node_binary_that_hangs_on_version_is_given_up_on_and_killed() {
         "-regtest",
         "-printtoconsole=0",
         "-listen=0",
+        "-server=0",
         &node,
     ];
     let began = Instant::now();
@@ -1260,6 +1265,7 @@ fn a_stop_during_the_start_is_a_clean_shutdown() {
         "-regtest",
         "-printtoconsole=0",
         "-listen=0",
+        "-server=0",
         &node,
     ];
     let mut launcher = sandbox.spawn_raw(Path::new(LAUNCHER), &args, &[], &sandbox.net(), false);
