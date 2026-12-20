@@ -29,7 +29,9 @@ ADDRESS_KEY = re.compile(r"^(\$\.labels\.[^.]+)\.[^ ]+")
 
 def shape(path):
     """A difference's path without what depends on the wallet: list positions, list lengths and the addresses that
-    key `getaddressesbylabel`'s answer."""
+    key `getaddressesbylabel`'s answer. `differing_paths` is called with the older release's read-out first, so its
+    "only ours" is a field only the older release has, and its "only Core's" one only the maker's read-out has."""
+    path = path.replace(" (only ours)", " (only the older release's)").replace(" (only Core's)", " (only the maker's)")
     path = re.sub(r"\[\d+\]", "[]", path)
     path = re.sub(r" \(length \d+ vs \d+\)", " (length)", path)
     return ADDRESS_KEY.sub(r"\1.<address>", path)
