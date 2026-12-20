@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fetch what a functional-test run needs, each item checked against conformance/pins.toml.
 
-    fetch.py --dest DIR [--release] [--previous-releases] [--tree v32_1] [--tree nodepin] [--node]
+    fetch.py --dest DIR [--release] [--previous-releases] [--tree v32_1] [--tree nodepin] [--node] [--lab NAME]
 
 --release   the Bitcoin Core release tarball, sha256-checked before it is unpacked, into DIR/core-release
 --previous-releases
@@ -9,6 +9,7 @@
             DIR/releases/<tag> (PREVIOUS_RELEASES_DIR is DIR/releases)
 --tree T    Core's source at that tree's pinned commit, into DIR/tree-T (a depth-1 fetch of the commit)
 --node      rbitcoin's source at the pinned node commit, into DIR/rbitcoin (built by build_node.sh)
+--lab NAME  a consumer lab's consumer at the commit of its [lab.NAME] pin, into DIR/lab-NAME
 
 This step downloads and unpacks; it executes nothing it fetched. Runs only inside a throwaway VM.
 Standard library and git only.
@@ -118,6 +119,8 @@ def main():
                     help="the old releases of [[previous_release]], into DIR/releases/<tag>")
     ap.add_argument("--tree", action="append", default=[], choices=inv.TREES)
     ap.add_argument("--node", action="store_true", help="rbitcoin's source at the pinned node commit, into DIR/rbitcoin")
+    ap.add_argument("--lab", action="append", default=[], metavar="NAME",
+                    help="a consumer lab's consumer at its pinned commit, into DIR/lab-NAME")
     args = ap.parse_args()
     pins = inv.load_toml(inv.PINS)
     dest = args.dest.resolve()
@@ -130,6 +133,12 @@ def main():
         fetch_tree(name, pins["tree"][name], dest)
     if args.node:
         fetch_commit("node", pins["rbitcoin"]["repo"], pins["rbitcoin"]["node_commit"], dest / "rbitcoin")
+    for name in args.lab:
+        labs = pins.get("lab", {})
+        if name not in labs:
+            raise SystemExit(f"lab {name!r}: no [lab.{name}] in pins.toml (there are: {', '.join(sorted(labs)) or 'none'})")
+        pin = labs[name]
+        fetch_commit(f"lab {name} {pin['tag']}", pin["repo"], pin["commit"], dest / f"lab-{name}")
     return 0
 
 
