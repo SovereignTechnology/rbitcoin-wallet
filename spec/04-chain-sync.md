@@ -191,15 +191,18 @@ height is one more than the parent's is checked on every step.
 - **CS-027** Every block the follower fetches is verified: the header bytes hash to the hash they were asked for,
   the transactions parse as Core's serialization with nothing left over, and the merkle root of their txids
   equals the merkle root in the header. A block that fails any of the three is rejected; the pass ends and the
-  wallet's state is untouched. A node cannot fabricate a confirmed payment into the wallet without doing the work
-  of a valid block. Verified by: a test feeding the follower a block whose merkle root does not match its
+  wallet's state is untouched. This makes a block agree with its own header; it does not make the chain valid. A
+  node that does the work of one header at the floor of CS-028 can still hand the wallet a block of its own making:
+  about 2^32 double-SHA256 hashes on mainnet, a moment for one mining machine. The wallet trusts its node for the
+  chain (`06` §12 item 16). Verified by: a test feeding the follower a block whose merkle root does not match its
   transactions; `probe:block-merkle`.
 - **CS-028** Every header the follower accepts must satisfy its own `nBits`: the compact target decodes to a
   256-bit value (no sign bit, no overflow), and the hash is not above it. On mainnet, testnet3 and testnet4 the
   target must also be no easier than genesis's (`0x1d00ffff`); on signet, no easier than `0x1e0377ae`; regtest has
-  no floor. The wallet does not re-validate the difficulty adjustment schedule itself; the floor blocks a node
-  that invents headers with a trivial target. Verified by: a test whose node serves headers with `0x2100ffff`;
-  per-chain floors are asserted in the conformance suite.
+  no floor. The wallet does not re-validate the difficulty adjustment schedule or the chain's work; the floor
+  only refuses a header with a target easier than the chain's genesis, which costs nothing to make. Verified by:
+  `rbw-chainlink` `a_header_easier_than_the_floor_is_refused` (`0x2100ffff` and `0x207fffff` against the mainnet
+  and signet floors, and a target with the sign bit).
 - **CS-032** The walk of §4.2 is bounded: it stops with `Unsettled` ("a rescan is required") after
   `RECENT + BLOCKS_AT_ONCE` steps, and the tip height the node reports is not trusted to stretch it. A node that
   reports a height of 2 × 10⁹ cannot make the follower compute two billion headers. `Unsettled` is retried by the

@@ -432,8 +432,10 @@ of its own (`rbw-sandbox`'s `LockedBytes`), overwritten with volatile writes and
 The lock is best effort: the limit of locked memory (`RLIMIT_MEMLOCK`) reached, or a kernel or outer sandbox that
 refuses the call, leaves the buffer usable and unlocked, and the process goes on; every live buffer costs at least a
 page of that limit. Not locked: the temporary buffers the values pass through (base58 and hash scratch, `SE-051`),
-libsecp256k1's stack copies (`SE-051`), and the credential types of `rbw-ipc` (`SE-019`). Both `rbw-util` and
-`rbw-walletd` link `rbw-keys`, so both columns of the table hold.
+libsecp256k1's stack copies (`SE-051`), the credential types of `rbw-ipc` (`SE-019`), and a MuSig2 secret nonce
+(`rbw-keys`'s `MuSig2SecNonce`, zeroized on the heap). Each mapping is also left out of a core dump
+(`madvise(MADV_DONTDUMP)`, best effort), as Core's locked pool is (`core:src/support/lockedpool.cpp:245-249`). Both
+`rbw-util` and `rbw-walletd` link `rbw-keys`, so both columns of the table hold.
 
 **The paths a call names.** `backupwallet`, `restorewallet` and `exportwatchonlywallet` take a path from the RPC
 call, which may be anywhere. The wallet process does not open it: the launcher does, on the edge's word, and hands
@@ -664,8 +666,9 @@ time, the default posture toward a wallet we did not create is suspicion:
     still start one shell per transaction the wallet genuinely reports, as Core does (`core:src/wallet/wallet.cpp:1172-1199`).
 13. A child can no longer fill the disk through its log lines: at most 10,000 lines per child per minute reach
     `debug.log`, the rest are dropped and counted (`07` LA-214), and the queue between the reader thread and the
-    loop holds at most 4096 lines. Core has no such limit at all; `-logratelimit` is not built and this is the
-    substitute for it.
+    loop holds at most 4096 lines. Core's own limit, `-logratelimit`, is another: 1 MiB an hour per source
+    location, of unconditional lines only (`core:src/logging.h:66-68`, `core:src/init/common.cpp:43`). Ours
+    covers every line of a child, debug categories too, and `-logratelimit=0` does not lift it (`07` LA-214).
 14. A wallet process that was sent `shutdown` and does not exit is now killed after 60 s (`07` LA-010); the kill is
     logged and the wallet recovers from SQLite's journal on its next start. A wedged wallet can still hold the
     stop for those 60 s.
@@ -686,8 +689,11 @@ time, the default posture toward a wallet we did not create is suspicion:
     and its scopes is in use; the `/proc` part holds only there (§7), and the filter does not read `clone`'s flags,
     so the process can still make a user namespace with `clone`; `unshare` and `setns` are denied.
 16. The wallet's proofs of its chain come from the node it trusts (`04` §4): every fetched block's merkle root is
-    verified against its header and every accepted header must satisfy its own `nBits` (CS-027, CS-028), so a node
-    cannot conjure payments that were never in a block. What a stronger node can still do: give the wallet a
+    verified against its header and every accepted header must satisfy its own `nBits` and the chain's floor
+    (CS-027, CS-028). That keeps a block consistent with itself and refuses a trivial target; it does not prove
+    the chain. The floor is the genesis difficulty, about 2^32 hashes a header on mainnet, and nothing checks
+    retargeting or chain work, so the node the wallet trusts can still give it blocks of its own making with
+    payments that no other node has seen. What a node can also do: give the wallet a
     different, honestly-mined fork than the one the rest of the network sees (the fork-choice input is the node's),
     lie in `estimatesmartfee` within the `-rbwmaxfeerate` ceiling, and make a filter "no" that is not the truth —
     the rescan spot-check (CS-042 rule 5) catches systematic lies, not one-off ones; fetch with the filter index
