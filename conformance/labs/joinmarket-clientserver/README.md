@@ -135,6 +135,22 @@ The run prints a `TEST <target> suite <outcome> <test>` line per test and, with 
 differs between the two targets. Test ids whose parameters are long (some are upstream's test vectors: a mnemonic,
 PSBTs) print with a digest of the parameters in their place.
 
+## What it found
+
+At JoinMarket v0.9.12, Core 32.1 and the node at the commit `build_node.sh` pins, every scenario step passes on both
+targets, and the 227 tests pass on both: no test has another outcome on ours.
+
+Its first runs on ours met `spec/04-chain-sync.md` CS-072, which the Rust harness lab found at the same time:
+- While the node was not serving yet, `createwallet` made the wallet's database and then answered -28, so a retry
+  met `Database already exists`.
+- `conftest.py` starts the node with `-daemon`, sends `createwallet` with `-rpcwait` for a wallet that exists, and
+  then `loadwallet` with no wait.
+  - With the bug, the `createwallet` answered -4 at once, so `-rpcwait` waited for nothing.
+  - The `loadwallet` then met the node still starting, and the suite stopped at its setup, 2 starts in 5.
+- With CS-072, the three calls that make or open a wallet answer -28 until the node serves.
+
+No node gap.
+
 ## Not covered
 
 - Native segwit wallets (`native = true`, JoinMarket's default). Through `bitcoin-rpc` on regtest JoinMarket gives

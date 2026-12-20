@@ -332,7 +332,8 @@ The JoinMarket 0.9.12 lab's regtest run lives in `conformance/labs/joinmarket-cl
 control run, `run.sh ours` the run against our launcher); its consumer is pinned as `[lab.joinmarket-clientserver]` in
 `conformance/pins.toml` and fetched by `conformance/harness/fetch.py --lab joinmarket-clientserver`. Its regtest
 wallets are p2sh-segwit: with the Core interface, JoinMarket takes testnet's address format, which a regtest node accepts
-only for p2sh. Native segwit through that interface is part of the signet run.
+only for p2sh. Native segwit through that interface is part of the signet run. Its first runs on ours met `04`
+CS-072, which held up the suite's own setup.
 
 The Rust harness lab lives in `conformance/labs/rust-harnesses/`. corepc's `bitcoind` crate and its
 `integration_test` crate (`[lab.corepc]`) run unmodified, once with Core 32.1 as `BITCOIND_EXE` and once with our
