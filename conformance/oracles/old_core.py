@@ -82,7 +82,8 @@ class OldCoreTest(WalletFilesTest):
             control = self.read(reader, "control", addresses["control"])
             assert control is not None, f"{tag} did not load a wallet 32.1 made: the release, not ours, is wrong"
             noise = {shape(path) for path in differing_paths(control, made["control"])}
-            self.log.info(f"{tag}: where its read-out of 32.1's wallet differs from 32.1's: {sorted(noise) or 'nowhere'}")
+            self.log.info(f"NOTE CF-044 {tag}: its read-out of 32.1's wallet differs from 32.1's at "
+                          f"{sorted(noise) or 'no path'}")
             read = self.read(reader, "made_by_ours", addresses["made_by_ours"])
             if read is None:
                 self.check(f"CF-044 {tag} reads ours", [f"{tag} refused to load it"])
