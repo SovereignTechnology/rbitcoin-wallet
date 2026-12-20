@@ -216,9 +216,11 @@ difference by field path or record type only, and carries a control that must se
 releases and CF-044 are Core's `wallet_backwards_compatibility.py` (inventory row, M4 for its `migratewallet` part).
 CF-040 is `conformance/oracles/differential.py` (§5). CF-046, and the half of CF-048 that a killed wallet process
 is reported as not loaded, are `conformance/oracles/crash.py`: `rbw-walletd` is killed under a workload, half the
-kills aimed at the moment the journal's header shows a write under way, and the rounds go on until three kills
-came inside a write. Core opens the file as the kill left it, journal included, and our side recovers its own crash
-(spec/05 WF-171 (a)). The rest of CF-048 is `conformance/oracles/isolation.py`. That covers one of two wallet
+kills aimed inside a write (the process is stopped when the journal's header shows a write under way, and killed
+only if the header still shows it once every thread has stopped), and the rounds go on until three kills came
+inside a write. Core opens the file as the kill left it, journal included, and our side recovers its own crash
+(spec/05 WF-171 (a)). A label set by the call in flight at the kill may or may not have been written, as in Core.
+The rest of CF-048 is `conformance/oracles/isolation.py`. That covers one of two wallet
 processes killed while both answer calls, and a wallet named by an absolute path that loads, backs up and restores
 outside either datadir. Nine failing backup and restore calls are compared with Core, code and text. What a
 wallet process gives up is tried from inside a process that calls the same function,
