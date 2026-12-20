@@ -1,9 +1,4 @@
 # Historical gitleaks hits on lines that now carry an inline gitleaks:allow (public test data; repo-scan 2026-12, R-15).
 # Format: commit:path:rule:line. Exact fingerprints only: a new commit is never covered by these.
-118fc51af74f0ff44d24b2413305ddf8af1650ad:conformance/labs/joinmarket-clientserver/run.sh:generic-api-key:54
-118fc51af74f0ff44d24b2413305ddf8af1650ad:crates/rbw-spkm/src/aes.rs:generic-api-key:584
 2dc2e6cf4727462ffe01fd81f502fc13fae32190:conformance/labs/joinmarket-clientserver/run.sh:generic-api-key:54
-33789319ad3f90f3ef2e5e087fef6fc338d116ff:crates/rbw-spkm/src/aes.rs:generic-api-key:584
 64ba4983d4603d9325f2f3d2078dd17c7d737033:crates/rbw-spkm/src/aes.rs:generic-api-key:584
-7cc23852494467f1bdaded91f09cf9a8429a1b27:crates/rbw-spkm/src/aes.rs:generic-api-key:584
-9e7623e60ce7666855c11a9ad9313c4a7d0d2589:crates/rbw-spkm/src/aes.rs:generic-api-key:584
