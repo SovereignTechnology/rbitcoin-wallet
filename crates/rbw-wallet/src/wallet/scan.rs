@@ -192,11 +192,9 @@ fn spot_check_sample(skipped: usize, host: &dyn crate::chain::Host) -> BTreeSet<
     // randomness repeats from looping for ever.
     for _ in 0..64 {
         host.random(&mut draws);
-        for draw in draws.chunks_exact(8) {
-            let mut bytes = [0u8; 8];
-            bytes.copy_from_slice(draw);
+        for draw in draws.as_chunks::<8>().0 {
             // The bias of a 64-bit draw taken modulo a count of blocks is below 2^-40.
-            let place = u64::from_le_bytes(bytes) % u64::try_from(skipped).unwrap_or(u64::MAX);
+            let place = u64::from_le_bytes(*draw) % u64::try_from(skipped).unwrap_or(u64::MAX);
             if sample.len() < SPOT_CHECK {
                 sample.insert(usize::try_from(place).unwrap_or_default());
             }
@@ -473,7 +471,7 @@ pub fn scan_for_wallet_transactions(
     if let Some(filter) = filter.as_ref().filter(|_| !skipped.is_empty())
         && result.status == ScanStatus::Success
     {
-        let sample = spot_check_sample(skipped.len(), &*shared.host);
+        let sample = spot_check_sample(skipped.len(), shared.host.as_ref());
         let checked = sample.len();
         let mut liar: Option<(i32, BlockHash)> = None;
         for &(height, hash, grown) in sample.iter().filter_map(|&into| skipped.get(into)) {
@@ -550,4 +548,26 @@ pub fn scan_for_wallet_transactions(
         ));
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SPOT_CHECK, spot_check_sample};
+    use crate::played::PlayedHost;
+
+    /// Every skipped block up to sixteen; past that, sixteen different ones, and not the same sixteen each time.
+    #[test]
+    fn the_spot_check_sample() {
+        let host = PlayedHost::new(0);
+        assert_eq!(spot_check_sample(0, &*host).len(), 0);
+        assert!(
+            spot_check_sample(SPOT_CHECK, &*host)
+                .into_iter()
+                .eq(0..SPOT_CHECK)
+        );
+        let first = spot_check_sample(1000, &*host);
+        assert_eq!(first.len(), SPOT_CHECK);
+        assert!(first.iter().all(|&place| place < 1000));
+        assert_ne!(first, spot_check_sample(1000, &*host));
+    }
 }
