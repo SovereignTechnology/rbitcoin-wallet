@@ -581,7 +581,7 @@ mod tests {
     /// `aes_cbc_testvectors` (`core:src/test/crypto_tests.cpp:602-630`): iv, text, cipher, the cipher of the padding.
     #[test]
     fn aes_cbc_testvectors() {
-        let key = "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4";
+        let key = "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4"; // gitleaks:allow (Core AES-CBC test vector key)
         for (iv, text, cipher, padding) in [
             (
                 "000102030405060708090A0B0C0D0E0F",

@@ -1,0 +1,26 @@
+# gitleaks config: the default rules plus named exceptions (repo-scan 2026-12, R-15).
+# Each allowlist names its rule AND its file(s) or exact word, so a real secret anywhere else still fails.
+# Single lines in other files carry an inline `gitleaks:allow`; their history is in .gitleaksignore.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Bitcoin Core's own test data: BIP341 wallet vectors and the generated RPC help model (public examples)"
+targetRules = ["generic-api-key"]
+paths = [
+    '''(^|/)crates/rbw-keys/tests/data/core-32\.1/test-data/bip341_wallet_vectors\.json$''',
+    '''(^|/)crates/rbw-rpc-model/tests/data/core-32\.1-help-restored\.tsv$''',
+]
+
+[[allowlists]]
+description = "Test-suite public keys (33-byte compressed points) used as descriptor and miniscript inputs"
+targetRules = ["generic-api-key"]
+paths = [
+    '''(^|/)crates/rbw-descriptor/tests/suite/descriptor_tests\.rs$''',
+    '''(^|/)crates/rbw-miniscript/tests/suite/secrecy\.rs$''',
+]
+
+[[allowlists]]
+description = "The library name libsecp256k1 after the word 'key' in spec prose"
+targetRules = ["generic-api-key"]
+regexes = ['''^libsecp256k1$''']

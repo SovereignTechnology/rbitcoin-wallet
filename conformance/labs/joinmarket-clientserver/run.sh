@@ -51,7 +51,7 @@ P2P_PORT=18444
 IRC_PORT=16667
 # JoinMarket's test credentials (test/bitcoin.conf, test/regtest_joinmarket.cfg).
 RPC_USER=bitcoinrpc
-RPC_PASSWORD=123456abcdef
+RPC_PASSWORD=123456abcdef  # gitleaks:allow (JoinMarket test credential)
 # The passphrase of the lab's regtest JoinMarket wallets.
 WALLET_PASSWORD=jmcs-lab-regtest
 FUND_COUNT=3
