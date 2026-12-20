@@ -173,6 +173,11 @@ impl<C: WalletChain + Send + Sync + 'static> Node<C> {
         }
     }
 
+    /// Whether the node serves now. Any answer but "not serving" counts: the call that follows meets it.
+    pub fn serving(&self) -> bool {
+        !matches!(self.chain.state(), Err(QueryError::NotServing))
+    }
+
     /// [`Follower::follow`] for a call.
     pub fn follow(&self, complete: bool) -> Result<(), ChainError> {
         self.follower

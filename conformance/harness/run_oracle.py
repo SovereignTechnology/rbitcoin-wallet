@@ -7,8 +7,9 @@ the Bitcoin Core 32.1 release side by side. Runs ONLY inside a throwaway VM, nev
 The scripts are not Core's, so they have no inventory row (spec/09 §6). Each gets the build directory and
 `test/config.ini` that run_functional.py makes for the default profile, Core's framework on its path, our launcher as
 `bitcoind`, and the release as the previous release 32.1 (`<OUT>/oracle-releases/v32.1/bin`), which a script asks for
-with `versions=[..., 320100]`. `BITCOINWALLET` is the release's `bitcoin-wallet`, for dumps.
-Prints each script's `CHECK` lines; for a failed script, the masked tail of its log and of its nodes' debug.log.
+with `versions=[..., 320100]`. With `--previous-releases DIR` (fetch.py's layout, DIR/<tag>/bin), the older releases
+are beside it, for old_core.py (CF-044). `BITCOINWALLET` is the release's `bitcoin-wallet`, for dumps.
+Prints each script's `CHECK` and `NOTE` lines; for a failed script, the masked tail of its log and of its nodes' debug.log.
 """
 import argparse
 import os
@@ -37,6 +38,7 @@ def main():
     ap.add_argument("--tree-dir", required=True, type=Path)
     ap.add_argument("--bindir", required=True, type=Path)
     ap.add_argument("--core-release", required=True, type=Path, help="the unpacked 32.1 release (its bin/)")
+    ap.add_argument("--previous-releases", type=Path, help="the older releases, as fetch.py unpacks them")
     ap.add_argument("--client-name", required=True)
     ap.add_argument("--client-name-file", type=Path)
     ap.add_argument("--no-wallet-file", type=Path)
@@ -66,6 +68,10 @@ def main():
     link = releases / "v32.1" / "bin"
     if not link.exists():
         link.symlink_to(release_bin)
+    if args.previous_releases:
+        for release in sorted(args.previous_releases.resolve().iterdir()):
+            if release.name != "v32.1" and (release / "bin").is_dir() and not (releases / release.name).exists():
+                (releases / release.name).symlink_to(release)
 
     env = dict(os.environ)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -94,8 +100,11 @@ def main():
         seconds = int(time.monotonic() - started)
         print(f"== ORACLE {script}: {'pass' if rc == 0 else f'FAIL ({rc})'} in {seconds} s", flush=True)
         for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
-            if " CHECK " in line or line.startswith("CHECK "):
-                print(rf.mask(line[line.index("CHECK"):]))
+            # A NOTE is what a script measured and does not judge (old_core.py: where the releases differ).
+            for marker in ("CHECK", "NOTE"):
+                if f" {marker} " in line or line.startswith(f"{marker} "):
+                    print(rf.mask(line[line.index(marker):]))
+                    break
         if rc != 0:
             failed.append(script)
             print(f"-- last {args.log_lines} lines of {script}'s log, masked")

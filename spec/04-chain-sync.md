@@ -422,6 +422,14 @@ tip (`04a` synchronisation section names the function and the RPCs that call it)
 - **CS-071** "The node answers RPC" does not mean "the node is caught up": a catch-up that is waiting for peers
   binds RPC early (`rbitcoin:crates/rbitcoin-node/src/run.rs:1096-1100`). Readiness is decided as `04a` CC-402
   states it (`blocks == headers` and not in IBD, or an operator-confirmed stand-alone chain such as regtest).
+- **CS-072** While the node is not serving, `createwallet`, `loadwallet` and `restorewallet` answer `-28`
+  `Waiting for the node` (`01` TR-071) before the wallet process makes or opens a file. Core answers its warmup
+  before a call runs, so a client that tries again on any error finds nothing in its way. corepc's `bitcoind`
+  crate does that: it calls `createwallet`, then `loadwallet`, for ten seconds after the cookie appears.
+  Before this rule, the refused call left the new wallet's database behind, and every retry met `Database
+  already exists`. A node that stops serving between the check and the attach can still leave the file, as a
+  Core `CreateNew` that fails does (`core:src/wallet/wallet.cpp:429-434`). Verified by: `rbw-walletd`
+  `a_wallet_is_not_made_while_the_node_does_not_serve`; the Rust harness lab (`09` §10).
 
 ## 9. Living inside the node's limits
 

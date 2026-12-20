@@ -283,6 +283,33 @@ fn a_wallet_is_opened_once_the_node_serves() {
     again.engine.stop();
 }
 
+/// While the node does not serve, a call that makes or opens the wallet is Core's warmup and makes nothing (CS-072): a
+/// client that tries again on any error, as corepc's `bitcoind` crate does, makes its wallet once the node serves.
+#[test]
+fn a_wallet_is_not_made_while_the_node_does_not_serve() {
+    let dir = TempDir::new("walletd-early").unwrap();
+    let node = PlayedNode::new(1);
+    node.lock().away = true;
+    let wallet = process(dir.path(), &node, &[]);
+    for (method, params) in [
+        ("createwallet", r#"["w"]"#),
+        ("loadwallet", r#"["w"]"#),
+        ("restorewallet", r#"["w","/nowhere"]"#),
+    ] {
+        let error = wallet.try_call(method, params).unwrap_err();
+        assert_eq!(error.code, RpcErrorCode::InWarmup, "{method}");
+        assert_eq!(error.message, WAITING.as_bytes(), "{method}");
+    }
+    assert!(!dir.path().join("wallets").join("w").exists());
+    assert!(wallet.said.take().is_empty());
+
+    node.lock().away = false;
+    wallet.call("createwallet", r#"["w"]"#);
+    assert_eq!(wallet.said.take(), ["opened None"]);
+    assert_eq!(wallet.balances(), NOTHING);
+    wallet.engine.stop();
+}
+
 #[test]
 fn a_wallet_that_is_not_there_is_not_opened() {
     let dir = TempDir::new("walletd-none").unwrap();
