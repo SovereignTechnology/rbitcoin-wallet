@@ -320,6 +320,10 @@ fetch step, offline run), and has a Core control run of the same scenario.
 | Eclair | needs the ZMQ publisher as well | M3 |
 | Regression: LND, NBXplorer/BTCPay, mempool | unchanged behaviour on the node's own port with the front running beside it | every milestone |
 
+The joinmarket-ng lab's regtest run lives in `conformance/labs/joinmarket-ng/` (`run.sh core` is the control run,
+`run.sh ours` the run against our launcher); its consumer is pinned as `[lab.joinmarket-ng]` in
+`conformance/pins.toml` and fetched by `conformance/harness/fetch.py --lab joinmarket-ng`.
+
 - **CF-080** A lab finding that is a node difference is written up with a reproduction against stock rbitcoin and
   a Core control, and filed upstream only on the owner's go.
 
