@@ -39,6 +39,9 @@ mkdir -p "${logs}" "${results}"
 FEATURE=31_0
 jobs="$(nproc)"
 [[ "${jobs}" -gt 4 ]] && jobs=4
+# LAB_SUITES picks the suites (bitcoind, integration) for a narrower run while a finding is looked at.
+suites="${LAB_SUITES:-bitcoind integration}"
+FAILURES_SHOWN=12
 # Tests that pass on Core and may fail on ours, each with its reason (spec milestone or a written-up node gap).
 KNOWN=(
     "zmq::|the ZMQ publisher is M3 (spec/10)"
@@ -97,10 +100,14 @@ fi
 # ---- the run: nothing below fetches ---------------------------------------------------------------------------------
 export CARGO_NET_OFFLINE=true BITCOIND_SKIP_DOWNLOAD=1
 echo "== building the suites (corepc $(git -C "${corepc}" rev-parse --short=12 HEAD), feature ${FEATURE}, $(cargo --version))"
-cargo test --locked --offline --manifest-path "${corepc}/Cargo.toml" -p bitcoind --features "${FEATURE}" --no-run \
-    >"${logs}/build-bitcoind.log" 2>&1 || { show "${logs}/build-bitcoind.log" 40; exit 4; }
-cargo test --locked --offline --manifest-path "${corepc}/integration_test/Cargo.toml" --features "${FEATURE}" --no-run \
-    >"${logs}/build-integration.log" 2>&1 || { show "${logs}/build-integration.log" 40; exit 4; }
+if [[ " ${suites} " == *" bitcoind "* ]]; then
+    cargo test --locked --offline --manifest-path "${corepc}/Cargo.toml" -p bitcoind --features "${FEATURE}" --no-run \
+        >"${logs}/build-bitcoind.log" 2>&1 || { show "${logs}/build-bitcoind.log" 40; exit 4; }
+fi
+if [[ " ${suites} " == *" integration "* ]]; then
+    cargo test --locked --offline --manifest-path "${corepc}/integration_test/Cargo.toml" --features "${FEATURE}" --no-run \
+        >"${logs}/build-integration.log" 2>&1 || { show "${logs}/build-integration.log" 40; exit 4; }
+fi
 # The harness makes each node's datadir under the temporary directory: a local filesystem, as our wallets need (spec/05
 # WF-174); the guest's shared disk is FUSE. Both targets get the same place.
 if [[ "$(stat -f -c %T /dev/shm 2>/dev/null)" != tmpfs ]]; then
@@ -146,9 +153,14 @@ PY
     echo "SUITE ${target} ${name} passed=${passed} failed=${failed} ignored=${ignored} exit=${rc} $((SECONDS - started)) s"
     [[ ${rc} == 124 ]] && echo "  the suite was stopped at 1200 s" && show "${logs}/${target}-${name}.log" 30
     if [[ ${failed} -gt 0 ]]; then
-        # The first lines of each failure, for the record.
-        grep -E -A4 "^---- .* stdout ----$" "${logs}/${target}-${name}.log" | grep -v '^--$' | head -n 400 | redact \
-            >"${results}/${target}-${name}-failures.txt" || true
+        # The first lines of the first failures, and every distinct error line a node wrote to the stderr the harness
+        # passes through (stdout it drops).
+        echo "-- ${target} ${name}: the first lines of the first ${FAILURES_SHOWN} failures"
+        awk -v n="${FAILURES_SHOWN}" '/^---- .* stdout ----$/ {k++; c = 0} k > 0 && k <= n && c < 6 {print; c++}' \
+            "${logs}/${target}-${name}.log" | redact
+        echo "-- ${target} ${name}: distinct error lines"
+        grep -E '^(Error|error|EXCEPTION|thread .* panicked)' "${logs}/${target}-${name}.log" | grep -v '^error: test failed' |
+            sed -E 's/[0-9]+/N/g' | sort | uniq -c | sort -rn | head -n 20 | redact
     fi
 }
 
@@ -159,8 +171,8 @@ for target in ${targets}; do
     ours) echo "== ${target}: our launcher as bitcoind, $("${ours_bin}/bitcoind" -version | head -1), node $("${ours_bin}/rbitcoin-node" --version)" ;;
     esac
     : >"${results}/${target}.txt"
-    suite "${target}" bitcoind "${corepc}/Cargo.toml" -p bitcoind
-    suite "${target}" integration "${corepc}/integration_test/Cargo.toml"
+    [[ " ${suites} " == *" bitcoind "* ]] && suite "${target}" bitcoind "${corepc}/Cargo.toml" -p bitcoind
+    [[ " ${suites} " == *" integration "* ]] && suite "${target}" integration "${corepc}/integration_test/Cargo.toml"
 done
 
 echo
@@ -180,7 +192,7 @@ for t in targets:
         _, target, suite, result, test = line.split(" ", 4)
         outcome[(target, suite, test)] = result
 for t in targets:
-    for suite in ("bitcoind", "integration"):
+    for suite in sorted({s for (target, s, _) in outcome if target == t}):
         counts = {}
         for (target, s, _), result in outcome.items():
             if target == t and s == suite:
