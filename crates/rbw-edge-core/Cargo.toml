@@ -1,6 +1,6 @@
 [package]
 name = "rbw-edge-core"
-description = "The edge: the only process with listening sockets"
+description = "The edge: the process that accepts on the RPC server's listening sockets"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -21,6 +21,6 @@ rbw-ipc.workspace = true
 rbw-json.workspace = true
 rbw-rpc-model.workspace = true
 rbw-worker.workspace = true
-# `event`: poll(2) for the socket thread. `net`: socket, the options Core sets before bind (IPV6_V6ONLY), bind and
-# listen as separate calls, which `std::net::TcpListener::bind` does in one with no way in between.
-rustix = { workspace = true, features = ["event", "net"] }
+# `event`: poll(2) for the socket thread. The listening sockets are the launcher's to make (spec/01 TR-001); the edge
+# takes them over its control channel and only accepts on them.
+rustix = { workspace = true, features = ["event"] }

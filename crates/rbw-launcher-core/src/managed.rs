@@ -318,7 +318,11 @@ fn add_hook_lines(
 
 /// The init error for an address the node could not bind, in Core's texts (`core:src/net.cpp:3436`,
 /// `:3438`).
-fn bind_error(address: SocketAddr, error: &std::io::Error, client_name: &str) -> Vec<u8> {
+pub(crate) fn bind_error(
+    address: SocketAddr,
+    error: &std::io::Error,
+    client_name: &str,
+) -> Vec<u8> {
     let text = if error.kind() == std::io::ErrorKind::AddrInUse {
         format!(
             "Unable to bind to {address} on this computer. {client_name} is probably already running."

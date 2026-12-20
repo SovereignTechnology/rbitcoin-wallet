@@ -832,11 +832,5 @@ fn without_the_http_category_only_unconditional_lines_are_written() {
     let (edge, addr) = Edge::start_one(Binary::Product, config);
     assert_reply(&Http::connect(addr).request(get("/none")), 404, b"");
     let log = edge.shutdown();
-    assert_eq!(
-        log,
-        [
-            "all info Binding RPC on address 127.0.0.1 port 0",
-            "all info Starting HTTP server with 4 worker threads"
-        ]
-    );
+    assert_eq!(log, ["all info Starting HTTP server with 4 worker threads"]);
 }

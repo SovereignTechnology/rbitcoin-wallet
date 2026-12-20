@@ -48,7 +48,8 @@ tests assert on may be written to the test datadir's `debug.log`. Conformance mo
 
 ```
 rbw-edge      network-facing. Parses HTTP and the JSON-RPC envelope, authenticates, applies the whitelist,
-              routes. Holds: listening sockets, client credentials, a node link for proxied calls, one socket
+              routes. Holds: the listening sockets the launcher bound and handed it (it accepts; it never
+              binds or listens), client credentials, a node link for proxied calls, one socket
               to rbw-util and one to each loaded wallet's process. Holds NO wallet data. Reads exactly ONE
               place: the directory holding the node's token file, and that only when its node link is TCP
               (SE-041) — a file rule would pin one inode and lose the token at the next rotation.
@@ -60,9 +61,11 @@ rbw-util      answers the RPCs that need keys, addresses, descriptors or blocks 
 rbw-walletd   one process per loaded wallet. Holds that wallet's files, its engine and its keys. Confined to
               that wallet's own folder. No network at all. Receives only authenticated requests from the edge
               and chain data from rbw-chain, over inherited socketpairs. Never listens. Never runs a command.
-rbw-launcher  parent of all. Reads configuration, resolves wallet names to paths, starts and stops children
-              (the node in managed mode, a wallet process per wallet), and is the only process that executes
-              a program (the node, our own processes, notify hooks, the external signer).
+rbw-launcher  parent of all. Reads configuration, resolves wallet names to paths, binds the RPC server's
+              addresses and hands the listening sockets to rbw-edge (01 TR-001; it keeps its own copies and
+              never accepts on them), starts and stops children (the node in managed mode, a wallet process
+              per wallet), and is the only process that executes a program (the node, our own processes,
+              notify hooks, the external signer).
 ```
 
 - **SE-010** `rbw-edge` MUST NOT open any wallet file, and no wallet data (descriptor, address, key, label,
@@ -203,15 +206,19 @@ decision D22 there). This section defines the channel; the launcher's side is `0
   the other child. The launcher makes the pair, sends each end to its child, and MUST keep no copy of either, so
   that the end of one child is the end of the pair for the other. Descriptors go from the launcher to a child and
   never back: the launcher MUST read its children with calls that take none, so that the kernel closes whatever a
-  child attaches. Two messages carry one: `worker_link`, and `file_handle`, the file the launcher opened for a wallet
-  process's call (SE-053). A child MUST take either of them without a descriptor, a descriptor on any other message,
-  and more than one descriptor on a message as a broken channel (SE-017), and MUST mark what it receives
-  close-on-exec. The call the standard library lacks is `rustix`'s, whose interface is safe, so SE-016 and SE-050
+  child attaches. Three messages carry one: `worker_link`; `file_handle`, the file the launcher opened for a wallet
+  process's call (SE-053); and `listener`, a listening socket of the RPC server that the launcher bound for the edge
+  (`01` TR-001). Of a `listener` the launcher keeps its own copy, unlike a pair's end: it holds the port with it for
+  as long as the edge may run, and MUST NOT accept on it, read from it or wait on it. The edge MUST check that the
+  socket is bound to the address the message names. A child MUST take any of the three without a descriptor, a
+  descriptor on any other message, and more than one descriptor on a message as a broken channel (SE-017), and MUST
+  mark what it receives close-on-exec. The call the standard library lacks is `rustix`'s, whose interface is safe, so SE-016 and SE-050
   stand as they are: this is how a descriptor other than standard input reaches first-party code. It replaces the
   two candidates `07` §10b left open, and is the one of them that also serves a wallet process started while the
-  others run. Verified by: the link tests of `rbw-ipc` (a missing, an extra and a second descriptor, on `worker_link`
-  and on `file_handle`, and a descriptor on another message; frames that arrive in pieces and together); the spawn
-  tests of the edge, of `rbw-util` and of the launcher.
+  others run. Verified by: the link tests of `rbw-ipc` (a missing, an extra and a second descriptor, on `worker_link`,
+  on `file_handle` and on `listener`, and a descriptor on another message; frames that arrive in pieces and
+  together; a `listener`'s socket that the sender still listens on); the spawn tests of the edge (a missing, a
+  misplaced and a wrongly bound listener), of `rbw-util` and of the launcher.
 - **SE-024** **A wallet process cannot hold the launcher.** The launcher's loop serves every child, and a wallet
   process can ask it for an answer as often as it likes (`log_sync`, `07` LA-214). The answer to a question the
   process asked (`log_synced`, `settings_updated`) MUST be written without waiting: a process that reads its channel
@@ -245,12 +252,15 @@ the external signer: the field `signer` of `util_config` and of `wallet_config`,
 It is 9 since `-rbwallowfs`: the field `allow_fs` of `wallet_config` (`06` §7). It is 10 since the edge answers
 `warmup_finished` with `warmup_ended` (`07` LA-211), and 11 since the launcher opens the files that `backupwallet`,
 `exportwatchonlywallet` and `restorewallet` name for the wallet process (SE-053, `07` LA-205): `file_open`,
-`file_handle`, `file_refused`, `file_ready`, `file_close`, and the field `file` of `wallet_start`.
+`file_handle`, `file_refused`, `file_ready`, `file_close`, and the field `file` of `wallet_start`. It is 12 since the
+launcher binds the RPC server's addresses and hands the edge the sockets (`01` TR-001): `listener`, and `binds` of
+`edge_config` as the addresses bound rather than those to bind.
 
 | `type` | Direction | Meaning |
 |---|---|---|
 | `hello` | both, first | protocol version, role, build identity (SE-018) |
-| `edge_config` | launcher to edge, once, after the hellos | all the edge is told: the chain, `CLIENT_NAME`, the addresses to bind and the allowed subnets as the launcher resolved them, the credentials as (user, salt, hash) entries, the cookie's password, the whitelists, the four limits (`-rpcthreads`, `-rpcworkqueue`, `-rpcservertimeout`, `-rpcmaxconnections`), the node link (a unix socket path, or a TCP address and the path of the token file), the node's health address, the logging categories that are on; and, since version 2, `log_path`, the path of the launcher's debug log as Core's `getrpcinfo` reports it, which the edge answers with and never opens (`01` TR-074), and `log_ips`, whether `-logips` is on, for the peer in Core's `ThreadRPCServer` line (`01` TR-077); and, since version 3, `util`, whether `rbw-util` runs: the next message is then its `worker_link`, and without it the methods of `rbw-util` do not exist (`01` TR-080). The launcher always sends true |
+| `edge_config` | launcher to edge, once, after the hellos | all the edge is told: the chain, `CLIENT_NAME`, the addresses the launcher bound (since version 12; before, the addresses to bind) and the allowed subnets as the launcher resolved them, the credentials as (user, salt, hash) entries, the cookie's password, the whitelists, the four limits (`-rpcthreads`, `-rpcworkqueue`, `-rpcservertimeout`, `-rpcmaxconnections`), the node link (a unix socket path, or a TCP address and the path of the token file), the node's health address, the logging categories that are on; and, since version 2, `log_path`, the path of the launcher's debug log as Core's `getrpcinfo` reports it, which the edge answers with and never opens (`01` TR-074), and `log_ips`, whether `-logips` is on, for the peer in Core's `ThreadRPCServer` line (`01` TR-077); and, since version 3, `util`, whether `rbw-util` runs: its `worker_link` then follows the `listener`s, and without it the methods of `rbw-util` do not exist (`01` TR-080). The launcher always sends true |
+| `listener` | launcher to edge, with a descriptor, right after `edge_config`, one for each of its addresses in their order (since version 12) | the address the socket that comes with it is bound to and listens on. The launcher bound it (`01` TR-001) and keeps its own copy until the edge has stopped (`07` LA-010), never accepting on it; the edge checks the address and accepts on the socket (SE-023) |
 | `util_config` | launcher to `rbw-util`, once, after the hellos | the chain, how many calls it may run at once (`-rpcthreads`), since version 4 whether Core would have its transaction index (`-txindex`; `01` TR-080), and since version 8 `signer`, whether there is a `-signer`: a third `worker_link` then follows. The command is not in it (`03a` §8.3) |
 | `chain_config` | launcher to `rbw-chain`, once, after the hellos | the chain and the node link, as in `edge_config` |
 | `worker_link` | launcher to child, right after the child's configuration | which child the socket that comes with it leads to: `util` for the edge; `edge` and then `chain` for `rbw-util`; `util` for `rbw-chain`, which takes as many as there are processes that ask, at any time; `wallet` for the edge, each right after its `wallet_started`; `edge` and then `chain` for a wallet process (SE-023); and for `rbw-util` and a wallet process that were told of a signer, last, `launcher` |
@@ -270,7 +280,7 @@ It is 9 since `-rbwallowfs`: the field `allow_fs` of `wallet_config` (`06` §7).
 | `wallet_transaction` | wallet process to launcher, when `-walletnotify` is set | a transaction of the wallet came in or changed: its txid, and the block it is in with its height or none (`07` LA-121). The launcher makes the command and knows the wallet's name |
 | `settings_updated` | launcher to wallet process, after each of the two | whether `settings.json` is as the call wanted it |
 | `log_sync`, `log_synced` | wallet process to launcher and back, before the reply to a call during which the process wrote log lines | a number, which the answer repeats; the launcher answers once the lines written before the question are in `debug.log` (`07` LA-214) |
-| `listeners_bound` | edge to launcher, once | the addresses actually bound, with the kernel's port where 0 was asked; the launcher then writes the cookie file (`07` LA-212). The edge's own warmup is over before it sends this (`01` TR-070), and `node_serving` never comes before it |
+| `listeners_bound` | edge to launcher, once | the addresses it accepts on, those of its `listener`s, with the kernel's port where 0 was asked (since version 12 the launcher bound them; before, the edge did); the launcher then writes the cookie file (`07` LA-212). The edge's own warmup is over before it sends this (`01` TR-070), and `node_serving` never comes before it |
 | `init_error` | child to launcher | start-up failed; the text is Core's message without the `Error: ` prefix; the launcher prints it, shuts down and exits 1 (`07` LA-008, LA-011) |
 | `node_serving` | edge to launcher, each time the node starts to answer | the node answered `getblockchaininfo` on the node link and its `chain` is the launcher's (`07` LA-067). Sent by the edge's probe, which asks once a second while the node does not serve: never before `listeners_bound`; once when the node first answers; and again each time it answers after a connection to it was refused or found no socket (`01` TR-104). Never sent for a node of another chain. Nothing is sent when the node stops answering |
 | `stop_requested` | edge to launcher, at most once | a client called `stop` and its reply is written; the launcher starts its shutdown (`07` LA-009, LA-010). Sent by the worker that answered, after the reply is handed to the connection and so after `stop`'s `wait`; a second `stop` call is answered and not reported again. Core asks for its shutdown before the wait (`01` TR-072) |
@@ -279,7 +289,7 @@ It is 9 since `-rbwallowfs`: the field `allow_fs` of `wallet_config` (`06` §7).
 | `warning` | child to launcher | one line for `debug.log` at warning level; nothing goes to the launcher's stderr (`07` LA-007) |
 | `shutdown` | launcher to child | stop: finish what is in flight and exit 0 |
 
-The channel carries no descriptor but those of `worker_link` and `file_handle` (SE-023).
+The channel carries no descriptor but those of `worker_link`, `file_handle` and `listener` (SE-023).
 
 ## 4. Where real key isolation lives
 
@@ -351,10 +361,10 @@ Partial mitigations, applied where the platform supports them, and described to 
 | Mechanism | `rbw-edge` | `rbw-chain` | `rbw-util` | `rbw-walletd` (each) |
 |---|---|---|---|---|
 | Filesystem (landlock) | read: only the directory holding the node's token file, and only when the node link is TCP (SE-041); nothing else | read: the same directory when the link is TCP; nothing else | nothing | read-write: its own wallet folder, its own directory under `rbw-wallet-state/` (`05` WF-172), `rbw-wallet-copies/` (WF-170); nothing else |
-| System calls (seccomp) | no `execve` | no `execve`, no `listen`/`accept` | no `execve`, no `socket`, no `ptrace`, no `open` | no `execve`, no `socket`, no `ptrace` |
+| System calls (seccomp) | no `execve`, no `bind`/`listen` | no `execve`, no `bind`/`listen`/`accept` | no `execve`, no `socket`, no `ptrace`, no `open` | no `execve`, no `socket`, no `ptrace` |
 | Not dumpable, no core dumps | yes | yes | yes | yes |
 | Locked memory for secrets | n/a | n/a | best effort (`mlock`), with zeroize on drop | best effort (`mlock`), with zeroize on drop |
-| Network | listen addresses and the node link | the node link only | none | none |
+| Network | accepts on the listening sockets the launcher handed it; the node link | the node link only | none | none |
 
 The table is what the code does (as built, 2026-12-08; the locked-memory row, 2026-12-14). `rbw-chain` writes no file:
 what it keeps is in memory (`04` §2a).
@@ -386,15 +396,17 @@ the path rules off (below).
 - `fcntl` `F_SETOWN` and `F_SETOWN_EX`, and `ioctl` `FIOSETOWN` and `SIOCSPGRP`, with which a descriptor would
   signal another process.
 
-`rbw-edge`: the same filter with `execve`/`execveat` instead of the socket calls (it listens and serves; it needs
-them), the same Landlock scope, and a path domain that permits only the node's token file — read access to its
+`rbw-edge`: the same filter with `bind` and `listen` in place of `socket` and `socketpair` (it connects to the node
+and accepts on the sockets it was handed; it needs those two), the same Landlock scope, and a path domain that permits only the node's token file — read access to its
 parent directory, so an atomic replacement (write temp file, rename) stays readable after the node rotates the
 cookie, and only when the node link is TCP (`SE-041`). A token file at the root of the filesystem keeps the
-narrower file rule. Unix links, and everything else on the filesystem, open nothing. It keeps `socket`, `bind`,
-`listen` and `accept4`, which the HTTP server is made of.
+narrower file rule. Unix links, and everything else on the filesystem, open nothing. It keeps `socket`, `connect`,
+`accept` and `accept4`; it gives up `bind` and `listen`, since the launcher binds the RPC server's addresses and
+hands it the listening sockets (`01` TR-001), so that a process taken over through the network cannot open a
+listener of its own on another port.
 
-`rbw-chain`: like `rbw-edge`, and in addition `bind`, `listen`, `accept` and `accept4` are denied — it connects to
-the node and serves questions on descriptors it was handed; it never listens.
+`rbw-chain`: like `rbw-edge`, and in addition `accept` and `accept4` are denied — it connects to the node and serves
+questions on descriptors it was handed; it never listens.
 
 `rbw-util`: like `rbw-edge`, plus `socket`, `socketpair`, `connect`, `open`, `openat`, `openat2`, `creat` — it
 opens no file and connects to nothing; every descriptor it uses is one it was handed. Its path domain permits
@@ -510,7 +522,8 @@ would otherwise fail.
   for inner use only if step S29 takes it, `rusqlite` over a trimmed SQLite build, and the
   containment crates. No cipher crate: `rbw-spkm` has a port of Core's AES. No async runtime.
   `rbw-edge` links three third-party crates as built at step S11 of `docs/m0-plan.md`: `rustix`, for the `poll`
-  call and for the listening socket's own calls, and with it `bitflags` and `linux-raw-sys`. Its list is
+  call and, through `rbw-ipc`, for the descriptors of SE-023 (its listening sockets among them; the launcher makes
+  those), and with it `bitflags` and `linux-raw-sys`. Its list is
   `deps/rbw-edge.allow`, which `tools/check-deps.sh` compares with `cargo tree`. It has no async runtime either,
   no `hyper` and no `tokio`: the approved plan named those two, and decisions D2 and D23 of `docs/m0-plan.md`
   replace them with a port of Core's own server on plain threads. Nothing else without a recorded reason.

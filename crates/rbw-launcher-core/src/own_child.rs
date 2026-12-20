@@ -3,8 +3,8 @@
 //! here; what is said to it in between is the module [`edge`](crate::edge)'s.
 
 use std::io::{self, Read, Write};
-use std::net::Shutdown;
-use std::os::fd::OwnedFd;
+use std::net::{Shutdown, SocketAddr};
+use std::os::fd::{BorrowedFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use rbw_args::ArgsManager;
 use rbw_ipc::{
     CHILD_FRAME_LIMIT, HelloMismatch, Message, MessageReader, RecvError, Role, SendError,
-    write_file_handle, write_message, write_message_now, write_worker_link,
+    write_file_handle, write_listener, write_message, write_message_now, write_worker_link,
 };
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -446,6 +446,18 @@ impl OwnChild {
         link: UnixStream,
     ) -> Result<(), Vec<u8>> {
         let sent = write_worker_link(&self.channel, peer, link);
+        self.delivered(context, sent)
+    }
+
+    /// [`OwnChild::deliver`] of a `listener`: a socket the launcher bound to `addr` and listens on, for the edge to
+    /// accept on (`spec/01-transport.md` TR-001). The launcher's copy stays its own.
+    pub(crate) fn deliver_listener(
+        &mut self,
+        context: &mut StartContext<'_>,
+        addr: SocketAddr,
+        listener: BorrowedFd<'_>,
+    ) -> Result<(), Vec<u8>> {
+        let sent = write_listener(&self.channel, addr, listener);
         self.delivered(context, sent)
     }
 

@@ -5,10 +5,12 @@
 //!
 //! # Bring-up (LA-211)
 //!
-//! 1. The RPC server options ([`rpc_options`]), before anything is started, as Core checks them in
-//!    `AppInitServers` before it loads anything (`core:src/init.cpp:1633-1637`). An error stops the
-//!    start with Core's text; Core's warnings about `-rpcbind` and `-rpcallowip` are logged. Then the wallets the
-//!    start is to open are looked at (LA-201).
+//! 1. The RPC server options ([`rpc_options`]) and the RPC server's listening sockets, before anything is
+//!    started, as Core checks the options and binds in `AppInitServers` before it loads anything
+//!    (`core:src/init.cpp:1633-1637`). The launcher binds each address itself ([`RpcListeners`]) and keeps the
+//!    sockets for the edge (`01` TR-001). An error stops the start with Core's text; Core's lines about
+//!    `-rpcbind`, `-rpcallowip` and each address are logged in Core's order. Then the wallets the start is to open
+//!    are looked at (LA-201).
 //! 2. The node, as [`ManagedNode::start`] does it, up to its health listener (LA-064, LA-067).
 //! 3. `rbw-chain`, `rbw-util` and then the edge, each before the one that asks it. The binaries: `-rbwchainbin`
 //!    and `-rbwutilbin`, else `rbw-chain` and `rbw-util` beside the launcher's own executable; `-rbwedgebin`,
@@ -18,9 +20,11 @@
 //! 4. To each, when it is started: the launcher's `hello`, then the child's, checked for the protocol, the
 //!    role and this build's identity, `rbw_ipc::BUILD_IDENTITY` (LA-210, LA-217).
 //! 5. `chain_config`, with the node's socket; `util_config`; `edge_config`, with the node's socket and health
-//!    address (LA-067). To each a `worker_link` right after it, with its end of a socket pair: the one between
-//!    the edge and `rbw-util`, and the one between that and `rbw-chain` (`06` SE-023). The launcher keeps no
-//!    copy of any end. With `-signer`, `rbw-util` gets one more, whose other end is the launcher's (LA-121).
+//!    address (LA-067) and the addresses bound at step 1. The edge then gets a `listener` for each of them, with
+//!    the socket: the launcher keeps its own copy and never accepts on it (`01` TR-001). To each a `worker_link`
+//!    after that, with its end of a socket pair: the one between the edge and `rbw-util`, and the one between that
+//!    and `rbw-chain` (`06` SE-023). The launcher keeps no copy of any end. With `-signer`, `rbw-util` gets one more,
+//!    whose other end is the launcher's (LA-121).
 //! 6. `listeners_bound` or `init_error` from the edge. On `init_error` its text is the init error (LA-011).
 //! 7. The cookie file (LA-212) and Core's lines about the credentials (`core:src/httprpc.cpp:248-337`).
 //! 8. In the loop below: the wallets of the startup, one after the other, and `warmup_finished` after the last one.
@@ -57,7 +61,9 @@
 //!
 //! # Stopping (LA-010)
 //!
-//! [`Children::stop`]: (2) the edge is sent `shutdown` and waited for, then `rbw-util`, which the calls the
+//! [`Children::stop`]: (2) the edge is sent `shutdown` and waited for, and the launcher's copies of the listening
+//! sockets are closed, so that the port is closed from then on as Core's is after `StopHTTPServer`
+//! (`core:src/httpserver.cpp:1446-1447`); then `rbw-util`, which the calls the
 //! edge still finishes may need, then the wallets, all at once, then `rbw-chain`, which all of those may need. While the
 //! edge stops, the wallet processes are still answered: a call the edge waits for can wait for the launcher. A call of the external
 //! signer goes on while those stop that may wait for it, for [`STOP_GRACE`] at most (`signer.rs`). (4) the node is stopped
@@ -87,6 +93,7 @@ use rbw_ipc::{BUILD_IDENTITY, ChainConfig, Hello, Message, RecvError, Role, Util
 use crate::cookie::WrittenCookie;
 use crate::edge_config::{EdgeSetup, Entropy, HTTP_SERVER_ERROR, RpcOptionsError, rpc_options};
 use crate::files::sys_error_string;
+use crate::listeners::RpcListeners;
 use crate::log::Level;
 use crate::managed::ManagedNode;
 use crate::notify::{Commands, alert_command, block_command};
@@ -124,6 +131,9 @@ pub struct ManagedChildren {
     chain: Option<OwnChild>,
     util: Option<OwnChild>,
     edge: Option<OwnChild>,
+    /// The RPC server's listening sockets: the launcher's copies, held from step 1 until the edge has stopped and
+    /// never accepted on (`01` TR-001).
+    listeners: RpcListeners,
     /// The wallets; `None` with `-disablewallet`.
     wallets: Option<Wallets>,
     cookie: Option<WrittenCookie>,
@@ -192,15 +202,24 @@ impl ManagedChildren {
         Self::default()
     }
 
-    /// Step 1 of the bring-up: the options, Core's lines about them, and the errors with Core's texts.
-    fn options(context: &mut StartContext<'_>) -> Result<EdgeSetup, Vec<u8>> {
+    /// Step 1 of the bring-up: the options, the listening sockets, Core's lines about them, and the errors with
+    /// Core's texts. On an error the sockets bound so far are closed, as Core's are when it exits.
+    fn options(context: &mut StartContext<'_>) -> Result<(EdgeSetup, RpcListeners), Vec<u8>> {
         let entropy = Entropy::draw()?;
-        match rpc_options(context.args, context.chain, context.client_name, &entropy) {
+        let mut listeners = RpcListeners::new();
+        let options = rpc_options(
+            context.args,
+            context.chain,
+            context.client_name,
+            &entropy,
+            &mut listeners,
+        );
+        match options {
             Ok(setup) => {
                 for (level, line) in &setup.bind_log {
                     context.log(*level, line);
                 }
-                Ok(setup)
+                Ok((setup, listeners))
             }
             Err(RpcOptionsError::Init(text)) => Err(text),
             Err(RpcOptionsError::HttpServer { log, shown }) => {
@@ -380,8 +399,11 @@ impl ManagedChildren {
             &mut bring_up,
             Role::Edge,
         )?;
-        // LA-211 (3): the configuration, with the node's place in it.
+        // LA-211 (4): the configuration, with the node's place in it, and the sockets bound at step 1 (TR-001).
         edge.deliver(context, &Message::EdgeConfig(Box::new(config)))?;
+        for (addr, listener) in self.listeners.to_hand() {
+            edge.deliver_listener(context, addr, listener)?;
+        }
         edge.deliver_link(context, Role::Util, edge_end)?;
         edge.configured = true;
         let what = "listeners_bound or init_error";
@@ -625,7 +647,8 @@ impl Children for ManagedChildren {
             context.log(Level::Info, b"Shutdown requested. Exiting.");
             return Ok(());
         }
-        let setup = Self::options(context)?;
+        let (setup, listeners) = Self::options(context)?;
+        self.listeners = listeners;
         // As Core does, before it loads anything (`core:src/init.cpp`, step 5).
         self.wallets = Wallets::verify(context, &setup.config)?;
         let command = context
@@ -654,6 +677,7 @@ impl Children for ManagedChildren {
         // LA-010 (2), LA-207: the edge, and then what its last calls may have needed.
         let Self {
             edge,
+            listeners,
             util,
             wallets,
             chain,
@@ -674,6 +698,9 @@ impl Children for ManagedChildren {
                 }
             })
         });
+        // The edge has closed its copies of the listening sockets; with the launcher's the port is closed, as Core's
+        // is from the end of `StopHTTPServer` on (`core:src/httpserver.cpp:1446-1447`).
+        *listeners = RpcListeners::new();
         if let (Some(broker), Some(wallets)) = (&mut *signer, &mut *wallets) {
             turn_signer(broker, Some(wallets));
         }

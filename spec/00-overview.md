@@ -172,11 +172,11 @@ stay in the contract because Core's own tests and Bitcoin-Qt parity need them; t
 
 | Process | Holds | Never |
 |---|---|---|
-| `rbw-edge` | listening sockets, RPC credentials of clients, a node link for proxied calls, one socket to `rbw-util` and one to each loaded wallet's process | wallet data, descriptors, addresses, keys |
+| `rbw-edge` | the listening sockets the launcher bound for it, RPC credentials of clients, a node link for proxied calls, one socket to `rbw-util` and one to each loaded wallet's process | wallet data, descriptors, addresses, keys |
 | `rbw-chain` | the node link used to follow the chain; a cache of recent blocks, filters and mempool transactions | wallet data, descriptors, scripts, keys. It learns only the outpoints, txids and block ranges wallet processes ask about |
 | `rbw-util` | the parameters of the call in progress, a private key among them when the method takes one; one socket to `rbw-edge` and one to `rbw-chain`, which it asks for blocks and coins | a network socket of any kind; a file; a listening socket; an external command; anything from one call to the next |
 | `rbw-walletd`, one per loaded wallet | that wallet's files, its engine, its key material | a network socket of any kind; a file outside its own wallet folder; a listening socket; an external command |
-| `rbw-launcher` | configuration, child processes, the node's conf file in managed mode, wallet names and paths, `settings.json` | parses the parameters of wallet methods; holds keys |
+| `rbw-launcher` | configuration, child processes, the node's conf file in managed mode, wallet names and paths, `settings.json`, its own copy of each RPC listening socket it bound and handed to `rbw-edge` (`01` TR-001) | parses the parameters of wallet methods; holds keys; accepts on, reads from or waits on a listening socket |
 | `rbw-gui` | RPC credentials, a passphrase in transit | keys; wallet files; a private interface to the wallet |
 
 Why one process per wallet (decided 2026-11-26): Core's wallet can open a wallet at any path, and a single wallet

@@ -5,7 +5,7 @@
 
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -18,7 +18,8 @@ use rbw_edge_core::BUILD_IDENTITY;
 use rbw_http::{ReceivedReply, ReplyError, ReplyParser, ReplyProgress};
 use rbw_ipc::{
     AuthEntry, CHILD_FRAME_LIMIT, Chain, EdgeConfig, Hello, Limits, LogCategory, LogLevel, Message,
-    MessageReader, NodeLink, RecvError, Role, Secret, Subnet, write_message, write_worker_link,
+    MessageReader, NodeLink, RecvError, Role, Secret, Subnet, write_listener, write_message,
+    write_worker_link,
 };
 use rbw_json::Value;
 use rbw_testkit::{Answer, FakeNode, TempDir};
@@ -63,7 +64,8 @@ impl Binary {
 }
 
 /// A configuration with one listener on an IPv4 loopback port of the kernel's choice, four workers,
-/// no idle timeout and the `http` and `rpc` debug lines on.
+/// no idle timeout and the `http` and `rpc` debug lines on. [`Edge::configure`] binds the addresses of
+/// `binds` as the launcher does and hands the sockets over.
 pub fn config() -> EdgeConfig {
     EdgeConfig {
         chain: Chain::Regtest,
@@ -125,6 +127,9 @@ pub struct Edge {
     reader: MessageReader,
     log: Arc<Mutex<Vec<Vec<u8>>>>,
     log_thread: Option<JoinHandle<()>>,
+    /// The listening sockets the test bound and handed over, as the launcher does: its own copies, kept for as
+    /// long as the edge runs (`spec/01-transport.md` TR-001).
+    pub held: Vec<TcpListener>,
 }
 
 impl Edge {
@@ -160,12 +165,13 @@ impl Edge {
             reader,
             log,
             log_thread: Some(log_thread),
+            held: Vec::new(),
         }
     }
 
-    /// Starts the program, exchanges the hellos and sends the configuration. The answer is still to
-    /// be read.
-    pub fn configure(binary: Binary, config: EdgeConfig) -> Self {
+    /// Starts the program, exchanges the hellos and sends the configuration as it is: no `listener`
+    /// follows. The test sends what the edge reads next.
+    pub fn configure_only(binary: Binary, config: EdgeConfig) -> Self {
         let mut edge = Self::spawn(binary);
         edge.send(&Message::Hello(Hello::new(Role::Launcher, BUILD_IDENTITY)));
         match edge.recv() {
@@ -173,6 +179,25 @@ impl Edge {
             other => panic!("no hello from the edge: {other:?}\n{}", edge.log_text()),
         }
         edge.send(&Message::EdgeConfig(Box::new(config)));
+        edge
+    }
+
+    /// Starts the program, exchanges the hellos and sends the configuration, as the launcher does: each
+    /// address of `binds` is bound here, those that cannot be bound are left out, `binds` is what was
+    /// bound, and a `listener` follows the configuration for each, with the socket. The answer is still
+    /// to be read.
+    pub fn configure(binary: Binary, mut config: EdgeConfig) -> Self {
+        let held: Vec<TcpListener> = config
+            .binds
+            .iter()
+            .filter_map(|addr| TcpListener::bind(addr).ok())
+            .collect();
+        config.binds = held.iter().map(|l| l.local_addr().unwrap()).collect();
+        let mut edge = Self::configure_only(binary, config);
+        for listener in &held {
+            edge.send_listener(listener.local_addr().unwrap(), listener);
+        }
+        edge.held = held;
         edge
     }
 
@@ -218,6 +243,11 @@ impl Edge {
     /// Sends a control message as the launcher.
     pub fn send(&self, message: &Message) {
         write_message(self.launcher.as_ref().unwrap(), message).unwrap();
+    }
+
+    /// Hands the edge a listening socket for `addr`, as the launcher, which keeps its copy.
+    pub fn send_listener(&self, addr: SocketAddr, listener: &TcpListener) {
+        write_listener(self.launcher.as_ref().unwrap(), addr, listener.as_fd()).unwrap();
     }
 
     /// Hands the edge its end of a socket pair to `peer`, as the launcher.

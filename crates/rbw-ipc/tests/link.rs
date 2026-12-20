@@ -6,14 +6,15 @@
 use std::fs::File;
 use std::io::{IoSlice, Read, Seek, SeekFrom, Write};
 use std::mem::MaybeUninit;
-use std::net::Shutdown;
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 use rbw_ipc::{
     CHILD_FRAME_LIMIT, DecodeError, FileStage, Hello, LinkReader, MAX_FRAME_LEN, Message,
-    MessageReader, RecvError, Role, write_file_handle, write_message, write_worker_link,
+    MessageReader, RecvError, Role, write_file_handle, write_listener, write_message,
+    write_worker_link,
 };
 use rustix::cmsg_space;
 use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
@@ -354,4 +355,68 @@ fn a_second_descriptor_on_a_file_handle_is_refused() {
     assert!(is_orphan(&kept_a));
     assert!(is_mismatch(child.read_message(PATIENCE)));
     assert!(is_orphan(&kept_b));
+}
+
+/// The edge's listeners, one `listener` each, back to back as the launcher writes them after `edge_config`, more of them
+/// than the reader queues descriptors: each comes with its own socket, which is the launcher's listening socket itself.
+/// The launcher keeps its copy, and a connection to the address waits for whoever accepts; the child's copy accepts it.
+#[test]
+fn listeners_come_each_with_its_socket_and_the_launcher_keeps_its_own() {
+    let (launcher, mut child) = channel();
+    let ours: Vec<TcpListener> = (0..6)
+        .map(|_| TcpListener::bind("127.0.0.1:0").unwrap())
+        .collect();
+    let addrs: Vec<SocketAddr> = ours.iter().map(|l| l.local_addr().unwrap()).collect();
+    write_message(&launcher, &Message::Shutdown).unwrap();
+    for (listener, &addr) in ours.iter().zip(&addrs) {
+        write_listener(&launcher, addr, listener.as_fd()).unwrap();
+    }
+    write_message(&launcher, &Message::NodeServing).unwrap();
+
+    let (first, none) = child.read_message(PATIENCE).unwrap();
+    assert_eq!(first, Message::Shutdown);
+    assert!(none.is_none());
+    for &addr in &addrs {
+        let (message, socket) = child.read_message(PATIENCE).unwrap();
+        assert_eq!(message, Message::Listener { addr });
+        let theirs = TcpListener::from(socket.unwrap());
+        assert_eq!(theirs.local_addr().unwrap(), addr);
+        // The launcher's copy is still open, and the child's accepts what comes.
+        let client = TcpStream::connect(addr).unwrap();
+        let (accepted, peer) = theirs.accept().unwrap();
+        assert_eq!(peer, client.local_addr().unwrap());
+        drop((accepted, client, theirs));
+        // Its own copy closed, the child leaves the socket listening: the launcher holds it.
+        assert!(TcpStream::connect(addr).is_ok(), "{addr}");
+    }
+    let (last, none) = child.read_message(PATIENCE).unwrap();
+    assert_eq!(last, Message::NodeServing);
+    assert!(none.is_none());
+    // The launcher's copies are the last: with them closed nothing listens there.
+    drop(ours);
+    for addr in addrs {
+        assert!(TcpStream::connect(addr).is_err(), "{addr}");
+    }
+}
+
+/// A `listener` without its socket is refused, and so is every message after it; a socket on a message that has none
+/// is refused and closed.
+#[test]
+fn a_listener_without_its_socket_is_refused() {
+    let addr: SocketAddr = "127.0.0.1:8332".parse().unwrap();
+    let (launcher, mut child) = channel();
+    write_message(&launcher, &Message::Listener { addr }).unwrap();
+    write_message(&launcher, &Message::Shutdown).unwrap();
+    assert!(is_mismatch(child.read_message(PATIENCE)));
+    assert!(is_mismatch(child.read_message(PATIENCE)));
+
+    let (launcher, mut child) = channel();
+    let (handed, kept) = pair();
+    let frame = Message::ListenersBound { addrs: vec![addr] }
+        .encode()
+        .unwrap();
+    send_with(&launcher, &frame, &[handed.as_fd()]);
+    drop(handed);
+    assert!(is_mismatch(child.read_message(PATIENCE)));
+    assert!(is_orphan(&kept));
 }

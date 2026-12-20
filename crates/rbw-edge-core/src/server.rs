@@ -19,7 +19,7 @@ use crate::Ctx;
 use crate::allow::{AllowList, to_string_addr_port};
 use crate::client::{Client, WaitFor};
 use crate::dispatch::{Dispatcher, Handlers, reject_request};
-use crate::listen::{bind_all, network_error_string};
+use crate::listen::network_error_string;
 use crate::log::{Category, own_error};
 use crate::pool::lock;
 
@@ -370,29 +370,23 @@ pub(crate) struct Server {
 }
 
 impl Server {
-    /// Port of `InitHTTPServer` (`core:src/httpserver.cpp:1351-1395`), followed by the registration
-    /// of the handlers, which Core does between it and `StartHTTPServer`
-    /// (`core:src/init.cpp:781-789`): `start_http_rpc` registers the JSON-RPC handler, then the
-    /// hooks register theirs. `None` when no address could be bound; Core's error for it is
-    /// logged here. On success the second value is the addresses that are bound, with the kernel's
-    /// port where 0 was asked.
+    /// Port of `InitHTTPServer` (`core:src/httpserver.cpp:1351-1395`) on the listeners the launcher
+    /// bound and handed over, followed by the registration of the handlers, which Core does between it
+    /// and `StartHTTPServer` (`core:src/init.cpp:781-789`): `start_http_rpc` registers the JSON-RPC
+    /// handler, then the hooks register theirs. The bind loop, its lines and its failure are the
+    /// launcher's (`spec/01-transport.md` TR-001). The second value is the listeners' addresses.
     pub(crate) fn init(
         config: &EdgeConfig,
         ctx: &Arc<Ctx>,
+        listeners: Vec<TcpListener>,
         start_http_rpc: impl FnOnce(&mut Handlers),
-    ) -> Option<(Self, Vec<SocketAddr>)> {
+    ) -> (Self, Vec<SocketAddr>) {
         let log = &ctx.log;
         let allow = AllowList::new(&config.allow);
         log.debug(Category::Http, || {
             format!("Allowing HTTP connections from: {}", allow.describe())
         });
 
-        // Bind HTTP server to specified addresses
-        let listeners = bind_all(&config.binds, &config.client_name, log);
-        if listeners.is_empty() {
-            log.error("Unable to bind any endpoint for RPC server");
-            return None;
-        }
         let bound = listeners
             .iter()
             .filter_map(|listener| listener.local_addr().ok())
@@ -438,7 +432,7 @@ impl Server {
             idle: Some(idle),
             thread: None,
         };
-        Some((server, bound))
+        (server, bound)
     }
 
     /// Port of `StartHTTPServer` (`core:src/httpserver.cpp:1397-1403`): the workers, then the socket

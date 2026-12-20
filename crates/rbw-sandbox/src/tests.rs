@@ -96,6 +96,35 @@ fn every_denied_call_is_denied_and_others_pass() {
     }
 }
 
+/// The edge takes its listening sockets from the launcher (`spec/01-transport.md` TR-001): it may not bind or listen,
+/// and it keeps what serving and reaching the node take.
+#[test]
+fn the_edge_neither_binds_nor_listens_and_still_accepts_and_connects() {
+    if AUDIT_ARCH.is_none() {
+        return;
+    }
+    let program = filter(EDGE_DENIED, OWN).expect("a filter");
+    for call in [libc::SYS_bind, libc::SYS_listen, libc::SYS_execve] {
+        assert_eq!(verdict(&program, data(call, [0, 0])), EPERM, "{call}");
+    }
+    for call in [
+        libc::SYS_accept,
+        libc::SYS_accept4,
+        libc::SYS_socket,
+        libc::SYS_connect,
+        libc::SYS_getsockname,
+        libc::SYS_setsockopt,
+        libc::SYS_recvmsg,
+        libc::SYS_ppoll,
+    ] {
+        assert_eq!(
+            verdict(&program, data(call, [0, 0])),
+            libc::SECCOMP_RET_ALLOW,
+            "{call}"
+        );
+    }
+}
+
 #[test]
 fn tgkill_reaches_only_the_process_itself() {
     if AUDIT_ARCH.is_none() {

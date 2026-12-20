@@ -23,10 +23,11 @@ use crate::wire::{self, Fields, Obj, display_value, path_value};
 /// The version of this protocol: the frame, the set of messages and their fields. A change to any of
 /// them raises it. [`Message::Hello`] is the exception: its encoding never changes, so that two builds
 /// can always tell each other apart.
-/// The protocol version. 11 since the launcher opens the paths of `backupwallet`, `exportwatchonlywallet` and
-/// `restorewallet` and hands the wallet process the descriptor (`file_open` and the four after it, the field `file` of
-/// `wallet_start`); a peer that speaks 10 is refused as every other mismatch is.
-pub const PROTOCOL_VERSION: u32 = 11;
+/// The protocol version. 12 since the launcher binds the RPC listeners and hands them to the edge (`listener`, and
+/// [`EdgeConfig::binds`] as the addresses bound); 11 was when the launcher began to open the paths of `backupwallet`,
+/// `exportwatchonlywallet` and `restorewallet` for the wallet process. A peer that speaks 11 is refused as every other
+/// mismatch is.
+pub const PROTOCOL_VERSION: u32 = 12;
 
 /// Which program a process is (`docs/m0-plan.md` section 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -299,8 +300,10 @@ pub struct EdgeConfig {
     /// `CLIENT_NAME`, for the texts Core builds from it: the `stop` reply `<name> stopping`
     /// (LA-009), `Unable to bind to %s on this computer. %s is probably already running.`
     pub client_name: String,
-    /// The addresses to listen on, in order: what Core's `HTTPBindAddresses` yields from `-rpcbind`,
-    /// `-rpcallowip` and `-rpcport` (`spec/01-transport.md` TR-001). Empty with `-server=0`.
+    /// The addresses the launcher bound and listens on, in order, with the kernel's port where 0 was asked: what is
+    /// left of Core's `GetBindAddresses` from `-rpcbind`, `-rpcallowip` and `-rpcport` once the addresses that could
+    /// not be bound are left out (`spec/01-transport.md` TR-001). One [`Message::Listener`] follows this message for
+    /// each, in the same order. Empty with `-server=0`.
     pub binds: Vec<SocketAddr>,
     /// The `-rpcallowip` subnets. Loopback peers are allowed without an entry (TR-002).
     pub allow: Vec<Subnet>,
@@ -424,8 +427,9 @@ pub enum Message {
     /// and closes the channel on a mismatch, so that a launcher never configures a child of another
     /// build and a child never takes configuration from another launcher.
     Hello(Hello),
-    /// **Launcher to edge**, once, right after the hellos. The edge binds its listeners and answers
-    /// with [`Message::ListenersBound`] or [`Message::InitError`].
+    /// **Launcher to edge**, once, right after the hellos. A [`Message::Listener`] follows for each address of
+    /// [`EdgeConfig::binds`], then the [`Message::WorkerLink`] to util; the edge then starts its server and answers
+    /// with [`Message::ListenersBound`], or with [`Message::InitError`] if it cannot.
     EdgeConfig(Box<EdgeConfig>),
     /// **Launcher to util**, once, right after the hellos. The util process serves the calls that
     /// come on its [`Message::WorkerLink`]; it has nothing to answer here.
@@ -442,7 +446,7 @@ pub enum Message {
     /// the launcher hands to `peer` in the same way. Sent with
     /// [`write_worker_link`](crate::write_worker_link) and read with
     /// [`LinkReader`](crate::LinkReader), never without its descriptor. The edge gets the one to
-    /// util right after [`Message::EdgeConfig`] and binds nothing before it has it; util gets the one
+    /// util right after its [`Message::Listener`]s and serves nothing before it has it; util gets the one
     /// to the edge right after [`Message::UtilConfig`], and then the one to chain; chain gets one for
     /// each process that asks it, at any time after [`Message::ChainConfig`]. A wallet process gets the one to chain
     /// and then the one to the edge; the edge gets its end right after [`Message::WalletStarted`]. With `-signer`, util
@@ -456,11 +460,20 @@ pub enum Message {
     /// the replies in progress and exits 0 (`spec/01-transport.md` TR-015); the launcher waits for the
     /// exit. The end of the channel means the same to a child: its launcher is gone.
     Shutdown,
-    /// **Edge to launcher**, once, when at least one listener is bound: the addresses actually bound,
-    /// with the kernel's port where 0 was asked. The launcher then writes the cookie file
+    /// **Launcher to edge**, with a descriptor: a TCP socket the launcher bound to `addr` and listens on, for the edge
+    /// to accept on (`spec/01-transport.md` TR-001). One for each address of [`EdgeConfig::binds`], in that order,
+    /// right after [`Message::EdgeConfig`]. Sent with [`write_listener`](crate::write_listener) and read with
+    /// [`LinkReader`](crate::LinkReader), never without its descriptor. The launcher keeps a copy of each for the run
+    /// and never accepts on it (`spec/06-security.md` SE-023).
+    Listener {
+        /// The address the socket is bound to: the same as its place in [`EdgeConfig::binds`].
+        addr: SocketAddr,
+    },
+    /// **Edge to launcher**, once, when its server runs: the addresses it accepts on, those of its
+    /// [`Message::Listener`]s as the sockets report them. The launcher then writes the cookie file
     /// (`docs/m0-plan.md` D9) and counts the endpoint as up.
     ListenersBound {
-        /// The bound addresses, in the order of [`EdgeConfig::binds`]; a bind that failed is left out.
+        /// The addresses, in the order of [`EdgeConfig::binds`].
         addrs: Vec<SocketAddr>,
     },
     /// **Child to launcher**: start-up failed. The text is Core's message without the `Error: `
@@ -650,7 +663,7 @@ pub enum Message {
 
 impl Message {
     /// The `type` tag of every message, in the order of the variants.
-    pub const TAGS: [&'static str; 33] = [
+    pub const TAGS: [&'static str; 34] = [
         "hello",
         "edge_config",
         "util_config",
@@ -658,6 +671,7 @@ impl Message {
         "wallet_config",
         "worker_link",
         "shutdown",
+        "listener",
         "listeners_bound",
         "init_error",
         "node_serving",
@@ -696,6 +710,7 @@ impl Message {
             Self::WalletConfig(_) => "wallet_config",
             Self::WorkerLink { .. } => "worker_link",
             Self::Shutdown => "shutdown",
+            Self::Listener { .. } => "listener",
             Self::ListenersBound { .. } => "listeners_bound",
             Self::InitError { .. } => "init_error",
             Self::NodeServing => "node_serving",
@@ -817,6 +832,7 @@ impl Message {
             ),
             Self::SettingsUpdated { ok } => obj.flag("ok", *ok),
             Self::LogSync { seq } | Self::LogSynced { seq } => obj.uint("seq", *seq),
+            Self::Listener { addr } => obj.put("addr", display_value(addr)),
             Self::ListenersBound { addrs } => obj.list("addrs", addrs, display_value),
             Self::ChainTip {
                 hash,
@@ -864,6 +880,9 @@ impl Message {
                 peer: f.parsed("peer", Role::parse)?,
             },
             "shutdown" => Self::Shutdown,
+            "listener" => Self::Listener {
+                addr: f.parsed("addr", |text| text.parse().ok())?,
+            },
             "listeners_bound" => Self::ListenersBound {
                 addrs: f.list("addrs", socket_addr)?,
             },

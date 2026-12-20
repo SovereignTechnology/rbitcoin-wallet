@@ -3,19 +3,22 @@
 //! TR-026).
 //!
 //! The edge reads no option. Everything it is told is one `edge_config` message (`rbw_ipc::EdgeConfig`),
-//! and [`rpc_options`] makes it: a pure function of the parsed arguments and of the random bytes it is
-//! handed, with Core's checks, Core's error and warning texts and Core's order. [`EdgeSetup::with_node`]
-//! adds the one thing the options do not say, where the node is; [`edge_config`] is the two together.
-//! They are apart because the launcher checks the options before it starts the node, as Core checks
-//! them before it loads anything, and knows the node's place only once the node is up.
+//! and [`rpc_options`] makes it: a function of the parsed arguments, of the random bytes it is handed
+//! and of the [`Binder`] that binds the RPC server's addresses, with Core's checks, Core's error and
+//! warning texts and Core's order. The binder is the one thing in it that touches the system: the
+//! launcher binds the listeners itself, at the point of Core's start where Core binds its own, and
+//! hands them to the edge (`listeners.rs`). [`EdgeSetup::with_node`] adds the one thing the options do
+//! not say, where the node is; [`edge_config`] is the two together. They are apart because the
+//! launcher checks the options and binds before it starts the node, as Core does both before it loads
+//! anything, and knows the node's place only once the node is up.
 //!
 //! What follows which part of Core:
 //!
 //! * `CheckHostPortOptions` (`core:src/init.cpp:1288-1299`, `:1304-1326`) for `-rpcport` and `-rpcbind`:
 //!   an init error with Core's own text.
-//! * `InitHTTPAllowList`, `GetBindAddresses` and the lookups of `InitHTTPServer`
-//!   (`core:src/httpserver.cpp:90-114`, `:208-239`, `:1351-1394`): the subnets and the addresses,
-//!   resolved here without a name lookup, and the limits.
+//! * `InitHTTPAllowList`, `GetBindAddresses` and the bind loop of `InitHTTPServer`
+//!   (`core:src/httpserver.cpp:90-114`, `:208-239`, `:1351-1394`): the subnets, the addresses,
+//!   resolved without a name lookup and bound through the [`Binder`], and the limits.
 //! * `InitRPCAuthentication` (`core:src/httprpc.cpp:248-337`): the cookie or the `-rpcuser` and
 //!   `-rpcpassword` pair, the `-rpcauth` entries, the whitelists.
 //!
@@ -40,9 +43,10 @@ use rbw_ipc::{
 
 use crate::cookie::{CookieFile, interpret_perm_string};
 use crate::files::sys_error_string;
+use crate::listeners::{Binder, bind_endpoints};
 use crate::log::{Categories, Level, LogConfig};
 use crate::managed::NodeLink;
-use crate::netaddr::{Allowed, lookup_numeric, lookup_subnet};
+use crate::netaddr::{Allowed, lookup_subnet};
 
 /// What Core tells its user when the RPC server cannot be started (`core:src/init.cpp:1635-1636`). The
 /// edge's `init_error` has the same text (LA-211).
@@ -137,13 +141,15 @@ impl From<ArgsError> for RpcOptionsError {
 /// Core's log lines about the options.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EdgeSetup {
-    /// The edge's configuration. Until [`EdgeSetup::with_node`] its node link is an empty path.
+    /// The edge's configuration. Until [`EdgeSetup::with_node`] its node link is an empty path. Its `binds`
+    /// are the addresses the [`Binder`] bound, in order.
     pub config: EdgeConfig,
     /// The cookie file, when a cookie is in use (TR-023): written by the launcher after
     /// `listeners_bound` (LA-212).
     pub cookie_file: Option<CookieFile>,
-    /// Core's lines about `-rpcbind` and `-rpcallowip` (`core:src/httpserver.cpp:222`, `:225`,
-    /// `:1380`), to be logged when the options are read.
+    /// Core's lines about `-rpcbind` and `-rpcallowip` and about each address it binds, in Core's
+    /// order (`core:src/httpserver.cpp:222`, `:225`, `:1367-1380`), to be logged when the options
+    /// are read.
     pub bind_log: Vec<LogLine>,
     /// Core's lines about the credentials (`core:src/httprpc.cpp:269-278`, `:298`), to be logged once
     /// the cookie is written, as Core logs them after its own.
@@ -331,15 +337,15 @@ fn allow_list(args: &ArgsManager) -> Result<Vec<Subnet>, Failure> {
     Ok(allow)
 }
 
-/// The addresses to listen on: `GetBindAddresses` (`core:src/httpserver.cpp:208-239`) and the lookup
-/// of each (`:1368`, `:1380`). Unless `-rpcallowip` and `-rpcbind` are both given the server is on
-/// loopback alone, with Core's warning for the one that was given. No address at all is Core's
-/// failed start (`:1384-1387`).
+/// The addresses to listen on: `GetBindAddresses` (`core:src/httpserver.cpp:208-239`), each a host as
+/// the option gave it and a port. Unless `-rpcallowip` and `-rpcbind` are both given the server is on
+/// loopback alone, with Core's warning for the one that was given. The lookup of each and the bind
+/// are [`bind_endpoints`]'s.
 fn bind_addresses(
     args: &ArgsManager,
     chain: ChainType,
     log: &mut Vec<LogLine>,
-) -> Result<Vec<std::net::SocketAddr>, Failure> {
+) -> Result<Vec<(String, u16)>, Failure> {
     // `static_cast<uint16_t>`: the low sixteen bits.
     let rpc_port = args.get_int_arg_or("-rpcport", i64::from(chain.base_params().rpc_port()))?;
     let http_port = u16::try_from(rpc_port & 0xffff).unwrap_or(0);
@@ -369,22 +375,7 @@ fn bind_addresses(
             endpoints.push((parts.host, parts.port.unwrap_or(http_port)));
         }
     }
-    let mut addresses = Vec::new();
-    for (host, port) in endpoints {
-        match lookup_numeric(&host, port) {
-            Some(address) => addresses.push(address),
-            None => log.push(warning(&format!(
-                "Could not bind RPC on address {host} port {port}: Address lookup failed."
-            ))),
-        }
-    }
-    if addresses.is_empty() {
-        return Err(Failure::Http((
-            Level::Error,
-            b"Unable to bind any endpoint for RPC server".to_vec(),
-        )));
-    }
-    Ok(addresses)
+    Ok(endpoints)
 }
 
 /// One `-rpcauth` value, `<user>:<salt>$<hash>`: split at every colon it must give two fields, and
@@ -518,16 +509,20 @@ fn ipc_chain(chain: ChainType) -> Chain {
 }
 
 /// Everything the RPC server options say (`spec/07-launcher.md` section 3.7), checked as Core checks
-/// them: the edge's configuration but for the node's place, the cookie file to write, and Core's log
-/// lines. `args` are the merged arguments after `-server` was soft-set (`core:src/bitcoind.cpp:186`),
-/// `chain` the selected chain, `client_name` Core's `CLIENT_NAME`. With `-server=0` there is no address,
-/// no credential and no cookie (`core:src/init.cpp:1633-1637`), and of the checks only the ports'
-/// remain, as in Core.
+/// them, and the addresses bound as Core binds them: the edge's configuration but for the node's
+/// place, the cookie file to write, and Core's log lines. `args` are the merged arguments after
+/// `-server` was soft-set (`core:src/bitcoind.cpp:186`), `chain` the selected chain, `client_name`
+/// Core's `CLIENT_NAME`. `binder` binds each address between Core's checks of the allow list and of
+/// the credentials, where `InitHTTPServer` does (`core:src/init.cpp:781-787`), and holds what it
+/// bound; on an error the caller drops it, which closes them. With `-server=0` there is no address,
+/// no credential and no cookie (`core:src/init.cpp:1633-1637`), nothing is bound, and of the checks
+/// only the ports' remain, as in Core.
 pub fn rpc_options(
     args: &ArgsManager,
     chain: ChainType,
     client_name: &str,
     entropy: &Entropy,
+    binder: &mut dyn Binder,
 ) -> Result<EdgeSetup, RpcOptionsError> {
     let mut setup = EdgeSetup {
         config: EdgeConfig {
@@ -562,7 +557,9 @@ pub fn rpc_options(
             return Ok(());
         }
         setup.config.allow = allow_list(args)?;
-        setup.config.binds = bind_addresses(args, chain, &mut setup.bind_log)?;
+        let endpoints = bind_addresses(args, chain, &mut setup.bind_log)?;
+        setup.config.binds = bind_endpoints(&endpoints, client_name, binder, &mut setup.bind_log)
+            .map_err(Failure::Http)?;
         authentication(args, entropy, &mut setup)
     })();
     let reason = match built {
@@ -581,13 +578,14 @@ pub fn rpc_options(
 }
 
 /// The edge's whole configuration: [`rpc_options`] with the node's place ([`EdgeSetup::with_node`]). A
-/// pure function of the parsed arguments and of two inputs, the random bytes and the node link.
+/// function of the parsed arguments and of three inputs, the random bytes, the binder and the node link.
 pub fn edge_config(
     args: &ArgsManager,
     chain: ChainType,
     client_name: &str,
     entropy: &Entropy,
+    binder: &mut dyn Binder,
     link: &NodeLink,
 ) -> Result<EdgeSetup, RpcOptionsError> {
-    Ok(rpc_options(args, chain, client_name, entropy)?.with_node(link))
+    Ok(rpc_options(args, chain, client_name, entropy, binder)?.with_node(link))
 }

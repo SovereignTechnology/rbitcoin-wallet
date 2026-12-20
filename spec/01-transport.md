@@ -39,32 +39,42 @@ lifecycle requests (`createwallet`, `loadwallet`, `unloadwallet`, `restorewallet
 
 ## 1. HTTP layer
 
-- **TR-001 Binding.** The edge MUST bind as Core does. With `-rpcallowip` or `-rpcbind` unset it binds `::1`
+- **TR-001 Binding.** The RPC server MUST bind as Core does. With `-rpcallowip` or `-rpcbind` unset it binds `::1`
   and `127.0.0.1` on the RPC port; with both set it binds each `-rpcbind` host[:port]
   (`core:src/httpserver.cpp:208-239`). Default ports: main 8332, testnet3 18332, testnet4 48332, signet 38332,
   regtest 18443 (`core:src/chainparamsbase.cpp:40-55`). The node uses the same default ports
-  (`rbitcoin:docs/rpc.md:58`); `07` gives the edge Core's port. The work is split in two, because the edge is
-  given addresses and subnets that are already resolved (`06` §3.1, `edge_config`). The launcher works out the
-  list (Core's `GetBindAddresses`), resolves each host without a name lookup as Core does
-  (`core:src/httpserver.cpp:1368`), and MUST itself log, verbatim, what concerns the options: `Option -rpcallowip
-  was specified without -rpcbind; this doesn't usually make sense` and `Option -rpcbind was ignored because
-  -rpcallowip was not specified, refusing to allow everyone to connect` (`core:src/httpserver.cpp:222`, `:225`),
-  the bad-port error of a `-rpcbind` value (`:231-233`), and `Could not bind RPC on address %s port %i: Address
-  lookup failed.` for a host that does not resolve (`:1380`). An invalid `-rpcallowip` is the launcher's too
-  (TR-002). The edge MUST, for each address in the order given, log `Binding RPC on address %s port %i` (`:1367`;
-  Core prints the option's host text there, the edge the resolved address); log `The RPC server is not safe to
+  (`rbitcoin:docs/rpc.md:58`); `07` gives the RPC server Core's port. The launcher binds, and the edge accepts.
+  The launcher is the process clients and Core's tests know as `bitcoind`: `rpc_bind.py` looks for the server's
+  listening sockets among the descriptors of that process
+  (`core:test/functional/test_framework/netutil.py:97-107`), and Core binds before it loads anything
+  (`core:src/init.cpp:781-787`, before step 5). So the launcher works out the list (Core's `GetBindAddresses`),
+  binds it in Core's place of the start (`07` LA-211 (1)), logs every line about it, and hands each listening
+  socket to the edge with a `listener` message (`06` SE-023). It MUST log, verbatim and in Core's order: `Option
+  -rpcallowip was specified without -rpcbind; this doesn't usually make sense` and `Option -rpcbind was ignored
+  because -rpcallowip was not specified, refusing to allow everyone to connect` (`core:src/httpserver.cpp:222`,
+  `:225`); then for each address in the order of the list `Binding RPC on address %s port %i` with the host as the
+  option gave it (`:1367`), followed by `Could not bind RPC on address %s port %i: Address lookup failed.` for a
+  host that does not resolve without a name lookup (`:1368`, `:1380`), or else by `The RPC server is not safe to
   expose to untrusted networks such as the public internet` when, and only when, the address is `0.0.0.0` or `::`
-  (Core's `IsBindAny`, `:1370-1372`; `core:src/netaddress.cpp:303-309`), not for every address off loopback; and
-  bind a non-blocking TCP socket with `SO_REUSEADDR`, with `IPV6_V6ONLY` on an IPv6 address and with the backlog
-  `SOMAXCONN` (`core:src/httpserver.cpp:738`, `:750`, `:785`). An address that cannot be bound is a warning,
-  `Binding RPC on address %s failed: %s` (`:1375`), whose reason is Core's: `Unable to bind to %s on this
-  computer. %s is probably already running.` for a busy port, with `CLIENT_NAME` (`:774`), and `Unable to bind to
-  %s on this computer (bind returned error %s)` otherwise (`:778`). Start-up fails only when no address at all is
-  bound (`:1373-1387`). The edge then logs `Unable to bind any endpoint for RPC server` at error level (`:1385`)
-  and answers `init_error`; what Core's user sees on stderr is not that line but `Error: Unable to start HTTP
-  server. See debug log for details.` (`core:src/init.cpp:1635-1636`), so that sentence, without the prefix, is
-  the text of the edge's `init_error` (`07` LA-211). With `-server=0` the launcher names no address and the edge
-  serves nothing (`core:src/init.cpp:1633-1637`).
+  (Core's `IsBindAny`, `:1370-1372`; `core:src/netaddress.cpp:303-309`), not for every address off loopback, and,
+  if the bind fails, `Binding RPC on address %s failed: %s` (`core:src/httpserver.cpp:1375`). The bad-port error
+  of a `-rpcbind` value is an init error before any of this (`:231-233`; `core:src/init.cpp:1288-1326`), and an
+  invalid `-rpcallowip` is the launcher's too (TR-002). Each socket is a non-blocking TCP socket with
+  `TCP_NODELAY` and `SO_REUSEADDR`, with `IPV6_V6ONLY` on an IPv6 address and with the backlog `SOMAXCONN`
+  (`core:src/httpserver.cpp:738`, `:750`, `:785`; `core:src/netbase.cpp:522-575`); a failure to set one of these
+  options is not an error, as in Core, which logs it at debug level, and the launcher, which has no debug lines,
+  says nothing. The reason of a failed bind is Core's: `Unable to bind to %s on this computer. %s is probably
+  already running.` for a busy port, with `CLIENT_NAME` (`core:src/httpserver.cpp:774`), and `Unable to bind to %s
+  on this computer (bind returned error %s)` otherwise (`:778`). Start-up fails only when no address at all is
+  bound (`:1373-1387`): the launcher logs `Unable to bind any endpoint for RPC server` at error level (`:1385`),
+  and what Core's user sees on stderr is `Error: Unable to start HTTP server. See debug log for details.`
+  (`core:src/init.cpp:1635-1636`; `07` LA-008, LA-011, LA-211). Nothing has been started then. The launcher keeps
+  its own copy of each listening socket until the edge has stopped (`07` LA-010), and never accepts on it, reads
+  from it or waits on it; the port is therefore held, and connections wait in the backlog, from the bind until the
+  edge accepts them, as Core's do between its bind and `StartHTTPServer`. The edge never binds or listens: its
+  seccomp filter denies both (`06` §7). It checks that each socket it is handed is bound to the address its
+  message names, and accepts on it. With `-server=0` nothing is bound and the edge serves nothing
+  (`core:src/init.cpp:1633-1637`).
   Verified by: `rpc_bind.py`; `interface_http.py` (`check_socket_exclusivity`).
 - **TR-002 Peer filter.** Peers in `127.0.0.0/8`, `::1`, and each `-rpcallowip` subnet are allowed
   (`core:src/httpserver.cpp:90-114`, `:97-98`). An invalid subnet is the init error `Invalid -rpcallowip subnet
@@ -661,9 +671,10 @@ HTTP statuses Core uses: 200, 204, 400, 401, 403, 404, 405, 413, 500, 503 (`core
 
 ## 5. Warmup, shutdown and control methods
 
-- **TR-070 Edge warmup.** The edge binds before loading anything, as Core binds before init loads
-  (`core:src/init.cpp:1630-1636`), and stays in warmup until `rbw-walletd` reports the startup wallets
-  (`-wallet`, `settings.json`) verified and loaded and, when the node is serving, attached at its tip; then
+- **TR-070 Edge warmup.** The RPC server is bound before anything loads, as Core binds before init loads
+  (`core:src/init.cpp:1630-1636`; the launcher binds, TR-001), and the edge stays in warmup until `rbw-walletd`
+  reports the startup wallets (`-wallet`, `settings.json`) verified and loaded and, when the node is serving,
+  attached at its tip; then
   warmup ends for good (`core:src/init.cpp:2405-2411`). When the node is not serving, warmup ends after the
   files load and TR-071 covers the rest (Core has no such state). Status strings during warmup are Core's, in
   its order: `RPC server started` (`core:src/rpc/server.cpp:45`), `Verifying wallet(s)…`

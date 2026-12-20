@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 use std::io::{self, IoSlice, IoSliceMut, Write};
 use std::mem::MaybeUninit;
+use std::net::SocketAddr;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
@@ -37,6 +38,17 @@ pub fn write_worker_link(
 /// (`spec/06-security.md` SE-053). As [`write_worker_link`]: the caller's copy of `file` is closed when this returns.
 pub fn write_file_handle(stream: &UnixStream, id: u64, file: OwnedFd) -> Result<(), SendError> {
     write_with(stream, &Message::FileHandle { id }, file.as_fd())
+}
+
+/// Writes [`Message::Listener`] for `addr` with `listener`, a socket the launcher bound to `addr` and listens on, as its
+/// descriptor (`spec/01-transport.md` TR-001). Unlike the two above, the caller keeps its copy: the edge gets one of
+/// the same socket, and the launcher holds its own for the run, never to accept on it.
+pub fn write_listener(
+    stream: &UnixStream,
+    addr: SocketAddr,
+    listener: BorrowedFd<'_>,
+) -> Result<(), SendError> {
+    write_with(stream, &Message::Listener { addr }, listener)
 }
 
 /// Writes `message` with `descriptor` attached to its first bytes.
@@ -95,8 +107,9 @@ impl LinkReader {
         }
     }
 
-    /// Reads one message, with the descriptor it came with if it is a [`Message::WorkerLink`] (a socket) or a
-    /// [`Message::FileHandle`] (a file), and with none if it is another. The rules of
+    /// Reads one message, with the descriptor it came with if it is a [`Message::WorkerLink`] (a socket), a
+    /// [`Message::FileHandle`] (a file) or a [`Message::Listener`] (a listening socket), and with none if it is
+    /// another. The rules of
     /// [`MessageReader::read_message`](crate::MessageReader::read_message) hold for `timeout`.
     pub fn read_message(
         &mut self,
@@ -122,7 +135,7 @@ impl LinkReader {
             receive(stream, chunk, waiting)
         })?;
         let descriptor = match message {
-            Message::WorkerLink { .. } | Message::FileHandle { .. } => {
+            Message::WorkerLink { .. } | Message::FileHandle { .. } | Message::Listener { .. } => {
                 Some(self.waiting.pop_front().ok_or(RecvError::Descriptor)?)
             }
             _ => None,

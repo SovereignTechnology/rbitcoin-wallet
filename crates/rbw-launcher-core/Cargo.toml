@@ -21,6 +21,8 @@ rbw-json.workspace = true
 rbw-signerlink.workspace = true
 rbw-walletdir.workspace = true
 # `rand`: the getrandom(2) system call for the cookie's password and the salt, as Core's GetOSRand reads it. `event`:
-# poll(2), to wait for all control channels at once.
-rustix = { workspace = true, features = ["event", "fs", "process", "rand"] }
+# poll(2), to wait for all control channels at once. `net`: the RPC server's listening sockets (spec/01 TR-001): socket,
+# the options Core sets before bind (IPV6_V6ONLY), bind and listen as separate calls, which
+# `std::net::TcpListener::bind` does in one with no way in between.
+rustix = { workspace = true, features = ["event", "fs", "net", "process", "rand"] }
 signal-hook.workspace = true

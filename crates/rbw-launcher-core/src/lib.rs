@@ -16,9 +16,10 @@
 //!   ([`NodeKeyTable`]), its conf file, its start, its supervision, the signals and the shutdown order
 //!   (`spec/07-launcher.md` sections 1 and 4).
 //! * The RPC front ([`ManagedChildren`], the product's [`Children`]; step S14): the edge's configuration
-//!   from Core's RPC server options ([`rpc_options`]), the edge's start over its control channel, the
-//!   cookie file ([`CookieFile`]) and the order of the shutdown (`spec/07-launcher.md` sections 3.7 and
-//!   10b).
+//!   from Core's RPC server options ([`rpc_options`]), the RPC server's listening sockets, which the
+//!   launcher binds and hands to the edge ([`RpcListeners`]), the edge's start over its control channel,
+//!   the cookie file ([`CookieFile`]) and the order of the shutdown (`spec/07-launcher.md` sections 3.7
+//!   and 10b).
 //! * [`Hooks`]: what differs between the product and the conformance build.
 //!
 //! Doc comments cite Bitcoin Core v32.1 as `core:<path>:<line>` and the specification by requirement id.
@@ -43,6 +44,7 @@ mod handoff;
 mod health;
 mod hooks;
 mod interaction;
+mod listeners;
 mod log;
 mod managed;
 mod mappings;
@@ -77,6 +79,7 @@ pub use files::{DirLock, LockError, PidFile, lock_directory, sys_error_string};
 pub use health::{FileId, HEALTH_TIMEOUT, file_id, is_alive, progress, read_listener_addr};
 pub use hooks::{Hooks, ProductHooks, Timestamp};
 pub use interaction::init_parameter_interaction;
+pub use listeners::{Binder, RpcListeners};
 pub use log::{
     Categories, Entry, LOG_CATEGORIES, Level, LogConfig, SourceLoc, format_entry, shrink_debug_file,
 };

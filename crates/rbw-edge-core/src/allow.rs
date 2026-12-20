@@ -168,11 +168,6 @@ pub(crate) fn to_string_addr_port(addr: SocketAddr) -> String {
     }
 }
 
-/// Core's `CNetAddr::IsBindAny` (`core:src/netaddress.cpp:303-309`): `0.0.0.0` or `::`.
-pub(crate) fn is_bind_any(ip: IpAddr) -> bool {
-    ip.is_unspecified()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -305,7 +300,5 @@ mod tests {
             "[2001:db8::8:800:200c:417a]:1"
         );
         assert_eq!(text("[::ffff:1.2.3.4]:80"), "1.2.3.4:80");
-        assert!(is_bind_any(ip("0.0.0.0")) && is_bind_any(ip("::")));
-        assert!(!is_bind_any(ip("127.0.0.1")) && !is_bind_any(ip("::1")));
     }
 }

@@ -179,7 +179,9 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
   `test/functional/feature_shutdown.py`, `test/functional/interface_rpc.py`, the edge's spawn tests (the reply,
   then `stop_requested` on the launcher's end, once).
 - **LA-010** Shutdown MUST run in this order: (1) run every `-shutdownnotify` command concurrently and wait for all of them;
-  (2) the edge stops accepting and finishes or fails requests in flight, and then `rbw-util` is stopped, which
+  (2) the edge stops accepting and finishes or fails requests in flight, and once it has exited the launcher closes
+  its own copies of the RPC server's listening sockets (`01` TR-001), so that the port is closed from then on, as
+  Core's is at the end of `StopHTTPServer` (`core:src/httpserver.cpp:1446-1447`); then `rbw-util` is stopped, which
   those requests may still need, and after it `rbw-chain`, which `rbw-util` may; (3) `rbw-walletd` flushes and closes
   every wallet, and only then, when there is one, is `rbw-chain` stopped; (4) managed mode only: the node is stopped per LA-069; (5) the launcher deletes the cookie file, if
   it wrote one (LA-212); (6) the pid file is removed and the locks released. The launcher MUST keep the shape
@@ -1288,7 +1290,8 @@ and the table of messages. Here: what the launcher does with it, and in which or
   and only once the node is up. Each of the first two: the socket pair, the process, the two hellos, its
   configuration, and a `worker_link` with one end of each pair the launcher makes for it and another child (`06`
   SE-023): `rbw-chain` and `rbw-util` have one, `rbw-util` and the edge the other. The edge gets its end right after
-  its `edge_config` and binds nothing before it has it, so that a client never finds the edge without its helper.
+  its `edge_config` and its `listener`s (LA-211) and accepts nothing before it has it, so that a client never finds
+  the edge without its helper.
   From its hello on the launcher watches each as it watches the edge; nothing but a `warning` has a place on the
   channel of `rbw-util`, and on that of `rbw-chain` nothing but that, `chain_tip` and `chain_warning`. Before the
   edge serves, the launcher does not read what `rbw-chain` reports; it runs the commands for it afterwards, in order.
@@ -1300,21 +1303,27 @@ and the table of messages. Here: what the launcher does with it, and in which or
   *Verified by:* the launcher's spawn tests (a binary that is missing, that quits, that is another of our own; one
   that dies while it serves; a launcher that is killed).
 - **LA-211** The edge is brought up in this order (`node_serving` comes only after `listeners_bound`, and again
-  each time the node starts to serve: LA-067): (1) the health address is known: in managed mode the node
-  has been started and its `run/health.addr` has appeared (LA-064, LA-067), in sidecar mode it is
-  `-rbwnodehealth` if that is given (§2.4); (2) the socket pair, the edge, the two hellos (LA-209, LA-210); (3)
-  `edge_config`, in which the bind addresses and the `-rpcallowip` subnets are already resolved: the launcher
-  itself writes Core's warnings and errors about those options (`01` TR-001, TR-002); (4) the launcher waits for
-  `listeners_bound` or `init_error`. On `listeners_bound` it writes the cookie (LA-212). On `init_error` it
-  prints `Error: <text>` on stderr, logs it, shuts down per LA-010 and exits 1 (LA-008, LA-011); the edge exits
-  as soon as it has sent it, so the launcher MUST read what is left in the channel before it takes the exit for an
-  unexpected one; the edge's text
-  is the one Core shows its user, `Unable to start HTTP server. See debug log for details.`, and the reason is in
-  the edge's log lines (`01` TR-001). Afterwards `node_serving` is logged (LA-067). With wallets the edge's warmup ends
+  each time the node starts to serve: LA-067): (1) before anything is started, where Core's `AppInitServers`
+  runs (`core:src/init.cpp:781-787`, before the wallets are looked at, LA-201, and before the node is started),
+  the launcher reads the RPC server options, resolves the `-rpcallowip` subnets and binds the RPC server's
+  addresses itself, with all of Core's lines about them in Core's order (`01` TR-001, TR-002). When no address
+  can be bound it logs Core's error line, prints `Error: Unable to start HTTP server. See debug log for details.`
+  on stderr and exits 1 with nothing started (LA-008, LA-011). The listening sockets are its own from then on,
+  until the edge has stopped (LA-010); it never accepts on them. (2) The health address is known: in managed
+  mode the node has been started and its `run/health.addr` has appeared (LA-064, LA-067), in sidecar mode it is
+  `-rbwnodehealth` if that is given (§2.4); (3) the socket pair, the edge, the two hellos (LA-209, LA-210); (4)
+  `edge_config`, in which the addresses bound and the `-rpcallowip` subnets are already resolved, then one
+  `listener` for each of those addresses, in their order, with the socket (`06` SE-023), then the edge's
+  `worker_link` (LA-218); (5) the launcher waits for `listeners_bound` or `init_error`. On `listeners_bound` it
+  writes the cookie (LA-212). On `init_error` it prints `Error: <text>` on stderr, logs it, shuts down per LA-010
+  and exits 1 (LA-008, LA-011); the edge exits as soon as it has sent it, so the launcher MUST read what is left
+  in the channel before it takes the exit for an unexpected one; the edge's text is the one Core shows its user,
+  `Unable to start HTTP server. See debug log for details.`, which it sends only when it cannot start a thread
+  of its server. Afterwards `node_serving` is logged (LA-067). With wallets the edge's warmup ends
   when the launcher, after the last startup wallet is open, sends `warmup_finished` (LA-201) and the edge answers
-  `warmup_ended` (`06` §3.1); without wallets it ends at step 6. The edge has ended its warmup before it writes that
+  `warmup_ended` (`06` §3.1); without wallets it ends at step (5). The edge has ended its warmup before it writes that
   answer, so the launcher MUST NOT run `-startupnotify` or log Core's `init message: Done loading`
-  (`core:src/init.cpp:2409-2411`) before that answer (or step 6 without wallets), and MUST NOT log the line before
+  (`core:src/init.cpp:2409-2411`) before that answer (or step (5) without wallets), and MUST NOT log the line before
   the first `node_serving`: a client that waits for the line calls at once
   (`core:test/functional/rpc_users.py:125-132`, which met `-28` in the first lab run). `-startupnotify` runs at the end
   of the warmup, whether or not the node serves (`core:src/init.cpp:2414-2420`). `stop_requested` starts

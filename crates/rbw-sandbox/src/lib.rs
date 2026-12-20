@@ -616,11 +616,15 @@ pub fn confine_wallet_process(rules: Option<&[PathRule<'_>]>) -> io::Result<Conf
     })
 }
 
-/// What the edge gives up: like the wallet, but it keeps `socket`/`socketpair` (it listens) and opens nothing
-/// but the node's token file, which the rule lets it read.
+/// What the edge gives up: like the wallet, but it keeps `socket`/`socketpair` and `connect` (it reaches the node) and
+/// `accept`/`accept4` (it serves), and opens nothing but the node's token file, which the rule lets it read. It never
+/// binds or listens: the launcher binds the RPC server's addresses and hands it the listening sockets
+/// (`spec/01-transport.md` TR-001).
 pub const EDGE_DENIED: &[Syscall] = &[
     deny("execve", libc::SYS_execve),
     deny("execveat", libc::SYS_execveat),
+    deny("bind", libc::SYS_bind),
+    deny("listen", libc::SYS_listen),
     deny("ptrace", libc::SYS_ptrace),
     deny("process_vm_readv", libc::SYS_process_vm_readv),
     deny("process_vm_writev", libc::SYS_process_vm_writev),
@@ -681,8 +685,8 @@ fn token_rule(token_file: &Path) -> Option<PathRule<'_>> {
     }
 }
 
-/// The edge's confinement: no exec, no other process, and read access to the directory holding the node's
-/// token file when there is one (TCP links only); nothing else of the filesystem.
+/// The edge's confinement: no exec, no bind or listen, no other process, and read access to the directory holding the
+/// node's token file when there is one (TCP links only); nothing else of the filesystem.
 pub fn confine_edge(token_file: Option<&Path>) -> io::Result<Confinement> {
     if !single_threaded()? {
         return Err(io::Error::other("the process has more than one thread"));
@@ -699,8 +703,8 @@ pub fn confine_edge(token_file: Option<&Path>) -> io::Result<Confinement> {
     })
 }
 
-/// The chain's filter: [`EDGE_DENIED`] and, in addition, the calls a listener needs. It connects to the node and
-/// serves questions on descriptors it was handed; it never binds, listens or accepts.
+/// The chain's filter: [`EDGE_DENIED`] and, in addition, `accept` and `accept4`. It connects to the node and serves
+/// questions on descriptors it was handed; it never binds, listens or accepts.
 pub const CHAIN_DENIED: &[Syscall] = &[
     deny("execve", libc::SYS_execve),
     deny("execveat", libc::SYS_execveat),

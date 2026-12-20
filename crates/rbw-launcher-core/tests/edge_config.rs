@@ -1,6 +1,7 @@
-//! The edge's configuration from Core's RPC server options, as a pure function (step S14 of
-//! `docs/m0-plan.md`; `spec/07-launcher.md` section 3.7, LA-211, LA-212; `spec/01-transport.md` TR-001,
-//! TR-002, TR-020 to TR-026). Where a case mirrors one of Core's tests, the comment names it.
+//! The edge's configuration from Core's RPC server options, as a function of the options with a
+//! stand-in for the bind (step S14 of `docs/m0-plan.md`; `spec/07-launcher.md` section 3.7, LA-211,
+//! LA-212; `spec/01-transport.md` TR-001, TR-002, TR-020 to TR-026). Where a case mirrors one of Core's
+//! tests, the comment names it.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -12,8 +13,8 @@ use rbw_args::{ArgsManager, ChainType};
 use rbw_coreutil::hex_str;
 use rbw_ipc::{AuthEntry, Chain, Limits, LogCategory, LogLevel, NodeLink, Secret, Subnet};
 use rbw_launcher_core::{
-    EdgeSetup, Entropy, Level, RpcOptionsError, check_parameter_interaction, edge_config,
-    register_launcher_options, register_options, rpc_options,
+    Binder, EdgeSetup, Entropy, Level, RpcListeners, RpcOptionsError, check_parameter_interaction,
+    edge_config, register_launcher_options, register_options, rpc_options,
 };
 
 const CLIENT: &str = "rbitcoin-wallet";
@@ -36,8 +37,43 @@ fn args(argv: &[&str]) -> ArgsManager {
     args
 }
 
+/// A binder that binds nothing: each address it is asked for counts as bound, unless it is one of
+/// those it refuses, with the reason `taken`. It keeps the addresses it was asked for, in order.
+#[derive(Default)]
+struct Pretend {
+    refuse: Vec<SocketAddr>,
+    asked: Vec<SocketAddr>,
+}
+
+impl Binder for Pretend {
+    fn bind(&mut self, to: SocketAddr, client_name: &str) -> Result<SocketAddr, Vec<u8>> {
+        assert_eq!(client_name, CLIENT);
+        self.asked.push(to);
+        if self.refuse.contains(&to) {
+            Err(b"taken".to_vec())
+        } else {
+            Ok(to)
+        }
+    }
+}
+
 fn options(argv: &[&str]) -> Result<EdgeSetup, RpcOptionsError> {
-    rpc_options(&args(argv), ChainType::Regtest, CLIENT, &ENTROPY)
+    rpc_options(
+        &args(argv),
+        ChainType::Regtest,
+        CLIENT,
+        &ENTROPY,
+        &mut Pretend::default(),
+    )
+}
+
+/// Core's line for each endpoint it binds (`core:src/httpserver.cpp:1367`): the host as the option
+/// gave it.
+fn binding(host: &str, port: u16) -> (Level, String) {
+    (
+        Level::Info,
+        format!("Binding RPC on address {host} port {port}"),
+    )
 }
 
 fn ok(argv: &[&str]) -> EdgeSetup {
@@ -121,7 +157,10 @@ fn the_defaults_are_cores() {
     assert_eq!(cookie.path, PathBuf::from("/regtest/.cookie"));
     assert_eq!(cookie.tmp, PathBuf::from("/regtest/.cookie.tmp"));
     assert_eq!(cookie.mode, None);
-    assert!(setup.bind_log.is_empty());
+    assert_eq!(
+        lines(&setup.bind_log),
+        [binding("::1", 18443), binding("127.0.0.1", 18443)]
+    );
     assert_eq!(
         lines(&setup.auth_log),
         [(
@@ -136,7 +175,8 @@ fn the_defaults_are_cores() {
         (ChainType::Testnet4, 48332),
         (ChainType::Signet, 38332),
     ] {
-        let setup = rpc_options(&args(&[]), chain, CLIENT, &ENTROPY).unwrap();
+        let setup =
+            rpc_options(&args(&[]), chain, CLIENT, &ENTROPY, &mut Pretend::default()).unwrap();
         assert_eq!(
             setup.config.binds[1],
             SocketAddr::from(([127, 0, 0, 1], port))
@@ -151,7 +191,16 @@ fn the_node_link_is_the_managed_nodes_socket_and_health_address() {
         rpc_socket: PathBuf::from("/data/regtest/rbitcoin/rpc.sock"),
         health: addr("127.0.0.1:40111"),
     };
-    let setup = edge_config(&args(&[]), ChainType::Regtest, CLIENT, &ENTROPY, &link).unwrap();
+    let mut binder = Pretend::default();
+    let setup = edge_config(
+        &args(&[]),
+        ChainType::Regtest,
+        CLIENT,
+        &ENTROPY,
+        &mut binder,
+        &link,
+    )
+    .unwrap();
     assert_eq!(
         setup.config.node,
         NodeLink::Unix {
@@ -161,16 +210,27 @@ fn the_node_link_is_the_managed_nodes_socket_and_health_address() {
     assert_eq!(setup.config.node_health, Some(addr("127.0.0.1:40111")));
 }
 
-/// `-server=0`: no address, no credential, no cookie (`core:src/init.cpp:1633-1637`); the port checks
-/// still apply (`:1600`).
+/// `-server=0`: no address, nothing bound, no credential, no cookie (`core:src/init.cpp:1633-1637`);
+/// the port checks still apply (`:1600`).
 #[test]
 fn without_server_there_is_nothing_to_listen_on() {
-    let setup = ok(&[
+    let mut binder = Pretend::default();
+    let argv = [
         "-server=0",
         "-rpcallowip=bad",
         "-rpcauth=bad",
         "-rpcpassword=x",
-    ]);
+    ];
+    let setup = rpc_options(
+        &args(&argv),
+        ChainType::Regtest,
+        CLIENT,
+        &ENTROPY,
+        &mut binder,
+    )
+    .unwrap();
+    assert!(binder.asked.is_empty());
+    assert!(setup.bind_log.is_empty());
     assert!(setup.config.binds.is_empty());
     assert!(setup.config.auth.is_empty());
     assert!(setup.config.cookie.is_none());
@@ -242,11 +302,15 @@ fn rpcbind_counts_only_with_rpcallowip() {
     );
     assert_eq!(
         lines(&setup.bind_log),
-        [(
-            Level::Warning,
-            "Option -rpcallowip was specified without -rpcbind; this doesn't usually make sense"
-                .to_owned()
-        )]
+        [
+            (
+                Level::Warning,
+                "Option -rpcallowip was specified without -rpcbind; this doesn't usually make sense"
+                    .to_owned()
+            ),
+            binding("::1", 18443),
+            binding("127.0.0.1", 18443),
+        ]
     );
     // The subnet is kept: it allows nobody the loopback listener would not.
     assert_eq!(
@@ -264,10 +328,14 @@ fn rpcbind_counts_only_with_rpcallowip() {
     );
     assert_eq!(
         lines(&setup.bind_log),
-        [(
-            Level::Warning,
-            "Option -rpcbind was ignored because -rpcallowip was not specified, refusing to allow everyone to connect".to_owned()
-        )]
+        [
+            (
+                Level::Warning,
+                "Option -rpcbind was ignored because -rpcallowip was not specified, refusing to allow everyone to connect".to_owned()
+            ),
+            binding("::1", 18443),
+            binding("127.0.0.1", 18443),
+        ]
     );
 
     // Both: each -rpcbind with its own port or -rpcport's.
@@ -288,7 +356,22 @@ fn rpcbind_counts_only_with_rpcallowip() {
             addr("0.0.0.0:18777"),
         ]
     );
-    assert!(setup.bind_log.is_empty());
+    // The host as the option gave it; the warning for every interface before its bind
+    // (core:src/httpserver.cpp:1367-1372).
+    assert_eq!(
+        lines(&setup.bind_log),
+        [
+            binding("127.0.0.1", 18555),
+            binding("::1", 18666),
+            binding("::ffff:127.0.0.2", 18555),
+            binding("0.0.0.0", 18777),
+            (
+                Level::Warning,
+                "The RPC server is not safe to expose to untrusted networks such as the public internet"
+                    .to_owned()
+            ),
+        ]
+    );
 }
 
 /// `core:src/httpserver.cpp:1368-1387`: a name is no address here, and with none left the server is
@@ -303,15 +386,21 @@ fn a_bind_address_that_does_not_resolve_is_skipped_and_none_left_fails() {
     assert_eq!(setup.config.binds, [addr("127.0.0.1:18999")]);
     assert_eq!(
         lines(&setup.bind_log),
-        [(
-            Level::Warning,
-            "Could not bind RPC on address localhost port 18443: Address lookup failed.".to_owned()
-        )]
+        [
+            binding("localhost", 18443),
+            (
+                Level::Warning,
+                "Could not bind RPC on address localhost port 18443: Address lookup failed."
+                    .to_owned()
+            ),
+            binding("127.0.0.1", 18999),
+        ]
     );
     assert_eq!(
         server_error(&["-rpcallowip=127.0.0.1", "-rpcbind=nowhere.invalid"]),
         (
             vec![
+                binding("nowhere.invalid", 18443),
                 (
                     Level::Warning,
                     "Could not bind RPC on address nowhere.invalid port 18443: Address lookup failed."
@@ -325,6 +414,121 @@ fn a_bind_address_that_does_not_resolve_is_skipped_and_none_left_fails() {
             None
         )
     );
+}
+
+/// `core:src/httpserver.cpp:1363-1387` through the binder: an address that cannot be bound is Core's
+/// warning after its line, and the others are bound; `binds` is what was bound, in order.
+#[test]
+fn an_address_that_cannot_be_bound_is_a_warning() {
+    let mut binder = Pretend {
+        refuse: vec![addr("[::1]:18443")],
+        ..Pretend::default()
+    };
+    let setup = rpc_options(
+        &args(&[]),
+        ChainType::Regtest,
+        CLIENT,
+        &ENTROPY,
+        &mut binder,
+    )
+    .unwrap();
+    assert_eq!(binder.asked, [addr("[::1]:18443"), addr("127.0.0.1:18443")]);
+    assert_eq!(setup.config.binds, [addr("127.0.0.1:18443")]);
+    assert_eq!(
+        lines(&setup.bind_log),
+        [
+            binding("::1", 18443),
+            (
+                Level::Warning,
+                "Binding RPC on address [::1]:18443 failed: taken".to_owned()
+            ),
+            binding("127.0.0.1", 18443),
+        ]
+    );
+    assert!(setup.cookie_file.is_some());
+}
+
+/// Nothing bound: Core's warnings, then its error (`core:src/httpserver.cpp:1385`) and the failed
+/// start, before the credentials are looked at (`core:src/init.cpp:781-787`): a bad `-rpcauth` says
+/// nothing then.
+#[test]
+fn nothing_bound_is_cores_failed_start() {
+    let mut binder = Pretend {
+        refuse: vec![addr("[::1]:18443"), addr("127.0.0.1:18443")],
+        ..Pretend::default()
+    };
+    let error = rpc_options(
+        &args(&["-rpcauth=bad"]),
+        ChainType::Regtest,
+        CLIENT,
+        &ENTROPY,
+        &mut binder,
+    );
+    let Err(RpcOptionsError::HttpServer { log, shown }) = error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(shown, None);
+    assert_eq!(
+        lines(&log),
+        [
+            binding("::1", 18443),
+            (
+                Level::Warning,
+                "Binding RPC on address [::1]:18443 failed: taken".to_owned()
+            ),
+            binding("127.0.0.1", 18443),
+            (
+                Level::Warning,
+                "Binding RPC on address 127.0.0.1:18443 failed: taken".to_owned()
+            ),
+            (
+                Level::Error,
+                "Unable to bind any endpoint for RPC server".to_owned()
+            ),
+        ]
+    );
+}
+
+/// The product's binder on real sockets: what the options name is bound and held, a port already
+/// taken is Core's warning with Core's reason (`core:src/httpserver.cpp:774`), and the sockets go
+/// with the binder.
+#[test]
+fn the_real_binder_binds_and_holds_the_listeners() {
+    use std::net::{TcpListener, TcpStream};
+    let busy = TcpListener::bind("127.0.0.1:0").unwrap();
+    let taken = busy.local_addr().unwrap();
+    let free = {
+        let probe = TcpListener::bind("127.0.0.1:0").unwrap();
+        probe.local_addr().unwrap()
+    };
+    let mut held = RpcListeners::new();
+    let setup = rpc_options(
+        &args(&[
+            "-rpcallowip=127.0.0.1",
+            &format!("-rpcbind={taken}"),
+            &format!("-rpcbind={free}"),
+        ]),
+        ChainType::Regtest,
+        CLIENT,
+        &ENTROPY,
+        &mut held,
+    )
+    .unwrap();
+    assert_eq!(setup.config.binds, [free]);
+    assert_eq!(held.addrs(), [free]);
+    assert_eq!(
+        lines(&setup.bind_log)[1],
+        (
+            Level::Warning,
+            format!(
+                "Binding RPC on address {taken} failed: Unable to bind to {taken} on this computer. {CLIENT} is probably already running."
+            )
+        )
+    );
+    // Listening, with nobody accepting: the kernel completes the connection.
+    drop(TcpStream::connect(free).unwrap());
+    drop(held);
+    assert!(TcpStream::connect(free).is_err());
 }
 
 /// `InitHTTPAllowList` (`core:src/httpserver.cpp:90-114`) with `LookupSubNet`; the error text of
@@ -505,14 +709,19 @@ fn the_cookie_options_are_cores() {
         let setup = ok(&[&format!("-rpccookieperms={word}")]);
         assert_eq!(setup.cookie_file.unwrap().mode, Some(mode));
     }
+    // After the binds, as Core checks the credentials after it binds (core:src/init.cpp:781-787).
     assert_eq!(
         server_error(&["-rpccookieperms=world"]),
         (
-            vec![(
-                Level::Error,
-                "Invalid -rpccookieperms=world; must be one of 'owner', 'group', or 'all'."
-                    .to_owned()
-            )],
+            vec![
+                binding("::1", 18443),
+                binding("127.0.0.1", 18443),
+                (
+                    Level::Error,
+                    "Invalid -rpccookieperms=world; must be one of 'owner', 'group', or 'all'."
+                        .to_owned()
+                ),
+            ],
             None
         )
     );

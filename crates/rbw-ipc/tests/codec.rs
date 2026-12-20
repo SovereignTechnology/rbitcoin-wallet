@@ -347,6 +347,12 @@ fn samples() -> Vec<Message> {
         Message::LogSync { seq: 1 },
         Message::LogSynced { seq: u64::MAX },
         Message::Shutdown,
+        Message::Listener {
+            addr: addr("127.0.0.1:8332"),
+        },
+        Message::Listener {
+            addr: addr("[::1]:18443"),
+        },
         Message::ListenersBound {
             addrs: vec![addr("127.0.0.1:8332"), addr("[::1]:8332")],
         },
@@ -438,6 +444,13 @@ fn the_bytes_are_the_documented_ones() {
     assert_eq!(bound.encode().unwrap(), frame(payload));
     assert_eq!(HEADER_LEN, 4);
     assert_eq!(&bound.encode().unwrap()[..4], &[0, 0, 0, 66]);
+    let listener = Message::Listener {
+        addr: addr("[::1]:18443"),
+    };
+    assert_eq!(
+        listener.encode().unwrap(),
+        frame(br#"{"type":"listener","addr":"[::1]:18443"}"#)
+    );
 
     let open = Message::FileOpen {
         id: 5,
@@ -472,7 +485,7 @@ fn the_bytes_are_the_documented_ones() {
     let hello = Message::Hello(Hello::new(Role::Edge, "b1"));
     assert_eq!(
         hello.encode().unwrap(),
-        frame(br#"{"type":"hello","protocol":11,"role":"edge","build":"b1"}"#)
+        frame(br#"{"type":"hello","protocol":12,"role":"edge","build":"b1"}"#)
     );
     assert_eq!(
         Message::UtilConfig(full_util_config()).encode().unwrap(),
@@ -960,6 +973,12 @@ fn an_unreadable_value_is_refused() {
             field("addrs", Problem::BadValue),
             "{bad}"
         );
+        let payload = format!(r#"{{"type":"listener","addr":"{bad}"}}"#);
+        assert_eq!(
+            error_of(&payload),
+            field("addr", Problem::BadValue),
+            "{bad}"
+        );
     }
 
     let config = String::from_utf8(
@@ -1094,6 +1113,7 @@ fn only_the_one_encoding_is_accepted() {
         r#"{"type":"hello","protocol":01,"role":"edge","build":"b"}"#,
         r#"{"type":"listeners_bound","addrs":["[0:0:0:0:0:0:0:1]:8332"]}"#,
         r#"{"type":"listeners_bound","addrs":["[::1]:08332"]}"#,
+        r#"{"type":"listener","addr":"[0::1]:8332"}"#,
     ];
     for payload in not_canonical {
         let error = error_of(payload);

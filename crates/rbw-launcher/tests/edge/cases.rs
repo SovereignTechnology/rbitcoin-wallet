@@ -21,6 +21,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -300,6 +301,51 @@ impl Run {
             "{self:?}"
         );
     }
+}
+
+/// Core's `get_bind_addrs` (`core:test/functional/test_framework/netutil.py:36-58`, `:97-107`), which
+/// `rpc_bind.py` asks of the process it started as `bitcoind`: the TCP addresses that process `pid`
+/// listens on, from the socket inodes among its descriptors and the LISTEN rows of `/proc/net/tcp` and
+/// `/proc/net/tcp6`, each address in Core's hex text and with its port.
+fn listening_addrs(pid: u32) -> BTreeSet<(String, u16)> {
+    let mut inodes = BTreeSet::new();
+    for entry in fs::read_dir(format!("/proc/{pid}/fd")).unwrap() {
+        let Ok(target) = fs::read_link(entry.unwrap().path()) else {
+            continue;
+        };
+        let target = target.to_string_lossy();
+        if let Some(inode) = target
+            .strip_prefix("socket:[")
+            .and_then(|rest| rest.strip_suffix(']'))
+        {
+            inodes.insert(inode.to_owned());
+        }
+    }
+    let mut listening = BTreeSet::new();
+    for table in ["/proc/net/tcp", "/proc/net/tcp6"] {
+        let Ok(content) = fs::read_to_string(table) else {
+            continue;
+        };
+        for row in content.lines().skip(1) {
+            let fields: Vec<&str> = row.split_whitespace().collect();
+            // local_address, state, inode; 0A is LISTEN.
+            if fields.len() > 9 && fields[3] == "0A" && inodes.contains(fields[9]) {
+                let (host, port) = fields[1].split_once(':').unwrap();
+                // Each group of four bytes read in the machine's byte order, as Core's struct.unpack('=I').
+                let host: String = host
+                    .as_bytes()
+                    .chunks(8)
+                    .map(|chunk| {
+                        let word =
+                            u32::from_str_radix(std::str::from_utf8(chunk).unwrap(), 16).unwrap();
+                        format!("{:08x}", u32::from_ne_bytes(word.to_be_bytes()))
+                    })
+                    .collect();
+                listening.insert((host, u16::from_str_radix(port, 16).unwrap()));
+            }
+        }
+    }
+    listening
 }
 
 /// A started launcher. When the test ends, however it ends, the launcher, its edge and its node are
@@ -731,11 +777,23 @@ fn a_start_serves_rpc_with_the_cookie_and_stop_ends_everything_in_order() {
         .filter(|line| line.starts_with("rpc_client_version=") || line.starts_with("log_level="))
         .collect();
     assert_eq!(raised, NODE_CONF_EXTRA, "{conf}");
-    // The edge's own lines reach debug.log in Core's format (LA-214; core:src/httpserver.cpp:1367),
+    // TR-001: the launcher binds, with Core's line, before it starts anything (core:src/httpserver.cpp:1367,
+    // core:src/init.cpp:781-787), and listens on the port itself for as long as it runs, as rpc_bind.py sees it
+    // (core:test/functional/rpc_bind.py:28-35): its own copy of the socket it handed the edge.
+    let binding = at(&format!("Binding RPC on address 127.0.0.1 port {port}"));
+    assert!(binding < up, "{log}");
+    let listening = listening_addrs(launcher.child.id());
+    assert!(
+        listening.contains(&("7f000001".to_owned(), port)),
+        "{listening:?}"
+    );
+    assert!(listening.iter().all(|(_, p)| *p == port), "{listening:?}");
+    // The edge's own lines reach debug.log in Core's format (LA-214; core:src/httpserver.cpp:1407),
     // as soon as the launcher's next look at them.
-    let binding = format!("Z Binding RPC on address 127.0.0.1 port {port}\n");
-    launcher.wait_for("the edge's line about its listener", |run| {
-        run.log().contains(&binding).then_some(())
+    launcher.wait_for("the edge's line about its server", |run| {
+        run.log()
+            .contains("Z Starting HTTP server with ")
+            .then_some(())
     });
     // CM-020: the node's own lines (the fake's are its stderr) are copied into debug.log as they are, at the
     // launcher's next look at node.log, in this build alone (decision D17).
@@ -1434,24 +1492,27 @@ fn bad_rpc_options_are_cores_init_errors_and_start_nothing() {
     }
 }
 
-/// A port that is taken: the edge binds nothing, which is Core's init error, and the node it was in
-/// front of is stopped (`core:src/httpserver.cpp:1384-1387`, `core:src/init.cpp:1635-1636`; LA-211).
+/// A port that is taken: the launcher binds nothing, which is Core's init error before anything is
+/// started, as Core binds before it loads anything (`core:src/httpserver.cpp:1367-1387`,
+/// `core:src/init.cpp:781-787`, `:1635-1636`; TR-001, LA-211).
 #[test]
-fn a_taken_port_is_cores_init_error_and_the_node_is_stopped() {
+fn a_taken_port_is_cores_init_error_and_starts_nothing() {
     let sandbox = Sandbox::new("taken");
     let held = TcpListener::bind("127.0.0.1:0").unwrap();
     let taken = held.local_addr().unwrap().port();
     let bind = format!("-rpcbind=127.0.0.1:{taken}");
     let (run, log) = sandbox.run(&["-rpcallowip=127.0.0.1", &bind]);
     run.failed_with(HTTP_SERVER_ERROR);
-    assert!(sandbox.node_started());
-    assert_eq!(
-        read(&sandbox.node_dir().join(STOPPED_FILE_NAME)),
-        NODE_STOPPED
-    );
+    assert!(!sandbox.node_started());
+    assert!(!log.contains("Started rbw-"), "{log}");
     assert!(!sandbox.net().join(".cookie").exists());
-    // The reasons are the edge's lines, before the launcher's error.
+    assert!(!sandbox.net().join("bitcoind.pid").exists());
+    // Core's lines in Core's order, then the launcher's error.
     let lines = messages(&log);
+    let binding = lines
+        .iter()
+        .position(|l| *l == format!("Binding RPC on address 127.0.0.1 port {taken}"))
+        .unwrap_or_else(|| panic!("{log}"));
     let failed = lines
         .iter()
         .position(|l| {
@@ -1468,7 +1529,13 @@ fn a_taken_port_is_cores_init_error_and_the_node_is_stopped() {
         .iter()
         .position(|l| *l == "[error] Unable to start HTTP server. See debug log for details.")
         .unwrap_or_else(|| panic!("{log}"));
-    assert!(failed < none && none < error, "{log}");
+    assert!(binding < failed && failed < none && none < error, "{log}");
+    assert!(
+        lines[failed].ends_with(&format!(
+            "Unable to bind to 127.0.0.1:{taken} on this computer. {CLIENT} is probably already running."
+        )),
+        "{log}"
+    );
     drop(held);
 }
 

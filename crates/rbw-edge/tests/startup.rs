@@ -1,11 +1,14 @@
-//! The real `rbw-edge` binary with the test as its launcher: the control channel, binding, the allow
-//! list, and the stop. The checks that mirror Core's tests name the file and line.
+//! The real `rbw-edge` binary with the test as its launcher: the control channel, the listeners it is
+//! handed, the allow list, and the stop. The checks that mirror Core's tests name the file and line.
+//! The bind itself and its lines are the launcher's (`spec/01-transport.md` TR-001), tested in
+//! `rbw-launcher-core` and `rbw-launcher`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod common;
 
-use std::net::{SocketAddr, TcpListener};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::os::fd::AsFd;
 use std::time::{Duration, Instant};
 
 use common::{
@@ -15,18 +18,16 @@ use common::{
 use rbw_edge_core::BUILD_IDENTITY;
 use rbw_ipc::{Hello, Message, PROTOCOL_VERSION, RecvError, Role};
 
-/// Core's text for the user when its HTTP server cannot start (`core:src/init.cpp:1635-1636`).
-const INIT_ERROR: &str = "Unable to start HTTP server. See debug log for details.";
-
 fn index_of(log: &[String], what: &str) -> usize {
     log.iter()
         .position(|line| line.contains(what))
         .unwrap_or_else(|| panic!("no log line with {what:?}\n{}", log.join("\n")))
 }
 
-/// Hello both ways, the configuration, `listeners_bound` with the kernel's port, a request, `shutdown`,
-/// exit status 0, and Core's start and stop lines in Core's order (`core:src/httpserver.cpp:1367`,
-/// `:1389-1400`, `:1407`, `:1419-1449`).
+/// Hello both ways, the configuration, the listener, `listeners_bound` with its address, a request,
+/// `shutdown`, exit status 0, and Core's start and stop lines in Core's order
+/// (`core:src/httpserver.cpp:1389-1400`, `:1407`, `:1419-1449`). The edge binds nothing and says
+/// nothing about binding.
 #[test]
 fn an_edge_starts_serves_and_stops_on_shutdown() {
     let (edge, addr) = Edge::start_one(Binary::Product, config());
@@ -41,7 +42,6 @@ fn an_edge_starts_serves_and_stops_on_shutdown() {
     let log = edge.shutdown();
     let order = [
         "http debug Allowing HTTP connections from: 127.0.0.0/8 ::1/128 ",
-        "all info Binding RPC on address 127.0.0.1 port 0",
         "http debug Initialized HTTP server",
         "http debug set work queue of depth 16",
         "all info Starting HTTP server with 4 worker threads",
@@ -53,92 +53,102 @@ fn an_edge_starts_serves_and_stops_on_shutdown() {
     ];
     let positions: Vec<usize> = order.iter().map(|what| index_of(&log, what)).collect();
     assert!(positions.is_sorted(), "{positions:?}\n{}", log.join("\n"));
+    assert!(
+        !log.iter().any(|l| l.contains("Bind")),
+        "{}",
+        log.join("\n")
+    );
     // The keep-alive client was dropped by the stop.
     assert_eq!(client.end(), End::Closed);
 }
 
-/// Core's default binds, `::1` and `127.0.0.1` (`core:src/httpserver.cpp:219-220`): one that cannot
-/// be bound is a warning, and start-up goes on with the other (`:1373-1378`).
+/// Core's default binds, `::1` and `127.0.0.1` (`core:src/httpserver.cpp:219-220`), as the launcher
+/// hands them: each listener is served, in the order of `binds`.
 #[test]
-fn the_default_binds_need_only_one_to_succeed() {
+fn every_listener_handed_is_served() {
     let mut config = config();
     config.binds = vec!["[::1]:0".parse().unwrap(), "127.0.0.1:0".parse().unwrap()];
     let (edge, addrs) = Edge::start(Binary::Product, config);
     if has_ipv6_loopback() {
-        note("the_default_binds_need_only_one_to_succeed: ::1 is here, both addresses must bind");
+        note("every_listener_handed_is_served: ::1 is here, both addresses are served");
         assert_eq!(addrs.len(), 2, "{addrs:?}");
         assert!(addrs[0].is_ipv6() && addrs[1].is_ipv4(), "{addrs:?}");
     } else {
-        note("the_default_binds_need_only_one_to_succeed: no ::1 here, its bind must fail");
+        note("every_listener_handed_is_served: no ::1 here, one address is served");
         assert_eq!(addrs.len(), 1, "{addrs:?}");
-        edge.wait_log("all warning Binding RPC on address [::1]:0 failed: ");
     }
+    let held: Vec<SocketAddr> = edge.held.iter().map(|l| l.local_addr().unwrap()).collect();
+    assert_eq!(addrs, held);
     for &addr in &addrs {
         assert_reply(&Http::connect(addr).request(get("/none")), 404, b"");
     }
-    let log = edge.shutdown();
-    index_of(&log, "all info Binding RPC on address ::1 port 0");
-    index_of(&log, "all info Binding RPC on address 127.0.0.1 port 0");
+    edge.shutdown();
 }
 
-/// No address can be bound: Core's warning for the address, its error
-/// (`core:src/httpserver.cpp:778`, `:1375`, `:1385`), `init_error` with the text Core gives the user,
-/// and a failing exit status.
+/// What the edge reads after `edge_config` must be a `listener` for each address of `binds`, in
+/// order, with a socket bound there (`spec/01-transport.md` TR-001). Anything else is a fault of the
+/// control channel: the edge ends with a failing status, and serves nothing.
 #[test]
-fn no_bind_possible_is_an_init_error() {
+fn a_missing_or_wrong_listener_ends_the_edge() {
+    let ours = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = ours.local_addr().unwrap();
+    let elsewhere = TcpListener::bind("127.0.0.1:0").unwrap();
+    let other = elsewhere.local_addr().unwrap();
     let mut config = config();
-    // TEST-NET-1: not an address of this machine.
-    config.binds = vec!["192.0.2.1:0".parse().unwrap()];
-    let mut edge = Edge::configure(Binary::Product, config);
-    match edge.recv() {
-        Ok(Message::InitError { text }) => assert_eq!(text, INIT_ERROR),
-        other => panic!("{other:?}\n{}", edge.log_text()),
-    }
-    let status = edge.wait_exit();
-    assert_eq!(status.code(), Some(1), "{}", edge.log_text());
-    let log = edge.checked_log();
-    let warning = &log[index_of(
-        &log,
-        "all warning Binding RPC on address 192.0.2.1:0 failed: ",
-    )];
-    assert!(
-        warning.contains(
-            "failed: Unable to bind to 192.0.2.1:0 on this computer (bind returned error "
+    config.binds = vec![addr];
+    type Sends<'a> = dyn Fn(&Edge) + 'a;
+    let cases: [(&str, &Sends<'_>); 4] = [
+        ("unexpected node_serving, not the listener for", &|edge| {
+            edge.send(&Message::NodeServing);
+        }),
+        ("unexpected listener, not the listener for", &|edge| {
+            edge.send_listener(other, &elsewhere)
+        }),
+        ("control channel: the listener for", &|edge| {
+            rbw_ipc::write_listener(edge.launcher.as_ref().unwrap(), addr, elsewhere.as_fd())
+                .unwrap();
+        }),
+        (
+            "a control message and its descriptor do not match",
+            &|edge| {
+                edge.send(&Message::Listener { addr });
+            },
         ),
-        "{warning}"
-    );
-    index_of(&log, "all error Unable to bind any endpoint for RPC server");
-    assert!(matches!(edge.recv(), Err(RecvError::Closed)));
+    ];
+    for (why, send) in cases {
+        let mut edge = Edge::configure_only(Binary::Product, config.clone());
+        send(&edge);
+        assert!(
+            matches!(edge.recv(), Err(RecvError::Closed)),
+            "{why}\n{}",
+            edge.log_text()
+        );
+        assert_eq!(edge.wait_exit().code(), Some(1), "{why}");
+        let log = edge.checked_log();
+        assert_eq!(log.len(), 1, "{log:?}");
+        assert!(log[0].starts_with("all error rbw-edge: "), "{log:?}");
+        assert!(log[0].contains(why), "{why}: {log:?}");
+    }
+    // The edges closed their copies when they ended; the test's own still listens.
+    drop(TcpStream::connect(addr).unwrap());
+    drop(ours);
 }
 
 /// `check_socket_exclusivity` (`core:test/functional/interface_http.py:186-195`): nobody else can
-/// bind the edge's port. A second edge told to bind it fails with Core's text
-/// (`core:src/httpserver.cpp:774`), and the first goes on serving.
+/// bind the port the edge serves. The launcher's copy keeps the port held after the edge has stopped
+/// (`spec/07-launcher.md` LA-010 closes it next); with the copy closed the port is free.
 #[test]
-fn a_second_edge_on_a_taken_port_is_refused() {
-    let (first, addr) = Edge::start_one(Binary::Product, config());
+fn nobody_else_binds_the_port_of_the_edge() {
+    let (edge, addr) = Edge::start_one(Binary::Product, config());
     let competing = TcpListener::bind(addr);
     assert!(competing.is_err(), "another socket bound {addr}");
-
-    let mut config = config();
-    config.binds = vec![addr];
-    let mut second = Edge::configure(Binary::Product, config);
-    match second.recv() {
-        Ok(Message::InitError { text }) => assert_eq!(text, INIT_ERROR),
-        other => panic!("{other:?}\n{}", second.log_text()),
-    }
-    assert_eq!(second.wait_exit().code(), Some(1));
-    let log = second.checked_log();
-    index_of(
-        &log,
-        &format!(
-            "all warning Binding RPC on address {addr} failed: Unable to bind to {addr} on this \
-             computer. Test Core is probably already running."
-        ),
-    );
-
     assert_reply(&Http::connect(addr).request(get("/none")), 404, b"");
-    first.shutdown();
+    let mut edge = edge;
+    let held = std::mem::take(&mut edge.held);
+    edge.shutdown();
+    assert!(TcpListener::bind(addr).is_err(), "{addr} free while held");
+    drop(held);
+    assert!(TcpListener::bind(addr).is_ok(), "{addr} still taken");
 }
 
 /// `-server=0`: the launcher names no address and the edge serves nothing until it is stopped.
@@ -270,11 +280,6 @@ fn a_peer_outside_the_allow_list_is_closed_unanswered() {
         b"",
     );
     let log = edge.shutdown();
-    // `core:src/httpserver.cpp:1370-1372`: the warning for a bind to every address.
-    index_of(
-        &log,
-        "all warning The RPC server is not safe to expose to untrusted networks such as the public internet",
-    );
     // Nothing was read from the stranger: its one log line is the refusal.
     let stranger = format!("{own}:{port}");
     assert_eq!(

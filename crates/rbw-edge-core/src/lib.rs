@@ -21,12 +21,15 @@
 //! # Start and stop
 //!
 //! [`run`] is the whole process. Its standard input is the control channel (`spec/06-security.md` section
-//! 3.1): the launcher's `hello` is checked and answered, `edge_config` is read, every address in it is bound
+//! 3.1): the launcher's `hello` is checked and answered, `edge_config` is read, then a `listener` for each
+//! address in it, with the socket the launcher bound there (`spec/01-transport.md` TR-001: the launcher
+//! binds, logs Core's lines about it and keeps its own copy; the edge never binds or listens, and its
+//! seccomp filter denies both), then the link to `rbw-util`. The server is set up on those sockets
 //! (`InitHTTPServer`), the workers and the socket thread are started (`StartHTTPServer`), and
-//! `listeners_bound` reports the addresses. If none could be bound the answer is `init_error` with Core's
-//! text and the exit status is 1. Then the main thread waits on the channel: `shutdown`, or the end of the
-//! channel (the launcher is gone), runs `InterruptHTTPServer` and `StopHTTPServer` and ends the process with
-//! status 0. Nothing is read from argv, the environment or any file.
+//! `listeners_bound` reports the addresses. If a thread cannot be started the answer is `init_error` with
+//! Core's text and the exit status is 1. Then the main thread waits on the channel: `shutdown`, or the end
+//! of the channel (the launcher is gone), runs `InterruptHTTPServer` and `StopHTTPServer` and ends the
+//! process with status 0. Nothing is read from argv, the environment or any file.
 //!
 //! After its `hello` the edge writes to the channel: `listeners_bound` or `init_error` at start;
 //! `node_serving` each time the node starts to answer on the link for the launcher's chain
@@ -130,6 +133,7 @@ mod sendbuf;
 mod server;
 mod wallets;
 
+use std::net::TcpListener;
 use std::os::unix::net::UnixStream;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
@@ -147,6 +151,7 @@ pub use log::{Category, Log};
 pub use rbw_http::{RequestMethod, StatusCode};
 
 use crate::link::Link;
+use crate::listen::take_listener;
 use crate::log::{PROGRAM, own_error};
 use crate::pool::lock;
 use crate::rpc::{Rpc, start_http_rpc};
@@ -158,8 +163,8 @@ use crate::wallets::Wallets;
 /// (`spec/07-launcher.md` LA-217).
 pub const BUILD_IDENTITY: &str = rbw_ipc::BUILD_IDENTITY;
 
-/// What Core tells the user when `InitHTTPServer` fails (`core:src/init.cpp:1635-1636`): the text of
-/// the edge's `init_error`. The reason is in the log (`core:src/httpserver.cpp:1385`).
+/// What Core tells the user when its HTTP server cannot be started (`core:src/init.cpp:1635-1636`): the
+/// text of the edge's `init_error`, when it cannot start a thread. The reason is in the log.
 const INIT_ERROR: &str = "Unable to start HTTP server. See debug log for details.";
 
 /// What differs between the product and the conformance or test builds of the edge
@@ -261,11 +266,10 @@ pub fn run(hooks: impl Hooks, build: &str) -> ExitCode {
     }
 }
 
-/// The steps of [`run`]. An error is the text of an `rbw-edge: ` log line, or empty when the failure
-/// was reported already.
 /// Gives up what the edge does not need (`spec/06-security.md` §7), before any thread is started and before
-/// a socket is bound: no exec, no access to any other process, and, of the filesystem, only the node's token
-/// file (TCP links only). A kernel without Landlock is logged and the process goes on; anything else fails.
+/// it takes its listeners: no exec, no bind, no listen, no access to any other process, and, of the
+/// filesystem, only the node's token file (TCP links only). A kernel without Landlock is logged and the
+/// process goes on; anything else fails.
 fn confine(ctx: &Arc<Ctx>, config: &rbw_ipc::EdgeConfig) -> Result<(), String> {
     // The cookie may not exist yet; what matters is that the directory holding it does. The confinement grants
     // read access to that directory, so an atomically replaced cookie stays readable (`spec/06-security.md` §7).
@@ -299,6 +303,33 @@ fn confine(ctx: &Arc<Ctx>, config: &rbw_ipc::EdgeConfig) -> Result<(), String> {
     Ok(())
 }
 
+/// The listeners that come after `edge_config`, one `listener` with its socket for each address of
+/// `binds`, in that order (`spec/01-transport.md` TR-001).
+fn take_listeners(
+    reader: &mut LinkReader,
+    binds: &[std::net::SocketAddr],
+) -> Result<Vec<TcpListener>, String> {
+    let mut listeners = Vec::with_capacity(binds.len());
+    for &addr in binds {
+        match reader.read_message(None).map_err(|e| e.to_string())? {
+            (Message::Listener { addr: named }, Some(socket)) if named == addr => {
+                let listener =
+                    take_listener(socket, addr).map_err(|e| format!("control channel: {e}"))?;
+                listeners.push(listener);
+            }
+            (other, _) => {
+                return Err(format!(
+                    "control channel: unexpected {}, not the listener for {addr}",
+                    other.tag()
+                ));
+            }
+        }
+    }
+    Ok(listeners)
+}
+
+/// The steps of [`run`]. An error is the text of an `rbw-edge: ` log line, or empty when the failure
+/// was reported already.
 fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
     let fault = |what: &str, error: &dyn std::fmt::Display| format!("{what}: {error}");
     let channel = control_channel().map_err(|e| fault("control channel", &e))?;
@@ -324,7 +355,8 @@ fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
         other => return Err(unexpected(&other)),
     };
     confine(ctx, &config)?;
-    // The socket to `rbw-util` (SE-023), before anything is bound.
+    let listeners = take_listeners(&mut reader, &config.binds)?;
+    // The socket to `rbw-util` (SE-023), before the server is set up.
     let mut util = None;
     if config.util {
         let stream = match reader.read_message(None).map_err(|e| e.to_string())? {
@@ -357,24 +389,17 @@ fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
     // no HTTP server (`core:src/init.cpp:1633-1637`).
     let mut server = None;
     let mut addrs = Vec::new();
-    if !config.binds.is_empty() {
+    if !listeners.is_empty() {
         let register = |handlers: &mut Handlers| start_http_rpc(handlers, &rpc, &ctx.log);
-        let started = Server::init(&config, ctx, register).and_then(|(mut server, bound)| {
-            match server.start() {
-                Ok(()) => Some((server, bound)),
-                Err(error) => {
-                    own_error(&fault("cannot start a thread", &error));
-                    server.interrupt();
-                    server.stop(Duration::ZERO);
-                    None
-                }
-            }
-        });
-        let Some((started, bound)) = started else {
+        let (mut started, bound) = Server::init(&config, ctx, listeners, register);
+        if let Err(error) = started.start() {
+            own_error(&fault("cannot start a thread", &error));
+            started.interrupt();
+            started.stop(Duration::ZERO);
             let text = INIT_ERROR.to_owned();
             let _ = control.send(&Message::InitError { text });
             return Err(String::new());
-        };
+        }
         server = Some(started);
         addrs = bound;
     }
