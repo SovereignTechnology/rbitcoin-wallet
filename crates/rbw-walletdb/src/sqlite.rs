@@ -530,6 +530,20 @@ impl Database {
                 ));
             }
         }
+        // Ours as well, WF-031: SQLite's temporary data stays in memory. That is the copy `VACUUM` makes, statement
+        // journals, and sorts and transient indices that outgrow the page cache. SQLite's default is a file in
+        // `/var/tmp` or `/tmp`. The wallet process may make no file there (`06` §7), so the `VACUUM` after
+        // `encryptwallet` of a wallet bigger than the cache failed. The wallet's records, keys among them, must not
+        // go there either.
+        let temp_store = conn
+            .pragma_update(None, "temp_store", 2)
+            .and_then(|()| conn.pragma_query_value(None, "temp_store", |row| row.get::<_, i64>(0)));
+        if !matches!(temp_store, Ok(2)) {
+            return Err(DatabaseError::rail(
+                Rail::Build,
+                "SQLite cannot be configured",
+            ));
+        }
         if matches!(kind, Kind::Copy { .. }) {
             return Ok(());
         }
@@ -797,9 +811,21 @@ impl Database {
     }
 
     /// `Rewrite` (`core:src/wallet/sqlite.cpp:349-354`): `VACUUM`. Only after `encryptwallet` (WF-030).
+    ///
+    /// Ours: a failure is a warning in `debug.log`, where Core says nothing. After `encryptwallet`, the free space of
+    /// the file can then still hold the unencrypted keys (WF-031).
     pub fn rewrite(&self) -> bool {
-        self.with(|conn| exec(conn, "VACUUM").is_ok())
-            .unwrap_or(false)
+        match self.with(|conn| exec(conn, "VACUUM")) {
+            Some(Ok(())) => true,
+            Some(Err(c)) => {
+                self.settings.log.warning(format!(
+                    "SQLiteDatabase: Unable to rewrite the wallet file: {}",
+                    errstr(c)
+                ));
+                false
+            }
+            None => false,
+        }
     }
 
     /// Writes the header as it is, so that a journal somebody left beside the file is SQLite's to remove at the close.

@@ -462,6 +462,7 @@ Facts about the crates:
 | **WF-028** | Build SQLite with extension loading removed and `SQLITE_DQS=0`, and confirm at runtime through `PRAGMA compile_options` | Core's build omits extensions; ours enables them by default | probe:own-build |
 | **WF-029** | On every open set `SQLITE_DBCONFIG_DEFENSIVE=1`, `SQLITE_DBCONFIG_TRUSTED_SCHEMA=0`, `ENABLE_TRIGGER=0`, `ENABLE_VIEW=0`, `ENABLE_LOAD_EXTENSION=0` | knobs exist (crate:libsqlite3-sys-0.39.1/sqlite3/sqlite3.c:3023, 3025, 3030, 3035, 3037); the file may be hostile (§10) | probe:own-build |
 | **WF-030** | Never run `VACUUM` or any schema change on a file we did not create, except as Core does: `VACUUM` after `encryptwallet`. Never let the backup API write to a wallet file: it reads one, for `backupwallet` (2.6) and for the copy after our own crash (WF-170) | 2.6 | roundtrip |
+| **WF-031** | On every open set `temp_store = MEMORY` (ours; Core keeps SQLite's default). SQLite's temporary data then stays in the process's memory: the copy `VACUUM` makes, statement journals, and sorts and transient indices that outgrow the page cache. With the default, that data goes to a temporary file in the first writable one of `SQLITE_TMPDIR`, `TMPDIR`, `/var/tmp`, `/usr/tmp`, `/tmp` and `.`. The wallet process may make no file there (`06` §7). Until 2026-12-20 the `VACUUM` after `encryptwallet` of a wallet bigger than the page cache therefore failed, and the free space of the file kept the unencrypted keys. The wallet's records, keys among them, must not go there either. A failed rewrite is a warning in `debug.log`, where Core says nothing | `SQLITE_TEMP_STORE` 1, a file unless the pragma says otherwise, and the directories (crate:libsqlite3-sys-0.39.1/sqlite3/sqlite3.c:15908, 46918-46945); the wallet process's path domain (`06` §7) | `crates/rbw-walletdb/tests/confined.rs` (a rewrite of an 8 MiB wallet under the wallet process's confinement), `the_settings_of_a_connection` |
 
 ---
 
@@ -1083,7 +1084,7 @@ Unlock (core:src/wallet/wallet.cpp:626-645, 3438-3451; core:src/wallet/scriptpub
 3. `SetupWalletGeneration()`. This generates a **new seed and a new set of 8 active descriptors**, unless the wallet
    is blank or has private keys disabled (core:src/wallet/wallet.cpp:3726-3736, 3650-3674). The old descriptors
    stay, inactive.
-4. Lock, then `VACUUM`. The journal can keep pre-encryption pages after this; we close and reopen (WF-178).
+4. Lock, then `VACUUM`, with SQLite's temporary data in memory (WF-031). The journal can keep pre-encryption pages after this; we close and reopen (WF-178).
 
 `walletpassphrasechange` re-encrypts the master key with a newly calibrated count and **keeps the same salt**
 (it copies the record: core:src/wallet/wallet.cpp:570, 647-677).
