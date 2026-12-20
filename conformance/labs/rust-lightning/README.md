@@ -79,8 +79,8 @@ on both sides, the four feature builds have 13 tests:
 - 4 doc tests, one per feature, which upstream marks `ignore`.
 
 Core passes the 9 that run, and ours passes the same 9: no test has another outcome, none goes missing, no node or
-electrs is left running after a feature's run, and `KNOWN` is empty. A feature's run takes 5 to 11 s on ours, 3 to 6 s
-on Core.
+electrs is left running after a feature's run, and `KNOWN` is empty. A feature's run took 5 to 14 s on ours and 3 to 6 s
+on Core in the last run, electrum the longest on both.
 
 What the passing tests show on ours: the calls corepc's Core 28 client makes and reads (`createwallet`, `getnewaddress`,
 `generatetoaddress`, two `sendtoaddress`, `gettransaction` of a send and of the coinbase it spends, `getbestblockhash`,
