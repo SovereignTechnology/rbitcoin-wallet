@@ -1,12 +1,15 @@
 //! The options a wallet is loaded with: `LoadWalletArgs` (`core:src/wallet/wallet.cpp:3007-3131`).
 
+use rbw_coinselect::FeeRate;
 use rbw_coreutil::{locale_independent_atoi, trim_string};
 use rbw_descriptor::OutputType;
 use rbw_ipc::WalletOption;
 use rbw_keys::amount::{COIN, money_range};
 use rbw_spkm::DEFAULT_KEYPOOL_SIZE;
+use rbw_walletdb::log::Log;
 
 use crate::chain::{Chain, ChainError};
+use crate::fees::clamp_node_feerate;
 
 /// `HIGH_TX_FEE_PER_KB` (`core:src/wallet/wallet.h:139`).
 const HIGH_TX_FEE_PER_KB: i64 = COIN / 100;
@@ -65,8 +68,9 @@ pub struct WalletArgs {
     pub discard_rate: i64,
     /// `m_default_max_tx_fee`.
     pub max_tx_fee: i64,
-    /// The ceiling for feerates the node reports (`estimatesmartfee`, `mempoolminfee`,
-    /// `relayminfee`), in the same unit as `min_fee` (satoshis per 1000 virtual bytes).
+    /// The ceiling for feerates the node reports (`estimatesmartfee`, `mempoolminfee`, the relay
+    /// minimum and with it the floor of `-maxtxfee`, the incremental relay fee, the dust rate), in
+    /// the same unit as `min_fee` (satoshis per 1000 virtual bytes).
     /// Not a Core option: `-rbwmaxfeerate`. The node is trusted for chain validity, not for
     /// what the user should pay.
     pub max_fee_rate: i64,
@@ -127,10 +131,12 @@ impl WalletArgs {
         self.fallback_fee != 0
     }
 
-    /// `LoadWalletArgs` (`core:src/wallet/wallet.cpp:3007-3131`). The inner error is Core's text.
+    /// `LoadWalletArgs` (`core:src/wallet/wallet.cpp:3007-3131`). The inner error is Core's text. A node rate that is
+    /// capped is logged in `log` (`spec/03b` WT-507).
     pub fn load(
         options: &Options<'_>,
         chain: &dyn Chain,
+        log: &Log,
         warnings: &mut Vec<String>,
     ) -> Result<Result<Self, String>, ChainError> {
         let mut args = Self::default();
@@ -230,7 +236,15 @@ impl WalletArgs {
                         .to_owned(),
                 );
             }
-            let relay_min_fee = chain.relay_min_fee()?;
+            // The floor is the node's relay minimum, capped as every rate the node reports is (`spec/03b` WT-507):
+            // a node that reports more cannot refuse a -maxtxfee the ceiling allows. -rbwmaxfeerate is read above.
+            let relay_min_fee = clamp_node_feerate(
+                log,
+                &args,
+                FeeRate::from_sat_per_kvb(chain.relay_min_fee()?),
+                "minrelaytxfee",
+            )
+            .sat_per_kvb();
             if fee < relay_min_fee {
                 return Ok(Err(format!(
                     "Invalid amount for -maxtxfee=<amount>: '{text}' (must be at least the minrelay fee of {} to prevent stuck transactions)",

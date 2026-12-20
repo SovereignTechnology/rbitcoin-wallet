@@ -312,7 +312,7 @@ impl Wallet {
                 failure => failure,
             })?;
         env.chain.init_message("Creating wallet…");
-        env.args = WalletArgs::load(wallet_options, env.chain.as_ref(), warnings)?
+        env.args = WalletArgs::load(wallet_options, env.chain.as_ref(), &env.log, warnings)?
             .map_err(creation_failed)?;
         let wallet = Self::create_new(env, store, options.flags, born_encrypted)?;
         let made = (|| {
@@ -389,7 +389,7 @@ impl Wallet {
             .map_err(OpenError::File)?;
         drop(check);
         env.chain.init_message("Loading wallet…");
-        env.args = match WalletArgs::load(wallet_options, env.chain.as_ref(), warnings) {
+        env.args = match WalletArgs::load(wallet_options, env.chain.as_ref(), &env.log, warnings) {
             Ok(Ok(args)) => args,
             Ok(Err(text)) => return Err(OpenError::Loading(refused(Status::Load, text))),
             Err(error) => return Err(OpenError::Loading(error.into())),
