@@ -97,13 +97,13 @@ Its `conftest.py` starts the node itself (`bitcoind -regtest -daemon`, from the 
 
 `conftest.py` asks for the node wallet the suite mines to and pays from, `jm-test-wallet`, as a legacy wallet on
 version 22 and later, which Core 30 and later refuse. The lab makes it a descriptor wallet with keys before
-`conftest.py` starts the node; `conftest.py`'s own `createwallet` then fails because it exists, and its `loadwallet`
-loads it. Our launcher reports version v0.0.1, so on ours `conftest.py` and the lab take the branch for nodes before 22
+`conftest.py` starts the node (on a start of its own, once the node answers `getblockchaininfo`, as in the scenario);
+`conftest.py`'s own `createwallet` then fails because it exists, and its `loadwallet` loads it. Our launcher reports version v0.0.1, so on ours `conftest.py` and the lab take the branch for nodes before 22
 and 26 (a plain `createwallet`, no `-allowignoredconf`, no `deprecatedrpc=create_bdb`); that `createwallet` fails
 the same way. The run is root in its VM, and miniircd refuses root unless given `--setuid root`: the `miniircd` that
 `conftest.py` finds beside it is a two-line wrapper that adds that flag to the pinned miniircd.
 
-On Core 32.1, 227 tests run and pass. Deselected, and printed with their reason in each run:
+227 tests run, and pass on Core 32.1. Deselected, and printed with their reason in each run:
 
 - 61 that need a legacy wallet: the suite's `jm-test-wallet` must hold keys and also take JoinMarket's watch-only
   `addr()` imports, and a descriptor wallet with keys refuses those ("Cannot import descriptor without private keys

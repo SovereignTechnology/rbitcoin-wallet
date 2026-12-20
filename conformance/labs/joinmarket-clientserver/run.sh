@@ -592,7 +592,17 @@ tests() {
     if (( v >= 26 )); then extra=(-allowignoredconf=1); fi # as conftest.py starts it
     "$(node_bin)/bitcoind" -regtest -conf="${conf}" "${extra[@]}" -printtoconsole=0 >"${logs}/${target}-tests-pre.out" 2>&1 &
     node_pid=$!
-    if ! "${cli_dir}/bitcoin-cli" -regtest -conf="${conf}" -rpcwait -rpcwaittimeout=300 createwallet jm-test-wallet >/dev/null 2>"${logs}/${target}-tests-pre.err"; then
+    # As the scenario's start_node: the node answers first, then the wallet is made.
+    local up=
+    for _ in $(seq 1 300); do
+        kill -0 "${node_pid}" 2>/dev/null || break
+        "${cli_dir}/bitcoin-cli" -regtest -conf="${conf}" getblockchaininfo >/dev/null 2>&1 && { up=1; break; }
+        sleep 1
+    done
+    if [[ -z "${up}" ]]; then
+        record tests/suite FAIL "the node for the suite did not answer"; show "${logs}/${target}-tests-pre.out" 20; return
+    fi
+    if ! "${cli_dir}/bitcoin-cli" -regtest -conf="${conf}" createwallet jm-test-wallet >/dev/null 2>"${logs}/${target}-tests-pre.err"; then
         record tests/suite FAIL "the node for the suite did not make jm-test-wallet"; show "${logs}/${target}-tests-pre.err" 10; show "${logs}/${target}-tests-pre.out" 20; return
     fi
     stop_node || { record tests/suite FAIL "${MSG}"; return; }
