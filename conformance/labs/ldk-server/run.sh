@@ -4,7 +4,8 @@
 # server), at the commit of [lab.ldk-server] (conformance/pins.toml). Its e2e-tests crate starts a regtest `bitcoind`
 # through corepc-node (BITCOIND_EXE) for each test, mines and funds from that bitcoind's own wallet, and runs one to
 # three ldk-server processes against it, whose chain source is the bitcoind's JSON-RPC. The suite runs as upstream's
-# CI runs it, `cargo test --manifest-path e2e-tests/Cargo.toml -- --test-threads=4`, twice:
+# CI runs it, `cargo test --manifest-path e2e-tests/Cargo.toml -- --test-threads=4`, then its two PostgreSQL tests in a
+# second step (`--test postgres -- --ignored`) against a database of the lab's own, twice:
 #
 #   core   BITCOIND_EXE = Bitcoin Core 32.1 (the control run)
 #   ours   BITCOIND_EXE = our launcher, installed as `bitcoind` in front of the stock rbitcoin node
@@ -22,8 +23,9 @@
 # Fetch step: Core's release by SHA256, ldk-server by commit (conformance/harness/fetch.py), the crates by
 # ldk-server's own two lock files (its workspace's, and e2e-tests', which is outside the workspace), for `ours` the
 # stock node (build_node.sh) and our release binaries, and the Debian packages its build needs where the guest lacks
-# them (libssl-dev, pkg-config; procps for `kill`). Then the build and the run, offline. `list` stops after the build
-# and prints the tests. Runs ONLY in a throwaway VM with network: kata-run --net ... Never on a workstation.
+# them (libssl-dev, pkg-config; procps for `kill`; postgresql for the second step). Then the build and the run,
+# offline. `list` stops after the build and prints the tests.
+# Runs ONLY in a throwaway VM with network: kata-run --net ... Never on a workstation.
 set -euo pipefail
 targets="${1:-both}"
 work="${2:-/tmp/rbw-lab}"

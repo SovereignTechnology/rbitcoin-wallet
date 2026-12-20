@@ -357,7 +357,8 @@ processes whose chain source is that `bitcoind`'s JSON-RPC, and drives channels,
 closes on regtest; between ldk-server and the node there is only the launcher. Its two PostgreSQL tests run as
 upstream's CI runs them, in a second step against a database of their own. Both sides run without
 `-incrementalrelayfee=0.00000100`, which every test passes: the value is Core 32.1's default and the node's constant,
-and the launcher refuses an amount whenever it is set (`07` LA-041). TODO findings.
+and the launcher refuses an amount whenever it is set (`07` LA-041). Its first runs found no node gap and no bug of
+ours: Core passes all 92 tests, ours all but the one that starts its node with `-rest`, which `07` refuses.
 
 - **CF-080** A lab finding that is a node difference is written up with a reproduction against stock rbitcoin and
   a Core control, and filed upstream only on the owner's go.
