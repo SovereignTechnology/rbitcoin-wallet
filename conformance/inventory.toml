@@ -2129,7 +2129,7 @@ same = false
 status = "skip"
 reason = "node-gap"
 needs = "asserts Core's pruned-wallet load error text"
-note = "node-gap: manual pruning. `test_pruned_wallet_backup` restarts a node with `-prune=1 -fastprune=1` and calls `pruneblockchain 250` (core:test/functional/wallet_backup.py:171-193); the node has no `pruneblockchain` (spec/02-rpc-matrix.toml, node-absent) and prunes only by `prune_seqsigwit` (spec/07 D11). Every other part of the script is M3's"
+note = "node-gap: manual pruning. `test_pruned_wallet_backup` restarts a node with `-prune=1 -fastprune=1` and calls `pruneblockchain 250` (core:test/functional/wallet_backup.py:171-193); the node has no `pruneblockchain` (spec/02-rpc-matrix.toml, node-absent) and prunes only by `prune_seqsigwit` (spec/07 D11). Every other part of the script is M3's. Also node gap U12 (spec/11): run in the lab on 2026-12-19, it stops before any of that, at `assert_equal(total, 5700)` (core:test/functional/wallet_backup.py:233), the four wallets short by the fees of their sends, which the coinbase of `generate*` does not pay back"
 
 [[test]]
 name = "wallet_backwards_compatibility.py"
