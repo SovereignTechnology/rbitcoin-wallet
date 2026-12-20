@@ -204,7 +204,12 @@ height is one more than the parent's is checked on every step.
   `RECENT + BLOCKS_AT_ONCE` steps, and the tip height the node reports is not trusted to stretch it. A node that
   reports a height of 2 × 10⁹ cannot make the follower compute two billion headers. `Unsettled` is retried by the
   follower at a slower cadence (30 s), and is surfaced to the caller of `block_until_synced_to_current_chain`
-  as an error, not as a hang.
+  as an error, not as a hang. The steps count from the wallet's height, not from the tip: when the tip is more
+  than `BLOCKS_AT_ONCE` above the wallet's block, the walk starts at the node's block at the wallet's height
+  and the blocks above are connected on the way up afterwards. Counted from the tip, a wallet
+  more than `RECENT` blocks behind whose last block left the chain stayed `Unsettled` for good (until
+  2026-12-20). A nearer tip is walked from, so that the step reaches it in Core's order (`04a` CC-205). Verified
+  by: `a_wallet_far_behind_on_a_block_that_left_the_chain`.
 - **CS-033** Blocks whose time is more than `2 * TIMESTAMP_WINDOW` below the wallet's birth are not examined. If
   the wallet's birth predates the block, the block is never skipped for this reason. A skip is logged at debug
   level with the height and hash; a wallet that is inside an initial sync logs one summary line when it begins
