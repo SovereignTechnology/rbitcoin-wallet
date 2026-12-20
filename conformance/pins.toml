@@ -110,3 +110,9 @@ about = "joinmarket-ng (goal G8): its descriptor_wallet backend's own regtest te
 repo = "https://github.com/joinmarket-ng/joinmarket-ng"
 tag = "0.44.1"
 commit = "3dc893bc5a9bb30ae63ffd42c40d7c3456313183"
+
+[lab.corepc]
+about = "Rust harnesses (spec/09 section 10): corepc's `bitcoind` crate, which spawns bitcoind, and its integration_test crate"
+repo = "https://github.com/rust-bitcoin/corepc"
+tag = "bitcoind-0.41.0"
+commit = "bd129f457b771210e1ae98b418b7114e0839fa14"
