@@ -1599,10 +1599,9 @@ name = "rpc_bind.py"
 upstream = "core-net-policy"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "M1"
-note = "no gate names it yet; `-rpcbind` and `-rpcallowip` are edge work (S11). Needs a non-loopback interface in the guest"
+note = "the launcher binds the RPC listeners and holds them, the edge accepts (spec/01 TR-001): `get_bind_addrs` reads them from the process started as bitcoind. All three variants pass in the lab guest; `--nonloopback` needs a non-loopback IPv4 address (Core skips it without one) and `--ipv6` needs `::1`"
 
 [[test]]
 name = "rpc_blockchain.py"
