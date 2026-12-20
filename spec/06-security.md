@@ -383,7 +383,9 @@ read and before any thread exists or any file is opened. Each:
 with path rules: read-write on its own wallet folder, on `rbw-wallet-state/<SHA-256 of the canonical path of
 wallet.dat>/` (WF-172) and on `rbw-wallet-copies/<same digest>/` (WF-170), and read-only on `/proc` (the open
 marker reads `/proc/<pid>/stat` and the boot id). Nothing else of the filesystem is reachable. `-rbwallowfs` turns
-the path rules off (below).
+the path rules off (below). There is no temporary directory among them: SQLite keeps its temporary data in memory
+(`05` WF-031). Before that, the `VACUUM` after `encryptwallet` failed in this domain for any wallet bigger than
+SQLite's page cache.
 
 `rbw-walletd`'s filter, `WALLET_DENIED`:
 - `execve`, `execveat`, `socket`, `socketpair`, `ptrace`, `process_vm_readv`, `process_vm_writev`, `pidfd_open`,

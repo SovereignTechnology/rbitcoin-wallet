@@ -505,7 +505,7 @@ fn the_files_bytes_are_cores() {
     assert!(!dir.path().join(JOURNAL_FILE).exists());
 }
 
-/// What the connection is set to, as SQLite answers: WF-022 to WF-025 and WF-029.
+/// What the connection is set to, as SQLite answers: WF-022 to WF-025, WF-029 and WF-031.
 #[test]
 fn the_settings_of_a_connection() {
     let (dir, lines) = (TempDir::new("settings"), Lines::default());
@@ -535,6 +535,7 @@ fn the_settings_of_a_connection() {
             ("page_size", Integer(4096)),
             ("encoding", Text("UTF-8".to_owned())),
             ("auto_vacuum", Integer(0)),
+            ("temp_store", Integer(2)),
         ] {
             assert_eq!(ask(name), value, "{name}");
         }
