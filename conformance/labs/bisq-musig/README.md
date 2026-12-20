@@ -80,6 +80,12 @@ No test fails on both sides, none goes missing and none passes on ours only. The
 SQLite flags were exported into bisq-musig's build, whose wallet store then had no JSON functions, and 96 tests failed
 on both sides with `no such function: json_extract`. The flags are now set for our build only.
 
+A probe run beside the suite found a launcher bug that the suite does not meet, as corepc-node waits for the cookie
+file: `bitcoin-cli -rpcwait`, started together with our `bitcoind`, read no cookie, met HTTP 401, which it does not
+retry, and failed in 3 of 3 rounds, where Core passed 3 of 3. The launcher had bound the RPC port before the node was
+started and wrote the cookie only once the edge was up. It now writes the cookie right after the bind, as Core does
+(`spec/07-launcher.md` LA-212).
+
 ## Pins
 
 - bisq-musig: `[lab.bisq-musig]` in `conformance/pins.toml`. It has no release tags, so the pin is main of 2026-12-17

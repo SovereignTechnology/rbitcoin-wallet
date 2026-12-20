@@ -347,7 +347,8 @@ compares the two runs test by test, with the same `KNOWN` rule. Between bisq-mus
 its test environment starts itself: the launcher answers its JSON-RPC, the electrs release it pins
 (`[[lab.bisq-musig.file]]`) reads the chain over that JSON-RPC, and its compact-filter client speaks P2P to the
 `-bind` address. There is no faucet shim and no relay. Both sides run with `-deprecatedrpc=bip125`, which the
-suite's RPC clients need from Core 32 as well. Its first runs found the node gap `11` U25.
+suite's RPC clients need from Core 32 as well. Its first runs found the node gap `11` U25, and a probe beside them
+the cookie timing of `07` LA-212.
 
 - **CF-080** A lab finding that is a node difference is written up with a reproduction against stock rbitcoin and
   a Core control, and filed upstream only on the owner's go.
