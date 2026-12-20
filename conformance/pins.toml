@@ -148,3 +148,10 @@ name = "electrs"
 url = "https://github.com/RCasatta/electrsd/releases/download/electrs_releases/electrs_linux_esplora_a33e97e1a1fc63fa9c20a116bb92579bbf43b254.zip"
 sha256 = "865e26a96e8df77df01d96f2f569dcf9622fc87a8d99a9b8fe30861a4db9ddf1"
 member = "electrs"
+
+[lab.ldk-server]
+about = "ldk-server (LDK Node's daemon): its e2e-tests crate, whose tests start bitcoind through corepc-node and run ldk-server, its CLI and its MCP server against it"
+repo = "https://github.com/lightningdevkit/ldk-server"
+# No release tags: main of 2026-12-18, the merge of lightningdevkit/ldk-server#338 (LDK Node 0.8.0-rc.1).
+branch = "main"
+commit = "e355309443c83304e517ef147dbf89a2669f94a6"
