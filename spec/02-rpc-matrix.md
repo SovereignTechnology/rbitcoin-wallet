@@ -141,7 +141,7 @@ Total: 176 methods.
 |---|---|---|---|---|---|---|---|
 | `getrpcinfo` | control | present | M0 | 01 |  |  |  |
 | `help` | control | present | M0 | 01 |  |  |  |
-| `logging` | control | present | M1 | 01 |  |  | the edge answers Core's 30 categories and changes them at run time (feature_logging.py); the node's own set is rbitcoin's prefixes, not Core's |
+| `logging` | control | present | M1 | 01 |  |  | the edge answers Core's 30 categories and changes them at run time (feature_logging.py); a change reaches the edge's own lines only, not the wallet process's (`01` §6.1, open); the node's own set is rbitcoin's prefixes, not Core's |
 | `stop` | control | present | M0 | 07 |  |  |  |
 | `validateaddress` | util | present | M0 | 01 |  |  |  |
 

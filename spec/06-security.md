@@ -683,7 +683,9 @@ time, the default posture toward a wallet we did not create is suspicion:
     programs by proxy — a line in the user's shell profile, a systemd user unit, or a `-walletnotify` command in
     `bitcoin.conf`, which the launcher runs — so "no `execve`" holds for the process, not for the user; (d) Landlock
     does not cover changing a file's mode, owner, times or extended attributes, so a wallet could make another
-    wallet's file in its folder unreadable: a denial of service, not a read; (e) a rule on a path that is a symbolic
+    wallet's file in its folder unreadable: a denial of service, not a read; on Landlock ABI 1 and 2 (Linux before
+    6.2) it does not cover `truncate` either, and the filter does not deny it, so there a process can empty any
+    file the user can write, outside its folder too (`rbw-sandbox` `handled_fs`); (e) a rule on a path that is a symbolic
     link covers the link's target, as Core follows a linked wallet folder. The process cannot reach another process
     (trace it, read or write it through `/proc`, take its descriptors, or signal it) wherever a kernel with Landlock
     and its scopes is in use; the `/proc` part holds only there (§7), and the filter does not read `clone`'s flags,
@@ -693,7 +695,8 @@ time, the default posture toward a wallet we did not create is suspicion:
     (CS-027, CS-028). That keeps a block consistent with itself and refuses a trivial target; it does not prove
     the chain. The floor is the genesis difficulty, about 2^32 hashes a header on mainnet, and nothing checks
     retargeting or chain work, so the node the wallet trusts can still give it blocks of its own making with
-    payments that no other node has seen. What a node can also do: give the wallet a
+    payments that no other node has seen. A rescan's blocks are checked against their headers (CS-027), but those
+    headers' work is not checked at all: CS-028 is the follower's. What a node can also do: give the wallet a
     different, honestly-mined fork than the one the rest of the network sees (the fork-choice input is the node's),
     lie in `estimatesmartfee` within the `-rbwmaxfeerate` ceiling, and make a filter "no" that is not the truth —
     the rescan spot-check (CS-042 rule 5) catches systematic lies, not one-off ones; fetch with the filter index

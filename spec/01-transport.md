@@ -827,7 +827,7 @@ start on a steady clock (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:385-38
 
   | Methods | Owner in the overlay | Answer today |
   |---|---|---|
-  | `help`, `getrpcinfo`, `stop`, `logging` | `local` | the edge (TR-072 to TR-074); `logging` from M1: Core's 30 categories, read and changed at run time (`core:src/rpc/node.cpp:247-310`) |
+  | `help`, `getrpcinfo`, `stop`, `logging` | `local` | the edge (TR-072 to TR-074); `logging` from M1: Core's 30 categories, read and changed at run time (`core:src/rpc/node.cpp:247-310`). Open (2026-12-20): a change reaches only the edge's own lines (`http`, `rpc`); `rbw-walletd` takes its categories once, at start, and no message carries a later change, so `walletdb` and the other wallet categories answer what was asked, not what is written. A category whose `-loglevel` is `info` answers `false`, where Core answers `true` (`core:src/logging.cpp:159-162`; `rbw-launcher-core` `edge_config.rs`, `log_categories`). The node's own `logging` is no longer reachable (`08` §4) |
   | `getopenrpcinfo`, `rpc.discover`, `getzmqnotifications`, `syncwithvalidationinterfacequeue` | `gapfill` | the edge: these four need nothing but the edge. TR-075; an empty list, there being no notifier (`core:src/zmq/zmqrpc.cpp:23-58`); `null`, after the barrier of every loaded wallet (`04` CS-062) |
   | `validateaddress` | `local` | `rbw-util` (TR-086) |
   | `signmessagewithprivkey`, `verifymessage`, `createrawtransaction`, `createmultisig`, `deriveaddresses`, `getdescriptorinfo`, `combinerawtransaction`, `signrawtransactionwithkey`, `gettxoutproof`, `verifytxoutproof`, `scantxoutset` | `gapfill` | `rbw-util`, which asks `rbw-chain` for what the last five need (`04` CS-085, CS-046) |
