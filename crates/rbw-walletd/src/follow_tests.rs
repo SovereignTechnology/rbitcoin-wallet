@@ -324,6 +324,25 @@ fn a_long_reorganization() {
     assert_eq!(events, expected);
 }
 
+/// A wallet more than `RECENT` blocks behind, whose last block left the chain: the walk to the common block counts from
+/// the wallet's height, not from the tip, and the wallet reaches the tip. Counted from the tip, the walk gave up after
+/// `RECENT` blocks and the wallet stayed where it was, asking again every pass.
+#[test]
+fn a_wallet_far_behind_on_a_block_that_left_the_chain() {
+    let stage = Stage::new(5);
+    let length = usize::try_from(RECENT + 100).unwrap();
+    let empty: Vec<&[Transaction]> = vec![&[]; length];
+    stage.node.reorganize(5, &empty);
+    let events: Vec<Event> = stage.follow().into_iter().filter(|e| *e != Tip).collect();
+    let tip = 4 + i32::try_from(length).unwrap();
+    let expected: Vec<Event> = std::iter::once(Disconnected(5))
+        .chain((5..=tip).map(Connected))
+        .collect();
+    assert_eq!(events, expected);
+    // The tip's header and the walk's one header below the wallet's height, not the blocks between them.
+    assert!(stage.node.asked("header") < 10);
+}
+
 #[test]
 fn a_block_the_node_lost_is_no_silent_hole() {
     let stage = Stage::new(5);

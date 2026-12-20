@@ -27,3 +27,9 @@ zeroize.workspace = true
 [dev-dependencies]
 # The measured answers of Core 32.1 (conformance/probes).
 rbw-json.workspace = true
+# The wallet process's confinement, for the rewrite under it (tests/confined.rs).
+rbw-sandbox.workspace = true
+
+[[test]]
+name = "confined"
+harness = false

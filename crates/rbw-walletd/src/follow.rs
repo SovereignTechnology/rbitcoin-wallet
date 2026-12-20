@@ -534,6 +534,22 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
         };
         let (mut gone, mut path) = (Vec::new(), VecDeque::new());
         let (mut theirs, mut their_height) = (convert::block_hash(&tip.hash), tip_height);
+        // A tip more than `BLOCKS_AT_ONCE` above the wallet's block, which this step does not reach in any case: the
+        // walk starts at the node's block at the wallet's height, so that its bound counts from the wallet's height and
+        // not from the tip. Otherwise a wallet more than `RECENT` blocks behind on a block that left the chain could
+        // never reach the common block, and would never settle. The blocks above are read on the way up afterwards.
+        // A tip nearer is walked from, so that the step reaches it and the wallet hears the reorganization in Core's
+        // order (`04a` CC-205).
+        let far_below = i64::from(tip_height) - i64::from(height) > i64::from(BLOCKS_AT_ONCE);
+        if far_below {
+            let Ok(from) = u32::try_from(height) else {
+                return Ok(None);
+            };
+            let Some(hash) = self.chain.hash_at(from)? else {
+                return Ok(None);
+            };
+            (theirs, their_height) = (convert::block_hash(&hash), height);
+        }
         let (mut ours, mut our_height) = (last, height);
         let mut reaches = true;
         // The wallet remembers the last `RECENT` blocks back; deeper than that it cannot follow, and a node
@@ -590,7 +606,7 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
             fork: theirs,
             fork_height: their_height,
             path: path.into_iter().map(|hash| (hash, None)).collect(),
-            reaches,
+            reaches: reaches && !far_below,
         }))
     }
 

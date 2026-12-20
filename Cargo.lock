@@ -572,6 +572,7 @@ dependencies = [
  "rbw-coreutil",
  "rbw-json",
  "rbw-keys",
+ "rbw-sandbox",
  "rbw-walletdir",
  "rusqlite",
  "rustix",

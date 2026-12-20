@@ -149,6 +149,23 @@ url = "https://github.com/RCasatta/electrsd/releases/download/electrs_releases/e
 sha256 = "865e26a96e8df77df01d96f2f569dcf9622fc87a8d99a9b8fe30861a4db9ddf1"
 member = "electrs"
 
+[lab.rust-lightning]
+about = "rust-lightning (LDK): the regtest integration tests of lightning-transaction-sync, whose harness spawns bitcoind and electrs, per client feature as its CI runs them"
+repo = "https://github.com/lightningdevkit/rust-lightning"
+# The newest release on 2026-12-20 (0.3 is at release candidates). Its crates come from tx-sync.Cargo.lock in the lab
+# directory: lightning-transaction-sync is outside the workspace and has no lock file of its own.
+tag = "v0.2.9"
+commit = "cef9b40f0507ead1633473c4b42b52d06d291c35"
+
+# The electrs its tests start beside the node (ELECTRS_EXE): the release that rust-lightning's own
+# contrib/download_bitcoind_electrs.sh fetches for its CI, at the sha256 that script checks, which is also the one in
+# the `sha256` file of its electrsd crate (0.35.0, feature legacy). The same file as [[lab.bisq-musig.file]].
+[[lab.rust-lightning.file]]
+name = "electrs"
+url = "https://github.com/RCasatta/electrsd/releases/download/electrs_releases/electrs_linux_esplora_a33e97e1a1fc63fa9c20a116bb92579bbf43b254.zip"
+sha256 = "865e26a96e8df77df01d96f2f569dcf9622fc87a8d99a9b8fe30861a4db9ddf1"
+member = "electrs"
+
 [lab.ldk-server]
 about = "ldk-server (LDK Node's daemon): its e2e-tests crate, whose tests start bitcoind through corepc-node and run ldk-server, its CLI and its MCP server against it"
 repo = "https://github.com/lightningdevkit/ldk-server"
