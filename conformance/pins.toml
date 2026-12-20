@@ -104,7 +104,9 @@ dir = "bitcoin-31.1"
 
 # The consumer labs of spec/09 section 10: each consumer fetched by commit (`fetch.py --lab <name>`, into DIR/lab-<name>)
 # and run by conformance/labs/<name>/run.sh against the Core release above (the control run) and against our launcher
-# in front of the node above. Each pins a released tag, and its commit is what is checked.
+# in front of the node above. Each pins a released tag, or where the consumer has none the branch the commit was taken
+# from, and its commit is what is checked. A lab's `[[lab.<name>.file]]` entries are release files its consumer's tests
+# need beside the node, each checked by its sha256 (unpacked into DIR/lab-<name>-files/<name>).
 [lab.joinmarket-ng]
 about = "joinmarket-ng (goal G8): its descriptor_wallet backend's own regtest tests, its makers, taker and directory server"
 repo = "https://github.com/joinmarket-ng/joinmarket-ng"
@@ -116,3 +118,18 @@ about = "Rust harnesses (spec/09 section 10): corepc's `bitcoind` crate, which s
 repo = "https://github.com/rust-bitcoin/corepc"
 tag = "bitcoind-0.41.0"
 commit = "bd129f457b771210e1ae98b418b7114e0839fa14"
+
+[lab.bisq-musig]
+about = "bisq-musig (Bisq 2's MuSig trade protocol): its own `cargo test --workspace`, whose testenv crate spawns bitcoind and electrs"
+repo = "https://github.com/bisq-network/bisq-musig"
+# No release tags: main of 2026-12-17, after bisq-network/bisq-musig#238 (cfc0c95, testenv's wait_for_block).
+branch = "main"
+commit = "04f07794b690e356c85513d21797dba245d00dc8"
+
+# The electrs testenv starts beside the node (ELECTRS_EXEC): the release that bisq-musig's electrsd crate (0.36.1, feature
+# esplora_a33e97e1) downloads when left to itself, at the sha256 in that crate's own `sha256` file.
+[[lab.bisq-musig.file]]
+name = "electrs"
+url = "https://github.com/RCasatta/electrsd/releases/download/electrs_releases/electrs_linux_esplora_a33e97e1a1fc63fa9c20a116bb92579bbf43b254.zip"
+sha256 = "865e26a96e8df77df01d96f2f569dcf9622fc87a8d99a9b8fe30861a4db9ddf1"
+member = "electrs"

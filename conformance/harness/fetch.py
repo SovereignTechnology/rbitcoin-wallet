@@ -9,7 +9,8 @@
             DIR/releases/<tag> (PREVIOUS_RELEASES_DIR is DIR/releases)
 --tree T    Core's source at that tree's pinned commit, into DIR/tree-T (a depth-1 fetch of the commit)
 --node      rbitcoin's source at the pinned node commit, into DIR/rbitcoin (built by build_node.sh)
---lab NAME  a consumer lab's consumer at the commit of its [lab.NAME] pin, into DIR/lab-NAME
+--lab NAME  a consumer lab's consumer at the commit of its [lab.NAME] pin, into DIR/lab-NAME, and each file of its
+            [[lab.NAME.file]] pins, sha256-checked before it is unpacked, into DIR/lab-NAME-files/<name>
 
 This step downloads and unpacks; it executes nothing it fetched. Runs only inside a throwaway VM.
 Standard library and git only.
@@ -22,6 +23,7 @@ import subprocess
 import sys
 import tarfile
 import urllib.request
+import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
@@ -107,6 +109,37 @@ def fetch_commit(label, repo, commit, target):
     print(f"{label}: at {head[:12]} in {target}")
 
 
+def fetch_lab_file(label, pin, target, dl):
+    """Download `pin["url"]` into `dl`, check its sha256, and take the one regular file `pin["member"]` out of the zip
+    into `target`, executable."""
+    marker = target.parent / f".{target.name}.sha256"
+    if marker.exists() and marker.read_text().strip() == pin["sha256"] and target.is_file():
+        print(f"{label}: already unpacked")
+        return
+    if not pin["url"].endswith(".zip"):
+        raise SystemExit(f"{label}: only a .zip is unpacked here, not {pin['url']}")
+    dl.mkdir(parents=True, exist_ok=True)
+    archive = dl / pin["url"].rsplit("/", 1)[1]
+    request = urllib.request.Request(pin["url"], headers={"User-Agent": "conformance-fetch"})
+    with urllib.request.urlopen(request, timeout=120) as response, open(archive, "wb") as f:
+        shutil.copyfileobj(response, f)
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    if digest != pin["sha256"]:
+        raise SystemExit(f"{label}: sha256 is {digest}, the pin is {pin['sha256']}")
+    with zipfile.ZipFile(archive) as z:
+        member = z.getinfo(pin["member"])
+        # A regular file only: the high 16 bits of external_attr are the Unix mode when the zip was made on Unix.
+        mode = member.external_attr >> 16
+        if member.is_dir() or (mode and (mode & 0o170000) != 0o100000):
+            raise SystemExit(f"{label}: {pin['member']!r} is not a regular file in the zip")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with z.open(member) as src, open(target, "wb") as out:
+            shutil.copyfileobj(src, out)
+    target.chmod(0o755)
+    marker.write_text(pin["sha256"] + "\n")
+    print(f"{label}: sha256 ok, {pin['member']} unpacked to {target}")
+
+
 def fetch_tree(name, pin, dest):
     fetch_commit(f"tree {name}", pin["repo"], pin["commit"], dest / f"tree-{name}")
 
@@ -138,7 +171,12 @@ def main():
         if name not in labs:
             raise SystemExit(f"lab {name!r}: no [lab.{name}] in pins.toml (there are: {', '.join(sorted(labs)) or 'none'})")
         pin = labs[name]
-        fetch_commit(f"lab {name} {pin['tag']}", pin["repo"], pin["commit"], dest / f"lab-{name}")
+        # A release tag where the consumer has one, else the branch the commit was taken from.
+        fetch_commit(f"lab {name} {pin.get('tag') or pin['branch']}", pin["repo"], pin["commit"], dest / f"lab-{name}")
+        for f in pin.get("file", []):
+            if "/" in f["name"] or f["name"] in ("", ".", ".."):
+                raise SystemExit(f"lab {name}: bad file name {f['name']!r}")
+            fetch_lab_file(f"lab {name} file {f['name']}", f, dest / f"lab-{name}-files" / f["name"], dest / "dl")
     return 0
 
 
