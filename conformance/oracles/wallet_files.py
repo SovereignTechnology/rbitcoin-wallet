@@ -369,14 +369,18 @@ class WalletFilesTest(BitcoinTestFramework):
         self.check(f"CF-045 locking {layout}, {direction}", problems)
 
     def datadir_lock(self, running, starter):
-        """CF-045 with a shared datadir: the program of `starter` is started on the datadir `running` has, with no
-        configuration or settings file of its own, and must stop with Core's lock error (core:src/init.cpp:1230-1246)
-        before it starts anything. If it starts, `subprocess.run` kills it at the timeout."""
+        """CF-045 with a shared datadir: the program of `starter` is started on the datadir `running` has, with an empty
+        configuration file (and `-allowignoredconf`, since the datadir has a `bitcoin.conf` of its own:
+        core:src/common/init.cpp:84-96) and no settings file, and must stop with Core's lock error
+        (core:src/init.cpp:1230-1246) before it starts anything. If it starts, `subprocess.run` kills it at the timeout.
+        Another error is reported by its `Error:` line, with the test's directory masked: Core's init texts hold no
+        addresses or keys."""
         direction = "ours runs, Core starts" if running.index == 0 else "Core runs, ours starts"
         empty = Path(self.options.tmpdir) / "empty.conf"
         empty.write_text("")
         argv = starter.binaries.node_argv() + [
-            f"-datadir={running.datadir_path}", f"-conf={empty}", "-nosettings", "-regtest", "-server=0", "-listen=0",
+            f"-datadir={running.datadir_path}", f"-conf={empty}", "-allowignoredconf", "-nosettings", "-regtest",
+            "-server=0", "-listen=0",
         ]
         problems = []
         try:
@@ -386,8 +390,12 @@ class WalletFilesTest(BitcoinTestFramework):
         else:
             if done.returncode == 0:
                 problems.append("the second program exited 0")
-            elif DATADIR_LOCK_TEXT not in done.stderr.decode(errors="replace"):
-                problems.append(f"the second program exited {done.returncode} without Core's lock error")
+            else:
+                stderr = done.stderr.decode(errors="replace")
+                if DATADIR_LOCK_TEXT not in stderr:
+                    error = next((line for line in stderr.splitlines() if line.startswith("Error:")), "no Error: line")
+                    error = error.replace(str(self.options.tmpdir), "<tmpdir>")[:200]
+                    problems.append(f"the second program exited {done.returncode} without Core's lock error: {error}")
         self.check(f"CF-045 locking in a shared datadir, {direction}", problems)
 
     def run_test(self):
