@@ -1,26 +1,20 @@
 # gitleaks config: the default rules plus named exceptions (repo-scan 2026-12, R-15).
-# Each allowlist names its rule AND its file(s) or exact word, so a real secret anywhere else still fails.
-# Single lines in other files carry an inline `gitleaks:allow`; their history is in .gitleaksignore.
+# Each allowlist needs its rule AND its file AND the value's exact shape, so a new value of any other kind in the same
+# file still fails. Single lines in source files carry an inline `gitleaks:allow`; history is in .gitleaksignore.
 [extend]
 useDefault = true
 
 [[allowlists]]
-description = "Bitcoin Core's own test data: BIP341 wallet vectors and the generated RPC help model (public examples)"
+description = "BIP341 wallet test vectors from Bitcoin Core: the published internalPrivkey/tweakedPrivkey values"
 targetRules = ["generic-api-key"]
-paths = [
-    '''^crates/rbw-keys/tests/data/core-32\.1/test-data/bip341_wallet_vectors\.json$''',
-    '''^crates/rbw-rpc-model/tests/data/core-32\.1-help-restored\.tsv$''',
-]
+paths = ['''^crates/rbw-keys/tests/data/core-32\.1/test-data/bip341_wallet_vectors\.json$''']
+condition = "AND"
+regexTarget = "line"
+regexes = ['''^\s*"(internalPrivkey|tweakedPrivkey)": "[0-9a-f]{64}",$''']
 
 [[allowlists]]
-description = "Test-suite public keys (33-byte compressed points) used as descriptor and miniscript inputs"
+description = "The library name libsecp256k1 read as a value after the word 'key' in spec prose"
 targetRules = ["generic-api-key"]
-paths = [
-    '''^crates/rbw-descriptor/tests/suite/descriptor_tests\.rs$''',
-    '''^crates/rbw-miniscript/tests/suite/secrecy\.rs$''',
-]
-
-[[allowlists]]
-description = "The library name libsecp256k1 after the word 'key' in spec prose"
-targetRules = ["generic-api-key"]
+paths = ['''^spec/[^/]+\.md$''']
+condition = "AND"
 regexes = ['''^libsecp256k1$''']
