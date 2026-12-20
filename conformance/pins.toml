@@ -101,3 +101,12 @@ tag = "v31.1"
 url = "https://bitcoincore.org/bin/bitcoin-core-31.1/bitcoin-31.1-x86_64-linux-gnu.tar.gz"
 sha256 = "b80d9c3e04da78fb6f0569685673418cf686fadba9042d926d13fb87ff503f9e"
 dir = "bitcoin-31.1"
+
+# The consumer labs of spec/09 section 10: each consumer fetched by commit (`fetch.py --lab <name>`, into DIR/lab-<name>)
+# and run by conformance/labs/<name>/run.sh against the Core release above (the control run) and against our launcher
+# in front of the node above. Each pins a released tag, and its commit is what is checked.
+[lab.joinmarket-ng]
+about = "joinmarket-ng (goal G8): its descriptor_wallet backend's own regtest tests, its makers, taker and directory server"
+repo = "https://github.com/joinmarket-ng/joinmarket-ng"
+tag = "0.44.1"
+commit = "3dc893bc5a9bb30ae63ffd42c40d7c3456313183"
