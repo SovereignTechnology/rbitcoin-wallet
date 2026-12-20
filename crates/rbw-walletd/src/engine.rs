@@ -287,6 +287,11 @@ const NULL: &[u8] = b"null";
 const SET_MOCK_TIME: &str = "setmocktime";
 const MOCK_SCHEDULER: &str = "mockscheduler";
 const SYNC: &str = "syncwithvalidationinterfacequeue";
+/// The calls that make or open the process's wallet: answered `-28` while the node does not serve, before anything is made
+/// (`spec/04-chain-sync.md` CS-072).
+const OPENING: [&str; 3] = ["createwallet", "loadwallet", "restorewallet"];
+/// The text of `-28` for a node that does not serve (`spec/01-transport.md` TR-071), as the edge has it.
+const WAITING: &str = "Waiting for the node";
 
 impl<C: WalletChain + Send + Sync + 'static> rbw_walletproc::Engine for Engine<C> {
     fn open(&self) -> Result<(), String> {
@@ -301,6 +306,10 @@ impl<C: WalletChain + Send + Sync + 'static> rbw_walletproc::Engine for Engine<C
             Some(known) if known.name == SYNC => self.sync(),
             Some(known) if known.name == SET_MOCK_TIME || known.name == MOCK_SCHEDULER => {
                 self.mock(known, call)
+            }
+            // Core answers its warmup before a call runs; a wallet made and then refused would be in the way of the retry.
+            Some(known) if OPENING.contains(&known.name) && !self.node.serving() => {
+                Err(RpcError::new(RpcErrorCode::InWarmup, WAITING))
             }
             _ => rpc::call(&self.process, call),
         }
