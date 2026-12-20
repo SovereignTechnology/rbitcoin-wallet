@@ -35,12 +35,12 @@ node.
 
 So between ldk-server and the node there is only our launcher, answering the JSON-RPC: no shim, no faucet, no proxy.
 
-One argument is taken out on both sides, `-incrementalrelayfee=0.00000100`, by a wrapper that `BITCOIND_EXE` names.
-Every test starts its node with it. Its value is Core 32.1's default (100 sat/kvB, `core:src/policy/policy.h:48`), so
-Core does the same without it, and it is the node's own constant incremental relay fee
-(`rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:23-25`). The launcher refuses it all the same, because it
-counts an amount as changed whenever it is set (`spec/07-launcher.md` LA-041), and with it no test gets a node on
-ours. Each run on ours prints the launcher's answer to it. `LAB_INCREMENTALRELAYFEE=keep` leaves the wrapper out.
+Every test starts its node with `-incrementalrelayfee=0.00000100`, and both sides get it as it is. Its value is Core
+32.1's default (100 sat/kvB, `core:src/policy/policy.h:48`) and the node's own constant incremental relay fee
+(`rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:23-25`). Until 2026-12-20 the launcher refused it, because it
+counted an amount as changed whenever it was set (`spec/07-launcher.md` LA-041), so no test got a node on ours, and
+the lab took the argument out on both sides. LA-041 now reads such an amount with `ParseMoney` and compares it with
+Core's default.
 
 ## Run
 
@@ -68,8 +68,8 @@ on ours, and it lists the KNOWN entries that no longer differ. The parser and th
 
 ## What it found
 
-At ldk-server `e355309443c8`, Core 32.1 and the node at `0e2d21f19`, without `-incrementalrelayfee=0.00000100` on
-both sides: e2e-tests has 92 tests (64 in `e2e`, 11 in `config`, 8 in `macaroons`, 6 in `mcp`, 3 in `postgres`, two
+At ldk-server `e355309443c8`, Core 32.1 and the node at `0e2d21f19`, with every argument the tests pass: e2e-tests
+has 92 tests (64 in `e2e`, 11 in `config`, 8 in `macaroons`, 6 in `mcp`, 3 in `postgres`, two
 of which run in the PostgreSQL step). Core passes all 92. Ours passes 91, and the one that differs is in KNOWN:
 
 - `config::test_config_chain_source_bitcoind_rest` starts its node with `-rest=1`, which the launcher refuses
@@ -81,13 +81,12 @@ running after its suite. So LDK Node's bitcoind chain source, as ldk-server runs
 splices, and claims after a force-close against our launcher as it does against Core, in every test upstream has but
 the REST one.
 
-The argument the lab takes out is the one thing found on the way. Every test starts its node with
-`-incrementalrelayfee=0.00000100`, and our launcher answers it with `Error: -incrementalrelayfee=0.00000100 is not
-supported with rbitcoin-node: the node's incremental relay fee cannot be set` and exit 1 (printed by each run), so
-unaided no test of the suite would get a node on ours. The value is Core 32.1's default and the node's own constant.
-That is LA-041 as written: an amount counts as changed whenever it is set, while Core's own parser of amounts is
-ported for the value check (LA-043). Whether an amount at Core's default should pass, as every other option at its
-default does, is a decision of the specification, not taken here.
+The one thing found on the way was ours. Every test starts its node with `-incrementalrelayfee=0.00000100`, and our
+launcher answered it with `Error: -incrementalrelayfee=0.00000100 is not supported with rbitcoin-node: the node's
+incremental relay fee cannot be set` and exit 1, so no test of the suite got a node on ours. The value is Core 32.1's
+default, and LA-041 says an option at Core's default is never refused, but it counted any amount as changed. The first
+runs (jobs 28596 and 28621) took the argument out on both sides. With the launcher fixed, job 28660 passes it on both
+sides, and the result is the same.
 
 ## Pins
 

@@ -365,10 +365,10 @@ unpatched) runs twice: once with Core 32.1 as `BITCOIND_EXE` and once with our l
 two runs test by test, with the same `KNOWN` rule. Each test starts its own `bitcoind` and one to three ldk-server
 processes whose chain source is that `bitcoind`'s JSON-RPC, and drives channels, payments, splices, fee bumps and
 closes on regtest; between ldk-server and the node there is only the launcher. Its two PostgreSQL tests run as
-upstream's CI runs them, in a second step against a database of their own. Both sides run without
-`-incrementalrelayfee=0.00000100`, which every test passes: the value is Core 32.1's default and the node's constant,
-and the launcher refuses an amount whenever it is set (`07` LA-041). Its first runs found no node gap and no bug of
-ours: Core passes all 92 tests, ours all but the one that starts its node with `-rest`, which `07` refuses.
+upstream's CI runs them, in a second step against a database of their own. Its first runs found no node gap and
+one bug of ours: every test passes `-incrementalrelayfee=0.00000100`, Core 32.1's default, and the launcher refused
+it, as `07` LA-041 then counted any amount as changed (fixed 2026-12-20: an amount at Core's default passes). Core
+passes all 92 tests, ours all but the one that starts its node with `-rest`, which `07` refuses.
 
 - **CF-080** A lab finding that is a node difference is written up with a reproduction against stock rbitcoin and
   a Core control, and filed upstream only on the owner's go.
