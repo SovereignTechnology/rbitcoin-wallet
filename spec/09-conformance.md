@@ -324,6 +324,12 @@ The joinmarket-ng lab's regtest run lives in `conformance/labs/joinmarket-ng/` (
 `run.sh ours` the run against our launcher); its consumer is pinned as `[lab.joinmarket-ng]` in
 `conformance/pins.toml` and fetched by `conformance/harness/fetch.py --lab joinmarket-ng`.
 
+The JoinMarket 0.9.12 lab's regtest run lives in `conformance/labs/joinmarket-clientserver/` (`run.sh core` is the
+control run, `run.sh ours` the run against our launcher); its consumer is pinned as `[lab.joinmarket-clientserver]` in
+`conformance/pins.toml` and fetched by `conformance/harness/fetch.py --lab joinmarket-clientserver`. Its regtest
+wallets are p2sh-segwit: with the Core interface, JoinMarket takes testnet's address format, which a regtest node accepts
+only for p2sh. Native segwit through that interface is part of the signet run.
+
 - **CF-080** A lab finding that is a node difference is written up with a reproduction against stock rbitcoin and
   a Core control, and filed upstream only on the owner's go.
 
