@@ -184,6 +184,10 @@ fn map_zeroed(mapped: usize) -> Option<Backing> {
     if address == libc::MAP_FAILED {
         return None;
     }
+    // Left out of a core dump, as Core's locked pool is (`core:src/support/lockedpool.cpp:245-249`). Best effort, as
+    // there: a kernel that refuses the advice leaves the mapping as it is.
+    // SAFETY: `address` is the start of the live mapping of `mapped` bytes made above; the advice changes no byte of it.
+    unsafe { libc::madvise(address, mapped, libc::MADV_DONTDUMP) };
     NonNull::new(address.cast::<u8>()).map(|ptr| Backing::Mapped { ptr, mapped })
 }
 

@@ -345,8 +345,9 @@ The plan's fourth value, "warned", is **accepted-no-effect** here.
   generator of LA-045 rejects a table in which one would be). "At Core's default" MUST be judged
   with the same getter, so that `-par=0`, `-nopar` and no `-par` at all are one case, and with these three rules
   for what a getter cannot settle: an option whose default depends on the chain, the machine or the build, or is
-  an amount (Appendix A; `ParseMoney` is ported for Core's value check, LA-043, but an amount is not compared
-  with its default), counts as changed whenever it is set at all; a negated option that has no value by default
+  an amount the overlay gives no fixed default for (Appendix A), counts as changed whenever it is set at all; an
+  amount with one (`default_amount`, so far `-incrementalrelayfee`) is read with `ParseMoney` (ported for Core's
+  value check, LA-043) and is at the default however it is written, `0.000001` or `0.00000100`; a negated option that has no value by default
   (`-noloadblock`) counts as not set; but a mapping that is a function (LA-046) decides for itself whether its
   option is set, so that `-noconnect` is not `-connect` left out (D21). Only the first refusal or Core error
   (LA-043) is printed, in the order Core registers the options, which is not the order in which Core reports
@@ -652,7 +653,7 @@ named closes it; "open" names no step, "none" says why no step is owed.
 | D12's startup lines | Not logged: the Core defaults the node does not apply (`-natpmp=1`, `-listenonion=1`) and the one it cannot honour (`-txindex=0`) are not named at start. Only an explicit `-natpmp=1` or `-txindex=0` gets LA-041's warning | open |
 | A Tor control port that does not answer | `-torcontrol`, or an explicit `-listenonion=1`, writes `tor_control`, and a node that cannot connect to it or authenticate ends its start (§4.1, then LA-068). Core logs and retries in the background (`core:src/torcontrol.cpp:710-725`) | open |
 | Daemon mode: `-daemon`, `-daemonwait` (LA-003) | Accepted and ignored: the launcher stays in the foreground and probes no lock. The one effect is Core's own, `-printtoconsole` then defaults to 0. Step S14 left it out | open |
-| Rate limiting (`-logratelimit`) | Nothing is rate-limited. `-logratelimit=0` logs Core's `Log rate limiting disabled` (`core:src/init.cpp:1550-1557`) | open |
+| Rate limiting (`-logratelimit`) | Core limits each source location of its unconditional lines to 1 MiB an hour (`core:src/logging.h:66-68`). Ours limits each child's stderr to 10,000 lines a minute, debug categories too, and `-logratelimit=0` does not lift that (LA-214); the launcher's own lines are not limited. `-logratelimit=0` logs Core's `Log rate limiting disabled` (`core:src/init.cpp:1550-1557`) | open |
 | Lines kept before the log file is open | Capped as in Core at 1,000,000, with Core's `Early logging buffer overflowed, %d log lines discarded.`, but a line counts as its message bytes plus 64 where Core counts the memory of the entry (`core:src/logging.cpp:378-383`, `:444-461`) | open |
 | The `libevent` category of `-debug` | Accepted, without Core's deprecation warning (§3.8) | open |
 | Mock time in log lines (`-mocktime`) | Core appends ` (mocktime: %s)` to the timestamp (`core:src/logging.cpp:322-324`); the launcher's clock is never mocked and its lines show none | open |
@@ -1388,8 +1389,9 @@ and the table of messages. Here: what the launcher does with it, and in which or
   before it acts on what the line says, and Core's tests read `debug.log` once, at once, after a reply
   (`core:test/functional/test_framework/test_node.py:612-642`, `timeout=0`). The reader of a child's stderr
   wakes the loop for each line (`rbw-launcher-core` `own_child.rs`, `wait_for_any`). The queue between the reader
-  and the loop holds at most 4096 lines: a child that writes faster than the log drains backs its pipe up instead
-  of growing memory without bound. At most `10_000` lines per child per minute are written to `debug.log`; the
+  and the loop holds at most 4096 lines: a line read while the queue is full is dropped and counted with the
+  others below, instead of growing memory without bound. The reader's buffer of a line not yet ended has no bound
+  of its own (open). At most `10_000` lines per child per minute are written to `debug.log`; the
   rest are dropped and counted, and one line at the end of the minute says how many were dropped, as
   `-logratelimit` would. The launcher MUST NOT act on a
   message from a child's channel before the lines the child wrote to its stderr before that message are in

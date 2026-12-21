@@ -20,8 +20,10 @@
 #                  as set. Only refused, accepted-no-effect and mapped rows need it: an option at Core's
 #                  default is never refused (LA-041), warned about or mapped.
 #   default_varies true where Core's default cannot be compared here: it depends on the chain, the machine or
-#                  the build, or it is an amount (Core's ParseMoney is not ported yet). Any explicit value then
-#                  counts as other than the default.
+#                  the build, or it is an amount with no default_amount. Any explicit value then counts as other
+#                  than the default.
+#   default_amount refused rows whose Core default is a fixed amount: it in satoshis. A value that Core's
+#                  ParseMoney reads as that amount is the default, however it is written (LA-041).
 #   reason         refused rows: the text after "is not supported with rbitcoin-node: " (LA-041).
 #   silent         accepted-no-effect rows that get no warning (the GUI-only options, as in bitcoind, and
 #                  -rpcdoccheck, a developer check of RPC help texts that Core's test framework always passes).
@@ -988,7 +990,7 @@ note = "the node has no such switch. Conformance: accepted-no-effect, as the nod
 owner = "node"
 disposition = "refused"
 requirement = "LA-041"
-default_varies = true
+default_amount = 100
 reason = "the node's incremental relay fee cannot be set"
 note = "the wallet follows 03 WE-030"
 

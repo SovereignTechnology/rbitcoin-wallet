@@ -124,3 +124,41 @@ impl Header {
         pow_ok(&self.bytes, floor)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MAINNET: u32 = 0x1d00_ffff;
+    const SIGNET: u32 = 0x1e03_77ae;
+
+    fn header(bits: u32, nonce: u32) -> [u8; HEADER_SIZE] {
+        let mut bytes = [0u8; HEADER_SIZE];
+        bytes[0] = 4;
+        bytes[72..76].copy_from_slice(&bits.to_le_bytes());
+        bytes[76..80].copy_from_slice(&nonce.to_le_bytes());
+        bytes
+    }
+
+    /// CS-028: a header whose target is easier than the chain's genesis is refused, however well it meets its own.
+    #[test]
+    fn a_header_easier_than_the_floor_is_refused() {
+        // Regtest's target lets about every second hash through: the first such nonce.
+        let easy = (0..1000)
+            .map(|nonce| header(0x207f_ffff, nonce))
+            .find(|bytes| pow_ok(bytes, None));
+        assert!(
+            easy.is_some_and(
+                |bytes| !pow_ok(&bytes, Some(MAINNET)) && !pow_ok(&bytes, Some(SIGNET))
+            )
+        );
+        // `nBits` that name no target here, whatever the floor: an exponent past 32 bytes, and a set sign bit.
+        for bits in [0x2100_ffff, 0x1d80_ffff] {
+            for floor in [None, Some(MAINNET), Some(SIGNET)] {
+                assert!(!pow_ok(&header(bits, 0), floor), "{bits:#x} {floor:?}");
+            }
+        }
+        // The floors are targets, mainnet's the harder.
+        assert!(compact_to_target(MAINNET) < compact_to_target(SIGNET));
+    }
+}

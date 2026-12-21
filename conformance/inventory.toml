@@ -2169,7 +2169,6 @@ trees = ["v32_1", "nodepin"]
 same = true
 status = "run"
 gate = "M1"
-needs = "wallet encryption"
 
 [[test]]
 name = "wallet_bumpfee.py"
@@ -2224,7 +2223,6 @@ same = false
 status = "run"
 gate = "M1"
 nodepin_needs = "asserts a `debug.log` line in which a newline inside a wallet name is escaped: log hardening made after 32.1"
-needs = "wallet encryption"
 
 [[test]]
 name = "wallet_createwalletdescriptor.py"
@@ -2270,7 +2268,6 @@ trees = ["v32_1", "nodepin"]
 same = true
 status = "run"
 gate = "M1"
-needs = "wallet encryption"
 
 [[test]]
 name = "wallet_disable.py"
@@ -2363,7 +2360,6 @@ same = false
 status = "run"
 gate = "M1"
 nodepin_needs = "one import whose `success` the newer script expects to differ from what 32.1 answers"
-needs = "wallet encryption"
 
 [[test]]
 name = "wallet_importprunedfunds.py"
@@ -2383,7 +2379,6 @@ same = false
 status = "run"
 gate = "M1"
 nodepin_needs = "calls `walletcreatefundedpsbt` with the named parameter `subtract_fee_from_outputs`, which 32.1 does not know"
-needs = "wallet encryption"
 
 [[test]]
 name = "wallet_keypool_topup.py"
@@ -2408,7 +2403,6 @@ trees = ["v32_1", "nodepin"]
 same = false
 status = "run"
 gate = "M1"
-needs = "wallet encryption"
 
 [[test]]
 name = "wallet_listrawtransactions.py"
@@ -2491,7 +2485,6 @@ trees = ["v32_1", "nodepin"]
 same = true
 status = "run"
 gate = "M1"
-needs = "wallet encryption"
 
 [[test]]
 name = "wallet_musig.py"
@@ -2602,7 +2595,6 @@ trees = ["v32_1", "nodepin"]
 same = true
 status = "run"
 gate = "M1"
-needs = "wallet encryption"
 
 [[test]]
 name = "wallet_simulaterawtx.py"

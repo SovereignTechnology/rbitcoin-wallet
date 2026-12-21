@@ -282,8 +282,8 @@ impl OwnChild {
             .map_err(|error| failed("socket pair: ", &error))?;
         let mut child = exec::spawn_child(&program, OwnedFd::from(theirs))
             .map_err(|error| failed("", &error))?;
-        // A bounded queue: a child that writes stderr faster than the launcher writes the log backs the
-        // pipe up instead of growing memory without end, and the rate limit below caps the log itself.
+        // A bounded queue: a line read while it is full is dropped and counted (`read_lines`) instead of growing
+        // memory without end, and the rate limit below caps the log itself (LA-214).
         let (sender, lines) = mpsc::sync_channel(4096);
         let dropped = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let wake_pair = UnixStream::pair().and_then(|(waker, woken)| {

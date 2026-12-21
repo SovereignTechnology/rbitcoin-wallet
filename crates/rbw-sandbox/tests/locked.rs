@@ -2,7 +2,10 @@
 //! `/proc/self/status`) is the process's, so no other test may lock memory while it is read (`spec/06-security.md` §7).
 //!
 //! A kernel or a `RLIMIT_MEMLOCK` that refuses the lock is not a failure — the lock is best effort — but then nothing
-//! may have been locked either, and the buffer must still work.
+//! may have been locked either, and the buffer must still work. With `RBW_SANDBOX_REQUIRE=1`, which the gate sets, a
+//! refused lock is a failure: there the test shows that the lock is taken, not only that a refusal is harmless.
+//!
+//! Every buffer's mapping is also left out of a core dump (`dd` in its `VmFlags`), as Core's locked pool is.
 
 #![allow(clippy::print_stdout, clippy::expect_used, clippy::unwrap_used)]
 
@@ -23,6 +26,9 @@ fn main() {
     assert_eq!(secret.expose(), b"a secret".as_slice());
     let locked = secret.is_locked();
     let after_one = vmlck_kib();
+    if std::env::var_os("RBW_SANDBOX_REQUIRE").is_some_and(|value| value == "1") {
+        assert!(locked, "RBW_SANDBOX_REQUIRE=1 and the lock was refused");
+    }
     if locked {
         assert!(
             after_one > initial,
@@ -55,6 +61,10 @@ fn main() {
     assert!(big.expose().iter().all(|&byte| byte == 0));
     let big_locked = big.is_locked();
     let with_big = vmlck_kib();
+    assert!(
+        dont_dump(big.expose().as_ptr().addr()),
+        "the 64 KiB buffer's mapping is not left out of a core dump"
+    );
     if big_locked {
         assert!(
             with_big >= after_release + 64,
@@ -80,6 +90,28 @@ fn main() {
             "refused (best effort)"
         }
     );
+}
+
+/// Whether the mapping that holds `address` is left out of a core dump: `dd` in its `VmFlags` (`/proc/self/smaps`).
+fn dont_dump(address: usize) -> bool {
+    let smaps = fs::read_to_string("/proc/self/smaps").unwrap();
+    let mut inside = false;
+    for line in smaps.lines() {
+        let range = line
+            .split_once(' ')
+            .and_then(|(range, _)| range.split_once('-'));
+        if let Some((start, end)) = range
+            && let (Ok(start), Ok(end)) = (
+                usize::from_str_radix(start, 16),
+                usize::from_str_radix(end, 16),
+            )
+        {
+            inside = (start..end).contains(&address);
+        } else if inside && let Some(flags) = line.strip_prefix("VmFlags:") {
+            return flags.split_whitespace().any(|flag| flag == "dd");
+        }
+    }
+    false
 }
 
 fn vmlck_kib() -> u64 {

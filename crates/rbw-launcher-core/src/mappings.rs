@@ -157,7 +157,7 @@ fn from_user_hex(value: &[u8]) -> Option<&[u8]> {
 
 /// `ParseMoney` (`core:src/util/moneystr.cpp:45-87`): a decimal number of BTC with at most 8 decimals,
 /// as satoshis.
-fn parse_money(value: &[u8]) -> Option<i64> {
+pub(crate) fn parse_money(value: &[u8]) -> Option<i64> {
     const COIN: i64 = 100_000_000;
     if value.contains(&0) {
         return None;

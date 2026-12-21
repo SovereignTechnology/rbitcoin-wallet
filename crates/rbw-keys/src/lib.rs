@@ -42,7 +42,7 @@
 //!   element and the name of a signature hash type are quoted (`core:src/util/bip32.cpp:17-39`,
 //!   `core:src/core_io.cpp:279`).
 //! * No function panics, whatever its input. Where Core asserts, the function returns `None` or an error.
-//! * Private keys are on the heap and are overwritten when dropped, as are the buffers they pass through. Two keys
+//! * Private keys are in memory of their own and are overwritten when dropped, as are the buffers they pass through. Two keys
 //!   are compared in time that does not depend on their bytes. A [`Key`] and the texts and bytes of [`SecretBytes`]
 //!   and [`SecretString`] are in memory locked with `mlock` where the kernel allows it (best effort, `spec/06-security.md`
 //!   §7): a refused lock leaves them usable and swappable.

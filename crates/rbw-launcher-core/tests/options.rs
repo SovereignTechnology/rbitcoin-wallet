@@ -70,6 +70,10 @@ fn off_and_at_default(row: &OptionRow) -> (String, String, Option<String>) {
         ),
         CoreDefault::Int(default) => ((default + 1).to_string(), Some(default.to_string())),
         CoreDefault::Str(default) => ("basic".to_owned(), Some(default.to_owned())),
+        CoreDefault::Amount(default) => (
+            format!("0.{:08}", default + 1),
+            Some(format!("0.{default:08}")),
+        ),
         CoreDefault::Unset | CoreDefault::Varies => ("value".to_owned(), None),
     };
     (
@@ -270,6 +274,17 @@ fn every_refused_row_refuses_only_a_non_default_value() {
     assert_eq!(verdicts(&["-dns"], "-dns"), []);
     assert_eq!(verdicts(&["-maxuploadtarget=0M"], "-maxuploadtarget"), []);
     assert_eq!(verdicts(&["-noloadblock"], "-loadblock"), []);
+    // An amount at Core's default however it is written, as clients pass it (ldk-server's tests:
+    // `-incrementalrelayfee=0.00000100`).
+    for written in ["0.000001", "0.00000100", "0.0000010", " 0.000001"] {
+        let set = format!("-incrementalrelayfee={written}");
+        assert_eq!(verdicts(&[&set], "-incrementalrelayfee"), [], "{set}");
+    }
+    let doubled = "-incrementalrelayfee=0.000002 is not supported with rbitcoin-node: the node's incremental relay fee cannot be set";
+    assert_eq!(
+        verdicts(&["-incrementalrelayfee=0.000002"], "-incrementalrelayfee"),
+        [Verdict::Refused(doubled.as_bytes().to_vec())]
+    );
     // A bare boolean reads as 1.
     let bare = "-coinstatsindex=1 is not supported with rbitcoin-node: the node keeps no UTXO set to index";
     assert_eq!(
