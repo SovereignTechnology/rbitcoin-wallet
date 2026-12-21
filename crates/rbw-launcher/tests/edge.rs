@@ -18,6 +18,8 @@ mod build {
     pub const UTIL_EXAMPLE: &str = "rbw-launcher-util";
     /// The example of this package that stands in for `rbw-walletd`.
     pub const WALLET_EXAMPLE: &str = "rbw-launcher-wallet";
+    /// The example of this package that notes the environment a child is started with, and becomes the child.
+    pub const ENV_PROBE_EXAMPLE: &str = "rbw-launcher-env-probe";
     /// The edge's file name beside the launcher (LA-209).
     pub const EDGE_NAME: &str = "rbw-edge";
     /// The `debug.log` line naming the build: none.

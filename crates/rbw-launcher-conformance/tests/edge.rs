@@ -21,6 +21,8 @@ mod build {
     pub const UTIL_EXAMPLE: &str = "rbw-launcher-conformance-util";
     /// The example of this package that stands in for `rbw-walletd`.
     pub const WALLET_EXAMPLE: &str = "rbw-launcher-conformance-wallet";
+    /// The example of this package that notes the environment a child is started with, and becomes the child.
+    pub const ENV_PROBE_EXAMPLE: &str = "rbw-launcher-conformance-env-probe";
     /// CM-002: the edge's file name beside the launcher (LA-209, decision D14).
     pub const EDGE_NAME: &str = "rbw-edge-conformance";
     /// CM-006: the `debug.log` line naming the build.

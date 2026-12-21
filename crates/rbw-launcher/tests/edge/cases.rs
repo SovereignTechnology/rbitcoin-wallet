@@ -39,10 +39,12 @@ use rbw_testkit::{
 };
 use rustix::process::{Pid, Signal, kill_process};
 
+use rbw_launcher_core::CHILD_ENVIRONMENT;
+
 use crate::build::{
     BAD_PROFILE, BANNER, CHAIN_EXAMPLE, CONNECT_0_REFUSED, COPIES_NODE_LOG, EDGE_EXAMPLE,
-    EDGE_NAME, LAUNCHER, MAINNET_REFUSED, NODE_CONF_EXTRA, NODE_ENVIRONMENT, PROFILE, UTIL_EXAMPLE,
-    WALLET_EXAMPLE,
+    EDGE_NAME, ENV_PROBE_EXAMPLE, LAUNCHER, MAINNET_REFUSED, NODE_CONF_EXTRA, NODE_ENVIRONMENT,
+    PROFILE, UTIL_EXAMPLE, WALLET_EXAMPLE,
 };
 
 const CLIENT: &str = "rbitcoin-wallet";
@@ -178,9 +180,10 @@ fn is_edge(pid: i32) -> bool {
 }
 
 /// The names of the variables in the environment of a child, from the launcher's own account of what it
-/// passed (LA-062). The child is not dumpable once it is confined, so `/proc/<pid>/environ` is not readable;
-/// the launcher logs the names in its `Started` line, and that line is what this reads. `name` is what the
-/// launcher prints (`rbw-edge`, `rbw-chain`, `rbw-util`, `rbw-walletd`, `rbitcoin-node`).
+/// passed (LA-062): the names in its `Started` line. `name` is what the launcher prints (`rbw-edge`,
+/// `rbw-chain`, `rbw-util`, `rbw-walletd`, `rbitcoin-node`). A child is not dumpable once it is confined, so its
+/// `/proc/<pid>/environ` cannot be read from outside: what a child really starts with is read from inside it, by
+/// the example [`ENV_PROBE_EXAMPLE`] (`every_child_starts_with_the_constant_environment_alone`).
 fn started_environment(lines: &[&str], name: &str) -> Vec<String> {
     let prefix = format!("Started {name} (pid ");
     let line = lines
@@ -526,6 +529,8 @@ struct Sandbox {
     /// What is executed, under the target directory.
     exec: PathBuf,
     starts: Cell<u32>,
+    /// The launcher's environment beside `HOME`: none but where a test plants some.
+    environment: Vec<(String, String)>,
 }
 
 impl Sandbox {
@@ -540,6 +545,7 @@ impl Sandbox {
             tmp: TempDir::short().unwrap(),
             exec: fs::canonicalize(&exec).unwrap(),
             starts: Cell::new(0),
+            environment: Vec::new(),
         };
         fs::create_dir(sandbox.tmp.join("data")).unwrap();
         fs::create_dir(sandbox.tmp.join("home")).unwrap();
@@ -622,7 +628,7 @@ impl Sandbox {
         all
     }
 
-    /// Starts `program` with exactly `args`, its environment empty but for `HOME`.
+    /// Starts `program` with exactly `args`, its environment empty but for `HOME` and what the test planted.
     fn spawn(&self, program: &Path, args: &[String], port: u16) -> Running {
         self.spawn_in(self.net(), program, args, port)
     }
@@ -640,6 +646,7 @@ impl Sandbox {
             .args(args)
             .env_clear()
             .env("HOME", self.tmp.join("home"))
+            .envs(self.environment.iter().map(|(name, value)| (name, value)))
             .current_dir(self.tmp.path())
             .stdin(Stdio::null())
             .stdout(File::create(&out).unwrap())
@@ -747,7 +754,9 @@ fn a_start_serves_rpc_with_the_cookie_and_stop_ends_everything_in_order() {
     assert!(util_started < started, "{log}");
     let helpers = [CHAIN, UTIL].map(|helper| (helper, helper.pid(&log)));
     for (helper, pid) in helpers {
-        // LA-062, SE-019: neither has an argument (Helper::is), or any environment but the launcher's constant PATH.
+        // LA-062, SE-019: neither has an argument (Helper::is), and the launcher gave neither any environment but its
+        // constant PATH, by its own account; what they really start with is checked from inside them
+        // (`every_child_starts_with_the_constant_environment_alone`).
         assert!(helper.is(pid));
         assert_eq!(started_environment(&lines, helper.name), ["PATH"]);
     }
@@ -1057,8 +1066,9 @@ fn plain_and_hashed_credentials_authenticate_and_never_leak() {
         RT_SALT.as_bytes(),
         RT_HASH.as_bytes(),
     ];
-    // LA-062: what the launcher passed each child. The node writes its own environment to its start file
-    // (checked at 717), the edge's the launcher logs; the secrets appear in neither.
+    // LA-062: what the launcher passed each child, by its own account. The node writes its own environment to its
+    // start file (`a_start_serves_rpc_with_the_cookie_and_stop_ends_everything_in_order`); what the confined children
+    // really start with is checked from inside them (`every_child_starts_with_the_constant_environment_alone`).
     for (name, expected) in [
         ("rbw-edge", vec!["PATH"]),
         ("rbitcoin-node", node_environment()),
@@ -1104,6 +1114,97 @@ fn plain_and_hashed_credentials_authenticate_and_never_leak() {
     for secret in secrets {
         assert!(!contains(run.stderr.as_bytes(), secret));
     }
+}
+
+/// LA-062, SE-019: the environment every child of the launcher really starts with is `CHILD_ENVIRONMENT` and nothing
+/// else, whatever the launcher's own holds: no credential, no cookie, nothing of the operator's. A confined child is not
+/// dumpable, so its `/proc/<pid>/environ` cannot be read from outside; each is started through the example
+/// [`ENV_PROBE_EXAMPLE`], which notes the names of its variables, and whether each value is the constant's, from inside
+/// the process before it becomes the child. No value is read back. The canary planted in the launcher's environment and
+/// in a credential is in no child's environment or command line.
+#[test]
+fn every_child_starts_with_the_constant_environment_alone() {
+    let mut sandbox = Sandbox::new("child-environment");
+    let canary = format!("s14envcanary{}", std::process::id());
+    sandbox.environment = vec![
+        ("RBW_PLANTED".to_owned(), canary.clone()),
+        ("PATH".to_owned(), format!("/{canary}:/usr/bin:/bin")),
+        ("RUST_LOG".to_owned(), "trace".to_owned()),
+        ("RUST_BACKTRACE".to_owned(), "1".to_owned()),
+        ("LANG".to_owned(), "C.UTF-8".to_owned()),
+        ("RBITCOIN_RPC_WAIT_TIP_IDLE".to_owned(), canary.clone()),
+    ];
+    // The launcher's constant: PATH alone.
+    assert_eq!(CHILD_ENVIRONMENT.map(|(name, _)| name), ["PATH"]);
+    let mut expected: Vec<String> = CHILD_ENVIRONMENT
+        .iter()
+        .map(|(name, _)| format!("{name} same"))
+        .collect();
+    expected.sort_unstable();
+
+    let probe = example(ENV_PROBE_EXAMPLE);
+    let wrapped = |child: &str, target: PathBuf| {
+        let dir = sandbox.exec.join(format!("env-{child}"));
+        fs::create_dir(&dir).unwrap();
+        std::os::unix::fs::symlink(&probe, dir.join("run")).unwrap();
+        std::os::unix::fs::symlink(target, dir.join("target")).unwrap();
+        dir
+    };
+    let dirs = [
+        wrapped("edge", edge_bin()),
+        wrapped("chain", chain_bin()),
+        wrapped("util", util_bin()),
+        wrapped("wallet", wallet_bin()),
+    ];
+    let [edge_dir, chain_dir, util_dir, wallet_dir] = &dirs;
+    let option = |option: &str, dir: &Path| format!("{option}={}", dir.join("run").display());
+    let carol = format!("-rpcauth=carol:{canary}${}", "ab".repeat(32));
+    let mut launcher = sandbox.start(&[
+        &option("-rbwedgebin", edge_dir),
+        &option("-rbwchainbin", chain_dir),
+        &option("-rbwutilbin", util_dir),
+        &option("-rbwwalletdbin", wallet_dir),
+        &carol,
+    ]);
+    launcher.wait_ready();
+    let answer = launcher.root_call("createwallet", r#"["w"]"#);
+    assert!(answer.contains(r#""name":"w""#), "{answer}");
+
+    let log = launcher.log();
+    let lines = messages(&log);
+    let wallet_marker = format!("/{WALLET_EXAMPLE}\0");
+    let children = [
+        ("rbw-edge", launcher.edge.get().unwrap(), edge_dir),
+        (CHAIN.name, CHAIN.pid(&log), chain_dir),
+        (UTIL.name, UTIL.pid(&log), util_dir),
+        ("rbw-walletd", launcher.wallet_pids()[0], wallet_dir),
+    ];
+    for (name, pid, dir) in children {
+        // The process the launcher started is the child itself, the wrapper gone.
+        let child = match name {
+            "rbw-edge" => is_edge(pid),
+            "rbw-walletd" => is_process_of(pid, wallet_marker.as_bytes()),
+            _ => [CHAIN, UTIL]
+                .iter()
+                .any(|helper| helper.name == name && helper.is(pid)),
+        };
+        assert!(child, "{name} is not pid {pid}");
+        let record = read(&dir.join(format!("environment-{pid}")));
+        let names: Vec<&str> = record.lines().collect();
+        assert_eq!(names, expected, "the environment {name} started with");
+        let cmdline = fs::read(format!("/proc/{pid}/cmdline")).unwrap();
+        assert!(!contains(&cmdline, canary.as_bytes()), "argv of {name}");
+        // And the launcher's account of it.
+        assert_eq!(started_environment(&lines, name), ["PATH"], "{name}");
+    }
+    // The node is not confined: its environment is read directly, and holds no canary.
+    let node = launcher.node.get().unwrap();
+    let environ = fs::read(format!("/proc/{node}/environ")).unwrap();
+    assert!(
+        !contains(&environ, canary.as_bytes()),
+        "environment of the node"
+    );
+    launcher.stop().stopped_cleanly();
 }
 
 // ------------------------------------------------------------------- binds and the cookie (TR-001, TR-023)

@@ -124,7 +124,8 @@ rbw-launcher  parent of all. Reads configuration, resolves wallet names to paths
   children get `bitcoind`'s (`07` LA-126). What it runs, and who may read that environment, is the operator's own
   choice; the launcher puts nothing into its environment and no secret reaches it there (SE-019). Rules (b) and (c)
   hold for it. Verified by: the launcher's spawn tests
-  (the node's environment, its command line, its process group, a shim started by another program);
+  (the node's environment, the environment of every other child read from inside it, its command line, its process
+  group, a shim started by another program);
   `probe:no-exec-outside-launcher`, `probe:node-env-scrub`.
 - **SE-013** The protocol between the edge and a wallet process is the Core JSON-RPC request itself plus the envelope,
   using the shared `rbw-rpc-model` types. There is no second, private wallet API to design, fuzz and keep in step.
@@ -238,7 +239,11 @@ decision D22 there). This section defines the channel; the launcher's side is `0
   travels as lowercase hex, because the JSON writer copies bytes above 0x7f as they are and its reader refuses
   what is not UTF-8, so that a path or a user name outside UTF-8 would otherwise be a frame the peer cannot
   read.
-  Verified by: `probe:no-secret-on-argv`; the debug-output test of `rbw-ipc`.
+  Verified by: `probe:no-secret-on-argv`; the debug-output test of `rbw-ipc`; the launcher's spawn tests
+  `plain_and_hashed_credentials_authenticate_and_never_leak` (argv, files, the node's environment) and
+  `every_child_starts_with_the_constant_environment_alone` (the environment `rbw-edge`, `rbw-chain`, `rbw-util` and
+  `rbw-walletd` start with, read from inside each before its own code runs: the launcher's constant `PATH` alone,
+  nothing of the launcher's own environment, no credential).
 
 The messages at step S8. The set grows with the steps that need more, and any change to it, or to a field,
 raises the protocol version.

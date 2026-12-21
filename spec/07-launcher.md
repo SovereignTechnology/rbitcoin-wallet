@@ -755,7 +755,9 @@ Paths below are under `rbitcoin:crates/rbitcoin-node/src/` unless given in full.
   process group of its own. A signal that is sent to the launcher's process group, as a terminal's Ctrl-C is to
   the whole foreground group, then reaches the launcher alone, and the launcher decides when and how each child
   is told to stop (LA-069, LA-213). One module of the launcher makes every command and applies both rules
-  there (`06` SE-012). *Verified by:* `probe:node-env-scrub`, the launcher's spawn tests.
+  there (`06` SE-012). *Verified by:* `probe:node-env-scrub`, the launcher's spawn tests (the node's environment as
+  it reads it; every other child's, read from inside it before its own code runs:
+  `every_child_starts_with_the_constant_environment_alone`).
 - **LA-063** The node's RPC is its unix socket only (D7). The socket's directory MUST be mode 0700. If
   `<net datadir>/rbitcoin/rpc.sock` is too long for a unix socket path, the launcher sets `rpc_socket` to a path
   in a fresh 0700 directory under `$XDG_RUNTIME_DIR`, knowing the node makes that socket 0660. With
