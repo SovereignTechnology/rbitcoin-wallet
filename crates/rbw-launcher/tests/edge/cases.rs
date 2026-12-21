@@ -37,14 +37,15 @@ use rbw_testkit::{
     Answer, NodeScript, PINNED_NODE_VERSION, STARTED_FILE_NAME, STOPPED_FILE_NAME, TempDir,
     fake_node_binary, install_fake_node,
 };
+use rustix::fs::{FlockOperation, fcntl_lock};
 use rustix::process::{Pid, Signal, kill_process};
 
 use rbw_launcher_core::CHILD_ENVIRONMENT;
 
 use crate::build::{
-    BAD_PROFILE, BANNER, CHAIN_EXAMPLE, CONNECT_0_REFUSED, COPIES_NODE_LOG, EDGE_EXAMPLE,
-    EDGE_NAME, ENV_PROBE_EXAMPLE, LAUNCHER, MAINNET_REFUSED, NODE_CONF_EXTRA, NODE_ENVIRONMENT,
-    PROFILE, UTIL_EXAMPLE, WALLET_EXAMPLE,
+    BAD_PROFILE, BANNER, BLOCKSDIR_REFUSED, CHAIN_EXAMPLE, CONNECT_0_REFUSED, COPIES_NODE_LOG,
+    EDGE_EXAMPLE, EDGE_NAME, ENV_PROBE_EXAMPLE, LAUNCHER, MAINNET_REFUSED, NODE_CONF_EXTRA,
+    NODE_ENVIRONMENT, PROFILE, UTIL_EXAMPLE, WALLET_EXAMPLE,
 };
 
 const CLIENT: &str = "rbitcoin-wallet";
@@ -2411,6 +2412,50 @@ fn mainnet_is_refused_by_the_conformance_build_only() {
             .join(STARTED_FILE_NAME)
             .exists()
     );
+}
+
+/// `-blocksdir` (CM-012): the conformance build takes it as far as Core's check that the directory exists and Core's
+/// lock on the blocks directory beneath it (`core:src/init.cpp:998-1000`, `:1230-1245`), which `feature_filelock.py`
+/// (`:36-38`) asks of a second node given the first one's data directory; the product refuses the option (LA-041).
+/// Either way the start ends before anything is started.
+#[test]
+fn blocksdir_is_checked_and_locked_by_the_conformance_build_and_refused_by_the_product() {
+    let sandbox = Sandbox::new("blocksdir");
+    let refused =
+        |option: &str| BLOCKSDIR_REFUSED.map(|reason| format!("Error: {option} {reason}\n"));
+
+    let missing = sandbox.tmp.join("no-such-dir");
+    let option = format!("-blocksdir={}", missing.display());
+    let (run, _) = sandbox.run(&[&option]);
+    run.failed_with(&refused(&option).unwrap_or_else(|| {
+        format!(
+            "Error: Specified blocks directory \"{}\" does not exist.\n",
+            missing.display()
+        )
+    }));
+
+    // Another node's data directory, whose blocks directory that node holds the lock of.
+    let other = sandbox.tmp.join("other");
+    let blocks = other.join("regtest").join("blocks");
+    fs::create_dir_all(&blocks).unwrap();
+    let lock = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(blocks.join(".lock"))
+        .unwrap();
+    fcntl_lock(&lock, FlockOperation::NonBlockingLockExclusive).unwrap();
+    let option = format!("-blocksdir={}", other.display());
+    let (run, _) = sandbox.run(&[&option]);
+    run.failed_with(&refused(&option).unwrap_or_else(|| {
+        format!(
+            "Error: Cannot obtain a lock on directory {}. {CLIENT} is probably already running.\n",
+            blocks.display()
+        )
+    }));
+    drop(lock);
+    assert!(!sandbox.node_started());
 }
 
 // ------------------------------------------------------------------------- wallets (LA-201 to LA-208, 10a)

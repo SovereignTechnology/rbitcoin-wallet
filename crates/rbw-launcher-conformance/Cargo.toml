@@ -38,4 +38,4 @@ rbw-worker.workspace = true
 rbw-testkit.workspace = true
 # `rbw-util`'s `main`, built here as the example `rbw-launcher-conformance-util`, for the same reason as the edge's.
 rbw-util.workspace = true
-rustix = { workspace = true, features = ["process"] }
+rustix = { workspace = true, features = ["fs", "process"] }

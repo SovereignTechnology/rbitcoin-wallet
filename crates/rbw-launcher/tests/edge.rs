@@ -40,6 +40,10 @@ mod build {
     pub const CONNECT_0_REFUSED: Option<&str> = Some(
         "-connect=0 is not supported with rbitcoin-node: the node cannot be told to connect to nobody: it has no such switch and would still dial the peers of its peers file",
     );
+    /// LA-041: `-blocksdir` is refused, the node keeping no block files (the conformance build takes it, CM-012).
+    pub const BLOCKSDIR_REFUSED: Option<&str> = Some(
+        "is not supported with rbitcoin-node: the node keeps no block files, so there is no blocks directory to move",
+    );
 }
 
 #[path = "edge/cases.rs"]

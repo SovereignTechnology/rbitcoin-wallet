@@ -48,6 +48,8 @@ mod build {
     );
     /// CM-010: the framework's `connect=0` is accepted.
     pub const CONNECT_0_REFUSED: Option<&str> = None;
+    /// CM-012: `-blocksdir` is taken as far as Core's existence check and the lock of the blocks directory.
+    pub const BLOCKSDIR_REFUSED: Option<&str> = None;
 }
 
 #[path = "../../rbw-launcher/tests/edge/cases.rs"]
