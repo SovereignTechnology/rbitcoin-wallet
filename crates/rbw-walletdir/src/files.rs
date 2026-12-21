@@ -69,9 +69,19 @@ impl OpenFiles {
         // which is held here.
         self.0.insert(id).then(|| Registration(id))
     }
+
+    /// Takes the file off the list, which is held here: the end of a [`Registration`] for a caller that closed the
+    /// connection with the list held.
+    pub fn unregister(&mut self, registration: Registration) {
+        self.0.remove(&registration.0);
+        // Its own end would wait for the list.
+        std::mem::forget(registration);
+    }
 }
 
-/// A file is on the list for as long as this lives. Drop it after the connection.
+/// A file is on the list for as long as this lives. Drop it after the connection, or give it to
+/// [`OpenFiles::unregister`] in the same hold of the list as the close: a file that was removed while it was open is
+/// gone once it is closed, and the filesystem can give its device and inode to the next new file at once.
 pub struct Registration(FileId);
 
 impl Registration {
@@ -276,6 +286,13 @@ mod tests {
             assert!(matches!(read(name), Err(PlainError::OpenHere)));
         }
         drop(registration);
+        assert_eq!(read(&path).expect("read"), "bytes");
+        // Taken off by a holder of the list: its end does not wait for the list, nor take the file off twice.
+        let mut list = open_files();
+        let registration = list.register(id).expect("again");
+        list.unregister(registration);
+        assert!(!list.contains(id));
+        drop(list);
         assert_eq!(read(&path).expect("read"), "bytes");
         assert!(matches!(read(dir.path()), Err(PlainError::NotRegular)));
         assert!(matches!(

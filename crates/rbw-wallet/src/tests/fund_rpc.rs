@@ -947,10 +947,11 @@ fn watch_only() {
     );
 }
 
-/// A wallet of `core:test/functional/wallet_spend_unconfirmed.py`.
+/// A wallet of `core:test/functional/wallet_spend_unconfirmed.py`. The fields are dropped in their order: the wallet is
+/// closed before its folder is removed.
 struct Unconfirmed {
-    fixture: Fixture,
     process: Process,
+    fixture: Fixture,
 }
 
 /// `target_fee_rate`.
@@ -960,7 +961,7 @@ impl Unconfirmed {
     fn new(coins: usize) -> Self {
         let fixture = Fixture::new();
         let process = rich(&fixture, &vec![2 * COIN; coins]);
-        Self { fixture, process }
+        Self { process, fixture }
     }
 
     /// `sendtoaddress` of hundredths of a coin, to the wallet or to somebody.

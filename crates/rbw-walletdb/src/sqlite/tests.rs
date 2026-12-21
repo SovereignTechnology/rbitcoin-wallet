@@ -614,6 +614,54 @@ fn a_second_connection_of_this_process_is_refused() {
     open(&dir, &lines).expect("closed").close().expect("close");
 }
 
+/// A file that was removed while it was open is gone once SQLite closes it, and the filesystem can give its device and
+/// inode to the next new file at once (a Kata guest's `/tmp` does). No other thread finds it on the list after that: a
+/// new wallet that got the inode was refused as one that is open, with Core's text for a lock.
+#[test]
+fn a_file_removed_while_open_leaves_the_list_with_its_close() {
+    let lines = Lines::default();
+    let (removed, next) = (TempDir::new("removed"), TempDir::new("removed-next"));
+    let db = create(&removed, &lines);
+    let id = db.file_id().expect("listed");
+    fs::remove_file(removed.path().join(DATA_FILE)).expect("remove");
+    let (dir, settings) = (next.path().to_path_buf(), settings(&lines));
+    let other = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let slot = std::sync::Arc::clone(&other);
+    AFTER_CLOSE.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move || {
+            // Another thread: a new wallet file, with the inode when the filesystem gives it, opened.
+            let thread = std::thread::spawn(move || {
+                let file = dir.join(DATA_FILE);
+                let mut reused = false;
+                for _ in 0..100 {
+                    drop(File::create(&file).expect("create"));
+                    reused = FileId::at(&file).expect("stat") == Some(id);
+                    if reused {
+                        break;
+                    }
+                    fs::remove_file(&file).expect("remove");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                let opened = Database::open(&dir, settings, OpenMode::Create)
+                    .map(drop)
+                    .map_err(|e| e.text);
+                (reused, opened, open_files().contains(id))
+            });
+            // Long enough for a thread that nothing holds back.
+            std::thread::sleep(Duration::from_millis(500));
+            *slot.lock().expect("slot") = Some(thread);
+        }));
+    });
+    drop(db);
+    let thread = other
+        .lock()
+        .expect("slot")
+        .take()
+        .expect("the close ran it");
+    let (reused, opened, listed) = thread.join().expect("join");
+    assert_eq!((opened, listed), (Ok(()), false), "inode reused: {reused}");
+}
+
 /// The directory of a wallet may be a symbolic link, as in Core, and its file may not (WF-021).
 #[test]
 fn symbolic_links() {

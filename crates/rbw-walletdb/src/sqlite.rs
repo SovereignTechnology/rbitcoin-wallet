@@ -87,6 +87,8 @@ fn code(error: &rusqlite::Error) -> i32 {
 thread_local! {
     /// Every statement this thread prepared, for the comparison with Core's sequence.
     pub(crate) static STATEMENTS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// What runs once SQLite has closed a file of this thread, before the file is off the list.
+    pub(crate) static AFTER_CLOSE: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
 }
 
 fn prepare<'a>(conn: &'a Connection, sql: &str) -> Result<Statement<'a>, i32> {
@@ -230,19 +232,35 @@ pub(crate) enum OpenMode {
     Create,
 }
 
-/// A connection and its place on the list of open files. The order of the fields is the order they are dropped in.
+/// A connection and its place on the list of open files. It ends with [`Handle::close`]: dropped, the connection would
+/// close before the file left the list, and not in one hold of it.
 struct Handle {
     conn: Connection,
     registration: Option<Registration>,
 }
 
 impl Handle {
-    /// `sqlite3_close`. When that fails the connection is still open: it is left so, and the file stays on the list.
+    /// `sqlite3_close`, and the file off the list in the same hold of the list. A file that was removed while it was
+    /// open is gone once SQLite closes it, and the filesystem can give its device and inode to the next new file at
+    /// once: in between, another thread would find that new file on the list and refuse it as one that is open. SQLite
+    /// ends its own record of the file and closes it under one lock in the same way (`unixClose`,
+    /// crate:libsqlite3-sys-0.39.1/sqlite3/sqlite3.c:43004-43023).
+    ///
+    /// When the close fails the connection is still open: SQLite refuses before it has closed anything
+    /// (crate:libsqlite3-sys-0.39.1/sqlite3/sqlite3.c:189667-189671). It is left so, and the file stays on the list,
+    /// as it is while a descriptor of it is open.
     fn close(self) -> Result<(), i32> {
         let Self { conn, registration } = self;
+        let mut list = registration.as_ref().map(|_| open_files());
         match conn.close() {
             Ok(()) => {
-                drop(registration);
+                #[cfg(test)]
+                if let Some(hook) = AFTER_CLOSE.with(|hook| hook.borrow_mut().take()) {
+                    hook();
+                }
+                if let (Some(list), Some(registration)) = (list.as_mut(), registration) {
+                    list.unregister(registration);
+                }
                 Ok(())
             }
             Err((conn, error)) => {
@@ -456,7 +474,10 @@ impl Database {
                 Self::open_registered(&real, flags, settings, &cannot_open)?
             }
         };
-        Self::configure(&handle.conn, kind, settings, mode)?;
+        if let Err(error) = Self::configure(&handle.conn, kind, settings, mode) {
+            let _ = handle.close();
+            return Err(error);
+        }
         Ok(handle)
     }
 
