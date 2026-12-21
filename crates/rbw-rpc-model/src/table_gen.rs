@@ -11,7 +11,7 @@ use crate::table::{Arg, ArgKind, Method, Milestone, Owner};
 pub(crate) const REPO_INPUTS: &[(&str, &str)] = &[
     ("conformance/probes/core-32.1/results/help.json", "fc85fda91517190f52424aaa3906c5f4addf61e5cfbdbcd85becc78923b2335a"),
     ("conformance/probes/core-32.1/results/openrpc.json", "d68a9f1c970f71f27e95546a6f06aa180b8fa83ac5e94540f88ecf0526098c24"),
-    ("spec/02-rpc-overlay.toml", "937e1e3e2f1dd9e003e613e1692cae19d99efe7b597ee64f18787223a9b06d08"),
+    ("spec/02-rpc-overlay.toml", "850ccfe282b07ac84676c3524faa7de2dde66662fdcac6d92ba9cc9d68ef844a"),
 ];
 
 /// sha256 of each file of Bitcoin Core v32.1 the generator read, by path from the checkout's root.
