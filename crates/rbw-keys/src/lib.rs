@@ -43,9 +43,9 @@
 //!   `core:src/core_io.cpp:279`).
 //! * No function panics, whatever its input. Where Core asserts, the function returns `None` or an error.
 //! * Private keys are in memory of their own and are overwritten when dropped, as are the buffers they pass through. Two keys
-//!   are compared in time that does not depend on their bytes. A [`Key`] and the texts and bytes of [`SecretBytes`]
-//!   and [`SecretString`] are in memory locked with `mlock` where the kernel allows it (best effort, `spec/06-security.md`
-//!   §7): a refused lock leaves them usable and swappable.
+//!   are compared in time that does not depend on their bytes. A [`Key`], the texts and bytes of [`SecretBytes`]
+//!   and [`SecretString`], and a MuSig2 secret nonce ([`musig::MuSig2SecNonce`]) are in memory locked with `mlock` where
+//!   the kernel allows it (best effort, `spec/06-security.md` §7): a refused lock leaves them usable and swappable.
 //!
 //! What is not promised (SE-051): the values libsecp256k1 works on are on the stack while it does, and `secp256k1`'s
 //! types are `Copy`, so their erasure is an attempt; the hash engines of `bitcoin_hashes` are not erased; the buffers

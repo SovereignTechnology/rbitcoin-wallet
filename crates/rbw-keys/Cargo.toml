@@ -26,3 +26,9 @@ zeroize.workspace = true
 rbw-json.workspace = true
 # The amount limits are stated there too, for the RPC layer; a test holds the two together.
 rbw-rpc-model.workspace = true
+
+# `/proc/self/status` counts locked memory for the whole process: the test has its own `main`, so that no other
+# test locks memory in the process whose `VmLck` it reads.
+[[test]]
+name = "locked_nonce"
+harness = false

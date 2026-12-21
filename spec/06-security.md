@@ -438,17 +438,22 @@ E8). Any other failure ends the process: an architecture other than x86_64 and a
 limit could be set back by the process itself (`prctl` and `setrlimit` are not denied): they protect it from
 others, and a process that has been taken over gains nothing by setting them back.
 
-**As built (2026-12-14): locked memory.** The buffers of the values that are secret for their whole life are locked
-with `mlock` where the kernel allows it: a private key (`Key`'s 32 bytes), and the bytes and texts of `SecretBytes`
-and `SecretString` (crypted keys, WIF and extended keys, descriptor texts). Each is a page-rounded anonymous mapping
-of its own (`rbw-sandbox`'s `LockedBytes`), overwritten with volatile writes and unlocked and unmapped when dropped.
-The lock is best effort: the limit of locked memory (`RLIMIT_MEMLOCK`) reached, or a kernel or outer sandbox that
-refuses the call, leaves the buffer usable and unlocked, and the process goes on; every live buffer costs at least a
-page of that limit. Not locked: the temporary buffers the values pass through (base58 and hash scratch, `SE-051`),
-libsecp256k1's stack copies (`SE-051`), the credential types of `rbw-ipc` (`SE-019`), and a MuSig2 secret nonce
-(`rbw-keys`'s `MuSig2SecNonce`, zeroized on the heap). Each mapping is also left out of a core dump
-(`madvise(MADV_DONTDUMP)`, best effort), as Core's locked pool is (`core:src/support/lockedpool.cpp:245-249`). Both
-`rbw-util` and `rbw-walletd` link `rbw-keys`, so both columns of the table hold.
+**As built (2026-12-14; the MuSig2 secret nonce since 2026-12-20): locked memory.** The buffers of the values that
+are secret for their whole life are locked with `mlock` where the kernel allows it: a private key (`Key`'s 32
+bytes), the bytes and texts of `SecretBytes` and `SecretString` (crypted keys, WIF and extended keys, descriptor
+texts), and a MuSig2 secret nonce between its two rounds (`MuSig2SecNonce`, which Core keeps in a
+`secure_unique_ptr`, `core:src/musig.cpp:89`, `:92`; it is overwritten and unmapped when it signs). Each is a
+page-rounded anonymous mapping of its own (`rbw-sandbox`'s `LockedBytes`), overwritten with volatile writes and
+unlocked and unmapped when dropped. The lock is best effort: the limit of locked memory (`RLIMIT_MEMLOCK`) reached,
+or a kernel or outer sandbox that refuses the call, leaves the buffer usable and unlocked, and the process goes on;
+every live buffer costs at least a page of that limit (a limit of 8 MiB locks 2,048 buffers; a process with
+`CAP_IPC_LOCK`, root among them, has none). Not locked: the temporary buffers the values pass through (base58 and
+hash scratch, `SE-051`), libsecp256k1's stack copies (`SE-051`; the `secp256k1` crate passes a MuSig2 secret nonce
+by value, so a copy of it is on the stack while it is made and while it signs, where Core's calls write and read the
+locked buffer itself, `core:src/musig.cpp:151`, `:234`), and the credential types of `rbw-ipc` (`SE-019`). Each
+mapping is also left out of a core dump (`madvise(MADV_DONTDUMP)`, best effort), as Core's locked pool is
+(`core:src/support/lockedpool.cpp:245-249`). Both `rbw-util` and `rbw-walletd` link `rbw-keys`, so both columns of
+the table hold.
 
 **The paths a call names.** `backupwallet`, `restorewallet` and `exportwatchonlywallet` take a path from the RPC
 call, which may be anywhere. The wallet process does not open it: the launcher does, on the edge's word, and hands
