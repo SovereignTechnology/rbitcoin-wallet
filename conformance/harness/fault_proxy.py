@@ -8,23 +8,33 @@ real node as `rbitcoin-node.real`:
 
 `--version` (and any invocation without `--conf`) is passed straight to the real node. For `--conf PATH` the
 proxy reads the launcher's conf, takes the socket path the launcher expects (`rpc_socket`, or
-`<datadir>/rpc.sock`), copies the conf with `rpc_socket=<short sibling>` appended for the real node, binds the
-expected socket itself, starts the real node with the copied conf and forwards HTTP between the two sockets.
+`<datadir>/rpc.sock`), copies the conf with `rpc_socket=<short sibling>` appended for the real node, starts the
+real node with the copied conf, binds the expected socket itself once the real node's socket accepts, and forwards
+HTTP between the two sockets. Before that there is no socket where the launcher expects one, as with the node
+itself (spec/01 TR-104: a node not serving yet).
 
-Each request waits `--latency-ms` before it is forwarded. Every `--503-every`-th request (0 disables it) is
-not forwarded: the proxy answers it with the node's 503 (`Work queue depth exceeded\\n`) and keeps the
-connection, as the node does. The node's own replies, including its 503s, pass through unchanged.
+Each request waits `--latency-ms`, then is forwarded or answered with the injected 503. Every `--503-every`-th
+request of each client process (0 disables it) is not forwarded: the proxy answers it with the node's 503
+(`Work queue depth exceeded\\n`) and keeps the connection, as the node does. A client is the process at the other
+end of the connection (SO_PEERCRED), so each process that calls the node (the edge, its probe included, and
+rbw-chain) gets every N-th of its own requests refused, however many the others make. The node's own replies,
+including its 503s, pass through unchanged, and when the node ends a connection between two requests (its idle
+deadline), the client's ends too.
 
 stdout and stderr stay the node's log (LA-066): nothing is printed there unless the proxy cannot start. `--log`
-writes one line per start, injected 503 and exit, for the lab's own record. Standard library only.
+writes one line per start, listening socket, injected 503 (with the client and the JSON-RPC method) and exit, for
+the lab's own record. Standard library only. `fault_proxy_test.py` tries it against a stand-in node.
 """
 
 import argparse
 import ctypes
+import json
 import os
+import select
 import signal
 import socket
 import stat
+import struct
 import subprocess
 import sys
 import threading
@@ -38,12 +48,12 @@ _LIBC = ctypes.CDLL(None, use_errno=True)
 
 # The node's work-queue refusal (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1044-1053`).
 QUEUE_FULL = b"Work queue depth exceeded\n"
-# How long a connection waits for the real node's socket to appear: the launcher's START_TIMEOUT.
-UPSTREAM_CONNECT_WAIT = 65.0
+# How often the proxy tries the real node's socket until it accepts.
+UPSTREAM_POLL = 0.005
 # Bounds for one HTTP message, the node's own JSON-RPC limits are far below these.
 MAX_HEADER = 64 * 1024
 MAX_BODY = 256 * 1024 * 1024
-# How often a blocking accept wakes to look at the stop flag.
+# How often a blocking accept, or a connection between two requests, wakes to look at the stop flag.
 ACCEPT_POLL = 0.25
 
 
@@ -226,7 +236,7 @@ def read_chunked(reader):
 
 
 def read_request(reader):
-    """One whole request, or None at a clean end: (raw bytes, method, whether the connection closes)."""
+    """One whole request, or None at a clean end: (raw bytes, method, whether the connection closes, body)."""
     head = reader.take_until(b"\r\n\r\n", MAX_HEADER)
     if head is None:
         return None
@@ -255,7 +265,7 @@ def read_request(reader):
         close = b"keep-alive" not in tokens or b"close" in tokens
     else:
         close = b"close" in tokens
-    return head + body, method, close
+    return head + body, method, close, body
 
 
 def read_response(reader, method):
@@ -322,6 +332,46 @@ def injected_503(request_close):
     return b"\r\n".join(lines) + b"\r\n\r\n" + QUEUE_FULL
 
 
+def rpc_method(body):
+    """The JSON-RPC method a request body names, for the log: `batch(<n>)` for a batch, `?` when it names none."""
+    try:
+        call = json.loads(body)
+    except ValueError:
+        return "?"
+    if isinstance(call, list):
+        return f"batch({len(call)})"
+    method = call.get("method") if isinstance(call, dict) else None
+    if not isinstance(method, str):
+        return "?"
+    return "".join(c if c.isprintable() and not c.isspace() else "?" for c in method[:64])
+
+
+def peer_of(sock):
+    """The process at the other end of a unix socket: (pid, `<name>[<pid>]`), or (None, `?`)."""
+    try:
+        creds = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+        pid = struct.unpack("3i", creds)[0]
+    except (OSError, struct.error):
+        return None, "?"
+    try:
+        name = Path(f"/proc/{pid}/comm").read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        name = "?"
+    return pid, f"{name}[{pid}]"
+
+
+def node_accepts(path):
+    """Whether a connection to the real node's socket is accepted now."""
+    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        probe.connect(str(path))
+        return True
+    except OSError:
+        return False
+    finally:
+        probe.close()
+
+
 def send_all(sock, data):
     try:
         sock.sendall(data)
@@ -331,7 +381,8 @@ def send_all(sock, data):
 
 
 class Proxy:
-    """One accepted client connection at a time, with the fault policy of one node process."""
+    """The fault policy of one node process, shared by every client connection; each connection is handled by a thread
+    of its own (`handle`)."""
 
     def __init__(self, real_socket, latency_ms, every, log, stop):
         self.real_socket = real_socket
@@ -342,6 +393,8 @@ class Proxy:
         self._lock = threading.Lock()
         self._requests = 0
         self._injected = 0
+        # pid -> [label, requests, injected], one per client process.
+        self._clients = {}
         self._real_identity = None
 
     @property
@@ -364,30 +417,52 @@ class Proxy:
         with self._lock:
             return self._injected
 
-    def next_request(self):
-        """The request's number and whether this one is answered with our 503."""
+    def clients(self):
+        """`<label>:<requests>/<injected>` for each client process, in the order they came."""
+        with self._lock:
+            return ",".join(f"{label}:{requests}/{injected}" for label, requests, injected in self._clients.values())
+
+    def next_request(self, client):
+        """The request's number among those of `client` (pid, label), and whether this one is answered with our 503."""
+        pid, label = client
         with self._lock:
             self._requests += 1
-            number = self._requests
+            counts = self._clients.setdefault(pid if pid is not None else label, [label, 0, 0])
+            counts[1] += 1
+            number = counts[1]
             if self.every > 0 and number % self.every == 0:
+                counts[2] += 1
                 self._injected += 1
                 return number, True
             return number, False
 
     def connect_upstream(self):
-        deadline = time.monotonic() + UPSTREAM_CONNECT_WAIT
+        """A connection to the real node, which accepted before the proxy listened; None when it no longer does."""
+        upstream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            upstream.connect(str(self.real_socket))
+            return upstream
+        except OSError:
+            upstream.close()
+            return None
+
+    def wait_for_request(self, client, upstream):
+        """Between two requests: True once the client sends again or closes. False when the proxy stops, or when the
+        node ends the idle connection first (or sends what nobody asked): the client's connection then ends too, as
+        the node's own would."""
+        poller = select.poll()
+        poller.register(client, select.POLLIN)
+        poller.register(upstream, select.POLLIN)
         while not self.stop.is_set():
-            upstream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             try:
-                upstream.connect(str(self.real_socket))
-                self.note_real_socket()
-                return upstream
-            except OSError:
-                upstream.close()
-            if time.monotonic() >= deadline:
-                return None
-            self.stop.wait(0.005)
-        return None
+                ready = dict(poller.poll(int(ACCEPT_POLL * 1000)))
+            except InterruptedError:
+                continue
+            if upstream.fileno() in ready:
+                return False
+            if client.fileno() in ready:
+                return True
+        return False
 
     def handle(self, client):
         upstream = None
@@ -395,23 +470,26 @@ class Proxy:
             upstream = self.connect_upstream()
             if upstream is None:
                 return
+            caller = peer_of(client)
             client_reader = Buffered(client)
             upstream_reader = Buffered(upstream)
             while not self.stop.is_set():
+                if not client_reader.buf and not self.wait_for_request(client, upstream):
+                    return
                 try:
                     request = read_request(client_reader)
                 except FramingError:
                     return
                 if request is None:
                     return
-                raw, method, request_close = request
+                raw, method, request_close, body = request
                 if self.latency_seconds > 0:
                     self.stop.wait(self.latency_seconds)
                 if self.stop.is_set():
                     return
-                number, inject = self.next_request()
+                number, inject = self.next_request(caller)
                 if inject:
-                    self.log.write(f"503 injected at request {number}")
+                    self.log.write(f"503 injected at request {number} of {caller[1]} method={rpc_method(body)}")
                     if not send_all(client, injected_503(request_close)):
                         return
                     if request_close:
@@ -583,19 +661,7 @@ def main(argv=None):
 
     # Unique per proxy: a predecessor cleaning up after a killed launcher must not remove a successor's copy.
     proxy_conf = Path(f"{conf}.proxy.{os.getpid()}")
-    listener = None
-    bound = False
-    expected_identity = None
     try:
-        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        unlink_socket(expected)
-        listener.bind(str(expected))
-        bound = True
-        expected_identity = socket_identity(expected)
-        os.chmod(str(expected), 0o600)
-        listener.listen(128)
-        listener.settimeout(ACCEPT_POLL)
-
         content = _text
         if content and not content.endswith("\n"):
             content += "\n"
@@ -604,12 +670,8 @@ def main(argv=None):
             conf_file.write(content)
         os.chmod(proxy_conf, 0o600)
     except OSError as exc:
-        log.write(f"fatal: start proxy at {expected}: {exc}")
-        sys.stderr.write(f"fault_proxy: start proxy at {expected}: {exc}\n")
-        if listener is not None:
-            listener.close()
-        if bound:
-            unlink_socket(expected, expected_identity, only_identity=True)
+        log.write(f"fatal: write {proxy_conf}: {exc}")
+        sys.stderr.write(f"fault_proxy: write {proxy_conf}: {exc}\n")
         try:
             proxy_conf.unlink()
         except OSError:
@@ -629,8 +691,6 @@ def main(argv=None):
     except OSError as exc:
         log.write(f"fatal: start node: {exc}")
         sys.stderr.write(f"fault_proxy: start node: {exc}\n")
-        listener.close()
-        unlink_socket(expected, expected_identity, only_identity=True)
         try:
             proxy_conf.unlink()
         except OSError:
@@ -647,8 +707,38 @@ def main(argv=None):
 
     stop = threading.Event()
     proxy = Proxy(real_socket, args.latency_ms, args.every, log, stop)
+    # The listener and its socket's identity, made by `serve` once the node accepts; under the lock, so that the
+    # cleanup below never misses one made as the node ends.
+    listening = threading.Lock()
+    held = {"listener": None, "identity": None}
 
-    def accept_loop():
+    def serve():
+        while not node_accepts(real_socket):
+            if stop.wait(UPSTREAM_POLL):
+                return
+        proxy.note_real_socket()
+        with listening:
+            if stop.is_set():
+                return
+            listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                unlink_socket(expected)
+                listener.bind(str(expected))
+                held["identity"] = socket_identity(expected)
+                os.chmod(str(expected), 0o600)
+                listener.listen(128)
+                listener.settimeout(ACCEPT_POLL)
+            except OSError as exc:
+                log.write(f"fatal: listen at {expected}: {exc}")
+                listener.close()
+                # A node nobody can reach: end it, so that the launcher sees its start fail.
+                try:
+                    os.kill(child.pid, signal.SIGTERM)
+                except OSError:
+                    pass
+                return
+            held["listener"] = listener
+        log.write(f"listening socket={expected}")
         while not stop.is_set():
             try:
                 client, _ = listener.accept()
@@ -661,23 +751,25 @@ def main(argv=None):
                 return
             threading.Thread(target=proxy.handle, args=(client,), daemon=True).start()
 
-    threading.Thread(target=accept_loop, daemon=True).start()
+    threading.Thread(target=serve, daemon=True).start()
     status = child.wait()
     child_ref[0] = None
 
     stop.set()
-    try:
-        listener.close()
-    except OSError:
-        pass
-    unlink_socket(expected, expected_identity, only_identity=True)
+    with listening:
+        if held["listener"] is not None:
+            try:
+                held["listener"].close()
+            except OSError:
+                pass
+        unlink_socket(expected, held["identity"], only_identity=True)
     unlink_socket(real_socket, proxy.real_identity, only_identity=True)
     try:
         proxy_conf.unlink()
     except OSError:
         pass
     log.write(
-        f"exit status={status} requests={proxy.requests} injected={proxy.injected}"
+        f"exit status={status} requests={proxy.requests} injected={proxy.injected} clients={proxy.clients()}"
     )
     log.close()
     if status < 0:

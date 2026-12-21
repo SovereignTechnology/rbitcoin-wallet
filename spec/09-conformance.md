@@ -299,10 +299,14 @@ resets, reordering of concurrent replies, a stale reply to `getbestblockhash`, a
 - **CF-061** The first tranche of oracle 2 is run repeatedly through the fault proxy with mild faults (latency and
   occasional 503). A test that passes only without faults is a barrier bug, not a flaky test. The lab is
   `conformance/harness/lab_gate.sh M1-faults <work dir>`: the first tranche's `run` rows, three passes, 5 ms
-  before each forwarded request and every 20th request answered with the node's 503 (`RBW_FAULT_PASSES`,
-  `RBW_FAULT_LATENCY_MS`, `RBW_FAULT_503_EVERY` change them). `fault_proxy.py` holds the launcher's node socket
-  and starts the real node behind it; `<work dir>/fault-proxy.log` records each node start, injected 503 and
-  exit.
+  before each request (forwarded, or answered with the injected 503) and every 20th request of each client process
+  answered with the node's 503 (`RBW_FAULT_PASSES`, `RBW_FAULT_LATENCY_MS`, `RBW_FAULT_503_EVERY` change them).
+  `fault_proxy.py` starts the real node and takes the launcher's node socket once the node's own socket accepts, so
+  that before then there is no socket, as with the node; a connection the node ends between two requests ends the
+  client's too. `<work dir>/fault-proxy.log` records each node start, listening socket, injected 503 (with the
+  client process and the JSON-RPC method) and exit, with each client's count. The lab is red when no node went
+  through the proxy or no 503 was injected, and, with test names, when a named test is not green, whatever its
+  row says. `conformance/harness/fault_proxy_test.py` tries the proxy itself against a stand-in node.
 
 ## 9. Oracle 7: scale lab
 

@@ -102,10 +102,10 @@ command and the wallet's name, runs it.
 | W8 | conformance | the inventory, row by row: `wallet_disable.py`, `wallet_startup.py`, `wallet_coinbase_category.py`, then by what each needs |
 
 `W8`'s fault-proxy lab (CF-061) is `conformance/harness/lab_gate.sh M1-faults <work dir>`: the first tranche's
-`run` rows through `conformance/harness/fault_proxy.py`, three passes at 5 ms and every 20th request a 503. The
-lab installs the proxy as `rbitcoin-node` with the real node as `rbitcoin-node.real`; the proxy copies
+`run` rows through `conformance/harness/fault_proxy.py`, three passes at 5 ms and every 20th request of each client
+a 503. The lab installs the proxy as `rbitcoin-node` with the real node as `rbitcoin-node.real`; the proxy copies
 `rbw-node.conf` with `rpc_socket` pointing at a short sibling for the node and binds the socket the launcher
-expects.
+expects once the node's own accepts.
 
 ## 3. `rbw-wallet`
 

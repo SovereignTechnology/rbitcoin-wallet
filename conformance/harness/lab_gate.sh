@@ -158,7 +158,10 @@ hash_files=(bitcoind rbw-edge-conformance rbw-util rbw-chain rbw-walletd rbitcoi
 ( cd "${bin}" && sha256sum "${hash_files[@]}" | cut -c1-80 )
 
 # `lab_gate.sh M1-faults`: the first tranche's `run` rows, repeated through the fault proxy (spec/09 CF-061). With
-# test names, only those, with wallets: to look at one finding again.
+# test names, only those, with wallets: to look at one finding again. Each named test must then pass under the faults,
+# a `skip` row too, which the runner alone would count as an expected failure (CF-028). The run is red as well when
+# no node went through the proxy, or when the proxy was to refuse requests and refused none: then the faults were not
+# tried, whatever the tests say.
 if [[ "${gate}" == M1-faults ]]; then
     rm -rf "${work}/out-M1-faults-pass"*
     fault_select=(--first-tranche --scope run)
@@ -168,18 +171,38 @@ if [[ "${gate}" == M1-faults ]]; then
     fi
     rc=0
     for (( pass = 1; pass <= fault_passes; pass++ )); do
-        echo "== M1-faults pass ${pass}/${fault_passes}: latency ${fault_latency} ms, 503 every ${fault_every} requests"
+        echo "== M1-faults pass ${pass}/${fault_passes}: latency ${fault_latency} ms, 503 every ${fault_every} requests of each client"
+        out="${work}/out-M1-faults-pass${pass}"
         python3 "${here}/run_functional.py" --tree v32_1 --tree-dir "${work}/tree-v32_1" --bindir "${bin}" \
             "${fault_select[@]}" --wallet --client-name "${name}" \
             --client-name-file "${bin}/rbw-conformance-client-name" --no-wallet-file "${bin}/rbw-conformance-no-wallet" \
-            --prebuild-cache --out "${work}/out-M1-faults-pass${pass}" \
+            --prebuild-cache --out "${out}" "${releases[@]}" \
             --pass-arg=--v2transport --jobs "${jobs}" --timeout-factor 4 \
             --label "ours-M1-faults-on-v32_1-pass${pass}" --emit --emit-logs "${RBW_EMIT_LOGS:-60}" --emit-node-logs "${RBW_EMIT_NODE_LOGS:-120}" \
             --tmpdirprefix "${tests_dir}" || rc=$?
+        if [[ $# -gt 0 ]]; then
+            python3 - "${out}/summary.json" <<'PY' || rc=1
+import json
+import sys
+tests = json.load(open(sys.argv[1], encoding="utf-8"))["tests"]
+red = [t["name"] for t in tests if t["result"] != "pass"]
+for name in red:
+    print(f"   {name}: not green under faults")
+sys.exit(1 if red or not tests else 0)
+PY
+        fi
     done
     log="${work_abs}/fault-proxy.log"
+    starts=0
+    injected=0
     if [[ -f "${log}" ]]; then
-        echo "== fault proxy: $(grep -c ' start node=' "${log}" || true) node starts, $(grep -c '503 injected' "${log}" || true) injected 503s, $(grep -c ' exit status=' "${log}" || true) exits"
+        starts="$(grep -c ' start node=' "${log}" || true)"
+        injected="$(grep -c '503 injected' "${log}" || true)"
+        echo "== fault proxy: ${starts} node starts, ${injected} injected 503s, $(grep -c ' exit status=' "${log}" || true) exits"
+    fi
+    if [[ "${starts}" == 0 ]] || { [[ ! "${fault_every}" =~ ^0+$ ]] && [[ "${injected}" == 0 ]]; }; then
+        echo "== fault proxy: no node went through the proxy, or it refused no request: the faults were not tried"
+        rc=1
     fi
     exit "${rc}"
 fi

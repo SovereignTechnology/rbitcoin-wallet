@@ -57,6 +57,9 @@ ci)
     python3 conformance/tools/gen_options.py --check
     python3 conformance/tools/gen_node_keys.py --check
     python3 conformance/tools/gen_debuglog_map.py --check
+    # The M1-faults lab's proxy against a stand-in node (spec/09 CF-061): a few seconds, no Core tree.
+    step "fault proxy"
+    python3 conformance/harness/fault_proxy_test.py
     ;;
 quick)
     [[ $# -gt 0 ]] || { echo "usage: tools/check.sh quick <crate>..." >&2; exit 2; }
