@@ -6,7 +6,7 @@ use crate::support::{TestSatisfier, WSH, find_conditions};
 
 #[test]
 fn debug_shows_nothing() {
-    let key = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+    let key = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"; // gitleaks:allow (test public key)
     let node = WSH
         .parse(&format!("and_v(v:pk({key}),older(144))"))
         .unwrap();

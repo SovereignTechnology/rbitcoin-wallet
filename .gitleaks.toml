@@ -1,0 +1,20 @@
+# gitleaks config: the default rules plus named exceptions (repo-scan 2026-12, R-15).
+# Each allowlist needs its rule AND its file AND the value's exact shape, so a new value of any other kind in the same
+# file still fails. Single lines in source files carry an inline `gitleaks:allow`; history is in .gitleaksignore.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "BIP341 wallet test vectors from Bitcoin Core: the published internalPrivkey/tweakedPrivkey values"
+targetRules = ["generic-api-key"]
+paths = ['''^crates/rbw-keys/tests/data/core-32\.1/test-data/bip341_wallet_vectors\.json$''']
+condition = "AND"
+regexTarget = "line"
+regexes = ['''^\s*"(internalPrivkey|tweakedPrivkey)": "[0-9a-f]{64}",$''']
+
+[[allowlists]]
+description = "The library name libsecp256k1 read as a value after the word 'key' in spec prose"
+targetRules = ["generic-api-key"]
+paths = ['''^spec/[^/]+\.md$''']
+condition = "AND"
+regexes = ['''^libsecp256k1$''']

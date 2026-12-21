@@ -644,7 +644,7 @@ fn descriptor_literal_null_byte() {
 #[test]
 fn older_warnings() {
     let warnings = |condition: &str| {
-        let key = "0379e45b3cf75f9c5f9befd8e9506fb962f6a9d185ac87001ec44a8d3df8d4a9e3";
+        let key = "0379e45b3cf75f9c5f9befd8e9506fb962f6a9d185ac87001ec44a8d3df8d4a9e3"; // gitleaks:allow (test public key)
         let text = format!("wsh(and_v(v:pk({key}),{condition}))");
         let list = parse_main(&text, &mut FlatSigningProvider::new()).unwrap();
         list[0].warnings()
