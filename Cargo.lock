@@ -279,6 +279,8 @@ name = "rbw-edge-conformance"
 version = "0.0.1"
 dependencies = [
  "rbw-edge-core",
+ "rbw-json",
+ "rbw-rpc-model",
 ]
 
 [[package]]

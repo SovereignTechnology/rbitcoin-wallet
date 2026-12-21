@@ -283,10 +283,15 @@ does. The rest of this section has no script yet.
 
 ## 7. Oracle 5: response schemas
 
-- **CF-050** In debug builds every RPC response the front produces is validated against the result description
-  of that method in the matrix (from Core's own help, or `getopenrpcinfo` if the pinned binary provides it):
-  unknown fields, missing non-optional fields and wrong JSON types fail the request. Strict and compat profiles
-  are validated against their own expected field sets.
+- **CF-050** In the conformance build every result the front makes itself is held against the pinned release's
+  description of it, the stored `getopenrpcinfo` (`conformance/probes/core-32.1/results/openrpc.json`): an unknown
+  field, a missing field that is not optional and a wrong JSON type fail the request, with the error Core's own check
+  gives (`-rpcdoccheck`, `core:src/rpc/util.cpp:671-690`, `:1152-1216`). Core's framework starts every node with that
+  option, so each of its tests is a test of the shapes as well. A field given twice fails too, which Core's check does
+  not see. The deprecated fields of the compat profile (TR-091) are optional in the same description, so one set of
+  descriptions serves both profiles. Not held: the node's own results, which pass through as they are (TR-084; what
+  differs there is in `11-open-questions.md` section 2), and the result of a hidden method, which Core's
+  document leaves out. The product holds nothing: a caller of `send` would get an error after the transaction is out.
 
 ## 8. Oracle 6: fault injection
 

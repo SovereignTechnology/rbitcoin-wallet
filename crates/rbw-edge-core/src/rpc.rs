@@ -54,13 +54,13 @@ use rbw_json::{Member, Span, Top, VType, Value, scan_members, scan_top};
 use rbw_rpc_model::{Method, Owner, RpcError, RpcErrorCode, Slot, plan_named_arguments};
 use rbw_worker::{Call, CallError, Client, Reply, UTIL_METHODS};
 
-use crate::Control;
 use crate::auth::{Credentials, Whitelist};
 use crate::dispatch::{HandlerError, Handlers, HttpRequest};
 use crate::envelope::{Caller, ErrorObject, JsonRequest, Outcome, Params, Version, error_status};
 use crate::local::{self, ActiveCommands, Local, LocalContext, Warmup};
 use crate::log::{Category, Log};
 use crate::wallets::{self, WalletCall, Wallets};
+use crate::{Control, ResultCheck};
 
 /// WWW-Authenticate to present with 401 Unauthorized response (`core:src/httprpc.cpp:33`).
 const WWW_AUTH_HEADER_DATA: &str = "Basic realm=\"jsonrpc\"";
@@ -480,6 +480,8 @@ pub(crate) struct Rpc {
     control: Control,
     /// Whether `stop_requested` went to the launcher: it is sent once.
     stop_sent: AtomicBool,
+    /// [`crate::Hooks::result_check`]; `None` in the product.
+    result_check: Option<ResultCheck>,
 }
 
 impl Rpc {
@@ -492,6 +494,7 @@ impl Rpc {
         util: Option<Client>,
         wallets: Option<Arc<Wallets>>,
         control: Control,
+        result_check: Option<ResultCheck>,
     ) -> Self {
         Self {
             credentials: Credentials::new(&config.auth, config.cookie.as_ref()),
@@ -508,6 +511,7 @@ impl Rpc {
             wallets,
             control,
             stop_sent: AtomicBool::new(false),
+            result_check,
         }
     }
 
@@ -841,11 +845,12 @@ impl Rpc {
                 };
                 let _execution = self.active.enter(method.name);
                 run.ran = true;
-                return wallets.call(WalletCall {
+                let outcome = wallets.call(WalletCall {
                     method,
                     params: params_bytes(body, jreq.params),
                     caller,
                 });
+                return self.checked(method, outcome);
             }
             Route::Util => {
                 let Some(util) = &self.util else {
@@ -853,7 +858,8 @@ impl Rpc {
                 };
                 let _execution = self.active.enter(method.name);
                 run.ran = true;
-                return call_util(util, method, params_bytes(body, jreq.params), caller);
+                let outcome = call_util(util, method, params_bytes(body, jreq.params), caller);
+                return self.checked(method, outcome);
             }
             Route::Convert => {
                 let Some(util) = &self.util else {
@@ -896,7 +902,7 @@ impl Rpc {
                         {
                             return Outcome::Error(error);
                         }
-                        Outcome::Result(result)
+                        self.checked(method, Outcome::Result(result))
                     }
                     Err(error) => error.into(),
                 }
@@ -936,6 +942,18 @@ impl Rpc {
                 self.forward(&call, run)
             }
         }
+    }
+
+    /// The answer of the front's own, or in its place the error of a result that is not what its method's description
+    /// says ([`crate::Hooks::result_check`]). Core throws a `std::runtime_error` there, which its RPC server answers with
+    /// the code of any other exception (`core:src/rpc/server.cpp:891-893`). The node's results are the node's.
+    fn checked(&self, method: &Method, outcome: Outcome) -> Outcome {
+        if let (Some(check), Outcome::Result(result)) = (&self.result_check, &outcome)
+            && let Some(error) = check(method.name, result)
+        {
+            return RpcError::new(RpcErrorCode::MiscError, error).into();
+        }
+        outcome
     }
 
     /// Holds the answer of the node's until every wallet has seen what the call did (`spec/04-chain-sync.md` CS-061, CS-090). The

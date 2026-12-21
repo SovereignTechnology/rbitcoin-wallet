@@ -33,7 +33,7 @@ LAUNCHER_MARKERS = [
     b"it does not run on mainnet",
     b"accepted by the conformance build",
 ]
-EDGE_MARKERS = [b"rbw_edge_conformance"]
+EDGE_MARKERS = [b"rbw_edge_conformance", b"returned incorrect type"]
 # Each binary: the markers it must hold, and the ones it must not.
 BINARIES = {
     "rbw-launcher": ([], LAUNCHER_MARKERS + EDGE_MARKERS),

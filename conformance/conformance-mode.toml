@@ -248,3 +248,14 @@ why = "what comes back from a signer is untrusted, and the caller of send is tol
 binary = "rbw-launcher-conformance"
 hook = "signer_any_transaction"
 status = "built"
+
+[[row]]
+id = "CM-030"
+difference = "The results against Core's description of them"
+product = "a result is answered as it was made"
+conformance = "every result of the front's own (not the node's) is held against the description in the stored getopenrpcinfo of 32.1; one that differs is answered with Core's error, code -1, Internal bug detected: RPC call ... returned incorrect type"
+needed_by = "every test: Core's framework starts each node with rpcdoccheck=1 (core:test/functional/test_framework/util.py:537), so in Core each of its tests is a test of the results' shapes too (spec/09 CF-050)"
+why = "Core has it off in a release build (core:src/rpc/util.h:44-50): the caller of a send would be told of an error after the money is on its way"
+binary = "rbw-edge-conformance"
+hook = "result_check"
+status = "built"

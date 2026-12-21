@@ -22,3 +22,9 @@ path = "src/main.rs"
 
 [dependencies]
 rbw-edge-core.workspace = true
+# The results and their descriptions, as JSON.
+rbw-json.workspace = true
+
+[dev-dependencies]
+# The table of the methods and who answers them.
+rbw-rpc-model.workspace = true

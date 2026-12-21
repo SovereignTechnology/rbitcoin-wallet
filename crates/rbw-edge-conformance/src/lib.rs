@@ -3,16 +3,30 @@
 //! this crate, `rbw-edge-conformance`, where the product's launcher starts `rbw-edge`.
 //!
 //! Every difference of a conformance build from the product is a row of `conformance/conformance-mode.toml`
-//! (`spec/09-conformance.md` CF-023). None of the rows is the edge's today: the client name, the one
-//! value of the RPC front that Core's tests see differently, comes from the launcher in `edge_config`.
-//! So [`ConformanceHooks`] overrides no method of [`rbw_edge_core::Hooks`], and the conformance launcher's
-//! test of the table checks that it stays so unless a row says otherwise. The crate exists so that a
-//! difference of the edge has a place that is not the release binary (LA-140).
+//! (`spec/09-conformance.md` CF-023). One is the edge's: it holds every result of the front's own against Core's
+//! description of it (CM-030), so that every one of Core's tests is a test of the results' shapes too. The client name,
+//! the one value of the RPC front that Core's tests see differently, comes from the launcher in `edge_config`. The
+//! conformance launcher's test of the table checks that [`ConformanceHooks`] overrides what the rows say and nothing
+//! else.
 
-use rbw_edge_core::Hooks;
+mod results;
 
-/// The conformance edge's hooks: today the product's in every method (the crate documentation).
+use rbw_edge_core::{Hooks, ResultCheck};
+
+use crate::results::Results;
+
+/// The conformance edge's hooks (the crate documentation).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ConformanceHooks;
 
-impl Hooks for ConformanceHooks {}
+impl Hooks for ConformanceHooks {
+    fn result_check(&self) -> Option<ResultCheck> {
+        let results = Results::of_core();
+        Some(Box::new(move |method, result| match &results {
+            Some(results) => results.mismatch(method, result),
+            // The document is compiled in, and a test reads it. A check that is not there must not look like one that
+            // found nothing.
+            None => Some("The stored descriptions of Core's results are not readable".to_owned()),
+        }))
+    }
+}

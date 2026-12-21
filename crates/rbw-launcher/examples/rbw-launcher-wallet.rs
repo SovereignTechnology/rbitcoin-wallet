@@ -12,9 +12,13 @@
 //! * `vanished`: `createwallet` ends the process before it answers.
 //! * `warned`: opening it gives a warning.
 //! * `broken`: it cannot be opened at startup.
-//! * `doomed`: `getwalletinfo` ends the process.
-//! * `paid's`: `getwalletinfo` says that two transactions came in.
-//! * `signer`: `getwalletinfo` asks the external signer for the descriptors of account 5, and answers with what came of it.
+//! * `doomed`: `getnewaddress` ends the process.
+//! * `paid's`: `getnewaddress` says that two transactions came in.
+//!
+//! `getnewaddress` answers with what the process was told at its start, and `walletdisplayaddress` asks the external signer for
+//! the descriptors of account 5 and answers with what came of it. Every answer has the shape Core documents for its method: the
+//! conformance build holds it against that (`spec/09-conformance.md` CF-050), and what the launcher said of
+//! `settings.json` is therefore in the `warnings` of the calls that open a wallet.
 //!
 //! The files the launcher hands for `backupwallet`, `exportwatchonlywallet` and `restorewallet` (LA-205) are taken as the
 //! real process takes them: `backupwallet` writes `played backup of <name>` into its file, `exportwatchonlywallet`
@@ -102,10 +106,15 @@ impl Played {
         // Logged before the launcher is told, as walletd logs `Wallet completed loading` before its answer.
         log_line("all", Level::Info, "played: opened");
         let updated = self.setup.launcher.opened(load_on_startup);
-        format!(r#"{{"name":"{}","updated":{updated}}}"#, self.name()).into_bytes()
+        format!(
+            r#"{{"name":"{}","warnings":["updated: {updated}"]}}"#,
+            self.name()
+        )
+        .into_bytes()
     }
 
-    fn info(&self) -> Vec<u8> {
+    /// What the process was told, as the text of an address.
+    fn told(&self) -> Vec<u8> {
         let config = &self.setup.config;
         let options: Vec<String> = config
             .options
@@ -116,7 +125,7 @@ impl Played {
             })
             .collect();
         format!(
-            r#"{{"walletname":"{}","chain":"{}","client":"{}","threads":{},"options":"{}"}}"#,
+            r#""{}; {}; {}; {}; {}""#,
             self.name(),
             config.chain.name(),
             config.client_name,
@@ -194,7 +203,7 @@ impl Engine for Played {
                 fs::write(folder.join("restored-from"), from).unwrap();
                 Ok(self.opened(load_on_startup(2)))
             }
-            "getwalletinfo" => {
+            "getnewaddress" => {
                 if self.name() == "doomed" {
                     std::process::exit(7);
                 }
@@ -205,24 +214,22 @@ impl Engine for Played {
                     // What is no hash is not said.
                     launcher.transaction("$(touch owned)", None);
                 }
-                if self.name() == "signer" {
-                    let Some(signer) = &self.setup.signer else {
-                        return Err(refuse("no signer"));
-                    };
-                    let request = Request::GetDescriptors {
-                        fingerprint: Fingerprint::new(b"c0ffee0f").unwrap(),
-                        account: 5,
-                    };
-                    return match signer.ask(&request) {
-                        Ok(Reply::Line(line)) => Ok(line),
-                        Ok(Reply::Failed(text)) => {
-                            Err(RpcError::new(RpcErrorCode::WalletError, text))
-                        }
-                        Ok(Reply::Enumerated { .. }) => Err(refuse("another reply")),
-                        Err(error) => Err(refuse(&error.to_string())),
-                    };
+                Ok(self.told())
+            }
+            "walletdisplayaddress" => {
+                let Some(signer) = &self.setup.signer else {
+                    return Err(refuse("no signer"));
+                };
+                let request = Request::GetDescriptors {
+                    fingerprint: Fingerprint::new(b"c0ffee0f").unwrap(),
+                    account: 5,
+                };
+                match signer.ask(&request) {
+                    Ok(Reply::Line(line)) => Ok(line),
+                    Ok(Reply::Failed(text)) => Err(RpcError::new(RpcErrorCode::WalletError, text)),
+                    Ok(Reply::Enumerated { .. }) => Err(refuse("another reply")),
+                    Err(error) => Err(refuse(&error.to_string())),
                 }
-                Ok(self.info())
             }
             "backupwallet" => {
                 let mut file = self.file(call)?;

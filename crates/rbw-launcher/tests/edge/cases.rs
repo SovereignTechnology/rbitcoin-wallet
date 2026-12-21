@@ -2519,7 +2519,7 @@ fn wallet_error(code: i32, message: &str) -> String {
     format!(r#"{{"code":{code},"message":"{message}"}}"#)
 }
 
-/// `createwallet`, `getwalletinfo`, `listwallets`, `listwalletdir`, `unloadwallet`, `loadwallet` and the shutdown: what the
+/// `createwallet`, `getnewaddress`, `listwallets`, `listwalletdir`, `unloadwallet`, `loadwallet` and the shutdown: what the
 /// process is told, what `settings.json` says after each, and that a name is free once the answer is there.
 #[test]
 fn wallets_are_created_unloaded_loaded_and_closed_at_the_end() {
@@ -2531,20 +2531,18 @@ fn wallets_are_created_unloaded_loaded_and_closed_at_the_end() {
     assert_eq!(launcher.wallet_pids(), []);
     assert_eq!(
         launcher.root_call("createwallet", r#"["w1"]"#),
-        r#"{"name":"w1","updated":true}"#
+        r#"{"name":"w1","warnings":["updated: true"]}"#
     );
     assert!(walletdir.join("w1/wallet.dat").exists());
     assert_eq!(launcher.wallet_setting(), None);
     // The command of -walletnotify is the launcher's: the process learns that there is one.
     assert_eq!(
-        launcher.root_call("getwalletinfo", "[]"),
-        format!(
-            r#"{{"walletname":"w1","chain":"regtest","client":"{CLIENT}","threads":16,"options":"-fallbackfee=0.0002 -keypool=3 -walletnotify=1"}}"#
-        )
+        launcher.root_call("getnewaddress", "[]"),
+        format!(r#""w1; regtest; {CLIENT}; 16; -fallbackfee=0.0002 -keypool=3 -walletnotify=1""#)
     );
     assert_eq!(
         launcher.root_call("createwallet", r#"["w2",false,false,"",false,true,true]"#),
-        r#"{"name":"w2","updated":true}"#
+        r#"{"name":"w2","warnings":["updated: true"]}"#
     );
     assert_eq!(launcher.wallet_setting().as_deref(), Some(r#"["w2"]"#));
     assert_eq!(launcher.root_call("listwallets", "[]"), r#"["w1","w2"]"#);
@@ -2590,7 +2588,7 @@ fn wallets_are_created_unloaded_loaded_and_closed_at_the_end() {
         assert_eq!(launcher.root_call("listwallets", "[]"), r#"["w1"]"#);
         assert_eq!(
             launcher.root_call("loadwallet", r#"["w2",true]"#),
-            r#"{"name":"w2","updated":true}"#
+            r#"{"name":"w2","warnings":["updated: true"]}"#
         );
         assert_eq!(launcher.wallet_setting().as_deref(), Some(r#"["w2"]"#));
         assert_eq!(launcher.root_call("listwallets", "[]"), r#"["w1","w2"]"#);
@@ -2629,14 +2627,14 @@ fn a_wallet_is_restored_where_its_name_says() {
     let from = backup.display().to_string();
     assert_eq!(
         restore(&launcher, &format!(r#"["w1",{from:?}]"#)),
-        r#"{"name":"w1","updated":true}"#
+        r#"{"name":"w1","warnings":["updated: true"]}"#
     );
     assert!(walletdir.join("w1/wallet.dat").exists());
     assert_eq!(read(&walletdir.join("w1/restored-from")), "a backup");
     assert_eq!(launcher.wallet_setting(), None);
     assert_eq!(
         restore(&launcher, &format!(r#"["a/b",{from:?},true]"#)),
-        r#"{"name":"a/b","updated":true}"#
+        r#"{"name":"a/b","warnings":["updated: true"]}"#
     );
     assert!(walletdir.join("a/b/wallet.dat").exists());
     assert_eq!(launcher.wallet_setting().as_deref(), Some(r#"["a/b"]"#));
@@ -2692,7 +2690,7 @@ fn the_launcher_opens_the_files_that_wallet_calls_name() {
     let quoted = |path: &Path| format!("[{:?}]", path.display().to_string());
     assert_eq!(
         launcher.root_call("createwallet", r#"["w1"]"#),
-        r#"{"name":"w1","updated":true}"#
+        r#"{"name":"w1","warnings":["updated: true"]}"#
     );
     let call = |method: &str, params: &str| launcher.wallet_call("/wallet/w1", method, params);
 
@@ -2748,7 +2746,7 @@ fn the_launcher_opens_the_files_that_wallet_calls_name() {
             "restorewallet",
             &format!(r#"["w2",{:?}]"#, backup.display().to_string())
         ),
-        r#"{"name":"w2","updated":true}"#
+        r#"{"name":"w2","warnings":["updated: true"]}"#
     );
     assert_eq!(
         read(&restored.join("w2/restored-from")),
@@ -2901,10 +2899,8 @@ fn the_wallets_of_the_startup_are_opened_in_order_before_the_warmup_ends() {
         r#"["b","warned","a"]"#
     );
     assert_eq!(
-        launcher.wallet_call("/wallet/warned", "getwalletinfo", "[]"),
-        format!(
-            r#"{{"walletname":"warned","chain":"regtest","client":"{CLIENT}","threads":16,"options":""}}"#
-        )
+        launcher.wallet_call("/wallet/warned", "getnewaddress", "[]"),
+        format!(r#""warned; regtest; {CLIENT}; 16; ""#)
     );
     let run = launcher.stop();
     let gone = sandbox.net().join("wallets/gone");
@@ -2971,13 +2967,13 @@ fn a_wallet_process_that_dies_takes_its_wallet_along_and_no_other() {
     for name in ["doomed", "other"] {
         launcher.root_call("createwallet", &format!(r#"["{name}"]"#));
     }
-    let answer = launcher.wallet_call("/wallet/doomed", "getwalletinfo", "[]");
+    let answer = launcher.wallet_call("/wallet/doomed", "getnewaddress", "[]");
     assert!(answer.starts_with(r#"{"code":-"#), "{answer}");
     launcher.wait_for("the wallet to be gone", |run| {
         (run.root_call("listwallets", "[]") == r#"["other"]"#).then_some(())
     });
     assert_eq!(
-        launcher.wallet_call("/wallet/doomed", "getwalletinfo", "[]"),
+        launcher.wallet_call("/wallet/doomed", "getnewaddress", "[]"),
         wallet_error(-18, "Requested wallet does not exist or is not loaded")
     );
     // The edge sees the process go at its socket; the launcher logs the exit when it reaps the process, a
@@ -2989,8 +2985,8 @@ fn a_wallet_process_that_dies_takes_its_wallet_along_and_no_other() {
     });
     assert!(
         launcher
-            .wallet_call("/wallet/other", "getwalletinfo", "[]")
-            .contains(r#""walletname":"other""#)
+            .wallet_call("/wallet/other", "getnewaddress", "[]")
+            .starts_with(r#""other; "#)
     );
     launcher.root_call("loadwallet", r#"["doomed"]"#);
     // Killed from outside.
@@ -3013,7 +3009,7 @@ fn walletnotify_runs_on_what_a_wallet_process_says() {
     let mut launcher = sandbox.start(&[&notify]);
     launcher.wait_ready();
     launcher.root_call("createwallet", r#"["paid's"]"#);
-    launcher.root_call("getwalletinfo", "[]");
+    launcher.root_call("getnewaddress", "[]");
     let (txid, block) = ("0e".repeat(32), "0f".repeat(32));
     let mut expected = [
         format!("{txid} unconfirmed -1 paid's"),
@@ -3063,7 +3059,7 @@ fn a_call_that_opens_a_wallet_while_the_launcher_stops_is_finished() {
         (status, body.as_str()),
         (
             200,
-            "{\"result\":{\"name\":\"slow\",\"updated\":true},\"error\":null,\"id\":1}\n"
+            "{\"result\":{\"name\":\"slow\",\"warnings\":[\"updated: true\"]},\"error\":null,\"id\":1}\n"
         )
     );
     assert_eq!(launcher.wallet_setting().as_deref(), Some(r#"["slow"]"#));
@@ -3083,7 +3079,7 @@ fn the_signer_is_run_for_those_who_ask() {
              if [ -e '{root}/fails' ]; then echo 'went wrong' >&2; echo more >&2; exit 3; fi\n\
              case \"$*\" in\n\
              *enumerate) echo '[{{\"fingerprint\":\"c0ffee01\",\"model\":\"m\"}}]'; echo ignored;;\n\
-             *) echo '{{\"told\":\"a-secret\"}}';;\n\
+             *) echo '{{\"address\":\"a-secret\"}}';;\n\
              esac"
         ),
     );
@@ -3095,7 +3091,7 @@ fn the_signer_is_run_for_those_who_ask() {
     );
     launcher.root_call("createwallet", r#"["signer"]"#);
     assert_eq!(
-        launcher.root_call("getwalletinfo", "[]"),
+        launcher.root_call("walletdisplayaddress", r#"["a"]"#),
         wallet_error(-4, "no signer")
     );
     launcher.stop().stopped_cleanly();
@@ -3110,8 +3106,8 @@ fn the_signer_is_run_for_those_who_ask() {
     );
     launcher.root_call("loadwallet", r#"["signer"]"#);
     assert_eq!(
-        launcher.root_call("getwalletinfo", "[]"),
-        r#"{"told":"a-secret"}"#
+        launcher.root_call("walletdisplayaddress", r#"["a"]"#),
+        r#"{"address":"a-secret"}"#
     );
     assert_eq!(
         read(&dir.join("calls")),
@@ -3130,7 +3126,7 @@ fn the_signer_is_run_for_those_who_ask() {
         failed(-1, "enumerate")
     );
     assert_eq!(
-        launcher.root_call("getwalletinfo", "[]"),
+        launcher.root_call("walletdisplayaddress", r#"["a"]"#),
         failed(
             -4,
             "--fingerprint c0ffee0f --chain regtest getdescriptors --account 5"
@@ -3165,16 +3161,20 @@ fn a_signer_that_never_ends_does_not_hold_up_the_stop() {
     let mut launcher = sandbox.start(&[&format!("-signer={}", script.display())]);
     launcher.wait_ready();
     launcher.root_call("createwallet", r#"["signer"]"#);
-    let clients: Vec<_> = ["enumeratesigners", "getwalletinfo"]
-        .into_iter()
-        .map(|method| {
-            let (net, port) = (launcher.net.clone(), launcher.port);
-            std::thread::spawn(move || {
-                let (user, password) = cookie(&net);
-                call(port, (&user, &password), method)
-            })
+    let clients: Vec<_> = [
+        ("enumeratesigners", "[]"),
+        ("walletdisplayaddress", r#"["a"]"#),
+    ]
+    .into_iter()
+    .map(|(method, params)| {
+        let (net, port) = (launcher.net.clone(), launcher.port);
+        std::thread::spawn(move || {
+            let (user, password) = cookie(&net);
+            let body = format!(r#"{{"method":"{method}","params":{params},"id":1}}"#);
+            post(port, Some((&user, &password)), &body)
         })
-        .collect();
+    })
+    .collect();
     let pids: Vec<i32> = launcher.wait_for("the signer, twice", |_| {
         let pids: Vec<i32> = read(&dir.join("pids"))
             .lines()

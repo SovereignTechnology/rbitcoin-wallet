@@ -136,6 +136,7 @@ impl Fixture {
             util,
             None,
             Control::new(edge_end),
+            None,
         );
         rpc.warmup_finished();
         Self {
@@ -960,6 +961,7 @@ fn warmup_comes_before_the_method() {
         None,
         None,
         Control::new(edge_end),
+        None,
     );
     let log = Log::new();
     let post = |user: &str, body: &str| {
@@ -1122,6 +1124,52 @@ fn a_call_for_rbw_util_is_handed_over_unread() {
     assert_eq!(last.wallet.as_deref(), Some(b"w/1".as_slice()));
     // Nothing of it went to the node.
     assert!(f.calls().is_empty());
+}
+
+/// CF-050: with a check, a result of the front's own that is not what its method's description says is Core's error of
+/// it, whoever of the front made it; an error stays what it is, and the node's results are not looked at.
+#[test]
+fn a_result_of_the_fronts_own_is_held_against_its_description() {
+    let mut f = Fixture::with_util(|call: &Call| match call.params.as_slice() {
+        b"[\"error\"]" => Err(RpcError::new(
+            RpcErrorCode::InvalidAddressOrKey,
+            "Invalid address",
+        )),
+        _ => Ok(b"{}".to_vec()),
+    });
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    f.rpc.result_check = Some(Box::new({
+        let seen = Arc::clone(&seen);
+        move |method, result| {
+            lock(&seen).push((method.to_owned(), result.to_vec()));
+            (method != "getzmqnotifications").then(|| "not \"this\"".to_owned())
+        }
+    }));
+    let refused = error_body_v1(-1, "not \\\"this\\\"", ",\"id\":1");
+    let post = |method: &str, params: &str| {
+        f.post(format!(
+            r#"{{"method":"{method}","params":{params},"id":1}}"#
+        ))
+    };
+    assert_eq!(post("validateaddress", "[]"), (500, refused.clone()));
+    assert_eq!(post("getrpcinfo", "[]"), (500, refused));
+    assert_eq!(
+        post("getzmqnotifications", "[]"),
+        (200, "{\"result\":[],\"error\":null,\"id\":1}\n".to_owned())
+    );
+    assert_eq!(
+        post("validateaddress", r#"["error"]"#),
+        (500, error_body_v1(-5, "Invalid address", ",\"id\":1"))
+    );
+    assert_eq!(post("getblockcount", "[]").0, 200);
+    let seen: Vec<String> = lock(&seen)
+        .iter()
+        .map(|(method, _)| method.clone())
+        .collect();
+    assert_eq!(
+        seen,
+        ["validateaddress", "getrpcinfo", "getzmqnotifications"]
+    );
 }
 
 /// With `rbw-util` its methods are served: `help` lists them, and a batch holds them among the others.

@@ -741,7 +741,13 @@ mod tests {
                 "wallets_on_shared_fs"
             ]
         );
-        assert!(answered[edge].is_empty());
+        assert_eq!(
+            answered[edge]
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["result_check"]
+        );
         assert!(
             traits[launcher].contains("conformance_verdicts"),
             "{traits:?}"

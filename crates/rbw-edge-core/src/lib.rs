@@ -196,7 +196,17 @@ pub trait Hooks: Send + Sync + 'static {
     fn link_limits(&self) -> LinkLimits {
         LinkLimits::default()
     }
+
+    /// Core's `-rpcdoccheck` (`core:src/rpc/util.cpp:671-690`): what every result of the front's own is held against
+    /// before it is answered (`spec/09-conformance.md` CF-050). The product holds it against nothing.
+    fn result_check(&self) -> Option<ResultCheck> {
+        None
+    }
 }
+
+/// Holds a result against the description of its method: given the method's name and the JSON text of the result, the
+/// text of the error to answer in its place, or `None` when the result is what is described.
+pub type ResultCheck = Box<dyn Fn(&str, &[u8]) -> Option<String> + Send + Sync>;
 
 /// The product's hooks: none.
 #[derive(Debug, Clone, Copy, Default)]
@@ -382,6 +392,7 @@ fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
         util,
         wallets.clone(),
         control.clone(),
+        ctx.hooks.result_check(),
     ));
 
     // With `-server=0` the launcher names no address (`rbw_ipc::EdgeConfig::binds`), and Core starts
