@@ -2,6 +2,7 @@
 # Everything here that needs Bitcoin Core's source: the vendored test vectors are Core's files unchanged, and
 # each ported crate agrees with Core's own compiled code over a generated corpus. With a second argument, also
 # what needs the node's source: the launcher's key table is what rbitcoin's `apply_kv` has at the pinned commit.
+# Last, the cross-check against rust-bitcoin, a second implementation, which needs neither checkout.
 #
 #   bash conformance/differential/run-all.sh <path to a Bitcoin Core checkout at the pinned tag> [<path to an rbitcoin checkout that holds the pinned commit>]
 #
@@ -32,4 +33,6 @@ for crate in coreutil univalue; do
     echo "== differential: ${crate}"
     bash "${here}/${crate}/run.sh" "${core}"
 done
+echo "== differential: rust-bitcoin"
+bash "${here}/rust-bitcoin/run.sh"
 echo "== differential: all agree"

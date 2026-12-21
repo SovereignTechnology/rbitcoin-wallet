@@ -46,6 +46,10 @@ ci)
     cargo build --locked --bins -p rbw-launcher -p rbw-edge -p rbw-util -p rbw-chain -p rbw-walletd -p rbw-launcher-conformance -p rbw-edge-conformance
     python3 tools/check-conformance-separation.py "${CARGO_TARGET_DIR:-target}/debug"
     printf 'conformance separation took %s s\n' "$((SECONDS - started))"
+    # Our transactions, signature hashes, taproot trees, addresses, BIP32, message signing and PSBT v0 against
+    # rust-bitcoin's, outside the workspace: no binary of the wallet links that crate (spec/03a section 2).
+    step "rust-bitcoin cross-check"
+    bash conformance/differential/rust-bitcoin/run.sh
     step "spec tools"
     python3 conformance/tools/check_probes.py
     python3 conformance/tools/check_inventory.py

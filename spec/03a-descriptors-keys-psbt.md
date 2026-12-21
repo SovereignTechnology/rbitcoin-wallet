@@ -339,6 +339,17 @@ input size estimation (`core:src/wallet/spend.cpp:92-123`), and for `walletdispl
 | PSBT | `bitcoin::psbt` rejects every version but 0: `PSBT versions greater than 0 are not supported` | `crate:bitcoin-0.32.102/src/psbt/map/global.rs:163-168` | Own module (section 7). |
 | Message signing | `signed_msg_hash` equals Core's `MessageHash`; `MessageSignature::from_slice` rejects a header byte below 27 | `crate:bitcoin-0.32.102/src/sign_message.rs:19`, `204-211`, `116-129` | Core accepts any header byte (`core:src/pubkey.cpp:300-318`), so verification is ours (6.5). |
 | Low-R ECDSA | `sign_ecdsa_low_r` is Core's grind; `sign_ecdsa_grind_r` is a different criterion | `crate:secp256k1-0.29.1/src/ecdsa/mod.rs:293-357` | 6.1. |
+| Transactions without inputs | written with the marker and flag even without witnesses; a flag of 0 after no inputs is refused | `crate:bitcoin-0.32.103/src/blockdata/transaction.rs:1139-1146`, `1654-1695` | Core writes them plainly and reads that flag as a transaction without outputs (`core:src/primitives/transaction.h:201-269`): the bytes and wtxid differ, the txid does not. |
+| Legacy signature hash | the script code is written as given: no `OP_CODESEPARATOR` is removed | `crate:bitcoin-0.32.103/src/crypto/sighash.rs:1024-1027` | Core removes them, and stops at an opcode it cannot read (`core:src/script/interpreter.cpp:1282-1302`). |
+| BIP143 hash types | the six defined types only | `crate:bitcoin-0.32.103/src/crypto/sighash.rs:782-789` | Core hashes any 32 bits (`core:src/script/interpreter.cpp:1609-1687`). |
+| Taproot leaf version 0x50 | refused | `crate:bitcoin-0.32.103/src/taproot/mod.rs:1236-1249` | Core's `TaprootBuilder` takes any even version (`core:src/script/signingprovider.cpp:439-450`). |
+| Base58 | white space before and after is refused | `crate:base58ck-0.1.101/src/lib.rs:65-96` | Core skips it (`core:src/base58.cpp:40-87`). |
+| Extended keys | a master key with a parent fingerprint or child number is read; so is a private key whose byte before the key is not 0 | `crate:bitcoin-0.32.103/src/bip32.rs:659-685`, `791-817` | Core refuses both (`core:src/pubkey.cpp:394-401`, `core:src/key.cpp:414-421`). |
+| Message hash | `signed_msg_hash` takes text | `crate:bitcoin-0.32.103/src/sign_message.rs:204` | Core hashes any bytes (`core:src/common/signmessage.cpp:73-79`). |
+
+The rows for `bitcoin` 0.32.103 were found by `conformance/differential/rust-bitcoin/`, which compares our transactions,
+signature hashes, taproot trees, addresses, BIP32, message signing and PSBT v0 with that crate's, and leaves out each
+case of this table (its KNOWN list). The crate is a reference there only: no binary of the wallet links it.
 
 **Boundary.** We write and own the Core-grammar tokenizer, parser and printer: every descriptor function, both
 contexts tables, key expressions (origin, paths, the per-key hardened flag, multipath, `musig()`, x-only, WIF), the
@@ -944,6 +955,20 @@ Roles are creator, updater, signer, finalizer, extractor (`psbt.h:1622-1628`; na
   constants for them (`crate:bitcoin-0.32.102/src/psbt/map/global.rs:14-20`, `crate:bitcoin-0.32.102/src/psbt/map/input.rs:26-64`, `crate:bitcoin-0.32.102/src/psbt/map/output.rs:13-25`).
 - The MuSig2 fields 0x1A-0x1C (input) and 0x08 (output): same lists.
 - Core's entry order (7.3) is not a guarantee of the crate's serializer.
+- Its reader leaves what follows the PSBT unread, and does not check that a non-witness UTXO is the transaction the
+  input spends or has the output (`crate:bitcoin-0.32.103/src/psbt/serialize.rs:79-129`); Core refuses both
+  (`core:src/psbt.cpp:871-883`, `core:src/psbt.h:1573-1591`). It refuses a preimage that does not hash to its key
+  (`crate:bitcoin-0.32.103/src/psbt/map/input.rs:500-527`), which Core keeps unchecked (`core:src/psbt.h:665-724`).
+- Its fields are typed where Core keeps bytes: a BIP32 key is written compressed and a hybrid key uncompressed, an
+  x-only key has to be a point, a 65-byte taproot signature of type 0 is written in 64 bytes and one of an undefined
+  type is refused, a proprietary subtype is one byte (`crate:bitcoin-0.32.103/src/psbt/raw.rs:166`), a global xpub
+  has to be an xpub or a tpub, and a non-witness UTXO is written with its witnesses. It writes the partial data of a
+  finalized input, which Core leaves out (`core:src/psbt.h:359-555`).
+- It writes an output's taproot tree in its builder's order, the leaf added last first at each node
+  (`crate:bitcoin-0.32.103/src/psbt/serialize.rs:354-376`); Core writes the leaves in the order it read them
+  (`core:src/psbt.h:1145-1175`).
+
+Within these limits `conformance/differential/rust-bitcoin/` compares our PSBT v0 with the crate's, record by record.
 
 ### 7.9 Our module's scope
 

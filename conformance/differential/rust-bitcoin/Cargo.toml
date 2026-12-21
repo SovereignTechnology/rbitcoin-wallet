@@ -1,0 +1,22 @@
+# A standalone project on purpose: it is a test driver, not part of the daemon workspace or its lockfile. It is the
+# only place the `bitcoin` crate is used, as a second, independent reference beside Core's own vectors: no binary of
+# the wallet links it (spec/03 WE-001), and the root's `Cargo.lock`, `deny.toml` and `deps/*.allow` never see it.
+[package]
+name = "rust-bitcoin-crosscheck"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+# The reference: an exact pin, the newest 0.32 release. `secp-recovery` is for the compact signatures of signed
+# messages. Its own libsecp256k1 (secp256k1 0.29) is linked beside ours (0.33) under another symbol prefix.
+bitcoin = { version = "=0.32.103", default-features = false, features = ["std", "secp-recovery"] }
+# What is compared: keys, scripts, addresses, transactions, signature hashes, BIP32, message signing.
+rbw-keys = { path = "../../../crates/rbw-keys" }
+# PSBT, version 0 only, where the reference can represent it (spec/03a section 7.8).
+rbw-psbt = { path = "../../../crates/rbw-psbt" }
+
+[profile.release]
+overflow-checks = true

@@ -12,3 +12,5 @@ rpc.token
 /.cargo-home/
 /conformance/differential/*/rust/target/
 /conformance/differential/*/rust/Cargo.lock
+# The rust-bitcoin cross-check keeps its lockfile (an exact pin of the reference) but not a build of its own.
+/conformance/differential/rust-bitcoin/target/
