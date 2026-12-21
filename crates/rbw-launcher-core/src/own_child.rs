@@ -121,11 +121,15 @@ pub(crate) fn own_binary(args: &ArgsManager, option: &str, name: &str) -> Result
 }
 
 /// The thread `<name>-stderr`: every line of the child's standard error, without its line feed, to
-/// `lines`, until the pipe ends (LA-214), and after them a byte to `wake`, which the main loop waits on
-/// ([`wait_for_any`]). It never waits for the main thread: `wake` does not block, and when it is full a
+/// `lines`, until the pipe ends (LA-214), and after the lines of each read a byte to `wake`, which the main loop
+/// waits on ([`wait_for_any`]). It never waits for the main thread: `wake` does not block, and when it is full a
 /// byte is waiting there already. It holds `relay` from the moment it takes bytes out of the pipe until their
 /// lines are queued, so that whoever holds `relay` and finds the pipe empty knows that every line written before
 /// is queued ([`OwnChild::read`]). `stderr` does not block.
+///
+/// The lines of a read are queued before the next read, not once the pipe is empty: a child that writes faster
+/// than this reads never lets the pipe empty, and what it writes, with line feeds or without, would otherwise pile
+/// up here until it stops. So what is held of a line not yet ended stays below [`MAX_LINE`] and one read.
 fn read_lines(
     stderr: &OwnedFd,
     relay: &Mutex<()>,
@@ -145,22 +149,18 @@ fn read_lines(
         let ended = loop {
             match rustix::io::read(stderr, &mut chunk) {
                 Ok(0) => break true,
-                Ok(got) => pending.extend_from_slice(&chunk[..got]),
+                Ok(got) => {
+                    pending.extend_from_slice(&chunk[..got]);
+                    if queue_lines(&mut pending, false, lines, dropped) {
+                        let _ = wake.write(&[0]);
+                    }
+                }
                 Err(Errno::AGAIN) => break false,
                 Err(Errno::INTR) => {}
                 Err(_) => break true,
             }
         };
-        let mut queued = false;
-        while let Some(line) = take_line(&mut pending, ended) {
-            // The receiver gone (the launcher is stopping) still has the pipe read empty. A full queue drops the
-            // line rather than block here: the launcher drains it every loop turn, so this is a bound, not a loss,
-            // and the drop is counted for the log.
-            if lines.try_send(line).is_err() {
-                dropped.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
-            queued = true;
-        }
+        let queued = queue_lines(&mut pending, ended, lines, dropped);
         drop(guard);
         if queued {
             let _ = wake.write(&[0]);
@@ -169,6 +169,26 @@ fn read_lines(
             return;
         }
     }
+}
+
+/// Queues the lines [`take_line`] finds in `pending`; whether there was one.
+fn queue_lines(
+    pending: &mut Vec<u8>,
+    ended: bool,
+    lines: &SyncSender<Vec<u8>>,
+    dropped: &std::sync::atomic::AtomicU64,
+) -> bool {
+    let mut queued = false;
+    while let Some(line) = take_line(pending, ended) {
+        // The receiver gone (the launcher is stopping) still has the pipe read empty. A full queue drops the
+        // line rather than block here: the launcher drains it every loop turn, so this is a bound, not a loss,
+        // and the drop is counted for the log.
+        if lines.try_send(line).is_err() {
+            dropped.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        queued = true;
+    }
+    queued
 }
 
 /// The next line of `pending`, without its line feed: one of at most [`MAX_LINE`] bytes, the line feed counted, is
@@ -785,5 +805,42 @@ mod tests {
         exact.extend_from_slice(b"\nz\n");
         assert_eq!(take_line(&mut exact, false), Some(vec![b'y'; most - 1]));
         assert_eq!(take_line(&mut exact, false), Some(b"z".to_vec()));
+    }
+
+    /// A child that never ends its line and never lets the pipe empty (LA-214): its text comes out in lines cut at the
+    /// cap while it still writes, so that the reader holds no more of it than a line under the cap and one read. A
+    /// blocking pipe stands for that child, whatever the timing: the reader never finds it empty, and only its end
+    /// would stop a reader that takes the lines once the pipe is empty. After each cap's worth the child waits until
+    /// that much has come out, so that a reader that holds the text back is seen at once.
+    #[test]
+    fn a_line_without_end_is_cut_at_the_cap_while_the_child_writes() {
+        let most = usize::try_from(MAX_LINE).unwrap();
+        let (reading, mut writing) = io::pipe().unwrap();
+        let stderr = OwnedFd::from(reading);
+        let relay = Mutex::new(());
+        let (sender, lines) = mpsc::sync_channel(4096);
+        let (wake, _woken) = UnixStream::pair().unwrap();
+        wake.set_nonblocking(true).unwrap();
+        let dropped = AtomicU64::new(0);
+        let run = vec![b'x'; most];
+        std::thread::scope(|scope| {
+            let reader = scope.spawn(|| read_lines(&stderr, &relay, &sender, wake, &dropped));
+            for written in 1..=64 {
+                writing.write_all(&run).unwrap();
+                let line = lines
+                    .recv_timeout(Duration::from_secs(10))
+                    .unwrap_or_else(|_| {
+                        panic!("{written} times the cap written, {} lines out", written - 1)
+                    });
+                assert_eq!(line.len(), most);
+                assert!(line == run);
+            }
+            writing.write_all(b"tail").unwrap();
+            drop(writing);
+            reader.join().unwrap();
+        });
+        assert_eq!(lines.try_recv(), Ok(b"tail".to_vec()));
+        assert!(lines.try_recv().is_err());
+        assert_eq!(dropped.load(Ordering::Relaxed), 0);
     }
 }

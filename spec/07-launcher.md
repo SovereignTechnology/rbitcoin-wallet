@@ -1417,10 +1417,12 @@ and the table of messages. Here: what the launcher does with it, and in which or
   (`core:test/functional/test_framework/test_node.py:612-642`, `timeout=0`). The reader of a child's stderr
   wakes the loop for each line (`rbw-launcher-core` `own_child.rs`, `wait_for_any`). The queue between the reader
   and the loop holds at most 4096 lines: a line read while the queue is full is dropped and counted with the
-  others below, instead of growing memory without bound. The reader's buffer of a line not yet ended has no bound
-  of its own (open). At most `10_000` lines per child per minute are written to `debug.log`; the
-  rest are dropped and counted, and one line at the end of the minute says how many were dropped, as
-  `-logratelimit` would. The launcher MUST NOT act on a
+  others below, instead of growing memory without bound. A line longer than 64 KiB, its line feed counted, is cut
+  there and the rest is read as lines of their own, and the reader takes the lines out of each read before it reads
+  again, not once the pipe is empty: so what it holds of a line not yet ended stays below 64 KiB and one read of
+  64 KiB, however fast the child writes and whether or not it ever ends a line. At most `10_000` lines per child
+  per minute are written to `debug.log`; the rest are dropped and counted, and one line at the end of the minute
+  says how many were dropped, as `-logratelimit` would. The launcher MUST NOT act on a
   message from a child's channel before the lines the child wrote to its stderr before that message are in
   `debug.log`: it takes the message, waits until the child's stderr pipe is empty while its reader is between two
   reads, and writes the lines it queued (`own_child.rs`, `OwnChild::read`). Its own lines about a wallet that was
@@ -1431,7 +1433,9 @@ and the table of messages. Here: what the launcher does with it, and in which or
   `06` §3.1 table). It does not wait once the launcher is gone or has asked it to stop. Without it a test that reads
   `debug.log` at once after the reply missed the wallet's line (`wallet_groups.py`, lab of 2026-12-06). *Verified by:* the edge's spawn tests (every line of every run is checked against
   the form); the launcher's spawn tests (step S10 of `docs/m0-plan.md`); the edge test
-  `the_wallets_of_the_startup_are_opened_in_order_before_the_warmup_ends`.
+  `the_wallets_of_the_startup_are_opened_in_order_before_the_warmup_ends`; the unit tests of `own_child.rs`
+  `lines_are_cut_at_line_feeds_at_the_cap_and_at_the_end` and
+  `a_line_without_end_is_cut_at_the_cap_while_the_child_writes`.
 - **LA-215** **Signals and the launcher's children.** A child of the launcher's own cannot change what a signal
   does to it: the standard library has no call for that, and first-party code has no `unsafe` (`06` SE-050).
   SIGINT, SIGTERM, SIGHUP and SIGQUIT therefore end such a child at once; SIGPIPE alone is ignored, by the
