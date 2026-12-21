@@ -9,7 +9,7 @@ use crate::query::{Chain, INVALID_ADDRESS_OR_KEY, MISC, hex_text, value_of};
 /// The index's name, which is Core's.
 const INDEX: &str = "basic block filter index";
 
-/// A filter; `None` when the node has none of the block, or not yet (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1246-1264`).
+/// A filter; `None` when the node has none of the block, or not yet (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1372-1390`).
 fn filter_result(
     answer: Result<Vec<u8>, NodeError>,
     block: &BlockHash,

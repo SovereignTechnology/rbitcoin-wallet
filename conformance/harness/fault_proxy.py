@@ -46,7 +46,7 @@ from pathlib import Path
 _PR_SET_PDEATHSIG = 1
 _LIBC = ctypes.CDLL(None, use_errno=True)
 
-# The node's work-queue refusal (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1044-1053`).
+# The node's work-queue refusal (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1054-1063`).
 QUEUE_FULL = b"Work queue depth exceeded\n"
 # How often the proxy tries the real node's socket until it accepts.
 UPSTREAM_POLL = 0.005

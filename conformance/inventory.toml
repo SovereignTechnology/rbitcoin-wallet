@@ -663,7 +663,7 @@ reason = "not-yet"
 gate = "G-a"
 milestone = "M1"
 nodepin_needs = "`test_empty_response_body` expects an error text of the newer `bitcoin-cli`; the 32.1 client reports a timeout instead"
-needs = "gate G-a runs it with no wallet compiled in and the stock client; whole at M1: wallet encryption; blocked by the node: line 247 starts with `-i2psam` and no I2P router, where the node exits (`rbitcoin:crates/rbitcoin-node/src/run.rs:869-873`) and Core retries (`core:src/net.cpp:3273-3300`)"
+needs = "gate G-a runs it with no wallet compiled in and the stock client; whole at M1: wallet encryption; blocked by the node: line 247 starts with `-i2psam` and no I2P router, where the node exits (`rbitcoin:crates/rbitcoin-node/src/run.rs:935-939`) and Core retries (`core:src/net.cpp:3273-3300`)"
 
 [[test]]
 name = "interface_gui.py"
@@ -882,7 +882,7 @@ trees = ["v32_1", "nodepin"]
 same = true
 status = "skip"
 reason = "node-dialect"
-note = "asserts `package-error` `too-large-cluster` on every row of a `testmempoolaccept` package (core:test/functional/mempool_package_limits.py:26-29); since rbitcoin b6705b89d (2026-11-23) the node refuses only the over-cap cluster's members, with `reject-reason` `too-large-cluster`, and its COMPAT.md says so (rbitcoin:COMPAT.md:188). Upstream's `run` predates that commit; lab G-b 2026-12-02 fails at line 29"
+note = "asserts `package-error` `too-large-cluster` on every row of a `testmempoolaccept` package (core:test/functional/mempool_package_limits.py:26-29); since rbitcoin b6705b89d (2026-11-23) the node refuses only the over-cap cluster's members, with `reject-reason` `too-large-cluster`, and its COMPAT.md says so (rbitcoin:COMPAT.md:190). Upstream's `run` predates that commit; lab G-b 2026-12-02 fails at line 29"
 
 [[test]]
 name = "mempool_package_rbf.py"
@@ -1830,7 +1830,7 @@ trees = ["v32_1", "nodepin"]
 same = false
 status = "skip"
 reason = "node-dialect"
-note = "asserts Core's early stop of a `testmempoolaccept` package: after a member fails, the other rows hold only `txid` and `wtxid` (core:src/rpc/mempool.cpp:407-423; core:test/functional/rpc_packages.py:99-111); the node gives every member its own row (rbitcoin:COMPAT.md:188). Upstream passes through its adapter's reply rewrite (rbitcoin:scripts/core-functional/rpc_proxy.py:392-411), which this project does not copy (docs/m0-plan.md section 1, item 2); lab G-b 2026-12-02 fails at line 111"
+note = "asserts Core's early stop of a `testmempoolaccept` package: after a member fails, the other rows hold only `txid` and `wtxid` (core:src/rpc/mempool.cpp:407-423; core:test/functional/rpc_packages.py:99-111); the node gives every member its own row (rbitcoin:COMPAT.md:190). Upstream passes through its adapter's reply rewrite (rbitcoin:scripts/core-functional/rpc_proxy.py:413-432), which this project does not copy (docs/m0-plan.md section 1, item 2); lab G-b 2026-12-02 fails at line 111"
 
 [[test]]
 name = "rpc_preciousblock.py"

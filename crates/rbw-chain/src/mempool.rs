@@ -157,7 +157,7 @@ fn reason_of(error: &NodeError) -> String {
 
 impl Chain {
     /// What is in the mempool (`getrawmempool` with the sequence). `None` while the node catches up with transactions in
-    /// it that it has not looked at since (`rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:220-228`).
+    /// it that it has not looked at since (`rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:213-221`).
     pub fn mempool(&self, urgency: Urgency) -> Result<Option<Mempool>, ChainError> {
         const METHOD: &str = "getrawmempool";
         let request = Request::read(METHOD, Params::new().flag(false).flag(true));
@@ -249,7 +249,7 @@ impl Chain {
     }
 
     /// The node's estimate (`estimatesmartfee`). The mode is passed on; the node's answer does not depend on it
-    /// (`rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:1376-1411`).
+    /// (`rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:1191-1226`).
     pub fn fee_estimate(
         &self,
         target: u32,

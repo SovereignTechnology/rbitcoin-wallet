@@ -58,7 +58,7 @@ const OWN_EXECUTABLE: &str = "/proc/self/exe";
 /// The whole environment of a child (LA-062): `PATH`, and a fixed one. The launcher does not pass on its
 /// own, not even its `PATH`: `RBITCOIN_*` and `RUST_LOG` variables change what the node does
 /// (`rbitcoin:crates/rbitcoin-node/src/config.rs:342-389`, `rbitcoin:crates/rbitcoin-log/src/lib.rs:67`,
-/// `:204-205`), and the allow-list of the supported release (0.9.99) is empty.
+/// `:204-205`), and the allow-list of the supported release (0.10.3) is empty.
 pub const CHILD_ENVIRONMENT: [(&str, &str); 1] = [(
     "PATH",
     "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",

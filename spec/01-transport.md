@@ -1,6 +1,6 @@
 # 01 Transport (T0): the `rbw-edge` endpoint
 
-Pins: Bitcoin Core tag v32.1 (commit `f0de87f04062`); rbitcoin `upstream/master` `0e2d21f19`. Status: draft.
+Pins: Bitcoin Core tag v32.1 (commit `f0de87f04062`); rbitcoin v0.10.3 (`9de2ab150`). Status: draft.
 
 `rbw-edge` is the one process a client talks to. It speaks Core 32.1's HTTP JSON-RPC on `/` and
 `/wallet/<name>`, checks Core's credential forms and whitelist, answers control methods itself, hands wallet
@@ -693,7 +693,7 @@ HTTP statuses Core uses: 200, 204, 400, 401, 403, 404, 405, 413, 500, 503 (`core
   gap-fill calls that need chain data, per `04-chain-sync.md` section 8) answers -28. The message is
   `Waiting for the node: <phase>`, followed by `, <stage> <percent>%` when `/progress` reports a stage and a
   non-null percent; with no health address it is `Waiting for the node`. The node's phases and `/progress` body
-  are `rbitcoin:docs/operator/operations.md:557-559`, `:602-626`. Calls that need no node answer normally. Core
+  are `rbitcoin:docs/operator/operations.md:564-566`, `:609-633`. Calls that need no node answer normally. Core
   never answers -28 after its warmup; known clients look only at the code: `bitcoin-cli -rpcwait`
   (`core:src/bitcoin-cli.cpp:1305-1309`) and Core's test framework
   (`core:test/functional/test_framework/test_node.py:405-411`).
@@ -861,7 +861,7 @@ start on a steady clock (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:385-38
   176 methods).
 - **TR-081 Never forwarded.** A call carrying descriptors or keys is never forwarded: the node can log every
   call with its parameters (`rbitcoin:docs/operator/operations.md:92`;
-  `rbitcoin:crates/rbitcoin-rpc/src/server.rs:1670-1688`). `validateaddress` is answered locally (TR-086).
+  `rbitcoin:crates/rbitcoin-rpc/src/server.rs:1680-1698`). `validateaddress` is answered locally (TR-086).
   `generatetodescriptor`, and `generateblock` with a descriptor output, MUST be converted before forwarding;
   `04` owns the conversion.
   As built at step S30 of `docs/m0-plan.md`: the edge hands a call of `generatetodescriptor` to `rbw-util` unread, as
@@ -891,7 +891,7 @@ start on a steady clock (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:385-38
   an object with a `code` that is a JSON integer of 32 bits: its bytes are the client's `error`, and the code
   decides the HTTP status of a version 1 reply (TR-034). Otherwise the bytes of `result` are the client's
   `result`. Anything else is TR-106. The node answers a version 2 request with 200 whatever the call came to
-  (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1161-1175`).
+  (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1171-1185`).
   Verified by: `interface_rpc.py`; `differential`; the edge's spawn tests against the fake node (the request as
   the node gets it).
 - **TR-083 Forwarded parameters.** The edge applies TR-040, TR-041 and TR-042 with the pinned argument list and
@@ -912,13 +912,13 @@ start on a steady clock (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:385-38
   Verified by: `rpc_named_arguments.py`; `differential`.
 - **TR-084 Byte pass-through.** The node's `result` and `error` value bytes are copied unchanged; nothing is
   re-serialized except by TR-086. Visible consequence: object keys inside node results are sorted, because the
-  node writes `serde_json` maps (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1057-1058`), where Core keeps
+  node writes `serde_json` maps (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1067-1068`), where Core keeps
   insertion order. This is recorded as inherited node dialect.
   Verified by: `differential (node)`.
 - **TR-085 Batches across owners.** Items run in order, one at a time, whatever their owner. A forwarded item
   becomes its own node request: client traffic never uses node batches, which share one node slot and fail the
-  rest of the batch with -32603 when the queue fills (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1345-1369`,
-  `:1276-1292`). Consecutive wallet items may travel to `rbw-walletd` together but execute in order.
+  rest of the batch with -32603 when the queue fills (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1355-1379`,
+  `:1286-1302`). Consecutive wallet items may travel to `rbw-walletd` together but execute in order.
   Verified by: `interface_rpc.py`; `probe:mixed-owner-batch` *(edge)*.
 - **TR-086 Rewrite list.** Closed; a change needs an edit here.
 
@@ -997,14 +997,14 @@ listener.
 | RPC exists only with `--rpc`, `--rpc-socket` or `--rpc-listen`; unix socket `{datadir}/rpc.sock` mode 0600, or `--rpc-socket` mode 0660 | `rbitcoin:docs/rpc.md:56-58`; `rbitcoin:crates/rbitcoin-rpc/src/auth.rs:58-60` | no link | `07` starts or requires it; TR-100 |
 | TCP needs `Authorization: Bearer` from `{datadir}/rpc.token` (0600, minted when missing or empty) | `rbitcoin:docs/rpc.md:59`, `:68-72`; `rbitcoin:crates/rbitcoin-rpc/src/auth.rs:54-56`, `:162-214` | 401 | TR-100, TR-105 |
 | 401 body `Unauthorized\n`, `WWW-Authenticate: Bearer realm="jsonrpc"` (Basic when a cookie file is set), connection closed | `rbitcoin:crates/rbitcoin-rpc/src/server.rs:620-648` | 401 | TR-105 |
-| 16 work-queue slots; full is HTTP 503 `Work queue depth exceeded\n`, before any call runs | `rbitcoin:crates/rbitcoin-rpc/src/server.rs:30`, `:1014-1023`, `:1394-1400`; `rbitcoin:docs/rpc.md:64` | 503 | TR-101, TR-102 |
-| a batch is one slot and fails its remainder with -32603 on overload | `rbitcoin:crates/rbitcoin-rpc/src/server.rs:1345-1369`, `:1276-1292` | partial batch | TR-085 |
+| 16 work-queue slots; full is HTTP 503 `Work queue depth exceeded\n`, before any call runs | `rbitcoin:crates/rbitcoin-rpc/src/server.rs:30`, `:1024-1033`, `:1404-1410`; `rbitcoin:docs/rpc.md:64` | 503 | TR-101, TR-102 |
+| a batch is one slot and fails its remainder with -32603 on overload | `rbitcoin:crates/rbitcoin-rpc/src/server.rs:1355-1379`, `:1286-1302` | partial batch | TR-085 |
 | 256 connections per listener, accepted then dropped at the cap | `rbitcoin:crates/rbitcoin-rpc/src/server.rs:33`, `:74-116`; `rbitcoin:docs/rpc.md:80-81` | connection reset | TR-103 |
 | 30 s deadline for headers, body and the next keep-alive request | `rbitcoin:docs/rpc.md:81-86`; `rbitcoin:crates/rbitcoin-rpc/src/server.rs:44` | stale pooled connection | TR-103 |
 | routes only `/` and `/rest/` | `rbitcoin:crates/rbitcoin-rpc/src/server.rs:500-515` | 404 on `/wallet/<name>` | TR-054 |
-| unix socket and TCP bind together, after catch-up, or before it when catch-up waits for peers | `rbitcoin:crates/rbitcoin-node/src/run.rs:233-260`, `:1086-1110`, `:1435-1438`; `rbitcoin:docs/operator/operations.md:546-549` | connection refused | TR-104 |
+| unix socket and TCP bind together, after catch-up, or before it when catch-up waits for peers | `rbitcoin:crates/rbitcoin-node/src/run.rs:245-272`, `:1149-1173`, `:1507-1510`; `rbitcoin:docs/operator/operations.md:548-550` | connection refused | TR-104 |
 | no warmup answer: no `-28` in `rbitcoin:crates/rbitcoin-rpc/src` | `git grep` at the pin | connection refused | TR-071 |
-| `--api-log` writes every RPC call with its parameters | `rbitcoin:docs/operator/operations.md:92`; `rbitcoin:crates/rbitcoin-rpc/src/server.rs:1670-1688` | descriptors in a log | TR-081 |
+| `--api-log` writes every RPC call with its parameters | `rbitcoin:docs/operator/operations.md:92`; `rbitcoin:crates/rbitcoin-rpc/src/server.rs:1680-1698` | descriptors in a log | TR-081 |
 
 - **TR-100 Link transport.** The unix socket when co-located, else TCP with `Authorization: Bearer <token>`. The
   edge reads the token from its file itself; it never appears in argv, environment or logs (`06-security.md`
@@ -1158,15 +1158,15 @@ a client unless the last column says "inherited".
 
 | Case | Core | Node | Handled by |
 |---|---|---|---|
-| `"jsonrpc":"1.1"` | -32600 `JSON-RPC version not supported` (`core:src/rpc/request.cpp:224-231`) | version 1 (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1135-1143`) | TR-032 |
-| `"jsonrpc":null` | version 1 (`core:src/rpc/request.cpp:217-219`) | -32600 `jsonrpc field must be a string` (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1141`) | TR-032 |
-| `method` not a string | `Method must be a string` (`core:src/rpc/request.cpp:236-237`) | `Missing method` (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1658-1666`) | TR-032 |
-| bad `params` | -32600 `Params must be an array or object`, version 1 HTTP 400 | -32602 `params must be array or object`, version 1 HTTP 500 (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1493-1503`, `:1178-1184`) | TR-032 |
-| version 2 envelope error | HTTP 400, version 2 body (TR-034) | HTTP 200 (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1400-1404`, `:1610-1611`) | TR-034 |
-| version 2 notification with an envelope error | error body (TR-034) | no reply (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1640-1641`) | TR-034 |
-| batch item with a bad version and no `id` | reply without `id` (`core:src/rpc/request.cpp:71`) | `"id":null` (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1372-1377`) | TR-035 |
-| non-object batch item after another item | previous item's id and version | `"id":null`, version 1 (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1648-1655`) | TR-035 |
-| top-level scalar | `Top-level object parse error` | `Parse error` (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1335-1342`) | TR-031 |
+| `"jsonrpc":"1.1"` | -32600 `JSON-RPC version not supported` (`core:src/rpc/request.cpp:224-231`) | version 1 (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1145-1153`) | TR-032 |
+| `"jsonrpc":null` | version 1 (`core:src/rpc/request.cpp:217-219`) | -32600 `jsonrpc field must be a string` (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1151`) | TR-032 |
+| `method` not a string | `Method must be a string` (`core:src/rpc/request.cpp:236-237`) | `Missing method` (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1668-1676`) | TR-032 |
+| bad `params` | -32600 `Params must be an array or object`, version 1 HTTP 400 | -32602 `params must be array or object`, version 1 HTTP 500 (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1503-1513`, `:1188-1194`) | TR-032 |
+| version 2 envelope error | HTTP 400, version 2 body (TR-034) | HTTP 200 (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1410-1414`, `:1620-1621`) | TR-034 |
+| version 2 notification with an envelope error | error body (TR-034) | no reply (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1650-1651`) | TR-034 |
+| batch item with a bad version and no `id` | reply without `id` (`core:src/rpc/request.cpp:71`) | `"id":null` (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1382-1387`) | TR-035 |
+| non-object batch item after another item | previous item's id and version | `"id":null`, version 1 (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1658-1665`) | TR-035 |
+| top-level scalar | `Top-level object parse error` | `Parse error` (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1345-1352`) | TR-031 |
 | overload | 503, `Work queue depth exceeded`, default content type, `no-store` | 503 `Work queue depth exceeded\n`; -32603 per remaining batch item | TR-102 |
 | 401 | empty body, `Basic`, 250 ms delay on bad credentials | `Unauthorized\n`, `Bearer`, `Connection: close` | section 2, TR-105 |
 | `/wallet/<name>` | routed | 404 | TR-054 |
@@ -1385,8 +1385,8 @@ Statements in the plan that source contradicts:
    already loaded.` (`core:src/wallet/rpc/wallet.cpp:270`). joinmarket-ng matches both `already loading` and the
    longer form (`jmng:descriptor_wallet.py:283`), so Core's text suffices.
 2. "TCP RPC binds only after catch-up": the unix socket and TCP bind together in `start_rpc_listener`
-   (`rbitcoin:crates/rbitcoin-node/src/run.rs:233-260`), after catch-up, or before it when the catch-up waits for
-   peers (`rbitcoin:crates/rbitcoin-node/src/run.rs:1086-1110`; `rbitcoin:docs/operator/operations.md:546-549`). The unix link is absent too.
+   (`rbitcoin:crates/rbitcoin-node/src/run.rs:245-272`), after catch-up, or before it when the catch-up waits for
+   peers (`rbitcoin:crates/rbitcoin-node/src/run.rs:1149-1173`; `rbitcoin:docs/operator/operations.md:548-550`). The unix link is absent too.
 3. "`.cookie` at `<datadir>/<chain>/`": mainnet's chain directory is empty, so its cookie is `<datadir>/.cookie`
    (`core:src/chainparamsbase.cpp:44`).
 4. Node-bound calls arriving on `/wallet/<name>` must be sent to `/`; the node routes nothing else

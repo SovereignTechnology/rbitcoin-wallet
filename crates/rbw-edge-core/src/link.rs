@@ -591,7 +591,7 @@ impl Inner {
                     return splice(reply.body, &id).ok_or(LinkFault::Unexpected(Some(200)));
                 }
                 // The node refuses at admission, before any call runs
-                // (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1014-1023`).
+                // (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1024-1033`).
                 503 => {
                     let waited = started.elapsed().saturating_add(backoff);
                     if waited > self.limits.admit_deadline || !self.pause(backoff) {
@@ -820,7 +820,7 @@ mod tests {
 
     /// TR-084: the bytes of `result` and of `error` are the node's, whatever their spacing, key
     /// order, numbers and escapes; the node's replies are those of
-    /// `rbitcoin:crates/rbitcoin-rpc/src/server.rs:1146-1175`.
+    /// `rbitcoin:crates/rbitcoin-rpc/src/server.rs:1156-1185`.
     #[test]
     fn the_nodes_bytes_are_cut_out_unchanged() {
         assert_eq!(

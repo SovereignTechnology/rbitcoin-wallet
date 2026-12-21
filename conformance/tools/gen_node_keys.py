@@ -29,9 +29,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+import node_pin
+
 ROOT = Path(__file__).resolve().parent.parent.parent
-# rbitcoin upstream master at the commit spec/07-launcher.md is pinned to.
-PIN = "0e2d21f191983b5c195d7aa3d8152b913fc65b7c"
+# The node's commit, from conformance/pins.toml.
+PIN = node_pin.COMMIT
 DATA = ROOT / "conformance" / "data" / f"rbitcoin-{PIN[:9]}"
 KEYS = DATA / "conf-keys.txt"
 OVERLAY = DATA / "launcher-keys.txt"
@@ -150,8 +152,8 @@ def check_repository():
     rel = KEYS.relative_to(ROOT)
     if fields.get("commit") != PIN:
         errors.append(f"{rel}: commit is {fields.get('commit')}, the pin is {PIN}")
-    if not re.fullmatch(r"[0-9A-Za-z.+-]+", fields.get("version", "")):
-        errors.append(f"{rel}: no version line")
+    if fields.get("version") != node_pin.VERSION:
+        errors.append(f"{rel}: version is {fields.get('version')}, the pin is {node_pin.VERSION}")
     if fields.get("keys", "").split(" ")[0] != str(len(keys)):
         errors.append(f"{rel}: the header counts {fields.get('keys')!r}, the file has {len(keys)} keys")
     if keys != sorted(set(keys)) or not all(KEY.fullmatch(key) for key in keys):

@@ -1,7 +1,7 @@
 # 08 GUI (T6: Bitcoin-Qt on Linux)
 
 Requirement ids: `GU-`. Pins and citation forms: `00-overview.md` §11. Core is v32.1 at `f0de87f04062`; rbitcoin is
-upstream `master` at `0e2d21f19`. The feature-by-feature matrix is `08-gui-parity.toml`: one row per user-visible
+release v0.10.3 at `9de2ab150`. The feature-by-feature matrix is `08-gui-parity.toml`: one row per user-visible
 Bitcoin-Qt feature, with its Qt source, backend, RPC, behaviour beside a stock rbitcoin node and milestone. This
 document holds the rules the rows refer to. Where the two disagree, this document wins.
 
@@ -23,9 +23,9 @@ These are the drafter's choices where the plan is silent. Each needs the owner's
 | D6 | Address-book deletion and changing a sending entry's address use `rbw_deleteaddressbookentry`; against real Core both are disabled with a reason. | Core has no RPC that deletes an address-book entry; Bitcoin-Qt calls `delAddressBook` (`core:src/qt/addresstablemodel.cpp:396-408`). |
 | D7 | No fee extension. The GUI recomputes Qt's smart-fee label from public RPC plus wallet settings the launcher knows (§6). | Core's `GetMinimumFeeRate` is reproducible from `estimatesmartfee`, `getmempoolinfo` and `getnetworkinfo` (`core:src/wallet/fees.cpp:26-88`). |
 | D8 | A send is previewed with `walletcreatefundedpsbt` and committed with `send` using the previewed inputs (`add_inputs=false`), change position and fee rate. | `send` stores the transaction in the wallet and broadcasts it, as `commitTransaction` does (`core:src/wallet/rpc/spend.cpp:1199-1228`); `sendrawtransaction` would bypass the wallet. |
-| D9 | The Node tab writes rbitcoin keys as `rbwnode-<key>` settings through the launcher (`07` D4) No restart button: a changed setting shows Qt's restart-required label and applies at the next start (owner's decision, 2026-11-26). | The node reads its configuration only at start and has no reload: SIGHUP, SIGUSR1 and SIGUSR2 shut it down (`rbitcoin:crates/rbitcoin-node/src/run.rs:170-230`). |
+| D9 | The Node tab writes rbitcoin keys as `rbwnode-<key>` settings through the launcher (`07` D4) No restart button: a changed setting shows Qt's restart-required label and applies at the next start (owner's decision, 2026-11-26). | The node reads its configuration only at start and has no reload: SIGHUP, SIGUSR1 and SIGUSR2 shut it down (`rbitcoin:crates/rbitcoin-node/src/run.rs:182-242`). |
 | D10 | Unlocking calls `walletpassphrase` with a timeout of at most 300 s and `walletlock` when the operation ends. | Qt relocks when its unlock context ends (`core:src/qt/walletmodel.cpp:429-463`); the RPC needs a timeout (`core:src/wallet/rpc/encrypt.cpp:24`, `:64-66`). |
-| D11 | In managed mode the launcher turns on the node's health listener on loopback with `metrics`, and reports its address over the control channel. | During catch-up the node's RPC is not bound and only the health listener answers (`rbitcoin:docs/operator/operations.md:545-553`). |
+| D11 | In managed mode the launcher turns on the node's health listener on loopback with `metrics`, and reports its address over the control channel. | During catch-up the node's RPC is not bound and only the health listener answers (`rbitcoin:docs/operator/operations.md:547-560`). |
 | D12 | The peer table polls at most once per second with one call in flight, not Qt's 250 ms. | The node serves 16 RPC calls in flight for every client (`rbitcoin:docs/operator/operations.md:125`); a GUI must not compete with LND or the wallet. |
 | D13 | Address validation and message verification are done in the GUI. | Addresses are secret-grade and must not reach a node method (SE-001); rbitcoin has no `verifymessage` (absent from `rbitcoin:docs/rpc.md:162-206`). |
 | D14 | The console history filter is Core's eight methods plus `importdescriptors`. | Its descriptors may carry private keys; Core's list does not include it (`core:src/qt/rpcconsole.cpp:75-83`). |
@@ -169,9 +169,9 @@ Attached mode (D2) is the same picture without the launcher and the health route
 | Tab | Option (Qt label) | Type | Qt default | Qt persistence | Restart | Here: rbitcoin key or reason |
 |---|---|---|---|---|---|---|
 | Main | Start %1 on system login | bool | off (no file) | XDG autostart file (`core:src/qt/guiutil.cpp:581-654`) | no | same file, own name (GU-205) |
-| Main | Prune block storage to | bool | off | `settings.json` `prune` (`core:src/qt/optionsmodel.cpp:80-108`) | yes | `prune_seqsigwit=1`; once the datadir is pruned the box is checked and disabled: "This node cannot stop pruning once it has pruned." (`rbitcoin:crates/rbitcoin-query/src/lib.rs:1413-1416`) |
+| Main | Prune block storage to | bool | off | `settings.json` `prune` (`core:src/qt/optionsmodel.cpp:80-108`) | yes | `prune_seqsigwit=1`; once the datadir is pruned the box is checked and disabled: "This node cannot stop pruning once it has pruned." (`rbitcoin:crates/rbitcoin-query/src/lib.rs:1446-1449`) |
 | Main | (prune size) GB | int | 2 GB (`core:src/qt/guiconstants.h:61`) | `settings.json` `prune` in MiB | yes | no equivalent, disabled: "rbitcoin prunes witness data older than 288 blocks and has no size target." (`rbitcoin:docs/operator/operations.md:97`; `07` D11) |
-| Main | Size of database cache (MiB) | int | per `core:src/node/caches.cpp:30-45` | `settings.json` `dbcache` | yes | no equivalent, disabled: "rbitcoin has no database cache setting." (no such key, `rbitcoin:crates/rbitcoin-node/src/config.rs:1477-2148`) |
+| Main | Size of database cache (MiB) | int | per `core:src/node/caches.cpp:30-45` | `settings.json` `dbcache` | yes | no equivalent, disabled: "rbitcoin has no database cache setting." (no such key, `rbitcoin:crates/rbitcoin-node/src/config.rs:1480-2163`) |
 | Main | Number of script verification threads | int | 0, auto (`core:src/node/chainstatemanager_args.h:14`) | `settings.json` `par` | yes | no equivalent, disabled: "rbitcoin has no script thread setting." (same; `rbitcoin:scripts/core-functional/bitcoind:177-179`) |
 | Main | Enable RPC server | bool | off | `settings.json` `server` | yes | the GUI's own link is always on; the box controls the edge's TCP listener for other clients (`01`) |
 | Wallet | Subtract fee from amount by default | bool | off | QS `SubFeeFromAmount` | no | GUI-local |
@@ -245,10 +245,10 @@ Qt lists every option whose `settings.json` value is ignored because the command
 ### 4.1 Rules
 
 The Options dialog gains a sixth tab, "Node", for the node's own keys. The keys are the ones the node's conf parser
-accepts (`rbitcoin:crates/rbitcoin-node/src/config.rs:1477-2148`, 116 strings: 112 keys, two aliases and two refused
+accepts (`rbitcoin:crates/rbitcoin-node/src/config.rs:1480-2163`, 116 strings: 112 keys, two aliases and two refused
 names). The node reads its conf once at start; CLI overrides conf (`rbitcoin:docs/operator/operations.md:163`); an
-unknown key stops it (`rbitcoin:crates/rbitcoin-node/src/config.rs:1462-1467`); it has no reload, since SIGHUP is a
-shutdown (`rbitcoin:crates/rbitcoin-node/src/run.rs:170-230`).
+unknown key stops it (`rbitcoin:crates/rbitcoin-node/src/config.rs:1465-1470`); it has no reload, since SIGHUP is a
+shutdown (`rbitcoin:crates/rbitcoin-node/src/run.rs:182-242`).
 
 - **GU-401** Node-tab values MUST be written through the launcher as `rbwnode-<key>` settings in `settings.json`
   (`07` D4); the GUI never writes the node conf. Every key needs a node restart; the tab shows Qt's restart
@@ -329,11 +329,11 @@ addr (`HOST:PORT`), list (repeatable), str, hex, btc (amount).
 | `block_min_tx_fee` | btc | unset (:147) | Mempool and policy | node | | adv |
 | `datadir_cold` | path | unset (:65) | Storage and indexes | node | | adv |
 | `datadir_hdd` | bool | off (:98) | Storage and indexes | node | | shown |
-| `prune_seqsigwit` | bool | off (:97) | Storage and indexes | node | one-way: "A datadir that is already pruned cannot turn prune off" (`rbitcoin:docs/operator/storage.md:343-344`); advertises `NETWORK_LIMITED` (:97) | Options |
+| `prune_seqsigwit` | bool | off (:97) | Storage and indexes | node | one-way: "A datadir that is already pruned cannot turn prune off" (`rbitcoin:docs/operator/storage.md:387-388`); advertises `NETWORK_LIMITED` (:97) | Options |
 | `prune_seqsigwit_ram_threshold_bytes` | int | 268435456 (:99) | Storage and indexes | node | | adv |
-| `sh_index` | bool | off (:95) | Storage and indexes | node | enabling after sync is "often multi-hour"; disabling leaves the tables on disk; re-enabling may rebuild them (`rbitcoin:docs/operator/storage.md:289-293`) | shown |
+| `sh_index` | bool | off (:95) | Storage and indexes | node | enabling after sync is "often multi-hour"; disabling leaves the tables on disk; re-enabling may rebuild them (`rbitcoin:docs/operator/storage.md:333-337`) | shown |
 | `block_filter_index` | bool | off (:96) | Storage and indexes | node | a later enable builds in the background after catch-up (:96) | shown |
-| `sp_tweaks` | bool | off (:105) | Storage and indexes | node | with pruning, an enable can be refused, and a short index blocks turning pruning on (:105; `rbitcoin:docs/operator/storage.md:325-345`) | shown |
+| `sp_tweaks` | bool | off (:105) | Storage and indexes | node | with pruning, an enable can be refused, and a short index blocks turning pruning on (:105; `rbitcoin:docs/operator/storage.md:369-389`) | shown |
 | `sp_tweaks_dust` | int sat | 1000 (:106) | Storage and indexes | node | | adv |
 | `store_read_budget` | int | automatic (:124) | Storage and indexes | node | | adv |
 | `inhibit_suspend` | bool | off (:161) | Storage and indexes | node | | shown |
@@ -351,7 +351,7 @@ addr (`HOST:PORT`), list (repeatable), str, hex, btc (amount).
 | `esplora_max_inflight` | int ≥ 1 | 256 (:115) | Electrum and Esplora | node | | adv |
 | `esplora_min_drain_rate` | int B/s ≥ 1 | 16384 (:116) | Electrum and Esplora | node | | adv |
 | `esplora_block_template` | bool | off (:117) | Electrum and Esplora | node | | adv |
-| `sv2_tp_listen` | addr | off (`rbitcoin:docs/operator/interfaces.md:320`) | Stratum v2 | node | needs an authority secret (`rbitcoin:docs/operator/interfaces.md:329`) | adv |
+| `sv2_tp_listen` | addr | off (`rbitcoin:docs/operator/interfaces.md:320`) | Stratum v2 | node | needs an authority secret (`rbitcoin:docs/operator/interfaces.md:330`) | adv |
 | `sv2_tp_authority_sec_file` | path | none (`rbitcoin:docs/operator/interfaces.md:321`) | Stratum v2 | node | | adv |
 | `sv2_tp_authority_sec` | hex | none (`rbitcoin:docs/operator/interfaces.md:322`) | Stratum v2 | node | secret | never |
 | `sv2_tp_cert_validity` | int s | 3600 (`rbitcoin:docs/operator/interfaces.md:323`) | Stratum v2 | node | | adv |
@@ -359,7 +359,7 @@ addr (`HOST:PORT`), list (repeatable), str, hex, btc (amount).
 | `sv2_tp_idle_timeout` | int s 0-86400 | 0 (`rbitcoin:docs/operator/interfaces.md:325`) | Stratum v2 | node | | adv |
 | `sv2_tp_fee_delta` | int sat | 1000 (`rbitcoin:docs/operator/interfaces.md:326`) | Stratum v2 | node | | adv |
 | `sv2_tp_template_interval` | int s | 5 (`rbitcoin:docs/operator/interfaces.md:327`) | Stratum v2 | node | | adv |
-| `milestone` | int height | mainnet 966143 (:86) | Chain and validation | node | scripts below this height are not checked (`rbitcoin:docs/operator/storage.md:28`) | adv |
+| `milestone` | int height | mainnet 966143 (:86) | Chain and validation | node | scripts below this height are not checked (`rbitcoin:docs/operator/storage.md:45`) | adv |
 | `min_chain_work` | hex | Core's value on mainnet, testnet3, testnet4 (:157) | Chain and validation | node | lowering it weakens the work floor for sync and relay (:157) | adv |
 | `max_tip_age` | int s | 24 h (:145) | Chain and validation | node | | adv |
 | `check_blocks` | int | 6; ≤ 0 whole chain (:158) | Chain and validation | node | ≤ 0 checks the whole chain at every start | adv |
@@ -367,12 +367,12 @@ addr (`HOST:PORT`), list (repeatable), str, hex, btc (amount).
 | `api_log` | path | off (:92) | Logging | node | records RPC, Electrum and Esplora calls, which can carry addresses (SE-001) | adv |
 | `datadir` | path | `./datadir` (:64) | Launcher | | | never: `07` D5 |
 | `network` | enum | mainnet (:66) | Launcher | | | never: Core's chain options |
-| `regtest`, `signet`, `testnet`, `testnet4`, `testnet5` | bool | off (`rbitcoin:crates/rbitcoin-node/src/config.rs:2120-2148`) | Launcher | | | never |
+| `regtest`, `signet`, `testnet`, `testnet4`, `testnet5` | bool | off (`rbitcoin:crates/rbitcoin-node/src/config.rs:2135-2163`) | Launcher | | | never |
 | `signet_challenge` | hex | global signet (:67) | Launcher | | | never: `-signetchallenge` |
 | `signet_block_time` | int s | 600 (:68) | Launcher | | | never |
 | `rpc` | bool | off (:118) | Launcher | | | never: `07` D7 |
 | `rpc_listen` | addr | disabled (:119) | Launcher | | | never |
-| `rpc_socket` | path | unset (`rbitcoin:crates/rbitcoin-node/src/config.rs:1835-1841`) | Launcher | | | never |
+| `rpc_socket` | path | unset (`rbitcoin:crates/rbitcoin-node/src/config.rs:1850-1856`) | Launcher | | | never |
 | `rpc_token_file` | path | `{datadir}/rpc.token` (:121) | Launcher | | | never |
 | `rpc_cookie_file` | path | disabled (:122) | Launcher | | | never |
 | `rpc_cookie_perms` | enum | owner (:123) | Launcher | | | never |
@@ -382,7 +382,7 @@ addr (`HOST:PORT`), list (repeatable), str, hex, btc (amount).
 | `health_listen` | addr | disabled (:113) | Launcher | | | never: D11 |
 | `metrics` | bool | off (:114) | Launcher | | | never: D11 |
 | `alert_notify`, `startup_notify` | str | unset (:150-151) | Launcher | | | never: `07` D8 |
-| `head_scale` | enum tiny/mainnet | mainnet (`rbitcoin:crates/rbitcoin-node/src/config.rs:1554-1564`; lab use, `rbitcoin:docs/core-functional.md:365-367`) | Test and lab | | | never |
+| `head_scale` | enum tiny/mainnet | mainnet (`rbitcoin:crates/rbitcoin-node/src/config.rs:1557-1567`; lab use, `rbitcoin:docs/core-functional.md:369-371`) | Test and lab | | | never |
 | `test_activation_height` | list | empty (:152) | Test and lab | | | never |
 | `test` | enum | unset, regtest only (:153) | Test and lab | | | never |
 | `regtest_pow_bits` | hex | unset (:154) | Test and lab | | | never |
@@ -392,8 +392,8 @@ addr (`HOST:PORT`), list (repeatable), str, hex, btc (amount).
 | `block_version` | int | unset (:146) | Test and lab | | | never |
 | `max_run_secs` | int | unset (:160) | Test and lab | | | never |
 | `trustpeer` | | alias of `trust_peer` (:77) | Alias | | | never |
-| `net_permissions` | | alias of `net_permission` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1477-2148`) | Alias | | | never |
-| `rpcuser`, `rpcpassword` | | refused by the node (`rbitcoin:crates/rbitcoin-node/src/config.rs:1828-1834`) | Refused | | | never |
+| `net_permissions` | | alias of `net_permission` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1480-2163`) | Alias | | | never |
+| `rpcuser`, `rpcpassword` | | refused by the node (`rbitcoin:crates/rbitcoin-node/src/config.rs:1843-1849`) | Refused | | | never |
 
 ### 4.3 Runtime actions
 
@@ -516,12 +516,12 @@ rbitcoin's `getpeerinfo` (`rbitcoin:crates/rbitcoin-rpc/src/methods/net.rs:75-14
 ### 5.6 During catch-up
 
 Before catch-up ends the node's RPC is not bound, unless the catch-up waits for peers
-(`rbitcoin:docs/operator/operations.md:545-548`); the edge answers forwarded calls with -28 (TR-071). Only the
-health listener answers (`rbitcoin:docs/operator/operations.md:549-553`).
+(`rbitcoin:docs/operator/operations.md:547-550`); the edge answers forwarded calls with -28 (TR-071). Only the
+health listener answers (`rbitcoin:docs/operator/operations.md:552-560`).
 
 - **GU-505** While node calls answer -28, the node window MUST show the fields it can take from `/metrics`
   (blocks, headers, tip time, connections in and out, peers per network, traffic totals, mempool size and bytes;
-  `rbitcoin:docs/operator/operations.md:670-701`) and show every other field as "Not available until the node has
+  `rbitcoin:docs/operator/operations.md:677-709`) and show every other field as "Not available until the node has
   caught up." The Peers tab shows that line in place of the table. *Verified by:* `simulator: catch-up-window`
   (signet node held in catch-up).
 
@@ -548,16 +548,16 @@ Shown in a "This node" group at the bottom of the Information tab, only when the
 
 | Item | Source |
 |---|---|
-| Readiness: "Ready" or the `/readyz` reason (`opening`, `starting`, `catch-up`, `indexing`, `stopping`, `electrum listener down`, `initial block download`, `tip stale (…)`, `tip N blocks behind headers`, `scripthash index N blocks behind tip`) | `rbitcoin:docs/operator/operations.md:571-586` |
-| Phase; current stage with percent and time left; last finished stage | `/progress`, `rbitcoin:docs/operator/operations.md:602-653` |
-| Node memory (resident) | `process_resident_memory_bytes`, `rbitcoin:docs/operator/operations.md:699` |
-| Peers per network | `rbitcoin_peers{network}`, `rbitcoin:docs/operator/operations.md:683` |
-| Mempool minimum fee (sat/vB), orphans, unbroadcast | `rbitcoin:docs/operator/operations.md:688-691` |
-| Mempool accepts and rejects since start | `rbitcoin:docs/operator/operations.md:698` |
-| Tip age | `rbitcoin_tip_age_seconds`, `rbitcoin:docs/operator/operations.md:680` |
-| Scripthash index lag (with `sh_index`) | `rbitcoin:docs/operator/operations.md:692` |
-| Electrum and Esplora requests and time (when enabled) | `rbitcoin:docs/operator/operations.md:693-694` |
-| Blocks served to peers | `rbitcoin:docs/operator/operations.md:695` |
+| Readiness: "Ready" or the `/readyz` reason (`opening`, `starting`, `catch-up`, `indexing`, `stopping`, `electrum listener down`, `initial block download`, `tip stale (…)`, `tip N blocks behind headers`, `scripthash index N blocks behind tip`) | `rbitcoin:docs/operator/operations.md:578-593` |
+| Phase; current stage with percent and time left; last finished stage | `/progress`, `rbitcoin:docs/operator/operations.md:609-660` |
+| Node memory (resident) | `process_resident_memory_bytes`, `rbitcoin:docs/operator/operations.md:707` |
+| Peers per network | `rbitcoin_peers{network}`, `rbitcoin:docs/operator/operations.md:690` |
+| Mempool minimum fee (sat/vB), orphans, unbroadcast | `rbitcoin:docs/operator/operations.md:695-698` |
+| Mempool accepts and rejects since start | `rbitcoin:docs/operator/operations.md:706` |
+| Tip age | `rbitcoin_tip_age_seconds`, `rbitcoin:docs/operator/operations.md:687` |
+| Scripthash index lag (with `sh_index`) | `rbitcoin:docs/operator/operations.md:699` |
+| Electrum and Esplora requests and time (when enabled) | `rbitcoin:docs/operator/operations.md:700-701` |
+| Blocks served to peers | `rbitcoin:docs/operator/operations.md:703` |
 
 - **GU-507** Extras MUST be read only from the health routes, never from logs, and MUST disappear (not show zeros)
   when a route is absent or 404. *Verified by:* `simulator: extras` (with and without `metrics`).
@@ -604,11 +604,11 @@ samples more than 500 s apart (`core:src/qt/modaloverlay.cpp:86-136`), and the s
 | Estimate for target N | a 10-minute inclusion frontier blended with recent block history, not Core's tracker | `rbitcoin:docs/mempool-fee-estimation.md:3-34`, `:195-202` |
 | Targets offered (2…1008) | computed at depths 1, 2, 3, 4, 5, 6, 10, 20, 144, 504, 1008; 12, 24 and 48 are interpolated | `rbitcoin:docs/mempool-fee-estimation.md:80-96` |
 | Target 1 | answered as 2 until mempool flow is warm (Qt never offers 1) | `rbitcoin:docs/rpc.md:184` |
-| `estimate_mode` | checked and then not used | `rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:1389-1410` |
+| `estimate_mode` | checked and then not used | `rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:1204-1225` |
 | No estimate | `{errors, blocks}` with no `feerate`, Core's shape: Qt's fallback path | `rbitcoin:docs/rpc.md:184` |
 | Floor of every estimate | at least max(`mempoolminfee`, 0.1 sat/vB) | `rbitcoin:docs/mempool-fee-estimation.md:182-187` |
-| Relay floor | 0.1 sat/vB (`getnetworkinfo.relayfee`) | `rbitcoin:docs/operator/operations.md:717` |
-| Replacement | full RBF: any unconfirmed transaction can be replaced by feerate | `rbitcoin:docs/operator/operations.md:720` |
+| Relay floor | 0.1 sat/vB (`getnetworkinfo.relayfee`) | `rbitcoin:docs/operator/operations.md:725` |
+| Replacement | full RBF: any unconfirmed transaction can be replaced by feerate | `rbitcoin:docs/operator/operations.md:728` |
 
 - **GU-601** The GUI MUST compute the smart-fee label as `GetMinimumFeeRate` does with only the target set:
   `estimatesmartfee(target, "economical")` when the wallet signals RBF, else `"conservative"`; on no estimate the
@@ -692,7 +692,7 @@ No fact about iced is stated here; each item is a question a G0 spike answers in
 - **GU-904** The GUI MUST stop the stack only by asking the launcher (control channel) or the endpoint (`stop`), and
   MUST NOT send SIGKILL, or any signal to the node. While shutdown runs it keeps Qt's shutdown window and shows the
   `/readyz` reason (`stopping`). rbitcoin survives hard kills (`rbitcoin:docs/crash-recovery.md:3`) but a kill can
-  drop its last unflushed pages (`rbitcoin:docs/operator/mainnet.md:65-67`) and its operators are told to prefer
+  drop its last unflushed pages (`rbitcoin:docs/operator/mainnet.md:67-69`) and its operators are told to prefer
   SIGTERM (`rbitcoin:docs/operator/field-notes.md:8`); SIGHUP is a shutdown, not a reload (`07` LA-006). *Verified
   by:* `simulator: shutdown` (signals traced; none from the GUI to the node).
 - **GU-905** The GUI MUST validate addresses itself and MUST NOT send wallet-derived data (addresses, descriptors,
@@ -737,7 +737,7 @@ Not confirmed in source; not normative.
 2. How Qt decides that a system tray is available on Linux desktops, and its notification fallbacks beyond Core's
    own code (`core:src/qt/notificator.cpp`).
 3. Chain-size figures for the intro's "needed" line on rbitcoin: no figure was found in rbitcoin's docs
-   (`rbitcoin:docs/operator/storage.md:20-37` has none).
+   (`rbitcoin:docs/operator/storage.md:37-54` has none).
 4. Whether rbitcoin's `getpeerinfo.network` values are exactly Core's strings (`ipv4`, `ipv6`, `onion`, `i2p`,
    `cjdns`, `not_publicly_routable`); `rbitcoin:docs/rpc.md:171` names the first five.
 5. Whether Core's `walletcreatefundedpsbt` and `send` with the same fixed inputs, change position and fee rate

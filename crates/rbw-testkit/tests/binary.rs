@@ -245,7 +245,7 @@ fn the_binary_is_found_both_ways_and_says_its_version() {
         assert_eq!(installed, dir.join("rbitcoin-node"));
         let (status, stdout, stderr) = run(&installed, &["--version"]);
         assert_eq!(status.code(), Some(0), "{stderr}");
-        assert_eq!(stdout, "rbitcoin-node 0.9.99\n");
+        assert_eq!(stdout, "rbitcoin-node 0.10.3\n");
         // Without a version file it stays the version no launcher accepts.
         let dir = TempDir::new("install").unwrap();
         let installed = install_fake_node(program, dir.path(), None).unwrap();
@@ -717,7 +717,7 @@ fn rpc_opens_late_when_the_script_says_so_and_sigterm_is_an_orderly_stop() {
     assert!(gap >= Duration::from_secs(1), "{gap:?}");
     assert_eq!(stopped_note(&datadir), "");
 
-    // SIGTERM is the node's orderly stop (rbitcoin:crates/rbitcoin-node/src/run.rs:170-229): the fake
+    // SIGTERM is the node's orderly stop (rbitcoin:crates/rbitcoin-node/src/run.rs:182-241): the fake
     // notes it, takes the script's time with its listeners up, and exits with the script's status.
     let asked = Instant::now();
     send_signal(&node, "TERM");
@@ -749,7 +749,7 @@ fn rpc_opens_late_when_the_script_says_so_and_sigterm_is_an_orderly_stop() {
 
 #[test]
 fn each_of_the_nodes_five_stop_signals_stops_it_and_sigkill_notes_nothing() {
-    // rbitcoin:crates/rbitcoin-node/src/run.rs:170-229
+    // rbitcoin:crates/rbitcoin-node/src/run.rs:182-241
     for (name, number) in [
         ("TERM", 15),
         ("INT", 2),

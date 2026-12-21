@@ -1,7 +1,7 @@
 # 03b. Transactions, coins and fees
 
 Status: draft. Pins: Bitcoin Core v32.1 (tag commit `f0de87f04062`) and rbitcoin `upstream/master`
-(`0e2d21f19`). This file covers the wallet's transaction records, balances, the listing RPCs, transaction
+(`9de2ab150`). This file covers the wallet's transaction records, balances, the listing RPCs, transaction
 creation, fees, fee bumping, commit and broadcast, and `-walletnotify`. How the wallet learns about blocks and the
 mempool from rbitcoin is in `04a-core-wallet-chain-contract.md`.
 
@@ -23,8 +23,8 @@ mempool from rbitcoin is in `04a-core-wallet-chain-contract.md`.
 
 **WT-001** MUST. Every rule Core implements inside the wallet (`src/wallet/`) is implemented by rbw-walletd with
 Core's result, including rules a Core node would also enforce at relay (dust, replacement fee, feerate floors). The
-rbitcoin node does not enforce dust and accepts full RBF by feerate (rbitcoin:docs/operator/operations.md:717-720,
-rbitcoin:COMPAT.md:97), so a wallet that leaned on node rejection would build transactions Core peers refuse.
+rbitcoin node does not enforce dust and accepts full RBF by feerate (rbitcoin:docs/operator/operations.md:725-728,
+rbitcoin:COMPAT.md:99), so a wallet that leaned on node rejection would build transactions Core peers refuse.
 Verified by: `differential`.
 
 ## 1. Wallet transaction model
@@ -345,7 +345,7 @@ core:src/wallet/coinselection.h:23-25). Verified by: `src/wallet/test/coinselect
 
 **WT-421** MUST. The ancestor and cluster limits that shape the filter ladder come from `getPackageLimits`, which
 returns Core's ancestor and descendant counts (default 25 and 25, core:src/policy/policy.h:76-78;
-core:src/wallet/spend.cpp:870-881). rbitcoin has cluster caps only (rbitcoin:docs/operator/operations.md:722,
+core:src/wallet/spend.cpp:870-881). rbitcoin has cluster caps only (rbitcoin:docs/operator/operations.md:730,
 139-140), so rbw uses Core's defaults, or the values of `-limitancestorcount` / `-limitdescendantcount` if the
 launcher maps them. Verified by: `test/functional/wallet_basic.py` (long unconfirmed chains), `differential`.
 
@@ -521,7 +521,7 @@ dust feerate. Verified by: `test/functional/wallet_sendall.py`.
 |---|---|---|---|
 | min relay feerate | mempool `min_relay_feerate`, default 100 sat/kvB (core:src/node/interfaces.cpp:756-760; core:src/policy/policy.h:36-84) | `getmempoolinfo.minrelaytxfee`, the configured value (rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:62; rbitcoin:docs/operator/operations.md:127) | not `getnetworkinfo.relayfee`, which is the constant 100 sat/kvB (rbitcoin:crates/rbitcoin-rpc/src/methods/net.rs:460) |
 | incremental relay feerate | default 100 sat/kvB (core:src/node/interfaces.cpp:761-765) | `getmempoolinfo.incrementalrelayfee`, constant 100 sat/kvB (rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:23-25, 63) | |
-| dust relay feerate | default 3000 sat/kvB (core:src/node/interfaces.cpp:766-770) | none: the node does not enforce dust (rbitcoin:docs/operator/operations.md:718) | WT-470 |
+| dust relay feerate | default 3000 sat/kvB (core:src/node/interfaces.cpp:766-770) | none: the node does not enforce dust (rbitcoin:docs/operator/operations.md:726) | WT-470 |
 | mempool min feerate | `GetMinFee` (core:src/node/interfaces.cpp:751-755) | `getmempoolinfo.mempoolminfee` (rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:61) | |
 | fee estimate | estimator manager (core:src/policy/fees/estimator_man.cpp:25-42) | `estimatesmartfee` (section 5) | |
 | ancestor / descendant limits | 25 / 25 (core:src/policy/policy.h:76-78) | none | WT-421 |
@@ -535,8 +535,8 @@ change, `sendall` outputs and the discard feerate floor. Verified by: `test/func
 **WT-471** MUST. `checkChainLimits` fails creation with "too many unconfirmed transactions in cluster"
 (core:src/node/interfaces.cpp:733-740) when the new transaction's cluster in the node mempool would exceed the
 cluster limits. rbw evaluates it against rbitcoin's live cluster caps (64 transactions, 101 kvB,
-rbitcoin:docs/operator/operations.md:722) using `getmempoolcluster` of each unconfirmed parent
-(rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:1689-1691), under `-walletrejectlongchains` (default true,
+rbitcoin:docs/operator/operations.md:730) using `getmempoolcluster` of each unconfirmed parent
+(rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:1504-1506), under `-walletrejectlongchains` (default true,
 core:src/wallet/wallet.h:105-148). Verified by: `differential`.
 
 ## 5. Fees
@@ -557,14 +557,14 @@ Reason strings are Core's (core:src/common/messages.cpp:30-34) and are returned 
 
 **WT-502** MUST. The node estimate is read with `estimatesmartfee <target> <mode>`, mode `conservative` or
 `economical` from step 2. A result with `errors` and no `feerate` is "no estimate". rbitcoin validates the mode but
-does not change the feerate by it (rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:1375-1411), answers target 1
+does not change the feerate by it (rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:1190-1226), answers target 1
 as 2 until its flow is warm (rbitcoin:docs/mempool-fee-estimation.md:16-23), and estimates 10-minute inclusion, not
 Core's history (rbitcoin:docs/rpc.md:184). rbw MUST pass the mode through and MUST NOT emulate Core's estimator: the
 resulting feerates are an inherited node dialect, recorded in the matrix. Verified by: `differential` (feerate
 values excluded; selection logic and reasons compared).
 
 **WT-503** MUST. `maximumFeeEstimationTargetBlocks()` is read as 1008 from rbitcoin's `estimatesmartfee` bound
-(rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:1311-1315). Core takes it from its estimators
+(rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:1126-1130). Core takes it from its estimators
 (core:src/node/interfaces.cpp:746-750; core:src/policy/fees/estimator_man.cpp:105-108). Verified by:
 `probe:max-conf-target`.
 
@@ -632,7 +632,7 @@ than the minimum fee rate (%s) to get into the mempool -- "...), total fee below
 first. Verified by: `test/functional/wallet_bumpfee.py`, `src/wallet/test/feebumper_tests.cpp`.
 
 **WT-603** MUST. These checks run in rbw even though rbitcoin would admit a replacement by feerate alone
-(rbitcoin:COMPAT.md:97; rbitcoin:docs/operator/operations.md:720). The node's incremental feerate is 100 sat/kvB
+(rbitcoin:COMPAT.md:99; rbitcoin:docs/operator/operations.md:728). The node's incremental feerate is 100 sat/kvB
 (rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:63). Verified by: `test/functional/wallet_bumpfee.py`.
 
 **WT-604** MUST. The replacement (`CreateRateBumpTransaction`, core:src/wallet/feebumper.cpp:160-330) keeps every

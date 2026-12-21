@@ -4,7 +4,7 @@
 //! Each function does three things in this order: Core's own check of the value, with Core's text, where
 //! Core checks it (LA-043; a [`Verdict::Invalid`]); the row's "mapped / refused" rule (LA-041, LA-042; a
 //! [`Verdict::Refused`] that says what the node lacks); then the node's conf line or lines, in the form
-//! the node's `apply_kv` reads (`rbitcoin:crates/rbitcoin-node/src/config.rs:1477-2145`). They are pure
+//! the node's `apply_kv` reads (`rbitcoin:crates/rbitcoin-node/src/config.rs:1480-2160`). They are pure
 //! functions of the arguments, called at every start whether their option is set or not, after
 //! parameter interaction (LA-026). The one look outside is `-asmap`, which asks whether its file exists.
 //!
@@ -263,7 +263,7 @@ fn could_be_host_name(host: &str) -> bool {
 
 /// The TCP endpoint `text` names, for a node key that takes `ip:port`: Core's `Lookup` with
 /// `default_port`. A `unix:` path and a host name are refused: the node parses a socket address
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:2165-2171`). `core_error` is the start of Core's text for
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:2180-2186`). `core_error` is the start of Core's text for
 /// an address it cannot use, where Core has one: for an address that is not valid
 /// (`CNetAddr::IsValid`), for a name no resolver could find, and for a `unix:` path longer than a socket
 /// address holds, which Core then takes for a host name (`core:src/netbase.cpp:226-242`).
@@ -307,7 +307,7 @@ fn endpoint(
 
 /// `-assumevalid` (section 3.2): `0` is `milestone=0`, the node's switch for full script checks; any other
 /// hash is refused, since the node's explicit milestone is a height
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:2000-2005`, `:784-798`). Core's check:
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:2015-2020`, `:787-801`). Core's check:
 /// `core:src/node/chainstatemanager_args.cpp:40-46`.
 fn assumevalid(ctx: &Ctx<'_>) -> Out {
     let Some(value) = ctx.args.get_arg("-assumevalid")? else {
@@ -328,7 +328,7 @@ fn assumevalid(ctx: &Ctx<'_>) -> Out {
 }
 
 /// `-maxmempool` (section 3.2): `mempool_size_mb`, the same number
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:2022-2032`). Core's floor comes first: 40 times the cluster
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:2037-2047`). Core's floor comes first: 40 times the cluster
 /// size limit (`core:src/node/mempool_args.cpp:47-53`, `core:src/txmempool.cpp:166-173`). `0` is refused:
 /// the node's key must be at least 1.
 fn maxmempool(ctx: &Ctx<'_>) -> Out {
@@ -363,7 +363,7 @@ fn maxmempool(ctx: &Ctx<'_>) -> Out {
 }
 
 /// `-minimumchainwork` (section 3.2): `min_chain_work`, which reads the same hex number
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:2221-2239`). Core's check:
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:2246-2264`). Core's check:
 /// `core:src/node/chainstatemanager_args.cpp:32-38`.
 fn minimumchainwork(ctx: &Ctx<'_>) -> Out {
     let Some(value) = ctx.args.get_arg("-minimumchainwork")? else {
@@ -446,8 +446,8 @@ fn filter_index(args: &ArgsManager) -> Result<bool, Stop> {
 }
 
 /// `-blockfilterindex` (section 3.2): `block_filter_index=1` for `1` and `basic`
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1642`). The node then serves the filters to its peers too
-/// (`rbitcoin:crates/rbitcoin-node/src/run.rs:1185-1210`), which Core does only with `-peerblockfilters`.
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1645`). The node then serves the filters to its peers too
+/// (`rbitcoin:crates/rbitcoin-node/src/run.rs:1252-1277`), which Core does only with `-peerblockfilters`.
 fn blockfilterindex(ctx: &Ctx<'_>) -> Out {
     if !filter_index(ctx.args)? {
         return Ok(Vec::new());
@@ -473,7 +473,7 @@ fn peerblockfilters(ctx: &Ctx<'_>) -> Out {
 
 /// `-asmap` (section 3.3): a file's path, made absolute against the chain's data directory as Core does
 /// (`core:src/init.cpp:1662-1675`); the node's own relative paths are under its data directory
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:2045-2050`). The bare form asks for the embedded map,
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:2060-2065`). The bare form asks for the embedded map,
 /// which the node has not.
 fn asmap(ctx: &Ctx<'_>) -> Out {
     if !ctx.args.is_arg_set("-asmap") || ctx.args.is_arg_negated("-asmap") {
@@ -742,8 +742,8 @@ fn bad_port_warning(option: &str, port: u16) -> Verdict {
 }
 
 /// `-bind` (section 3.3): each value is a `listen` line of the node, `=onion` kept
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1505-1521`). The node takes one `=onion` listener, with a
-/// specific address (`rbitcoin:crates/rbitcoin-node/src/config.rs:845-861`). Core warns about a plain
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1508-1524`). The node takes one `=onion` listener, with a
+/// specific address (`rbitcoin:crates/rbitcoin-node/src/config.rs:848-864`). Core warns about a plain
 /// `-bind` on a bad port (`core:src/init.cpp:2230-2234`).
 fn bind(ctx: &Ctx<'_>) -> Out {
     bind_with(ctx, false)
@@ -804,7 +804,7 @@ pub fn bind_extra_onions_plain(
 /// an onion bind (`core:src/init.cpp:2215`, `:2270-2278`, `core:src/torcontrol.cpp:732-737`), which a Tor hidden
 /// service set up for Core forwards to: the node's one `=onion` listener. On port 65535 Core's target wraps
 /// to port 0, a port the kernel picks, which no one can forward to; the node takes no port 0 there
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:845-849`), and the line is left out. Core's check for an
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:848-852`), and the line is left out. Core's check for an
 /// address bound twice comes first (`core:src/init.cpp:2365-2370`).
 fn listen(ctx: &Ctx<'_>) -> Out {
     let net = net(ctx)?;
@@ -840,8 +840,8 @@ fn port(ctx: &Ctx<'_>) -> Out {
 }
 
 /// `-whitebind` (section 3.3): each value is `net_permission_bind`, which also is a listener of the node
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1904-1919`). The node knows Core's permission names
-/// (`rbitcoin:crates/rbitcoin-net/src/net_permissions.rs:186-229`).
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1919-1934`). The node knows Core's permission names
+/// (`rbitcoin:crates/rbitcoin-net/src/net_permissions.rs:196-239`).
 fn whitebind(ctx: &Ctx<'_>) -> Out {
     let net = net(ctx)?;
     let line = |bind: &WhiteBind| {
@@ -871,7 +871,7 @@ fn netmask_prefix(addr: IpAddr, mask: IpAddr) -> Option<u8> {
 /// `-whitelist` (section 3.3): each value is `net_permission`. Core's check is
 /// `NetWhitelistPermissions::TryParse` (`core:src/net_permissions.cpp:126-146`, `core:src/netbase.cpp:831-864`).
 /// The node takes a network as an address with a prefix length
-/// (`rbitcoin:crates/rbitcoin-net/src/net_permissions.rs:231-272`): a netmask Core accepts is written as its
+/// (`rbitcoin:crates/rbitcoin-net/src/net_permissions.rs:241-282`): a netmask Core accepts is written as its
 /// prefix length, which is the same network.
 fn whitelist(ctx: &Ctx<'_>) -> Out {
     let mut out = Vec::new();
@@ -920,10 +920,10 @@ fn whitelist(ctx: &Ctx<'_>) -> Out {
 }
 
 /// `-connect` (section 3.3, decision D21): each value is a `connect` line, exclusive on the node as in
-/// Core (`rbitcoin:crates/rbitcoin-node/src/run.rs:1784-1790`). `-noconnect` and `-connect=0`, Core's
+/// Core (`rbitcoin:crates/rbitcoin-node/src/run.rs:1884-1890`). `-noconnect` and `-connect=0`, Core's
 /// "connect to nobody" (`core:src/init.cpp:2330-2338`), are refused: the node has no such switch and would
 /// dial the peers of its peers file. The node takes `host[:port]` without white space or `/`
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:2249-2274`).
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:2274-2299`).
 fn connect(ctx: &Ctx<'_>) -> Out {
     let values = ctx.args.get_args("-connect")?;
     let nobody = values.len() == 1 && values.first().is_some_and(|value| value == b"0");
@@ -1007,7 +1007,7 @@ fn inbound_slots(args: &ArgsManager) -> Result<(i32, i32), Stop> {
 
 /// `-listenonion` (section 3.3, decision D12): an explicit `1` is `listen_onion=1`; `-torcontrol` writes
 /// the control address beside it. Core's check with `-listen=0`: `core:src/init.cpp:1052-1055`. The node's
-/// onion service needs inbound slots (`rbitcoin:crates/rbitcoin-node/src/config.rs:1193-1204`).
+/// onion service needs inbound slots (`rbitcoin:crates/rbitcoin-node/src/config.rs:1196-1207`).
 fn listenonion(ctx: &Ctx<'_>) -> Out {
     let args = ctx.args;
     if !args.get_bool_arg_or("-listen", true)? && args.get_bool_arg_or("-listenonion", true)? {
@@ -1029,7 +1029,7 @@ fn listenonion(ctx: &Ctx<'_>) -> Out {
 /// `-torcontrol` (section 3.3): `tor_control`, when the option is set or the onion service is asked for;
 /// Core's default address is `127.0.0.1:9051` (`core:src/torcontrol.cpp:46`, `core:src/torcontrol.h:25`).
 /// Core's port check: `core:src/init.cpp:1308`. The node parses a socket address
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1571-1577`).
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1574-1580`).
 fn torcontrol(ctx: &Ctx<'_>) -> Out {
     let args = ctx.args;
     for value in args.get_args("-torcontrol")? {
@@ -1054,7 +1054,7 @@ fn torcontrol(ctx: &Ctx<'_>) -> Out {
 
 /// `-maxconnections` (section 3.3): `max_inbound`, Core's number less its 11 outbound slots; the node's
 /// outbound count stays its own. Core's checks and its warning: `core:src/init.cpp:1062-1070`. `0` is
-/// refused: the node always dials (`rbitcoin:crates/rbitcoin-node/src/config.rs:2006-2014`).
+/// refused: the node always dials (`rbitcoin:crates/rbitcoin-node/src/config.rs:2021-2029`).
 fn maxconnections(ctx: &Ctx<'_>) -> Out {
     let asked = ctx.args.get_arg_as_or::<i32>("-maxconnections", 200)?;
     let (connections, inbound) = inbound_slots(ctx.args)?;
@@ -1074,7 +1074,7 @@ fn maxconnections(ctx: &Ctx<'_>) -> Out {
 }
 
 /// `-peertimeout` (section 3.3): `peer_timeout`, in seconds as in Core
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1985-1995`). Core's check: `core:src/init.cpp:1147-1150`.
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:2000-2010`). Core's check: `core:src/init.cpp:1147-1150`.
 fn peertimeout(ctx: &Ctx<'_>) -> Out {
     let seconds = ctx.args.get_int_arg_or("-peertimeout", 60)?;
     if seconds <= 0 {
@@ -1195,7 +1195,7 @@ impl Proxies {
 }
 
 /// `-proxy` (section 3.3): `proxy`, for an IP literal with Core's default port 9050
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1565-1567`). `=onion` is `-onion`'s line.
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1568-1570`). `=onion` is `-onion`'s line.
 fn proxy(ctx: &Ctx<'_>) -> Out {
     let clearnet = proxies(ctx.args)?.clearnet(&shown(ctx)?)?;
     Ok(clearnet
@@ -1205,7 +1205,7 @@ fn proxy(ctx: &Ctx<'_>) -> Out {
 }
 
 /// `-onion` (section 3.3): `onion`, from `-onion` or from `-proxy=...=onion`, when it is not the node's
-/// one proxy anyway (`rbitcoin:crates/rbitcoin-node/src/config.rs:1568-1570`). Onion connections that are
+/// one proxy anyway (`rbitcoin:crates/rbitcoin-node/src/config.rs:1571-1573`). Onion connections that are
 /// to stay off a proxy that is set (`-noonion` with `-proxy`) are refused.
 fn onion(ctx: &Ctx<'_>) -> Out {
     let found = proxies(ctx.args)?;
@@ -1229,7 +1229,7 @@ fn onion(ctx: &Ctx<'_>) -> Out {
 }
 
 /// `-i2psam` (section 3.3): `i2p_sam`, for an IP literal with Core's default port 7656
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1594-1600`). Core's checks: `core:src/init.cpp:1303`,
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1597-1603`). Core's checks: `core:src/init.cpp:1303`,
 /// `:2348-2353`.
 fn i2psam(ctx: &Ctx<'_>) -> Out {
     for value in ctx.args.get_args("-i2psam")? {
@@ -1253,7 +1253,7 @@ fn i2psam(ctx: &Ctx<'_>) -> Out {
 
 /// `-i2pacceptincoming` (section 3.3): `i2p_accept_incoming=1` when `-i2psam` is set and the option is on,
 /// which is Core's default; the node's is off and needs a P2P listener to forward to
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1173-1192`).
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1176-1195`).
 fn i2pacceptincoming(ctx: &Ctx<'_>) -> Out {
     let args = ctx.args;
     let sam = !args.get_arg_or("-i2psam", "")?.is_empty();
@@ -1272,7 +1272,7 @@ fn i2pacceptincoming(ctx: &Ctx<'_>) -> Out {
 /// Core's checks: the network names (`core:src/init.cpp:1604-1613`), CJDNS (`:1615-1622`), an explicit
 /// `-dnsseed=1` (`:1744-1749`), Tor (`:1826-1831`, `:1846-1858`) and I2P (`:2355-2360`). Where Core waits
 /// for the Tor control port to give it a proxy, the node needs one named
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1134-1142`).
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1137-1145`).
 fn onlynet(ctx: &Ctx<'_>) -> Out {
     let args = ctx.args;
     let mut nets = Vec::new();
@@ -1338,7 +1338,7 @@ fn onlynet(ctx: &Ctx<'_>) -> Out {
 
 // ------------------------------------------------------------------- testing and relay (sections 3.5, 3.6)
 
-/// `-test` (section 3.5): `bip94` is `test=bip94` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1869-1876`);
+/// `-test` (section 3.5): `bip94` is `test=bip94` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1884-1891`);
 /// Core's other two test options are refused. Core's checks: regtest only, and a warning for a name it
 /// does not know (`core:src/init.cpp:1171-1184`, `core:src/common/args.cpp:845-849`).
 fn test(ctx: &Ctx<'_>) -> Out {
@@ -1373,7 +1373,7 @@ fn test(ctx: &Ctx<'_>) -> Out {
 }
 
 /// `-limitclustercount` (section 3.5): `limit_cluster_count`
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1950-1955`). Core reads the number into an `unsigned` and
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1965-1970`). Core reads the number into an `unsigned` and
 /// checks its limit (`core:src/kernel/mempool_limits.h:20`, `core:src/node/mempool_args.cpp:34`, `:104-106`).
 fn limitclustercount(ctx: &Ctx<'_>) -> Out {
     let Some(given) = ctx.args.get_int_arg("-limitclustercount")? else {
@@ -1392,7 +1392,7 @@ fn limitclustercount(ctx: &Ctx<'_>) -> Out {
 }
 
 /// `-limitclustersize` (section 3.5): `limit_cluster_size`, in kvB on both sides
-/// (`core:src/node/mempool_args.cpp:36`; `rbitcoin:crates/rbitcoin-node/src/config.rs:1968-1973`, the
+/// (`core:src/node/mempool_args.cpp:36`; `rbitcoin:crates/rbitcoin-node/src/config.rs:1983-1988`, the
 /// field `limit_cluster_size_kvb`).
 fn limitclustersize(ctx: &Ctx<'_>) -> Out {
     let Some(kvb) = ctx.args.get_int_arg("-limitclustersize")? else {
@@ -1408,7 +1408,7 @@ fn limitclustersize(ctx: &Ctx<'_>) -> Out {
     Ok(vec![conf("limit_cluster_size", kvb.to_string())])
 }
 
-/// `-mocktime` (section 3.5): `mock_time` (`rbitcoin:crates/rbitcoin-node/src/config.rs:2074-2082`). Core
+/// `-mocktime` (section 3.5): `mock_time` (`rbitcoin:crates/rbitcoin-node/src/config.rs:2089-2097`). Core
 /// asserts that the time is not negative (`core:src/init.cpp:1161-1164`, `core:src/util/time.cpp:53-57`):
 /// it has no error text for that, so a negative time is refused in words of ours.
 fn mocktime(ctx: &Ctx<'_>) -> Out {
@@ -1424,7 +1424,7 @@ fn mocktime(ctx: &Ctx<'_>) -> Out {
 }
 
 /// `-uacomment` (section 3.5): each value is a `ua_comment` line
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1862`). Core's check of the characters:
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1877`). Core's check of the characters:
 /// `core:src/init.cpp:1732-1737`. Its check of the whole string's length (`:1738-1742`) needs the node's
 /// version and is made where the conf file is written (`node_conf::render`).
 fn uacomment(ctx: &Ctx<'_>) -> Out {
@@ -1438,7 +1438,7 @@ fn uacomment(ctx: &Ctx<'_>) -> Out {
             ]));
         }
         // A space is the one white space Core lets through; the node trims its conf values
-        // (`rbitcoin:crates/rbitcoin-node/src/config.rs:1419`).
+        // (`rbitcoin:crates/rbitcoin-node/src/config.rs:1422`).
         if comment.first() == Some(&b' ') || comment.last() == Some(&b' ') {
             let reason = "the node trims what it reads, so a comment that starts or ends with a space would not be the one given";
             return Err(refuse("-uacomment", &comment, reason));
@@ -1496,7 +1496,7 @@ fn money(ctx: &Ctx<'_>) -> Result<Option<i64>, Stop> {
 }
 
 /// [`money`] under `key`, in BTC per kvB on both sides
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1928-1937`, `:2104-2113`).
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1943-1952`, `:2119-2128`).
 fn fee(ctx: &Ctx<'_>, key: &'static str) -> Out {
     Ok(money(ctx)?
         .map(|amount| conf(key, btc(amount)))
@@ -1504,7 +1504,7 @@ fn fee(ctx: &Ctx<'_>, key: &'static str) -> Out {
         .collect())
 }
 
-/// `-blockversion` (section 3.6): `block_version` (`rbitcoin:crates/rbitcoin-node/src/config.rs:2098-2103`).
+/// `-blockversion` (section 3.6): `block_version` (`rbitcoin:crates/rbitcoin-node/src/config.rs:2113-2118`).
 /// Core reads it on regtest only (`core:src/node/miner.cpp:152-156`); elsewhere it is ignored here too,
 /// with a warning.
 fn blockversion(ctx: &Ctx<'_>) -> Out {
@@ -1623,7 +1623,7 @@ fn testactivationheight(ctx: &Ctx<'_>) -> Out {
 /// `-signetchallenge` (section 3.5): `signet_challenge`, on signet, where Core reads it and the start
 /// sequence has checked that it is one hex string (`core:src/chainparams.cpp:99-113`). On another chain
 /// Core ignores it, and the node would refuse the key
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:925-931`).
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:928-934`).
 fn signetchallenge(ctx: &Ctx<'_>) -> Out {
     if ctx.chain != ChainType::Signet {
         return Ok(Vec::new());

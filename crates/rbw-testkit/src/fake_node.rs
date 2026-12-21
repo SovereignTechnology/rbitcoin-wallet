@@ -18,7 +18,7 @@ use crate::reply::{self, ReplyStyle};
 
 /// The node's text for a method it does not have (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:830`).
 const METHOD_NOT_FOUND: &str = "Method not found";
-/// Headers of the node's JSON replies (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1059-1066`).
+/// Headers of the node's JSON replies (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1069-1076`).
 const JSON: &[(&str, &str)] = &[("content-type", "application/json")];
 /// Headers of the node's text replies: axum's type for a `&str` body.
 const TEXT: &[(&str, &str)] = &[("content-type", "text/plain; charset=utf-8")];
@@ -31,7 +31,7 @@ const NOT_JSON: &[u8] = b"<html>this is not JSON</html>\n";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fault {
     /// The node's answer to a full work queue: 503, `Work queue depth exceeded\n`, connection kept
-    /// (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1014-1023`).
+    /// (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1024-1033`).
     WorkQueueFull,
     /// The node's answer to a missing or wrong token: 401, `Unauthorized\n`, `www-authenticate:
     /// Bearer realm="jsonrpc"` (`Basic` when a cookie is set, [`FakeNode::set_cookie`]),
@@ -83,7 +83,7 @@ impl Answer {
 
     /// An error object as the node writes one: `{"code":<code>,"message":"<message>"}`, the keys in
     /// that order because the node's JSON maps are sorted
-    /// (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1057-1058`).
+    /// (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1067-1068`).
     pub fn error(code: i64, message: &str) -> Self {
         let mut bytes = format!("{{\"code\":{code},\"message\":").into_bytes();
         Value::str(message).write_into(&mut bytes);
@@ -202,7 +202,7 @@ fn text_of(json: &[u8], member: &Member) -> Option<String> {
 
 impl<'a> Envelope<'a> {
     /// Reads the members as `parse_jsonrpc_ver` and `parse_envelope` do
-    /// (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1135-1143`, `:1476-1491`).
+    /// (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1145-1153`, `:1486-1501`).
     fn read(json: &'a [u8], members: &[Member]) -> Self {
         let version_2 = match first(members, "jsonrpc") {
             None => Ok(false),
@@ -223,8 +223,8 @@ impl<'a> Envelope<'a> {
     }
 }
 
-/// `reply_v1` (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1146-1158`) in the node's wire order
-/// (`:1057-1058`): `result`, `error`, `id`; the `id` member only when there is one.
+/// `reply_v1` (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1156-1168`) in the node's wire order
+/// (`:1067-1068`): `result`, `error`, `id`; the `id` member only when there is one.
 fn reply_v1(result: &[u8], error: &[u8], id: Option<&[u8]>) -> Vec<u8> {
     let mut out = b"{\"result\":".to_vec();
     out.extend_from_slice(result);
@@ -238,7 +238,7 @@ fn reply_v1(result: &[u8], error: &[u8], id: Option<&[u8]>) -> Vec<u8> {
     out
 }
 
-/// `reply_v2` (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1161-1175`) in the node's wire order:
+/// `reply_v2` (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1171-1185`) in the node's wire order:
 /// `jsonrpc`, then `result` or `error`, then `id`.
 fn reply_v2(member: &str, value: &[u8], id: &[u8]) -> Vec<u8> {
     let mut out = format!("{{\"jsonrpc\":\"2.0\",\"{member}\":").into_bytes();
@@ -256,7 +256,7 @@ fn error_object(code: i64, message: &str) -> Vec<u8> {
     }
 }
 
-/// `v1_http_status` (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1178-1184`).
+/// `v1_http_status` (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1188-1194`).
 fn v1_status(error: &[u8]) -> u16 {
     let code = Value::read(error)
         .ok()
@@ -312,7 +312,7 @@ impl Core {
         }
     }
 
-    /// `exec_one` (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1644-1690`). A fault the script names
+    /// `exec_one` (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1654-1700`). A fault the script names
     /// goes to `fault`, and the call then answers `"result":null`.
     fn one(&self, json: &[u8], members: &[Member], fault: &mut Option<Fault>) -> One {
         let envelope = Envelope::read(json, members);
@@ -349,8 +349,8 @@ impl Core {
         }
     }
 
-    /// `exec_http_rpc` (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1569-1634`) and the parse error
-    /// of `rpc_post` (`:982-987`, `:1046-1055`). A JSON body ends with a newline (`:1068-1073`).
+    /// `exec_http_rpc` (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1579-1644`) and the parse error
+    /// of `rpc_post` (`:992-997`, `:1056-1065`). A JSON body ends with a newline (`:1078-1083`).
     fn rpc(&self, json: &[u8], fault: &mut Option<Fault>) -> Parts {
         let json_reply = |status: u16, mut body: Vec<u8>| {
             body.push(b'\n');
@@ -453,7 +453,7 @@ impl Core {
 /// Whether the request carries the token, or the cookie if there is one, by the node's rule: scheme in
 /// any case, one space, the credentials trimmed; a Bearer header is judged by the token alone
 /// (`rbitcoin:crates/rbitcoin-rpc/src/auth.rs:268-289`,
-/// `rbitcoin:crates/rbitcoin-rpc/src/server.rs:1702-1716`).
+/// `rbitcoin:crates/rbitcoin-rpc/src/server.rs:1712-1726`).
 fn authorized(request: &Request, token: &str, cookie: Option<&str>) -> bool {
     let Some(header) = request
         .header(b"Authorization")
@@ -715,7 +715,7 @@ impl FakeNode {
     }
 
     /// Takes this cookie, `username:password`, as HTTP Basic on TCP beside the token, as a node started
-    /// with a cookie file does (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1702-1716`). Without this call
+    /// with a cookie file does (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1712-1726`). Without this call
     /// there is none. Nothing changes on a unix socket, which asks for no credential.
     pub fn set_cookie(&self, cookie: &str) -> &Self {
         lock(&self.core.state).cookie = Some(cookie.to_owned());
@@ -788,7 +788,7 @@ impl Drop for FakeNode {
 
 /// Writes `<datadir>/run/<name>.addr` as the node does when a listener is bound: the address and a
 /// newline, through a temporary file and a rename
-/// (`rbitcoin:crates/rbitcoin-node/src/run.rs:2726-2753`). Gives the file's path.
+/// (`rbitcoin:crates/rbitcoin-node/src/run.rs:2889-2916`). Gives the file's path.
 pub fn publish_listener_addr(datadir: &Path, name: &str, addr: SocketAddr) -> io::Result<PathBuf> {
     let dir = datadir.join("run");
     fs::create_dir_all(&dir)?;

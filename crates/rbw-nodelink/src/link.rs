@@ -350,7 +350,7 @@ impl Inner {
             match reply.status {
                 200 => return Ok(reply.body),
                 // The node refuses at admission, before any call runs
-                // (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1014-1023`).
+                // (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1024-1033`).
                 503 => {
                     // Nothing is held through the pause that a barrier call could use (CS-080).
                     drop(held);

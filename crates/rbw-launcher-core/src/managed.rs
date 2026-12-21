@@ -65,7 +65,7 @@ const POLL: Duration = Duration::from_millis(25);
 
 /// How long the node may take from its start to the first answer of its health listener. The node binds
 /// that listener before it takes its lock or opens its store
-/// (`rbitcoin:crates/rbitcoin-node/src/run.rs:558-570`), so this does not depend on catch-up.
+/// (`rbitcoin:crates/rbitcoin-node/src/run.rs:619-631`), so this does not depend on catch-up.
 const START_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How often a running node is asked whether it is alive, and how often a node that takes its time to
@@ -969,7 +969,7 @@ mod tests {
     }
 
     fn rehearse(lines: &mut Vec<ConfLine>) -> Result<Vec<String>, String> {
-        let table = NodeKeyTable::for_version("0.9.99").unwrap();
+        let table = NodeKeyTable::for_version("0.10.3").unwrap();
         rehearse_binds(&table, lines, "rbitcoin-wallet")
             .map_err(|error| String::from_utf8(error).unwrap())
     }
@@ -1057,7 +1057,7 @@ mod tests {
     /// a notify key (LA-071), and a value the node reads back as it is.
     #[test]
     fn a_builds_own_conf_lines_are_checked_before_they_are_written() {
-        let table = NodeKeyTable::for_version("0.9.99").unwrap();
+        let table = NodeKeyTable::for_version("0.10.3").unwrap();
         let add = |extra: &[(&str, &str)]| {
             add_hook_lines(&table, b"rpc=1\n".to_vec(), extra)
                 .map(|content| String::from_utf8(content).unwrap())
@@ -1081,7 +1081,7 @@ mod tests {
             assert_eq!(
                 add(&[(key, value)]),
                 Err(format!(
-                    "Cannot write the configuration of rbitcoin-node 0.9.99: this build's own line for the key {key} has no place in it"
+                    "Cannot write the configuration of rbitcoin-node 0.10.3: this build's own line for the key {key} has no place in it"
                 )),
                 "{key}={value:?}"
             );

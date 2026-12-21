@@ -119,5 +119,5 @@ exist in Core 32.1 (`03b`, fees).
   incremental relay fee, maximum standard weight, mempool minimum fee), the engine uses the node's reported value
   when the node reports one, and otherwise Core's default at the pin, never the node's looser rule. The node does
   not enforce dust and replaces by feerate without BIP125 rules
-  (`rbitcoin:docs/operator/operations.md:713-728`); a wallet that followed the node there would create
+  (`rbitcoin:docs/operator/operations.md:721-736`); a wallet that followed the node there would create
   transactions Core's network would not relay. The table of constants and their sources is in `03b`.

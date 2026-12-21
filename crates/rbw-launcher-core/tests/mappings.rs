@@ -1246,7 +1246,7 @@ fn uacomment_is_held_to_cores_safe_characters() {
                 &["-uacomment=testnode0", "-uacomment=foo bar_1.2,3;4-5?6@7"],
                 &["ua_comment=testnode0", "ua_comment=foo bar_1.2,3;4-5?6@7"],
             ),
-            // The node trims its conf values (rbitcoin:crates/rbitcoin-node/src/config.rs:1419).
+            // The node trims its conf values (rbitcoin:crates/rbitcoin-node/src/config.rs:1422).
             (
                 &["-uacomment= padded"],
                 &[

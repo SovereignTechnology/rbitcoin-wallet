@@ -555,7 +555,7 @@ fn a_start_reaches_running_and_sigterm_stops_the_node_first() {
         own,
         [
             format!(
-                "Using rbitcoin-node 0.9.99 at {}",
+                "Using rbitcoin-node 0.10.3 at {}",
                 sandbox.node_bin().display()
             ),
             format!(
@@ -842,7 +842,7 @@ fn a_value_the_conf_file_cannot_hold_and_a_refused_option_never_start_the_node()
     sandbox
         .run(&["-seednode=a.example\nstartup_notify=touch /tmp/owned"])
         .failed_with(
-            "Error: Cannot write the configuration of rbitcoin-node 0.9.99: the value of -seednode for the key seed_node holds a line break or a NUL byte\n",
+            "Error: Cannot write the configuration of rbitcoin-node 0.10.3: the value of -seednode for the key seed_node holds a line break or a NUL byte\n",
         );
     assert!(!net.join("rbw-node.conf").exists());
     assert!(!net.join("rbw-node.conf.tmp").exists());
@@ -854,7 +854,7 @@ fn a_value_the_conf_file_cannot_hold_and_a_refused_option_never_start_the_node()
     sandbox
         .run(&["-torpassword=hunter2hunter2 "])
         .failed_with(
-            "Error: Cannot write the configuration of rbitcoin-node 0.9.99: the value of -torpassword for the key tor_control_password starts or ends with white space\n",
+            "Error: Cannot write the configuration of rbitcoin-node 0.10.3: the value of -torpassword for the key tor_control_password starts or ends with white space\n",
         );
     assert!(!read(&net.join("debug.log")).contains("hunter2"));
 
@@ -911,7 +911,7 @@ fn a_node_binary_that_is_missing_or_not_the_supported_release_is_refused() {
         "Error: '{}' is not rbitcoin-node: --version did not print one line 'rbitcoin-node <version>'\n",
         chatty.display()
     ));
-    let failing = sandbox.script("failing", "echo 'rbitcoin-node 0.9.99'; exit 3");
+    let failing = sandbox.script("failing", "echo 'rbitcoin-node 0.10.3'; exit 3");
     run(&failing).failed_with(&format!(
         "Error: '{}' --version failed (exit status 3)\n",
         failing.display()
@@ -1007,7 +1007,7 @@ fn the_node_is_looked_for_beside_the_launcher_by_default() {
     let log = launcher.log();
     assert!(
         log.contains(&format!(
-            "Using rbitcoin-node 0.9.99 at {}",
+            "Using rbitcoin-node 0.10.3 at {}",
             sandbox.node_bin().display()
         )),
         "{log}"
@@ -1256,7 +1256,7 @@ fn a_stop_during_the_start_is_a_clean_shutdown() {
     // A node that says the right version and then never comes up, nor handles a signal.
     let stuck = sandbox.script(
         "stuck",
-        "if [ \"$1\" = --version ]; then echo 'rbitcoin-node 0.9.99'; exit 0; fi\nexec sleep 600",
+        "if [ \"$1\" = --version ]; then echo 'rbitcoin-node 0.10.3'; exit 0; fi\nexec sleep 600",
     );
     let datadir = format!("-datadir={}", sandbox.data().display());
     let node = format!("-rbwnodebin={}", stuck.display());
@@ -1308,7 +1308,7 @@ fn a_sigint_that_ends_the_node_as_it_is_started_goes_with_the_shutdown() {
     let at_start = sandbox.script(
         "at-start",
         &format!(
-            "if [ \"$1\" = --version ]; then echo 'rbitcoin-node 0.9.99'; exit 0; fi\n{ended}"
+            "if [ \"$1\" = --version ]; then echo 'rbitcoin-node 0.10.3'; exit 0; fi\n{ended}"
         ),
     );
     for (node, last) in [

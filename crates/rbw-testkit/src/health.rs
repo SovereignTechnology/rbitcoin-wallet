@@ -102,7 +102,7 @@ impl FakeHealth {
     }
 
     /// Writes the bound address to `<datadir>/run/health.addr`, where the node publishes it
-    /// (`rbitcoin:crates/rbitcoin-node/src/run.rs:565`). Gives the file's path.
+    /// (`rbitcoin:crates/rbitcoin-node/src/run.rs:626`). Gives the file's path.
     pub fn publish(&self, datadir: &Path) -> io::Result<PathBuf> {
         publish_listener_addr(datadir, "health", self.addr())
     }

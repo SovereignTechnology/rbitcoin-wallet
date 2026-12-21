@@ -75,7 +75,7 @@ const CLIENT_NAMES: [&str; 2] = ["Bitcoin Core", "rbitcoin-wallet"];
 pub const EDGE_BINARY: &str = "rbw-edge-conformance";
 
 /// rbitcoin's test dialects, as rbitcoin's own adapter sets them (`spec/07-launcher.md` section 8, which
-/// cites `rbitcoin:docs/core-functional.md:66-71`, `:92-100`): with `RBITCOIN_RPC_WAIT_TIP_IDLE`
+/// cites `rbitcoin:docs/core-functional.md:66-71`, `:95-103`): with `RBITCOIN_RPC_WAIT_TIP_IDLE`
 /// `getblockcount` and `getbestblockhash` wait until the tip-accept lane is empty, which Core's
 /// `sync_blocks` relies on (`spec/04-chain-sync.md` CS-065); with `RBITCOIN_RPC_PACKAGE_DIALECT`
 /// `submitpackage` takes Core's child-with-parents rule. The product starts the node with `PATH` alone
@@ -86,9 +86,9 @@ pub const NODE_ENVIRONMENT: [(&str, &str); 2] = [
 ];
 
 /// The node's conf lines of this build. `rpc_client_version`: the version the node reports, raised to Core 32.1's
-/// (decision D7; `rbitcoin:crates/rbitcoin-node/src/config.rs:2061-2064`,
-/// `rbitcoin:crates/rbitcoin-rpc/src/methods/net.rs:396-407`; `conformance/data/rbitcoin-0e2d21f19/conf-keys.txt`
-/// line 85); the product leaves the node's 190000. `log_level` (CM-024; `rbitcoin:crates/rbitcoin-node/src/config.rs:2033-2037`,
+/// (decision D7; `rbitcoin:crates/rbitcoin-node/src/config.rs:2076-2079`,
+/// `rbitcoin:crates/rbitcoin-rpc/src/methods/net.rs:396-407`; `conformance/data/rbitcoin-9de2ab150/conf-keys.txt`
+/// line 85); the product leaves the node's 190000. `log_level` (CM-024; `rbitcoin:crates/rbitcoin-node/src/config.rs:2048-2052`,
 /// conf-keys.txt line 47): Core's framework starts every node with `-debug` and `-loglevel=trace`
 /// (`core:test/functional/test_framework/test_node.py:146`, `:169-170`), which rbitcoin's adapter hands the node as
 /// `--log-level trace` (`rbitcoin:scripts/core-functional/bitcoind:643-646`, `:807-808`), and several lines that

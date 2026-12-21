@@ -26,8 +26,8 @@ it answers looks correct in a demo and fails every test that mines and then read
 | Reorg tools (tests) | `invalidateblock`, `reconsiderblock`, `generate*`, `setmocktime` (regtest) | `rbitcoin:docs/rpc.md:187`, `:204`, `:206` |
 | Side branches | "Side tips are not kept across a restart" | `rbitcoin:docs/rpc.md:200` |
 | Capacity | 16 in-flight RPCs by default (`--rpc-work-queue`), HTTP 503 `Work queue depth exceeded` when full; one POST is one slot, and a JSON-RPC array is still one slot; 256 connections per listener | `rbitcoin:docs/rpc.md:64`, `:80-89` |
-| Availability | RPC "binds before a catch-up that may wait for peers ...; otherwise it binds after catch-up and the scripthash materialize". Until then clients get connection refused. No `-28` exists in the node's RPC crate (searched at the pin) | `rbitcoin:docs/operator/operations.md:545-553`, `rbitcoin:crates/rbitcoin-node/src/run.rs:1435-1438` |
-| Health | `/healthz`, `/readyz`, `/progress` on `--health-listen`, in every phase | `rbitcoin:docs/operator/operations.md:543-653` |
+| Availability | RPC "binds before a catch-up that may wait for peers ...; otherwise it binds after catch-up and the scripthash materialize". Until then clients get connection refused. No `-28` exists in the node's RPC crate (searched at the pin) | `rbitcoin:docs/operator/operations.md:547-560`, `rbitcoin:crates/rbitcoin-node/src/run.rs:1507-1510` |
+| Health | `/healthz`, `/readyz`, `/progress` on `--health-listen`, in every phase | `rbitcoin:docs/operator/operations.md:545-660` |
 
 What the node does not offer, and this design therefore replaces: push notification of blocks or transactions
 (no ZMQ, `rbitcoin:docs/wallets.md:233-242`), `syncwithvalidationinterfacequeue`, a cheap "has the mempool
@@ -55,7 +55,7 @@ The follower discovers what the node can do when it attaches and again after eve
 - **CS-003** `getblockchaininfo.pruned` and `pruneheight` MUST be re-read whenever a block fetch fails with the
   pruned error, never cached across it. The node says `Block not available (pruned data)` of a block of its active
   chain only. Of any other block whose body it does not have it says `Block not available (not fully downloaded)`
-  (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1203-1222`), a block that left the active chain and whose body
+  (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1329-1348`), a block that left the active chain and whose body
   it pruned among them.
 
 ## 2a. Where the follower runs
@@ -131,15 +131,17 @@ The follower re-examines the tip when any of these happens:
 1. `waitforblockheight(cursor.height + 1, timeout)` returns. It costs the node no work-queue slot while it waits. The
    timeout is never 0: Core waits without limit then (`core:src/rpc/blockchain.cpp:460`, `:492-499`) and the node
    returns at once. The node waits at most 120 s whatever it is asked
-   (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1442-1445`; `rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:20`).
+   (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1698-1701`; `rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:20`).
 2. A short timer fires (default 2 s). This is what catches a reorg to a same-height or lower tip, which the
    height wait cannot see.
 3. The barrier runs (§7).
 4. The edge reports that a proxied call on the rewrite list returned (`generate*`, `invalidateblock`,
    `reconsiderblock`, `submitblock`).
 
-`waitfornewblock` is not used: it takes only a timeout, so a block that arrives between two calls is missed
-(`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1532`).
+`waitfornewblock` is not used yet. Since 0.10.1 it takes Core's `current_tip`
+(`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1787-1810`), so it returns on every change of the tip, a reorg to the
+same height among them, and one call could do the work of the first two rows. Up to 0.10.0 it took a timeout alone, and a
+block that arrived between two calls was missed.
 
 ### 4.2 The walk
 
@@ -153,8 +155,9 @@ disconnect every block of the recent chain above the fork point, newest first
 connect the remembered blocks, oldest first
 ```
 
-The node puts a `getblockheader` reply together from several reads without a lock
-(`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:354-401`), so during a reorg its members can be of two blocks. The
+The node makes a `getblockheader` reply of the block's own record and one look at the active chain around it
+(`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:436-468`, `:1091-1120`). Up to 0.9.99 it put the reply together from
+several reads without a lock, and during a reorg its members could be of two blocks. That is not taken on trust: the
 follower MUST rebuild the header's 80 bytes from the reply and hash them, take the header only if that is the hash it
 asked for, and start the walk again otherwise. Height, confirmations and chain work are not in those bytes: that a
 height is one more than the parent's is checked on every step.
@@ -424,7 +427,7 @@ A payment to the wallet submitted by someone else can only be found by looking a
   distinguishes replacement from eviction and expiry.
 - **CS-056** The wallet rebroadcasts its own unconfirmed transactions on Core's schedule (`03b`). The node's
   mempool rules differ from Core's (it replaces by feerate without BIP125 signalling,
-  `rbitcoin:docs/operator/operations.md:713-728`); the wallet applies Core's rules to what it creates and treats
+  `rbitcoin:docs/operator/operations.md:721-736`); the wallet applies Core's rules to what it creates and treats
   the node's verdict on what others send as fact.
 
 ### 6.5 After a reorg
@@ -484,7 +487,7 @@ tip (`04a` synchronisation section names the function and the RPCs that call it)
 - **CS-070** Node unavailability never corrupts or rolls back wallet state, and never prevents `unloadwallet`,
   `backupwallet`, `walletlock` or shutdown.
 - **CS-071** "The node answers RPC" does not mean "the node is caught up": a catch-up that is waiting for peers
-  binds RPC early (`rbitcoin:crates/rbitcoin-node/src/run.rs:1096-1100`). Readiness is decided as `04a` CC-402
+  binds RPC early (`rbitcoin:crates/rbitcoin-node/src/run.rs:1159-1163`). Readiness is decided as `04a` CC-402
   states it (`blocks == headers` and not in IBD, or an operator-confirmed stand-alone chain such as regtest).
 - **CS-072** While the node is not serving, `createwallet`, `loadwallet` and `restorewallet` answer `-28`
   `Waiting for the node` (`01` TR-071) before the wallet process makes or opens a file. Core answers its warmup

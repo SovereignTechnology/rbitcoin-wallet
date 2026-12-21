@@ -3,7 +3,7 @@
 //!
 //! The node binds the listener first, before it takes its datadir lock or opens its store, publishes the
 //! bound address in `<datadir>/run/health.addr` and answers in every phase
-//! (`rbitcoin:crates/rbitcoin-node/src/run.rs:554-575`, `:2722-2736`). Liveness is `/healthz` and nothing
+//! (`rbitcoin:crates/rbitcoin-node/src/run.rs:615-636`, `:2885-2899`). Liveness is `/healthz` and nothing
 //! else: `/readyz` says whether the node follows the tip, which is not the launcher's to judge. A small
 //! blocking client with a deadline does it: one request per connection, the reply read by
 //! `rbw_http::ReplyParser`.
@@ -24,7 +24,7 @@ pub const HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_BODY: u64 = 4096;
 
 /// What tells one `run/health.addr` from the one a later start of the node writes: the node writes the
-/// file anew and renames it into place (`rbitcoin:crates/rbitcoin-node/src/run.rs:2733-2742`), so the
+/// file anew and renames it into place (`rbitcoin:crates/rbitcoin-node/src/run.rs:2896-2905`), so the
 /// file of a new start is another inode. The node does not remove the file when it stops, so the one of
 /// the last run is there when the next begins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,7 +45,7 @@ pub fn file_id(path: &Path) -> Option<FileId> {
 }
 
 /// The address in a `run/<name>.addr` file: one line, an IP address and a port that is not 0, as the node
-/// reads such a file itself (`rbitcoin:crates/rbitcoin-node/src/run.rs:2716-2719`). The launcher asked
+/// reads such a file itself (`rbitcoin:crates/rbitcoin-node/src/run.rs:2879-2882`). The launcher asked
 /// for a loopback listener (LA-064), and an address that is not loopback is not taken: the file is the
 /// node's word, and the launcher connects nowhere else on it.
 pub fn read_listener_addr(path: &Path) -> Option<SocketAddr> {

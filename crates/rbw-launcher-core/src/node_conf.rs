@@ -2,7 +2,7 @@
 //! LA-061, LA-063 to LA-065, LA-071), and the place of the node's unix socket.
 //!
 //! The node reads the file as UTF-8 text, line by line, splits each line at its first `=` and trims both
-//! sides; an unknown key is fatal to it (`rbitcoin:crates/rbitcoin-node/src/config.rs:1408-1472`). So a
+//! sides; an unknown key is fatal to it (`rbitcoin:crates/rbitcoin-node/src/config.rs:1411-1475`). So a
 //! value is written only if the node will read back exactly what was meant: every key is one of the
 //! release's table and has a type there, and every value is valid UTF-8, holds no CR, LF or NUL, does not
 //! begin or end with white space, and fits its key's type. Anything else is an init error before the node
@@ -147,11 +147,11 @@ fn problem(table: &NodeKeyTable, line: &ConfLine) -> Option<&'static str> {
 }
 
 /// `MAX_SUBVERSION_LENGTH` (`core:src/net.h:67`), which is the node's limit too
-/// (`rbitcoin:crates/rbitcoin-primitives/src/lib.rs:91-96`).
+/// (`rbitcoin:crates/rbitcoin-primitives/src/lib.rs:95-100`).
 const MAX_SUBVERSION_LENGTH: usize = 256;
 
 /// The length of the user agent the node of `table` builds from the `ua_comment` lines:
-/// `/rbitcoin:<version>(<comment>; <comment>)/` (`rbitcoin:crates/rbitcoin-primitives/src/lib.rs:67-98`).
+/// `/rbitcoin:<version>(<comment>; <comment>)/` (`rbitcoin:crates/rbitcoin-primitives/src/lib.rs:71-102`).
 /// `None` without a comment.
 fn subversion_len(table: &NodeKeyTable, lines: &[ConfLine]) -> Option<usize> {
     let comments = lines.iter().filter(|line| line.key == "ua_comment");
@@ -368,7 +368,7 @@ mod tests {
     use rbw_args::ArgsManager;
 
     fn table() -> NodeKeyTable {
-        NodeKeyTable::for_version("0.9.99").unwrap()
+        NodeKeyTable::for_version("0.10.3").unwrap()
     }
 
     fn findings(argv: &[&[u8]], chain: ChainType) -> Vec<Finding> {
@@ -428,7 +428,7 @@ mod tests {
 
     #[test]
     fn the_user_agent_is_held_to_cores_length() {
-        // core:src/init.cpp:1738-1742 with the node's string, /rbitcoin:0.9.99(<comments>)/: 19 bytes
+        // core:src/init.cpp:1738-1742 with the node's string, /rbitcoin:0.10.3(<comments>)/: 19 bytes
         // around the comments, and "; " between two.
         let comment = |len: usize| [b"-uacomment=".to_vec(), vec![b'a'; len]].concat();
         let fits = comment(237);
@@ -525,7 +525,7 @@ mod tests {
 
     #[test]
     fn a_value_the_node_would_not_read_back_is_refused_without_being_shown() {
-        const START: &str = "Cannot write the configuration of rbitcoin-node 0.9.99: the value of ";
+        const START: &str = "Cannot write the configuration of rbitcoin-node 0.10.3: the value of ";
         let refused = |argv: &[&[u8]]| rendered(argv, ChainType::Regtest).unwrap_err();
         // LA-061: CR, LF and NUL. A command line value can hold LF, one of a configuration file CR.
         for value in [&b"a\nstartup_notify=x"[..], b"a\rb", b"a\0b"] {
@@ -539,7 +539,7 @@ mod tests {
             refused(&[b"-seednode=\xff\xfe"]),
             format!("{START}-seednode for the key seed_node is not valid UTF-8")
         );
-        // The node trims what it reads (rbitcoin:crates/rbitcoin-node/src/config.rs:1419).
+        // The node trims what it reads (rbitcoin:crates/rbitcoin-node/src/config.rs:1422).
         for value in [&b" x"[..], b"x\t", b"\xc2\xa0x"] {
             let arg = [b"-torpassword=", value].concat();
             assert_eq!(

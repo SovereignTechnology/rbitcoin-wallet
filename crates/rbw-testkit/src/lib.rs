@@ -17,7 +17,7 @@
 //!
 //! The real node is not Bitcoin Core, and the edge's reply reader has to be tested against what the
 //! node writes. `FakeNode` follows `rbitcoin:crates/rbitcoin-rpc/src/server.rs` at the commit the
-//! spec is pinned to (`0e2d21f19`), and for the bytes on the wire the HTTP library of that commit's
+//! spec is pinned to (`9de2ab150`), and for the bytes on the wire the HTTP library of that commit's
 //! `Cargo.lock`, hyper 1.12.0 under axum 0.8.9 ([`ReplyStyle::Node`]):
 //!
 //! * the envelope: a version 2 reply is `{"jsonrpc":"2.0","result":R,"id":I}` or
@@ -81,7 +81,7 @@
 //! another network's datadir), and writes `fake-node.started` with its arguments and the names of its
 //! environment variables. It stops on its `stop` RPC, when the file `fake-node.stop` appears in its
 //! datadir, and on each of the five signals the node takes as a request to stop (SIGTERM, SIGINT,
-//! SIGHUP, SIGUSR1, SIGUSR2; `rbitcoin:crates/rbitcoin-node/src/run.rs:170-229`). Every one of these
+//! SIGHUP, SIGUSR1, SIGUSR2; `rbitcoin:crates/rbitcoin-node/src/run.rs:182-241`). Every one of these
 //! honours the script's exit delay and exit status, with the listeners up until the end, and is noted
 //! in `fake-node.stopped`: why it stopped (for a signal, which one) and, after the delay, the exit
 //! status. So a test can see that the launcher sent SIGTERM and no other signal, that it waited while

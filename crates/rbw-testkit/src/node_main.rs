@@ -25,8 +25,8 @@ use crate::script::NodeScript;
 pub const FAKE_NODE_DEFAULT_VERSION: &str = "0.0.0-fake";
 
 /// The version `rbitcoin-node` reports at the commit the spec is pinned to (`rbitcoin:Cargo.toml:24`
-/// at `0e2d21f19`).
-pub const PINNED_NODE_VERSION: &str = "0.9.99";
+/// at `9de2ab150`).
+pub const PINNED_NODE_VERSION: &str = "0.10.3";
 
 /// The file whose appearance in the datadir stops the fake. The fake does not remove it: left in
 /// place, it stops the next start on that datadir as well, as soon as that start is up.
@@ -44,7 +44,7 @@ pub const STARTED_FILE_NAME: &str = "fake-node.started";
 pub const STOPPED_FILE_NAME: &str = "fake-node.stopped";
 
 /// The signals the node takes as a request to stop: SIGTERM, SIGINT, SIGHUP, SIGUSR1 and SIGUSR2
-/// (`rbitcoin:crates/rbitcoin-node/src/run.rs:170-229`).
+/// (`rbitcoin:crates/rbitcoin-node/src/run.rs:182-241`).
 const STOP_SIGNALS: [i32; 5] = [
     signal_hook::consts::SIGTERM,
     signal_hook::consts::SIGINT,
@@ -56,7 +56,7 @@ const STOP_SIGNALS: [i32; 5] = [
 /// How often the fake looks for a reason to stop.
 const POLL: Duration = Duration::from_millis(20);
 
-/// Every key `apply_kv` knows at the pin (`rbitcoin:crates/rbitcoin-node/src/config.rs:1477-2145`),
+/// Every key `apply_kv` knows at the pin (`rbitcoin:crates/rbitcoin-node/src/config.rs:1480-2160`),
 /// as `spec/07-launcher.md` section 4.1 counts them: 116. The fake acts on seven and takes the rest
 /// in silence; any other key is the node's fatal `unknown key`.
 const CONF_KEYS: [&str; 116] = [
@@ -180,7 +180,7 @@ const CONF_KEYS: [&str; 116] = [
 
 /// The node's networks: its name for the `network` marker, Core's name for `getblockchaininfo`
 /// (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:1200-1209`), the P2P message start as the marker
-/// writes it, and the default RPC port (`rbitcoin:crates/rbitcoin-primitives/src/lib.rs:238-285`).
+/// writes it, and the default RPC port (`rbitcoin:crates/rbitcoin-primitives/src/lib.rs:247-294`).
 /// `testnet5` is not here: the fake refuses it.
 const NETWORKS: [(&str, &str, &str, u16); 5] = [
     ("mainnet", "main", "f9beb4d9", 8332),
@@ -232,7 +232,7 @@ struct Conf {
     health_listen: Option<SocketAddr>,
 }
 
-/// `parse_conf_bool` (`rbitcoin:crates/rbitcoin-node/src/config.rs:2211-2218`).
+/// `parse_conf_bool` (`rbitcoin:crates/rbitcoin-node/src/config.rs:2236-2243`).
 fn conf_bool(key: &str, val: &str) -> Result<bool, String> {
     match val.to_ascii_lowercase().as_str() {
         "1" | "true" | "yes" | "on" => Ok(true),
@@ -242,7 +242,7 @@ fn conf_bool(key: &str, val: &str) -> Result<bool, String> {
 }
 
 fn network_index(name: &str) -> Option<usize> {
-    // `Network::parse` (`rbitcoin:crates/rbitcoin-primitives/src/lib.rs:249-261`)
+    // `Network::parse` (`rbitcoin:crates/rbitcoin-primitives/src/lib.rs:258-270`)
     let name = match name.to_ascii_lowercase().as_str() {
         "main" | "mainnet" => "mainnet",
         "test" | "testnet" | "testnet3" => "testnet",
@@ -255,7 +255,7 @@ fn network_index(name: &str) -> Option<usize> {
 }
 
 impl Conf {
-    /// `apply_kv` for the keys the fake acts on (`rbitcoin:crates/rbitcoin-node/src/config.rs:1477-2145`).
+    /// `apply_kv` for the keys the fake acts on (`rbitcoin:crates/rbitcoin-node/src/config.rs:1480-2160`).
     /// `Ok(false)` is an unknown key.
     fn apply(&mut self, key: &str, val: &str) -> Result<bool, String> {
         let key = key.to_ascii_lowercase().replace('-', "_");
@@ -305,7 +305,7 @@ impl Conf {
             "rpc_token_file" => self.rpc_token_file = Some(path(val)?),
             "health_listen" => {
                 self.health_listen = Some(if val.is_empty() {
-                    // `DEFAULT_HEALTH_PORT` (`rbitcoin:crates/rbitcoin-primitives/src/lib.rs:105`)
+                    // `DEFAULT_HEALTH_PORT` (`rbitcoin:crates/rbitcoin-primitives/src/lib.rs:109`)
                     SocketAddr::from(([127, 0, 0, 1], 9332))
                 } else {
                     addr(val)?
@@ -323,7 +323,7 @@ impl Conf {
         Ok(true)
     }
 
-    /// `merge_conf_file` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1408-1472`): `key=value` lines,
+    /// `merge_conf_file` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1411-1475`): `key=value` lines,
     /// both sides trimmed; empty lines and lines that start with `#` or `;` skipped; a bare network
     /// name allowed; anything else, and any unknown key, fatal.
     fn read(path: &Path) -> Result<Self, Exit> {
@@ -363,7 +363,7 @@ impl Conf {
 }
 
 /// Creates the datadir as `ensure_datadir` does: mode 0700 if it was not there, with `store/` and
-/// `mempool/` in it (`rbitcoin:crates/rbitcoin-node/src/config.rs:1339-1356`).
+/// `mempool/` in it (`rbitcoin:crates/rbitcoin-node/src/config.rs:1342-1359`).
 fn ensure_datadir(datadir: &Path) -> io::Result<()> {
     if !datadir.exists() {
         fs::create_dir_all(datadir)?;
@@ -400,7 +400,7 @@ fn lock_datadir(datadir: &Path) -> Result<File, Exit> {
 }
 
 /// Checks and writes the `network` marker: one line, the network's name and its message start
-/// (`rbitcoin:crates/rbitcoin-node/src/run.rs:356-453`). The fake knows the five default networks
+/// (`rbitcoin:crates/rbitcoin-node/src/run.rs:401-526`). The fake knows the five default networks
 /// and not a custom signet's derived message start.
 fn network_marker(datadir: &Path, network: usize) -> Result<(), Exit> {
     let (name, _, magic, _) = NETWORKS.get(network).copied().unwrap_or(NETWORKS[0]);
@@ -469,7 +469,7 @@ fn version_file(program: &OsString) -> PathBuf {
 /// The command line: `--version` and `-V` wherever they stand, `--conf FILE` and `--conf=FILE`. The
 /// node takes a flag for every conf key as well; the launcher passes none (`spec/07-launcher.md`
 /// D6), so the fake refuses them with the node's text for a flag it does not know
-/// (`rbitcoin:crates/rbitcoin-node/src/cli.rs:85-135`, `:586-594`).
+/// (`rbitcoin:crates/rbitcoin-node/src/cli.rs:85-135`, `:588-596`).
 fn parse_args(args: &[OsString]) -> Result<Option<PathBuf>, Exit> {
     let mut conf = None;
     let mut rest = args.iter().skip(1);
@@ -558,7 +558,7 @@ fn run(args: &[OsString], terminate: &AtomicUsize) -> Result<u8, Exit> {
     );
 
     // The health listener comes first, before the lock and the store, as in the node
-    // (`rbitcoin:crates/rbitcoin-node/src/run.rs:554-575`).
+    // (`rbitcoin:crates/rbitcoin-node/src/run.rs:615-636`).
     let health = match conf.health_listen {
         None => None,
         Some(addr) => {
@@ -675,7 +675,7 @@ fn run(args: &[OsString], terminate: &AtomicUsize) -> Result<u8, Exit> {
 /// another crate adds to have the binary built for its own tests (see the crate documentation).
 pub fn fake_node_main() -> ExitCode {
     // The five signals the node takes as a request to stop set this to their number
-    // (`rbitcoin:crates/rbitcoin-node/src/run.rs:170-229`). Before this line a signal ends the process
+    // (`rbitcoin:crates/rbitcoin-node/src/run.rs:182-241`). Before this line a signal ends the process
     // by its default action, as it ends the real node before its handler is installed.
     let terminate = Arc::new(AtomicUsize::new(0));
     for signal in STOP_SIGNALS {
@@ -708,7 +708,7 @@ mod tests {
     #[test]
     fn the_conf_keys_are_the_generated_list_of_the_pin() {
         let generated: Vec<&str> =
-            include_str!("../../../conformance/data/rbitcoin-0e2d21f19/conf-keys.txt")
+            include_str!("../../../conformance/data/rbitcoin-9de2ab150/conf-keys.txt")
                 .lines()
                 .filter(|line| !line.is_empty() && !line.starts_with('#'))
                 .collect();

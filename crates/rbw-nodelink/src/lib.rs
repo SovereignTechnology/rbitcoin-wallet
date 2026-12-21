@@ -1,7 +1,7 @@
 //! The wallet's link to the node: a blocking JSON-RPC client for a stock `rbitcoin-node`, on its unix
 //! socket or on TCP. Step S17 of `docs/m0-plan.md`. Nothing here is a port of Core, which has no such
 //! link; facts about the node are cited as `rbitcoin:<path>:<line>` at the pin of the specification
-//! (`0e2d21f19`).
+//! (`9de2ab150`).
 //!
 //! [`NodeLink::call`] makes one call, [`NodeLink::batch`] many in one request, [`NodeLink::long_poll`] one
 //! that the node answers late on purpose. The bytes of a `result` are handed back as the node sent them;

@@ -78,7 +78,7 @@ fn the_mempool() {
     }
 }
 
-/// `getmempoolentry` as the node writes it (`rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:148-218`).
+/// `getmempoolentry` as the node writes it (`rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:141-211`).
 fn entry_json() -> String {
     format!(
         "{{\"ancestorcount\":2,\"ancestorfees\":300,\"ancestorsize\":250,\"bip125-replaceable\":true,\

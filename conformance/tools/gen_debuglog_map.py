@@ -9,7 +9,7 @@ table for the conformance launcher (conformance/conformance-mode.toml CM-020).
 
 The map is `scripts/core-functional/debuglog_map.toml` of rbitcoin at the commit the launcher is pinned to, vendored
 byte for byte as conformance/data/rbitcoin-<commit>/debuglog_map.toml; rbitcoin's own adapter applies it in the same
-place (rbitcoin:scripts/core-functional/bitcoind:912-977, rbitcoin:docs/core-functional.md:286-296). The source is
+place (rbitcoin:scripts/core-functional/bitcoind:912-977, rbitcoin:docs/core-functional.md:290-300). The source is
 read with `git show <commit>:<path>`: nothing is checked out, built or run there.
 
 The patterns are Python's; the launcher compiles them with the `regex` crate. The two read the constructs the map
@@ -27,9 +27,11 @@ import sys
 import tomllib
 from pathlib import Path
 
+import node_pin
+
 ROOT = Path(__file__).resolve().parent.parent.parent
-# rbitcoin upstream master at the commit spec/07-launcher.md is pinned to (as in gen_node_keys.py).
-PIN = "0e2d21f191983b5c195d7aa3d8152b913fc65b7c"
+# The node's commit, from conformance/pins.toml.
+PIN = node_pin.COMMIT
 UPSTREAM = "scripts/core-functional/debuglog_map.toml"
 DATA = ROOT / "conformance" / "data" / f"rbitcoin-{PIN[:9]}" / "debuglog_map.toml"
 OUT = ROOT / "crates" / "rbw-launcher-conformance" / "src" / "debuglog_map.rs"

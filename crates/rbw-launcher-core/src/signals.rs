@@ -5,7 +5,7 @@
 //! flags; nothing here starts a thread. SIGPIPE needs no handler: the Rust runtime sets it to "ignore"
 //! before `main` runs, which is what Core does itself (`core:src/init.cpp:939`). No signal is ever passed
 //! on to the node as it arrived: the node takes SIGHUP, SIGUSR1 and SIGUSR2 as a request to stop
-//! (`rbitcoin:crates/rbitcoin-node/src/run.rs:170-229`), so it is only ever sent SIGTERM, and only by the
+//! (`rbitcoin:crates/rbitcoin-node/src/run.rs:182-241`), so it is only ever sent SIGTERM, and only by the
 //! launcher's shutdown (LA-069).
 //!
 //! Which of the two asked is kept for one question: whether a child that a signal ended went with the shutdown

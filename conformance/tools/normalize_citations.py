@@ -16,6 +16,8 @@ import re
 import subprocess
 import sys
 
+import node_pin
+
 TOKEN = re.compile(r"`([A-Za-z0-9_./-]+\.(?:rs|cpp|h|py|md|toml|ui|sh|cmake|txt)|bitcoind):(\d+(?:-\d+)?)`")
 
 NOISE = re.compile(r"/(tests?|fuzz|bench|leveldb|libmultiprocess|crc32c|minisketch|secp256k1|univalue)/")
@@ -41,7 +43,7 @@ def main():
     ap.add_argument("--spec", default=os.path.join(here, "..", "..", "spec"))
     ap.add_argument("--core", default=os.path.expanduser("~/Projects/bitcoin-core-v32.1"))
     ap.add_argument("--rbitcoin", default=os.path.expanduser("~/Projects/rbitcoin"))
-    ap.add_argument("--rbitcoin-ref", default="0e2d21f19")
+    ap.add_argument("--rbitcoin-ref", default=node_pin.SHORT)
     ap.add_argument("--hints", default=os.path.join(here, "citation-hints.toml"))
     ap.add_argument("--write", action="store_true")
     args = ap.parse_args()

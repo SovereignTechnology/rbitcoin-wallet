@@ -1,7 +1,7 @@
 # 08-gui-parity.toml: Bitcoin-Qt v32.1 (Linux) feature matrix for the rbitcoin-wallet GUI.
 #
 # Sources: Bitcoin Core v32.1 at commit f0de87f04062 (`core:<path>:<line>`), rbitcoin
-# upstream/master 0e2d21f19 (`rbitcoin:<path>:<line>`). Narrative, requirements and the
+# v0.10.3, 9de2ab150 (`rbitcoin:<path>:<line>`). Narrative, requirements and the
 # Unverified list are in spec/08-gui.md; this file never overrides it.
 #
 # Keys of every [[feature]]:
@@ -23,7 +23,7 @@
 #                    rbitcoin node. Wallet RPC is served by rbw-walletd, so a wallet feature is "works" unless
 #                    something the node lacks limits it.
 #                    It is judged once the node has finished catch-up: before that the node's RPC is not bound
-#                    (rbitcoin:docs/operator/operations.md:545-548) and node-backed rows fall back to the health
+#                    (rbitcoin:docs/operator/operations.md:547-550) and node-backed rows fall back to the health
 #                    routes or show "not available yet" (08-gui.md section 5.6).
 #   stock_node_note  present when stock_node is not "works"; carries the rbitcoin citation
 #   linux_note       optional; Linux desktop behaviour or a deliberate difference from Bitcoin-Qt
@@ -722,7 +722,7 @@ backend = "launcher"
 rpc = []
 qt_uses = "none"
 stock_node = "degraded"
-stock_node_note = "the launcher gives every Core option one of four dispositions (spec/07-launcher.md section 3), so some have no effect or are refused; the node itself takes its own snake_case keys and refuses unknown ones (rbitcoin:crates/rbitcoin-node/src/config.rs:1462-1467)"
+stock_node_note = "the launcher gives every Core option one of four dispositions (spec/07-launcher.md section 3), so some have no effect or are refused; the node itself takes its own snake_case keys and refuses unknown ones (rbitcoin:crates/rbitcoin-node/src/config.rs:1465-1470)"
 milestone = "G0"
 
 [[feature]]
@@ -825,7 +825,7 @@ backend = "launcher"
 rpc = []
 qt_uses = "none"
 stock_node = "degraded"
-stock_node_note = "Qt reads chain-size constants from chainparams; no rbitcoin size figure was found (defaults table rbitcoin:docs/operator/storage.md:20-37 has none), so the needed-space line shows only what the launcher can state (Unverified)"
+stock_node_note = "Qt reads chain-size constants from chainparams; no rbitcoin size figure was found (defaults table rbitcoin:docs/operator/storage.md:37-54 has none), so the needed-space line shows only what the launcher can state (Unverified)"
 milestone = "G0"
 
 [[feature]]
@@ -849,7 +849,7 @@ backend = "gui-local"
 rpc = []
 qt_uses = "none"
 stock_node = "degraded"
-stock_node_note = "on rbitcoin the wording must be its own: pruning cannot be turned off at all on a pruned datadir (rbitcoin:crates/rbitcoin-query/src/lib.rs:1413-1416)"
+stock_node_note = "on rbitcoin the wording must be its own: pruning cannot be turned off at all on a pruned datadir (rbitcoin:crates/rbitcoin-query/src/lib.rs:1446-1449)"
 milestone = "G0"
 
 [[feature]]
@@ -984,7 +984,7 @@ backend = "rpc"
 rpc = ["getblockchaininfo", "getconnectioncount", "health:/progress"]
 qt_uses = "Node::getNumBlocks, Node::getHeaderTip, Node::isLoadingBlocks"
 stock_node = "degraded"
-stock_node_note = "no RPC reports block loading from disk (isLoadingBlocks); on rbitcoin the text comes from the /progress phase and stage (rbitcoin:docs/operator/operations.md:602-653), and TCP RPC is not bound during catch-up (rbitcoin:docs/operator/operations.md:545-548)"
+stock_node_note = "no RPC reports block loading from disk (isLoadingBlocks); on rbitcoin the text comes from the /progress phase and stage (rbitcoin:docs/operator/operations.md:609-660), and TCP RPC is not bound during catch-up (rbitcoin:docs/operator/operations.md:547-550)"
 milestone = "G0"
 
 [[feature]]
@@ -1008,7 +1008,7 @@ backend = "rpc"
 rpc = ["getblockchaininfo", "health:/progress"]
 qt_uses = "Node::getVerificationProgress, Node::getLastBlockTime"
 stock_node = "degraded"
-stock_node_note = "verificationprogress is blocks/headers, not Core's transaction-count estimate (rbitcoin:docs/rpc.md:167); during catch-up only the health listener answers (rbitcoin:docs/operator/operations.md:545-551)"
+stock_node_note = "verificationprogress is blocks/headers, not Core's transaction-count estimate (rbitcoin:docs/rpc.md:167); during catch-up only the health listener answers (rbitcoin:docs/operator/operations.md:547-558)"
 milestone = "G0"
 
 [[feature]]
@@ -1031,7 +1031,7 @@ backend = "rpc"
 rpc = ["getblockchaininfo", "getchaintips", "getblockheader", "health:/progress"]
 qt_uses = "Node::getHeaderTip, Node::getNumBlocks, Node::getVerificationProgress"
 stock_node = "degraded"
-stock_node_note = "driven by /progress during catch-up and indexing, since RPC is down then (rbitcoin:docs/operator/operations.md:545-551, 602-653); the progress figure is blocks/headers (rbitcoin:docs/rpc.md:167)"
+stock_node_note = "driven by /progress during catch-up and indexing, since RPC is down then (rbitcoin:docs/operator/operations.md:547-558, 602-653); the progress figure is blocks/headers (rbitcoin:docs/rpc.md:167)"
 milestone = "G0"
 
 [[feature]]
@@ -1065,7 +1065,7 @@ backend = "rpc"
 rpc = ["health:/progress"]
 qt_uses = "Node::handleInitMessage, Node::handleShowProgress"
 stock_node = "degraded"
-stock_node_note = "rbitcoin has no init-message stream; the splash shows the /progress phase and stage (rbitcoin:docs/operator/operations.md:602-653)"
+stock_node_note = "rbitcoin has no init-message stream; the splash shows the /progress phase and stage (rbitcoin:docs/operator/operations.md:609-660)"
 milestone = "G0"
 
 [[feature]]
@@ -1077,7 +1077,7 @@ backend = "launcher"
 rpc = ["health:/readyz"]
 qt_uses = "none"
 stock_node = "works"
-linux_note = "the window stays until the launcher reports every child exited; rbitcoin's phase is 'stopping' meanwhile (rbitcoin:docs/operator/operations.md:580)"
+linux_note = "the window stays until the launcher reports every child exited; rbitcoin's phase is 'stopping' meanwhile (rbitcoin:docs/operator/operations.md:587)"
 milestone = "G0"
 
 [[feature]]
@@ -1122,7 +1122,7 @@ backend = "rpc"
 rpc = ["getblockchaininfo"]
 qt_uses = "none"
 stock_node = "works"
-linux_note = "rbitcoin also runs testnet5 (rbitcoin:crates/rbitcoin-node/src/config.rs:2140), which Qt has no style for; it takes a style of its own"
+linux_note = "rbitcoin also runs testnet5 (rbitcoin:crates/rbitcoin-node/src/config.rs:2155), which Qt has no style for; it takes a style of its own"
 milestone = "G0"
 
 [[feature]]
@@ -1287,7 +1287,7 @@ backend = "launcher"
 rpc = []
 qt_uses = "Node::updateRwSetting, Node::getPersistentSetting"
 stock_node = "degraded"
-stock_node_note = "maps to prune_seqsigwit: witness older than 288 blocks only, no size (rbitcoin:docs/operator/operations.md:97); one-way on a pruned datadir (rbitcoin:crates/rbitcoin-query/src/lib.rs:1413-1416). GB field disabled with the reason; checkbox disabled once pruned"
+stock_node_note = "maps to prune_seqsigwit: witness older than 288 blocks only, no size (rbitcoin:docs/operator/operations.md:97); one-way on a pruned datadir (rbitcoin:crates/rbitcoin-query/src/lib.rs:1446-1449). GB field disabled with the reason; checkbox disabled once pruned"
 milestone = "G0"
 
 [[feature]]
@@ -1299,7 +1299,7 @@ backend = "launcher"
 rpc = []
 qt_uses = "Node::updateRwSetting"
 stock_node = "unavailable"
-stock_node_note = "no cache-size key among the node's conf keys (rbitcoin:crates/rbitcoin-node/src/config.rs:1477-2148); shown disabled: 'rbitcoin has no database cache setting'"
+stock_node_note = "no cache-size key among the node's conf keys (rbitcoin:crates/rbitcoin-node/src/config.rs:1480-2163); shown disabled: 'rbitcoin has no database cache setting'"
 milestone = "G0"
 
 [[feature]]
@@ -1311,7 +1311,7 @@ backend = "launcher"
 rpc = []
 qt_uses = "Node::updateRwSetting"
 stock_node = "unavailable"
-stock_node_note = "no script-thread key (rbitcoin:crates/rbitcoin-node/src/config.rs:1477-2148); upstream's own Core shim ignores -par (rbitcoin:scripts/core-functional/bitcoind:177-179). Shown disabled with the reason"
+stock_node_note = "no script-thread key (rbitcoin:crates/rbitcoin-node/src/config.rs:1480-2163); upstream's own Core shim ignores -par (rbitcoin:scripts/core-functional/bitcoind:177-179). Shown disabled with the reason"
 milestone = "G0"
 
 [[feature]]
@@ -1403,7 +1403,7 @@ backend = "launcher"
 rpc = []
 qt_uses = "Node::mapPort, Node::updateRwSetting"
 stock_node = "unavailable"
-stock_node_note = "no port-mapping key (rbitcoin:crates/rbitcoin-node/src/config.rs:1477-2148); the upstream shim ignores -natpmp/-upnp (rbitcoin:scripts/core-functional/bitcoind:218-219). Shown disabled with the reason"
+stock_node_note = "no port-mapping key (rbitcoin:crates/rbitcoin-node/src/config.rs:1480-2163); the upstream shim ignores -natpmp/-upnp (rbitcoin:scripts/core-functional/bitcoind:218-219). Shown disabled with the reason"
 milestone = "G0"
 
 [[feature]]
@@ -2712,7 +2712,7 @@ backend = "rpc"
 rpc = ["getblockchaininfo", "health:/readyz"]
 qt_uses = "Node::isInitialBlockDownload"
 stock_node = "degraded"
-stock_node_note = "initialblockdownload means relay-inhibited on rbitcoin, not 'still catching up' (rbitcoin:docs/rpc.md:167); the warning follows /readyz instead (rbitcoin:docs/operator/operations.md:571-586)"
+stock_node_note = "initialblockdownload means relay-inhibited on rbitcoin, not 'still catching up' (rbitcoin:docs/rpc.md:167); the warning follows /readyz instead (rbitcoin:docs/operator/operations.md:578-593)"
 milestone = "G1"
 
 [[feature]]
@@ -2838,7 +2838,7 @@ backend = "gui-local"
 rpc = []
 qt_uses = "Node::getDustRelayFee"
 stock_node = "works"
-linux_note = "no RPC exposes the dust relay fee; the GUI uses Core's default 3000 sat/kvB. rbitcoin does not enforce dust (rbitcoin:docs/operator/operations.md:718), so the GUI and walletd apply Core's rule"
+linux_note = "no RPC exposes the dust relay fee; the GUI uses Core's default 3000 sat/kvB. rbitcoin does not enforce dust (rbitcoin:docs/operator/operations.md:726), so the GUI and walletd apply Core's rule"
 milestone = "G1"
 
 [[feature]]
@@ -2918,7 +2918,7 @@ backend = "rpc"
 rpc = ["estimatesmartfee"]
 qt_uses = "Wallet::getMinimumFee"
 stock_node = "works"
-linux_note = "shown when estimatesmartfee returns {errors, blocks} (rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:1430-1440)"
+linux_note = "shown when estimatesmartfee returns {errors, blocks} (rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:1245-1255)"
 milestone = "G1"
 
 [[feature]]
@@ -2930,7 +2930,7 @@ backend = "rpc"
 rpc = ["walletcreatefundedpsbt", "send"]
 qt_uses = "Wallet::createTransaction"
 stock_node = "works"
-linux_note = "the field's minimum is the wallet's required fee, max(mintxfee, relay fee) (core:src/qt/sendcoinsdialog.cpp:183-188, core:src/wallet/fees.cpp:28-30); with Core's default mintxfee of 1000 sat/kvB (core:src/wallet/wallet.h:110) that is 1 sat/vB, above rbitcoin's 0.1 sat/vB relay floor (rbitcoin:docs/operator/operations.md:717)"
+linux_note = "the field's minimum is the wallet's required fee, max(mintxfee, relay fee) (core:src/qt/sendcoinsdialog.cpp:183-188, core:src/wallet/fees.cpp:28-30); with Core's default mintxfee of 1000 sat/kvB (core:src/wallet/wallet.h:110) that is 1 sat/vB, above rbitcoin's 0.1 sat/vB relay floor (rbitcoin:docs/operator/operations.md:725)"
 milestone = "G1"
 
 [[feature]]
@@ -2942,7 +2942,7 @@ backend = "gui-local"
 rpc = []
 qt_uses = "none"
 stock_node = "works"
-linux_note = "rbitcoin validates estimate_mode and ignores it (rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:1389-1410), and replaces by feerate (full RBF, rbitcoin:docs/operator/operations.md:720)"
+linux_note = "rbitcoin validates estimate_mode and ignores it (rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:1204-1225), and replaces by feerate (full RBF, rbitcoin:docs/operator/operations.md:728)"
 milestone = "G1"
 
 [[feature]]
@@ -3590,7 +3590,7 @@ backend = "rpc"
 rpc = ["psbtbumpfee", "bumpfee", "rbw_gettxdetails"]
 qt_uses = "Wallet::transactionCanBeBumped, Wallet::createBumpTransaction, Wallet::commitBumpTransaction"
 stock_node = "works"
-linux_note = "preview from psbtbumpfee (origfee, fee), commit with bumpfee at the previewed fee_rate; rbitcoin replaces by feerate with full RBF (rbitcoin:docs/operator/operations.md:720)"
+linux_note = "preview from psbtbumpfee (origfee, fee), commit with bumpfee at the previewed fee_rate; rbitcoin replaces by feerate with full RBF (rbitcoin:docs/operator/operations.md:728)"
 milestone = "G2"
 
 [[feature]]

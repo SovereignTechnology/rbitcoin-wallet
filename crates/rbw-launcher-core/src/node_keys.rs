@@ -9,8 +9,8 @@
 
 /// The data of each supported release: the generated key list and the hand-kept overlay.
 const RELEASES: [(&str, &str); 1] = [(
-    include_str!("../../../conformance/data/rbitcoin-0e2d21f19/conf-keys.txt"),
-    include_str!("../../../conformance/data/rbitcoin-0e2d21f19/launcher-keys.txt"),
+    include_str!("../../../conformance/data/rbitcoin-9de2ab150/conf-keys.txt"),
+    include_str!("../../../conformance/data/rbitcoin-9de2ab150/launcher-keys.txt"),
 )];
 
 /// What `<node> --version` prints before the version (`rbitcoin:crates/rbitcoin-node/src/cli.rs:97-98`).
@@ -19,7 +19,7 @@ const VERSION_PREFIX: &[u8] = b"rbitcoin-node ";
 /// What a value the launcher writes under a key must be (the overlay's second column; LA-061).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyType {
-    /// `0` or `1` (the node's `parse_conf_bool`, `rbitcoin:crates/rbitcoin-node/src/config.rs:2211-2218`).
+    /// `0` or `1` (the node's `parse_conf_bool`, `rbitcoin:crates/rbitcoin-node/src/config.rs:2236-2243`).
     Bool,
     /// A decimal integer that fits `i64`.
     Int,
@@ -33,15 +33,15 @@ pub enum KeyType {
     /// (LA-072).
     SocketAddr,
     /// An IP address with a port that the node connects to: a proxy, the Tor control port
-    /// (`parse_required_socket`, `rbitcoin:crates/rbitcoin-node/src/config.rs:2165-2171`).
+    /// (`parse_required_socket`, `rbitcoin:crates/rbitcoin-node/src/config.rs:2180-2186`).
     Endpoint,
     /// A value of `listen`: `0`, or an IP address with a port, which `=onion` may follow
-    /// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1505-1521`).
+    /// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1508-1524`).
     Listen,
     /// A value of `net_permission_bind`: an IP address with a port, which permissions and `@` may
-    /// precede (`rbitcoin:crates/rbitcoin-net/src/net_permissions.rs:274-304`).
+    /// precede (`rbitcoin:crates/rbitcoin-net/src/net_permissions.rs:284-314`).
     PermissionBind,
-    /// One of the node's network names (`rbitcoin:crates/rbitcoin-primitives/src/lib.rs:249-261`).
+    /// One of the node's network names (`rbitcoin:crates/rbitcoin-primitives/src/lib.rs:258-270`).
     Network,
 }
 
@@ -175,8 +175,8 @@ impl NodeKeyTable {
     }
 
     /// Every conf key the release knows, sorted: the strings of the top-level arms of `apply_kv`
-    /// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1477-2145`). Any other key in its conf file is fatal
-    /// to it (`:1462-1467`).
+    /// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1480-2160`). Any other key in its conf file is fatal
+    /// to it (`:1465-1470`).
     pub fn keys(&self) -> &[&'static str] {
         &self.keys
     }
@@ -217,10 +217,10 @@ mod tests {
     fn the_version_line_is_read_strictly() {
         // rbitcoin:crates/rbitcoin-node/src/cli.rs:97-98
         assert_eq!(
-            parse_version_line(b"rbitcoin-node 0.9.99\n"),
-            Some("0.9.99")
+            parse_version_line(b"rbitcoin-node 0.10.3\n"),
+            Some("0.10.3")
         );
-        assert_eq!(parse_version_line(b"rbitcoin-node 0.9.99"), Some("0.9.99"));
+        assert_eq!(parse_version_line(b"rbitcoin-node 0.10.3"), Some("0.10.3"));
         assert_eq!(
             parse_version_line(b"rbitcoin-node 1.0.0-rc.1+build5\n"),
             Some("1.0.0-rc.1+build5")
@@ -230,13 +230,13 @@ mod tests {
             b"\n",
             b"rbitcoin-node \n",
             b"rbitcoin-node\n",
-            b"rbitcoin 0.9.99\n",
+            b"rbitcoin 0.10.3\n",
             b"Bitcoin Core daemon version v32.1.0 bitcoind\n",
-            b"rbitcoin-node 0.9.99\n\n",
-            b"rbitcoin-node 0.9.99\nmore\n",
-            b"rbitcoin-node 0.9.99 (abc)\n",
-            b"rbitcoin-node 0.9.99\r\n",
-            b" rbitcoin-node 0.9.99\n",
+            b"rbitcoin-node 0.10.3\n\n",
+            b"rbitcoin-node 0.10.3\nmore\n",
+            b"rbitcoin-node 0.10.3 (abc)\n",
+            b"rbitcoin-node 0.10.3\r\n",
+            b" rbitcoin-node 0.10.3\n",
             b"rbitcoin-node 0.9.\xff\n",
             b"rbitcoin-node 000000000000000000000000000000000\n",
         ] {
@@ -248,13 +248,13 @@ mod tests {
     fn the_pinned_release_is_the_one_supported() {
         let tables = NodeKeyTable::all();
         assert_eq!(tables.len(), 1);
-        let table = NodeKeyTable::for_version("0.9.99").unwrap();
+        let table = NodeKeyTable::for_version("0.10.3").unwrap();
         assert_eq!(table, tables[0]);
-        assert_eq!(table.commit(), "0e2d21f191983b5c195d7aa3d8152b913fc65b7c");
-        // spec/07-launcher.md section 4.1: 116 distinct key strings.
-        assert_eq!(table.keys().len(), 116);
+        assert_eq!(table.commit(), "9de2ab1509bf7dd53b3833e6b7c4becbe8f671ba");
+        // spec/07-launcher.md section 4.1: 117 distinct key strings.
+        assert_eq!(table.keys().len(), 117);
         assert!(table.keys().is_sorted());
-        for other in ["0.9.98", "0.0.0-fake", "", "0.9.99 "] {
+        for other in ["0.9.99", "0.10.4", "0.0.0-fake", "", "0.10.3 "] {
             assert_eq!(NodeKeyTable::for_version(other), None, "{other:?}");
         }
     }
@@ -264,7 +264,7 @@ mod tests {
     /// node key of some row.
     #[test]
     fn every_key_the_launcher_can_emit_is_in_the_table() {
-        let table = NodeKeyTable::for_version("0.9.99").unwrap();
+        let table = NodeKeyTable::for_version("0.10.3").unwrap();
         let mut emitted: Vec<&str> = LAUNCHER_KEYS.to_vec();
         for row in option_table() {
             if let Some(mapping) = row.mapping
@@ -290,7 +290,7 @@ mod tests {
     }
 
     /// Two mappings have no node key. `-peerblockfilters`: a node with the filter index serves the filters
-    /// (`rbitcoin:crates/rbitcoin-node/src/run.rs:1185-1210`). `-dustrelayfee`: the node has no such rate.
+    /// (`rbitcoin:crates/rbitcoin-node/src/run.rs:1252-1277`). `-dustrelayfee`: the node has no such rate.
     #[test]
     fn every_mapping_names_a_key_of_the_node_but_two() {
         let keyless: Vec<&str> = option_table()

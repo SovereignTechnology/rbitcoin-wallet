@@ -23,7 +23,7 @@ pub enum Credential {
     /// that nothing in it can leave the header line.
     TokenFile(PathBuf),
     /// A Core-format cookie file, `username:password`, as `Authorization: Basic`. The node takes one on
-    /// TCP when it was started with a cookie file (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1702-1716`)
+    /// TCP when it was started with a cookie file (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1712-1726`)
     /// and refuses a file that ends with a line ending or lacks either half
     /// (`rbitcoin:crates/rbitcoin-rpc/src/auth.rs:144-158`); this link holds the file to the same rule and
     /// sends its bytes as they are.

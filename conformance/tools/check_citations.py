@@ -18,6 +18,8 @@ import re
 import subprocess
 import sys
 
+import node_pin
+
 CITE = re.compile(r"\b(core|rbitcoin|crate|jm|jmng|btcd|cpython):([^\s`:,;)\"'\]]+)(?::(\d+)(?:-(\d+))?)?")
 SHORT = re.compile(r"`:(\d+)(?:-(\d+))?`")
 TOKEN = re.compile(CITE.pattern + "|" + SHORT.pattern)
@@ -86,7 +88,7 @@ def main():
     ap.add_argument("--spec", default=os.path.join(here, "..", "..", "spec"))
     ap.add_argument("--core", default=os.path.expanduser("~/Projects/bitcoin-core-v32.1"))
     ap.add_argument("--rbitcoin", default=os.path.expanduser("~/Projects/rbitcoin"))
-    ap.add_argument("--rbitcoin-ref", default="0e2d21f19")
+    ap.add_argument("--rbitcoin-ref", default=node_pin.SHORT)
     ap.add_argument("--jm", default=os.path.expanduser("~/Projects/joinmarket-clientserver-0.9.12"))
     ap.add_argument("--jmng", default=os.path.expanduser("~/Projects/joinmarket-ng/jmwallet/src/jmwallet/backends"))
     ap.add_argument("--btcd", default=os.path.expanduser(

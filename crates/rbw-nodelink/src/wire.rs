@@ -122,7 +122,7 @@ impl Request {
 
     /// Appends the request object: version 2, as the node's own clients send (`spec/01` TR-082). A version
     /// 2 reply is HTTP 200 whatever the call came to
-    /// (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1161-1175`).
+    /// (`rbitcoin:crates/rbitcoin-rpc/src/server.rs:1171-1185`).
     fn write_into(&self, id: u64, out: &mut Vec<u8>) {
         out.extend_from_slice(b"{\"jsonrpc\":\"2.0\",\"id\":");
         out.extend_from_slice(id.to_string().as_bytes());

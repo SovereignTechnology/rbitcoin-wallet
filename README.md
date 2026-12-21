@@ -46,7 +46,7 @@ stock, unpatched node and supplies what software written for `bitcoind`'s wallet
 | What | Pin |
 |---|---|
 | Bitcoin Core (reference dialect, test oracle) | v32.1, commit `f0de87f040621468b956f01f526a43a010310501`; release tarball sha256 in `conformance/probes/core-32.1/probe.py` |
-| rbitcoin (facts cited in the spec) | upstream `master` at `0e2d21f19` (2026-11-25) |
+| rbitcoin (facts cited in the spec) | release v0.10.3, commit `9de2ab150` (2026-12-15) |
 
 ## Layout
 
