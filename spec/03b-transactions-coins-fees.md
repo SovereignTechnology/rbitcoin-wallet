@@ -575,18 +575,19 @@ target is `estimatesmartfee 1008 economical` on rbitcoin. Verified by: `test/fun
 refused at start, as Core refuses an unknown option. Verified by: `probe:paytxfee-refused`.
 
 **WT-507** MUST. Every feerate the **node** reports is capped at `-rbwmaxfeerate` (default 0.01 BTC/kvB = 1000 sat/vB;
-`07-launcher.md` §2.4). The cap applies to `estimatesmartfee`, `getmempoolinfo`'s `mempoolminfee`, `relayminfee`
-(`getnetworkinfo`), `incrementalrelayfee`, `dustrelayfee` and the fee used as the `-maxtxfee` comparison floor. A node
-that reports more is capped at the ceiling, the wallet logs a warning naming the option and the reported rate, and
+`07-launcher.md` §2.4). The cap applies to `estimatesmartfee`, `getmempoolinfo`'s `mempoolminfee` and `minrelaytxfee` (the relay
+minimum, §4), the incremental relay fee and the fee used as the `-maxtxfee` comparison floor. A node that reports more is capped at the ceiling, the wallet logs a warning naming the option and the reported rate, and
 the capped value is used. The cap does not apply to a feerate the user set explicitly (`-mintxfee`, a `fee_rate` in
 `send`'s options, `settxfee`-style explicit rates), which is bounded only by `-maxtxfee`. Rationale: the node is
 trusted for chain validity, not for what the user should pay; a compromised or broken estimator must not be able to
-make the wallet sign transactions that overpay. Core has no such cap; this is an rbw addition. Verified by:
-`differential` fee cases with a node that reports an inflated `estimatesmartfee`; a unit test per capped source, each
-with a node that reports 2 BTC/kvB: `an_estimate_is_capped`, `the_mempool_minimum_is_capped`,
+make the wallet sign transactions that overpay. Core has no such cap; this is an rbw addition. The dust rate is not the node's: the operator sets it, as the
+launcher's `-dustrelayfee` (WT-470). It is capped where it enters the discard rate, and the dust checks use it as set;
+they can only refuse a transaction, never raise its fee. Verified by: a unit test per capped source, each with a node
+that reports 2 BTC/kvB: `an_estimate_is_capped`, `the_mempool_minimum_is_capped`,
 `the_relay_minimum_is_capped`, `the_dust_rate_is_capped` and `the_floor_of_maxtxfee_is_capped` in
 `crates/rbw-wallet/src/tests/node_rates.rs`, and for the incremental relay fee `floors_of_a_bump_are_capped` in
-`crates/rbw-wallet/src/tests/bump_rpc.rs`; the rates the user sets, by `rates_the_user_set_are_not_capped`.
+`crates/rbw-wallet/src/tests/bump_rpc.rs`; the rates the user sets, by `rates_the_user_set_are_not_capped`. Not built (2026-12-20): `differential` fee cases with
+a node that reports an inflated `estimatesmartfee`.
 
 ## 6. Fee bumping
 

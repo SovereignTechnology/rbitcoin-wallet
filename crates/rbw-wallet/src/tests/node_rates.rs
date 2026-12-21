@@ -147,7 +147,7 @@ fn the_dust_rate_is_capped() {
     chain.policy(|policy| policy.dust_fee = INFLATED);
     let env = environment(&chain, &lines, WalletArgs::default());
     assert_eq!(discard_rate(&env).unwrap().sat_per_kvb(), CEILING);
-    assert_eq!(warned(&lines, "relaydustfee"), 1);
+    assert_eq!(warned(&lines, "dustrelayfee"), 1);
 }
 
 /// A rate the user set is the user's: `-mintxfee`, `-fallbackfee` and a `fee_rate` are bounded by `-maxtxfee` only.

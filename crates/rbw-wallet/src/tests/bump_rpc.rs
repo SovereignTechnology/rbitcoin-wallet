@@ -869,7 +869,7 @@ fn floors_of_a_bump_are_capped() {
     let new = sent(&fixture, &st(&bumped, "txid"));
     assert_eq!(satoshis(&bumped, "fee"), fee_at(&new, 60_000));
     assert!(warned("mempoolminfee") > 0);
-    assert!(warned("relayincrementalfee") > 0);
+    assert!(warned("incrementalrelayfee") > 0);
 
     // Without a rate: the old rate, one satoshi for what was rounded, and the capped increment, which is more than
     // the wallet's 5 sat/vB and than the capped mempool minimum.
