@@ -651,6 +651,11 @@ impl<C: WalletChain + Send + Sync + 'static> Chain for Node<C> {
         Ok(out)
     }
 
+    /// `getrawtransaction`, in batches; the link checks the txid of each answer.
+    fn find_transactions(&self, txids: &[Txid]) -> Result<Vec<Option<Transaction>>, ChainError> {
+        self.transactions(txids)
+    }
+
     fn guess_verification_progress(&self, block: &BlockHash) -> Result<f64, ChainError> {
         let height = self.header(block)?.and_then(|header| header.height);
         let state = self.state()?;

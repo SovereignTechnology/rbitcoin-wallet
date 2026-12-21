@@ -307,8 +307,13 @@ Verified by: `test/functional/wallet_spend_unconfirmed.py`, `test/functional/wal
 **WT-411** MUST. Preselected inputs: not found is "Not found pre-selected input %s", unsolvable is "Not solvable
 pre-selected input %s", TRUC mismatches use Core's two texts (core:src/wallet/spend.cpp:265-314). An input that is
 not ours is external and is looked up through the node (`findCoins`, 04a) with failure "Unable to find UTXO for
-external input" (core:src/wallet/spend.cpp:1496-1548, text at 1525). Verified by:
-`test/functional/wallet_fundrawtransaction.py`, `test/functional/wallet_send.py`.
+external input" (core:src/wallet/spend.cpp:1496-1548, text at 1525). The node says only whether it is unspent: its
+value and script are the wallet's record of the output, or else the output of the transaction that made it, fetched
+by its txid and checked against it, as for a bump (WT-608), where Core takes the node's. An external input whose
+transaction the node does not give (withheld, or pruned) is not found, with the same text. Verified by:
+`test/functional/wallet_fundrawtransaction.py`, `test/functional/wallet_send.py`, and
+`an_external_input_the_node_misstates` in `crates/rbw-wallet/src/tests/fund_rpc.rs` (a bitcoin more or less: the fee
+reported is the fee paid; withheld: not found).
 
 ### 4.3 Selection
 
@@ -641,15 +646,31 @@ errors}` with fees in BTC. Verified by: `test/functional/wallet_bumpfee.py`.
 then runs `MarkReplaced` (core:src/wallet/feebumper.cpp:352-381). Verified by: `test/functional/wallet_bumpfee.py`.
 
 **WT-608** MUST. The value and script of every input come from the wallet's record of that output, when the
-wallet has one; never from the node. Whether an input is *spent* comes from the node, always, because the node
-holds the UTXO set: the bump asks `gettxout` for every input, and a coin the node does not have refuses with
-"%s:%u is already spent" (WT-604), before any fee is computed. Only an input the wallet has no record of (a foreign
-input of a bumped transaction) is valued by the node, and such a bump is bounded by -maxtxfee. Core takes values
-from the node (`core:src/wallet/feebumper.cpp:160-330` via `Chain::findCoins`); rbw does not, because a node that
-overstates an input value inflates `old_fee`, the estimated rate and the replacement's fee without bound.
-Verified by: `values_of_inputs_are_the_wallets` in `crates/rbw-wallet/src/tests/bump_rpc.rs` (the fake node reports
-a coin of the wallet's with a bitcoin more and another script; `origfee`, the bump fee and the PSBT's input stay the
-record's), and `descendants` there (a coin the node does not have is "already spent").
+wallet has one, and else from the transaction that made the output, fetched by its txid (`find_transactions`, `04a`
+section 1) and checked against it, which commits to them. They never come from the node's word. Whether an input is
+*spent* comes from the node, always, because the node holds the UTXO set: the bump asks `gettxout` for every input,
+and a coin the node does not have refuses with "%s:%u is already spent" (WT-604), before any fee is computed. Core
+takes values from the node (`core:src/wallet/feebumper.cpp:160-330` via `Chain::findCoins`); rbw does not, because a
+node that overstates an input inflates `old_fee`, the estimated rate and the replacement's fee, and one that
+understates an input the wallet has no record of makes the replacement pay the understatement as fee beyond the fee it
+reports and beyond -maxtxfee, which judges only the reported fee. A foreign input reaches the fee only in
+`psbtbumpfee`: `bumpfee` refuses a transaction whose inputs are not all the wallet's ("Transaction contains inputs that
+don't belong to this wallet", `core:src/wallet/feebumper.cpp:48-55`; `require_mine` is `!want_psbt`,
+`core:src/wallet/rpc/spend.cpp:1118`), once the coins have been looked up, and so does rbw. When the node does not give
+the transaction that made a foreign input (withheld, or pruned), or gives one with another txid, the bump is refused
+after those checks with `-4` "Unable to create transaction. Not found pre-selected input COutPoint(%s, %u)": the
+refusal Core's `CreateTransaction` gives a preselected input that is neither the wallet's nor given
+(`core:src/wallet/spend.cpp:294`), which the bump makes an RPC_WALLET_ERROR (`core:src/wallet/feebumper.cpp:316-319`).
+The PSBT of `psbtbumpfee` is filled from the wallet alone, as Core fills it (`core:src/wallet/rpc/spend.cpp:1154-1156`;
+`CWallet::FillPSBT`, `core:src/wallet/wallet.cpp:2228-2273`): a foreign input whose transaction is not the wallet's
+carries neither `witness_utxo` nor `non_witness_utxo`. Verified by:
+`values_of_inputs_are_the_wallets` in `crates/rbw-wallet/src/tests/bump_rpc.rs` (the fake node reports a coin of the
+wallet's with a bitcoin more and another script; `origfee`, the bump fee and the PSBT's input stay the record's),
+`descendants` there (a coin the node does not have is "already spent"), `a_foreign_input_the_node_understates` there
+(40,000 satoshis less with -maxtxfee at 10,000 satoshis: `origfee` is the 1,000 paid, the replacement pays the fee it
+reports, under the cap, and the PSBT carries nothing for the foreign input), `a_foreign_input_the_node_overstates` there (50,000 and 5,000 satoshis more: `bumpfee`
+refuses; `psbtbumpfee` gives what an honest node gets) and `a_foreign_input_whose_transaction_is_withheld` there (the
+node withholds the transaction, or gives another for its txid: refused).
 
 **WT-609** MUST. The maximum-fee check (`-maxtxfee`, `check_result`) runs before the transaction is signed; a
 transaction the wallet refuses to commit is never signed. Verified by: `nothing_above_maxtxfee_is_signed` in

@@ -153,7 +153,7 @@ fn output_type(kind: TxoutType, from_p2sh: bool) -> OutputType {
 }
 
 /// `COutPoint::ToString` (`core:src/primitives/transaction.cpp:21-24`).
-fn outpoint_text(outpoint: &OutPoint) -> String {
+pub(crate) fn outpoint_text(outpoint: &OutPoint) -> String {
     let txid: String = outpoint.txid.to_string().chars().take(10).collect();
     format!("COutPoint({txid}, {})", outpoint.index)
 }

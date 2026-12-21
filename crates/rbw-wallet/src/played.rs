@@ -58,6 +58,8 @@ struct Inner {
     policy: Policy,
     /// What `find_coins` says of these coins while they are there, instead of the outputs: a node that lies.
     misreported: BTreeMap<OutPoint, TxOut>,
+    /// What `find_transactions` gives for these txids instead of the transactions: nothing, or another one.
+    answers: BTreeMap<Txid, Option<Transaction>>,
 }
 
 /// What the node is told, and what it expects.
@@ -163,22 +165,41 @@ impl PlayedChain {
         Ok(self.lock())
     }
 
-    /// There are block filters.
+    /// There are block filters. As BIP158's, each holds the scripts its block pays and those of the outputs it spends,
+    /// leaving out an empty one.
     pub(crate) fn with_filters(&self) {
         let mut inner = self.lock();
-        let map = inner
-            .blocks
-            .values()
-            .map(|block| {
-                let scripts = block
-                    .txs
-                    .iter()
-                    .flat_map(|tx| &tx.outputs)
-                    .map(|out| out.script_pub_key.as_bytes().to_vec())
-                    .collect();
-                (block.hash, scripts)
-            })
-            .collect();
+        let map = {
+            let blocks = &inner.blocks;
+            let outputs: BTreeMap<OutPoint, &TxOut> = blocks
+                .values()
+                .flat_map(|block| block.txs.iter())
+                .flat_map(|tx| {
+                    let txid = tx.txid();
+                    (0u32..)
+                        .zip(&tx.outputs)
+                        .map(move |(index, out)| (OutPoint { txid, index }, out))
+                })
+                .collect();
+            blocks
+                .values()
+                .map(|block| {
+                    let paid = block.txs.iter().flat_map(|tx| &tx.outputs);
+                    let spent = block
+                        .txs
+                        .iter()
+                        .filter(|tx| !tx.is_coin_base())
+                        .flat_map(|tx| &tx.inputs)
+                        .filter_map(|input| outputs.get(&input.prevout).copied());
+                    let scripts = paid
+                        .chain(spent)
+                        .map(|out| out.script_pub_key.as_bytes().to_vec())
+                        .filter(|script| !script.is_empty())
+                        .collect();
+                    (block.hash, scripts)
+                })
+                .collect()
+        };
         inner.filters = Some(map);
     }
 
@@ -223,6 +244,16 @@ impl PlayedChain {
     /// From now on the node says that the coin is this output, value and script, as long as it has the coin.
     pub(crate) fn misreport(&self, coin: OutPoint, output: TxOut) {
         self.lock().misreported.insert(coin, output);
+    }
+
+    /// From now on the node does not give this transaction, as when it keeps it back or has pruned it.
+    pub(crate) fn withhold(&self, txid: Txid) {
+        self.lock().answers.insert(txid, None);
+    }
+
+    /// From now on the node gives another transaction when asked for this one.
+    pub(crate) fn substitute(&self, txid: Txid, other: Transaction) {
+        self.lock().answers.insert(txid, Some(other));
     }
 
     /// Changes what the node is told and expects.
@@ -748,6 +779,24 @@ impl Chain for PlayedChain {
                     height: u32::try_from(*height).ok()?,
                     coinbase: tx.is_coin_base(),
                 })
+            })
+            .collect())
+    }
+
+    fn find_transactions(&self, txids: &[Txid]) -> Result<Vec<Option<Transaction>>, ChainError> {
+        let inner = self.ask()?;
+        let known: BTreeMap<Txid, &Transaction> = inner
+            .active
+            .iter()
+            .flat_map(|hash| inner.blocks[hash].txs.iter())
+            .chain(&inner.mempool)
+            .map(|tx| (tx.txid(), tx))
+            .collect();
+        Ok(txids
+            .iter()
+            .map(|txid| match inner.answers.get(txid) {
+                Some(answer) => answer.clone(),
+                None => known.get(txid).map(|tx| (*tx).clone()),
             })
             .collect())
     }

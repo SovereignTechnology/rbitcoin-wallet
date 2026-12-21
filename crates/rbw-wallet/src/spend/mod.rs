@@ -16,6 +16,7 @@ use rbw_coinselect::{FastRandomContext, SelectionError, Violation};
 use rbw_spkm::SpkmError;
 use rbw_walletdb::sqlite::BatchError;
 
+pub(crate) use coins::outpoint_text;
 pub use coins::{
     CoinFilterParams, CoinsResult, available_coins, fetch_selected_inputs,
     find_non_change_parent_output, list_coins,

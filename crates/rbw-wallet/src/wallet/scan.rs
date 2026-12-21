@@ -5,13 +5,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use rbw_keys::Script;
+use rbw_keys::{OutPoint, Script};
 use rbw_spkm::{DescriptorScriptPubKeyMan, ScriptPubKeyMan};
 use rbw_walletdb::records::DescriptorId;
 use rbw_walletdb::wallet_tx::BlockHash;
 
 use super::{Shared, State, Storage, Wallet};
-use crate::chain::TIMESTAMP_WINDOW;
+use crate::chain::{Chain, TIMESTAMP_WINDOW, outputs_of};
 use crate::error::WalletError;
 use crate::transaction::SyncTxState;
 
@@ -209,9 +209,12 @@ fn spot_check_sample(skipped: usize, host: &dyn crate::chain::Host) -> BTreeSet<
 /// `FastWalletRescanFilter` (`core:src/wallet/wallet.cpp:318-371`): the scripts of the wallet, for the filters of blocks.
 struct FastRescanFilter {
     last_range_ends: BTreeMap<DescriptorId, i32>,
+    /// What the filters are asked about: the scripts of the wallet's managers, as Core's, and those of the outputs that
+    /// its transactions that are not confirmed spend (`spec/04` CS-042 rule 4).
     scripts: BTreeSet<Vec<u8>>,
-    /// Ours, for the spot check (`spec/04` CS-042 rule 5): how many times the set has grown, and the count at which
-    /// each script joined it. A block the filters skipped was asked about the scripts of its own time only.
+    /// Ours, for the spot check (`spec/04` CS-042 rule 5): how many times the managers' scripts have grown, and the
+    /// count at which each of them joined. A block the filters skipped was asked about the scripts of its own time
+    /// only. The spent outputs' scripts are not among them: the spot check judges by the wallet's scripts.
     grown: u32,
     joined: BTreeMap<Vec<u8>, u32>,
 }
@@ -239,13 +242,18 @@ impl FastRescanFilter {
         self.grown = self.grown.saturating_add(1);
         for script in scripts {
             let bytes = script.as_bytes().to_vec();
-            if self.scripts.insert(bytes.clone()) {
-                self.joined.insert(bytes, self.grown);
-            }
+            // A spent output's script may be in the question already; it joins the wallet's scripts now all the same.
+            self.joined.entry(bytes.clone()).or_insert(self.grown);
+            self.scripts.insert(bytes);
         }
     }
 
-    /// Whether the set held `script` when it had grown `grown` times.
+    /// The scripts of outputs that the wallet's transactions spend (rule 4). The set does not grow for the spot check.
+    fn add_spent(&mut self, scripts: BTreeSet<Vec<u8>>) {
+        self.scripts.extend(scripts);
+    }
+
+    /// Whether the wallet's scripts held `script` when they had grown `grown` times.
     fn held(&self, script: &Script, grown: u32) -> bool {
         self.joined
             .get(script.as_bytes())
@@ -266,6 +274,52 @@ impl FastRescanFilter {
             }
         }
     }
+}
+
+/// The scripts of the outputs that the wallet's transactions that are not confirmed spend (`spec/04` CS-042 rule 4). A
+/// block that spends one of those outputs again conflicts with the transaction, and BIP158 puts the script of every
+/// output a block spends in its filter, so the block matches even when the output was never the wallet's.
+///
+/// The wallet's record gives an output whose transaction it has. For the others the node gives the transactions that
+/// made them, each once, in one request; an answer that is not the transaction asked for is not taken. The node cannot
+/// give another script for an output, since the script is part of the transaction its txid names; it can only keep the
+/// transaction back, or have pruned it. Then a block that spends the output again is not matched, and the transaction
+/// stays inactive where a full scan marks it conflicted, as with Core's fast rescan.
+///
+/// Taken once, when the scan starts: a transaction the wallet takes in later is in a block of this scan, or comes from
+/// the mempool, and the mempool holds nothing that the active chain spends again.
+fn spent_scripts(
+    wallet: &mut Access<'_>,
+    chain: &dyn Chain,
+) -> Result<BTreeSet<Vec<u8>>, WalletError> {
+    let (mut scripts, unknown) = wallet.with(|_, state| {
+        let mut scripts = BTreeSet::new();
+        let mut unknown = BTreeSet::new();
+        let pending = state
+            .txs
+            .values()
+            .filter(|wtx| !wtx.is_confirmed() && !wtx.is_coin_base());
+        for wtx in pending {
+            for input in &wtx.tx().inputs {
+                match state.output(&input.prevout) {
+                    Some(out) => {
+                        scripts.insert(out.script_pub_key.as_bytes().to_vec());
+                    }
+                    None => {
+                        unknown.insert(input.prevout);
+                    }
+                }
+            }
+        }
+        (scripts, unknown)
+    });
+    let unknown: Vec<OutPoint> = unknown.into_iter().collect();
+    for out in outputs_of(chain, &unknown)?.into_iter().flatten() {
+        scripts.insert(out.script_pub_key.as_bytes().to_vec());
+    }
+    // BIP158 leaves an empty script out of every filter.
+    scripts.retain(|script| !script.is_empty());
+    Ok(scripts)
 }
 
 /// `RescanFromTime` (`core:src/wallet/wallet.cpp:1857-1877`): the time from which on everything was scanned.
@@ -339,7 +393,9 @@ pub fn scan_for_wallet_transactions(
 
     let mut filter = if chain.has_block_filter_index()? {
         let managers = wallet.with(|_, state| state.all_script_pub_key_mans());
-        Some(FastRescanFilter::new(&managers))
+        let mut filter = FastRescanFilter::new(&managers);
+        filter.add_spent(spent_scripts(wallet, chain.as_ref())?);
+        Some(filter)
     } else {
         None
     };

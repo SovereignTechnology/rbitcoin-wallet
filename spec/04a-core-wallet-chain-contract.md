@@ -41,6 +41,7 @@ itself.
 | `findAncestorByHash` (161) | core:src/wallet/rpc/backup.cpp:73 | header walk | CC-102 |
 | `findCommonAncestor` (167) | core:src/wallet/rpc/transactions.cpp:627 | header walk | CC-102 |
 | `findCoins` (176) | core:src/wallet/spend.cpp:1518; core:src/wallet/feebumper.cpp:196; core:src/wallet/rpc/spend.cpp:921; core:src/wallet/rpc/wallet.cpp:549 | `gettxout` with `include_mempool=false`, `getrawtransaction` for mempool parents | CC-107 |
+| none: rbw's `find_transactions` | the fast rescan's match set (`04` CS-042 rule 4); the value and script of an input the wallet has no record of, where Core takes `findCoins`'s (`03b` WT-411, WT-608) | `getrawtransaction` verbosity 0, in batches; the txid of each answer is checked | `04` CS-042, `03b` WT-608 |
 | `guessVerificationProgress` (180) | scan progress, core:src/wallet/wallet.cpp:1900-2048 | none per block | CC-108 |
 | `hasBlocks` (185) | core:src/wallet/rpc/transactions.cpp:915 | `pruneheight` | CC-105 |
 | `isRBFOptIn` (188) | core:src/wallet/rpc/transactions.cpp:62 | `getmempoolentry.bip125-replaceable` (rbitcoin:docs/rpc.md:177) | CC-109 |

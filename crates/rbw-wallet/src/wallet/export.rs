@@ -441,6 +441,10 @@ impl Chain for NoChain {
         none()
     }
 
+    fn find_transactions(&self, _: &[Txid]) -> Result<Vec<Option<Transaction>>, ChainError> {
+        none()
+    }
+
     fn guess_verification_progress(&self, _: &BlockHash) -> Result<f64, ChainError> {
         none()
     }

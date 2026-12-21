@@ -837,6 +837,143 @@ fn values_of_inputs_are_the_wallets() {
     assert_eq!(paid + satoshis(&bumped, "fee"), record.value);
 }
 
+/// A transaction of ours in the mempool that spends a coin of ours, of 100000 satoshis, and a coinbase of somebody else's.
+/// They are paid, we take the change, and the fee is 1000 satoshis. With it, the coin of somebody else's.
+fn with_a_foreign_input(fixture: &Fixture, process: &Process) -> (Transaction, OutPoint) {
+    let funding = fund(fixture, process, &[100_000]);
+    let theirs = fixture.chain.mine(&foreign(2), &[]);
+    fixture.chain.deliver();
+    let coin = out(&theirs, 0);
+    let mut old = tx(
+        &[out(&funding[0], 0), coin],
+        &[(50 * COIN, foreign(9)), (99_000, change_script(process))],
+    );
+    for input in &mut old.inputs {
+        input.sequence = 0xffff_fffd;
+        input.witness = vec![vec![0; 71], vec![2; 33]];
+    }
+    fixture.chain.add_to_mempool(&old);
+    fixture.chain.deliver();
+    (old, coin)
+}
+
+/// The fee that the replacement of [`with_a_foreign_input`] which `psbtbumpfee` gives really pays: what the two coins
+/// have, less what it pays out. The wallet has no other coin to add.
+fn really_paid(old: &Transaction, bumped: &Value) -> i64 {
+    let new = decode_base64_psbt(&st(bumped, "psbt"))
+        .unwrap()
+        .unsigned_tx()
+        .unwrap();
+    assert_eq!(new.inputs.len(), 2);
+    assert!(spends(old).iter().all(|one| spends(&new).contains(one)));
+    let paid: i64 = new.outputs.iter().map(|output| output.value).sum();
+    100_000 + 50 * COIN - paid
+}
+
+/// The node says that `coin` is this many satoshis more than it is (fewer, if negative).
+fn misstate(fixture: &Fixture, coin: OutPoint, by: i64) {
+    fixture.chain.misreport(
+        coin,
+        TxOut {
+            value: 50 * COIN + by,
+            script_pub_key: foreign(2),
+        },
+    );
+}
+
+/// `spec/03b` WT-608: a node that understates an input the wallet has no record of. Valued by the node, the replacement
+/// would pay what the node leaves out as fee, past the fee it says and past `-maxtxfee`. It is valued by the transaction
+/// that made it.
+#[test]
+fn a_foreign_input_the_node_understates() {
+    const MAX_TX_FEE: i64 = 10_000;
+    let fixture = Fixture::new();
+    let process = wallet_with(&fixture, &[FALLBACK, ("-maxtxfee", "0.0001")]);
+    let (old, coin) = with_a_foreign_input(&fixture, &process);
+    let txid = old.txid().to_string();
+    misstate(&fixture, coin, -40_000);
+
+    let bumped = done(&process, "psbtbumpfee", &format!("[{txid:?}]"));
+    let fee = satoshis(&bumped, "fee");
+    let paid = really_paid(&old, &bumped);
+    assert!(paid <= MAX_TX_FEE, "it pays {paid} and says {fee}");
+    assert_eq!(paid, fee);
+    assert_eq!(satoshis(&bumped, "origfee"), 1000);
+    // The PSBT is filled from the wallet alone, as Core fills it: nothing for the foreign input.
+    let psbt = decode_base64_psbt(&st(&bumped, "psbt")).unwrap();
+    let new = psbt.unsigned_tx().unwrap();
+    let at = new
+        .inputs
+        .iter()
+        .position(|input| input.prevout == coin)
+        .unwrap();
+    assert!(psbt.inputs[at].witness_utxo.is_null() && psbt.inputs[at].non_witness_utxo.is_none());
+}
+
+/// `spec/03b` WT-608: a node that overstates an input the wallet has no record of. `bumpfee` refuses a transaction with
+/// such an input before any fee, as Core does. `psbtbumpfee` values it by the transaction that made it: the old fee is
+/// the one paid, and the replacement is the one an honest node gets.
+#[test]
+fn a_foreign_input_the_node_overstates() {
+    const MAX_TX_FEE: i64 = 10_000;
+    let fixture = Fixture::new();
+    let process = wallet_with(&fixture, &[FALLBACK, ("-maxtxfee", "0.0001")]);
+    let (old, coin) = with_a_foreign_input(&fixture, &process);
+    let txid = old.txid().to_string();
+    let psbt_bump = || done(&process, "psbtbumpfee", &format!("[{txid:?}]"));
+
+    let honest = psbt_bump();
+    assert_eq!(satoshis(&honest, "origfee"), 1000);
+    let fee = satoshis(&honest, "fee");
+    assert!(fee < MAX_TX_FEE);
+    assert_eq!(really_paid(&old, &honest), fee);
+
+    for by in [50_000, 5_000] {
+        misstate(&fixture, coin, by);
+        assert_eq!(
+            refused_bump(&process, &txid, ""),
+            "-4: Transaction contains inputs that don't belong to this wallet"
+        );
+        let bumped = psbt_bump();
+        assert_eq!(satoshis(&bumped, "origfee"), 1000, "{by}");
+        assert_eq!(satoshis(&bumped, "fee"), fee, "{by}");
+        assert_eq!(really_paid(&old, &bumped), fee, "{by}");
+    }
+}
+
+/// `spec/03b` WT-608: an input the wallet has no record of, whose transaction the node does not give, or gives another
+/// for. The bump is refused as Core refuses a preselected input it has no output for, and is not made on the word of
+/// `gettxout`. `bumpfee` refuses it before, for an input that is not the wallet's.
+#[test]
+fn a_foreign_input_whose_transaction_is_withheld() {
+    let fixture = Fixture::new();
+    let process = wallet_with(&fixture, &[FALLBACK, ("-maxtxfee", "0.0001")]);
+    let (old, coin) = with_a_foreign_input(&fixture, &process);
+    let txid = old.txid().to_string();
+    let short: String = coin.txid.to_string().chars().take(10).collect();
+    let not_found = format!(
+        "-4: Unable to create transaction. Not found pre-selected input COutPoint({short}, {})",
+        coin.index
+    );
+
+    fixture.chain.withhold(coin.txid);
+    assert_eq!(
+        refused(&process, "psbtbumpfee", &format!("[{txid:?}]")),
+        not_found
+    );
+    assert_eq!(
+        refused_bump(&process, &txid, ""),
+        "-4: Transaction contains inputs that don't belong to this wallet"
+    );
+    fixture
+        .chain
+        .substitute(coin.txid, tx(&[coin], &[(COIN, foreign(3))]));
+    assert_eq!(
+        refused(&process, "psbtbumpfee", &format!("[{txid:?}]")),
+        not_found
+    );
+}
+
 /// `spec/03b` WT-610, and the incremental relay fee of WT-507: the mempool minimum and the incremental relay fee a bump
 /// is held to are the node's, capped at `-rbwmaxfeerate`. The cap never raises a floor.
 #[test]

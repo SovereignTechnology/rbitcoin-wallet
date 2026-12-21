@@ -239,6 +239,12 @@ pub trait Chain: Send + Sync {
     /// `findCoins`: each output in its place, `None` for one that is not known or is spent.
     fn find_coins(&self, outputs: &[OutPoint]) -> Result<Vec<Option<Coin>>, ChainError>;
 
+    /// Not Core's: transactions of the chain or the mempool, each in its place, `None` for one the node does not have
+    /// (`getrawtransaction`, `spec/04a` section 1). A rescan reads the outputs that the wallet's transactions spend from
+    /// them, spent or not (`spec/04` CS-042 rule 4), and a bump or a funding the inputs the wallet has no record of
+    /// (`spec/03b` WT-411, WT-608): see [`outputs_of`].
+    fn find_transactions(&self, txids: &[Txid]) -> Result<Vec<Option<Transaction>>, ChainError>;
+
     /// `guessVerificationProgress`. Only fractions of it are used, so it may count blocks (`spec/04a` CC-108).
     fn guess_verification_progress(&self, block: &BlockHash) -> Result<f64, ChainError>;
 
@@ -355,6 +361,38 @@ pub trait Chain: Send + Sync {
     fn has_assumed_valid_chain(&self) -> Result<bool, ChainError> {
         Ok(false)
     }
+}
+
+/// Outputs, spent or not, read from the transactions that made them ([`Chain::find_transactions`]), each in its place:
+/// `None` for one whose transaction the node does not give, or gives with another txid. The node cannot misstate such an
+/// output, since its value and script are part of the transaction the txid names (`spec/03b` WT-608, `spec/04` CS-042
+/// rule 4).
+pub fn outputs_of(
+    chain: &dyn Chain,
+    outputs: &[OutPoint],
+) -> Result<Vec<Option<TxOut>>, ChainError> {
+    let txids: Vec<Txid> = outputs
+        .iter()
+        .map(|output| output.txid)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if txids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let found = chain.find_transactions(&txids)?;
+    let made: BTreeMap<Txid, Transaction> = txids
+        .into_iter()
+        .zip(found)
+        .filter_map(|(txid, tx)| tx.filter(|tx| tx.txid() == txid).map(|tx| (txid, tx)))
+        .collect();
+    Ok(outputs
+        .iter()
+        .map(|output| {
+            let tx = made.get(&output.txid)?;
+            tx.outputs.get(usize::try_from(output.index).ok()?).cloned()
+        })
+        .collect())
 }
 
 /// What the wallet takes from its process: clocks, random bytes, `-walletnotify` and `-signer`.

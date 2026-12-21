@@ -4,7 +4,7 @@
 use rbw_coinselect::FeeRate;
 use rbw_json::Value;
 use rbw_keys::transaction::{decode_hex_tx, encode_hex_tx};
-use rbw_keys::{OutPoint, Script, Transaction, Txid};
+use rbw_keys::{OutPoint, Script, Transaction, TxOut, Txid};
 use rbw_psbt::decode_base64_psbt;
 use rbw_sign::transaction_weight;
 
@@ -542,6 +542,60 @@ fn external_inputs() {
     assert_eq!(high.fee, size * 10);
     given(255, 2, "");
     given(65539, 2, "");
+}
+
+/// `spec/03b` WT-411: the value of an external input is that of the transaction that made it, whatever the node says, and
+/// one whose transaction the node does not give is not found.
+#[test]
+fn an_external_input_the_node_misstates() {
+    let fixture = Fixture::new();
+    let process = rich(&fixture, &[10 * COIN]);
+    // sh(pkh()), as in `external_inputs`.
+    let key = key(7);
+    let inner = Script::new()
+        .op(0x76)
+        .op(0xa9)
+        .data(&key.pub_key().id().0)
+        .op(0x88)
+        .op(0xac);
+    let script = Script::new()
+        .op(0xa9)
+        .data(&rbw_keys::hash::hash160(inner.as_bytes()))
+        .op(0x87);
+    let funding = receive(&fixture, &script, 10 * COIN);
+    fixture
+        .chain
+        .mine(&foreign(1), std::slice::from_ref(&funding));
+    fixture.mine(6);
+    let coin = out(&funding, 0);
+    let raw = raw(2, &[coin], &[(5 * COIN, foreign(9))]);
+    let options = format!(
+        "\"fee_rate\": 2, \"add_inputs\": false, \"solving_data\": {{\"pubkeys\": [{:?}], \"scripts\": [{:?}]}}",
+        rbw_coreutil::hex_str(key.pub_key().as_bytes()),
+        rbw_coreutil::hex_str(inner.as_bytes())
+    );
+
+    let honest = funded(&process, &raw, &options);
+    assert_eq!(10 * COIN - paid(&honest.tx), honest.fee);
+    for by in [-COIN, COIN] {
+        fixture.chain.misreport(
+            coin,
+            TxOut {
+                value: 10 * COIN + by,
+                script_pub_key: script.clone(),
+            },
+        );
+        let funded = funded(&process, &raw, &options);
+        assert_eq!(funded.tx.inputs.len(), 1);
+        assert_eq!(10 * COIN - paid(&funded.tx), funded.fee, "{by}");
+        assert_eq!(funded.fee, honest.fee, "{by}");
+    }
+
+    fixture.chain.withhold(funding.txid());
+    assert_eq!(
+        not_funded(&process, &raw, &options),
+        "-4: Unable to find UTXO for external input"
+    );
 }
 
 /// `test_add_inputs_default_value` and `test_preset_inputs_selection`

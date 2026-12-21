@@ -3,6 +3,7 @@
 //! Not here: `TransactionCanBeBumped`, which only the GUI asks.
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 
 use std::fmt;
 
@@ -20,12 +21,14 @@ use rbw_sign::finalize_and_extract_psbt;
 use rbw_spkm::PsbtFillOptions;
 use rbw_walletdb::flags::WalletFlags;
 
-use crate::chain::ChainError;
+use crate::chain::{ChainError, outputs_of};
 use crate::coincontrol::CoinControl;
 use crate::error::WalletError;
 use crate::fees::{clamp_node_feerate, minimum_fee_rate, required_fee};
 use crate::policy::{SCALE, input_weight, int, virtual_size_of};
-use crate::spend::{Recipient, SpendError, create_transaction, maximum_signed_tx_size};
+use crate::spend::{
+    Recipient, SpendError, create_transaction, maximum_signed_tx_size, outpoint_text,
+};
 use crate::transaction::WalletTx;
 use crate::wallet::{CommitDetails, FillError, State, Storage, format_money};
 
@@ -396,38 +399,59 @@ pub fn create_rate_bump_transaction(
     //
     // Spentness is the node's to say: it is the only one with the current UTXO set, and the answer is what makes the
     // "-1 <outpoint> is already spent" refusal (WT-604), exactly as Core asks `findCoins` for every input.
-    // The VALUE and the script come from the wallet's record where there is one (WT-608): a node that overstates
-    // an input's value would inflate `old_fee`, the estimated rate and the replacement's fee with it, and the
-    // record is the wallet's own data. Only an input the wallet has never seen (a foreign input of a bumped
-    // transaction) is valued by the node, and that answer is bounded only by -maxtxfee.
+    // The VALUE and the script are never the node's word (WT-608): a node that misstates an input's value moves
+    // `old_fee`, the rate and the change of the replacement with it, and an understated one makes the replacement pay
+    // more than the fee it reports. They come from the wallet's record where there is one, and else from the
+    // transaction that made the output, checked by its txid, which commits to them.
     let prevouts: Vec<OutPoint> = tx.inputs.iter().map(|input| input.prevout).collect();
     let at_node = if prevouts.is_empty() {
         Vec::new()
     } else {
         st.chain.find_coins(&prevouts)?
     };
-    let mut coins: Vec<Option<TxOut>> = Vec::with_capacity(tx.inputs.len());
     for (index, input) in tx.inputs.iter().enumerate() {
-        let from_node = at_node.get(index).cloned().flatten();
         // A coin the node does not have is spent (WT-604 "already spent"), whatever the record thinks: the bump
         // is refused before any fee is computed.
-        let Some(from_node) = from_node else {
+        if at_node.get(index).is_none_or(Option::is_none) {
             let OutPoint { txid, index } = input.prevout;
             return refused(
                 Refusal::MiscError,
                 format!("{txid}:{index} is already spent"),
             );
+        }
+    }
+    let unrecorded: Vec<OutPoint> = prevouts
+        .iter()
+        .filter(|prevout| state.output(prevout).is_none())
+        .copied()
+        .collect();
+    let made: BTreeMap<OutPoint, TxOut> = unrecorded
+        .iter()
+        .copied()
+        .zip(outputs_of(st.chain.as_ref(), &unrecorded)?)
+        .filter_map(|(prevout, out)| Some((prevout, out?)))
+        .collect();
+    let mut coins = Vec::with_capacity(prevouts.len());
+    for prevout in &prevouts {
+        let Some(coin) = state.output(prevout).or_else(|| made.get(prevout)) else {
+            // An output the node has and does not show (withheld, or pruned) is not taken on its word. Core's
+            // refusals come first, as they would have with a coin from the node; then the one Core's
+            // `CreateTransaction` gives a preselected input that is neither the wallet's nor given
+            // (`core:src/wallet/spend.cpp:294`), an RPC_WALLET_ERROR by `core:src/wallet/feebumper.cpp:316-319`.
+            precondition_checks(st, state, wtx, require_mine)?;
+            return refused(
+                Refusal::WalletError,
+                format!(
+                    "Unable to create transaction. Not found pre-selected input {}",
+                    outpoint_text(prevout)
+                ),
+            );
         };
-        let coin = state
-            .output(&input.prevout)
-            .cloned()
-            .unwrap_or(from_node.out);
-        coins.push(Some(coin));
+        coins.push(coin.clone());
     }
     let mut input_value = 0i64;
     let mut spent = Vec::with_capacity(tx.inputs.len());
     for (input, coin) in tx.inputs.iter().zip(coins) {
-        let Some(coin) = coin else { unreachable!() };
         let mine = state.is_mine_output(st, &input.prevout);
         let preset = new_control.select(input.prevout);
         if !mine {

@@ -441,6 +441,71 @@ fn filters_that_hide_a_payment() {
     );
 }
 
+/// A transaction of the wallet's that is not confirmed spends an output that is not the wallet's: alone, as a payment
+/// to the wallet does, or beside a coin of the wallet's, as a payjoin or a coinjoin does. A block the wallet has not seen
+/// spends that output again; it pays the wallet nothing and spends nothing of the wallet's. Its filter holds the script
+/// of the output it spends, and so does the question the rescan asks the filters: the block is read and the transaction
+/// is conflicted, as a scan without filters finds (`spec/04` CS-042 rule 4).
+#[test]
+fn an_output_that_is_not_ours_spent_again() {
+    for filters in [false, true] {
+        for beside_a_coin_of_ours in [false, true] {
+            let case = format!("filters {filters}, beside a coin of ours {beside_a_coin_of_ours}");
+            let fixture = Fixture::new();
+            let process = fixture.wallet();
+            let (_, script) = new_address(&process, "");
+            let theirs = fixture.chain.mine(&foreign(7), &[]);
+            let ours = fixture.chain.mine(&script, &[]);
+            fixture.mine(1);
+            let mut spent = vec![out(&theirs, 0)];
+            if beside_a_coin_of_ours {
+                spent.push(out(&ours, 0));
+            }
+            let pending = tx(&spent, &[(COIN, script.clone()), (49 * COIN, foreign(6))]);
+            fixture.chain.add_to_mempool(&pending);
+            fixture.chain.deliver();
+            assert_eq!(
+                state(&process, &pending.txid()),
+                TxState::InMempool,
+                "{case}"
+            );
+            done(&process, "unloadwallet", r#"["w"]"#);
+            // Somebody else spends the output again, in a block.
+            let again = tx(&[out(&theirs, 0)], &[(50 * COIN - 1000, foreign(8))]);
+            fixture
+                .chain
+                .mine(&foreign(1), std::slice::from_ref(&again));
+            let (block, _) = fixture.chain.tip();
+            fixture.mine(2);
+            if filters {
+                fixture.chain.with_filters();
+            }
+            fixture.lines.clear();
+            done(&process, "loadwallet", r#"["w"]"#);
+            assert_eq!(
+                fixture.lines.count("fast variant using block filters"),
+                usize::from(filters),
+                "{case}"
+            );
+            assert_eq!(
+                fixture.lines.count("filters cannot be trusted"),
+                0,
+                "{case}"
+            );
+            assert!(
+                matches!(
+                    state(&process, &pending.txid()),
+                    TxState::BlockConflicted { block: by, .. } if by == block
+                ),
+                "{case}: {:?}",
+                state(&process, &pending.txid())
+            );
+            assert_eq!(confirmations(&process, &pending.txid()), "-3", "{case}");
+            process.stop();
+        }
+    }
+}
+
 #[test]
 fn blocks_that_are_pruned() {
     let fixture = Fixture::new();

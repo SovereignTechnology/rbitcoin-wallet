@@ -21,7 +21,7 @@ use super::coins::{CoinFilterParams, CoinsResult, available_coins, fetch_selecte
 use super::select::select_coins;
 use super::size::{TxSize, maximum_signed_input_size, maximum_signed_tx_size};
 use super::{SpendError, internal_bug, random_context};
-use crate::chain::{Chain, Host};
+use crate::chain::{Chain, Host, outputs_of};
 use crate::coincontrol::CoinControl;
 use crate::error::WalletError;
 use crate::fees::{FeeReason, MinimumFeeRate, discard_rate, minimum_fee_rate};
@@ -760,19 +760,43 @@ pub fn fund_transaction(
         .into_iter()
         .filter(|prevout| !state.is_mine_output(st, prevout))
         .collect();
-    // Core asks for those of the wallet as well, and does not look at them.
-    let mut coins = std::collections::BTreeMap::new();
+    // Core asks for those of the wallet as well, and does not look at them. The node says whether an external input
+    // is unspent; its value and script are never the node's word (`spec/03b` WT-411): an understated value would be
+    // paid as fee beyond the one reported. They come from the wallet's record where it has the transaction, and else
+    // from the transaction that made the output, checked by its txid.
+    let mut coins: std::collections::BTreeMap<OutPoint, TxOut> = std::collections::BTreeMap::new();
     if !foreign.is_empty() {
         let found = st.chain.find_coins(&foreign)?;
-        coins.extend(foreign.into_iter().zip(found));
+        let unspent: Vec<OutPoint> = foreign
+            .into_iter()
+            .zip(found)
+            .filter_map(|(prevout, coin)| coin.map(|_| prevout))
+            .collect();
+        let unrecorded: Vec<OutPoint> = unspent
+            .iter()
+            .filter(|prevout| state.output(prevout).is_none())
+            .copied()
+            .collect();
+        let made = outputs_of(st.chain.as_ref(), &unrecorded)?;
+        coins.extend(
+            unrecorded
+                .into_iter()
+                .zip(made)
+                .filter_map(|(prevout, out)| Some((prevout, out?))),
+        );
+        for prevout in unspent {
+            if let Some(out) = state.output(&prevout) {
+                coins.insert(prevout, out.clone());
+            }
+        }
     }
     for input in &tx.inputs {
         let preset = coin_control.select(input.prevout);
-        if let Some(coin) = coins.get(&input.prevout) {
-            let Some(coin) = coin else {
+        if !state.is_mine_output(st, &input.prevout) {
+            let Some(out) = coins.get(&input.prevout) else {
                 return Err("Unable to find UTXO for external input".into());
             };
-            preset.output = Some(coin.out.clone());
+            preset.output = Some(out.clone());
         }
         preset.sequence = Some(input.sequence);
         preset.script_sig = Some(input.script_sig.clone());

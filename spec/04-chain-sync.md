@@ -288,8 +288,19 @@ the live cursor, so the wallet keeps following the tip and keeps answering `getw
      (fetched once per transaction). BIP158 filters include the scripts a block spends, so a block that
      double-spends an input the wallet does not own still matches. Core's own fast rescan does not do this and
      can leave such a transaction inactive where a full scan marks it conflicted; we follow the full scan.
-     **Not built (2026-12-20, open):** the match set holds the scripts of the wallet's managers only, as Core's
-     does (`rbw-wallet` `wallet/scan.rs`, `FastRescanFilter`).
+     As built (`rbw-wallet` `wallet/scan.rs`, `spent_scripts`): the scripts are taken once, when the scan starts,
+     since a transaction the wallet takes in later is in a block of the scan or comes from the mempool, which holds
+     nothing the active chain spends again. An output whose transaction the wallet has is read from its record; for
+     the others the node is asked once, in one request, for the transactions that made them (`find_transactions`,
+     `getrawtransaction`, `04a` section 1), and an answer that is not the transaction asked for is not taken. Empty
+     scripts are left out, as BIP158 leaves them out of every filter. A node cannot give another script for such an
+     output, since the script is part of the transaction the txid names. It can keep the transaction back, or have
+     pruned it: the block that spends the output again is then not matched, and the transaction stays inactive as
+     with Core's fast rescan, the same cost as a filter that lies. Verified by: `rbw-wallet`
+     `an_output_that_is_not_ours_spent_again` (a transaction that is not confirmed spends an output that is not the
+     wallet's, alone and beside a coin of the wallet's; a block the wallet has not seen spends that output again and
+     pays and spends nothing of the wallet's: after the rescan the transaction is conflicted by that block, with
+     filters and without).
   5. A filter that does not match is not proof that the block holds nothing of the wallet's: the node that made
      the block made the filter, and it can omit the wallet's scripts. The wallet therefore keeps the list of
      blocks skipped on a filter's word, and at the end of the scan fetches a sample of them in full and checks
@@ -305,7 +316,12 @@ the live cursor, so the wallet keeps following the tip and keeps answering `getw
      keypool, which a later block of the same scan made the keypool reach, failed an honest scan. Verified by:
      `rbw-wallet` `filters_that_hide_a_payment` (a node whose filters leave out the wallet's script: the scan
      fails on the spot check instead of reporting success) and `a_block_passed_before_the_keypool_reached_it`
-     (the honest case passes, with filters and without).
+     (the honest case passes, with filters and without). As built, the scripts a skipped block is judged by are
+     those of the wallet's managers; the spent outputs' scripts of rule 4 are asked about but not judged.
+     **Open (2026-12-20):** whether they should be. Judging them is sound: a block that spends one of those
+     outputs, or pays one of those scripts, has a filter that holds the script, so a skipped one proves that the
+     filter lied. But such a lie hides a conflict, not a payment, and the check would fail the scan, and with it
+     the load of the wallet, for it.
   Verified by: Core `wallet_fast_rescan.py` (it runs with a tiny keypool, so rule 1 is exercised constantly);
   `differential`: filter rescan and full rescan of the same wallet must write identical records.
 - **CS-043** Blocks are identified by hash and checked for parent linkage, as in CS-021. If the chain changes
