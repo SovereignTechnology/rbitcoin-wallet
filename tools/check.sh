@@ -54,6 +54,7 @@ ci)
     python3 conformance/tools/check_probes.py
     python3 conformance/tools/check_inventory.py
     python3 conformance/tools/check_core_options.py
+    python3 conformance/tools/gen_rpc_matrix.py --check
     python3 conformance/tools/gen_options.py --check
     python3 conformance/tools/gen_node_keys.py --check
     python3 conformance/tools/gen_debuglog_map.py --check

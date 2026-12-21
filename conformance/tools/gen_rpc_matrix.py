@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Generate spec/02-rpc-matrix.toml and spec/02-rpc-matrix.md.
 
+    gen_rpc_matrix.py            write the two files
+    gen_rpc_matrix.py --check    fail if a committed one is not what the inputs give
+
 Inputs (all committed):
   conformance/probes/core-32.1/results/help.json     help dump of the pinned Core binary (probe.py)
   conformance/probes/rbitcoin-<pin>/methods.txt      the node's METHOD_LIST at the pinned commit
@@ -17,9 +20,11 @@ import re
 import sys
 import tomllib
 
+import node_pin
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
-NODE_PIN = "0e2d21f19"
+NODE_PIN = node_pin.SHORT
 NODE_SERVED = {"proxy", "proxy-observed", "rewrite", "local"}
 NOT_NODE_SERVED = {"wallet", "gapfill", "node-absent"}
 ARG = re.compile(r"^(\d+)\. (\S+)\s+\((.*?)\)(?=\s|$)")
@@ -82,7 +87,24 @@ def arg_toml(arg):
     return "{ " + ", ".join(parts) + " }"
 
 
+def put(name, text, check):
+    """Writes a file of spec/, or says whether it is already what it should be."""
+    path = os.path.join(ROOT, "spec", name)
+    if not check:
+        with open(path, "w", encoding="utf-8") as out:
+            out.write(text)
+        return True
+    with open(path, encoding="utf-8") as kept:
+        same = kept.read() == text
+    if not same:
+        print(f"ERROR spec/{name} is not what its inputs give: run gen_rpc_matrix.py, and edit the overlay, not the file")
+    return same
+
+
 def main():
+    if sys.argv[1:] not in ([], ["--check"]):
+        sys.exit(__doc__)
+    check = bool(sys.argv[1:])
     probe_dir = os.path.join(ROOT, "conformance", "probes", "core-32.1", "results")
     node_dir = os.path.join(ROOT, "conformance", "probes", f"rbitcoin-{NODE_PIN}")
     helpdump = json.load(open(os.path.join(probe_dir, "help.json")))
@@ -153,8 +175,7 @@ def main():
         body.append(f"result_variants = {row['result_variants']}")
         body.append(f"help_sha256 = {q(row['help_sha256'])}")
         body.append("")
-    with open(os.path.join(ROOT, "spec", "02-rpc-matrix.toml"), "w") as out:
-        out.write("\n".join(head + body))
+    current = put("02-rpc-matrix.toml", "\n".join(head + body), check)
 
     def count(key):
         tally = {}
@@ -195,9 +216,10 @@ def main():
                 md.append(f"| `{row['name']}` | {row['category']} | {row['node']} | {row.get('milestone', '')} | "
                           f"{row.get('spec', '')} | {row.get('capability', '')} | "
                           f"{', '.join(row.get('consumers', []))} | {row.get('note', '')} |")
-    with open(os.path.join(ROOT, "spec", "02-rpc-matrix.md"), "w") as out:
-        out.write("\n".join(md) + "\n")
-    print(f"wrote {len(rows)} methods: " + ", ".join(f"{k}={v}" for k, v in sorted(owners.items())))
+    current = put("02-rpc-matrix.md", "\n".join(md) + "\n", check) and current
+    if not current:
+        return 1
+    print(f"{'checked' if check else 'wrote'} {len(rows)} methods: " + ", ".join(f"{k}={v}" for k, v in sorted(owners.items())))
     return 0
 
 
