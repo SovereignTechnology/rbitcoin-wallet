@@ -4,11 +4,13 @@
 use rbw_coreutil::{hex_str, try_parse_hex};
 use rbw_json::Value;
 use rbw_keys::serialize::Reader;
+use rbw_keys::sighash::PrecomputedTransactionData;
 use rbw_keys::transaction::{decode_hex_tx, encode_hex_tx};
-use rbw_keys::{Destination, OutPoint, Script, Transaction, Txid, key_io, params};
+use rbw_keys::{Destination, OutPoint, Script, Transaction, TxOut, Txid, key_io, params};
 use rbw_psbt::{
     PartiallySignedTransaction, PsbtError, PsbtVersion, decode_base64_psbt, decode_raw_psbt,
 };
+use rbw_script::{TransactionSignatureChecker, VerifyFlags, verify_script};
 use rbw_spkm::PsbtFillOptions;
 use rbw_walletdb::flags::WalletFlags;
 
@@ -234,6 +236,85 @@ fn previous_outputs() {
                 refused(&process, method, &format!("[{hex:?},[{previous}]]")),
                 text
             );
+        }
+    }
+}
+
+/// Whether input `index` of `signed` verifies, the inputs spending `spent`.
+fn verifies(signed: &Transaction, spent: &[TxOut], index: usize) -> bool {
+    let data = PrecomputedTransactionData::new(signed, spent.to_vec(), true).unwrap();
+    let input = &signed.inputs[index];
+    let checker = TransactionSignatureChecker::new(signed, index, spent[index].value, Some(&data));
+    verify_script(
+        &input.script_sig,
+        &spent[index].script_pub_key,
+        &input.witness,
+        VerifyFlags::STANDARD,
+        &checker,
+    )
+    .is_ok()
+}
+
+/// `spec/03b` WT-412: `signrawtransactionwithwallet` takes the outputs that the inputs spend from the node and from
+/// `prevtxs`, as Core does (`core:src/wallet/rpc/spend.cpp:915-924`), and the node misstates an input that is not the
+/// wallet's. The wallet's witness v0 signature signs its own amount only (BIP143) and is the same. Its taproot
+/// signature signs every amount (BIP341) and is then good for no transaction with the real ones. Neither is an error,
+/// as in Core, which checks only a signature that is not complete (`core:src/script/sign.cpp:1075`). The outputs are
+/// the caller's, and nothing in the result is an amount. An amount in `prevtxs` is taken over the node's.
+#[test]
+fn a_foreign_input_the_node_misstates() {
+    let fixture = Fixture::new();
+    let process = fixture.wallet();
+    let theirs = fixture.chain.mine(&foreign(4), &[]);
+    fixture.chain.deliver();
+    let coin = out(&theirs, 0);
+    let real = theirs.outputs[0].clone();
+    let method = "signrawtransactionwithwallet";
+    for kind in ["bech32", "bech32m"] {
+        let own = coinbase(&fixture, &process, kind);
+        let unsigned = tx(&[out(&own, 0), coin], &[(99 * COIN, foreign(3))]);
+        let spent = [own.outputs[0].clone(), real.clone()];
+        let signed = |params: &str| {
+            let hex = encode_hex_tx(&unsigned);
+            let result = done(&process, method, &format!("[{hex:?}{params}]"));
+            assert_eq!(js(&result, "complete"), "false", "{kind}");
+            assert_eq!(len(at(&result, "errors")), 1, "{kind}");
+            assert_eq!(st(&result, "errors.0.txid"), coin.txid.to_string());
+            let signed = decode_hex_tx(&st(&result, "hex"), false, true).unwrap();
+            assert!(signed.outputs == unsigned.outputs);
+            assert!(signed.inputs[1].witness.is_empty());
+            signed
+        };
+
+        fixture.chain.misreport(coin, real.clone());
+        let honest = signed("");
+        assert!(verifies(&honest, &spent, 0), "{kind}");
+        for by in [-40_000, COIN] {
+            let said = TxOut {
+                value: real.value + by,
+                script_pub_key: real.script_pub_key.clone(),
+            };
+            fixture.chain.misreport(coin, said.clone());
+            let lied = signed("");
+            assert!(verifies(&lied, &[spent[0].clone(), said], 0), "{kind}");
+            if kind == "bech32" {
+                assert_eq!(lied.inputs[0].witness, honest.inputs[0].witness);
+                assert!(verifies(&lied, &spent, 0));
+            } else {
+                assert_ne!(lied.inputs[0].witness, honest.inputs[0].witness);
+                assert!(!verifies(&lied, &spent, 0), "{by}");
+            }
+
+            let previous = format!(
+                r#",[{{"txid":"{}","vout":0,"scriptPubKey":"{}","amount":{}.{:08}}}]"#,
+                coin.txid,
+                hex_str(real.script_pub_key.as_bytes()),
+                real.value / COIN,
+                real.value % COIN
+            );
+            let given = signed(&previous);
+            assert_eq!(given.inputs[0].witness, honest.inputs[0].witness, "{kind}");
+            assert!(verifies(&given, &spent, 0), "{kind}");
         }
     }
 }

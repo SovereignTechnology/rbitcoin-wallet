@@ -315,6 +315,23 @@ transaction the node does not give (withheld, or pruned) is not found, with the 
 `an_external_input_the_node_misstates` in `crates/rbw-wallet/src/tests/fund_rpc.rs` (a bitcoin more or less: the fee
 reported is the fee paid; withheld: not found).
 
+**WT-412** MUST. Where the node's coin answer (`findCoins`, 04a CC-107; `find_coins` in rbw) is still taken, and why
+that is safe. Funding (WT-411) and a bump (WT-608) take from it only whether an input is unspent. Core's fourth caller,
+`simulaterawtransaction` (`core:src/wallet/rpc/wallet.cpp:549`), takes only whether an input is there: the value it
+counts is the wallet's debit, in Core and in rbw. `signrawtransactionwithwallet` takes values and scripts from it, and
+from `prevtxs`, which replace the node's (`core:src/wallet/rpc/spend.cpp:915-924`,
+`core:src/rpc/rawtransaction_util.cpp:234-249`), and so does rbw: not the wallet's records, as Core does not. This is
+safe because there the values only go into signature hashes. The wallet adds no input or output, computes no fee, and
+returns none: the transaction pays what the caller wrote. A value the node misstates gives no signature that the
+same transaction with the true values would not get. A witness v0 signature commits to its own input's amount only
+(BIP143). It is unchanged when another input is misstated, and good for no transaction when its own is. A taproot
+signature commits to every input's amount and script (BIP341), and is good for no transaction with the true ones.
+A legacy signature commits to no amount. In each case no error is said for the input, as in Core, which checks only a
+signature that is not complete (`core:src/script/sign.cpp:1075`). Verified by: `a_foreign_input_the_node_misstates`
+in `crates/rbw-wallet/src/tests/sign.rs` (an input that is not the wallet's, 40,000 satoshis less and a bitcoin more,
+beside the wallet's P2WPKH and P2TR inputs: the P2WPKH signature is the honest one; the P2TR one verifies only with
+the misstated amount; with the amount in `prevtxs` both are the honest ones; the outputs are the caller's).
+
 ### 4.3 Selection
 
 **WT-420** MUST. Output grouping (`GroupOutputs`, at most `OUTPUT_GROUP_MAX_ENTRIES` = 100 per group,
@@ -772,7 +789,7 @@ block-confirmed transaction is issued after the wallet has processed that block.
 | `listunspent` | 3.2, 4.2 |
 | `rescanblockchain` | 04a section 5 |
 | `send`, `sendall`, `sendmany`, `sendtoaddress` | 4, 5, 7 |
-| `signrawtransactionwithwallet` | 4.2 (prevouts via `findCoins`, 04a) |
+| `signrawtransactionwithwallet` | 4.2 (prevouts via `findCoins`, 04a; WT-412) |
 | `simulaterawtransaction` | 3.2 |
 | `walletcreatefundedpsbt` | 4.6 |
 | `walletprocesspsbt` | 7 (barrier only; signing is spec 03c) |

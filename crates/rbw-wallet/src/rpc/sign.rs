@@ -17,6 +17,8 @@ use crate::error::WalletError;
 use crate::wallet::Storage;
 
 /// `findCoins` for the inputs of a transaction. What is not known or is spent is not in the map, as Core's null coins are spent ones.
+/// The values are the node's word: they go only into signature hashes, or only whether a coin is there is used
+/// (`spec/03b` WT-412).
 pub(super) fn find_coins(st: &Storage, transaction: &Transaction) -> Result<Coins, Fail> {
     let wanted: Vec<OutPoint> = transaction
         .inputs
