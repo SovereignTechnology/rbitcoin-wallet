@@ -56,6 +56,8 @@ struct Inner {
     broadcast: Vec<(Txid, TxBroadcast)>,
     messages: Vec<String>,
     policy: Policy,
+    /// What `find_coins` says of these coins while they are there, instead of the outputs: a node that lies.
+    misreported: BTreeMap<OutPoint, TxOut>,
 }
 
 /// What the node is told, and what it expects.
@@ -216,6 +218,11 @@ impl PlayedChain {
 
     pub(crate) fn refuse(&self, text: &str) {
         self.lock().refuse = Some(text.to_owned());
+    }
+
+    /// From now on the node says that the coin is this output, value and script, as long as it has the coin.
+    pub(crate) fn misreport(&self, coin: OutPoint, output: TxOut) {
+        self.lock().misreported.insert(coin, output);
     }
 
     /// Changes what the node is told and expects.
@@ -735,6 +742,7 @@ impl Chain for PlayedChain {
                 }
                 let (tx, height) = in_chain.iter().find(|(tx, _)| tx.txid() == point.txid)?;
                 let out = tx.outputs.get(usize::try_from(point.index).ok()?)?;
+                let out = inner.misreported.get(point).unwrap_or(out);
                 Some(Coin {
                     out: out.clone(),
                     height: u32::try_from(*height).ok()?,

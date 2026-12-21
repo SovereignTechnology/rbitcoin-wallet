@@ -720,8 +720,9 @@ Paths below are under `rbitcoin:crates/rbitcoin-node/src/` unless given in full.
   version of at most 32 letters, digits, `.`, `+` and `-`, and exit with status 0 within 10 seconds, a number
   of ours. A probe that does not finish in that time is killed outright: it is not a running node with a store
   to close, and LA-069's rule against SIGKILL is about that one. A binary that cannot be started, no answer in
-  time, a status other than 0 and any other output are init errors, each with a text of its own. The table is
-  data of this repository, because the node has no machine-readable list of its keys (upstream issue
+  time, a status other than 0 and any other output are init errors, each with a text of its own; a probe that the
+  signal which asked for shutdown ended while it was being started is a requested shutdown instead (LA-215).
+  The table is data of this repository, because the node has no machine-readable list of its keys (upstream issue
   rbitcoin#2234): `conformance/data/rbitcoin-<commit>/conf-keys.txt`, read from the top-level arms of
   `apply_kv` by `conformance/tools/gen_node_keys.py`, and beside it the hand-kept `launcher-keys.txt` with the
   type of each key the launcher writes. One release is supported, 0.9.99 at `0e2d21f19`. Upstream keeps one
@@ -846,11 +847,12 @@ Paths below are under `rbitcoin:crates/rbitcoin-node/src/` unless given in full.
   Two cases the exit status does not settle by itself. (a) A node that is ended by the launcher's SIGTERM
   itself, because the signal found it, or the shim of LA-070 before it, without a handler yet: that MUST count
   as a completed stop. The node went on request, and Core exits 0 when it is stopped during its own start
-  (LA-008). (b) A node that is found gone when the launcher comes to stop it, shutdown having been requested
-  already: a service manager that stops a whole unit signals every process in it (systemd's default
-  `KillMode=control-group`), the node included. Once shutdown is requested the launcher MUST therefore look
-  for that request before it looks for the node's exit, and MUST judge a node that has ended by its status
-  exactly as after its own SIGTERM, not as the unexpected exit of LA-068. *Verified by:*
+  (LA-008). The same holds for the shim that the SIGINT which asked for this shutdown ended while it was being
+  started, still in the launcher's process group (LA-215). (b) A node that is found gone when the launcher comes
+  to stop it, shutdown having been requested already: a service manager that stops a whole unit signals every
+  process in it (systemd's default `KillMode=control-group`), the node included. Once shutdown is requested the
+  launcher MUST therefore look for that request before it looks for the node's exit, and MUST judge a node that
+  has ended by its status exactly as after its own SIGTERM, not as the unexpected exit of LA-068. *Verified by:*
   `probe:node-stop-during-catchup`, `probe:node-sigterm-exit-code`, the launcher's spawn tests.
 - **LA-070** The node SHOULD get `PR_SET_PDEATHSIG = SIGTERM`, so that a launcher killed outright still leads to
   an orderly node stop. As built at step S10 of `docs/m0-plan.md`, without `unsafe` (`06` SE-050): a process
@@ -1411,9 +1413,24 @@ and the table of messages. Here: what the launcher does with it, and in which or
   language's runtime. A terminal sends SIGINT, SIGQUIT and SIGHUP to every process of its foreground group, which
   would end the children while the launcher is starting its orderly shutdown (LA-006, LA-010). The launcher MUST
   start each child of its own in a process group of its own, which the standard library's process builder can do,
-  so that a terminal's signals reach the launcher alone; it stops its children itself, with `shutdown` (LA-213).
-  A child that a signal ends all the same is an unexpected child exit (LA-008). The node handles signals itself
-  and is stopped as LA-069 says. *Verified by:* the launcher's spawn tests (step S10 of `docs/m0-plan.md`).
+  so that a terminal's signals reach the launcher alone; it stops its children itself, with `shutdown` (LA-213). A
+  child that a signal ends all the same is an unexpected child exit (LA-008), with one exception. A child is in the
+  launcher's process group for a moment after it was made: the standard library starts it with `posix_spawn`, glibc
+  blocks every signal before it makes the child, and the child, every handler back to the default, calls `setpgid`
+  and unblocks the signals only just before `exec` (`glibc:sysdeps/unix/sysv/linux/spawni.c`). A signal sent to the
+  launcher's group in that moment, as a Ctrl-C is, stays pending in the child and ends it when the signals are
+  unblocked. When that signal is SIGINT or SIGTERM and the same signal has asked the launcher to shut down
+  (LA-006), the child went with that shutdown and its end MUST NOT be taken for an unexpected exit: a child of
+  LA-209 or a wallet process that it ends before the child has its configuration, the version probe of LA-060, and
+  the node shim (LA-069, case (a)). The launcher logs `<name> was ended by <SIGINT or SIGTERM> while it was being
+  started` for a child of LA-209 or a wallet process, and LA-069's line for the shim, and goes on with the shutdown
+  that was asked for, as it does with any other request to shut down at that point (LA-008, LA-010). A wallet
+  start that the edge asked for is answered as failed, with that line. Any other signal, a child that has its
+  configuration, and SIGINT or SIGTERM when it was not that signal that asked for shutdown, are still an
+  unexpected child exit. The node handles signals itself and is stopped as LA-069 says. *Verified by:* the
+  launcher's spawn tests (step S10 of `docs/m0-plan.md`;
+  `a_child_that_the_stop_signal_ends_as_it_is_started_goes_with_the_shutdown`,
+  `a_sigint_that_ends_the_node_as_it_is_started_goes_with_the_shutdown`).
 - **LA-216** **How the edge ends.** After `shutdown` the edge runs Core's stop (`01` TR-015): it waits for the
   requests that are with its workers, then for up to 30 s for clients that still have a reply coming or have not
   sent a whole request, and exits. The launcher MUST NOT take the edge for hung before that time is over; step

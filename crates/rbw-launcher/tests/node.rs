@@ -1296,6 +1296,61 @@ fn a_stop_during_the_start_is_a_clean_shutdown() {
     assert!(!sandbox.net().join("bitcoind.pid").exists());
 }
 
+/// A Ctrl-C for the launcher's process group that comes while the node's version is read, or while the node is
+/// being started, reaches that program too, before it is in a group of its own, and ends it (LA-215). The stand-in
+/// here does what the signal does: it sends SIGINT to the launcher and to itself. The program went with the shutdown
+/// that was asked for, and the exit is a clean one (LA-008, LA-069).
+#[test]
+fn a_sigint_that_ends_the_node_as_it_is_started_goes_with_the_shutdown() {
+    let sandbox = Sandbox::new("int-in-spawn");
+    let ended = "kill -INT $PPID\nkill -INT $$\nexit 9";
+    let at_version = sandbox.script("at-version", ended);
+    let at_start = sandbox.script(
+        "at-start",
+        &format!(
+            "if [ \"$1\" = --version ]; then echo 'rbitcoin-node 0.9.99'; exit 0; fi\n{ended}"
+        ),
+    );
+    for (node, last) in [
+        (&at_version, None),
+        (
+            &at_start,
+            Some("rbitcoin-node was ended by SIGINT before it handled the signal"),
+        ),
+    ] {
+        let datadir = format!("-datadir={}", sandbox.data().display());
+        let node = format!("-rbwnodebin={}", node.display());
+        let args = [
+            datadir.as_str(),
+            "-regtest",
+            "-printtoconsole=0",
+            "-listen=0",
+            "-server=0",
+            &node,
+        ];
+        let mut launcher =
+            sandbox.spawn_raw(Path::new(LAUNCHER), &args, &[], &sandbox.net(), false);
+        launcher.wait_exit().stopped_cleanly();
+        let log = launcher.log();
+        let lines = messages(&log);
+        let from = lines
+            .iter()
+            .position(|line| *line == "Shutdown requested. Exiting.")
+            .unwrap_or_else(|| panic!("{log}"));
+        assert_eq!(lines[from + 1], "Shutdown in progress...", "{log}");
+        assert_eq!(lines[lines.len() - 1], "Shutdown done", "{log}");
+        match last {
+            // The node was never started.
+            None => {
+                assert_eq!(lines.len(), from + 3, "{log}");
+                assert!(!log.contains("Started rbitcoin-node"), "{log}");
+            }
+            Some(last) => assert_eq!(lines[lines.len() - 2], last, "{log}"),
+        }
+        assert!(!sandbox.net().join("bitcoind.pid").exists());
+    }
+}
+
 // --------------------------------------------------------------------------------- the node's log (LA-066)
 
 #[test]

@@ -28,6 +28,7 @@ use crate::exec;
 use crate::files::sys_error_string;
 use crate::log::Level;
 use crate::managed::{ManagedNode, describe};
+use crate::signals::Signals;
 use crate::start::StartContext;
 
 /// How long a child whose control channel has ended may take to exit before it is killed.
@@ -236,6 +237,9 @@ pub(crate) struct OwnChild {
     pub(crate) failed: bool,
     /// Whether it was killed here.
     killed: bool,
+    /// Whether [`OwnChild::unexpected_end`] found that the signal which asked the launcher to shut down ended it before
+    /// it had its configuration ([`OwnChild::stop_end_text`]): the error it gave is then no failure of the launcher's.
+    pub(crate) went_with_stop: bool,
     /// Whether `shutdown` has been sent.
     asked: bool,
     /// Whether the last [`OwnChild::read_ready`] had a message: there may be another that no poll would show.
@@ -332,6 +336,7 @@ impl OwnChild {
             configured: false,
             failed: false,
             killed: false,
+            went_with_stop: false,
             asked: false,
             more: false,
             lines,
@@ -598,7 +603,10 @@ impl OwnChild {
     }
 
     /// The child ended, or ended its channel, while it was not asked to (LA-008, LA-213, LA-216). A
-    /// child that is still running after its channel ended is killed. Gives the text of the error.
+    /// child that is still running after its channel ended is killed. Gives the text of the error. When the
+    /// signal that asked the launcher to shut down ended the child before it had its configuration, the end
+    /// is that shutdown's and not a failure (LA-215): [`OwnChild::went_with_stop`] says so, and the caller
+    /// that ends the launcher's start or run with this error goes on with the shutdown instead.
     pub(crate) fn unexpected_end(&mut self, context: &mut StartContext<'_>) -> Vec<u8> {
         self.failed = true;
         let deadline = Instant::now() + EXIT_AFTER_CLOSE;
@@ -613,7 +621,21 @@ impl OwnChild {
             self.kill();
         }
         self.finish(context);
+        self.went_with_stop = self.stop_end_text(context.signals).is_some();
         self.end_text_of(status)
+    }
+
+    /// The line for a child that the signal which asked the launcher to shut down ended before it had its
+    /// configuration (LA-215): SIGINT or SIGTERM, sent to the launcher's process group while the child was
+    /// being started and so before it was in a group of its own. `None` for any other end, for a child that
+    /// was killed here, and while its end is not seen.
+    pub(crate) fn stop_end_text(&self, signals: &Signals) -> Option<Vec<u8>> {
+        if self.configured || self.killed {
+            return None;
+        }
+        let signal = signals.stop_signal_of(self.exited?)?;
+        let name = self.name;
+        Some(format!("{name} was ended by {signal} while it was being started").into_bytes())
     }
 
     /// The text for a child that ended when it was not asked to, or that had to be killed.

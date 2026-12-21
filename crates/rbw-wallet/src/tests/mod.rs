@@ -6,6 +6,7 @@ mod export;
 mod fund_rpc;
 mod hdkeys;
 mod mini_miner;
+mod node_rates;
 mod process;
 mod pruned;
 mod restore;

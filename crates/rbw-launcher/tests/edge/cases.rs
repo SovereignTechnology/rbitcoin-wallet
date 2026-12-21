@@ -1894,6 +1894,59 @@ fn sigterm_during_the_bring_up_is_a_clean_shutdown() {
     assert!(log.ends_with("Shutdown done\n"), "{log}");
 }
 
+/// The body of a stand-in for a child that does what a SIGINT or SIGTERM for the launcher's process group does to a
+/// child that is being started, before it is in a group of its own (LA-215): the launcher gets `to_launcher`, and the
+/// child ends by `to_itself`. A shell that outlived its own signal would exit with status 9.
+fn ended_with(to_launcher: &str, to_itself: &str) -> String {
+    format!("kill -{to_launcher} $PPID\nkill -{to_itself} $$\nexit 9")
+}
+
+/// A Ctrl-C, or a SIGTERM for the whole process group, that reaches a child while it is being started ends that
+/// child as well as asking the launcher to stop (LA-215). The child went with the shutdown that was asked for: the
+/// start ends as a requested one, what was started is stopped in order, and the exit is a clean one (LA-008).
+#[test]
+fn a_child_that_the_stop_signal_ends_as_it_is_started_goes_with_the_shutdown() {
+    let sandbox = Sandbox::new("stop-in-spawn");
+    for (option, name, signal) in [
+        ("-rbwchainbin", "rbw-chain", "INT"),
+        ("-rbwutilbin", "rbw-util", "INT"),
+        ("-rbwedgebin", "rbw-edge", "INT"),
+        ("-rbwchainbin", "rbw-chain", "TERM"),
+        ("-rbwedgebin", "rbw-edge", "TERM"),
+    ] {
+        let child = sandbox.script(&format!("{name}-{signal}"), &ended_with(signal, signal));
+        let (run, log) = sandbox.run(&[&format!("{option}={}", child.display())]);
+        run.stopped_cleanly();
+        let lines = messages(&log);
+        let ended = format!("{name} was ended by SIG{signal} while it was being started");
+        let at = |text: &str| lines.iter().position(|line| *line == text);
+        assert!(at(&ended).is_some(), "{log}");
+        assert_eq!(
+            at("Shutdown requested. Exiting."),
+            at(&ended).map(|at| at + 1),
+            "{log}"
+        );
+        assert!(log.ends_with("Shutdown done\n"), "{log}");
+        assert!(!log.contains("unexpectedly"), "{log}");
+        assert!(!sandbox.net().join(".cookie").exists());
+        assert_eq!(
+            read(&sandbox.node_dir().join(STOPPED_FILE_NAME)),
+            NODE_STOPPED
+        );
+    }
+    // Not so a child that a signal ends while that signal did not ask for shutdown: SIGINT with nothing sent to the
+    // launcher, or SIGINT when the launcher was sent SIGTERM.
+    for (to_launcher, case) in [("0", "alone"), ("TERM", "other")] {
+        let child = sandbox.script(&format!("chain-{case}"), &ended_with(to_launcher, "INT"));
+        let (run, _) = sandbox.run(&[&format!("-rbwchainbin={}", child.display())]);
+        run.failed_with("Error: rbw-chain exited unexpectedly (signal 2).\n");
+        assert_eq!(
+            read(&sandbox.node_dir().join(STOPPED_FILE_NAME)),
+            NODE_STOPPED
+        );
+    }
+}
+
 /// `stop` as early as a client can call it: from the moment the edge listens, before the launcher is
 /// done with its start (`core:test/functional/feature_shutdown.py`; LA-009).
 #[test]

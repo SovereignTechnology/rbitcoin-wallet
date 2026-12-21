@@ -185,7 +185,7 @@ pub fn discard_rate(wallet: &Environment) -> Result<FeeRate, ChainError> {
         &wallet.log,
         &wallet.args,
         FeeRate::from_sat_per_kvb(wallet.chain.relay_dust_fee()?),
-        "relaydustfee",
+        "dustrelayfee",
     );
     Ok(greater(rate, dust))
 }

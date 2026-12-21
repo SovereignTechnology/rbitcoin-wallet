@@ -38,7 +38,9 @@
 //! on when the edge has answered step 6, as Core acts on its own only between the steps of its
 //! start: the edge then has its configuration and is told `shutdown`, the one way it stops cleanly
 //! (LA-213, LA-216). No cookie is written then. The wait for the edge has a deadline of
-//! [`BRING_UP_TIMEOUT`].
+//! [`BRING_UP_TIMEOUT`]. A SIGINT or SIGTERM that is sent to the launcher's process group while a child is being
+//! started can end that child too, before it is in a group of its own: its end is then part of the shutdown the
+//! signal asked for, which goes on from there, and not an unexpected exit (LA-215, [`OwnChild::went_with_stop`]).
 //!
 //! # Running
 //!
@@ -501,6 +503,16 @@ impl ManagedChildren {
         Ok(())
     }
 
+    /// The line for the child whose end ended the bring-up, if the signal that asked for shutdown ended it while it was
+    /// being started ([`OwnChild::went_with_stop`]).
+    fn stop_end_text(&self, context: &StartContext<'_>) -> Option<Vec<u8>> {
+        [&self.chain, &self.util, &self.edge]
+            .into_iter()
+            .flatten()
+            .filter(|child| child.went_with_stop)
+            .find_map(|child| child.stop_end_text(context.signals))
+    }
+
     /// The line Core logs when its start is done, once: when the edge's warmup is over (`warmup_ended`) and the node has
     /// served. `-startupnotify`, run when the warmup ends, is before it if the node serves by then.
     fn started(&mut self, context: &mut StartContext<'_>) {
@@ -676,10 +688,19 @@ impl Children for ManagedChildren {
             return Err(b"rbitcoin-node is up but its place is not known".to_vec());
         };
         let setup = setup.with_node(link);
-        if !self.bring_up(context, setup)? {
-            return Ok(());
+        match self.bring_up(context, setup) {
+            Ok(true) => self.serve(context),
+            Ok(false) => Ok(()),
+            // LA-215: the signal that asked for shutdown ended the child that was being started. That shutdown goes on.
+            Err(text) => match self.stop_end_text(context) {
+                Some(line) => {
+                    context.log(Level::Info, &line);
+                    context.log(Level::Info, b"Shutdown requested. Exiting.");
+                    Ok(())
+                }
+                None => Err(text),
+            },
         }
-        self.serve(context)
     }
 
     fn stop(&mut self, context: &mut StartContext<'_>) -> Result<(), Vec<u8>> {

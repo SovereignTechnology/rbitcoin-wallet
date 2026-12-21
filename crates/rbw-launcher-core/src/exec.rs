@@ -86,7 +86,8 @@ const VERSION_OUTPUT_MAX: usize = 1024;
 /// * a cleared environment with [`CHILD_ENVIRONMENT`] and nothing else (LA-062, decision D22);
 /// * a process group of its own, so that a terminal's Ctrl-C, which goes to the foreground process
 ///   group, reaches the launcher alone and the launcher decides when and how its children are told to
-///   stop (LA-069);
+///   stop (LA-069). The child joins its group only once it runs, before `exec`, and a signal for the
+///   launcher's group that comes before that ends it too (LA-215);
 /// * `/dev/null` as its standard input, unless the caller hands it something else (a control channel,
 ///   LA-209).
 ///

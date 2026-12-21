@@ -253,7 +253,7 @@ fn check_fee_rate(
         &st.log,
         &st.args,
         FeeRate::from_sat_per_kvb(st.chain.relay_incremental_fee()?),
-        "relayincrementalfee",
+        "incrementalrelayfee",
     );
     let incremental = relay_incremental.fee(max_size);
     let min_total = old_fee.saturating_add(incremental);
@@ -306,7 +306,7 @@ fn estimate_fee_rate(
         &st.log,
         &st.args,
         FeeRate::from_sat_per_kvb(st.chain.relay_incremental_fee()?),
-        "relayincrementalfee",
+        "incrementalrelayfee",
     );
     rate += if incremental < WALLET_INCREMENTAL_RELAY_FEE {
         WALLET_INCREMENTAL_RELAY_FEE

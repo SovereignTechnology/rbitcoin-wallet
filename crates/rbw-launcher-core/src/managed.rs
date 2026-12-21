@@ -57,6 +57,7 @@ use crate::node_conf::{
     write_private,
 };
 use crate::node_keys::{NodeKeyTable, parse_version_line};
+use crate::signals::Signals;
 use crate::start::{Children, StartContext};
 
 /// How often the launcher looks at its signals and at the node.
@@ -237,8 +238,9 @@ fn node_binary(args: &ArgsManager) -> Result<PathBuf, Vec<u8>> {
     })
 }
 
-/// Runs `<node> --version` and gives the key table of the release it names (LA-060).
-fn check_version(node: &Path) -> Result<NodeKeyTable, Vec<u8>> {
+/// Runs `<node> --version` and gives the key table of the release it names (LA-060). `None` when the signal that
+/// asked for shutdown ended the program while it was being started, in the launcher's process group (LA-215).
+fn check_version(node: &Path, signals: &Signals) -> Result<Option<NodeKeyTable>, Vec<u8>> {
     let named =
         |before: &str, after: &str| cat(&[before.as_bytes(), bytes(node), after.as_bytes()]);
     let output = match exec::node_version_output(node) {
@@ -249,6 +251,9 @@ fn check_version(node: &Path) -> Result<NodeKeyTable, Vec<u8>> {
         }
         Err(ProbeError::TimedOut) => {
             return Err(named("'", "' did not answer --version in time"));
+        }
+        Err(ProbeError::Failed(status)) if signals.stop_signal_of(status).is_some() => {
+            return Ok(None);
         }
         Err(ProbeError::Failed(status)) => {
             let how = format!("' --version failed ({})", describe(status));
@@ -262,6 +267,7 @@ fn check_version(node: &Path) -> Result<NodeKeyTable, Vec<u8>> {
         ));
     };
     NodeKeyTable::for_version(version)
+        .map(Some)
         .ok_or_else(|| format!("rbitcoin-node {version} is not a supported version").into_bytes())
 }
 
@@ -630,8 +636,10 @@ impl ManagedNode {
     /// LA-069: SIGTERM, once, and then the wait, with no deadline. Every [`REPORT_INTERVAL`] the wait is
     /// logged, with the node's `/progress` while its health listener still answers. The node's exit
     /// status decides whether the shutdown completed: 0 does, and so does the end by SIGTERM itself of a
-    /// node that had no handler for it yet. A node that is found gone before it was signalled is judged
-    /// the same way: shutdown was asked for, and whoever asked may have told the node too.
+    /// node that had no handler for it yet, or by the SIGINT that asked for this shutdown, which reaches the
+    /// shim while it is being started in the launcher's process group (LA-215). A node that is found gone
+    /// before it was signalled is judged the same way: shutdown was asked for, and whoever asked may have
+    /// told the node too.
     fn stop_node(
         &mut self,
         context: &mut StartContext<'_>,
@@ -681,6 +689,12 @@ impl ManagedNode {
             std::thread::sleep(POLL);
         };
         self.finish_log(context);
+        // The launcher's own SIGTERM, or the signal that asked for this shutdown and reached the shim while it was
+        // being started, in the launcher's process group (LA-215).
+        let ended_by = match status.signal() {
+            Some(signal_hook::consts::SIGTERM) => Some("SIGTERM"),
+            _ => context.signals.stop_signal_of(status),
+        };
         if status.success() {
             let line: &[u8] = match signalled {
                 Some(_) => b"rbitcoin-node stopped",
@@ -688,13 +702,11 @@ impl ManagedNode {
             };
             context.log(Level::Info, line);
             Ok(())
-        } else if status.signal() == Some(signal_hook::consts::SIGTERM) {
+        } else if let Some(signal) = ended_by {
             // The signal found the node, or the shim before it, without a handler yet: it ended on
             // request all the same, and Core's exit status for a stop during the start is 0.
-            context.log(
-                Level::Info,
-                b"rbitcoin-node was ended by SIGTERM before it handled the signal",
-            );
+            let line = format!("rbitcoin-node was ended by {signal} before it handled the signal");
+            context.log(Level::Info, line.as_bytes());
             Ok(())
         } else {
             self.relay_errors(context);
@@ -719,7 +731,9 @@ impl ManagedNode {
         }
         // Steps 1 and 2 (LA-060).
         let node = node_binary(context.args)?;
-        let table = check_version(&node)?;
+        let Some(table) = check_version(&node, context.signals)? else {
+            return Ok(Self::interrupted(context));
+        };
         let using = format!("Using rbitcoin-node {} at ", table.version());
         context.log(Level::Info, &cat(&[using.as_bytes(), bytes(&node)]));
 

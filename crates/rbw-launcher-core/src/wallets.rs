@@ -509,10 +509,24 @@ impl Wallets {
             crate::exec::child_environment_names(&[])
         );
         context.log(Level::Info, line.as_bytes());
-        child.deliver(
-            context,
-            &Message::Hello(Hello::new(Role::Launcher, BUILD_IDENTITY)),
-        )?;
+        let hello = Message::Hello(Hello::new(Role::Launcher, BUILD_IDENTITY));
+        if let Err(text) = child.deliver(context, &hello) {
+            // LA-215: the signal that asked for shutdown ended the process while it was being started. A wallet of the
+            // startup is not loaded then and the shutdown goes on; a start that the edge asked for is answered as
+            // failed, with the line.
+            let Some(line) = child
+                .stop_end_text(context.signals)
+                .filter(|_| child.went_with_stop)
+            else {
+                return Err(text);
+            };
+            context.log(Level::Info, &line);
+            return if purpose == WalletPurpose::Startup {
+                Ok(())
+            } else {
+                Err(line)
+            };
+        }
         let folder = match &place {
             WalletPlace::Folder(folder) => Some(folder.clone()),
             WalletPlace::Refused { .. } => None,
@@ -1110,6 +1124,20 @@ impl WalletChild {
         };
         if expected {
             return Ok(());
+        }
+        // LA-215: the signal that asked for shutdown ended the process while it was being started. Its end is part of
+        // that shutdown: a wallet of the startup ends nothing, and a start that the edge asked for is answered as
+        // failed, with the line.
+        if let Stage::Greeted { .. } = self.stage
+            && let Some(line) = self.child.stop_end_text(context.signals)
+        {
+            context.log(Level::Info, &line);
+            self.stage = Stage::Closed;
+            return if self.id == 0 {
+                Ok(())
+            } else {
+                start_failed(context, edge, self.id, &line)
+            };
         }
         let text = self.child.end_text();
         self.failed(context, edge, &text)
