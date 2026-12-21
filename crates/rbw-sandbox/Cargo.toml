@@ -28,6 +28,13 @@ multiple_unsafe_ops_per_block = "deny"
 # The system calls that have no safe wrapper: `prctl`, `setrlimit`, `seccomp` and Landlock's three.
 libc.workspace = true
 
+[dev-dependencies]
+# The wallet process's own path rules (`rbw-walletproc` `path_rules`) and its configuration, for
+# tests/wallet_paths.rs, which confines a process with them. A cycle through a dev-dependency, which Cargo allows: no
+# build of this crate links them, and the test tries `truncate(2)`, which needs this crate's leave for unsafe code.
+rbw-ipc.workspace = true
+rbw-walletproc.workspace = true
+
 # The wallet process's whole policy refuses a process with more than one thread, and libtest runs every test on a
 # thread of its own: this test has its own `main`.
 [[test]]
@@ -38,4 +45,10 @@ harness = false
 # test locks memory in the process whose `VmLck` it reads.
 [[test]]
 name = "locked"
+harness = false
+
+# The wallet process's path rules, as `rbw-walletproc` makes them, applied in a child process and tried from inside it:
+# the whole policy refuses a process with more than one thread, so the test has its own `main`.
+[[test]]
+name = "wallet_paths"
 harness = false

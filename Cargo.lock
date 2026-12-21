@@ -444,6 +444,8 @@ name = "rbw-sandbox"
 version = "0.0.1"
 dependencies = [
  "libc",
+ "rbw-ipc",
+ "rbw-walletproc",
 ]
 
 [[package]]

@@ -382,7 +382,10 @@ read and before any thread exists or any file is opened. Each:
 - enters a Landlock domain without path rules, which takes away running a file and, being in a domain, tracing
   any process outside it, or opening that process's memory, environment, descriptors or executable through
   `/proc`. Where the kernel has Landlock's scopes (ABI 6, Linux 6.12), the domain also stops signals to processes
-  outside it and connections to abstract unix sockets made outside it.
+  outside it and connections to abstract unix sockets made outside it. It also takes away moving or linking a file
+  into another directory, which every Landlock domain refuses with `EXDEV` unless a rule of its own gives it back
+  (`LANDLOCK_ACCESS_FS_REFER`), and this one has no rules: a move or a link within one directory works, and no
+  later domain can give the rest back (`rbw-sandbox` `tests/wallet_paths.rs`, run 2026-12-20).
 
 `rbw-walletd` adds the filter of `WALLET_DENIED` (as listed under `rbw-walletd` below) and a second Landlock domain
 with path rules: read-write on its own wallet folder, on `rbw-wallet-state/<SHA-256 of the canonical path of
@@ -449,7 +452,8 @@ libsecp256k1's stack copies (`SE-051`), the credential types of `rbw-ipc` (`SE-0
 call, which may be anywhere. The wallet process does not open it: the launcher does, on the edge's word, and hands
 the process the descriptor (SE-053). So the path rules hold for these calls too, and Core's tests run with them
 (`09` CF-023: the conformance build has no exception for them). `-rbwallowfs` stays as a development escape hatch
-that leaves the wallet's filesystem as it was; the files of the three calls are handed all the same.
+that leaves the wallet's filesystem as it was, but for moving or linking a file into another directory (above); the
+files of the three calls are handed all the same.
 Copies-of-record (WF-170) and sidecars (WF-172) need no flag: they live under the two directories the rules grant,
 as does the copy a backup is made in before its bytes go to the handed file. A path rule covers a whole directory
 tree, so a wallet whose folder holds another wallet's folder (the default wallet in the bare network datadir) still

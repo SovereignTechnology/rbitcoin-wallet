@@ -486,11 +486,12 @@ pub fn restrict_paths(rules: &[PathRule<'_>]) -> io::Result<Outcome> {
 }
 
 /// Puts the calling thread, and what it makes afterwards, in a Landlock domain of its own that takes away running a
-/// file and nothing else of the filesystem. Being in a domain is what counts: a process in one can no longer trace a
-/// process outside it, nor open what of that process `/proc` guards with the same check (its memory, environment,
-/// descriptors and executable), whatever the kernel's ptrace setting. Where the kernel has the scopes (ABI 6), it can
-/// also no longer signal a process outside its domain, by a call or through a descriptor's owner, nor reach an abstract
-/// unix socket made outside it.
+/// file and, as every Landlock domain without a rule that gives it back does, moving or linking a file into another
+/// directory (`EXDEV`), which no later domain can return; nothing else of the filesystem. Being in a domain is what
+/// counts: a process in one can no longer trace a process outside it, nor open what of that process `/proc` guards with
+/// the same check (its memory, environment, descriptors and executable), whatever the kernel's ptrace setting. Where
+/// the kernel has the scopes (ABI 6), it can also no longer signal a process outside its domain, by a call or through
+/// a descriptor's owner, nor reach an abstract unix socket made outside it.
 pub fn scope_process() -> io::Result<Outcome> {
     landlock(|_| FS_EXECUTE, &[])
 }

@@ -237,17 +237,13 @@ fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
     std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))
 }
 
-/// What the process gives up (`spec/06-security.md` §7), once it holds its links and before it makes a thread or reads a
-/// byte of its wallet: [`rbw_sandbox::confine_wallet_process`]. A kernel without seccomp, or without Landlock, is said
-/// in the log, and the process goes on (`docs/m0-plan.md` E8); any other failure ends it.
-///
-/// The path rules of the second Landlock domain: the wallet's folder read-write, its copies and state directories
-/// read-write, and `/proc` read-only (the open marker reads `/proc/<pid>/stat` and the boot id). Everything else of
-/// the filesystem is denied. The wallet's own encrypt-then-delete copies and the sidecars stay inside them; another
-/// wallet's files are unreachable. `-rbwallowfs` (WF for the launcher) leaves the filesystem as it was.
-/// The path rules the wallet process takes (`spec/06-security.md` §7), making what must exist for them to work.
-/// Empty when the operator passed `-rbwallowfs`.
-fn path_rules(
+/// The path rules the wallet process takes (`spec/06-security.md` §7), making what must exist for them to work: the
+/// wallet's folder read-write, its copies and state directories read-write, and `/proc` read-only (the open marker
+/// reads `/proc/<pid>/stat` and the boot id). Everything else of the filesystem is denied. The wallet's own
+/// encrypt-then-delete copies and the sidecars stay inside them; another wallet's files are unreachable. Empty when
+/// the operator passed `-rbwallowfs`, which leaves the filesystem as it was. Public for the test that confines a
+/// process with them and tries the filesystem from inside it (`rbw-sandbox` `tests/wallet_paths.rs`).
+pub fn path_rules(
     config: &WalletConfig,
 ) -> Result<Vec<(std::path::PathBuf, rbw_sandbox::Access)>, String> {
     if config.allow_fs {
@@ -295,6 +291,9 @@ fn path_rules(
     Ok(rules)
 }
 
+/// What the process gives up (`spec/06-security.md` §7), once it holds its links and before it makes a thread or reads a
+/// byte of its wallet: [`rbw_sandbox::confine_wallet_process`], with [`path_rules`]. A kernel without seccomp, or
+/// without Landlock, is said in the log, and the process goes on (`docs/m0-plan.md` E8); any other failure ends it.
 fn confine(config: &WalletConfig) -> Result<(), String> {
     let rules_owned = path_rules(config)?;
     let rules: Vec<rbw_sandbox::PathRule<'_>> = rules_owned

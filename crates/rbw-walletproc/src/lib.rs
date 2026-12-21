@@ -28,7 +28,7 @@ mod log;
 mod process;
 
 pub use crate::log::{Level, log_line, log_line_bytes};
-pub use crate::process::{Engine, Launcher, Setup, run};
+pub use crate::process::{Engine, Launcher, Setup, path_rules, run};
 
 use std::path::{Path, PathBuf};
 

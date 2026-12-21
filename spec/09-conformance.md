@@ -235,11 +235,20 @@ privileges, no core file, and is not dumpable. Its backups and restores go outsi
 launcher's fd handoff (SE-053), with the path rules on; its failing backup and restore calls answer as Core 32.1's,
 byte for byte. Core's functional tests run the same way. `wallet_policy.rs` applies the path rules of `06`
 §7 through the same function and tries them: the wallet folder and `/proc` read work, a sibling file and
-`/etc/hostname` do not; `crates/rbw-sandbox/tests/confine.rs` tries the rules themselves. CF-045's shared datadir
-is each program started on the datadir the other runs on, which must stop with Core's lock error; its shared
-`-walletdir` and its wallet by absolute path take the same steps, and at each a process of neither side asks
-SQLite for an exclusive lock (`probe:lock-drop`): refused while ours holds the wallet, recorded while Core does.
-The rest of this section has no script yet.
+`/etc/hostname` do not; `crates/rbw-sandbox/tests/confine.rs` tries the rules themselves.
+`crates/rbw-sandbox/tests/wallet_paths.rs` takes the product's own rules, as `rbw-walletproc`'s `path_rules` makes
+them for a named wallet, through the same function, and tries every change: read, list, write, create, make a
+directory, rename, truncate by an open and by `truncate(2)`, remove a file and a directory work in the wallet's
+folder and its two per-wallet directories, and none of them in a sibling wallet's folder, the wallet directory, the
+network data directory, another wallet's per-wallet directories or the directories holding them, nor a move or a
+link across the folder's edge, nor a write under `/proc`; on Landlock ABI 1 and 2 a path's `truncate(2)` outside
+works, as `06` §12 item 15 (d) says. The same run with `-rbwallowfs` must find every change within one directory
+working; a move or a link into another directory fails with `EXDEV` in both runs, between the wallet's own places
+too (`06` §7).
+CF-045's shared datadir is each program started on the datadir the other runs on, which must stop with Core's lock
+error; its shared `-walletdir` and its wallet by absolute path take the same steps, and at each a process of neither
+side asks SQLite for an exclusive lock (`probe:lock-drop`): refused while ours holds the wallet, recorded while Core
+does. The rest of this section has no script yet.
 
 - **CF-040** **Dump equality.** The same scripted operations (CF-030 conditions) are applied to a wallet under
   Core and a wallet under us. `bitcoin-wallet dump` of both, with a closed list of records allowed to differ
