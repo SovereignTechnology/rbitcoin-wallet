@@ -414,3 +414,54 @@ fn the_token_rule_gives_away_no_other_file() {
     }
     assert!(ran.signal.is_none());
 }
+
+/// The token rule itself, without confinement: the token's directory only when it holds nothing but the token and its
+/// staged copy, else the token file alone, else nothing. (Here and not in the crate's unit tests, which
+/// `tools/check-conformance-separation.py` reads as product sources: they may not take the temporary directory from
+/// the environment.)
+#[test]
+fn the_token_rule_takes_a_directory_only_when_it_holds_nothing_else() {
+    let base = scratch("token-rule");
+    let made = |dir: &str, files: &[&str]| {
+        let dir = base.join(dir);
+        fs::create_dir_all(&dir).expect("dir");
+        for file in files {
+            fs::write(dir.join(file), b"x").expect("file");
+        }
+        dir.join("rpc.token")
+    };
+    let alone = made("alone", &["rpc.token"]);
+    let staged = made("staged", &["rpc.token", "rpc.token.tmp"]);
+    let not_yet = made("not-yet", &[]);
+    let shared = made("shared", &["rpc.token", "wallet.dat"]);
+    let nested = made("nested", &["rpc.token"]);
+    fs::create_dir(base.join("nested").join("wallets")).expect("sub");
+    let shared_not_yet = made("shared-not-yet", &["wallet.dat"]);
+    let missing = base.join("missing").join("rpc.token");
+    let token_is_a_directory = made("token-dir", &[]);
+    fs::create_dir(&token_is_a_directory).expect("token dir");
+
+    assert_eq!(
+        token_rule(&alone),
+        TokenRule::Directory(&base.join("alone"))
+    );
+    assert_eq!(
+        token_rule(&staged),
+        TokenRule::Directory(&base.join("staged"))
+    );
+    assert_eq!(
+        token_rule(&not_yet),
+        TokenRule::Directory(&base.join("not-yet"))
+    );
+    assert_eq!(token_rule(&shared), TokenRule::File(&shared));
+    assert_eq!(token_rule(&nested), TokenRule::File(&nested));
+    assert_eq!(token_rule(&shared_not_yet), TokenRule::Nothing);
+    assert_eq!(token_rule(&missing), TokenRule::Nothing);
+    assert_eq!(token_rule(&token_is_a_directory), TokenRule::Nothing);
+    // The root holds more than the token: never a rule on `/`.
+    assert!(!matches!(
+        token_rule(Path::new("/rpc.token")),
+        TokenRule::Directory(_)
+    ));
+    let _ = fs::remove_dir_all(&base);
+}
