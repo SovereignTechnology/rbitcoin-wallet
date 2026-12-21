@@ -245,7 +245,7 @@ Qt lists every option whose `settings.json` value is ignored because the command
 ### 4.1 Rules
 
 The Options dialog gains a sixth tab, "Node", for the node's own keys. The keys are the ones the node's conf parser
-accepts (`rbitcoin:crates/rbitcoin-node/src/config.rs:1480-2163`, 116 strings: 112 keys, two aliases and two refused
+accepts (`rbitcoin:crates/rbitcoin-node/src/config.rs:1480-2163`, 117 strings: 113 keys, two aliases and two refused
 names). The node reads its conf once at start; CLI overrides conf (`rbitcoin:docs/operator/operations.md:163`); an
 unknown key stops it (`rbitcoin:crates/rbitcoin-node/src/config.rs:1465-1470`); it has no reload, since SIGHUP is a
 shutdown (`rbitcoin:crates/rbitcoin-node/src/run.rs:182-242`).

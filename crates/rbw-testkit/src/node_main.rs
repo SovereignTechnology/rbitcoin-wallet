@@ -57,9 +57,9 @@ const STOP_SIGNALS: [i32; 5] = [
 const POLL: Duration = Duration::from_millis(20);
 
 /// Every key `apply_kv` knows at the pin (`rbitcoin:crates/rbitcoin-node/src/config.rs:1480-2160`),
-/// as `spec/07-launcher.md` section 4.1 counts them: 116. The fake acts on seven and takes the rest
+/// as `spec/07-launcher.md` section 4.1 counts them: 117. The fake acts on seven and takes the rest
 /// in silence; any other key is the node's fatal `unknown key`.
-const CONF_KEYS: [&str; 116] = [
+const CONF_KEYS: [&str; 117] = [
     "alert_notify",
     "always_relay",
     "api_log",
@@ -162,6 +162,7 @@ const CONF_KEYS: [&str; 116] = [
     "sv2_tp_fee_delta",
     "sv2_tp_idle_timeout",
     "sv2_tp_listen",
+    "sv2_tp_netgroup_sessions",
     "sv2_tp_stale_grace",
     "sv2_tp_template_interval",
     "test",
@@ -284,7 +285,8 @@ impl Conf {
                 })?;
             }
             "regtest" | "signet" | "testnet" | "testnet4" => {
-                if conf_bool(&key, val)? {
+                // `conf_network_bool` (`rbitcoin:crates/rbitcoin-node/src/config.rs:2220-2228`): no value selects it.
+                if val.is_empty() || conf_bool(&key, val)? {
                     self.network = network_index(&key).unwrap_or(self.network);
                 }
             }

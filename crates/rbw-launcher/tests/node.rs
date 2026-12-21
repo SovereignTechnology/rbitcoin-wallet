@@ -1825,7 +1825,7 @@ fn every_mapping_reaches_the_node_under_a_key_it_knows() {
     ];
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let mut launcher = sandbox.start_listening(&args);
-    // The fake node knows the 116 keys of the pinned release and no other: it is up, so it knew them all.
+    // The fake node knows the 117 keys of the pinned release and no other: it is up, so it knew them all.
     launcher.wait_up();
     // In the table's order. What Core sets for the user is there too (LA-026): -connect turns the DNS
     // seeds off, -externalip and -proxy turn address discovery off, and -bind keeps the node listening
