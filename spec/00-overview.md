@@ -118,6 +118,7 @@ supports begins. The first supported release is 0.10.0, when it ships (§7).
 | `rbw-signer`, a software signer behind Core's external-signer protocol, is built in M3 | The maintainer | 2026-11-26 |
 | Report the Core 32.1 lock finding publicly, with a fix | The maintainer | 2026-11-26 |
 | Prepare and file four requests to rbitcoin (mempool-change signal, ban and network-toggle RPCs, tip argument on `waitfornewblock`, machine-readable flag list) | The maintainer | 2026-11-26 |
+| The `-maxtxfee` check runs before signing, not after as in Core's `CreateTransaction`: a transaction above the cap that also fails to sign or is too heavy gets the fee error, not Core's (`03b` WT-609) | The maintainer ("keep the maxtxfee check before signing") | 2026-12-21 |
 
 Still open: `11-open-questions.md`.
 

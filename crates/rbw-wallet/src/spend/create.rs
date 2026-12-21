@@ -621,8 +621,9 @@ fn create_transaction_internal(
     if plan.change.script.as_bytes().is_empty() && change_position.is_some() {
         return Err(plan.change.error.into());
     }
-    // The fee limit is checked before signing, not after: a transaction the wallet refuses to
-    // commit is never signed.
+    // The fee limit is checked before signing, not after as Core does: a transaction the wallet
+    // refuses to commit is never signed. One that is also unsignable or too heavy therefore gets
+    // this error, not Core's (spec/03b WT-609, kept on purpose).
     if fee > st.args.max_tx_fee {
         return Err(MAX_FEE_EXCEEDED.into());
     }

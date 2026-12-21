@@ -286,7 +286,7 @@ selection functions compiled with one random seed on both sides (a stock `bitcoi
     `MAX_STANDARD_TX_WEIGHT` (400000) fails "Transaction too large" (spend.cpp:1417;
     core:src/policy/policy.h:36-84). Fee above `-maxtxfee` fails "Fee exceeds maximum configured by user (e.g.
     -maxtxfee, maxfeerate)" (spend.cpp:1421; core:src/common/messages.cpp:131-132). Then `checkChainLimits`
-    (spend.cpp:1426-1428).
+    (spend.cpp:1426-1428). This wallet compares the fee before it signs (WT-609).
 
 Verified by: `test/functional/wallet_create_tx.py`, `test/functional/wallet_basic.py`,
 `test/functional/wallet_fallbackfee.py`, `test/functional/wallet_fundrawtransaction.py`.
@@ -690,7 +690,12 @@ refuses; `psbtbumpfee` gives what an honest node gets) and `a_foreign_input_whos
 node withholds the transaction, or gives another for its txid: refused).
 
 **WT-609** MUST. The maximum-fee check (`-maxtxfee`, `check_result`) runs before the transaction is signed; a
-transaction the wallet refuses to commit is never signed. Verified by: `nothing_above_maxtxfee_is_signed` in
+transaction the wallet refuses to commit is never signed. In `CreateTransaction` this changes Core's order on purpose
+(the maintainer, 2026-12-21): Core signs first and compares the fee last (§4.1 step 13;
+`core:src/wallet/spend.cpp:1407-1421`), so a transaction above the cap that also fails to sign, or weighs more than
+`MAX_STANDARD_TX_WEIGHT`, gets "Signing transaction failed" or "Transaction too large" from Core and the fee error
+here. Below the cap the order and the answers are Core's; `sendall` and the bump path compare before signing in Core
+too. Verified by: `nothing_above_maxtxfee_is_signed` in
 `crates/rbw-wallet/src/tests/signer.rs` (above the cap, `send`, `sendall` and `bumpfee` are refused and the external
 signer is never asked; `CreateTransaction` with a signature, as `sendtoaddress` and `sendmany` call it, refuses
 before it tries to sign).
