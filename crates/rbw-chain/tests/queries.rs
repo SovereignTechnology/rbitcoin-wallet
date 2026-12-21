@@ -4,7 +4,9 @@
 
 mod common;
 
-use std::time::Duration;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use rbw_chain::{Chain, ChainError, OutPoint, Txid};
 use rbw_coreutil::try_parse_hex;
@@ -371,7 +373,68 @@ fn coins_in_one_request() {
     );
 }
 
-/// `rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:579`, `:686`: a transaction of the mempool has no block.
+/// While a block is being connected the node answers -1 (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1605`):
+/// the coins are asked for again until they come, the limit is over or the link is interrupted.
+#[test]
+fn coins_of_a_chain_that_is_moving() {
+    let node = Node::with_blocks(1);
+    let chain = node.connect();
+    let output = OutPoint {
+        txid: Txid::from_hex(GENESIS_TXID).unwrap(),
+        vout: 0,
+    };
+    let moving = |answers: usize, message: &'static str| {
+        let left = AtomicUsize::new(answers);
+        node.fake.on_call("gettxout", move |_| {
+            let taken = left.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+            match taken {
+                Ok(_) => Answer::error(-1, message),
+                Err(_) => Answer::result("null"),
+            }
+        });
+    };
+    for message in ["chain view moved", "spend annotations pending"] {
+        moving(2, message);
+        assert_eq!(chain.coin(&output, true, bulk()).unwrap(), None);
+        assert_eq!(node.asked("gettxout"), 3, "{message}");
+        node.taken();
+        moving(1, message);
+        // The first of the batch is refused, and all of it is asked for again.
+        assert_eq!(
+            chain.coins(&[output, output], false, bulk()).unwrap(),
+            [None, None]
+        );
+        assert_eq!(node.taken(), ["batch", "batch"], "{message}");
+    }
+
+    moving(usize::MAX, "chain view moved");
+    let hurried = node.connect().with_settle_limit(Duration::from_millis(120));
+    let started = Instant::now();
+    let error = hurried.coins(&[output], false, bulk()).unwrap_err();
+    assert!(started.elapsed() >= Duration::from_millis(120));
+    let kept = error.link().unwrap().node_error().unwrap();
+    assert_eq!(
+        (kept.code(), kept.message()),
+        (-1, &b"chain view moved"[..])
+    );
+
+    // The code and the whole text, or it is another error.
+    for (code, message) in [(-1, "chain view moved."), (-5, "chain view moved")] {
+        node.fake.on("gettxout", Answer::error(code, message));
+        node.taken();
+        chain.coin(&output, true, bulk()).unwrap_err();
+        assert_eq!(node.taken().len(), 1, "{code} {message}");
+    }
+
+    moving(usize::MAX, "chain view moved");
+    let waiting = chain.clone();
+    let waiter = thread::spawn(move || waiting.coin(&output, true, bulk()).unwrap_err());
+    thread::sleep(Duration::from_millis(60));
+    chain.link().interrupt();
+    assert_eq!(waiter.join().unwrap(), LinkError::Interrupted.into());
+}
+
+/// `rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:572`, `:679`: a transaction of the mempool has no block.
 #[test]
 fn the_block_of_a_transaction() {
     let node = Node::with_blocks(1);

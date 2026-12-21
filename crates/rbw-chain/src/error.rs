@@ -13,8 +13,8 @@ pub enum ChainError {
     /// The node's result is not what the method returns.
     Malformed(&'static str),
     /// The result is not of the block or the transaction that was asked for: its bytes do not hash to the
-    /// hash asked for (`spec/06` SE-042). For `getblockheader` this is what a reorg in the middle of the
-    /// node's answer looks like.
+    /// hash asked for (`spec/06` SE-042). For `getblockheader` this was what a reorg in the middle of the
+    /// node's answer looked like up to 0.9.99.
     WrongHash(&'static str),
     /// The node knows no such block.
     BlockUnknown,

@@ -3,7 +3,7 @@
 use std::fmt;
 use std::ops::Range;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rbw_chainlink::{
     BlockHash, Coin, HEADER_SIZE, Header, OutPoint, RawBlock, RawTransaction, Txid, sha256d,
@@ -27,13 +27,20 @@ pub(crate) const INVALID_ADDRESS_OR_KEY: i32 = -5;
 const INVALID_PARAMETER: i32 = -8;
 /// The node's code for a block it cannot give (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:438`).
 pub(crate) const MISC: i32 = -1;
-/// The node's text for a pruned block (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1067`), Core's
+/// The node's text for a pruned block (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1193`), Core's
 /// own (`core:src/rpc/blockchain.cpp:716-717`).
 const PRUNED: &[u8] = b"Block not available (pruned data)";
 /// The node's text for a block it has the header of alone
-/// (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1218`; `core:src/rpc/blockchain.cpp:722`). A pruned
+/// (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1344`; `core:src/rpc/blockchain.cpp:722`). A pruned
 /// block off the active chain gets this one too: only the active chain's blocks reach the other text.
 const NOT_DOWNLOADED: &[u8] = b"Block not available (not fully downloaded)";
+
+/// What the node says instead of a coin while a block is being connected or disconnected, or while the spends of
+/// the last blocks are still being noted (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1556-1594`). It has
+/// waited 5 s for the first by then (`rbitcoin:crates/rbitcoin-net/src/tx_relay.rs:1854-1856`).
+const UNSETTLED: [&[u8]; 2] = [b"chain view moved", b"spend annotations pending"];
+/// How long a coin is asked for again while the node says so (`spec/04a` CC-107).
+const SETTLE_LIMIT: Duration = Duration::from_secs(60);
 
 /// The longest wait the node grants a wait call
 /// (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:20`).
@@ -84,6 +91,7 @@ pub struct Tip {
 pub struct Chain {
     link: NodeLink,
     blocks: Arc<Blocks>,
+    settle_limit: Duration,
 }
 
 /// The cache of raw blocks, and the word that a block that was being read is there, or is not.
@@ -260,6 +268,14 @@ fn coin_request(output: &OutPoint, include_mempool: bool) -> Request {
     )
 }
 
+/// Whether the node would not read a coin because its chain was moving.
+fn is_unsettled(error: &ChainError) -> bool {
+    error
+        .link()
+        .and_then(LinkError::node_error)
+        .is_some_and(|error| error.code() == MISC && UNSETTLED.contains(&error.message()))
+}
+
 /// A coin, or that there is no such unspent output.
 fn coin_result(json: &[u8]) -> Result<Option<Coin>, ChainError> {
     const METHOD: &str = "gettxout";
@@ -350,7 +366,15 @@ impl Chain {
                 cache: Mutex::new(BlockCache::new(limit)),
                 fetched: Condvar::new(),
             }),
+            settle_limit: SETTLE_LIMIT,
         }
+    }
+
+    /// The same chain with another limit for the wait for a chain that does not settle, for tests.
+    #[doc(hidden)]
+    pub fn with_settle_limit(mut self, limit: Duration) -> Self {
+        self.settle_limit = limit;
+        self
     }
 
     /// The link underneath.
@@ -372,6 +396,25 @@ impl Chain {
 
     pub(crate) fn call(&self, request: &Request, urgency: Urgency) -> Result<Vec<u8>, ChainError> {
         Ok(self.link.call(request, urgency)?)
+    }
+
+    /// Asks again while the node says that its chain is moving, with the link's pauses, for [`SETTLE_LIMIT`] at most:
+    /// Core's `FindCoins` waits for its lock there and never fails (`core:src/node/coin.cpp:12-26`). A deadline of the
+    /// caller ends the call after it, and an interruption the pause.
+    fn settled<T>(&self, ask: impl Fn() -> Result<T, ChainError>) -> Result<T, ChainError> {
+        let started = Instant::now();
+        let mut pause = self.link.limits().backoff_start;
+        loop {
+            match ask() {
+                Err(error) if is_unsettled(&error) && started.elapsed() < self.settle_limit => {
+                    if !self.link.pause(pause) {
+                        return Err(LinkError::Interrupted.into());
+                    }
+                    pause = pause.saturating_mul(2).min(self.link.limits().backoff_max);
+                }
+                answer => return answer,
+            }
+        }
     }
 
     /// The hash of the tip (`getbestblockhash`), after the block the node is connecting
@@ -512,7 +555,8 @@ impl Chain {
         include_mempool: bool,
         urgency: Urgency,
     ) -> Result<Option<Coin>, ChainError> {
-        coin_result(&self.call(&coin_request(output, include_mempool), urgency)?)
+        let request = coin_request(output, include_mempool);
+        coin_result(&self.settled(|| self.call(&request, urgency))?)
     }
 
     /// Many of them in one request, at most [`rbw_nodelink::Limits::batch_max`].
@@ -529,19 +573,21 @@ impl Chain {
             .iter()
             .map(|output| coin_request(output, include_mempool))
             .collect();
-        self.link
-            .batch(&requests, urgency)?
-            .into_iter()
-            .map(|answer| match answer {
-                Ok(json) => coin_result(&json),
-                Err(error) => Err(LinkError::Node(error).into()),
-            })
-            .collect()
+        self.settled(|| {
+            self.link
+                .batch(&requests, urgency)?
+                .into_iter()
+                .map(|answer| match answer {
+                    Ok(json) => coin_result(&json),
+                    Err(error) => Err(LinkError::Node(error).into()),
+                })
+                .collect()
+        })
     }
 
     /// A transaction of the mempool or the chain (`getrawtransaction` with verbosity 0). `None` when the
     /// node has none with this txid: unknown, pruned, or the coinbase of the genesis block
-    /// (`rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:284-289`, `:632-651`). The txid of the bytes is
+    /// (`rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:277-282`, `:625-644`). The txid of the bytes is
     /// the one that was asked for.
     pub fn raw_transaction(
         &self,
@@ -587,7 +633,7 @@ impl Chain {
     /// (`spec/04` section 4.1).
     ///
     /// The node takes a wait of 0 for "do not wait", where Core takes it for "without limit", and grants
-    /// 120 s at most (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1442-1445`;
+    /// 120 s at most (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1698-1701`;
     /// `core:src/rpc/blockchain.cpp:460`, `:492-499`): the wait is kept between 1 ms and that.
     pub fn wait_for_height(&self, height: u32, wait: Duration) -> Result<Tip, ChainError> {
         const METHOD: &str = "waitforblockheight";

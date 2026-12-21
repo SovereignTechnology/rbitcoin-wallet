@@ -1,6 +1,6 @@
 # 04a. The Core wallet's chain contract, mapped onto rbitcoin
 
-Status: draft. Pins: Bitcoin Core v32.1 (tag commit `f0de87f04062`) and rbitcoin `upstream/master` (`0e2d21f19`).
+Status: draft. Pins: Bitcoin Core v32.1 (tag commit `f0de87f04062`) and rbitcoin v0.10.3 (`9de2ab150`).
 Core's wallet talks to its node only through `interfaces::Chain` and the `Chain::Notifications` callbacks
 (core:src/interfaces/chain.h:116-395). rbw-walletd runs in another process beside a stock rbitcoin node, so every
 method and every callback has to be answered from rbitcoin's JSON-RPC, REST, Esplora or Electrum surface, or by rbw
@@ -54,7 +54,7 @@ itself.
 | `getPackageLimits` (253) | core:src/wallet/spend.cpp:878 | none | CC-114 |
 | `checkChainLimits` (256) | core:src/wallet/spend.cpp:1426 | `getmempoolcluster` of unconfirmed parents | CC-114 |
 | `getFeeRateEstimate` (259) | core:src/wallet/fees.cpp:61, 93 | `estimatesmartfee` | 03b WT-502 |
-| `maximumFeeEstimationTargetBlocks` (262) | core:src/wallet/fees.cpp:92; core:src/wallet/rpc/spend.cpp:238 | constant 1008 (rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:1311-1315) | 03b WT-503 |
+| `maximumFeeEstimationTargetBlocks` (262) | core:src/wallet/fees.cpp:92; core:src/wallet/rpc/spend.cpp:238 | constant 1008 (rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:1126-1130) | 03b WT-503 |
 | `mempoolMinFee` (265) | core:src/wallet/fees.cpp:77; core:src/wallet/feebumper.cpp:68 | `getmempoolinfo.mempoolminfee` | 03b 4.8 |
 | `relayMinFee` (268) | core:src/wallet/fees.cpp:29; core:src/wallet/spend.cpp:1168; core:src/wallet/wallet.cpp:3095, 3113; core:src/wallet/rpc/spend.cpp:1453 | `getmempoolinfo.minrelaytxfee` | 03b 4.8 |
 | `relayIncrementalFee` (271) | core:src/wallet/feebumper.cpp:91, 136 | `getmempoolinfo.incrementalrelayfee` | 03b 4.8 |
@@ -123,8 +123,11 @@ a mempool transaction is still returned (core:src/node/coin.cpp:12-26; core:src/
 `gettxout` with the default `include_mempool=true` returns null for a confirmed output spent in the mempool and for a
 mempool output spent by another mempool transaction (rbitcoin:docs/rpc.md:198). rbw therefore: (1) if the outpoint's
 txid is in the node mempool, takes the output from `getrawtransaction` at mempool height; (2) otherwise asks
-`gettxout <txid> <n> false`; (3) null means not found. Verified by: `test/functional/wallet_simulaterawtx.py`,
-`test/functional/wallet_fundrawtransaction.py`, `test/functional/wallet_signrawtransactionwithwallet.py`.
+`gettxout <txid> <n> false`; (3) null means not found. Core waits for its lock while a block is being connected and
+never fails here; the node waits 5 s and then answers -1 `chain view moved`, or `spend annotations pending`
+(rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1556-1594; rbitcoin:crates/rbitcoin-net/src/tx_relay.rs:1854-1856), so
+rbw asks again on these two texts for up to 60 s. Verified by: `test/functional/wallet_simulaterawtx.py`,
+`test/functional/wallet_fundrawtransaction.py`, `test/functional/wallet_signrawtransactionwithwallet.py`; `fake-node`.
 
 **CC-108** SHOULD. `guessVerificationProgress` per block has no rbitcoin source (`verificationprogress` is tip-level,
 `blocks / headers`, rbitcoin:docs/rpc.md:167). Scan progress in `getwalletinfo.scanning.progress` is the height
@@ -153,9 +156,9 @@ in the wallet before returning, as the plan's "own submissions are exact" requir
 **CC-112** MUST. `getTransactionAncestry` returns ancestor count, ancestor size, ancestor fees with fee deltas, and
 the size of the transaction's cluster, all zero when the transaction is not in the mempool
 (core:src/node/interfaces.cpp:698-703; core:src/txmempool.cpp:991-1002). From rbitcoin: `ancestorcount`,
-`ancestorsize` and `fees.ancestor` of `getmempoolentry` (rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:202-204;
+`ancestorsize` and `fees.ancestor` of `getmempoolentry` (rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:195-197;
 rbitcoin:docs/rpc.md:177) and `txcount` of `getmempoolcluster`
-(rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:1689-1691). Verified by:
+(rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:1504-1506). Verified by:
 `test/functional/wallet_basic.py` (`listunspent` ancestor fields), `differential`.
 
 **CC-113** MUST. Bump fees follow Core's `MiniMiner` (core:src/node/interfaces.cpp:705-723) computed by rbw over the
@@ -247,7 +250,7 @@ the change; other removals; connects; tip update. Verified by: `test/functional/
 core:src/kernel/mempool_removal_reason.h:13-20). Only CONFLICT changes wallet behaviour beyond the common path: it
 re-syncs the transaction as Inactive, which runs `-walletnotify` (core:src/wallet/wallet.cpp:1501-1568). rbw takes the
 reason from Esplora `GET /mempool/removed` when `--esplora-listen` is on and the row is still held
-(rbitcoin:COMPAT.md:310; rbitcoin:docs/operator/interfaces.md:235-262), using the `mempool_sequence` window procedure
+(rbitcoin:COMPAT.md:312; rbitcoin:docs/operator/interfaces.md:235-262), using the `mempool_sequence` window procedure
 there. Otherwise it derives it: a spender in a newly connected block is CONFLICT; the transaction itself in a newly
 connected block is BLOCK; a spender in the mempool (`gettxspendingprevout`, rbitcoin:docs/rpc.md:195) is REPLACED;
 anything else is EXPIRY (indistinguishable from SIZELIMIT and REORG for the wallet). Verified by:
@@ -302,7 +305,7 @@ replies, mirroring Core's queue drain. Verified by: `test/functional/wallet_txn_
 tip wait (stronger than Core, never weaker). Verified by: `test/functional/wallet_basic.py`,
 `test/functional/wallet_reorgsrestore.py`.
 
-**CC-304** MUST. `syncwithvalidationinterfacequeue` (absent on rbitcoin, rbitcoin:COMPAT.md:185) is answered by the
+**CC-304** MUST. `syncwithvalidationinterfacequeue` (absent on rbitcoin, rbitcoin:COMPAT.md:187) is answered by the
 edge with a full barrier, every step exact regardless of mempool size, then `null` (Core:
 core:src/rpc/blockchain.cpp:515-528). Verified by: `test/functional/mempool_persist.py`.
 
@@ -339,8 +342,8 @@ RPCs answer `-28` with the current init message ("Loading wallet…", "Rescannin
 core:src/wallet/wallet.cpp:295, 3328). Verified by: `test/functional/wallet_crosschain.py`,
 `test/functional/feature_pruning.py`, `test/functional/wallet_startup.py`, `probe:warmup-28-texts`.
 
-**CC-402** MUST. Node readiness. rbitcoin binds RPC only after catch-up (rbitcoin:crates/rbitcoin-node/src/run.rs:1435-1438),
-except that a catch-up waiting for peers binds it early (rbitcoin:crates/rbitcoin-node/src/run.rs:1096-1100), and it
+**CC-402** MUST. Node readiness. rbitcoin binds RPC only after catch-up (rbitcoin:crates/rbitcoin-node/src/run.rs:1507-1510),
+except that a catch-up waiting for peers binds it early (rbitcoin:crates/rbitcoin-node/src/run.rs:1159-1163), and it
 never answers `-28`. So "RPC answers" does not mean "caught up": rbw treats the node as ready only when
 `getblockchaininfo.blocks == headers` and `initialblockdownload` is false, or the operator has confirmed a
 stand-alone chain (regtest). Until then the wallet loads and scans to the node's current tip but reports `-28` for
@@ -407,7 +410,7 @@ transaction and a second add of a known one are ignored (core:src/interfaces/cha
 previous listing. An equal `mempool_sequence` means equal membership only within one node run (`04` CS-052 keeps a
 node-run marker beside it); a lower one, or a changed marker, means the node restarted and the listing is taken as
 new (rbitcoin:docs/operator/interfaces.md:245-259). Added transactions are delivered parents
-first, and in acceptance order when Esplora `/mempool/recent` is available (rbitcoin:COMPAT.md:309); removed ones per
+first, and in acceptance order when Esplora `/mempool/recent` is available (rbitcoin:COMPAT.md:311); removed ones per
 CC-206. Verified by: `test/functional/wallet_conflicts.py`, `test/functional/wallet_basic.py`.
 
 **CC-603** MUST. On a reorg rbw applies CC-205's order and takes the post-reorg mempool from the node, never assuming

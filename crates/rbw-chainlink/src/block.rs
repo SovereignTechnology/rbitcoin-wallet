@@ -144,11 +144,10 @@ pub struct Coin {
     pub script: Vec<u8>,
     /// Whether the transaction is a coinbase.
     pub coinbase: bool,
-    /// Confirmations at the tip the node read last; 0 for an output of the mempool. Read apart from
-    /// [`Coin::best_block`], so the two can be of two tips
-    /// (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1351-1365`).
+    /// Confirmations at [`Coin::best_block`]; 0 for an output of the mempool
+    /// (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1611-1621`).
     pub confirmations: u32,
-    /// The tip the node read last.
+    /// The tip the node read the coin at.
     pub best_block: BlockHash,
 }
 

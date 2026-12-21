@@ -12,11 +12,11 @@ pub type ChainWork = [u8; 32];
 
 /// A block header and what the node says about the block's place.
 ///
-/// The node reads the members of a verbose header one after another, the parent's hash by its height, with
-/// no lock between them (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:354-401`). During a reorg the
-/// reply may therefore be another block's header, or have another block's parent. So the header is put
-/// together again from the reply and hashed: a value of this type that was asked for by its hash hashes to it,
-/// and its parent is the one in the hashed bytes (`spec/06` SE-042, `spec/04` CS-021;
+/// The node makes a verbose header of the block's own record and one look at the active chain around it
+/// (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:436-468`, `:1091-1120`). That is not taken on trust: up to
+/// 0.9.99 the members were read one after another, and in a reorg a reply could have another block's parent. The
+/// header is put together again from the reply and hashed: a value of this type that was asked for by its hash
+/// hashes to it, and its parent is the one in the hashed bytes (`spec/06` SE-042, `spec/04` CS-021;
 /// [`Header::is_consistent`]).
 ///
 /// `Debug` shows nothing: a wallet's rescan asks for headers of its own choice (`spec/06` SE-015).
@@ -29,7 +29,7 @@ pub struct Header {
     /// The height, which the node leaves out when it does not know it. Not covered by the hash.
     pub height: Option<u32>,
     /// The node's `confirmations`: 1 for the tip, -1 for a block off the active chain
-    /// (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:619-690`). Not covered by the hash.
+    /// (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:685-751`). Not covered by the hash.
     pub confirmations: i64,
     /// The block's time.
     pub time: u32,
