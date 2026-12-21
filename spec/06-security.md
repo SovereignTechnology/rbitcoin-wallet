@@ -755,3 +755,22 @@ time, the default posture toward a wallet we did not create is suspicion:
     token whose directory is missing at start, or that is missing at start from a directory that holds other files,
     gets no rule and is never read until the process starts again (it says so in `debug.log`). A directory of its
     own for the token avoids (b) and (c).
+21. Confinement fails open (§7). On a kernel without seccomp, or without Landlock or with it switched off, each
+    process writes one warning line per mechanism it lacks to `debug.log` (`... not fully confined: ...`) and runs
+    on without it: without Landlock, a wallet process, the edge and `rbw-chain` can read and write every file the
+    user can (`rbw-util` still opens nothing while its filter holds); `-rbwallowfs` takes away the wallet's path
+    rules and is logged the same way. Nothing makes such a start fail: `RBW_SANDBOX_REQUIRE=1` is read by the tests
+    alone (`tools/check.sh` sets it, so that the gate cannot pass with nothing tried), not by any process of the
+    product, and no option asks for confinement. What an operator has is that warning line at every start, and the
+    kernel's own list of active security modules (`/sys/kernel/security/lsm`). Partly confined kernels are item
+    15's: before Landlock ABI 3 (Linux 6.2) `truncate` is not covered (15 (d)), and before ABI 6 (Linux 6.12)
+    signals and abstract unix sockets are not scoped.
+22. The read-only `/proc` rule of each wallet process (the open marker reads `/proc/<pid>/stat` and the boot id, §7)
+    opens all of `/proc` to reading. Landlock keeps from it only what the kernel guards with its ptrace check, which
+    a process in a Landlock domain fails on any process outside it: another process's memory, environment,
+    descriptors, memory map and executable. Readable are the command line, `status` and `stat` of every process
+    `/proc` shows (the user's, and every other user's unless `/proc` is mounted with `hidepid`), and the host-wide
+    files: the socket tables under `/proc/net` (every socket of the network namespace, the node's peers among them),
+    the mounts, and the kernel's settings. A secret on some process's command line, such as a `-rpcpassword` given
+    to the launcher on its command line rather than in `bitcoin.conf`, is readable by a wallet process that has been
+    taken over (`rbw-sandbox` `tests/wallet_paths.rs`: the parent's command line is read, its environment is not).

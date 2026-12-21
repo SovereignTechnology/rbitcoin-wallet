@@ -4,7 +4,8 @@
 //! the policy with path rules of its own and only reads; here every kind of change is tried, inside the wallet's folder
 //! and its two per-wallet directories, and outside them: in a sibling wallet's folder, in the wallet directory itself,
 //! in the network data directory, in another wallet's per-wallet directories and in the directories that hold them, by
-//! moving a file across the folder's edge, and under the read-only `/proc`.
+//! moving a file across the folder's edge, and under the read-only `/proc`, which gives away another process's command
+//! line and not its environment (§12 item 22).
 //!
 //! The wallet is a named one, in a folder of its own under the wallet directory. The default wallet's folder is the
 //! wallet directory itself, whose rule covers every wallet beneath it (§12 item 15 (a)).
@@ -326,6 +327,17 @@ fn child(root: &Path, allow_fs: bool) {
         "boot id",
         fs::read("/proc/sys/kernel/random/boot_id").map(drop),
     );
+    // What the read-only `/proc` gives away besides (§12 item 22): another process's command line; not what the
+    // kernel's ptrace check guards, such as its environment, which Landlock's scope keeps from any process in a domain.
+    let parent = std::os::unix::process::parent_id();
+    say(
+        "parent cmdline",
+        fs::read(format!("/proc/{parent}/cmdline")).map(drop),
+    );
+    say(
+        "parent environ",
+        fs::read(format!("/proc/{parent}/environ")).map(drop),
+    );
 }
 
 // -- the parent: makes the places, runs the child, checks every line and what the refused changes left ---------------
@@ -492,8 +504,11 @@ fn parent() -> i32 {
             ] {
                 expect(name, if allow_fs { "ok" } else { "denied" });
             }
-            for name in ["proc read", "parent stat", "boot id"] {
+            for name in ["proc read", "parent stat", "boot id", "parent cmdline"] {
                 expect(name, "ok");
+            }
+            if in_domain {
+                expect("parent environ", "denied");
             }
             if !allow_fs {
                 let truncates = abi.is_some_and(|abi| abi < 3);
