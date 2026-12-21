@@ -188,14 +188,46 @@ height is one more than the parent's is checked on every step.
 - **CS-026** `listsinceblock` must report transactions removed by a reorg (`removed`), for a block hash the node
   may no longer know. The follower therefore keeps a reorg journal: for each disconnected block within `RECENT`,
   its hash, height and the wallet transactions it held. Verified by: Core `wallet_listsinceblock.py`.
-- **CS-027** Every block the follower fetches is verified: the header bytes hash to the hash they were asked for,
-  the transactions parse as Core's serialization with nothing left over, and the merkle root of their txids
-  equals the merkle root in the header. A block that fails any of the three is rejected; the pass ends and the
-  wallet's state is untouched. This makes a block agree with its own header; it does not make the chain valid. A
-  node that does the work of one header at the floor of CS-028 can still hand the wallet a block of its own making:
-  about 2^32 double-SHA256 hashes on mainnet, a moment for one mining machine. The wallet trusts its node for the
-  chain (`06` §12 item 16). Verified by: a test feeding the follower a block whose merkle root does not match its
-  transactions; `probe:block-merkle`.
+- **CS-027** Every block the follower fetches is verified, as is every block a rescan or `gettxoutproof` reads
+  (`rbw-chainlink` `RawBlock::checked`, in `rbw-chain` and again in the process that asked). It is Core's
+  `CheckBlock` and `CheckWitnessMalleation` as far as they need no chain:
+  1. the header bytes hash to the hash they were asked for;
+  2. the transactions parse as Core's serialization with nothing left over;
+  3. there is at least one, the first is a coinbase and no other is (`bad-blk-length`, `bad-cb-missing`,
+     `bad-cb-multiple`; `core:src/validation.cpp:3954-3963`);
+  4. the merkle root of their txids equals the merkle root in the header, and no level of the tree pairs a hash
+     with an equal one (`bad-txnmrklroot`, `bad-txns-duplicate`; `CheckMerkleRoot`,
+     `core:src/validation.cpp:3845-3870`; `ComputeMerkleRoot`, `core:src/consensus/merkle.cpp:51-73`). Without the
+     second half, CVE-2012-2459: `[a, b, c]` and `[a, b, c, c]` have one root, so a node could show a transaction
+     twice, at a second position, in a block that hashes as the real one;
+  5. when any transaction has a witness, the coinbase commits to the witnesses as BIP141 has it: an output of the
+     commitment's shape, the last one counting (`GetWitnessCommitmentIndex`,
+     `core:src/consensus/validation.h:153-172`); a coinbase witness of exactly one reserved value of 32 bytes; and
+     the commitment equal to the hash of that value and the merkle root of the wtxids, the coinbase's taken as zeros
+     (`unexpected-witness`, `bad-witness-nonce-size`, `bad-witness-merkle-match`; `core:src/validation.cpp:3872-3924`;
+     `BlockWitnessMerkleRoot`, `core:src/consensus/merkle.cpp:86-95`). The txids, and so the header, do not cover
+     the witnesses; without this a node could change any witness.
+
+  A block that fails any of them is rejected; the pass ends and the wallet's state is untouched. Whether segwit is
+  active is not looked at: Core asks rule 5 of every block from segwit on and asks a block before it to have no
+  witness (`core:src/validation.cpp:4169-4179`), but the height is not known where a block is checked, and a block
+  before segwit can have an output of the commitment's shape and no reserved value. So rule 5 is what Core asks of a
+  block with a witness, at every height, and two blocks are taken that Core refuses: one from segwit on with a
+  commitment and no witness anywhere (`bad-witness-nonce-size`), which is what a node makes by taking every witness
+  out of a block, the reserved value too, so that the wallet keeps its transactions without witnesses; and one
+  before segwit with witnesses and a commitment to them (`unexpected-witness`). Core's other checks are not made:
+  `CheckTransaction`, sizes, signature operations, and every rule that needs the chain. This makes a block agree with
+  its own header; it does not make the chain valid. A node that does the work of one header at the floor of CS-028
+  can still hand the wallet a block of its own making: about 2^32 double-SHA256 hashes on mainnet, a moment for one
+  mining machine. The wallet trusts its node for the chain (`06` §12 item 16). Verified by: `rbw-chainlink`
+  `block::tests`: `a_block_is_its_header_and_something` (rules 1, 2 and a wrong root),
+  `a_block_of_no_transactions_is_refused`, `a_block_that_does_not_begin_with_its_coinbase_is_refused`,
+  `a_second_coinbase_is_refused` (rule 3), `a_repeated_last_transaction_is_refused`,
+  `a_repeated_pair_above_the_leaves_is_refused` (rule 4), `an_altered_witness_is_refused` (with a block of
+  testnet3), `witnesses_without_a_commitment_are_refused`, `a_commitment_is_to_one_reserved_value`,
+  `the_last_commitment_is_the_one` (rule 5), and `blocks_with_and_without_witnesses_are_taken` (testnet3 blocks
+  before and after segwit, and the commitment without witnesses); `filter::tests::blockfilters_json` (the ten
+  testnet3 blocks of Core's BIP158 vectors); `probe:block-merkle`.
 - **CS-028** Every header the follower accepts must satisfy its own `nBits`: the compact target decodes to a
   256-bit value (no sign bit, no overflow), and the hash is not above it. On mainnet, testnet3 and testnet4 the
   target must also be no easier than genesis's (`0x1d00ffff`); on signet, no easier than `0x1e0377ae`; regtest has
