@@ -228,6 +228,16 @@ impl<E: Engine> Handler for Calls<E> {
     }
 }
 
+/// Makes the folder of a wallet that is to be created or restored ([`private_dir`]): `None`, or the line that says why
+/// it could not be made, without its path, which is the operator's (the call that follows reports the failure).
+fn made_folder(folder: &std::path::Path) -> Option<String> {
+    private_dir(folder).err().map(|error| {
+        format!(
+            "Unable to make the wallet's folder before the wallet process is confined, so its call fails: {error}"
+        )
+    })
+}
+
 fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     std::fs::DirBuilder::new()
@@ -264,8 +274,10 @@ pub fn path_rules(
             // Core attempts this in its database layer and reports the failure through the call, which is how
             // `createwallet("w8/bad")` gets -4 when `w8` is a file. Refusing to start the process here would
             // replace that answer with "The wallet process has stopped", so a failure only means no rule: the
-            // attempt is then denied in the wallet and its RPC reports it.
-            let _ = private_dir(folder);
+            // attempt is then denied in the wallet and its RPC reports it. The log says why.
+            if let Some(line) = made_folder(folder) {
+                crate::log::log_line("all", crate::log::Level::Warning, &line);
+            }
         }
         // A wallet whose folder is missing cannot open (the launcher said so, or it is not there any more):
         // no rules and no directories.
@@ -309,19 +321,31 @@ fn confine(config: &WalletConfig) -> Result<(), String> {
         Some(rules.as_slice())
     })
     .map_err(|e| format!("confinement: {e}"))?;
-    for outcome in [confinement.calls, confinement.domain]
-        .into_iter()
-        .chain(confinement.paths)
-    {
-        if let rbw_sandbox::Outcome::Unavailable(why) = outcome {
-            crate::log::log_line(
-                "all",
-                crate::log::Level::Warning,
-                &format!("The wallet process is not fully confined: {why}"),
-            );
-        }
+    for line in not_confined(confinement, config.allow_fs) {
+        crate::log::log_line("all", crate::log::Level::Warning, &line);
     }
     Ok(())
+}
+
+/// The lines [`confine`] logs: one for each mechanism the kernel does not have, and one when `-rbwallowfs` leaves the
+/// filesystem to the process, so that an unconfined run is in `debug.log` either way.
+fn not_confined(confinement: rbw_sandbox::Confinement, allow_fs: bool) -> Vec<String> {
+    let mut lines: Vec<String> = [confinement.calls, confinement.domain]
+        .into_iter()
+        .chain(confinement.paths)
+        .filter_map(|outcome| match outcome {
+            rbw_sandbox::Outcome::Unavailable(why) => Some(why),
+            rbw_sandbox::Outcome::Applied(_) => None,
+        })
+        .map(|why| format!("The wallet process is not fully confined: {why}"))
+        .collect();
+    if allow_fs {
+        lines.push(
+            "The wallet process is not fully confined: -rbwallowfs leaves it the filesystem, with no path rules"
+                .to_owned(),
+        );
+    }
+    lines
 }
 
 fn run_until_told<E: Engine>(
@@ -630,6 +654,43 @@ mod tests {
         // Only /proc: the process starts without a rule for the folder, so that the call reports the failure.
         assert_eq!(rules.len(), 1);
         assert_eq!(rules[0].0, PathBuf::from("/proc"));
+        // And the log says why, without the path.
+        let line = made_folder(&folder).expect("a line");
+        assert!(
+            line.starts_with("Unable to make the wallet's folder"),
+            "{line}"
+        );
+        assert!(!line.contains("w8"), "the path is the operator's: {line}");
+        assert!(made_folder(&temp.0.join("fine")).is_none());
+    }
+
+    #[test]
+    fn an_unconfined_run_says_so() {
+        let applied = || rbw_sandbox::Outcome::Applied("yes".to_owned());
+        let all = |paths| rbw_sandbox::Confinement {
+            calls: applied(),
+            domain: applied(),
+            paths,
+        };
+        assert!(not_confined(all(Some(applied())), false).is_empty());
+        // `-rbwallowfs`: no path domain, and a line for it.
+        let lines = not_confined(all(None), true);
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("-rbwallowfs"), "{lines:?}");
+        // A kernel without Landlock: a line for each domain it could not make.
+        let none = || rbw_sandbox::Outcome::Unavailable("no Landlock".to_owned());
+        let lines = not_confined(
+            rbw_sandbox::Confinement {
+                calls: applied(),
+                domain: none(),
+                paths: Some(none()),
+            },
+            false,
+        );
+        assert_eq!(
+            lines,
+            vec!["The wallet process is not fully confined: no Landlock"; 2]
+        );
     }
 
     #[test]

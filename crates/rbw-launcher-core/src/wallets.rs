@@ -1265,18 +1265,21 @@ impl Common {
                 });
             }
         }
+        let deprecated_rpc = context.args.get_args("-deprecatedrpc").map_err(fail)?;
+        // Read even when the conformance hook already says yes, so that a value the option cannot take is an error in
+        // either build.
+        let network_fs = context
+            .args
+            .get_bool_arg_or("-rbwallownetfs", false)
+            .map_err(fail)?;
         Ok(Self {
             signer_any_transaction: context.hooks.signer_any_transaction(),
             chain: config.chain,
             client_name: config.client_name.clone(),
             threads: config.limits.rpc_threads,
             options,
-            deprecated_rpc: context.args.get_args("-deprecatedrpc").map_err(fail)?,
-            allow_network_fs: context.hooks.wallets_on_shared_fs()
-                || context
-                    .args
-                    .get_bool_arg_or("-rbwallownetfs", false)
-                    .map_err(fail)?,
+            deprecated_rpc,
+            allow_network_fs: network_fs || context.hooks.wallets_on_shared_fs(),
             allow_fs: context
                 .args
                 .get_bool_arg_or("-rbwallowfs", false)
