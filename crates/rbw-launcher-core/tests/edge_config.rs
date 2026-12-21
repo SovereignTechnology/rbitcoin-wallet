@@ -835,12 +835,58 @@ fn limits_log_categories_and_logips_are_passed_on() {
         ]
     );
     assert!(setup.config.log_ips);
-    // A category at level info writes no debug line; -debugexclude takes it out.
+    // A category at level info is on all the same; -debugexclude takes it out.
     let setup = ok(&[
         "-debug=http",
         "-debug=rpc",
         "-loglevel=http:info",
         "-debugexclude=rpc",
     ]);
-    assert!(setup.config.log.is_empty(), "{:?}", setup.config.log);
+    assert_eq!(
+        setup.config.log,
+        [LogCategory {
+            name: "http".to_owned(),
+            level: LogLevel::Info,
+        }]
+    );
+}
+
+/// `-debug=net -loglevel=net:info`: Core's `logging` lists `net` as active, since its list reads the categories and
+/// not their levels (`core:src/logging.cpp:156-159`, `:287-295`); the level says only whether the category's debug
+/// lines are written (`:161-172`). So the edge, which answers `logging`, is told of every category that is on, at its
+/// level, whether that is its own or the global one (`core:src/init/common.cpp:62-79`), and the last value of a
+/// category's own level wins (`core:src/logging.cpp:606-618`).
+#[test]
+fn a_category_at_level_info_is_on_for_the_edge() {
+    let named = |argv: &[&str]| -> Vec<(String, String)> {
+        ok(argv)
+            .config
+            .log
+            .iter()
+            .map(|category| (category.name.clone(), format!("{:?}", category.level)))
+            .collect()
+    };
+    let pair = |name: &str, level: &str| (name.to_owned(), level.to_owned());
+    assert_eq!(
+        named(&["-debug=net", "-loglevel=net:info"]),
+        [pair("net", "Info")]
+    );
+    assert_eq!(
+        named(&[
+            "-debug=http",
+            "-debug=rpc",
+            "-loglevel=info",
+            "-loglevel=rpc:trace"
+        ]),
+        [pair("http", "Info"), pair("rpc", "Trace")]
+    );
+    assert_eq!(
+        named(&["-debug=http", "-loglevel=http:info", "-loglevel=http:debug"]),
+        [pair("http", "Debug")]
+    );
+    // A level turns nothing on.
+    assert_eq!(
+        named(&["-loglevel=net:info", "-loglevel=info"]),
+        Vec::<(String, String)>::new()
+    );
 }

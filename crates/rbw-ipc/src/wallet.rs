@@ -211,7 +211,8 @@ pub struct WalletConfig {
     pub options: Vec<WalletOption>,
     /// `-deprecatedrpc`.
     pub deprecated_rpc: Vec<Vec<u8>>,
-    /// The logging categories that are on.
+    /// The logging categories whose debug lines are written: those that are on, but for any at
+    /// [`LogLevel::Info`](crate::LogLevel::Info), which the launcher leaves out.
     pub log: Vec<LogCategory>,
 }
 

@@ -963,6 +963,74 @@ fn a_start_serves_rpc_with_the_cookie_and_stop_ends_everything_in_order() {
     assert_eq!(tail, expected, "{log}");
 }
 
+/// `logging` with a category at level `info` answers as Core's (`core:src/rpc/node.cpp:235-281`): a category that
+/// `-debug` turned on is active whatever its level, since Core's list reads the categories and not their levels
+/// (`core:src/logging.cpp:156-159`, `:287-295`), and at `info` it writes no debug line (`:161-172`). Once with the
+/// category's own level, `-debug=net -loglevel=net:info`, and once with the global one, `-loglevel=info`; `rpc` keeps
+/// `debug` both times, so that the edge's line for the call shows that the lines of the call are in `debug.log`.
+#[test]
+fn logging_lists_a_category_at_level_info_as_active_and_it_writes_no_debug_line() {
+    // The names Core's answer has as true, in its order, from a reply of all 30 categories.
+    let active = |launcher: &Running| -> Vec<String> {
+        let auth = cookie(&launcher.net);
+        let (status, body) = call(launcher.port, (&auth.0, &auth.1), "logging");
+        assert_eq!(status, 200, "{body}");
+        let result = body
+            .strip_prefix("{\"result\":{")
+            .and_then(|rest| rest.strip_suffix("},\"error\":null,\"id\":1}\n"))
+            .unwrap_or_else(|| panic!("{body}"));
+        let pairs: Vec<(&str, &str)> = result
+            .split(',')
+            .map(|pair| pair.split_once(':').unwrap_or_else(|| panic!("{body}")))
+            .collect();
+        assert_eq!(pairs.len(), 30, "{body}");
+        pairs
+            .into_iter()
+            .filter(|(_, on)| *on == "true")
+            .map(|(name, _)| name.trim_matches('"').to_owned())
+            .collect()
+    };
+    for (name, args, on) in [
+        (
+            "loglevel-own",
+            &[
+                "-debug=net",
+                "-debug=http",
+                "-debug=rpc",
+                "-loglevel=net:info",
+                "-loglevel=http:info",
+            ][..],
+            &["http", "net", "rpc"][..],
+        ),
+        (
+            "loglevel-global",
+            &[
+                "-debug=http",
+                "-debug=rpc",
+                "-debug=walletdb",
+                "-loglevel=info",
+                "-loglevel=rpc:debug",
+            ][..],
+            &["http", "rpc", "walletdb"][..],
+        ),
+    ] {
+        let sandbox = Sandbox::new(name);
+        let mut all = args.to_vec();
+        all.push("-logthreadnames");
+        let mut launcher = sandbox.start(&all);
+        launcher.wait_ready();
+        assert_eq!(active(&launcher), on, "{args:?}");
+        launcher.wait_for("the edge's rpc line", |run| {
+            run.log()
+                .contains("[rbw-edge] [rpc] ThreadRPCServer method=logging user=__cookie__")
+                .then_some(())
+        });
+        let log = launcher.log();
+        assert!(!log.contains("[rbw-edge] [http] "), "{args:?}\n{log}");
+        launcher.stop().stopped_cleanly();
+    }
+}
+
 /// SIGTERM is the same shutdown (LA-006), and with `-debug=http -debug=rpc` the edge's debug lines
 /// arrive in `debug.log` with Core's prefixes (LA-214; `core:src/httpserver.cpp:1131`,
 /// `core:src/httprpc.cpp:105-110`; `core:test/functional/feature_logging.py`).

@@ -1226,6 +1226,16 @@ impl Wallets {
     }
 }
 
+/// The categories a wallet process is told of: those of the edge's that write debug lines. The wallet process writes
+/// the debug lines of every category it is told of, and one at `info` writes none (`core:src/logging.cpp:161-172`);
+/// the edge, not the wallet, answers `logging`, which lists that one as active.
+fn debug_categories(log: &[rbw_ipc::LogCategory]) -> Vec<rbw_ipc::LogCategory> {
+    log.iter()
+        .filter(|category| category.level != rbw_ipc::LogLevel::Info)
+        .cloned()
+        .collect()
+}
+
 /// Whether an option that is a command is set to one.
 fn is_set(context: &StartContext<'_>, name: &str) -> Result<bool, Vec<u8>> {
     let command = context
@@ -1272,7 +1282,7 @@ impl Common {
                 .get_bool_arg_or("-rbwallowfs", false)
                 .map_err(fail)?,
             force_journal: context.args.get_args("-rbwforcejournal").map_err(fail)?,
-            log: config.log.clone(),
+            log: debug_categories(&config.log),
         })
     }
 }
@@ -1449,6 +1459,28 @@ mod tests {
             value.push(SettingsValue::str(*name)).unwrap();
         }
         value
+    }
+
+    #[test]
+    fn a_wallet_process_is_told_of_the_categories_that_write_debug_lines() {
+        use rbw_ipc::{LogCategory, LogLevel};
+        let category = |name: &str, level| LogCategory {
+            name: name.to_owned(),
+            level,
+        };
+        let edge = [
+            category("net", LogLevel::Info),
+            category("selectcoins", LogLevel::Trace),
+            category("walletdb", LogLevel::Debug),
+            category("zmq", LogLevel::Info),
+        ];
+        assert_eq!(
+            debug_categories(&edge),
+            [
+                category("selectcoins", LogLevel::Trace),
+                category("walletdb", LogLevel::Debug),
+            ]
+        );
     }
 
     #[test]

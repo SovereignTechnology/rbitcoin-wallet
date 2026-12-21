@@ -541,4 +541,60 @@ mod tests {
         let before = text(run_it("[]"));
         assert_eq!(text(run_it(r#"[["libevent"]]"#)), before);
     }
+
+    /// A category the launcher names at level `info` (`-debug=net -loglevel=net:info`, or a global
+    /// `-loglevel=info`) is on: `logging` lists it as active, as Core's list reads the categories and not
+    /// their levels (`core:src/logging.cpp:156-159`, `:287-295`), and it writes no debug line
+    /// (`:161-172`), not even once `logging` has turned it off and on again: no call changes a level.
+    #[test]
+    fn logging_lists_a_category_at_info_as_active_and_it_writes_no_debug_line() {
+        use crate::log::Category;
+        use rbw_ipc::{LogCategory, LogLevel};
+
+        let active = ActiveCommands::default();
+        let log = Log::new();
+        log.set_categories(&[
+            LogCategory {
+                name: "http".into(),
+                level: LogLevel::Info,
+            },
+            LogCategory {
+                name: "net".into(),
+                level: LogLevel::Info,
+            },
+            LogCategory {
+                name: "rpc".into(),
+                level: LogLevel::Debug,
+            },
+        ]);
+        let run_it = |params: &str| {
+            run(
+                Local::Logging,
+                &Value::read(params).unwrap(),
+                &context_with(&active, &log),
+                all,
+            )
+        };
+        let on = |reply: &Value| -> Vec<String> {
+            reply
+                .keys()
+                .iter()
+                .zip(reply.values())
+                .filter(|(_, value)| value.is_true())
+                .map(|(key, _)| String::from_utf8(key.clone()).unwrap())
+                .collect()
+        };
+
+        let reply = Value::read(text(run_it("[]"))).unwrap();
+        assert_eq!(reply.len(), 30);
+        assert_eq!(on(&reply), ["http", "net", "rpc"]);
+        assert!(!log.accepts(Category::Http));
+        assert!(log.accepts(Category::Rpc));
+
+        let reply = Value::read(text(run_it(r#"[[], ["http"]]"#))).unwrap();
+        assert_eq!(on(&reply), ["net", "rpc"]);
+        let reply = Value::read(text(run_it(r#"[["http"]]"#))).unwrap();
+        assert_eq!(on(&reply), ["http", "net", "rpc"]);
+        assert!(!log.accepts(Category::Http));
+    }
 }

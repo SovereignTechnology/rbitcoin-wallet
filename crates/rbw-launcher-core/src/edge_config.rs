@@ -264,23 +264,23 @@ fn limits(args: &ArgsManager) -> Result<Limits, ArgsError> {
     })
 }
 
-/// The categories the edge is to write debug lines for: those `-debug` and `-debugexclude` leave on
-/// (`core:src/init/common.cpp:81-107`), each at the level `-loglevel` gives it, its own if it has one
-/// and else the global one, which is `debug` by default (`core:src/init/common.cpp:62-79`;
-/// `core:src/logging.cpp:161-172`). A category whose level is `info` writes no debug line and is left
-/// out. The values were checked when the launcher started its own logging.
+/// The categories that are on: those `-debug` and `-debugexclude` leave on (`core:src/init/common.cpp:81-107`), each
+/// at the level `-loglevel` gives it, its own if it has one and else the global one, which is `debug` by default
+/// (`core:src/init/common.cpp:62-79`; `core:src/logging.cpp:598-618`). A category whose level is `info` writes no
+/// debug line (`core:src/logging.cpp:161-172`) and is on all the same: `logging` lists it as active, since Core's
+/// list reads the categories and not their levels (`core:src/logging.cpp:156-159`, `:287-295`). The values were
+/// checked when the launcher started its own logging.
 fn log_categories(args: &ArgsManager) -> Result<Vec<LogCategory>, ArgsError> {
     let mut categories = Categories::default();
     categories.set_from_args(args)?;
-    // `None` is `info`: nothing below it is written.
     let level = |name: &[u8]| match name {
-        b"info" => Some(None),
-        b"debug" => Some(Some(LogLevel::Debug)),
-        b"trace" => Some(Some(LogLevel::Trace)),
+        b"info" => Some(LogLevel::Info),
+        b"debug" => Some(LogLevel::Debug),
+        b"trace" => Some(LogLevel::Trace),
         _ => None,
     };
-    let mut global = Some(LogLevel::Debug);
-    let mut own: BTreeMap<Vec<u8>, Option<LogLevel>> = BTreeMap::new();
+    let mut global = LogLevel::Debug;
+    let mut own: BTreeMap<Vec<u8>, LogLevel> = BTreeMap::new();
     for value in args.get_args("-loglevel")? {
         // `level_str.find_first_of(':', 3)`: a colon at the fourth byte or later
         if value.iter().skip(3).any(|&byte| byte == b':') {
@@ -296,12 +296,9 @@ fn log_categories(args: &ArgsManager) -> Result<Vec<LogCategory>, ArgsError> {
     }
     Ok(categories
         .enabled()
-        .filter_map(|name| {
-            let level = own.get(name.as_bytes()).copied().unwrap_or(global)?;
-            Some(LogCategory {
-                name: name.to_owned(),
-                level,
-            })
+        .map(|name| LogCategory {
+            name: name.to_owned(),
+            level: own.get(name.as_bytes()).copied().unwrap_or(global),
         })
         .collect())
 }

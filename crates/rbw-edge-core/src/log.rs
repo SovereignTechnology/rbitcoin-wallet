@@ -4,8 +4,8 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rbw_ipc::LogCategory;
 use rbw_ipc::child::{self, CATEGORY_ALL, write_log_line};
+use rbw_ipc::{LogCategory, LogLevel};
 
 /// The name this process's own lines carry.
 pub(crate) const PROGRAM: &str = "rbw-edge";
@@ -87,14 +87,18 @@ impl Category {
 /// Which debug categories are on, and the writer of every log line of this process.
 ///
 /// Port of Core's `m_categories` (`core:src/logging.h:153`) and of the two questions its log macros
-/// ask (`core:src/util/log.h:125-144`): a `LogDebug` line is written only when its category is on,
-/// `LogInfo`, `LogWarning` and `LogError` always. The categories arrive in `EdgeConfig::log` after
-/// the launcher applied `-debug`, `-debugexclude` and `-loglevel`; `logging` changes them while the
-/// edge runs, which is Core's `EnableCategory` and `DisableCategory` (`core:src/logging.cpp:128-154`).
+/// ask (`core:src/util/log.h:125-144`): a `LogDebug` line is written only when its category is on and
+/// its level is not `info`, `LogInfo`, `LogWarning` and `LogError` always. The categories arrive in
+/// `EdgeConfig::log` after the launcher applied `-debug`, `-debugexclude` and `-loglevel`; `logging`
+/// changes them while the edge runs, which is Core's `EnableCategory` and `DisableCategory`
+/// (`core:src/logging.cpp:128-154`), and no level.
 #[derive(Debug, Default)]
 pub struct Log {
     /// `m_categories`: one bit per entry of [`LOG_CATEGORIES`].
     categories: AtomicU64,
+    /// The categories the launcher named at level `info`, one bit each: on or off, they write no
+    /// `LogDebug` line (`core:src/logging.cpp:161-172`).
+    quiet: AtomicU64,
 }
 
 impl Log {
@@ -102,19 +106,24 @@ impl Log {
     pub const fn new() -> Self {
         Self {
             categories: AtomicU64::new(0),
+            quiet: AtomicU64::new(0),
         }
     }
 
     /// Turns on exactly the categories the launcher names; names the edge has no lines for are
-    /// ignored. Both of the launcher's levels, `debug` and `trace`, turn a category's `LogDebug`
-    /// lines on.
+    /// ignored. A category at `info` is on, as `logging` says, and writes no `LogDebug` line; both
+    /// other levels, `debug` and `trace`, turn its `LogDebug` lines on.
     pub fn set_categories(&self, categories: &[LogCategory]) {
-        let mut bits = 0;
+        let (mut bits, mut quiet) = (0, 0);
         for category in categories {
             if let Some(bit) = category_bit(category.name.as_bytes()) {
                 bits |= bit;
+                if category.level == LogLevel::Info {
+                    quiet |= bit;
+                }
             }
         }
+        self.quiet.store(quiet, Ordering::Relaxed);
         self.categories.store(bits, Ordering::Relaxed);
     }
 
@@ -180,10 +189,12 @@ impl Log {
         })
     }
 
-    /// Whether `LogDebug(category, ...)` writes: Core's `LogAcceptCategory(category, Level::Debug)`
-    /// (`core:src/util/log.h:143`).
+    /// Whether `LogDebug(category, ...)` writes: Core's `ShouldDebugLog(category)`, which is
+    /// `WillLogCategoryLevel(category, Level::Debug)` (`core:src/util/log.h:143`;
+    /// `core:src/logging.cpp:161-172`, `:620-623`).
     pub fn accepts(&self, category: Category) -> bool {
-        self.categories.load(Ordering::Relaxed) & category.bit() != 0
+        let on = self.categories.load(Ordering::Relaxed) & !self.quiet.load(Ordering::Relaxed);
+        on & category.bit() != 0
     }
 
     /// Core's `LogDebug(category, ...)` (`core:src/util/log.h:143`). The message is built only when the
@@ -218,7 +229,6 @@ pub(crate) fn own_error(message: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rbw_ipc::LogLevel;
 
     #[test]
     fn only_named_categories_are_on() {

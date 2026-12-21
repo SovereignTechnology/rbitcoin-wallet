@@ -23,11 +23,11 @@ use crate::wire::{self, Fields, Obj, display_value, path_value};
 /// The version of this protocol: the frame, the set of messages and their fields. A change to any of
 /// them raises it. [`Message::Hello`] is the exception: its encoding never changes, so that two builds
 /// can always tell each other apart.
-/// The protocol version. 12 since the launcher binds the RPC listeners and hands them to the edge (`listener`, and
-/// [`EdgeConfig::binds`] as the addresses bound); 11 was when the launcher began to open the paths of `backupwallet`,
-/// `exportwatchonlywallet` and `restorewallet` for the wallet process. A peer that speaks 11 is refused as every other
-/// mismatch is.
-pub const PROTOCOL_VERSION: u32 = 12;
+/// The protocol version. 13 since a logging category can be on at [`LogLevel::Info`] ([`EdgeConfig::log`]); 12 was
+/// when the launcher began to bind the RPC listeners and hand them to the edge (`listener`, and [`EdgeConfig::binds`]
+/// as the addresses bound); 11 when it began to open the paths of `backupwallet`, `exportwatchonlywallet` and
+/// `restorewallet` for the wallet process. A peer that speaks 12 is refused as every other mismatch is.
+pub const PROTOCOL_VERSION: u32 = 13;
 
 /// Which program a process is (`docs/m0-plan.md` section 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -259,6 +259,9 @@ pub enum NodeLink {
 /// How much one logging category writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogLevel {
+    /// None of its lines of Core's `LogDebug` or `LogTrace`: the category is on all the same, and `logging` says so,
+    /// as Core's does (`core:src/logging.cpp:156-172`, `:287-295`).
+    Info,
     /// Lines of Core's `LogDebug`.
     Debug,
     /// Those and the lines of Core's `LogTrace`.
@@ -268,20 +271,21 @@ pub enum LogLevel {
 impl LogLevel {
     const fn name(self) -> &'static str {
         match self {
+            Self::Info => "info",
             Self::Debug => "debug",
             Self::Trace => "trace",
         }
     }
 
     fn parse(name: &str) -> Option<Self> {
-        [Self::Debug, Self::Trace]
+        [Self::Info, Self::Debug, Self::Trace]
             .into_iter()
             .find(|level| level.name() == name)
     }
 }
 
 /// A logging category that is on, after the launcher applied `-debug`, `-debugexclude` and
-/// `-loglevel`.
+/// `-loglevel`, at the level `-loglevel` gives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogCategory {
     /// Core's name for the category (`http`, `rpc`, ...). The edge ignores names it has no lines for.
@@ -334,7 +338,8 @@ pub struct EdgeConfig {
     /// Whether there are wallet processes, which `-disablewallet` turns off. The wallet methods are then served, and the
     /// edge is in warmup until [`Message::WarmupFinished`], answered by [`Message::WarmupEnded`].
     pub wallets: bool,
-    /// The logging categories that are on.
+    /// The logging categories that are on, each at its level: one at [`LogLevel::Info`] writes no debug line, and
+    /// `logging` lists it as active.
     pub log: Vec<LogCategory>,
     /// The path of the launcher's `debug.log` as Core reports it in `getrpcinfo.logpath`
     /// (`core:src/rpc/server.cpp:240`, `spec/01-transport.md` TR-074): the value of
