@@ -1,7 +1,8 @@
 //! Parts of the confinement, applied for real in a child process and tried from inside it: this test binary runs again
 //! with only the `child` test and a scenario in its environment, and prints one line per thing it tries. The wallet
-//! process's whole policy, path rules included, is tried by `tests/wallet_policy.rs`; here, the x32 kill and the path
-//! rules themselves (`spec/06-security.md` §7).
+//! process's whole policy, path rules included, is tried by `tests/wallet_policy.rs`; here, the x32 kill, the path
+//! rules themselves, and the rule of the edge and the chain for the node's token file (`spec/06-security.md` §7,
+//! SE-041).
 
 #![allow(
     clippy::print_stdout,
@@ -13,17 +14,21 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::fs::{self, OpenOptions};
-use std::io;
+use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rbw_sandbox::{Access, Outcome, PathRule, WALLET_DENIED, deny_calls, harden, restrict_paths};
+use rbw_sandbox::{
+    Access, Outcome, PathRule, TokenRule, WALLET_DENIED, deny_calls, harden, restrict_paths,
+    token_rule,
+};
 
 const SCENARIO: &str = "RBW_SANDBOX_SCENARIO";
 const DIR: &str = "RBW_SANDBOX_DIR";
+const REQUIRE: &str = "RBW_SANDBOX_REQUIRE";
 
 fn say(name: &str, result: io::Result<()>) {
     let verdict = match result {
@@ -127,6 +132,61 @@ fn paths(base: &Path) {
     }
 }
 
+/// The directories of the token scenario, each with the node's token file `rpc.token` in it or to come: `shared`
+/// holds another wallet's file as well, `own` nothing else, `own-later` nothing yet, `shared-later` another file and no
+/// token yet, and `in-place` holds another file and has its token rewritten where it is, not replaced.
+const TOKEN_DIRS: [&str; 5] = ["shared", "own", "own-later", "shared-later", "in-place"];
+
+fn rule_name(rule: TokenRule<'_>) -> &'static str {
+    match rule {
+        TokenRule::Directory(_) => "directory",
+        TokenRule::File(_) => "file",
+        TokenRule::Nothing => "nothing",
+    }
+}
+
+/// What the edge and the chain take for the node's token file ([`token_rule`]), each directory's, in one domain: what
+/// they read before and after the token is replaced by a new file (the parent replaces it while this waits on its
+/// standard input).
+fn token(base: &Path) {
+    let tokens: Vec<PathBuf> = TOKEN_DIRS
+        .iter()
+        .map(|dir| base.join(dir).join("rpc.token"))
+        .collect();
+    let mut rules = Vec::new();
+    for (dir, token) in TOKEN_DIRS.iter().zip(&tokens) {
+        let rule = token_rule(token);
+        println!("probe rule {dir}: {}", rule_name(rule));
+        if let TokenRule::Directory(path) | TokenRule::File(path) = rule {
+            rules.push(PathRule {
+                path,
+                access: Access::Read,
+            });
+        }
+    }
+    match restrict_paths(&rules).expect("Landlock") {
+        Outcome::Applied(what) => println!("probe outcome: {what}"),
+        Outcome::Unavailable(why) => {
+            println!("probe unavailable: {why}");
+            return;
+        }
+    }
+    let read = |name: &str, path: PathBuf| say(name, fs::read(path).map(drop));
+    read("shared token", base.join("shared/rpc.token"));
+    read("shared other wallet", base.join("shared/wallet.dat"));
+    say("shared list", fs::read_dir(base.join("shared")).map(drop));
+    read("own token", base.join("own/rpc.token"));
+    read("in-place other wallet", base.join("in-place/wallet.dat"));
+    println!("probe waiting: yes");
+    let mut line = String::new();
+    io::stdin().read_line(&mut line).expect("the parent's word");
+    read("shared token replaced", base.join("shared/rpc.token"));
+    read("own token replaced", base.join("own/rpc.token"));
+    read("own-later token", base.join("own-later/rpc.token"));
+    read("shared-later token", base.join("shared-later/rpc.token"));
+    read("in-place token rewritten", base.join("in-place/rpc.token"));
+}
+
 #[test]
 fn child() {
     let Ok(scenario) = env::var(SCENARIO) else {
@@ -135,6 +195,7 @@ fn child() {
     match scenario.as_str() {
         "x32" => x32(),
         "paths" => paths(&PathBuf::from(env::var(DIR).expect("dir"))),
+        "token" => token(&PathBuf::from(env::var(DIR).expect("dir"))),
         other => panic!("no scenario {other}"),
     }
 }
@@ -143,6 +204,15 @@ struct Ran {
     probes: BTreeMap<String, String>,
     signal: Option<i32>,
     code: Option<i32>,
+}
+
+/// One `probe <name>: <verdict>` line of the child's: libtest has written `test child ... ` with no line end before
+/// the child's first line, under `--nocapture` with one thread.
+fn probe(line: &str) -> Option<(&str, &str)> {
+    line.strip_prefix("test child ... ")
+        .unwrap_or(line)
+        .strip_prefix("probe ")?
+        .split_once(": ")
 }
 
 fn run(scenario: &str, dir: &Path) -> Ran {
@@ -155,8 +225,7 @@ fn run(scenario: &str, dir: &Path) -> Ran {
     let text = String::from_utf8_lossy(&out.stdout);
     let probes = text
         .lines()
-        .filter_map(|line| line.strip_prefix("probe "))
-        .filter_map(|line| line.split_once(": "))
+        .filter_map(probe)
         .map(|(name, verdict)| (name.to_owned(), verdict.to_owned()))
         .collect();
     Ran {
@@ -248,4 +317,100 @@ fn a_confined_process_reaches_its_own_folder_and_nothing_else() {
     {
         expect(&ran, "signal parent", "denied");
     }
+}
+
+/// A new token in the place of `path`: written beside it and renamed over it, as the node and Core write theirs.
+fn replace(path: &Path, content: &[u8]) {
+    let staged = path.with_extension("token.tmp");
+    fs::write(&staged, content).expect("staged token");
+    fs::rename(&staged, path).expect("rename");
+}
+
+/// The rule of the edge and the chain for the node's token file (SE-041): a directory that holds nothing but the token
+/// is read beneath, so that a token replaced by a new file is read too; a directory that holds anything else is not
+/// read at all, and only the token file is, which a replacement then takes away until the process starts again; no
+/// directory of its own and no token: nothing.
+#[test]
+fn the_token_rule_gives_away_no_other_file() {
+    let base = scratch("token");
+    for dir in TOKEN_DIRS {
+        fs::create_dir(base.join(dir)).expect("dir");
+    }
+    for dir in ["shared", "own", "in-place"] {
+        fs::write(base.join(dir).join("rpc.token"), b"first").expect("token");
+    }
+    for dir in ["shared", "shared-later", "in-place"] {
+        fs::write(base.join(dir).join("wallet.dat"), b"another wallet").expect("wallet");
+    }
+    let mut child = Command::new(env::current_exe().expect("test binary"))
+        .args(["--exact", "child", "--nocapture", "--test-threads=1"])
+        .env(SCENARIO, "token")
+        .env(DIR, &base)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("child");
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut probes = BTreeMap::new();
+    for line in BufReader::new(child.stdout.take().expect("stdout")).lines() {
+        let line = line.expect("line");
+        let Some((name, verdict)) = probe(&line) else {
+            continue;
+        };
+        if name == "waiting" {
+            replace(&base.join("shared/rpc.token"), b"second");
+            replace(&base.join("own/rpc.token"), b"second");
+            fs::write(base.join("own-later/rpc.token"), b"later").expect("token");
+            fs::write(base.join("shared-later/rpc.token"), b"later").expect("token");
+            // In place: the same inode, truncated and written.
+            fs::write(base.join("in-place/rpc.token"), b"second").expect("token");
+            stdin.write_all(b"go\n").expect("go");
+        }
+        probes.insert(name.to_owned(), verdict.to_owned());
+    }
+    drop(stdin);
+    let status = child.wait().expect("wait");
+    let ran = Ran {
+        probes,
+        signal: status.signal(),
+        code: status.code(),
+    };
+    let _ = fs::remove_dir_all(&base);
+    assert_eq!(ran.code, Some(0), "{:?}", ran.probes);
+    if let Some(why) = ran.probes.get("unavailable") {
+        assert!(
+            env::var_os(REQUIRE).is_none_or(|value| value != "1"),
+            "{REQUIRE}=1 and Landlock is not there: {why}"
+        );
+        println!("Landlock is not in this kernel, nothing was tried: {why}");
+        return;
+    }
+    for (dir, rule) in [
+        ("shared", "file"),
+        ("own", "directory"),
+        ("own-later", "directory"),
+        ("shared-later", "nothing"),
+        ("in-place", "file"),
+    ] {
+        expect(&ran, &format!("rule {dir}"), rule);
+    }
+    for name in [
+        "shared token",
+        "own token",
+        "own token replaced",
+        "own-later token",
+        "in-place token rewritten",
+    ] {
+        expect(&ran, name, "ok");
+    }
+    for name in [
+        "shared other wallet",
+        "shared list",
+        "in-place other wallet",
+        "shared token replaced",
+        "shared-later token",
+    ] {
+        expect(&ran, name, "denied");
+    }
+    assert!(ran.signal.is_none());
 }

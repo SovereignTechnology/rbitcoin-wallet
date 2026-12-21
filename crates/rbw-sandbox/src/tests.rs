@@ -272,3 +272,59 @@ fn rights_follow_the_abi_and_a_file_gets_only_file_rights() {
         );
     }
 }
+
+/// The token rule (`spec/06-security.md` SE-041): the token's directory only when it holds nothing but the token and
+/// its staged copy, else the token file alone, else nothing. What each rule lets a process read is tried in
+/// `tests/confine.rs`.
+#[test]
+fn the_token_rule_takes_a_directory_only_when_it_holds_nothing_else() {
+    let base = std::env::temp_dir().join(format!(
+        "rbw-sandbox-token-rule-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos())
+    ));
+    let made = |dir: &str, files: &[&str]| {
+        let dir = base.join(dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        for file in files {
+            std::fs::write(dir.join(file), b"x").expect("file");
+        }
+        dir.join("rpc.token")
+    };
+    let alone = made("alone", &["rpc.token"]);
+    let staged = made("staged", &["rpc.token", "rpc.token.tmp"]);
+    let not_yet = made("not-yet", &[]);
+    let shared = made("shared", &["rpc.token", "wallet.dat"]);
+    let nested = made("nested", &["rpc.token"]);
+    std::fs::create_dir(base.join("nested").join("wallets")).expect("sub");
+    let shared_not_yet = made("shared-not-yet", &["wallet.dat"]);
+    let missing = base.join("missing").join("rpc.token");
+    let token_is_a_directory = made("token-dir", &[]);
+    std::fs::create_dir(&token_is_a_directory).expect("token dir");
+
+    assert_eq!(
+        token_rule(&alone),
+        TokenRule::Directory(&base.join("alone"))
+    );
+    assert_eq!(
+        token_rule(&staged),
+        TokenRule::Directory(&base.join("staged"))
+    );
+    assert_eq!(
+        token_rule(&not_yet),
+        TokenRule::Directory(&base.join("not-yet"))
+    );
+    assert_eq!(token_rule(&shared), TokenRule::File(&shared));
+    assert_eq!(token_rule(&nested), TokenRule::File(&nested));
+    assert_eq!(token_rule(&shared_not_yet), TokenRule::Nothing);
+    assert_eq!(token_rule(&missing), TokenRule::Nothing);
+    assert_eq!(token_rule(&token_is_a_directory), TokenRule::Nothing);
+    // The root holds more than the token: never a rule on `/`.
+    assert!(!matches!(
+        token_rule(Path::new("/rpc.token")),
+        TokenRule::Directory(_)
+    ));
+    let _ = std::fs::remove_dir_all(&base);
+}

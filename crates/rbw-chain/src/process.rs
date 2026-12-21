@@ -128,12 +128,11 @@ fn serve(stream: UnixStream, peer: Role, questions: &Arc<Questions>) -> Result<A
 }
 
 /// Gives up what the chain does not need (`spec/06-security.md` §7), before any thread is started: no exec, no
-/// access to any other process, and, of the filesystem, only the directory holding the node's token file
-/// (TCP links only), so an atomically replaced cookie stays readable. A kernel
-/// without Landlock is said so and the process goes on; anything else fails.
-fn confine(token_file: Option<&std::path::Path>) -> Result<(), String> {
-    let confinement =
-        rbw_sandbox::confine_chain(token_file).map_err(|e| format!("confinement: {e}"))?;
+/// access to any other process, and, of the filesystem, only the node's token file (TCP links only;
+/// [`rbw_sandbox::token_rule`]). A kernel without Landlock is said so and the process goes on; anything else
+/// fails.
+fn confine(token: rbw_sandbox::TokenRule<'_>) -> Result<(), String> {
+    let confinement = rbw_sandbox::confine_chain(token).map_err(|e| format!("confinement: {e}"))?;
     for outcome in [confinement.calls, confinement.domain]
         .into_iter()
         .chain(confinement.paths)
@@ -168,15 +167,34 @@ fn run_until_told(build: &str) -> Result<(), String> {
         Ok((Message::ChainConfig(config), _)) => config,
         other => return told_to_stop(other.map(|(message, _)| message)),
     };
-    let token_file = match &config.node {
+    let token = match &config.node {
         rbw_ipc::NodeLink::Tcp { token_file, .. } => {
-            let parent = token_file.parent();
-            let reachable = parent.is_some_and(|dir| dir.is_dir()) || token_file.is_file();
-            reachable.then_some(token_file.as_path())
+            let rule = rbw_sandbox::token_rule(token_file);
+            let said = match rule {
+                rbw_sandbox::TokenRule::Directory(_) => None,
+                rbw_sandbox::TokenRule::File(_) => Some((
+                    "info",
+                    format!(
+                        "rbw-chain: the chain process may read the node's token file {} and nothing else of its directory, which holds other files: a token that a new file replaces is read once the process starts again",
+                        token_file.display()
+                    ),
+                )),
+                rbw_sandbox::TokenRule::Nothing => Some((
+                    "warning",
+                    format!(
+                        "rbw-chain: the node's token file {} is not there, and no directory of its own for it either: the chain process reads no token until it starts again",
+                        token_file.display()
+                    ),
+                )),
+            };
+            if let Some((level, line)) = said {
+                write_log_line(CATEGORY_ALL, level, line.as_bytes());
+            }
+            rule
         }
-        _ => None,
+        _ => rbw_sandbox::TokenRule::Nothing,
     };
-    confine(token_file)?;
+    confine(token)?;
     let network = Network::by_chain_name(config.chain.name())
         .ok_or_else(|| channel_fault(&"a chain without a genesis block"))?;
     let chain = Chain::new(NodeLink::new(target(config.node), Limits::default()));

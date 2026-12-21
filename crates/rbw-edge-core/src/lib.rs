@@ -36,7 +36,7 @@
 //! (`spec/07-launcher.md` LA-067); and `stop_requested`, once, after the reply to the first `stop` call
 //! is written (LA-009). The credentials of `edge_config` are taken into `auth::Credentials` before the
 //! server starts; the configuration is dropped right after and nothing else keeps them. The one file the
-//! edge ever reads is the directory holding the node's token file, when the link is TCP; Landlock
+//! edge ever reads is the node's token file, when the link is TCP ([`rbw_sandbox::token_rule`]); Landlock
 //! denies everything else on the filesystem
 //! (`spec/06-security.md` §7).
 //!
@@ -268,29 +268,28 @@ pub fn run(hooks: impl Hooks, build: &str) -> ExitCode {
 
 /// Gives up what the edge does not need (`spec/06-security.md` §7), before any thread is started and before
 /// it takes its listeners: no exec, no bind, no listen, no access to any other process, and, of the
-/// filesystem, only the node's token file (TCP links only). A kernel without Landlock is logged and the
-/// process goes on; anything else fails.
+/// filesystem, only the node's token file (TCP links only; [`rbw_sandbox::token_rule`]). A kernel without
+/// Landlock is logged and the process goes on; anything else fails.
 fn confine(ctx: &Arc<Ctx>, config: &rbw_ipc::EdgeConfig) -> Result<(), String> {
-    // The cookie may not exist yet; what matters is that the directory holding it does. The confinement grants
-    // read access to that directory, so an atomically replaced cookie stays readable (`spec/06-security.md` §7).
-    let token_file = match &config.node {
+    let token = match &config.node {
         rbw_ipc::NodeLink::Tcp { token_file, .. } => {
-            let parent = token_file.parent();
-            let reachable = parent.is_some_and(|dir| dir.is_dir()) || token_file.is_file();
-            if reachable {
-                Some(token_file.as_path())
-            } else {
-                ctx.log.warning(format!(
-                    "the directory of the node's token file {} does not exist; the edge will not read the token",
+            let rule = rbw_sandbox::token_rule(token_file);
+            match rule {
+                rbw_sandbox::TokenRule::Directory(_) => {}
+                rbw_sandbox::TokenRule::File(_) => ctx.log.info(format!(
+                    "The edge may read the node's token file {} and nothing else of its directory, which holds other files: a token that a new file replaces is read once the edge starts again",
                     token_file.display()
-                ));
-                None
+                )),
+                rbw_sandbox::TokenRule::Nothing => ctx.log.warning(format!(
+                    "The node's token file {} is not there, and no directory of its own for it either: the edge reads no token until it starts again",
+                    token_file.display()
+                )),
             }
+            rule
         }
-        rbw_ipc::NodeLink::Unix { .. } => None,
+        rbw_ipc::NodeLink::Unix { .. } => rbw_sandbox::TokenRule::Nothing,
     };
-    let confinement =
-        rbw_sandbox::confine_edge(token_file).map_err(|e| format!("confinement: {e}"))?;
+    let confinement = rbw_sandbox::confine_edge(token).map_err(|e| format!("confinement: {e}"))?;
     for outcome in [confinement.calls, confinement.domain]
         .into_iter()
         .chain(confinement.paths)

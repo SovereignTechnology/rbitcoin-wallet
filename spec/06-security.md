@@ -51,8 +51,8 @@ rbw-edge      network-facing. Parses HTTP and the JSON-RPC envelope, authenticat
               routes. Holds: the listening sockets the launcher bound and handed it (it accepts; it never
               binds or listens), client credentials, a node link for proxied calls, one socket
               to rbw-util and one to each loaded wallet's process. Holds NO wallet data. Reads exactly ONE
-              place: the directory holding the node's token file, and that only when its node link is TCP
-              (SE-041) — a file rule would pin one inode and lose the token at the next rotation.
+              file: the node's token file, and that only when its node link is TCP (SE-041) — through its
+              directory when that holds nothing else, so that a rotated token stays readable (§7).
 rbw-chain     follows the node for every wallet: tip, blocks, filters, mempool. Holds the node link for that
               and a cache. Holds NO wallet data and no keys. Never listens. Never runs a command.
 rbw-util      answers the RPCs that need keys, addresses, descriptors or blocks and no wallet. Holds nothing
@@ -98,8 +98,8 @@ rbw-launcher  parent of all. Reads configuration, resolves wallet names to paths
   wallet process and so does not learn which ones mattered; what it does learn from a wallet process (outpoints,
   txids, block ranges) it MUST NOT log (`04` CS-007). From `rbw-util` it learns the same kind of thing, what a client
   asked a proof or a scan for, and the rule is the same. The process exists since step S21 of `docs/m0-plan.md`. It
-  holds the node link, reads the node's token file (via its parent directory, so an atomically replaced cookie
-  stays readable) when that link is TCP (SE-041, §7), and its other channels are its
+  holds the node link, reads the node's token file when that link is TCP, with the edge's rule for it (SE-041,
+  §7), and its other channels are its
   control channel and the pairs that come over it (SE-023). It asks nothing of another process: the pairs carry
   questions one way and answers the other (`04` CS-085). No text of the node's crosses such a pair, since the node can
   repeat in an error what it was asked; an asker gets one of a closed list of failures, or words of `rbw-chain`'s
@@ -345,8 +345,9 @@ separate program.
   argv or environment, and never logged. It does not travel on the control channel either: the edge is told the
   file's path (`edge_config`, §3.1) and reads the file itself, at start and once more after the node answers 401
   (`01` TR-105), so that a node restarted with a new token is picked up without the launcher. The edge's
-  confinement therefore leaves it that one file to read — via its parent directory, which the confinement grants
-  read access to, so that the file may be replaced atomically (§7).
+  confinement therefore leaves it that one file to read (§7): beneath its directory when that directory holds
+  nothing else, so that a token replaced by a new file stays readable, and otherwise the file alone, whose
+  replacement is read only once the edge starts again (§12 item 20).
   As built at step S13 of `docs/m0-plan.md`, "at start" is the first request on the link, which is the first try
   of the edge's probe, after `listeners_bound`: the edge reads the file when it builds a request for a TCP link
   and holds no token, once more in a call the node answered 401, and before every request for as long as the file
@@ -367,7 +368,7 @@ Partial mitigations, applied where the platform supports them, and described to 
 
 | Mechanism | `rbw-edge` | `rbw-chain` | `rbw-util` | `rbw-walletd` (each) |
 |---|---|---|---|---|
-| Filesystem (landlock) | read: only the directory holding the node's token file, and only when the node link is TCP (SE-041); nothing else | read: the same directory when the link is TCP; nothing else | nothing | read-write: its own wallet folder, its own directory under `rbw-wallet-state/` (`05` WF-172), `rbw-wallet-copies/` (WF-170); nothing else |
+| Filesystem (landlock) | read: only the node's token file, and only when the node link is TCP (SE-041): beneath its directory when that holds nothing but the token, else the file alone; nothing else | read: the same, when the link is TCP; nothing else | nothing | read-write: its own wallet folder, its own directory under `rbw-wallet-state/` (`05` WF-172), `rbw-wallet-copies/` (WF-170); nothing else |
 | System calls (seccomp) | no `execve`, no `bind`/`listen` | no `execve`, no `bind`/`listen`/`accept` | no `execve`, no `socket`, no `ptrace`, no `open` | no `execve`, no `socket`, no `ptrace` |
 | Not dumpable, no core dumps | yes | yes | yes | yes |
 | Locked memory for secrets | n/a | n/a | best effort (`mlock`), with zeroize on drop | best effort (`mlock`), with zeroize on drop |
@@ -412,16 +413,24 @@ SQLite's page cache.
   signal another process.
 
 `rbw-edge`: the same filter with `bind` and `listen` in place of `socket` and `socketpair` (it connects to the node
-and accepts on the sockets it was handed; it needs those two), the same Landlock scope, and a path domain that permits only the node's token file — read access to its
-parent directory, so an atomic replacement (write temp file, rename) stays readable after the node rotates the
-cookie, and only when the node link is TCP (`SE-041`). A token file at the root of the filesystem keeps the
-narrower file rule. Unix links, and everything else on the filesystem, open nothing. It keeps `socket`, `connect`,
+and accepts on the sockets it was handed; it needs those two), the same Landlock scope, and a path domain that
+permits only the node's token file, and only when the node link is TCP (`SE-041`; `rbw-sandbox` `token_rule`). A
+Landlock rule on a directory covers its whole tree, and a rule on a file covers that file's inode, which a token
+replaced by a new file (written beside it and renamed over it, as the node and Core write theirs) no longer is. So
+the rule is the token's directory only when, at start, that directory holds nothing but the token and its staged
+copy `<name>.tmp`; a token replaced there stays readable. Any other directory (the node's data directory, a home, a
+data directory that holds wallets, the root) gets a rule on the file alone: a token rewritten in place stays
+readable, and one replaced by a new file is read only once the process starts again, which it says in `debug.log`
+at start. With neither the token nor a directory of its own for it at start there is no rule, and a warning: the
+process reads no token until it starts again (`rbw-sandbox` `tests/confine.rs`,
+`the_token_rule_gives_away_no_other_file`). The launcher builds no TCP link yet (sidecar mode, `07` §5), so only
+the tests take this rule. Unix links, and everything else on the filesystem, open nothing. It keeps `socket`, `connect`,
 `accept` and `accept4`; it gives up `bind` and `listen`, since the launcher binds the RPC server's addresses and
 hands it the listening sockets (`01` TR-001), so that a process taken over through the network cannot open a
 listener of its own on another port.
 
 `rbw-chain`: like `rbw-edge`, and in addition `accept` and `accept4` are denied — it connects to the node and serves
-questions on descriptors it was handed; it never listens.
+questions on descriptors it was handed; it never listens. Its path domain is the edge's: the token rule above.
 
 `rbw-util`: like `rbw-edge`, plus `socket`, `socketpair`, `connect`, `open`, `openat`, `openat2`, `creat` — it
 opens no file and connects to nothing; every descriptor it uses is one it was handed. Its path domain permits
@@ -734,3 +743,15 @@ time, the default posture toward a wallet we did not create is suspicion:
     waits for the filesystem: one that hangs (a network mount that does not answer) holds the launcher's loop, and
     every child with it, until it answers. A pipe or a device never does: those are opened without waiting and not
     handed.
+20. The edge and `rbw-chain` read the node's token file on a TCP link (SE-041), which the launcher does not build
+    yet (sidecar mode, `07` §5). A read rule on the token's directory would let a process taken over through the
+    network read everything beneath it, every wallet included when the token sits in a data directory or a home, so
+    the directory is granted only when it holds nothing but the token at start, and otherwise the file alone (§7).
+    What remains: (a) what is put later into a token's directory of its own is readable too; (b) elsewhere, a token
+    replaced by a new file, as a cookie written afresh at each start of the node is, cannot be read until the edge
+    and the chain start again, and until then the node's calls fail as with a wrong token (`01` TR-105); a token
+    rewritten in place is read at once, and rbitcoin's own `rpc.token`, which the node reads again at every start
+    and mints only when it is missing (`rbitcoin:crates/rbitcoin-rpc/src/auth.rs:166-184`), keeps its file; (c) a
+    token whose directory is missing at start, or that is missing at start from a directory that holds other files,
+    gets no rule and is never read until the process starts again (it says so in `debug.log`). A directory of its
+    own for the token avoids (b) and (c).

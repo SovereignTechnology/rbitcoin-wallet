@@ -664,39 +664,81 @@ pub const EDGE_DENIED: &[Syscall] = &[
     },
 ];
 
-/// The rule that lets the process read `token_file` — today and after an atomic replacement (write a temp
-/// file, rename), which is how a cookie rotates. A rule on the file itself pins one inode and the rotation
-/// breaks the read until the process restarts, so the rule covers the parent directory. A token at the root of
-/// the filesystem keeps the narrower file rule (a read rule on `/` is the whole filesystem); a file whose
-/// parent does not exist yet gets the file rule if it exists, and no rule at all otherwise — the caller is
-/// expected to warn.
-fn token_rule(token_file: &Path) -> Option<PathRule<'_>> {
-    let parent = token_file.parent().filter(|parent| {
-        *parent != Path::new("/") && !parent.as_os_str().is_empty() && parent.is_dir()
-    });
-    match parent {
-        Some(dir) => Some(PathRule {
-            path: dir,
+/// What [`confine_edge`] and [`confine_chain`] let the process read of the filesystem: the node's token file, on a TCP
+/// link (`spec/06-security.md` SE-041), and nothing else. A Landlock rule on a directory covers everything beneath it,
+/// and one on a file covers that file's inode: a token that a new file replaces (written beside it, then renamed over
+/// it, as the node and Core write theirs) is another inode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TokenRule<'a> {
+    /// Read beneath the token's directory, which held nothing but the token and its staged copy (`<name>.tmp`) when
+    /// the rule was made: a token that replaces it is read too. What is put in that directory later is readable as
+    /// well.
+    Directory(&'a Path),
+    /// Read on the token file alone: its directory holds more, which a rule on the directory would give away (a data
+    /// directory, a home, the root). A token that replaces it by a new file is read only once the process starts
+    /// again; one rewritten in place is read at once.
+    File(&'a Path),
+    /// No rule: no token to read (a unix link), or neither the token nor a directory of its own for it is there. The
+    /// process reads no token until it starts again.
+    Nothing,
+}
+
+fn token_paths(token: TokenRule<'_>) -> Vec<PathRule<'_>> {
+    match token {
+        TokenRule::Directory(path) | TokenRule::File(path) => vec![PathRule {
+            path,
             access: Access::Read,
-        }),
-        None => token_file.is_file().then_some(PathRule {
-            path: token_file,
-            access: Access::Read,
-        }),
+        }],
+        TokenRule::Nothing => Vec::new(),
     }
 }
 
-/// The edge's confinement: no exec, no bind or listen, no other process, and read access to the directory holding the
-/// node's token file when there is one (TCP links only); nothing else of the filesystem.
-pub fn confine_edge(token_file: Option<&Path>) -> io::Result<Confinement> {
+/// The narrowest rule that lets the process read `token_file` ([`TokenRule`]): its directory when that directory holds
+/// nothing but the file and its staged copy, `<name>.tmp`, so that a token rotated by a rename stays readable; else the
+/// file alone when it is there; else nothing. A directory that cannot be listed counts as holding more. A relative
+/// path's directory is the working directory.
+pub fn token_rule(token_file: &Path) -> TokenRule<'_> {
+    let dir = match token_file.parent() {
+        Some(parent) if parent.as_os_str().is_empty() => Some(Path::new(".")),
+        parent => parent,
+    };
+    if let (Some(dir), Some(name)) = (dir, token_file.file_name())
+        && holds_only(dir, name)
+    {
+        return TokenRule::Directory(dir);
+    }
+    if token_file.is_file() {
+        TokenRule::File(token_file)
+    } else {
+        TokenRule::Nothing
+    }
+}
+
+/// Whether `dir` is a directory whose entries are only `name` and `<name>.tmp`, neither of them a directory.
+fn holds_only(dir: &Path, name: &std::ffi::OsStr) -> bool {
+    let Ok(mut entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    let mut staged = name.to_os_string();
+    staged.push(".tmp");
+    entries.all(|entry| {
+        entry.is_ok_and(|entry| {
+            let named = entry.file_name();
+            (named == name || named == staged) && entry.file_type().is_ok_and(|kind| !kind.is_dir())
+        })
+    })
+}
+
+/// The edge's confinement: no exec, no bind or listen, no other process, and of the filesystem only what `token`
+/// says ([`token_rule`]; nothing on a unix link).
+pub fn confine_edge(token: TokenRule<'_>) -> io::Result<Confinement> {
     if !single_threaded()? {
         return Err(io::Error::other("the process has more than one thread"));
     }
     harden()?;
     let calls = deny_calls(EDGE_DENIED)?;
     let domain = scope_process()?;
-    let rules: Vec<PathRule<'_>> = token_file.and_then(token_rule).into_iter().collect();
-    let paths = Some(restrict_paths(&rules)?);
+    let paths = Some(restrict_paths(&token_paths(token))?);
     Ok(Confinement {
         calls,
         domain,
@@ -832,17 +874,16 @@ pub fn confine_util() -> io::Result<Confinement> {
     })
 }
 
-/// The chain's confinement: like the edge's but no `bind`/`listen`/`accept`, and no file access at all beyond
-/// the directory holding the node's token file (TCP only).
-pub fn confine_chain(token_file: Option<&Path>) -> io::Result<Confinement> {
+/// The chain's confinement: like the edge's but no `bind`/`listen`/`accept`, and of the filesystem only what `token`
+/// says, as the edge's ([`token_rule`]; nothing on a unix link).
+pub fn confine_chain(token: TokenRule<'_>) -> io::Result<Confinement> {
     if !single_threaded()? {
         return Err(io::Error::other("the process has more than one thread"));
     }
     harden()?;
     let calls = deny_calls(CHAIN_DENIED)?;
     let domain = scope_process()?;
-    let rules: Vec<PathRule<'_>> = token_file.and_then(token_rule).into_iter().collect();
-    let paths = Some(restrict_paths(&rules)?);
+    let paths = Some(restrict_paths(&token_paths(token))?);
     Ok(Confinement {
         calls,
         domain,
