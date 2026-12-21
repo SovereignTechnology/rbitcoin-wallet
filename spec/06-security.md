@@ -690,8 +690,9 @@ time, the default posture toward a wallet we did not create is suspicion:
     (trace it, read or write it through `/proc`, take its descriptors, or signal it) wherever a kernel with Landlock
     and its scopes is in use; the `/proc` part holds only there (§7), and the filter does not read `clone`'s flags,
     so the process can still make a user namespace with `clone`; `unshare` and `setns` are denied.
-16. The wallet's proofs of its chain come from the node it trusts (`04` §4): every fetched block's merkle root is
-    verified against its header and every accepted header must satisfy its own `nBits` and the chain's floor
+16. The wallet's proofs of its chain come from the node it trusts (`04` §4): every fetched block is checked against
+    its header as Core checks a block without its chain (merkle root, no repeated transactions, the coinbase first,
+    the witness commitment) and every accepted header must satisfy its own `nBits` and the chain's floor
     (CS-027, CS-028). That keeps a block consistent with itself and refuses a trivial target; it does not prove
     the chain. The floor is the genesis difficulty, about 2^32 hashes a header on mainnet, and nothing checks
     retargeting or chain work, so the node the wallet trusts can still give it blocks of its own making with

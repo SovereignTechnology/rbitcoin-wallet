@@ -13,8 +13,9 @@
 //!
 //! The node is trusted for validity and for which chain is the active one. What it sends is held against
 //! what was asked: a header is put together from its members and hashed, and its parent is the one in the
-//! hashed bytes; a raw block's header is hashed; a raw transaction's txid is computed; the genesis block and
-//! the chain's name are compared. A block's transactions are not hashed up to its merkle root here.
+//! hashed bytes; a raw block's header is hashed, and its transactions are held against the header as
+//! [`rbw_chainlink::RawBlock::checked`] holds them (`spec/04` CS-027); a raw transaction's txid is computed; the
+//! genesis block and the chain's name are compared.
 //!
 //! # What is never shown
 //!
