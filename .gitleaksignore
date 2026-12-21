@@ -1,0 +1,41 @@
+# Historical gitleaks hits on public test data (repo-scan 2026-12, R-15): lines that now carry an inline
+# gitleaks:allow, and the generated Core RPC help model's earlier versions (raw help examples, now <KEY> placeholders).
+# Format: commit:path:rule:line. Exact fingerprints from this branch's history only: a new commit is never covered.
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:10
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:109
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:11
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:110
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:111
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:112
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:122
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:123
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:124
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:125
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:126
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:13
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:16
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:34
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:37
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:39
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:50
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:51
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:52
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:53
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:54
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:56
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:57
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:62
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:63
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:64
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:65
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:66
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:67
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:72
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:74
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:8
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:81
+26980e49963b8a856ca65b802a6db66402388d33:crates/rbw-rpc-model/tests/data/core-32.1-help-restored.tsv:generic-api-key:9
+2dc2e6cf4727462ffe01fd81f502fc13fae32190:conformance/labs/joinmarket-clientserver/run.sh:generic-api-key:54
+64ba4983d4603d9325f2f3d2078dd17c7d737033:crates/rbw-spkm/src/aes.rs:generic-api-key:584
+d0367134033235cf511c3f3d924e77b2469da3fa:crates/rbw-descriptor/tests/suite/descriptor_tests.rs:generic-api-key:647
+d0367134033235cf511c3f3d924e77b2469da3fa:crates/rbw-miniscript/tests/suite/secrecy.rs:generic-api-key:9

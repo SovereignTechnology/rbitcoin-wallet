@@ -1,3 +1,4 @@
+#!/usr/bin/env bash
 # Source this before any cargo command that builds `rbw-walletdb` (spec/05 WF-028).
 #
 # The bundled SQLite is built with these flags: the options Bitcoin Core's own build of it has
