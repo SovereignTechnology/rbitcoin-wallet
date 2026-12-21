@@ -25,7 +25,8 @@ undocumented_unsafe_blocks = "deny"
 multiple_unsafe_ops_per_block = "deny"
 
 [dependencies]
-# The system calls that have no safe wrapper: `prctl`, `setrlimit`, `seccomp` and Landlock's three.
+# The system calls that have no safe wrapper: `prctl`, `setrlimit`, `seccomp` and Landlock's three; and for locked
+# memory (`locked.rs`), `sysconf` for the page size, `mmap`, `madvise`, `mlock`, `munlock` and `munmap`.
 libc.workspace = true
 
 [dev-dependencies]

@@ -60,8 +60,15 @@ impl SecretString {
     }
 
     /// The text. Only an answer to the authenticated caller may hold it.
+    ///
+    /// The bytes are read as UTF-8 again on each call: taking them as text unchecked needs unsafe code, which only
+    /// `rbw-sandbox` may have (SE-050). They are always UTF-8, as [`SecretString::new`] takes a `String` and nothing
+    /// writes the buffer after it; a debug build, which the tests are, stops on bytes that are not, where a release
+    /// build answers "".
     pub fn expose(&self) -> &str {
-        std::str::from_utf8(self.0.expose()).unwrap_or_default()
+        let text = std::str::from_utf8(self.0.expose());
+        debug_assert!(text.is_ok(), "a SecretString holds UTF-8");
+        text.unwrap_or_default()
     }
 }
 
@@ -78,7 +85,7 @@ redacted_debug! {
     SecretString => "SecretString",
 }
 
-/// Thirty-two bytes on the heap, locked where the kernel allows it and overwritten when dropped: Core's
+/// Thirty-two bytes in memory of their own, locked where the kernel allows it and overwritten when dropped: Core's
 /// `secure_unique_ptr<KeyType>` (`core:src/key.h:57-63`), with its locked memory (best effort, `spec/06-security.md` §7).
 pub(crate) struct SecretArray(LockedBytes);
 

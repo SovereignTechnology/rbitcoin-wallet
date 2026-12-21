@@ -447,17 +447,45 @@ E8). Any other failure ends the process: an architecture other than x86_64 and a
 limit could be set back by the process itself (`prctl` and `setrlimit` are not denied): they protect it from
 others, and a process that has been taken over gains nothing by setting them back.
 
-**As built (2026-12-14): locked memory.** The buffers of the values that are secret for their whole life are locked
-with `mlock` where the kernel allows it: a private key (`Key`'s 32 bytes), and the bytes and texts of `SecretBytes`
-and `SecretString` (crypted keys, WIF and extended keys, descriptor texts). Each is a page-rounded anonymous mapping
-of its own (`rbw-sandbox`'s `LockedBytes`), overwritten with volatile writes and unlocked and unmapped when dropped.
-The lock is best effort: the limit of locked memory (`RLIMIT_MEMLOCK`) reached, or a kernel or outer sandbox that
-refuses the call, leaves the buffer usable and unlocked, and the process goes on; every live buffer costs at least a
-page of that limit. Not locked: the temporary buffers the values pass through (base58 and hash scratch, `SE-051`),
-libsecp256k1's stack copies (`SE-051`), the credential types of `rbw-ipc` (`SE-019`), and a MuSig2 secret nonce
-(`rbw-keys`'s `MuSig2SecNonce`, zeroized on the heap). Each mapping is also left out of a core dump
-(`madvise(MADV_DONTDUMP)`, best effort), as Core's locked pool is (`core:src/support/lockedpool.cpp:245-249`). Both
-`rbw-util` and `rbw-walletd` link `rbw-keys`, so both columns of the table hold.
+**As built (2026-12-14; the MuSig2 secret nonce since 2026-12-20): locked memory.** The buffers of the values that
+are secret for their whole life are locked with `mlock` where the kernel allows it: a private key (`Key`'s 32
+bytes), the bytes and texts of `SecretBytes` and `SecretString` (crypted keys, WIF and extended keys, descriptor
+texts), and a MuSig2 secret nonce between its two rounds (`MuSig2SecNonce`, which Core keeps in a
+`secure_unique_ptr`, `core:src/musig.cpp:89`, `:92`; it is overwritten and unmapped when it signs). Each is a
+page-rounded anonymous mapping of its own (`rbw-sandbox`'s `LockedBytes`), overwritten with volatile writes and
+unlocked and unmapped when dropped. The lock is best effort: the limit of locked memory (`RLIMIT_MEMLOCK`) reached,
+or a kernel or outer sandbox that refuses the call, leaves the buffer usable and unlocked, and the process goes on;
+every live buffer costs at least a page of that limit (a limit of 8 MiB locks 2,048 buffers; a process with
+`CAP_IPC_LOCK`, root among them, has none). Not locked: the temporary buffers the values pass through (base58 and
+hash scratch, `SE-051`), libsecp256k1's stack copies (`SE-051`; the `secp256k1` crate passes a MuSig2 secret nonce
+by value, so a copy of it is on the stack while it is made and while it signs, where Core's calls write and read the
+locked buffer itself, `core:src/musig.cpp:151`, `:234`), and the credential types of `rbw-ipc` (`SE-019`). Each
+mapping is also left out of a core dump (`madvise(MADV_DONTDUMP)`, best effort), as Core's locked pool is
+(`core:src/support/lockedpool.cpp:245-249`). Both `rbw-util` and `rbw-walletd` link `rbw-keys`, so both columns of
+the table hold.
+
+The cost is by the buffer, not by the byte, and short-lived copies pay it too. Core carves its secrets out of locked
+arenas of 256 KiB (`core:src/support/lockedpool.h:134`, `core:src/support/lockedpool.cpp:290-302`): a key costs it
+32 bytes, and system calls only when an arena is added. Here each buffer, locked or not, is:
+
+- a page of resident memory for as long as it lives (4 KiB on x86_64; the lock faults it in);
+- part of a mapping of the process. The kernel merges neighbouring buffers (a hundred keys made one after another
+  were one mapping of 400 KiB, all of it resident and locked), and dropping one between others splits it again, so
+  at worst there is a mapping for each buffer, counted against `vm.max_map_count` (65,530 by default);
+- five system calls: `mmap`, `madvise` and `mlock` when it is made, `munlock` and `munmap` when it is dropped. A
+  copy (`clone`) is a buffer of its own.
+
+Counted (2026-12-20, the `mlock` calls of a test process): expanding one position of `wpkh(xprv/84h/1h/0h/0/*)`
+without a cache, as `deriveaddresses` does, makes 9 buffers (the provider's copy of the key, the four steps of the
+path, a copy at each of the three hardened steps, and the child), so 45 system calls; each new position of a `/*h`
+descriptor costs the same in a wallet too, as no cache derives it. One `getnewaddress` on a new BIP84 descriptor
+wallet makes 11 buffers (12 when the wallet is encrypted and unlocked): a copy of the private key for the top-up, as
+Core's `GetKeys` copies it (`core:src/wallet/scriptpubkeyman.cpp:1129`), and the descriptor's record, written twice,
+whose texts pass through secret buffers (SE-001). The address itself comes from the cache and makes none. On a `/*h`
+descriptor one `getnewaddress` makes 20, and filling a keypool of 1,000 makes about 10,000 (some 50,000 system
+calls). Only a few of a derivation's buffers are alive at once. What stays resident is a page for each private key
+the wallet holds, encrypted or not: 10,000 single keys are about 39 MiB, where Core's arena holds 32 bytes for each
+plain key. A pool like Core's would remove both costs; it is not built.
 
 **The paths a call names.** `backupwallet`, `restorewallet` and `exportwatchonlywallet` take a path from the RPC
 call, which may be anywhere. The wallet process does not open it: the launcher does, on the edge's word, and hands
@@ -734,8 +762,11 @@ time, the default posture toward a wallet we did not create is suspicion:
 18. Locked memory is best effort and partial (§7): a lock the kernel or an outer sandbox refuses leaves the secret
     swappable, and only the long-lived buffers of `rbw-keys` are locked — the temporary buffers a key passes through,
     libsecp256k1's stack copies and the IPC credential types are not (`SE-019`, `SE-051`). Every live locked buffer
-    costs at least a page, so a process with many keys reaches `RLIMIT_MEMLOCK` and locks nothing further. The
-    locked-pool accounting of Core's `getmemoryinfo`, which says how much of the limit was used, is not built.
+    costs at least a page, so a process with many keys reaches `RLIMIT_MEMLOCK` and locks nothing further. Locked or
+    not, each buffer is also a page of resident memory, part of a mapping, and five system calls, short-lived copies
+    included (nine buffers for each position of `wpkh(xprv/84h/1h/0h/0/*)` derived from the private key, eleven for a
+    `getnewaddress`, §7), where Core's 256 KiB arenas give a key 32 bytes. The locked-pool accounting of Core's
+    `getmemoryinfo`, which says how much of the limit was used, is not built.
 19. The launcher opens the paths of `backupwallet`, `exportwatchonlywallet` and `restorewallet` on the edge's word
     (SE-053). A compromised edge can therefore have the launcher open any path the user can, for writing (made if
     missing, never truncated by the launcher) or for reading, and hand it to a wallet process, as a client with a

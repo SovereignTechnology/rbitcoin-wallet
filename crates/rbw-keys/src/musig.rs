@@ -5,10 +5,12 @@
 //! partial signatures make the signature ([`create_aggregate_sig`]).
 //!
 //! A secret nonce that signs twice gives away the private key. [`MuSig2SecNonce`] has no copy and signs once; it is
-//! never written anywhere (`spec/03a` WK-607).
+//! never written anywhere (`spec/03a` WK-607), and is held in memory locked where the kernel allows it, as a private key
+//! is (`spec/06-security.md` §7).
 
 use std::collections::BTreeMap;
 
+use rbw_sandbox::LockedBytes;
 use secp256k1::musig::{
     AggregatedNonce, KeyAggCache, PartialSignature, PublicNonce, SecretNonce, Session,
     SessionSecretRand, new_nonce_pair,
@@ -49,9 +51,13 @@ pub struct Tweak {
 }
 
 /// A secret nonce: `MuSig2SecNonce` (`core:src/musig.h:40-58`). It signs once, and is overwritten then or when dropped.
+///
+/// Core keeps it in a `secure_unique_ptr` (`core:src/musig.cpp:89`, `:92`), memory that is locked; so is this one, in a
+/// buffer of its own (`rbw-sandbox`'s `LockedBytes`) that is locked where the kernel allows it. The lock is best effort,
+/// as for a private key: a refused lock leaves the nonce usable and swappable (`spec/06-security.md` §7).
 pub struct MuSig2SecNonce {
     /// As libsecp256k1 has it. `None` once it has signed.
-    nonce: Option<Box<Zeroizing<[u8; SEC_NONCE_SIZE]>>>,
+    nonce: Option<LockedBytes>,
     /// The key it was made for. libsecp256k1 stops the process when another one signs with it.
     pub_key: PublicKey,
 }
@@ -67,10 +73,19 @@ impl MuSig2SecNonce {
         self.nonce.is_some()
     }
 
-    /// The nonce, for the one signature it makes.
+    /// Whether the kernel locked the nonce into memory. `false` once it has signed, and when the lock was refused.
+    pub fn is_locked(&self) -> bool {
+        self.nonce.as_ref().is_some_and(LockedBytes::is_locked)
+    }
+
+    /// The nonce, for the one signature it makes. It is taken out before it is read, so that it never signs again,
+    /// whatever follows; its buffer is overwritten, unlocked and unmapped when this returns. libsecp256k1 takes the
+    /// nonce by value, so a copy of it is on the stack while it signs (`spec/06-security.md` SE-051), and signing
+    /// overwrites the copy it is given.
     fn take(&mut self) -> Option<SecretNonce> {
-        let bytes = self.nonce.take()?;
-        Some(SecretNonce::dangerous_from_bytes(**bytes))
+        let buffer = self.nonce.take()?;
+        let bytes = Zeroizing::new(*buffer.expose().first_chunk::<SEC_NONCE_SIZE>()?);
+        Some(SecretNonce::dangerous_from_bytes(*bytes))
     }
 }
 
@@ -152,10 +167,9 @@ pub fn create_nonce(
         Some(sighash),
         None,
     );
+    let bytes = Zeroizing::new(secret_nonce.dangerous_into_bytes());
     let nonce = MuSig2SecNonce {
-        nonce: Some(Box::new(Zeroizing::new(
-            secret_nonce.dangerous_into_bytes(),
-        ))),
+        nonce: Some(LockedBytes::from_slice(&*bytes)),
         pub_key,
     };
     Some((nonce, public_nonce.serialize().to_vec()))

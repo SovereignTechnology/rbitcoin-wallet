@@ -61,9 +61,9 @@ pub fn randomize_context(seed: &[u8; 32]) {
 
 /// A private key: `CKey` (`core:src/key.h:39-228`).
 ///
-/// Core's `CKey` can be invalid; this type cannot, and what makes one answers `None` instead. The bytes are on the heap
-/// and overwritten when dropped; equality takes the same time wherever two keys differ; there is no `Display`, and
-/// `Debug` shows nothing.
+/// Core's `CKey` can be invalid; this type cannot, and what makes one answers `None` instead. The bytes are in memory of
+/// their own, locked where the kernel allows it (best effort, `spec/06-security.md` §7), and overwritten when dropped;
+/// equality takes the same time wherever two keys differ; there is no `Display`, and `Debug` shows nothing.
 #[derive(Clone)]
 pub struct Key {
     data: SecretArray,
