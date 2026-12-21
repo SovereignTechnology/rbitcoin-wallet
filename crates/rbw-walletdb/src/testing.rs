@@ -22,8 +22,10 @@ use crate::records::{
 use crate::sqlite::Settings;
 use crate::wallet_tx::{BlockHash, TxState, WalletTx};
 
-/// A directory of its own that is removed at the end. It is on `/tmp`: in a Kata guest the shared directories are virtiofs,
-/// on which the filesystem rule refuses wallets.
+/// A directory of its own that is removed at the end. It is under `/tmp` by name: `std::env::temp_dir` reads `TMPDIR`,
+/// and the product's sources read no environment variable outside the allow-list (spec/07 LA-140). In a guest whose
+/// whole disk is shared, `/tmp` is virtiofs too, so `rails` allows a network filesystem; the filesystem rule has tests
+/// of its own.
 pub(crate) struct TempDir(PathBuf);
 
 impl TempDir {

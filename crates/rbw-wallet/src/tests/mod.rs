@@ -42,8 +42,10 @@ use crate::wallet::{Environment, FileOptions, Manager, Store, Wallet, WalletArgs
 
 pub(crate) const COIN: i64 = 100_000_000;
 
-/// A directory of its own that is removed at the end. It is on `/tmp`: in a Kata guest the shared directories are virtiofs,
-/// on which no wallet is opened.
+/// A directory of its own that is removed at the end. It is under `/tmp` by name: `std::env::temp_dir` reads `TMPDIR`,
+/// and the product's sources read no environment variable outside the allow-list (spec/07 LA-140). In a guest whose
+/// whole disk is shared, `/tmp` is virtiofs too, so the test configuration allows a network filesystem
+/// (`allow_network_fs`); the filesystem rule has tests of its own.
 pub(crate) struct TempDir(PathBuf);
 
 impl TempDir {
