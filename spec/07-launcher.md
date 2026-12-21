@@ -1251,12 +1251,31 @@ SE-014, SE-015; `04-chain-sync.md` §2a). The launcher is what makes that work.
   which the edge waits for before the client has its reply. The empty name, a backup to
   `:memory:`, which makes no file in Core, and a path that is no text are not opened: the process answers those as
   before. What Core says of each failure is the wallet process's (SE-053). The launcher takes no path from
-  a wallet process. A restore that fails leaves no folder, as Core removes the one it made
-  (`core:src/wallet/wallet.cpp:525-532`): the process makes it before it is confined and cannot remove it after, so
-  the launcher removes it, if it was not there before the process and is empty, when the process says `wallet_closed`
-  without having opened the wallet, which is before the client has the answer. *Verified by:* `test/functional/wallet_backup.py`, `test/functional/wallet_exported_watchonly.py`,
-  `conformance/oracles/isolation.py` (Core's errors for these calls, with the path rules on), the spawn test
-  `the_launcher_opens_the_files_that_wallet_calls_name`.
+  a wallet process.
+
+  A `createwallet` or `restorewallet` that opens no wallet leaves no directory that Core would not leave. The
+  process makes the wallet's folder, and those of its parents that are missing, before it is confined, so that its
+  confinement can name the folder. Core makes them later in the call, once its checks have passed: those of the
+  parameters, and for a restore that the backup is there (`core:src/wallet/sqlite.cpp:262`,
+  `core:src/wallet/wallet.cpp:480-509`); a restore that fails after that removes the folder and leaves the parents
+  (`:523-532`), and a `createwallet` that fails once its file is made leaves both (`:436-441`). The process cannot
+  remove anything once it is confined, so the launcher does, when the process says `wallet_closed` without having
+  opened its wallet, which is before the client has the answer, or when the process ends within its call: the
+  folder and the missing parents for a `createwallet` and for a restore whose backup was not there (`stat`), the
+  folder alone for a restore whose backup was there. It removes only what was not there when it told the process
+  its folder (`lstat`), only directories and only empty ones, innermost first, and stops at the first one that
+  stays: one that holds anything (a wallet made before the call failed stays, with its parents), one that holds the
+  folder of another wallet process, and one that is no longer the directory that was made. Each is reached from
+  the directory that was there, whose device and inode must be what they were, one by one with `O_NOFOLLOW`, and
+  removed through its parent's descriptor (`unlinkat`), so that a link or a renamed directory leads nowhere else. A
+  removal that fails is a warning in `debug.log`, without the path. With `-rbwallowfs` the process makes nothing
+  before its call and the launcher removes nothing. Two calls racing for one new folder can leave it, empty:
+  neither removes a directory the other's folder is in. *Verified by:* `test/functional/wallet_exported_watchonly.py`,
+  `conformance/oracles/isolation.py` (Core's errors for these calls, with the path rules on), the spawn tests
+  `the_launcher_opens_the_files_that_wallet_calls_name` and `a_call_that_opens_no_wallet_leaves_no_folder_made_for_it`,
+  the unit tests of `rbw-launcher-core` `wallets.rs` (`MadeDirs`: links, a moved parent, a folder that is not empty,
+  another process's folder). `test/functional/wallet_backup.py` covers restores too, but is skipped in the lab
+  (`conformance/inventory.toml`: the node has no `pruneblockchain`, and gap U12).
 - **LA-206** If a wallet process exits unexpectedly, the launcher records it, that wallet is reported as not
   loaded (-18 for its RPCs, absent from `listwallets`), every other wallet keeps working, and the process is not
   restarted automatically: an unexpected exit may mean a damaged file, and the next `loadwallet` runs the full

@@ -256,7 +256,9 @@ fn path_rules(
     let net = std::path::Path::new(&config.net_datadir);
     let mut rules = Vec::new();
     // The wallet folder. Created here for a wallet that is about to be made or restored (Core creates it
-    // before the file), left alone otherwise. Leaf directories carry 0700.
+    // before the file), left alone otherwise. Leaf directories carry 0700. Core makes it later in the call, once
+    // its checks have passed; the launcher removes what was made here, while it is empty, when the call opens no
+    // wallet (`spec/07-launcher.md` LA-205), since this process cannot once it is confined.
     if let rbw_ipc::WalletPlace::Folder(folder) = &config.place {
         let making = matches!(
             config.purpose,

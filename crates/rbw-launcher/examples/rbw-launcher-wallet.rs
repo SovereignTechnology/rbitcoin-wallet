@@ -4,7 +4,12 @@
 //! Its wallet is a file that looks like one to the launcher, so that `loadwallet`, `listwalletdir` and the startup find
 //! it. What it does beside that, it does by the wallet's name:
 //!
-//! * `slow`: `createwallet` is not done before the edge asks that calls end.
+//! * `slow`, and every name that begins with it: `createwallet` is not done before the edge asks that calls end.
+//! * a name that ends with `refused`: `createwallet` fails before anything is made, as Core's checks of its
+//!   parameters fail it.
+//! * a name that ends with `half-made`: `createwallet` makes the wallet and then fails, as Core's
+//!   `Wallet created but failed to encrypt` does.
+//! * `vanished`: `createwallet` ends the process before it answers.
 //! * `warned`: opening it gives a warning.
 //! * `broken`: it cannot be opened at startup.
 //! * `doomed`: `getwalletinfo` ends the process.
@@ -142,7 +147,8 @@ impl Engine for Played {
         match name.as_str() {
             "createwallet" => {
                 self.folder()?;
-                if self.name() == "slow" {
+                let name = self.name();
+                if name.starts_with("slow") {
                     let interrupted = self.interrupted.lock().unwrap();
                     drop(
                         self.changed
@@ -150,7 +156,16 @@ impl Engine for Played {
                             .unwrap(),
                     );
                 }
+                if name.ends_with("refused") {
+                    return Err(refuse("The played wallet is refused."));
+                }
+                if name == "vanished" {
+                    std::process::exit(7);
+                }
                 self.write()?;
+                if name.ends_with("half-made") {
+                    return Err(refuse("The played wallet is made but not opened."));
+                }
                 Ok(self.opened(load_on_startup(6)))
             }
             "loadwallet" => {

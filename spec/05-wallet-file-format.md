@@ -198,7 +198,12 @@ never a journal.
 
 **WF-007** Our `restorewallet` MUST keep this order and these strings. It MUST NOT overwrite, and MUST remove
 exactly what it created when the load fails. It SHOULD validate the name before copying, while still reporting
-Core's composed error string. Verified by: `wallet_backup.py` (core:test/functional/wallet_backup.py:94-168).
+Core's composed error string. The wallet process removes the files it copied; the folder, which it made before it
+was confined, the launcher removes (`07` LA-205). Verified by: `wallet_backup.py`
+(core:test/functional/wallet_backup.py:94-168; skipped in the lab, `conformance/inventory.toml`); the files:
+`what_is_restored_is_taken_away` (`rbw-walletdb` `rails/tests.rs`); the folder: the spawn tests
+`the_launcher_opens_the_files_that_wallet_calls_name` and `a_call_that_opens_no_wallet_leaves_no_folder_made_for_it`
+(`rbw-launcher`).
 
 **Provenance.** `restorewallet` MUST carry a `warnings` entry: the wallet came from the caller-supplied file, and its keys
 are whatever that file holds. The line is added to the call's `warnings` array (the caller sees it, the GUI shows it, see

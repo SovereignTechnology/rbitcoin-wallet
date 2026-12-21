@@ -2417,6 +2417,103 @@ fn the_launcher_opens_the_files_that_wallet_calls_name() {
     assert!(!log.contains("exited unexpectedly"), "{log}");
 }
 
+/// A `createwallet` or `restorewallet` that opens no wallet leaves none of the directories made for it. Core makes them only
+/// once its checks have passed (`core:src/wallet/sqlite.cpp:262`, `core:src/wallet/wallet.cpp:480-509`), and a restore
+/// that fails after that removes the folder it made (`:523-532`). The process makes them before it is confined and
+/// cannot remove them after, so the launcher does, before the client has the answer (LA-205). What was there before
+/// stays, and so does a folder that holds a wallet.
+#[test]
+fn a_call_that_opens_no_wallet_leaves_no_folder_made_for_it() {
+    let sandbox = Sandbox::new("wallet-folders");
+    let mut launcher = sandbox.start(&[]);
+    launcher.wait_ready();
+    let walletdir = sandbox.net().join("wallets");
+    let create = |launcher: &Running, name: &str| {
+        launcher.root_call("createwallet", &format!(r#"["{name}"]"#))
+    };
+    let refused = wallet_error(-4, "The played wallet is refused.");
+
+    // Parameters that Core refuses before it makes anything: no folder, and no parent made on the way.
+    assert_eq!(create(&launcher, "refused"), refused);
+    assert!(!walletdir.join("refused").exists());
+    assert_eq!(create(&launcher, "new/refused"), refused);
+    assert!(!walletdir.join("new").exists());
+    // As Core answers when nothing is there, and not as it answers for a folder without a wallet.
+    assert_eq!(
+        launcher.root_call("loadwallet", r#"["refused"]"#),
+        wallet_error(
+            -4,
+            &format!(
+                "NotFound: Failed to load database path '{}'. Path does not exist.",
+                walletdir.join("refused").display()
+            )
+        )
+    );
+    // What was there before stays: the folder, and a parent.
+    fs::create_dir_all(walletdir.join("old/kept-refused")).unwrap();
+    assert_eq!(create(&launcher, "old/kept-refused"), refused);
+    assert!(walletdir.join("old/kept-refused").is_dir());
+    assert_eq!(create(&launcher, "old/new-refused"), refused);
+    assert!(!walletdir.join("old/new-refused").exists());
+    assert!(walletdir.join("old").is_dir());
+    // A wallet made before the call failed stays, with its folder and the parents, as Core leaves them
+    // (`core:src/wallet/wallet.cpp:436-441`).
+    assert_eq!(
+        create(&launcher, "made/half-made"),
+        wallet_error(-4, "The played wallet is made but not opened.")
+    );
+    assert!(walletdir.join("made/half-made/wallet.dat").is_file());
+
+    // A restore whose backup is not there fails before Core makes anything (`core:src/wallet/wallet.cpp:480-484`) ...
+    let restore = |launcher: &Running, name: &str, backup: &Path| {
+        let backup = backup.display().to_string();
+        launcher.root_call("restorewallet", &format!(r#"["{name}",{backup:?}]"#))
+    };
+    let home = sandbox.tmp.join("home");
+    assert_eq!(
+        restore(&launcher, "r/w5", &home.join("none.bak")),
+        wallet_error(-4, "2 status")
+    );
+    assert!(!walletdir.join("r").exists());
+    // ... and one whose backup cannot be copied fails after Core has made the folder, which it removes, and not the
+    // parents it made on the way (`core:src/wallet/wallet.cpp:504-513`, `:525-532`).
+    assert_eq!(
+        restore(&launcher, "r2/w6", &home),
+        wallet_error(-4, "22 open")
+    );
+    assert!(!walletdir.join("r2/w6").exists());
+    assert!(walletdir.join("r2").is_dir());
+
+    // A process that ends in its call, without an answer: its folder goes once its end is seen.
+    let answer = create(&launcher, "vanished");
+    assert!(answer.starts_with(r#"{"code":-"#), "{answer}");
+    launcher.wait_for("the folder of a process that ended", |_| {
+        (!walletdir.join("vanished").exists()).then_some(())
+    });
+
+    // A call that fails while the launcher stops: the folder goes before its answer too.
+    launcher.wait_for("the processes of the calls that failed to end", |run| {
+        (run.wallets_alive() == 0).then_some(())
+    });
+    let (net, port) = (launcher.net.clone(), launcher.port);
+    let client = std::thread::spawn(move || {
+        let (user, password) = cookie(&net);
+        let body = r#"{"method":"createwallet","params":["slow-refused"],"id":1}"#;
+        post(port, Some((&user, &password)), body)
+    });
+    launcher.wait_for("the process", |run| {
+        (run.wallets_alive() == 1).then_some(())
+    });
+    // The call is with the process a moment later.
+    std::thread::sleep(Duration::from_millis(300));
+    launcher.stop().stopped_cleanly();
+    let (_, body) = client.join().unwrap();
+    assert!(body.contains("The played wallet is refused."), "{body}");
+    assert!(!walletdir.join("slow-refused").exists());
+    assert!(walletdir.join("old/kept-refused").is_dir());
+    assert!(walletdir.join("made/half-made/wallet.dat").is_file());
+}
+
 /// The wallets of the startup (`core:src/wallet/load.cpp`): in order, with the warnings of Core, before the warmup ends.
 #[test]
 fn the_wallets_of_the_startup_are_opened_in_order_before_the_warmup_ends() {

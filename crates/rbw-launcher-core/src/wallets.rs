@@ -11,7 +11,8 @@
 //! The process says `wallet_opened` when its wallet is open and `wallet_closed` when nothing of it is open any more,
 //! the latter before it answers a call that ends it: `unloadwallet`, and a `createwallet` or `loadwallet` that failed.
 //! From then on its name is free, so that the client's next call finds it free. `settings.json` is brought up to date
-//! at both, and both are answered with `settings_updated`.
+//! at both, and both are answered with `settings_updated`. The folder a process made for a `createwallet` or
+//! `restorewallet` that opened no wallet goes before that answer ([`MadeDirs`]).
 //!
 //! The end of a process that has closed its wallet, or never opened one and exits with 0, is how it ends. Any other end
 //! is logged, and the edge is told with `wallet_gone` if the wallet was open (LA-206). The launcher goes on.
@@ -38,8 +39,9 @@ use std::time::{Duration, Instant};
 
 use rbw_args::{ChainType, SettingsAction, SettingsValue};
 use rbw_ipc::{
-    BUILD_IDENTITY, BlockHashText, EdgeConfig, FileAccess, Hello, Message, RecvError, Role,
-    TxidText, WalletConfig, WalletDirEntry, WalletOption, WalletPlace, WalletPurpose, WalletStatus,
+    BUILD_IDENTITY, BlockHashText, EdgeConfig, FileAccess, FileStage, Hello, Message, RecvError,
+    Role, TxidText, WalletConfig, WalletDirEntry, WalletOption, WalletPlace, WalletPurpose,
+    WalletStatus,
 };
 use rbw_walletdir::dir::{
     DatabaseOptions, Format, examine, get_wallet_dir, get_wallet_path, is_same_path,
@@ -49,6 +51,8 @@ use rbw_walletdir::error::{DatabaseError, DatabaseStatus};
 use rbw_walletdir::network::MessageStart;
 use rbw_walletdir::path::{abs_path_join, path_bytes, path_of, path_text};
 use rbw_walletdir::{log as walletdir_log, log::LogLine};
+use rustix::fs::{AtFlags, FileType, Mode, OFlags};
+use rustix::io::Errno;
 
 use crate::files::sys_error_string;
 use crate::handoff::{self, MadeFiles};
@@ -181,10 +185,167 @@ struct WalletChild {
     backup: Option<Vec<u8>>,
     /// Its wallet's folder, whose files are never handed to it ([`crate::handoff`]).
     folder: Option<PathBuf>,
-    /// For a restore, its folder when it was not there before the process: the process makes it before it is confined
-    /// (`rbw-walletproc`), and cannot remove it once it is. Core removes the directory it made for a restore that fails
-    /// (`core:src/wallet/wallet.cpp:525-532`), and so does the launcher, while it is empty.
-    made_folder: Option<PathBuf>,
+    /// What it makes for a call that creates or restores a wallet, and the launcher removes if the call opens none.
+    made: MadeDirs,
+}
+
+/// The directories a process makes for a call that creates or restores a wallet: the wallet's folder and those of its
+/// parents that are missing. The process makes them before it is confined (`rbw-walletproc`), so that its confinement
+/// can name the folder, and once confined it cannot remove them. Core makes them only once its checks have passed: those
+/// of the parameters, and for a restore that the backup is there (`core:src/wallet/sqlite.cpp:262`,
+/// `core:src/wallet/wallet.cpp:480-509`). When the call opens no wallet the launcher therefore takes them away again
+/// (`spec/07-launcher.md` LA-205), as Core has never made them, or as a restore that fails removes the folder it made
+/// (`core:src/wallet/wallet.cpp:523-532`).
+///
+/// Only a directory that was not there when the process was told its folder is listed, and only an empty one is removed:
+/// never a file, nothing that was there before the call, nothing that holds a wallet. They are reached from the directory they
+/// were made in, which must still be the one that was there, one by one and never through a link (`O_NOFOLLOW`), and
+/// removed through the descriptor of their parent (`unlinkat`): a path that is changed meanwhile leads nowhere else.
+#[derive(Debug, Default)]
+struct MadeDirs {
+    /// The directories, innermost first.
+    dirs: Vec<PathBuf>,
+    /// How many of them, innermost first, go when the call opens no wallet.
+    removed: usize,
+    /// The device and inode of the directory they are made in, as the process sees it (links followed).
+    base: Option<(u64, u64)>,
+}
+
+impl MadeDirs {
+    /// What a process makes for a wallet in `folder`: the folder, and each of its parents up to the first one that is there,
+    /// as `std::filesystem::create_directories` makes them. `symlink_metadata`: a link is there, whatever it leads to. A
+    /// path that cannot be looked at, or below which nothing can be made, makes nothing to remove.
+    fn missing(folder: &Path) -> Self {
+        let mut dirs = Vec::new();
+        let mut at = Some(folder);
+        while let Some(dir) = at.filter(|dir| !dir.as_os_str().is_empty()) {
+            match std::fs::symlink_metadata(dir) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    dirs.push(dir.to_path_buf());
+                }
+                Ok(_) => {
+                    return match rustix::fs::stat(dir) {
+                        Ok(stat)
+                            if FileType::from_raw_mode(stat.st_mode) == FileType::Directory =>
+                        {
+                            Self {
+                                removed: dirs.len(),
+                                dirs,
+                                base: Some((stat.st_dev, stat.st_ino)),
+                            }
+                        }
+                        _ => Self::default(),
+                    };
+                }
+                Err(_) => break,
+            }
+            at = dir.parent();
+        }
+        Self::default()
+    }
+
+    /// Whether there is anything to remove.
+    fn is_empty(&self) -> bool {
+        self.removed == 0
+    }
+
+    /// The folder alone: a restore whose backup Core found has made the folder and its parents, and a restore that
+    /// fails then removes the folder and leaves the parents (`core:src/wallet/wallet.cpp:504-509`, `:525-532`).
+    fn folder_only(&mut self) {
+        self.removed = self.removed.min(1);
+    }
+
+    /// Removes the directories, innermost first, and forgets them. The removal stops at the first directory that stays:
+    /// one that holds anything (a wallet that was made before the call failed stays with its parents, as Core leaves
+    /// it), one that holds the folder of another process (`others`), which may be making its wallet there or have it
+    /// open, and one that is not there as it was made. `rmdir` removes only an empty directory.
+    fn remove(&mut self, others: &[PathBuf]) -> std::io::Result<()> {
+        let made = std::mem::take(self);
+        let (Some(base), Some(outermost)) = (made.base, made.dirs.last()) else {
+            return Ok(());
+        };
+        let Some(within) = outermost.parent() else {
+            return Ok(());
+        };
+        // Outermost first, each with the name it has in the one before it.
+        let Some(names) = made
+            .dirs
+            .iter()
+            .rev()
+            .map(|dir| dir.file_name())
+            .collect::<Option<Vec<_>>>()
+        else {
+            return Ok(());
+        };
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        let within = match rustix::fs::open(within, flags, Mode::empty()) {
+            Ok(within) => within,
+            Err(Errno::NOENT | Errno::NOTDIR) => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
+        let stat = rustix::fs::fstat(&within)?;
+        if (stat.st_dev, stat.st_ino) != base {
+            return Ok(());
+        }
+        let mut opened = vec![within];
+        for name in &names {
+            let Some(parent) = opened.last() else {
+                break;
+            };
+            match rustix::fs::openat(parent, *name, flags | OFlags::NOFOLLOW, Mode::empty()) {
+                Ok(dir) => opened.push(dir),
+                // Not made, or gone: nothing is below it.
+                Err(Errno::NOENT) => break,
+                // Not a directory, or a link: nothing goes.
+                Err(Errno::NOTDIR | Errno::LOOP) => return Ok(()),
+                Err(error) => return Err(error.into()),
+            }
+        }
+        // `opened[depth]` holds the directory `names[depth]`, which is `dirs[dirs.len() - 1 - depth]`.
+        let reached = opened.len() - 1;
+        for depth in (0..reached).rev() {
+            let innermost_first = made.dirs.len() - 1 - depth;
+            let (Some(parent), Some(name), Some(dir)) = (
+                opened.get(depth),
+                names.get(depth),
+                made.dirs.get(innermost_first),
+            ) else {
+                break;
+            };
+            if innermost_first >= made.removed || others.iter().any(|other| other.starts_with(dir))
+            {
+                break;
+            }
+            match rustix::fs::unlinkat(parent, *name, AtFlags::REMOVEDIR) {
+                Ok(()) | Err(Errno::NOENT) => {}
+                Err(Errno::NOTEMPTY | Errno::EXIST | Errno::NOTDIR | Errno::BUSY) => break,
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The folders of the processes in `children` that are not closed, for [`MadeDirs::remove`].
+fn folders_in_use<'a>(children: impl Iterator<Item = &'a WalletChild>) -> Vec<PathBuf> {
+    children
+        .filter(|one| !matches!(one.stage, Stage::Closed))
+        .filter_map(|one| one.folder.clone())
+        .collect()
+}
+
+/// [`folders_in_use`] of all but the process at `index`, if that one has anything made for its call.
+fn others_of(children: &[WalletChild], index: usize) -> Vec<PathBuf> {
+    match children.get(index) {
+        Some(one) if !one.made.is_empty() => folders_in_use(
+            children
+                .iter()
+                .enumerate()
+                .filter(|(other, _)| *other != index)
+                .map(|(_, other)| other),
+        ),
+        _ => Vec::new(),
+    }
 }
 
 /// What [`Wallets::verify`] leaves to be done.
@@ -531,12 +692,6 @@ impl Wallets {
             WalletPlace::Folder(folder) => Some(folder.clone()),
             WalletPlace::Refused { .. } => None,
         };
-        // `symlink_metadata`: a link where the folder would be is there, whatever it leads to.
-        let made_folder = folder.clone().filter(|folder| {
-            purpose == WalletPurpose::Restore
-                && std::fs::symlink_metadata(folder)
-                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-        });
         self.children.push(WalletChild {
             child,
             id,
@@ -549,7 +704,7 @@ impl Wallets {
             channel_ended: None,
             backup,
             folder,
-            made_folder,
+            made: MadeDirs::default(),
         });
         Ok(())
     }
@@ -692,12 +847,23 @@ impl Wallets {
         for line in self.commands.reap() {
             context.log(Level::Warning, &line);
         }
-        for mut one in std::mem::take(&mut self.children) {
+        let mut pending: VecDeque<WalletChild> = std::mem::take(&mut self.children).into();
+        while let Some(mut one) = pending.pop_front() {
             one.child.log_lines(context);
             if outcome.is_ok() {
-                match self.hear(context, edge, chain, &mut one) {
+                // Only a process with something made for its call needs to know the others.
+                let others = if one.made.is_empty() {
+                    Vec::new()
+                } else {
+                    folders_in_use(kept.iter().chain(&pending))
+                };
+                match self.hear(context, edge, chain, &mut one, &others) {
                     Ok(true) => {}
-                    Ok(false) => continue,
+                    // A process that ended in its call, without an answer: once it is gone, what was made for it goes.
+                    Ok(false) => {
+                        one.remove_made(context, &others);
+                        continue;
+                    }
                     Err(text) => outcome = Err(text),
                 }
             }
@@ -707,13 +873,15 @@ impl Wallets {
         outcome
     }
 
-    /// What one process says. `false` when it is gone and needs no more.
+    /// What one process says. `false` when it is gone and needs no more. `others` are the folders of the other processes
+    /// ([`MadeDirs::remove`]).
     fn hear(
         &mut self,
         context: &mut StartContext<'_>,
         edge: &mut OwnChild,
         chain: &mut OwnChild,
         one: &mut WalletChild,
+        others: &[PathBuf],
     ) -> Result<bool, Vec<u8>> {
         // Seen before the channel is read: what a process said before it exited is read before its end is judged.
         let gone = match one.child.try_exit() {
@@ -725,7 +893,7 @@ impl Wallets {
             match one.child.read_ready(context) {
                 Ok(None) => break,
                 Ok(Some(message)) => {
-                    if let Err(text) = self.said(context, edge, chain, one, message)? {
+                    if let Err(text) = self.said(context, edge, chain, one, others, message)? {
                         one.failed(context, edge, &text)?;
                         return Ok(true);
                     }
@@ -769,6 +937,7 @@ impl Wallets {
         edge: &mut OwnChild,
         chain: &mut OwnChild,
         one: &mut WalletChild,
+        others: &[PathBuf],
         message: Message,
     ) -> Result<Result<(), Vec<u8>>, Vec<u8>> {
         match (message, &one.stage) {
@@ -798,6 +967,8 @@ impl Wallets {
                 Err(text.into_bytes())
             }
             (Message::WalletOpened { load_on_startup }, Stage::Configured { .. }) => {
+                // The wallet is in its folder: nothing of it is ever removed.
+                one.made = MadeDirs::default();
                 let stage = std::mem::replace(&mut one.stage, Stage::Open);
                 if let Stage::Configured {
                     edge_end: Some(edge_end),
@@ -810,11 +981,10 @@ impl Wallets {
                 Ok(settings(context, one, load_on_startup))
             }
             (Message::WalletClosed { load_on_startup }, Stage::Configured { .. } | Stage::Open) => {
-                // A restore that did not open its wallet: the folder made for it goes before the client has the answer.
-                if matches!(one.stage, Stage::Configured { .. })
-                    && let Some(folder) = one.made_folder.take()
-                {
-                    let _ = std::fs::remove_dir(folder);
+                // A call that opened no wallet: what was made for it goes before the client has the answer, which the
+                // process gives once `settings_updated` is there.
+                if matches!(one.stage, Stage::Configured { .. }) {
+                    one.remove_made(context, others);
                 }
                 one.stage = Stage::Closed;
                 Ok(settings(context, one, load_on_startup))
@@ -899,6 +1069,14 @@ impl Wallets {
             deprecated_rpc: self.common.deprecated_rpc.clone(),
             log: self.common.log.clone(),
         };
+        // Looked at as the process is told its folder, before it can make anything: what is missing now is what it makes.
+        // With `-rbwallowfs` it makes nothing before its call, and makes and removes in it what Core does.
+        if !self.common.allow_fs
+            && matches!(one.purpose, WalletPurpose::Create | WalletPurpose::Restore)
+            && let Some(folder) = &one.folder
+        {
+            one.made = MadeDirs::missing(folder);
+        }
         let told = one
             .child
             .deliver(context, &Message::WalletConfig(Box::new(config)))
@@ -920,6 +1098,11 @@ impl Wallets {
         // The backup of a restore, under the edge's number, which its call names (LA-205).
         if let Some(backup) = one.backup.take() {
             let file = handoff::open(&backup, FileAccess::Read, None).map(|(file, _)| file);
+            // A backup that Core finds there (`fs::exists`) is copied into the folder made for it (`core:src/wallet/wallet.cpp:480-513`):
+            // what Core leaves of a restore that fails from there on is the parents of the folder.
+            if !matches!(file, Err((_, FileStage::Status))) {
+                one.made.folder_only();
+            }
             let handed = one.child.deliver_file(context, one.id, file);
             if handed.is_err() {
                 return Ok(handed);
@@ -954,7 +1137,11 @@ impl Wallets {
     /// While the edge stops: what a call that is not answered yet waits for.
     pub(crate) fn settle(&mut self, context: &mut StartContext<'_>) {
         let mut children = std::mem::take(&mut self.children);
-        for one in &mut children {
+        for index in 0..children.len() {
+            let others = others_of(&children, index);
+            let Some(one) = children.get_mut(index) else {
+                break;
+            };
             one.child.log_lines(context);
             // As many as in a turn: this is called again and again while the edge stops, and a process that says
             // without end would otherwise hold the stop.
@@ -971,10 +1158,15 @@ impl Wallets {
                         Message::WalletOpened { load_on_startup },
                         Stage::Configured { edge_end: None },
                     ) => {
+                        one.made = MadeDirs::default();
                         one.stage = Stage::Open;
                         load_on_startup
                     }
                     (Message::WalletClosed { load_on_startup }, _) => {
+                        // As in a turn ([`Wallets::said`]).
+                        if matches!(one.stage, Stage::Configured { .. }) {
+                            one.remove_made(context, &others);
+                        }
                         one.stage = Stage::Closed;
                         load_on_startup
                     }
@@ -1017,6 +1209,16 @@ impl Wallets {
             // A process that exits after it has closed its wallet has not been told to.
             if outcome.is_ok() && !matches!(one.stage, Stage::Closed) {
                 outcome = stopped;
+            }
+        }
+        // A call that was not done when its process ended, as one in a turn: what was made for it goes. A wallet that
+        // was opened without the launcher hearing of it is in its folder, which therefore stays.
+        for index in 0..self.children.len() {
+            let others = others_of(&self.children, index);
+            if let Some(one) = self.children.get_mut(index)
+                && matches!(one.stage, Stage::Configured { .. })
+            {
+                one.remove_made(context, &others);
             }
         }
         self.children.clear();
@@ -1076,6 +1278,19 @@ impl Common {
 }
 
 impl WalletChild {
+    /// The call of the process opened no wallet: what was made for it goes ([`MadeDirs::remove`]). A process that was never
+    /// told its folder has nothing made for it. A removal that fails is a line of `debug.log`, without the path: what a
+    /// wallet is called is the operator's.
+    fn remove_made(&mut self, context: &mut StartContext<'_>, others: &[PathBuf]) {
+        if let Err(error) = self.made.remove(others) {
+            let reason = sys_error_string(&error);
+            let line = format!(
+                "Unable to remove the folder made for a wallet that was not opened: {reason}"
+            );
+            context.log(Level::Warning, line.as_bytes());
+        }
+    }
+
     /// Something is wrong with the process, which is to end: the edge's request is answered, an open wallet is gone, and
     /// a wallet of the startup ends the launcher.
     fn failed(
@@ -1289,5 +1504,168 @@ mod tests {
             MessageStart::signet(&challenge),
             MessageStart([0x0a, 0x03, 0xcf, 0x40])
         );
+    }
+
+    /// A directory that removes itself.
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "rbw-wallets-{name}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn path(&self, name: &str) -> PathBuf {
+            self.0.join(name)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// What the process makes before it is confined (`rbw-walletproc`'s `private_dir`).
+    fn make(made: &MadeDirs) {
+        if let Some(folder) = made.dirs.first() {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+    }
+
+    #[test]
+    fn the_folder_and_its_missing_parents_are_made_for_the_call() {
+        let temp = TempDir::new("missing");
+        let folder = temp.path("a/b/c");
+        std::fs::create_dir(temp.path("a")).unwrap();
+        let made = MadeDirs::missing(&folder);
+        assert_eq!(made.dirs, [folder.clone(), temp.path("a/b")]);
+        assert_eq!(made.removed, 2);
+        // A folder that is there, and a link where it would be, whatever the link leads to, are not made.
+        std::fs::create_dir_all(&folder).unwrap();
+        assert!(MadeDirs::missing(&folder).is_empty());
+        std::os::unix::fs::symlink(temp.path("nowhere"), temp.path("link")).unwrap();
+        assert!(MadeDirs::missing(&temp.path("link")).is_empty());
+        // A link on the way is there: what is made through it is the folder alone.
+        std::os::unix::fs::symlink(temp.path("a"), temp.path("to-a")).unwrap();
+        assert_eq!(
+            MadeDirs::missing(&temp.path("to-a/w")).dirs,
+            [temp.path("to-a/w")]
+        );
+        // Below a file nothing can be made.
+        std::fs::write(temp.path("file"), b"").unwrap();
+        assert!(MadeDirs::missing(&temp.path("file/w")).is_empty());
+    }
+
+    #[test]
+    fn what_was_made_goes_innermost_first_and_what_was_there_stays() {
+        let temp = TempDir::new("removed");
+        std::fs::create_dir(temp.path("there")).unwrap();
+        let mut made = MadeDirs::missing(&temp.path("there/a/b"));
+        make(&made);
+        made.remove(&[]).unwrap();
+        assert!(!temp.path("there/a").exists());
+        assert!(temp.path("there").is_dir());
+        assert!(made.is_empty() && made.dirs.is_empty(), "forgotten");
+        // What was never made is no error, and a parent made on the way still goes.
+        let mut made = MadeDirs::missing(&temp.path("there/a/b"));
+        std::fs::create_dir(temp.path("there/a")).unwrap();
+        made.remove(&[]).unwrap();
+        assert!(!temp.path("there/a").exists());
+        // A restore keeps the parents, as Core's.
+        let mut made = MadeDirs::missing(&temp.path("there/a/b"));
+        make(&made);
+        made.folder_only();
+        made.remove(&[]).unwrap();
+        assert!(!temp.path("there/a/b").exists());
+        assert!(temp.path("there/a").is_dir());
+    }
+
+    #[test]
+    fn a_folder_that_holds_anything_stays_with_its_parents() {
+        let temp = TempDir::new("full");
+        let mut made = MadeDirs::missing(&temp.path("a/b"));
+        make(&made);
+        std::fs::write(temp.path("a/b/wallet.dat"), b"a wallet").unwrap();
+        made.remove(&[]).unwrap();
+        assert_eq!(
+            std::fs::read(temp.path("a/b/wallet.dat")).unwrap(),
+            b"a wallet"
+        );
+        // A parent that holds something else than the folder stays too.
+        let mut made = MadeDirs::missing(&temp.path("c/d"));
+        make(&made);
+        std::fs::write(temp.path("c/other"), b"").unwrap();
+        made.remove(&[]).unwrap();
+        assert!(!temp.path("c/d").exists());
+        assert!(temp.path("c/other").is_file());
+    }
+
+    #[test]
+    fn a_link_in_the_place_of_a_made_directory_removes_nothing() {
+        let temp = TempDir::new("links");
+        std::fs::create_dir(temp.path("elsewhere")).unwrap();
+        std::fs::create_dir(temp.path("elsewhere/b")).unwrap();
+        // The folder itself has become a link to an empty directory.
+        let mut made = MadeDirs::missing(&temp.path("a/b"));
+        std::fs::create_dir(temp.path("a")).unwrap();
+        std::os::unix::fs::symlink(temp.path("elsewhere/b"), temp.path("a/b")).unwrap();
+        made.remove(&[]).unwrap();
+        assert!(temp.path("elsewhere/b").is_dir());
+        assert!(
+            std::fs::symlink_metadata(temp.path("a/b"))
+                .unwrap()
+                .is_symlink()
+        );
+        assert!(temp.path("a").is_dir());
+        // A parent has become a link: through it the folder would be another directory.
+        std::fs::remove_file(temp.path("a/b")).unwrap();
+        std::fs::remove_dir(temp.path("a")).unwrap();
+        let mut made = MadeDirs::missing(&temp.path("a/b"));
+        std::os::unix::fs::symlink(temp.path("elsewhere"), temp.path("a")).unwrap();
+        made.remove(&[]).unwrap();
+        assert!(temp.path("elsewhere/b").is_dir());
+        assert!(
+            std::fs::symlink_metadata(temp.path("a"))
+                .unwrap()
+                .is_symlink()
+        );
+    }
+
+    #[test]
+    fn nothing_goes_when_what_they_were_made_in_is_another_directory() {
+        let temp = TempDir::new("moved");
+        std::fs::create_dir(temp.path("base")).unwrap();
+        let mut made = MadeDirs::missing(&temp.path("base/a"));
+        make(&made);
+        std::fs::rename(temp.path("base"), temp.path("moved")).unwrap();
+        std::fs::create_dir_all(temp.path("base/a")).unwrap();
+        made.remove(&[]).unwrap();
+        assert!(temp.path("base/a").is_dir());
+        assert!(temp.path("moved/a").is_dir());
+    }
+
+    #[test]
+    fn a_directory_that_another_process_uses_stays() {
+        let temp = TempDir::new("shared");
+        // Two calls for wallets in the same new parent; the other's folder is there or still to be made.
+        let mut made = MadeDirs::missing(&temp.path("p/mine"));
+        make(&made);
+        made.remove(&[temp.path("p/theirs")]).unwrap();
+        assert!(!temp.path("p/mine").exists());
+        assert!(temp.path("p").is_dir());
+        // Two calls for the same folder.
+        let mut made = MadeDirs::missing(&temp.path("q"));
+        make(&made);
+        made.remove(&[temp.path("q")]).unwrap();
+        assert!(temp.path("q").is_dir());
     }
 }

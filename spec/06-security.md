@@ -382,7 +382,10 @@ read and before any thread exists or any file is opened. Each:
 `rbw-walletd` adds the filter of `WALLET_DENIED` (as listed under `rbw-walletd` below) and a second Landlock domain
 with path rules: read-write on its own wallet folder, on `rbw-wallet-state/<SHA-256 of the canonical path of
 wallet.dat>/` (WF-172) and on `rbw-wallet-copies/<same digest>/` (WF-170), and read-only on `/proc` (the open
-marker reads `/proc/<pid>/stat` and the boot id). Nothing else of the filesystem is reachable. `-rbwallowfs` turns
+marker reads `/proc/<pid>/stat` and the boot id). Nothing else of the filesystem is reachable. For a wallet it
+creates or restores, the process makes the folder, and its missing parents, before it enters the domain, which can
+name only what is there; it cannot remove them inside the domain, and when its call opens no wallet the launcher
+removes what was made for it, as Core never makes it or removes it (`07` LA-205). `-rbwallowfs` turns
 the path rules off (below). There is no temporary directory among them: SQLite keeps its temporary data in memory
 (`05` WF-031). Before that, the `VACUUM` after `encryptwallet` failed in this domain for any wallet bigger than
 SQLite's page cache.
@@ -498,8 +501,8 @@ would otherwise fail.
     (`Unable to continue sqlite backup: file is not a database`), and one another process holds SQLite's lock on
     (`database is locked`). WF-006 holds for the descriptor: a file this process has open, under any name, or this
     wallet's journal is refused, and its descriptor is never closed. A restore copies the handed file into the new
-    wallet's folder, where the hostile-file checks (`05` WF-173) run before SQLite opens it; the folder of a restore
-    that fails is removed by the launcher (`07` LA-205). A failed export's
+    wallet's folder, where the hostile-file checks (`05` WF-173) run before SQLite opens it; the folder made for a
+    restore that fails is removed by the launcher, as Core removes it (`07` LA-205). A failed export's
     file goes as in Core (`core:src/wallet/export.cpp:60-62`): the edge says after the call, with `file_close`,
     that it failed, the launcher removes the file it made if the path is still that file, and the client has its
     reply once the launcher has answered.
