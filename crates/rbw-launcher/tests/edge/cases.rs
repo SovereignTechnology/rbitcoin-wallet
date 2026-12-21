@@ -1884,6 +1884,154 @@ fn a_child_that_speaks_the_protocol_wrongly_fails_the_start() {
     );
 }
 
+// ------------------------------------------------------------------- the end of the warmup (LA-211, decision D16)
+
+/// Frames of the control protocol in a file of the sandbox, for a stand-in of the edge to write.
+fn frames(sandbox: &Sandbox, name: &str, messages: &[Message]) -> PathBuf {
+    let path = sandbox.exec.join(format!("{name}.frames"));
+    let bytes: Vec<u8> = messages
+        .iter()
+        .flat_map(|message| message.encode().unwrap())
+        .collect();
+    fs::write(&path, bytes).unwrap();
+    path
+}
+
+/// What an edge says before it serves: its hello, and that it listens.
+fn edge_greeting() -> Vec<Message> {
+    vec![
+        Message::Hello(Hello::new(Role::Edge, BUILD_IDENTITY)),
+        Message::ListenersBound { addrs: Vec::new() },
+    ]
+}
+
+/// The text of the launcher's error for an edge that says `warmup_ended` where it has no place.
+const WARMUP_ENDED_OUT_OF_PLACE: &str =
+    "Error: rbw-edge sent the control message warmup_ended where it has no place\n";
+
+/// `warmup_ended` where it has no place ends the launcher, as any message of the edge out of its place does: with
+/// `-disablewallet`, where the launcher sends no `warmup_finished` and the warmup is over at once; while the wallets of
+/// the startup are being opened, which is before `warmup_finished`; and a second time, the first one being taken: the
+/// warmup is over and `-startupnotify` runs.
+#[test]
+fn a_warmup_ended_out_of_its_place_ends_the_launcher() {
+    let sandbox = Sandbox::new("warmup-out-of-place");
+    let impostor = |name: &str, more: &[Message]| -> PathBuf {
+        let frames = frames(&sandbox, name, &[edge_greeting(), more.to_vec()].concat());
+        let body = format!(
+            "head -c 1 >/dev/null\ncat '{}' >&0\nexec sleep 3",
+            frames.display()
+        );
+        sandbox.script(&format!("{name}-edge"), &body)
+    };
+    let edge = |program: &Path| format!("-rbwedgebin={}", program.display());
+    let marker = |name: &str| sandbox.data().join(name);
+    let notify = |name: &str| format!("-startupnotify=echo warm > '{}'", marker(name).display());
+
+    let disabled = impostor("disabled", &[Message::WarmupEnded]);
+    let (run, _) = sandbox.run(&["-disablewallet", &edge(&disabled)]);
+    run.failed_with(WARMUP_ENDED_OUT_OF_PLACE);
+    assert_eq!(
+        read(&sandbox.node_dir().join(STOPPED_FILE_NAME)),
+        NODE_STOPPED
+    );
+
+    // No wallet of the startup: `warmup_finished` goes out at the first turn, and the first `warmup_ended` is taken.
+    let twice = impostor("twice", &[Message::WarmupEnded, Message::WarmupEnded]);
+    let (run, _) = sandbox.run(&[&notify("twice"), &edge(&twice)]);
+    run.failed_with(WARMUP_ENDED_OUT_OF_PLACE);
+    let deadline = Instant::now() + PATIENCE;
+    while read(&marker("twice")) != "warm\n" {
+        assert!(Instant::now() < deadline, "-startupnotify did not run");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // A wallet of the startup that is still being opened.
+    let mut launcher = sandbox.start(&[]);
+    launcher.wait_ready();
+    let answer = launcher.root_call("createwallet", r#"["w"]"#);
+    assert!(answer.contains(r#""name":"w""#), "{answer}");
+    launcher.stop().stopped_cleanly();
+    let early = impostor("early", &[Message::WarmupEnded]);
+    let (run, log) = sandbox.run(&["-wallet=w", &notify("early"), &edge(&early)]);
+    run.failed_with(WARMUP_ENDED_OUT_OF_PLACE);
+    assert!(log.contains("init message: Loading wallet…\n"), "{log}");
+    assert!(!marker("early").exists());
+    assert!(!log.contains("Done loading"), "{log}");
+}
+
+/// `init message: Done loading` is logged once, when both have happened, in either order: the edge's warmup is over
+/// (`warmup_ended`) and the node serves (`node_serving`). Neither alone logs it, and the node serving again does not
+/// log it again (LA-067).
+#[test]
+fn done_loading_waits_for_both_the_warmup_and_the_node_and_is_logged_once() {
+    let sandbox = Sandbox::new("warmup-order");
+    for (name, first, then) in [
+        (
+            "served",
+            Message::NodeServing,
+            [Message::WarmupEnded, Message::NodeServing],
+        ),
+        (
+            "warm",
+            Message::WarmupEnded,
+            [Message::NodeServing, Message::NodeServing],
+        ),
+    ] {
+        let first = frames(&sandbox, name, &[edge_greeting(), vec![first]].concat());
+        let then = frames(&sandbox, &format!("{name}-then"), &then);
+        let released = sandbox.exec.join(format!("{name}.released"));
+        let done = sandbox.exec.join(format!("{name}.done"));
+        let wait = |file: &Path| {
+            format!(
+                "n=0; until [ -e '{}' ] || [ $n -gt 1200 ]; do n=$((n+1)); sleep 0.1; done",
+                file.display()
+            )
+        };
+        let body = format!(
+            "head -c 1 >/dev/null\ncat '{}' >&0\n{}\ncat '{}' >&0\n{}\nexit 0",
+            first.display(),
+            wait(&released),
+            then.display(),
+            wait(&done)
+        );
+        let program = sandbox.script(&format!("{name}-edge"), &body);
+        let marker = sandbox.data().join(format!("{name}.warm"));
+        let mut launcher = sandbox.start(&[
+            &format!("-rbwedgebin={}", program.display()),
+            &format!("-startupnotify=echo warm > '{}'", marker.display()),
+        ]);
+        let serving = "The edge reports that the node serves\n";
+        // What the edge said first has been heard.
+        launcher.wait_for(name, |run| match name {
+            "served" => run.log().contains(serving).then_some(()),
+            _ => marker.exists().then_some(()),
+        });
+        std::thread::sleep(Duration::from_millis(500));
+        let log = launcher.log();
+        assert!(!log.contains("Done loading"), "{name}: {log}");
+        assert_eq!(marker.exists(), name == "warm", "{name}: {log}");
+        fs::write(&released, "").unwrap();
+        launcher.wait_for("the second serving", |run| {
+            (run.log().matches(serving).count() == 2).then_some(())
+        });
+        let log = launcher.log();
+        assert_eq!(log.matches("Done loading").count(), 1, "{name}: {log}");
+        let done_loading = log.find("init message: Done loading\n").unwrap();
+        assert!(log.find(serving).unwrap() < done_loading, "{name}: {log}");
+        // `-startupnotify` is started when the warmup is over, and not waited for.
+        launcher.wait_for("-startupnotify", |_| marker.exists().then_some(()));
+        fs::write(&done, "").unwrap();
+        launcher
+            .wait_exit()
+            .failed_with("Error: rbw-edge exited unexpectedly (exit status 0).\n");
+        assert_eq!(
+            read(&sandbox.node_dir().join(STOPPED_FILE_NAME)),
+            NODE_STOPPED
+        );
+    }
+}
+
 // ----------------------------------------------------------------- children that end (LA-008, LA-068, LA-213)
 
 /// The edge ends while it serves: an unexpected child exit, and the node is stopped in order.

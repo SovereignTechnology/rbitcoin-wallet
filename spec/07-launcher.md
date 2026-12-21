@@ -1346,15 +1346,19 @@ and the table of messages. Here: what the launcher does with it, and in which or
   `Unable to start HTTP server. See debug log for details.`, which it sends only when it cannot start a thread
   of its server. Afterwards `node_serving` is logged (LA-067). With wallets the edge's warmup ends
   when the launcher, after the last startup wallet is open, sends `warmup_finished` (LA-201) and the edge answers
-  `warmup_ended` (`06` §3.1); without wallets it ends at step (5). The edge has ended its warmup before it writes that
+  `warmup_ended` (`06` §3.1); without wallets it ends at step (5). A `warmup_ended` without wallets, before
+  `warmup_finished` or a second time has no place, and ends the launcher as any message out of its place does
+  (LA-008). The edge has ended its warmup before it writes that
   answer, so the launcher MUST NOT run `-startupnotify` or log Core's `init message: Done loading`
   (`core:src/init.cpp:2409-2411`) before that answer (or step (5) without wallets), and MUST NOT log the line before
   the first `node_serving`: a client that waits for the line calls at once
   (`core:test/functional/rpc_users.py:125-132`, which met `-28` in the first lab run). `-startupnotify` runs at the end
   of the warmup, whether or not the node serves (`core:src/init.cpp:2414-2420`). `stop_requested` starts
   LA-010 (LA-009), and `warning` becomes one `debug.log` line at warning level with nothing on stderr (LA-007,
-  D9). *Verified by:* `test/functional/interface_rpc.py`, `test/functional/feature_shutdown.py`, the launcher's
-  spawn tests.
+  D9). The line is logged once, when both the end of the warmup and the first `node_serving` have come, in either
+  order. *Verified by:* `test/functional/interface_rpc.py`, `test/functional/feature_shutdown.py`, the launcher's
+  spawn tests (with a stand-in edge that says what it is told to: `a_warmup_ended_out_of_its_place_ends_the_launcher`,
+  `done_loading_waits_for_both_the_warmup_and_the_node_and_is_logged_once`).
 - **LA-212** The launcher, not the edge, MUST write and delete the cookie file (`docs/m0-plan.md` D9), so that
   the network-facing process needs no write access to the datadir. With a cookie in use (`01` TR-023) the
   launcher makes the password, writes the file as TR-023 has it (content, `.tmp` and rename, permissions, place)
