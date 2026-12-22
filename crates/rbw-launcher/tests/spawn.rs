@@ -675,6 +675,9 @@ fn a_start_makes_cores_files_with_cores_modes() {
         messages,
         [
             format!("{CLIENT} version {VERSION} (release build)"),
+            DEFAULTS_NOT_APPLIED[0].to_owned(),
+            DEFAULTS_NOT_APPLIED[1].to_owned(),
+            DEFAULTS_NOT_APPLIED[2].to_owned(),
             "Log output may contain privacy-sensitive information. Be cautious when sharing logs."
                 .to_owned(),
             format!(
@@ -964,10 +967,13 @@ fn log_lines_follow_the_logging_options() {
     assert_eq!(first_line(&["-nologtimestamps"]), banner);
     // Without timestamps Core logs the time once (core:src/init/common.cpp:123).
     let log = sandbox.log();
-    let startup = lines(&log)[2]
-        .strip_prefix("Startup time: ")
-        .unwrap()
-        .to_owned();
+    let startup: Vec<&str> = lines(&log)
+        .into_iter()
+        .filter_map(|line| line.strip_prefix("Startup time: "))
+        .collect();
+    let [startup] = startup.as_slice() else {
+        panic!("not once: {startup:?}");
+    };
     assert_eq!(after_stamp(&format!("{startup} "), false), Some(""));
     // core:test/functional/test_framework/test_node.py:166, :168
     assert_eq!(
@@ -1423,7 +1429,7 @@ fn options_are_refused_warned_about_or_accepted_as_the_table_says() {
     // Nothing is said about a GUI-only option, about a mapped one, or about `-txindex=1`, which is what
     // the node does anyway (spec/07 section 3.2).
     assert!(
-        !log.contains("-lang") && !log.contains("-blocksonly=1 has") && !log.contains("-txindex"),
+        !log.contains("-lang") && !log.contains("-blocksonly=1 has") && !log.contains("-txindex=1"),
         "{log}"
     );
     // LA-026: Core's parameter interaction, with Core's lines (core:src/init.cpp:851-857).
@@ -1453,6 +1459,47 @@ fn options_are_refused_warned_about_or_accepted_as_the_table_says() {
         &sandbox.log(),
         "[warning] Option '-checkpoints' is set but checkpoints were removed.",
     );
+    // core:src/init.cpp:1041-1044, with a -dnsseed=0 that was given and with the one -connect sets.
+    for other in ["-dnsseed=0", "-connect=127.0.0.1:1"] {
+        sandbox.run(&["-forcednsseed", other]).failed_with(
+            "Error: Cannot set -forcednsseed to true when setting -dnsseed to false.\n",
+        );
+    }
+}
+
+/// What the log says of them, in this order.
+const DEFAULTS_NOT_APPLIED: [&str; 3] = [
+    "Bitcoin Core's default -txindex=0 does not hold: rbitcoin-node finds every transaction by its txid",
+    "Bitcoin Core's default -natpmp=1 is not applied: rbitcoin-node asks no router to forward its port",
+    "Bitcoin Core's default -listenonion=1 is not applied: rbitcoin-node makes an onion service when -listenonion=1 is given",
+];
+
+/// Decision D12: each of Core's defaults that does not hold here is named in the log, and only while it is the default.
+#[test]
+fn the_defaults_that_do_not_hold_are_logged() {
+    let sandbox = Sandbox::new("defaults");
+    let run = sandbox.run_quiet(&[]);
+    assert_eq!((run.status, run.stderr.as_str()), (Some(0), ""));
+    for line in DEFAULTS_NOT_APPLIED {
+        let line = format!("Z {line}\n");
+        assert_eq!(sandbox.log().matches(&line).count(), 1, "{line}");
+    }
+    // Given, or set by parameter interaction: -listen=0 sets the other two to 0 (core:src/init.cpp:831-843).
+    let sandbox = Sandbox::new("defaults-given");
+    sandbox.run_quiet(&["-txindex=0", "-listen=0"]).succeeded();
+    let log = sandbox.log();
+    assert!(!log.contains("Bitcoin Core's default"), "{log}");
+}
+
+/// `core:src/logging.cpp:236-239`.
+#[test]
+fn the_deprecated_logging_category_is_warned_about() {
+    let sandbox = Sandbox::new("libevent");
+    sandbox
+        .run_quiet(&["-debug=libevent", "-loglevel=libevent:debug"])
+        .succeeded();
+    let line = "[warning] The logging category `libevent` is deprecated, does nothing, and will be removed in a future version\n";
+    assert_eq!(sandbox.log().matches(line).count(), 2);
 }
 
 // ------------------------------------------------------------- -daemon and -daemonwait (LA-003)

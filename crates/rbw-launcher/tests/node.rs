@@ -545,11 +545,14 @@ fn a_start_reaches_running_and_sigterm_stops_the_node_first() {
     assert!(body.contains("\"chain\":\"regtest\""), "{body}");
     let log = launcher.log();
     let lines = messages(&log);
-    // The launcher's lines about its node (the argument log names the binary too, in `-rbwnodebin`).
+    // The launcher's lines about its node (the argument log names the binary too, in `-rbwnodebin`, and the lines of
+    // decision D12 say what the node does not do).
     let own: Vec<&str> = lines
         .iter()
         .copied()
-        .filter(|line| line.contains("rbitcoin-node") && !line.starts_with("Command-line arg:"))
+        .filter(|line| line.contains("rbitcoin-node"))
+        .filter(|line| !line.starts_with("Command-line arg:"))
+        .filter(|line| !line.starts_with("Bitcoin Core's default "))
         .collect();
     assert_eq!(
         own,

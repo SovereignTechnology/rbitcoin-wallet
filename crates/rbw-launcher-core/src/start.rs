@@ -45,11 +45,14 @@ use rbw_coreutil::{format_paragraph, try_parse_hex};
 use rustix::fs::Mode;
 
 use crate::daemon::{Token, background_arg0, enter_background, run_in_background};
-use crate::disposition::{Finding, Verdict, evaluate_with};
+use crate::disposition::{Finding, Verdict, defaults_not_applied, evaluate_with};
 use crate::files::{DirLock, LockError, PidFile, lock_directory};
 use crate::hooks::{Hooks, Timestamp};
 use crate::interaction::init_parameter_interaction;
-use crate::log::{Categories, ChildLine, Entry, Level, LogConfig, Logger, SourceLoc, here};
+use crate::log::{
+    Categories, ChildLine, DEPRECATED_CATEGORY_TEXT, Entry, Level, LogConfig, Logger, SourceLoc,
+    here,
+};
 use crate::notify::run_all;
 use crate::options::{register_launcher_options, register_options};
 use crate::output::{Console, Secrets, mask_error, mask_log_line, masked_log_args};
@@ -732,6 +735,16 @@ impl<H: Hooks> Launcher<'_, H> {
             self.init_warning(here!(), &warnings);
         }
 
+        // core:src/init.cpp:1041-1044, after what parameter interaction made of -dnsseed.
+        let forced = self.check(here!(), self.args.get_bool_arg_or("-forcednsseed", false))?;
+        let seeds = self.check(here!(), self.args.get_bool_arg_or("-dnsseed", true))?;
+        if forced && !seeds {
+            return self.init_error(
+                here!(),
+                b"Cannot set -forcednsseed to true when setting -dnsseed to false.",
+            );
+        }
+
         // OURS (LA-041, LA-043): a refused option, or a value Core itself rejects, stops the start
         // before any child could run. A conformance build answers for its own rows (section 8).
         let hooks = self.hooks;
@@ -748,6 +761,11 @@ impl<H: Hooks> Launcher<'_, H> {
                 Verdict::Warning(text) => self.log(Level::Warning, here!(), text),
                 Verdict::NodeConf(_) | Verdict::Emulated(_) => {}
             }
+        }
+        // Decision D12.
+        let defaults: Vec<&str> = defaults_not_applied(&self.args).collect();
+        for line in defaults {
+            self.log(Level::Info, here!(), line.as_bytes());
         }
 
         // core:src/init.cpp:998, and the second lock of core:src/init.cpp:1245 (decision D20).
@@ -771,14 +789,20 @@ impl<H: Hooks> Launcher<'_, H> {
 
         // core:src/init.cpp:1139-1140.
         let mut categories = Categories::default();
-        self.check(here!(), categories.set_from_args(&self.args))?;
+        let deprecated = self.check(here!(), categories.set_from_args(&self.args))?;
+        for _ in 0..deprecated {
+            self.log(Level::Warning, here!(), DEPRECATED_CATEGORY_TEXT);
+        }
         self.categories = categories;
         self.log(
             Level::Info,
             here!(),
             b"Log output may contain privacy-sensitive information. Be cautious when sharing logs.",
         );
-        self.check(here!(), Categories::check_log_levels(&self.args))?;
+        let deprecated = self.check(here!(), Categories::check_log_levels(&self.args))?;
+        for _ in 0..deprecated {
+            self.log(Level::Warning, here!(), DEPRECATED_CATEGORY_TEXT);
+        }
         // core:src/init/common.cpp:111-117, read here so that no option error comes after the pid file.
         let shrink_default = self.categories.none_enabled();
         let shrink_logs = self.check(

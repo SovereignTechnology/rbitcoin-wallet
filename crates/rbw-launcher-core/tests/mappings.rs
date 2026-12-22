@@ -1107,6 +1107,20 @@ fn the_test_options_are_regtest_only() {
             ),
         ],
     );
+    // Core's own error on mainnet (core:src/init.cpp:1190-1192), ours elsewhere: the node has no key for it.
+    let refused = &["Refused: -vbparams=testdummy:0:9: the node has no key for it"];
+    check(
+        "-vbparams",
+        &[
+            (&[], NONE),
+            (
+                &["-vbparams=testdummy:0:9"],
+                &["Error: The -vbparams option may not be used on mainnet."],
+            ),
+            (&["-regtest", "-vbparams=testdummy:0:9"], refused),
+            (&["-signet", "-vbparams=testdummy:0:9"], refused),
+        ],
+    );
     // spec/07 section 3.5; core:src/chainparams.cpp:99-113.
     check(
         "-signetchallenge",

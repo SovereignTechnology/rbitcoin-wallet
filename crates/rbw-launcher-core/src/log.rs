@@ -357,8 +357,14 @@ fn category_bits(name: &[u8]) -> Option<u64> {
                 .unwrap_or(0),
         );
     }
-    (name == b"libevent").then_some(0)
+    (name == DEPRECATED_CATEGORY).then_some(0)
 }
+
+/// The category that Core still takes and warns about, once for each time it is named (`core:src/logging.cpp:236-239`).
+const DEPRECATED_CATEGORY: &[u8] = b"libevent";
+/// Core's warning for it.
+pub(crate) const DEPRECATED_CATEGORY_TEXT: &[u8] =
+    b"The logging category `libevent` is deprecated, does nothing, and will be removed in a future version";
 
 fn unsupported(parts: &[&[u8]]) -> ArgsError {
     ArgsError::new(parts.concat())
@@ -387,17 +393,23 @@ impl Categories {
             .map(|(_, name)| *name)
     }
 
-    /// Applies `-debug` and `-debugexclude`. The error is Core's `Unsupported logging category %s=%s.`
+    /// Applies `-debug` and `-debugexclude`. The error is Core's `Unsupported logging category %s=%s.` Returns how often
+    /// [`DEPRECATED_CATEGORY_TEXT`] is to be logged.
     ///
     /// Port of `SetLoggingCategories` (`core:src/init/common.cpp:81`): the categories before the last
     /// `-debug=0` or `-debug=none` are disregarded.
-    pub fn set_from_args(&mut self, args: &ArgsManager) -> Result<(), ArgsError> {
+    pub fn set_from_args(&mut self, args: &ArgsManager) -> Result<usize, ArgsError> {
+        let mut deprecated = 0usize;
+        let mut count = |name: &[u8]| {
+            deprecated = deprecated.saturating_add(usize::from(name == DEPRECATED_CATEGORY));
+        };
         let categories = args.get_args("-debug")?;
         let from = categories
             .iter()
             .rposition(|cat| cat == b"0" || cat == b"none")
             .map_or(0, |last| last.saturating_add(1));
         for cat in categories.get(from..).unwrap_or_default() {
+            count(cat);
             match category_bits(cat) {
                 Some(bits) => self.enabled |= bits,
                 None => {
@@ -411,6 +423,7 @@ impl Categories {
         }
         // Now remove the logging categories which were explicitly excluded
         for cat in args.get_args("-debugexclude")? {
+            count(&cat);
             match category_bits(&cat) {
                 Some(bits) => self.enabled &= !bits,
                 None => {
@@ -422,14 +435,16 @@ impl Categories {
                 }
             }
         }
-        Ok(())
+        Ok(deprecated)
     }
 
-    /// Checks every `-loglevel` value: a global level, or `<category>:<level>`. The errors are Core's.
+    /// Checks every `-loglevel` value: a global level, or `<category>:<level>`. The errors are Core's. Returns how often
+    /// [`DEPRECATED_CATEGORY_TEXT`] is to be logged.
     ///
     /// Port of `SetLoggingLevel` (`core:src/init/common.cpp:62`) with `SetLogLevel` and
     /// `SetCategoryLogLevel` (`core:src/logging.cpp:598`, `:606`): `info`, `debug` and `trace` may be set.
-    pub fn check_log_levels(args: &ArgsManager) -> Result<(), ArgsError> {
+    pub fn check_log_levels(args: &ArgsManager) -> Result<usize, ArgsError> {
+        let mut deprecated = 0usize;
         let settable = |level: &[u8]| matches!(level, b"info" | b"debug" | b"trace");
         for level_str in args.get_args("-loglevel")? {
             // `level_str.find_first_of(':', 3)`: a colon at the fourth byte or later
@@ -450,7 +465,11 @@ impl Categories {
             // user passed a category-specific log level, i.e. -loglevel=<category>:<level>
             let toks: Vec<&[u8]> = level_str.split(|&b| b == b':').collect();
             let valid = match toks.as_slice() {
-                [category, level] => category_bits(category).is_some() && settable(level),
+                [category, level] => {
+                    let named = usize::from(*category == DEPRECATED_CATEGORY);
+                    deprecated = deprecated.saturating_add(named);
+                    category_bits(category).is_some() && settable(level)
+                }
                 _ => false,
             };
             if !valid {
@@ -465,7 +484,7 @@ impl Categories {
                 ]));
             }
         }
-        Ok(())
+        Ok(deprecated)
     }
 }
 
@@ -802,6 +821,17 @@ mod tests {
         }
     }
 
+    /// `GetLogCategory` warns each time it is asked for the category (`core:src/logging.cpp:236-239`), and it is not
+    /// asked for what stands before `-debug=0`.
+    #[test]
+    fn the_deprecated_category_is_counted_where_core_warns() {
+        let count = |argv: &[&str]| Categories::default().set_from_args(&parsed(argv)).unwrap();
+        assert_eq!(count(&["-debug=net"]), 0);
+        assert_eq!(count(&["-debug=libevent", "-debug=net"]), 1);
+        assert_eq!(count(&["-debug=libevent", "-debugexclude=libevent"]), 2);
+        assert_eq!(count(&["-debug=libevent", "-debug=0"]), 0);
+    }
+
     /// `core:test/functional/feature_logging.py:87-101`.
     #[test]
     fn log_levels_are_checked_as_core_checks_them() {
@@ -813,8 +843,9 @@ mod tests {
                 "-loglevel=net:info",
                 "-loglevel=all:debug"
             ]),
-            Ok(())
+            Ok(0)
         );
+        assert_eq!(check(&["-loglevel=libevent:info"]), Ok(1));
         assert_eq!(
             check(&["-loglevel=abc"]).unwrap_err(),
             "Unsupported global logging level -loglevel=abc. Valid values: info, debug, trace."

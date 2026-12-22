@@ -190,6 +190,11 @@ pub fn evaluate_option(
         }
         return Ok(vec![no_effect(row, &bool_text(value))]);
     }
+    if row.name == "-vbparams" && chain == ChainType::Main && args.is_arg_set(row.name) {
+        // Core has its own error there (`core:src/init.cpp:1190-1192`), before the node would have a say.
+        let text = b"The -vbparams option may not be used on mainnet.";
+        return Ok(vec![Verdict::Invalid(text.to_vec())]);
+    }
     let Some(value) = non_default(row, args)? else {
         return Ok(Vec::new());
     };
@@ -267,6 +272,28 @@ pub type Overrides<'a> = &'a dyn Fn(&'static OptionRow, &[Verdict]) -> Option<Ve
 /// is started (LA-041), and logs the warnings.
 pub fn evaluate(args: &ArgsManager, chain: ChainType) -> Result<Vec<Finding>, ArgsError> {
     evaluate_with(args, chain, &|_, _| None)
+}
+
+/// Core's defaults that do not hold with this node, one line for `debug.log` each (decision D12). An option that was
+/// given, or that parameter interaction has set, is not among them: [`evaluate`] answers for it.
+pub(crate) fn defaults_not_applied(args: &ArgsManager) -> impl Iterator<Item = &'static str> {
+    [
+        (
+            "-txindex",
+            "Bitcoin Core's default -txindex=0 does not hold: rbitcoin-node finds every transaction by its txid",
+        ),
+        (
+            "-natpmp",
+            "Bitcoin Core's default -natpmp=1 is not applied: rbitcoin-node asks no router to forward its port",
+        ),
+        (
+            "-listenonion",
+            "Bitcoin Core's default -listenonion=1 is not applied: rbitcoin-node makes an onion service when -listenonion=1 is given",
+        ),
+    ]
+    .into_iter()
+    .filter(|(option, _)| !args.is_arg_set(option))
+    .map(|(_, line)| line)
 }
 
 /// [`evaluate`], with each option's verdicts shown to `overrides` first.

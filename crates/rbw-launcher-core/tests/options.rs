@@ -257,8 +257,14 @@ fn every_refused_row_refuses_only_a_non_default_value() {
             "{}={value} is not supported with rbitcoin-node: {}",
             row.name, row.reason
         );
+        // On mainnet the error for -vbparams is Core's own (`the_test_options_are_regtest_only` in mappings.rs).
+        let argv: &[&str] = if row.name == "-vbparams" {
+            &["-regtest", &set]
+        } else {
+            &[&set]
+        };
         assert_eq!(
-            verdicts(&[&set], row.name),
+            verdicts(argv, row.name),
             [Verdict::Refused(expected.into_bytes())],
             "{set}"
         );
