@@ -1214,6 +1214,9 @@ fn plain_and_hashed_credentials_authenticate_and_never_leak() {
 /// [`ENV_PROBE_EXAMPLE`], which notes the names of its variables, and whether each value is the constant's, from inside
 /// the process before it becomes the child. No value is read back. The canary planted in the launcher's environment and
 /// in a credential is in no child's environment or command line.
+///
+/// LA-209, SE-016: noted the same way, a child has its control channel as standard input, nothing for its standard
+/// output, the pipe into the log as standard error, and no other descriptor of the many the launcher has open.
 #[test]
 fn every_child_starts_with_the_constant_environment_alone() {
     let mut sandbox = Sandbox::new("child-environment");
@@ -1284,6 +1287,11 @@ fn every_child_starts_with_the_constant_environment_alone() {
         let record = read(&dir.join(format!("environment-{pid}")));
         let names: Vec<&str> = record.lines().collect();
         assert_eq!(names, expected, "the environment {name} started with");
+        assert_eq!(
+            read(&dir.join(format!("descriptors-{pid}"))),
+            "0 socket\n1 /dev/null\n2 pipe\n",
+            "the descriptors {name} started with"
+        );
         let cmdline = fs::read(format!("/proc/{pid}/cmdline")).unwrap();
         assert!(!contains(&cmdline, canary.as_bytes()), "argv of {name}");
         // And the launcher's account of it.

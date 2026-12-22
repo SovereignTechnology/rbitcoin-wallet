@@ -354,11 +354,43 @@ pub(crate) fn shim_main(argv: &[Vec<u8>], environment: &[(&str, &str)]) -> u8 {
 mod tests {
     #![allow(clippy::unwrap_used)]
 
+    use std::path::PathBuf;
+
     use super::*;
     use crate::options::{LAUNCHER_OPTIONS, option_table};
 
     fn argv(args: &[&str]) -> Vec<Vec<u8>> {
         args.iter().map(|arg| arg.as_bytes().to_vec()).collect()
+    }
+
+    /// `spec/06-security.md` SE-012: every program is started in this module. Tests and examples may start some.
+    #[test]
+    fn no_other_source_file_starts_a_program() {
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut folders: Vec<PathBuf> = std::fs::read_dir(crates)
+            .unwrap()
+            .map(|entry| entry.unwrap().path().join("src"))
+            .collect();
+        let (mut files, mut found) = (0, Vec::new());
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|extension| extension == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    files += 1;
+                    if ["process::Command", "CommandExt", "Command::new"]
+                        .iter()
+                        .any(|name| text.contains(name))
+                    {
+                        found.push(path.strip_prefix(crates).unwrap().to_owned());
+                    }
+                }
+            }
+        }
+        assert!(files > 100, "{files}");
+        assert_eq!(found, [Path::new("rbw-launcher-core/src/exec.rs")]);
     }
 
     #[test]

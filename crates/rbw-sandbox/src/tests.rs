@@ -125,6 +125,20 @@ fn the_edge_neither_binds_nor_listens_and_still_accepts_and_connects() {
     }
 }
 
+/// Programs are the launcher's alone to start (`spec/06-security.md` SE-012).
+#[test]
+fn no_confined_process_starts_a_program() {
+    if AUDIT_ARCH.is_none() {
+        return;
+    }
+    for denied in [WALLET_DENIED, EDGE_DENIED, CHAIN_DENIED, UTIL_DENIED] {
+        let program = filter(denied, OWN).expect("a filter");
+        for call in [libc::SYS_execve, libc::SYS_execveat] {
+            assert_eq!(verdict(&program, data(call, [0, 0])), EPERM, "{call}");
+        }
+    }
+}
+
 #[test]
 fn tgkill_reaches_only_the_process_itself() {
     if AUDIT_ARCH.is_none() {
