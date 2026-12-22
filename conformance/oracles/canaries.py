@@ -1,15 +1,21 @@
 #!/usr/bin/env python3
 """Oracle 10 (spec/09 CF-090, spec/06 SE-001): secret canaries, against the PRODUCT build.
 
-The product launcher (not the conformance build, whose debug.log may carry Core's wallet log lines, SE-002) is started
-in managed mode on regtest with every debug category on. Wallets are made and used the ways most likely to leak:
-addresses of every type, a private descriptor imported (taken from Core's own test file, a published key), an import
-refused with the descriptor in its error, PSBT signing, a signed message, descriptor gap-fill calls, a backup and
-encryption. The checker knows every encoding of those keys and addresses (keys, descriptors, addresses in both cases,
-scripts, public keys) and scans, positively: every file the run left under the datadir that is not an SQLite database
-(the wallets themselves hold their keys), the launcher's console output, the command lines and environments of our
-processes sampled during the run, the node's /metrics and /progress, and core dumps. Any canary found fails the run.
-Only counts, file names and the kind of canary are printed, never a matched text.
+The product launcher (not the conformance build, whose debug.log may carry Core's wallet log lines, SE-002) is
+started in managed mode on regtest with every debug category on. Wallets are made and used the ways most likely to
+leak: addresses of every type, a private descriptor imported (taken from Core's own test file, a published key), an
+import refused with the descriptor in its error, PSBT signing, a signed message, every call that takes a descriptor,
+a private key or a PSBT and is not a wallet's (spec/03a WK-709, WK-710), a backup and encryption. The checker knows
+every encoding of those keys and addresses (keys, descriptors, addresses in both cases, scripts, public keys) and
+scans, positively: every file the run left under the datadir that is not an SQLite database (the wallets themselves
+hold their keys), the launcher's console output, the command lines and environments of our processes sampled during
+the run, the node's /metrics and /progress, and core dumps. Any canary found fails the run. Only counts, file names
+and the kind of canary are printed, never a matched text.
+
+The node writes its API log (`--api-log`: every call it is asked, with its parameters), which a wrapper turns on. It
+is scanned as well (probe:node-api-log-clean, spec/01 TR-081), except that a call which hands over a transaction or
+asks for a block to a script holds scripts, as it must. And none of the calls of WK-709 and WK-710 may be in it at
+all (probe:no-forward).
 
 Run by conformance/harness/run_oracle.py with RBW_PRODUCT_BIN naming a directory with rbw-launcher and the binaries it
 starts beside it. Framework arguments the runner passes are accepted; only --tmpdir is used.
@@ -30,7 +36,22 @@ import urllib.request
 from decimal import Decimal
 from pathlib import Path
 
+from test_framework.key import ECKey
+from test_framework.wallet_util import bytes_to_wif
+
 SQLITE = b"SQLite format 3\x00"
+# Answered beside the node, whatever they are given (spec/03a WK-709 and WK-710, spec/01 TR-081).
+NOT_THE_NODES = {
+    "descriptorprocesspsbt", "getdescriptorinfo", "deriveaddresses", "signrawtransactionwithkey",
+    "signmessagewithprivkey", "createpsbt", "converttopsbt", "decodepsbt", "analyzepsbt", "combinepsbt", "finalizepsbt",
+    "joinpsbts", "utxoupdatepsbt", "createmultisig", "verifymessage", "validateaddress", "scantxoutset",
+    "importdescriptors", "signmessage", "walletprocesspsbt", "walletcreatefundedpsbt", "listdescriptors",
+}
+# What holds scripts because its caller publishes them: transactions, and the output of a block (spec/04 CS-084).
+HOLDS_SCRIPTS = {"sendrawtransaction", "testmempoolaccept", "submitpackage", "submitblock", "generatetodescriptor",
+                 "generateblock", "generatetoaddress"}
+# A private key for the calls that take one: nobody's, and known to everybody.
+PRIVATE_KEY = bytes([9] * 32)
 KEY = re.compile(r"[tx](?:pub|prv)[1-9A-HJ-NP-Za-km-z]{100,}")
 SHORTEST = 20
 
@@ -53,14 +74,23 @@ class Stack:
         self.datadir = workdir / "datadir"
         self.datadir.mkdir(parents=True)
         self.console = workdir / "console.txt"
+        self.api_log = workdir / "node-api.log"
         self.rpcport = free_port()
         self.samples = []  # (label, bytes): command lines and environments, kept in memory only
 
     def start(self):
+        # The launcher has no option for the node's API log yet (spec/07 section 2.4, `-rbwnode-<key>`).
+        node = self.console.parent / "node-with-api-log"
+        real = self.bindir.resolve() / "rbitcoin-node"
+        node.write_text(f'''#!/bin/sh
+case "$*" in *--version*) exec "{real}" "$@" ;; esac
+exec "{real}" "$@" --api-log "{self.api_log}"
+''')
+        node.chmod(0o755)
         # The backup below is outside the datadir: the launcher opens it for the confined wallet process (SE-053).
         args = [str(self.bindir / "rbw-launcher"), f"-datadir={self.datadir}", "-regtest", "-server=1",
                 f"-rpcport={self.rpcport}", f"-port={free_port()}", "-debug=1",
-                "-fallbackfee=0.0002", "-keypool=20"]
+                "-fallbackfee=0.0002", "-keypool=20", f"-rbwnodebin={node}"]
         self.out = open(self.console, "wb")
         self.process = subprocess.Popen(args, stdout=self.out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         deadline = time.monotonic() + 300
@@ -219,6 +249,8 @@ def run(stack, canaries, imported):
     rpc("sendtoaddress", miner_address, 1, wallet="canary")
     rpc("generatetoaddress", 1, miner_address)
 
+    problems += beside_the_node(stack, canaries, addresses, miner_address)
+
     # An imported private descriptor, and an import refused with the descriptor in its error.
     info = rpc("getdescriptorinfo", imported)
     rpc("createwallet", "imported", False, True)
@@ -247,6 +279,85 @@ def run(stack, canaries, imported):
     stack.sample("before the stop")
     problems += stack.health()
     return problems
+
+
+def beside_the_node(stack, canaries, addresses, miner_address):
+    """Every call of `NOT_THE_NODES` that is no wallet's, and the two that make a block for a descriptor: with the
+    descriptors, the keys and the coins of the wallet."""
+    rpc = stack.rpc
+    key = ECKey()
+    key.set(PRIVATE_KEY, True)
+    wif, public = bytes_to_wif(PRIVATE_KEY), key.get_pubkey().get_bytes().hex()
+    add_canaries(canaries, "private key", [wif, PRIVATE_KEY.hex()])
+    add_canaries(canaries, "public key", [public])
+    # The descriptors with their private keys, and without.
+    pairs = []
+    for private in (True, False):
+        [found] = [item["desc"] for item in rpc("listdescriptors", private, wallet="canary")["descriptors"]
+                   if item["desc"].startswith("wpkh(") and not item["internal"]]
+        pairs.append(found)
+    private, shown = pairs
+    rpc("getdescriptorinfo", private)
+    rpc("deriveaddresses", private, [0, 2])
+    rpc("validateaddress", addresses[0])
+    rpc("createmultisig", 1, [public])
+    rpc("signmessagewithprivkey", wif, "canary message")
+    problems = []
+
+    # Two coins of the descriptor above: what is left of the others may be change, which another one has.
+    own = [rpc("getnewaddress", "", "bech32", wallet="canary") for _ in range(2)]
+    for address in own:
+        rpc("sendtoaddress", address, 1, wallet="miner")
+    rpc("generatetoaddress", 1, miner_address)
+    collect(stack, "canary", own, canaries)
+    coins = [coin for coin in rpc("listunspent", wallet="canary") if coin["address"] in own]
+    inputs = [[{"txid": coin["txid"], "vout": coin["vout"]}] for coin in coins]
+    first, second = (rpc("createpsbt", source, [{miner_address: Decimal("0.5")}], 0, True, 2, 0) for source in inputs)
+    updated = rpc("utxoupdatepsbt", first, [{"desc": shown, "range": 20}])
+    rpc("decodepsbt", updated)
+    rpc("analyzepsbt", updated)
+    rpc("combinepsbt", [first, updated])
+    rpc("joinpsbts", [first, second])
+    signed = rpc("descriptorprocesspsbt", first, [{"desc": private, "range": 20}])
+    if not signed["complete"]:
+        problems.append("descriptorprocesspsbt did not sign the wallet's coin")
+    rpc("finalizepsbt", signed["psbt"])
+    raw = rpc("createrawtransaction", inputs[0], [{miner_address: Decimal("0.5")}])
+    rpc("converttopsbt", raw)
+    # A coin that is another's: the key signs nothing, and has been given all the same.
+    source = {**inputs[0][0], "scriptPubKey": coins[0]["scriptPubKey"], "amount": coins[0]["amount"]}
+    rpc("signrawtransactionwithkey", raw, [wif], [source])
+
+    # Blocks for an address of the wallet's, asked for by its descriptor (spec/04 CS-084).
+    single = shown.split("#")[0].replace("/*)", "/3)")
+    rpc("generatetodescriptor", 1, single)
+    rpc("generateblock", single, [])
+    try:
+        rpc("scantxoutset", "start", [{"desc": shown, "range": 20}])
+    except RpcError:
+        pass  # what it answers is another matter (spec/11 section 2)
+    return problems
+
+
+def api_log(stack):
+    """The problems the node's API log shows, and what is left of it to scan."""
+    if not stack.api_log.is_file():
+        return ["the node wrote no API log"], []
+    calls = [json.loads(line) for line in stack.api_log.read_text(encoding="utf-8").splitlines()]
+    methods = {call["method"] for call in calls}
+    problems = []
+    # Had the log been cut short or the calls gone elsewhere, nothing would be found in it either.
+    for method in ("sendrawtransaction", "generatetodescriptor", "generateblock"):
+        if method not in methods:
+            problems.append(f"the node's API log has no {method}, which it was asked")
+    if not any(b"raw(" in call["params"].encode() for call in calls if call["method"] == "generatetodescriptor"):
+        problems.append("the node's API log does not show the script of generatetodescriptor")
+    forwarded = sorted(methods & NOT_THE_NODES)
+    print(f"CHECK the node's API log: {len(calls)} calls of {len(methods)} methods")
+    print("CHECK probe:no-forward: " + (f"DIFF the node was asked {forwarded}" if forwarded else "ok"))
+    problems += [f"the node was asked {method}" for method in forwarded]
+    return problems, [("the node's API log", json.dumps([call["method"], call["params"], call["err"]]).encode(),
+                       call["method"] in HOLDS_SCRIPTS) for call in calls]
 
 
 def scan(sources, canaries):
@@ -281,7 +392,7 @@ def main():
 
     sources = []
     for path in sorted(workdir.rglob("*")):
-        if not path.is_file() or path.name == "canary.backup":
+        if not path.is_file() or path.name == "canary.backup" or path == stack.api_log:
             continue
         data = path.read_bytes()
         if data.startswith(SQLITE):
@@ -291,7 +402,13 @@ def main():
         for path in Path.cwd().glob(pattern):
             sources.append((f"core dump {path.name}", path.read_bytes()))
     sources += stack.samples
+    more, calls = api_log(stack)
+    problems += more
     hits = scan(sources, canaries)
+    secret = {canary: kind for canary, kind in canaries.items() if kind not in ("script", "public key")}
+    for label, data, holds_scripts in calls:
+        for key, count in scan([(label, data)], secret if holds_scripts else canaries).items():
+            hits[key] = hits.get(key, 0) + count
 
     kinds = {}
     for kind in canaries.values():

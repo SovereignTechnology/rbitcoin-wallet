@@ -5,6 +5,8 @@
 # status: "answered" = the recorded facts settle what the document asked;
 #         "partly"   = some of it; `open` says what is still missing.
 # A cited probe with no entry here has not been run. conformance/tools/check_probes.py writes the table.
+# `keys` that begin with `wallet.` are the probes of conformance/oracles/probes.py, in results/wallet.json.
+# `tests` are for a question about our own programs, which a test of theirs answers: `<file>::<function>`.
 #
 # results/help.json and results/openrpc.json are NOT from that run any more. The run passed them through its
 # key-masking filter, which also rewrote ordinary words and Core's public examples (40 of the 176 help texts).
@@ -43,10 +45,10 @@ keys = ["file_w_hot.small.flags", "file_w_blank.small.flags", "file_w_nokeys.sma
 finding = "flags values: default 0x400000004, blank 0x600000004, disable_private_keys 0x500000004, avoid_reuse 0x400000005; getwalletinfo.flags names them last_hardened_xpub_cached, blank, disable_private_keys, avoid_reuse, descriptor_wallet."
 
 [probe.encryption]
-status = "partly"
-keys = ["file_w_enc.small.mkey", "file_w_enc.record_types", "file_w_restored.record_types", "run2_states.encryptwallet_result"]
-finding = "mkey value: 48-byte crypted key, 8-byte salt, method 0, a calibrated iteration count (177362 in this run), then one byte (an empty vector). walletdescriptorckey values are 49 bytes. A wallet created with a passphrase has no plaintext key record. encryptwallet on an existing wallet doubles its descriptors (8 to 16)."
-open = "unlock on one implementation of a wallet encrypted by the other; passphrase change"
+status = "answered"
+keys = ["file_w_enc.small.mkey", "file_w_enc.record_types", "file_w_restored.record_types", "run2_states.encryptwallet_result", "wallet.encryption"]
+tests = ["conformance/oracles/wallet_files.py::encryption"]
+finding = "`encryptwallet` leaves one `mkey` (48-byte key, 8-byte salt, method 0, at least 25000 rounds), 16 descriptors where 8 were, each with a `walletdescriptorckey` and none with a `walletdescriptorkey`; the active ones are the new ones, and the file has no free page. `walletpassphrasechange` writes the key anew and keeps the salt. Each side unlocks and re-keys what the other encrypted."
 
 [probe.journal-life]
 status = "answered"
@@ -54,10 +56,9 @@ keys = ["lock_while_loaded.dir_while_loaded", "file_w_hot.dir", "lock_drop.journ
 finding = "wallet.dat-journal exists while the wallet is loaded, with a zeroed header (first 8 bytes zero), and is gone after a clean stop."
 
 [probe.lock-drop]
-status = "partly"
-keys = ["lock_drop.before_listwalletdir", "lock_drop.after_listwalletdir", "lock_drop.after_core_write", "lock_drop.after_loadwallet_same_name"]
-finding = "With a wallet loaded in Core 32.1 a second process is refused (database is locked). After Core's own listwalletdir the same second process obtains an EXCLUSIVE lock on that wallet. It still does after Core writes to the wallet again and after a loadwallet of the same name (-35): Core never takes the lock back."
-open = "the same measurement with -walletdir outside the datadir, with a wallet loaded by absolute path, and with a second Bitcoin Core as the second opener"
+status = "answered"
+keys = ["lock_drop.before_listwalletdir", "lock_drop.after_listwalletdir", "lock_drop.after_core_write", "lock_drop.after_loadwallet_same_name", "wallet.lock-drop"]
+finding = "With a wallet loaded in Core 32.1 another process is refused (`database is locked`) until Core itself opens and closes the file once more: after `listwalletdir`, and after a `loadwallet` of the same wallet by its absolute path (refused with -4, `Unable to obtain an exclusive lock on the database`), another process gets an EXCLUSIVE lock. Core never takes it back, not with a write either. The same in the datadir and in a `-walletdir` outside it. After a `loadwallet` of the same name (-35) it is so too."
 
 [probe.locator]
 status = "answered"
@@ -70,10 +71,9 @@ keys = ["datadir.settings_json", "run2_states.autoloaded_at_start"]
 finding = "settings.json lives in the network datadir and holds a _warning_ string and \"wallet\": [names]. A wallet created with load_on_startup is loaded at the next start."
 
 [probe.tx-encoding]
-status = "partly"
-keys = ["file_w_hot.tx_trailers", "file_w_hot.small.wtxvariant_samples"]
-finding = "After the serialized transaction a tx value carries the block hash, an empty branch, the index, an empty vector and a mapValue with fromaccount (empty), n and timesmart, then the time fields and flags; samples are recorded as hex. A wtxvariant value is a serialized transaction and nothing after it."
-open = "one sample per TxState with its state named; the optional mapValue keys"
+status = "answered"
+keys = ["file_w_hot.tx_trailers", "file_w_hot.small.wtxvariant_samples", "wallet.tx-encoding"]
+finding = "The pair of hash and index of a `tx` record: in a block, the block's hash and the position; conflicted, the hash of the block that conflicts and -1; abandoned, 1 and -1; in the mempool, not sent, or replaced, 0 and 0. The map always has `fromaccount`, `n` and `timesmart`, and by case `comment`, `to`, `replaced_by_txid`, `replaces_txid`, sorted. A transaction met with two witnesses has two `wtxvariant` records, any other has one."
 
 [probe.destdata]
 status = "partly"
@@ -82,16 +82,14 @@ finding = "An avoid_reuse wallet that has spent from an address holds a destdata
 open = "receive-request (rr) records, which only Bitcoin-Qt writes"
 
 [probe.backup]
-status = "partly"
-keys = ["run2_states.backupwallet", "run2_states.restorewallet_shape", "file_w_restored.application_id_hex", "file_w_restored.pragma_user_version"]
-finding = "backupwallet returns null; restorewallet returns {name}; the restored file keeps application_id and user_version."
-open = "byte comparison of backup and source; error cases"
+status = "answered"
+keys = ["run2_states.backupwallet", "run2_states.restorewallet_shape", "file_w_restored.application_id_hex", "file_w_restored.pragma_user_version", "wallet.backup"]
+finding = "The backup has the same records, application_id, user_version 0, page size 4096, journal_mode delete, mode 0600, and passes integrity_check. Written over: an empty file and an older backup. Refused with -4 `Error: Wallet backup failed!`: a file that is no database, a folder, the wallet's own folder, its own `wallet.dat`, and a path whose folder is not there."
 
 [probe.dump-order]
-status = "partly"
-keys = ["wallet_tool"]
-finding = "bitcoin-wallet dump exits 0, prints a private-key warning, writes BITCOIN_CORE_WALLET_DUMP,1 then format,sqlite, one line per record and a final checksum line; its record-type counts equal a direct read of the file."
-open = "the order of record lines"
+status = "answered"
+keys = ["wallet_tool", "wallet.dump-order"]
+finding = "`bitcoin-wallet dump` writes records in the order of their rowids, not of their keys. Two dumps of one file are equal, and `VACUUM` does not change the order."
 
 [probe.keypool-counts]
 status = "answered"
@@ -99,10 +97,9 @@ keys = ["run1_wallets.getwalletinfo_values", "run1_wallets.listdescriptors_maske
 finding = "A default wallet reports keypoolsize 4000 and keypoolsize_hd_internal 4000; listdescriptors shows range [0, 1000]; the stored record has range_start 0 and range_end 1001 once one address is issued (next_index 1)."
 
 [probe.keypool]
-status = "partly"
-keys = ["run1_wallets.getwalletinfo_values", "file_w_hot.descriptors"]
-finding = "See keypool-counts."
-open = "top-up while locked; refill; behaviour at the end of the range"
+status = "answered"
+keys = ["run1_wallets.getwalletinfo_values", "file_w_hot.descriptors", "wallet.keypool"]
+finding = "A wallet made with `-keypool=10` and opened with 50 is topped up to 50 past next_index as it loads, by a new range end in each `walletdescriptor` and no new cache record. Opened with 5, nothing is taken away. `keypoolrefill 80` fills to 80 past next_index."
 
 [probe.401-headers]
 status = "answered"
@@ -153,10 +150,9 @@ finding = "During startup with a load-on-startup wallet: HTTP 500, -28 `Loading 
 open = "the full sequence of status strings"
 
 [probe.warmup-28-texts]
-status = "partly"
-keys = ["warmup_samples"]
-finding = "See warmup-status-strings."
-open = "the full sequence; texts during a rescan at load"
+status = "answered"
+keys = ["warmup_samples", "wallet.warmup-28-texts"]
+finding = "Every answer until the wallet is open is a -28, in this order: `Verifying wallet(s)…`, `Loading P2P addresses…`, `Loading banlist…`, `Loading block index…`, `Verifying blocks…`, `Loading wallet…`, `Rescanning…`. The polls see a text only while it stands, so a run may miss one of the short ones."
 
 [probe.stop-reply]
 status = "answered"
@@ -209,10 +205,9 @@ keys = ["psbt.createpsbt_default", "psbt.walletcreatefundedpsbt_default", "psbt.
 finding = "createpsbt and walletcreatefundedpsbt emit PSBT version 2 by default; psbt_version 0 gives version 0."
 
 [probe.psbt-v0-version-field]
-status = "partly"
-keys = ["psbt.createpsbt_version_0"]
-finding = "decodepsbt reports psbt_version 0 for a PSBT created with psbt_version 0."
-open = "whether the version-0 serialization carries an explicit version field"
+status = "answered"
+keys = ["psbt.createpsbt_version_0", "wallet.psbt-v0-version-field"]
+finding = "`createpsbt` writes no version field into a PSBT of version 0. One that carries the field with 0 is read, and `combinepsbt` writes it without. Version 1, a version above 2 and a field of another length are -22."
 
 [probe.psbt]
 status = "answered"
@@ -232,5 +227,173 @@ open = "how the command is run (shell, escaping of the wallet name, blocking)"
 
 [probe.core-help-options]
 status = "answered"
-keys = []
+tests = ["conformance/tools/check_core_options.py::main"]
 finding = "Recorded by the oracle job of 2026-11-30 as conformance/data/core-32.1/texts/bitcoind-help-debug.txt. The 184 option names it prints are exactly the visible options the source registers at the pin (conformance/data/core-32.1/options.json); with the 13 hidden ones they are the 197 rows of 07 section 3. conformance/tools/check_core_options.py repeats the comparison in every gate."
+
+[probe.own-build]
+status = "answered"
+tests = [
+    "crates/rbw-walletdb/src/sqlite/tests.rs::the_build",
+    "crates/rbw-walletdb/src/sqlite/tests.rs::the_settings_of_a_connection",
+    "crates/rbw-walletdb/src/sqlite/tests.rs::symbolic_links",
+]
+finding = "The SQLite our programs carry is built with DQS=0 and without extension loading, JSON or a shared cache, and every open of a wallet checks the library's compile options against a list first (WF-028): `the_build` shows that a build without any one of them is refused. On an open connection triggers, views and trusted schemas are off and defensive mode is on, `load_extension()` does not exist, a URI file name and a double-quoted string are errors, locking_mode is exclusive, journal_mode delete, synchronous 2 and fullfsync 1, before and after a reopen. NOFOLLOW is in force: a `wallet.dat` that is a symbolic link is refused, a wallet directory that is one is not."
+
+[probe.block-merkle]
+status = "answered"
+tests = [
+    "crates/rbw-chainlink/src/block.rs::a_block_is_its_header_and_something",
+    "crates/rbw-chainlink/src/block.rs::a_repeated_last_transaction_is_refused",
+    "crates/rbw-chainlink/src/block.rs::a_repeated_pair_above_the_leaves_is_refused",
+    "crates/rbw-chainlink/src/block.rs::an_altered_witness_is_refused",
+    "crates/rbw-chainlink/src/block.rs::witnesses_without_a_commitment_are_refused",
+]
+finding = "A block is taken only when its transactions hash to the merkle root of its header and its witnesses to the coinbase's commitment. Refused: another root, bytes past the last transaction, no transactions, a first transaction that is no coinbase, a second coinbase, a repeated transaction or pair (CVE-2012-2459), an altered witness, and witnesses without a commitment. The ten testnet3 blocks of Core's BIP158 vectors pass."
+
+[probe.load-writes]
+status = "answered"
+keys = ["wallet.load-writes"]
+finding = "Loading a used wallet and unloading it, or stopping with it loaded, leaves every record with the bytes it had. The file's bytes change all the same: the load writes rows again (BEGIN, INSERT, COMMIT) that are equal to what was there."
+
+[probe.kill9]
+status = "partly"
+keys = ["wallet.kill9"]
+finding = "Killed six times during `getnewaddress`, Core left `wallet.dat-journal` each time, with a zeroed header: the kill never fell inside a commit. Every copy loaded, with that journal beside it and without, and every address given out was known afterwards."
+open = "a journal that is hot, from a kill inside a commit; on our side `crash.py` makes one (CF-046)"
+
+[probe.lock-selftest]
+status = "partly"
+keys = ["wallet.lock-selftest"]
+tests = ["crates/rbw-walletdb/src/rails/tests.rs::the_lock_test_in_one_process", "crates/rbw-walletdb/tests/process.rs::the_lock_survives_what_this_process_does"]
+finding = "On tmpfs (`f_type` 1021994) and on virtiofs (65735546, FUSE_SUPER_MAGIC, what the shared folders of a Kata guest are) a second process is kept out while a first one has the lock."
+open = "a network filesystem (NFS, SMB) and 9p: none is at hand in the guests"
+
+[probe.encrypt-journal]
+status = "answered"
+keys = ["wallet.encrypt-journal"]
+finding = "After `encryptwallet` the private keys of before are in `wallet.dat-journal`, in the clear, for as long as Core has the wallet loaded. They are not in `wallet.dat`. `unloadwallet` deletes the journal."
+
+[probe.restore-hostile]
+status = "answered"
+keys = ["wallet.restore-hostile"]
+finding = "Core restores and loads a backup with a trigger, a view, a second table, a second index, WAL mode and a value of type text, all with their records as they were. One without the table `main` it takes too, and has an empty wallet then, without a word. It refuses other columns in `main` (-4 `Failed to setup SQL statements: SQL logic error`), application_id 0 (-18 `Data is not in recognized format.`) and user_version 1 (-4 `Unknown sqlite wallet schema version 1. Only version 0 is supported`), and leaves no folder behind then."
+
+[probe.unknown-record]
+status = "answered"
+keys = ["wallet.unknown-record"]
+finding = "A record of an unknown type, a `destdata` of an unknown kind, a receive request of the GUI and a `minversion` do not keep a wallet from loading, and all are there afterwards with the bytes they had."
+
+[probe.unknown-flag]
+status = "answered"
+keys = ["wallet.unknown-flag"]
+finding = "An unknown flag below bit 32 (3, 31) is let pass and kept when another flag is set. One above it (36, 63) is refused: -4 `Wallet requires newer version of Bitcoin Core`. Without a `flags` record Core 32.1 ends: the program is gone and the call has no answer."
+
+[probe.unused-desc]
+status = "answered"
+keys = ["wallet.unused-desc"]
+finding = "`addhdkey` in a blank wallet stores one `walletdescriptor` whose string is `unused(<extended public key>)`, with the range 0 to 1 and next_index 0, one `walletdescriptorkey` and one `walletdescriptorcache`."
+
+[probe.lh-upgrade]
+status = "answered"
+keys = ["wallet.lh-upgrade"]
+finding = "Without flag bit 2 and without its `walletdescriptorlhcache` records, an unencrypted wallet has both again after a load, with the bytes they had. An encrypted one has neither until its first unlock, and both after it."
+
+[probe.apostrophe-mixed]
+status = "answered"
+keys = ["wallet.apostrophe-mixed"]
+finding = "The stored string spells every hardened step with an apostrophe as soon as the input mixed the two, and `getdescriptorinfo` and `listdescriptors true` show that spelling. `listdescriptors` without private keys spells the steps with h. The same descriptor in the other spelling is taken for the one that is there: a wider range updates it and a narrower one is refused with -4 `new range must include current range`, with the descriptor in the text as the request gave it."
+
+[probe.checksum-charset]
+status = "answered"
+keys = ["wallet.checksum-charset"]
+finding = "Two `#`: `Multiple '#' symbols`. A character outside the charset: `Invalid characters in payload` from `getdescriptorinfo`, and `Missing checksum` where a checksum is required. Lengths: `Expected 8 character checksum, not N characters`. All with -5."
+
+[probe.getdescriptorinfo-checksum]
+status = "answered"
+keys = ["wallet.getdescriptorinfo-checksum"]
+finding = "`checksum` is that of the input as given, and not of the descriptor shown, which is public, with the hardened marker of the input. No private key is shown."
+
+[probe.import-order]
+status = "answered"
+keys = ["wallet.import-order"]
+finding = "Every row of 03a section 3.6 but 13a was met with the code and the text it gives (17 in `apostrophe-mixed`), and the warning about the missing range is kept on a request that fails. A `timestamp` below 1 is taken."
+
+[probe.import-timestamp-partial]
+status = "answered"
+keys = ["wallet.import-timestamp-partial"]
+finding = "A request without a timestamp, or with one that is null or a text, fails the call with -3, and the request before it in the batch has been imported by then."
+
+[probe.importdescriptors-now]
+status = "answered"
+keys = ["wallet.importdescriptors-now"]
+finding = "The birth time stored for `now` is the median time past of the tip, not the time of its block."
+
+[probe.locked-topup]
+status = "answered"
+keys = ["wallet.locked-topup"]
+finding = "While the wallet is locked a payment to a key near the end advances next_index and extends the range: the public derivations do not need the key. `getnewaddress` works too, and `keypoolrefill` is refused with -13."
+
+[probe.relock-timer]
+status = "answered"
+keys = ["wallet.relock-timer"]
+finding = "The last `walletpassphrase` counts: 2 s after 60 s locks after 2 s, 60 s after 2 s does not. A timeout of 0 locks at once, 200000000 stands for 100000000, a negative one is -8. No -17 occurs. A wrong passphrase on an unlocked wallet is -14 and leaves it unlocked."
+
+[probe.signer-io]
+status = "answered"
+keys = ["wallet.signer-io"]
+finding = "Core reads the first line of the signer's output and no more; a first line that is no JSON is an error whatever follows. An exit status other than 0 is an error with the status and what was written to stderr; with status 0 stderr is not looked at. A signer that takes 3 s is waited for. `\"error\": null` is no error. A signer listed twice is listed once."
+
+[probe.verifymessage-header]
+status = "answered"
+keys = ["wallet.verifymessage-header"]
+finding = "Only the low three bits of the header byte minus 27 count: for each signature 32 of the 256 values verify, 8 apart, those below 27 and above 34 included. No value is an error. 64 bytes instead of 65 are `false`; what is no base64 is -3 `Malformed base64 encoding`."
+
+[probe.max-conf-target]
+status = "answered"
+keys = ["wallet.max-conf-target"]
+finding = "`Invalid conf_target, must be between 1 and 1008` (-8), from `estimatesmartfee`, `sendtoaddress` and `fundrawtransaction` alike, on a fresh node."
+
+[probe.paytxfee-refused]
+status = "answered"
+keys = ["wallet.paytxfee-refused"]
+finding = "Refused at the start: `Error: Error parsing command line arguments: Invalid parameter -paytxfee=0.0001`. `-txconfirmtarget` is not held against its range: 0 and 1009 start."
+
+[probe.walletnotify-nochange]
+status = "answered"
+keys = ["wallet.walletnotify-nochange"]
+finding = "One run when the payment comes into the mempool, one when it is mined, and one more for a rescan that changes nothing. A later block brings none."
+
+[probe.startup-resubmit-no-relay]
+status = "answered"
+keys = ["wallet.startup-resubmit-no-relay"]
+finding = "After a start with `-persistmempool=0` the wallet's unconfirmed payment is in the node's mempool again, and a peer that connects then has not heard of it 15 s later."
+
+[probe.reorg-event-order]
+status = "answered"
+keys = ["wallet.reorg-event-order"]
+finding = "In order: the transactions of the old blocks become inactive, the last block's first; then those of the new blocks are confirmed. The payment a new block conflicts with has no `AddToWallet` line of its own for that: it is at -3 confirmations afterwards."
+
+[probe.rescan-survives-hangup]
+status = "answered"
+keys = ["wallet.rescan-survives-hangup"]
+finding = "The scan runs to its end when the caller has gone, and `scanning` is false afterwards."
+
+[probe.sqlite-version]
+status = "answered"
+keys = ["wallet.sqlite-version"]
+finding = "`Using SQLite Version 3.50.4` in debug.log, which is the version depends pins."
+
+[probe.ext-signer]
+status = "answered"
+keys = ["wallet.sqlite-version"]
+finding = "`-help-debug` of the release lists `-signer=<cmd>`: external signers are compiled in."
+
+[probe.no-forward]
+status = "answered"
+tests = ["conformance/oracles/canaries.py::beside_the_node", "conformance/oracles/canaries.py::api_log"]
+finding = "With the wallet's own descriptors, keys and coins put through every call of WK-709 and WK-710, the node's API log holds none of those calls."
+
+[probe.node-api-log-clean]
+status = "answered"
+tests = ["conformance/oracles/canaries.py::api_log"]
+finding = "The node's API log of a run of the product, some 5,000 calls of 19 methods, holds no descriptor, no extended key, no private key and no address of the wallets. Scripts and public keys are only in the calls that publish a transaction or make a block for a script."

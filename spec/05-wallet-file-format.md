@@ -388,10 +388,12 @@ core:test/functional/wallet_backup.py:94-102).
   5. WF-174's check from a second process fails to lock, because we now hold the lock, so the check passes.
   6. Both programs write the same file.
 
-  Measured on Bitcoin Core 32.1 (`probe:lock-drop`, default wallet directory): with a wallet loaded, a second
+  Measured on Bitcoin Core 32.1 (`probe:lock-drop`): with a wallet loaded, a second
   process is refused (`database is locked`); after Core's own `listwalletdir`, the same second process obtains
   an EXCLUSIVE lock on that wallet, and still does after Core has written to it again and after a
-  `loadwallet` of the same name (which fails with -35). Core does not take the lock back. Throughout, the
+  `loadwallet` of the same name (which fails with -35). Core does not take the lock back. A `loadwallet` by the
+  absolute path of the same wallet, refused with -4, has the same effect, and so it is with a `-walletdir` outside
+  the datadir. Throughout, the
   journal file exists with a zeroed header. The rails that stand against this are the journal rule (WF-171 with the open
   marker of WF-172), the filesystem rule (WF-174) and the datadir lock where Core and we share a datadir (WF-150).
   None of them is sufficient alone; see the residual in WF-171.
@@ -406,7 +408,7 @@ core:test/functional/wallet_backup.py:94-102).
     61001-61005, 16808-16815, 64671).
   - The journal holds each page's content as it was before the transaction changed it
     (crate:libsqlite3-sys-0.39.1/sqlite3/sqlite3.c:58999-59001). After commit, those old page images stay in the file.
-  - Measured on Core 32.1 (probe:journal-life, `conformance/probes/STATUS.md:64`): `wallet.dat-journal` exists
+  - Measured on Core 32.1 (probe:journal-life, `conformance/probes/STATUS.md`): `wallet.dat-journal` exists
     while the wallet is loaded and is gone after a clean stop. This matches the file note "usually created at start
     and deleted on shutdown" (core:doc/files.md:98).
 - `synchronous`: Core leaves the SQLite default, which is FULL (2) unless built with `SQLITE_EXTRA_DURABLE`
@@ -865,7 +867,7 @@ Load (core:src/wallet/walletdb.cpp:1019-1088):
     (core:src/wallet/walletdb.cpp:1045-1047).
 
   Core 32.1 writes at least one variant for every tx, the canonical one included (core:src/wallet/walletdb.cpp:99-107;
-  probe:create-default, `conformance/probes/STATUS.md:36`). So for a file Core 32.1 wrote, a key/txid mismatch is
+  probe:create-default, `conformance/probes/STATUS.md`). So for a file Core 32.1 wrote, a key/txid mismatch is
   `CORRUPT`. `NEED_RESCAN` remains only for a `tx` record that has no variants, such as one written by an older release.
 - A transaction already present gives `Error: Corrupt transaction found. ...`, i.e. `CORRUPT`
   (core:src/wallet/walletdb.cpp:1041-1044; core:src/wallet/wallet.cpp:1203-1209).
@@ -999,7 +1001,7 @@ Verified by: probe:destdata, `wallet_avoidreuse.py`.
   test runs after the next height has already been computed (core:src/chain.cpp:33-40). So the first **eleven**
   steps are 1, giving twelve consecutive heights, and then the steps are 2, 4, 8 and so on.
   - Example: at height 106 the entries are 106-95, then 93, 89, 81, 65, 33 and 0, which is 18 hashes. This matches
-    the measured count (probe:locator, `conformance/probes/STATUS.md:71`).
+    the measured count (probe:locator, `conformance/probes/STATUS.md`).
 - The cross-chain check uses the last entry (core:src/wallet/wallet.cpp:3246).
 
 **WF-068** We MUST write `bestblock` as the empty locator and `bestblock_nomerkle` with `LocatorEntries` exactly,
@@ -1223,6 +1225,10 @@ These sit beside other failures:
 
 The `bitcoin-wallet` tool accepts `LOAD_OK`, `NONCRITICAL_ERROR` and `NEED_RESCAN` (core:src/wallet/wallettool.cpp:70-72).
 
+The audit of WF-170 finds these before the file is open. `loadwallet` and `restorewallet` still report them where Core
+does, after `Wallet loading failed. ` (core:src/wallet/wallet.cpp:296-301). A wallet without a `flags` record is
+`Wallet corrupted` to us; Core 32.1 ends instead (probe:unknown-flag).
+
 ### 7.3 What Core writes during a plain load and unload
 
 The input file has no hot journal, and no user action follows the load.
@@ -1244,8 +1250,8 @@ The input file has no hot journal, and no user action follows the load.
 | W13 | `bestblock*` every 144 blocks, or when a block touched a wallet tx | while loaded (wallet.cpp:1594-1596) | yes | n/a (the chain moved) |
 | W14 | settings.json | `load_on_startup` given | not the wallet file | n/a |
 
-Consequence: Core **always** issues SQL writes during a plain load and unload (W9, W12). The file's bytes can
-change even when no record does: the SQLite header's change counter is the first suspect, unverified (U-6).
+Consequence: Core **always** issues SQL writes during a plain load and unload (W9, W12). The file's bytes
+change even when no record does (probe:load-writes).
 
 | Id | Requirement | Verified by |
 |---|---|---|
@@ -1307,7 +1313,8 @@ checksum,<hex of SHA256d over every preceding line, newlines included>\n
 - The hex is lowercase `HexStr` of the raw stored blobs (core:src/wallet/dump.cpp:88-90).
 - The checksum is `HashWriter` (double SHA-256) over the exact line bytes (core:src/wallet/dump.cpp:46, 60, 71, 92,
   101; core:src/hash.h:120-128; core:src/serialize.h:260-261). It is printed in memory order.
-- The cursor query has no `ORDER BY` (core:src/wallet/sqlite.cpp:612). Record order is unspecified (U-4).
+- The cursor query has no `ORDER BY` (core:src/wallet/sqlite.cpp:612). Records come in the order of their rowids
+  (probe:dump-order).
 
 `createfromdump` (core:src/wallet/dump.cpp:122-291):
 
@@ -1350,7 +1357,7 @@ Its errors are tested in core:test/functional/tool_wallet.py:248-322.
 | Id | Requirement | Verified by |
 |---|---|---|
 | **WF-170** | Before the first write to any wallet whose record-set hash differs from our sidecar, or that has no sidecar: (1) copy `wallet.dat` alone, never the journal (WF-171 has already refused when one exists, except in its own-crash case); (2) open the copy and apply WF-173; (3) run every check in §4-§6 plus WF-060, WF-061, WF-063 and WF-101; (4) refuse on any failure. Only then open the original (WF-019). **Where the copy goes:** outside the wallet directory tree, under our own network datadir, in a directory of its own (`<network datadir>/rbw-wallet-copies/<SHA-256 of the canonical path of wallet.dat>/`, the parent and the per-wallet directory both mode 0700 — the digest is the same one the sidecar of WF-172 is named with). The file has mode 0600 and a name that is never `wallet.dat` (`<escaped wallet name>-<UTC time>.sqlite`). The reason: Core's `listwalletdir` lists any directory under the wallet directory that holds a `wallet.dat` (core:src/wallet/db.cpp:33-40). When the wallet directory is the network datadir itself, because `wallets/` does not exist (core:src/wallet/walletutil.cpp:24-30), the copy directory lies inside the walk; it is still never listed, because the walk lists only directories holding `wallet.dat`, and regular files only at depth 0 (core:src/wallet/db.cpp:33-57). **Reporting:** the copy MUST be reported with a log line giving its path when made, and its path in the wallet's status output. **Deletion:** the copy MUST be deleted once an `encryptwallet` or `walletpassphrasechange` of that wallet has committed, because an unencrypted or old-passphrase copy must not outlive it. The user MAY delete it at any time; nothing depends on it. Copies that pre-release builds made before 2026-12-08, flat in `<network datadir>/rbw-wallet-copies/`, are not moved or deleted: an operator removes them by hand. **Own crash:** in the own-crash case of WF-171, the copy is taken after SQLite's recovery, through the SQLite backup API on our own connection (WF-006), never by a plain file copy, and it is audited before any write | roundtrip with tampered copies |
-| **WF-171** | A `wallet.dat-journal` that exists **at all**, whatever its header, means another program has this wallet open, or one crashed. Core keeps the file for as long as it has the wallet loaded and removes it at a clean stop (probe:journal-life, `conformance/probes/STATUS.md:64`; §2.5). We MUST refuse the wallet and report why, unless one of two things holds. **(a)** The open marker of WF-172 names a previous opener that was us and whose process is gone. We then proceed, and SQLite's playback of a hot journal at our first read is the recovery of our own crash. **(b)** The operator passed `-rbwforcejournal=<wallet name>` after confirming that no Core or other program has the wallet open. In every other case we MUST NOT let SQLite read the original. Why it matters: if Core's lock has been dropped (§2.5) while Core is mid-transaction, the journal looks hot to us, because it exists, no lock is visible and its first byte is not 0 (crate:libsqlite3-sys-0.39.1/sqlite3/sqlite3.c:64124-64134). Our first read would then roll back Core's transaction (crate:libsqlite3-sys-0.39.1/sqlite3/sqlite3.c:64303, 64377). **Residual:** SQLite creates the journal only at the first page write of a transaction (crate:libsqlite3-sys-0.39.1/sqlite3/sqlite3.c:65086-65097), so a wallet Core has loaded and not written to since has no journal. Every load writes when the wallet has at least one active descriptor (W9: core:src/wallet/wallet.cpp:2630-2638, 3219; core:src/wallet/scriptpubkeyman.cpp:1100-1107, 1161-1162). The wallets that can sit loaded in Core with no journal are therefore: those with no active descriptor, such as a blank wallet (which holds only flags, version and the best-block records: probe:create-default, `conformance/probes/STATUS.md:36`) or one holding only inactive imported descriptors; and those whose top-up returns before writing the descriptor because expansion needs private keys it does not have (core:src/wallet/scriptpubkeyman.cpp:1137-1138). Both also require that no rescan ran (core:src/wallet/wallet.cpp:3281) and that no tx or block write happened (W8, W10, W11, W13). For those, this rule does not fire, and WF-174 and WF-150 are all that is left (`06-security.md` SE-083). **A journal with nothing to play back** (a crash after a commit: its header is zeroed) is not touched by SQLite when it is opened, and SQLite removes a journal only when it has used it itself. At the close of a wallet that was recovered, we therefore write the header's `user_version` as it is when the journal is still there, so that SQLite takes the journal over and removes it. A wallet that was only read is not written to: its journal and its sidecar stay as they were | probe:kill9, probe:journal-life, probe:lock-drop |
+| **WF-171** | A `wallet.dat-journal` that exists **at all**, whatever its header, means another program has this wallet open, or one crashed. Core keeps the file for as long as it has the wallet loaded and removes it at a clean stop (probe:journal-life, `conformance/probes/STATUS.md`; §2.5). We MUST refuse the wallet and report why, unless one of two things holds. **(a)** The open marker of WF-172 names a previous opener that was us and whose process is gone. We then proceed, and SQLite's playback of a hot journal at our first read is the recovery of our own crash. **(b)** The operator passed `-rbwforcejournal=<wallet name>` after confirming that no Core or other program has the wallet open. In every other case we MUST NOT let SQLite read the original. Why it matters: if Core's lock has been dropped (§2.5) while Core is mid-transaction, the journal looks hot to us, because it exists, no lock is visible and its first byte is not 0 (crate:libsqlite3-sys-0.39.1/sqlite3/sqlite3.c:64124-64134). Our first read would then roll back Core's transaction (crate:libsqlite3-sys-0.39.1/sqlite3/sqlite3.c:64303, 64377). **Residual:** SQLite creates the journal only at the first page write of a transaction (crate:libsqlite3-sys-0.39.1/sqlite3/sqlite3.c:65086-65097), so a wallet Core has loaded and not written to since has no journal. Every load writes when the wallet has at least one active descriptor (W9: core:src/wallet/wallet.cpp:2630-2638, 3219; core:src/wallet/scriptpubkeyman.cpp:1100-1107, 1161-1162). The wallets that can sit loaded in Core with no journal are therefore: those with no active descriptor, such as a blank wallet (which holds only flags, version and the best-block records: probe:create-default, `conformance/probes/STATUS.md`) or one holding only inactive imported descriptors; and those whose top-up returns before writing the descriptor because expansion needs private keys it does not have (core:src/wallet/scriptpubkeyman.cpp:1137-1138). Both also require that no rescan ran (core:src/wallet/wallet.cpp:3281) and that no tx or block write happened (W8, W10, W11, W13). For those, this rule does not fire, and WF-174 and WF-150 are all that is left (`06-security.md` SE-083). **A journal with nothing to play back** (a crash after a commit: its header is zeroed) is not touched by SQLite when it is opened, and SQLite removes a journal only when it has used it itself. At the close of a wallet that was recovered, we therefore write the header's `user_version` as it is when the journal is still there, so that SQLite takes the journal over and removes it. A wallet that was only read is not written to: its journal and its sidecar stay as they were | probe:kill9, probe:journal-life, probe:lock-drop |
 | **WF-172** | Keep the sidecar `<network datadir>/rbw-wallet-state/<SHA-256 of the canonical path of wallet.dat>/state` (names fixed here; both directories 0700, the file 0600), with two parts. Nothing of ours is ever left in the wallet directory. A wallet whose directory was moved, or that another datadir of ours used, has no sidecar, which is the case of another writer (WF-170, WF-171). **Record-set hash:** the SHA-256 of the sorted dump record lines at our last clean close, and our version. A hash that does not match is no proof of tampering, only of another writer; it triggers WF-170. **Open marker:** our pid, the process start time, the boot id, the hostname, the wallet path and the inode of `wallet.dat`. It is written before `sqlite3_open_v2` on the original and cleared at a clean close. Every write uses a temp file, fsync and rename. On open with a journal present (WF-171), the marker shows our own crash only when: the hostname matches; the boot id matches and no process with that pid and start time exists, or the boot id differs; the path matches; and the inode is the one `wallet.dat` has now, since the sidecar outlives a wallet directory that was removed or replaced. A wallet that is made has no inode until it is made: the marker is written a second time then. A different hostname means the directory is shared with another host, and is refused. A program that writes no record (`dump`) MAY skip WF-170; its close then keeps the hash that was there. An open that is refused puts the sidecar back as it was. **Size:** the sidecar MUST stay under 4096 bytes. When the wallet directory is the network datadir itself, Core's walk enters our directories and lists none of them: they hold no `wallet.dat` (core:src/wallet/db.cpp:33-57) | probe:load-writes, probe:kill9 |
 | **WF-173** | Hostile-file check on `restorewallet`, on loading any wallet we did not create, and on `createfromdump` input. The file MUST pass all of these, or is refused: `sqlite_master` holds exactly `table main` with Core's SQL text and its automatic index `sqlite_autoindex_main_1`, nothing else (no triggers, views, other tables or indexes); header bytes 18/19 = `01 01`; `application_id` and `user_version` as in §2.4; the open settings of WF-029; `integrity_check` = ok; every key and value has storage class BLOB | probe:restore-hostile |
 | **WF-174** | **Filesystem rule.** Before the raw header read of WF-019, `statfs` the wallet directory and refuse a network or FUSE filesystem unless the operator opts in with `-rbwallownetfs`. The refused `f_type` values are NFS `0x6969`, SMB `0x517B`, CIFS `0xFF534D42`, SMB2 `0xFE534D42`, 9p `0x01021997`, FUSE `0x65735546` (virtiofs included), AFS `0x5346414F` and Ceph `0x00c36400` (sys:/usr/include/linux/magic.h:7, 9, 39, 51, 66-68, 79). The reason: on NFS mounted with `local_lock=all` or `nolock`, and on other network filesystems, the same-host test below passes while another host can lock too. **Self-test.** After taking the exclusive lock, check that a second process cannot `BEGIN EXCLUSIVE` on the file. If it can, the filesystem does not enforce the lock: refuse to open. The test is run by a helper that the launcher starts, since the launcher is the only process that runs programs (`06-security.md` SE-011, SE-012; `rbw-walletd` has no `execve` under seccomp, `06-security.md:135`). It cannot be a fork of `rbw-walletd`, which is threaded (`03-wallet-engine.md` WE-003) and may not exec. It cannot run in-process either: a second in-process connection is answered by SQLite's per-inode table without asking the filesystem (crate:libsqlite3-sys-0.39.1/sqlite3/sqlite3.c:41870-41886), so it proves nothing, and it opens a second descriptor, which WF-177 forbids. **Limits.** The self-test proves only that this filesystem enforces locks. It does not prove that Core is not writing: if Core has lost its lock (§2.5), the test passes because we hold the lock. **Conformance runs.** Kata guests see their shared directories as virtiofs, so conformance runs there need `-rbwallownetfs` or a local disk (U-17) | probe:lock-selftest |
@@ -1481,41 +1488,39 @@ Common setup for every probe:
 
 ## Unverified
 
-- **U-1** Which SQLite version and compile options the 32.1 release binaries use. depends pins 3.50.4
-  (core:depends/packages/sqlite.mk:2), but release builds were not inspected. Resolved by probe:sqlite-version.
+- **U-1** Closed. The 32.1 release says `Using SQLite Version 3.50.4`, the version depends pins
+  (probe:sqlite-version). Its compile options were not read.
 - **U-2** Closed. probe:journal-life measured on Core 32.1 that the journal exists while the wallet is loaded and is
-  gone after a clean stop (`conformance/probes/STATUS.md:64`). `unloadwallet` without a stop reaches the same
+  gone after a clean stop (`conformance/probes/STATUS.md`). `unloadwallet` without a stop reaches the same
   `sqlite3_close` (core:src/wallet/sqlite.cpp:383-390) but was not reported separately; probe:encrypt-journal
   records it.
-- **U-3** Whether Core's `IsSQLiteFile` (`ifstream` open and close) drops the SQLite lock of a wallet Core has
-  loaded in the same process. This is inferred from SQLite's comment, not observed. Resolved by probe:lock-drop.
-- **U-4** Dump record order. There is no `ORDER BY`; the rowid scan order is inferred, not read. Resolved by
-  probe:dump-order.
-- **U-5** Whether `sqlite3_backup` preserves `application_id`, `user_version` and page size in the destination.
-  Resolved by probe:backup.
-- **U-6** Whether a write that leaves a row's bytes unchanged changes the file's bytes (header change counter,
-  page rewrites). Resolved by probe:load-writes.
+- **U-3** Closed. It does: after `listwalletdir` another process gets the exclusive lock of a wallet Core has
+  loaded, and Core does not take it back (§2.5; probe:lock-drop).
+- **U-4** Closed. `bitcoin-wallet dump` writes records in the order of their rowids, not of their keys; `VACUUM`
+  keeps that order (probe:dump-order).
+- **U-5** Closed. It preserves all three (probe:backup).
+- **U-6** Closed. It does: a load writes rows again with the bytes they had, and the file's bytes change
+  (probe:load-writes).
 - **U-7** The exact descriptor strings and checksums Core stores for each default type, and the id recomputation
   procedure in probe:desc-id. Resolved by probe:create-default and probe:desc-id.
-- **U-8** Whether external-signer support is compiled into the release binaries. Resolved by probe:ext-signer.
+- **U-8** Closed. It is: `-help-debug` lists `-signer` (probe:ext-signer).
 - **U-9** The absence of an `upgradewallet` RPC and of any wallet-directory lock. Both rest on searches of
   `core:src/wallet/` returning nothing, not on a positive reading.
 - **U-10** How releases before 32.x treat `wtxvariant` records and `unused()` descriptors. No older source was read.
   Resolved by `wallet_backwards_compatibility.py`, with our files substituted.
-- **U-11** Whether `-USQLITE_ENABLE_LOAD_EXTENSION -DSQLITE_OMIT_LOAD_EXTENSION` (through `LIBSQLITE3_FLAGS`)
-  builds with rusqlite's FFI and removes the API. Resolved by probe:own-build.
+- **U-11** Closed. It builds, and `load_extension()` is gone (probe:own-build).
 - **U-12** The SQLite default VFS on Linux is assumed to be `unix` (POSIX locks); registration order was not read
   (crate:libsqlite3-sys-0.39.1/sqlite3/sqlite3.c:49158-49197 lists the candidates).
 - **U-13** The whitespace of `settings.json` from UniValue's pretty printer; only the call was read. Resolved by
   probe:settings-shape.
-- **U-14** Core's behaviour when `main` exists with a different column layout. This is inferred to fail at statement
-  preparation; not tested. Resolved by probe:restore-hostile.
+- **U-14** Closed. It fails at the preparation of the statements: -4 `SQLiteDatabase: Failed to setup SQL
+  statements: SQL logic error`. A file without `main` is loaded, though, as an empty wallet
+  (probe:restore-hostile).
 - **U-15** That an absolute wallet name stays absolute rests on `std::filesystem` `operator/`, not on Core source.
   Covered by `wallet_multiwallet.py` (core:test/functional/wallet_multiwallet.py:453-460).
 - **U-16** The open marker's liveness test (WF-172) uses Linux interfaces: the process start time and the boot id.
   They were not read in any source here, and other platforms need their own equivalent.
-- **U-17** That Kata guests see their shared directories as virtiofs, and that virtiofs reports `FUSE_SUPER_MAGIC`
-  to `statfs`, come from the brief, not from source read here. Resolved by probe:lock-selftest.
+- **U-17** Closed. They are virtiofs, and `statfs` says 0x65735546, FUSE_SUPER_MAGIC (probe:lock-selftest).
 - **U-18** Closed: `-rbwforcejournal` (WF-171) and `-rbwallownetfs` (WF-174) are in `07-launcher.md` §2.4.
-- **U-19** Whether SQLite releases the journal's old page images at `sqlite3_close` by deleting the file, rather than
-  leaving a zeroed-header file behind when closing after `VACUUM`. Resolved by probe:encrypt-journal.
+- **U-19** Closed. After `encryptwallet` the journal is there, with the old page images, until `unloadwallet`, which
+  deletes it (probe:encrypt-journal).

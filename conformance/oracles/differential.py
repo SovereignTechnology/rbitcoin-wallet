@@ -13,7 +13,12 @@ CF-032 Signing: both sides sign Core's funded transaction or PSBT, so a differen
        signing. Legacy, P2SH-SegWit, SegWit and Taproot inputs are signed, with the default sighash and with
        ALL|ANYONECANPAY. Core grinds ECDSA signatures to low R and signs Schnorr with zero auxiliary randomness
        (core:src/script/sign.cpp:112-113), so equal keys must give equal bytes.
-CF-034 For the imported descriptors only: `getdescriptorinfo` and `deriveaddresses` answer alike.
+CF-030 Fee bumps: `psbtbumpfee` and `bumpfee` of these spends. Core leaves three things to chance there: the
+       locktime, the place of the change and the order of the inputs it adds. The clock goes on nine hours first, after
+       which Core sets no locktime against fee sniping (core:src/wallet/spend.cpp:980-993); `psbtbumpfee` commits
+       nothing, so each side is asked until the change is the last output; and there is one coin that can be added.
+CF-034 For the imported descriptors only: `getdescriptorinfo` and `deriveaddresses` answer alike. The whole grammar is
+       descriptors.py's.
 CF-030/031 Normalisation: none beyond CF-031's closed list. Core's functional tests require `importdescriptors` to
        carry no warning for a private descriptor, so neither side has one and the results compare whole.
 CF-040 Dump equality: after the same operations, `bitcoin-wallet dump` of the two wallets is equal record for
@@ -107,6 +112,98 @@ class DifferentialTest(WalletFilesTest):
         self.compare(f"CF-030/032 {name}", ours, core)
         return core.get("hex") if core.get("complete") else None
 
+    # -- the fee bumps ----------------------------------------------------------------------------------------------
+
+    def outputs_of(self, psbt):
+        """The scripts of a PSBT's outputs, of either version, in their order."""
+        decoded = self.nodes[1].decodepsbt(psbt)
+        if "tx" in decoded:
+            return [out["scriptPubKey"]["hex"] for out in decoded["tx"]["vout"]]
+        return [out["script"]["hex"] for out in decoded["outputs"]]
+
+    def bump_psbt(self, name, txid, options, change):
+        """psbtbumpfee on both sides, each asked until the output to the script `change` is the last one, then both sign
+        Core's PSBT."""
+        answers = []
+        for wallet in self.wallets:
+            for _ in range(64):
+                try:
+                    answer = wallet.psbtbumpfee(txid, options)
+                except JSONRPCException as e:
+                    answer = {"error": {"code": e.error["code"], "message": e.error["message"]}}
+                    break
+                if self.outputs_of(answer["psbt"])[-1] == change:
+                    break
+            else:
+                answer = {"error": "the change was never the last output"}
+            answers.append(answer)
+        ours, core = answers
+        self.compare(f"CF-030 {name} psbtbumpfee", ours, core)
+        self.check(f"CF-030 {name} is a bump", [] if "psbt" in core else ["Core made none"])
+        if "psbt" in core:
+            ours, core = self.both(lambda w: w.walletprocesspsbt(core["psbt"]))
+            self.compare(f"CF-032 {name} walletprocesspsbt", ours, core)
+
+    def bump_with_a_coin(self, name, txid, options):
+        """A bump that has to add a coin and with it a new change output. Asked once, since each time takes an address:
+        the PSBTs are compared with their outputs in the order of the scripts."""
+        answers = []
+        for answer in self.both(lambda w: w.psbtbumpfee(txid, options)):
+            if "psbt" in answer:
+                decoded = self.nodes[1].decodepsbt(answer.pop("psbt"))
+                decoded["outputs"].sort(key=lambda out: out["script"]["hex"])
+                answer["decoded"] = decoded
+            answers.append(answer)
+        self.compare(f"CF-030 {name} psbtbumpfee", *answers)
+        inputs = len(answers[1].get("decoded", {}).get("inputs", []))
+        self.check(f"CF-030 {name} adds a coin", [] if inputs == 2 else [f"Core's has {inputs} inputs"])
+
+    def refused_bump(self, name, txid, options):
+        """A bump neither side makes."""
+        ours, core = self.both(lambda w: w.psbtbumpfee(txid, options))
+        self.compare(f"CF-030 refused bump, {name}", ours, core)
+        self.check(f"CF-030 refused bump, {name}: Core refuses", [] if "error" in core else ["it does not"])
+
+    def bumps(self, spends, to_change):
+        """`spends`: the spends in the mempool; `to_change`: the number, from 1, of the one that pays only a change
+        address."""
+        decode = self.nodes[1].decoderawtransaction
+        tx = {n: decode(spend) for n, spend in enumerate(spends, 1) if spend}
+        script = {n: [out["scriptPubKey"] for out in t["vout"]] for n, t in tx.items()}
+        self.bump_psbt("B1 legacy in", tx[1]["txid"], {"fee_rate": 30}, script[1][1]["hex"])
+        self.bump_psbt("B2 an input of each type, no fee rate given", tx[5]["txid"], {}, script[5][2]["hex"])
+        self.bump_psbt("B3 other outputs", tx[3]["txid"],
+                       {"fee_rate": 25, "outputs": [{script[1][0]["address"]: Decimal("0.2")},
+                                                    {script[3][1]["address"]: Decimal("0.3")}]}, script[3][1]["hex"])
+        self.bump_psbt("B4 the payment named as the change", tx[1]["txid"],
+                       {"fee_rate": 22, "original_change_index": 0}, script[1][0]["hex"])
+        self.bump_psbt("B5 not replaceable, PSBT version 0", tx[2]["txid"],
+                       {"fee_rate": 15, "replaceable": False, "psbt_version": 0}, script[2][0]["hex"])
+        self.bump_with_a_coin("B6 no change to take the fee from", tx[4]["txid"], {"fee_rate": 40})
+
+        self.refused_bump("a fee rate below the old one", tx[1]["txid"], {"fee_rate": 2})
+        self.refused_bump("a fee above -maxtxfee", tx[1]["txid"], {"fee_rate": 90000})
+        self.refused_bump("a fee rate and a target", tx[1]["txid"], {"fee_rate": 30, "conf_target": 2})
+        self.refused_bump("outputs and a change index", tx[1]["txid"],
+                          {"original_change_index": 0, "outputs": [{script[1][0]["address"]: Decimal("0.2")}]})
+        self.refused_bump("a change index past the end", tx[1]["txid"], {"original_change_index": 9})
+        self.refused_bump("no outputs", tx[1]["txid"], {"outputs": []})
+        self.refused_bump("a PSBT version that is none", tx[1]["txid"], {"psbt_version": 1})
+        self.refused_bump("a transaction the wallet has not", "11" * 32, {"fee_rate": 30})
+
+        # A payment to a change address alone has nothing left to chance: the fee comes out of the one output. So the
+        # two sides can commit it, and make the same transaction.
+        txid = tx[to_change]["txid"]
+        for name, options in (("B7 bumpfee", {"fee_rate": 40}), ("B8 bumpfee of the bump", {})):
+            ours, core = self.both(lambda w: w.bumpfee(txid, options))
+            self.compare(f"CF-030/032 {name}", ours, core)
+            if "txid" not in core:
+                self.check(f"CF-030 {name} is a bump", ["Core made none"])
+                return
+            self.refused_bump(f"what {name} replaced", txid, {"fee_rate": 90})
+            txid = core["txid"]
+        self.settle()
+
     def dump_differences(self, ours, core):
         """CF-040: the records only one side has, or that differ in bytes, counted by record type."""
         mine, theirs = dict(ours), dict(core)
@@ -169,11 +266,17 @@ class DifferentialTest(WalletFilesTest):
                     problems.append(f"{kind} {i}: the addresses differ")
                 addresses[(kind, i)] = core
                 issued.append(core)
-        change = self.both(lambda w: w.getrawchangeaddress("bech32"))
-        if change[0] != change[1]:
-            problems.append("getrawchangeaddress: the addresses differ")
-        issued.append(change[1])
-        self.check(f"CF-030 the {len(issued)} addresses issued", problems)
+        # Two change addresses with a coin each, for the spend to a change address (S9) and for the bump that adds a
+        # coin (B6), and one without, which S9 pays.
+        change = []
+        for kind in ("bech32", "bech32", "bech32m"):
+            ours, core = self.both(lambda w: w.getrawchangeaddress(kind))
+            if ours != core:
+                problems.append(f"getrawchangeaddress {kind}: the addresses differ")
+            change.append(core)
+        unpaid = change.pop()
+        issued += change
+        self.check(f"CF-030 the {len(issued) + 1} addresses issued", problems)
         miner.sendmany("", {address: Decimal("1") + Decimal(n) / 100 for n, address in enumerate(issued)})
         self.generate(core_node, 1)
         self.settle()
@@ -222,6 +325,11 @@ class DifferentialTest(WalletFilesTest):
                 "inputs": [coin[("bech32m", 2)]], "add_inputs": False, "change_position": 0, "fee_rate": 9,
                 "locktime": self.locktime, "add_to_wallet": False})))
 
+        spends.append(self.signed(
+            "S9 sendall to a change address",
+            lambda w: w.sendall(recipients=[unpaid], options={
+                "inputs": [coins[change[0]]], "fee_rate": 3, "locktime": self.locktime, "add_to_wallet": False})))
+
         # Core's signed transactions go out, so both wallets go on from the same state even where a step above
         # differed. Each goes to both nodes, first to ours or to Core's in turn: with the clock fixed the nodes
         # relayed none of them in 240 s (run of 2026-12-07), and a relayed copy would arrive at another time.
@@ -232,12 +340,23 @@ class DifferentialTest(WalletFilesTest):
             for node in (self.nodes if n % 2 == 0 else self.nodes[::-1]):
                 node.sendrawtransaction(spend)
         self.settle()
+        issued.append(unpaid)
         self.compare("CF-030 read-out, spends in the mempool", self.read_out(self.wallets[0], issued),
                      self.read_out(self.wallets[1], issued))
+
+        for node in self.nodes:
+            node.setmocktime(clock + 9 * 60 * 60)
+        if None not in spends:
+            self.bumps(spends, to_change=len(spends))
+            self.compare("CF-030 read-out, a spend bumped twice", self.read_out(self.wallets[0], issued),
+                         self.read_out(self.wallets[1], issued))
         self.generate(core_node, 1)
         self.settle()
         self.compare("CF-030 read-out, spends mined", self.read_out(self.wallets[0], issued),
                      self.read_out(self.wallets[1], issued))
+        if spends[0]:
+            self.refused_bump("a transaction that is mined", core_node.decoderawtransaction(spends[0])["txid"],
+                              {"fee_rate": 90})
 
         # CF-040: the two files, record for record.
         for node in self.nodes:

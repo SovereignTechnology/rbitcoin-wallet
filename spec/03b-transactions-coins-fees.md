@@ -805,17 +805,16 @@ block-confirmed transaction is issued after the wallet has processed that block.
 |---|---|---|
 | `probe:getbalances-shape` | Field set of `getbalances` on a fresh wallet, with and without `avoid_reuse` | `mine.{trusted, untrusted_pending, immature, nonmempool}`, `used` only with `avoid_reuse`, `lastprocessedblock`; no `watchonly` |
 | `probe:deprecatedrpc-bip125` | Is `bip125-replaceable` absent from `gettransaction` without the flag and present with it? | absent / present |
-| `probe:max-conf-target` | Error text of `estimatesmartfee 1009` and of `sendtoaddress` with `conf_target=1009` on a fresh regtest node | "Invalid conf_target, must be between 1 and N"; N not read from source |
+| `probe:max-conf-target` | Error text of `estimatesmartfee 1009` and of `sendtoaddress` with `conf_target=1009` on a fresh regtest node | "Invalid conf_target, must be between 1 and N"; N not read from source. Found: 1008 |
 | `probe:psbt-v2-default` | Global version of a PSBT from `walletcreatefundedpsbt` and `send` with `psbt: true` | 2 |
 | `probe:walletnotify-nochange` | Number of `-walletnotify` runs for one wallet tx seen in the mempool, then mined, then the same block re-announced by a no-op rescan | one per `AddToWallet`, including no-change |
 | `probe:startup-resubmit-no-relay` | After restart with `-persistmempool=0`, is a wallet tx back in the node mempool, and is it sent to a connected peer before the resend timer? | in mempool; not relayed |
-| `probe:paytxfee-refused` | Start with `-paytxfee=0.0001`: refused, ignored, or warned? | not determined from source |
+| `probe:paytxfee-refused` | Start with `-paytxfee=0.0001`: refused, ignored, or warned? | not determined from source. Found: refused |
 
 ## Unverified
 
-- Core's value of `maximumFeeEstimationTargetBlocks()` on a fresh node (WT-503). The source returns the larger of
-  the two estimators' maxima; the number was not read from source.
-- Whether `-paytxfee` is refused or only warned at 32.1 startup (WT-506).
+- (Closed: `maximumFeeEstimationTargetBlocks()` is 1008 on a fresh node, `probe:max-conf-target`, and `-paytxfee` is
+  refused at the start, `probe:paytxfee-refused`.)
 - Field order of `WalletTxToJSON` for every combination of optional fields; WT-301 states the code path, the order is
   left to `differential`.
 - Whether rbitcoin's `getmempoolentry.descendantcount` counts the entry itself; WT-601 uses

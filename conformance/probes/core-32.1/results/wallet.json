@@ -1,0 +1,1200 @@
+{
+ "pin": {
+  "sha256": "61545c17c3120fb7412f896d248b11993af04ec8817aad3649c55b2afb044963",
+  "url": "https://bitcoincore.org/bin/bitcoin-core-32.1/bitcoin-32.1-x86_64-linux-gnu.tar.gz",
+  "version": "32.1"
+ },
+ "probes": {
+  "apostrophe-mixed": {
+   "again with a narrower range": {
+    "error": "{'code': -4, 'message': \"Could not add descriptor 'wpkh([<fpr>/84'/1h/0']<key>/0'/1h/2'/*h)#<sum>': new range must include current range = [0,149]\"}",
+    "listed": [
+     "wpkh([<fpr>/84h/1h/0h]<key>/0h/1h/2h/*h)#<sum>"
+    ],
+    "private": [
+     "wpkh([<fpr>/84'/1'/0']<key>/0'/1'/2'/*')#<sum>"
+    ],
+    "ranges": [
+     [
+      0,
+      149
+     ]
+    ],
+    "success": false,
+    "warnings": null
+   },
+   "again with h and a wider range": {
+    "error": "None",
+    "listed": [
+     "wpkh([<fpr>/84h/1h/0h]<key>/0h/1h/2h/*h)#<sum>"
+    ],
+    "private": [
+     "wpkh([<fpr>/84'/1'/0']<key>/0'/1'/2'/*')#<sum>"
+    ],
+    "ranges": [
+     [
+      0,
+      149
+     ]
+    ],
+    "success": true,
+    "warnings": null
+   },
+   "getdescriptorinfo": "wpkh([<fpr>/84'/1'/0']<key>/0'/1'/2'/*')#<sum>",
+   "imported mixed": {
+    "error": "None",
+    "listed": [
+     "wpkh([<fpr>/84h/1h/0h]<key>/0h/1h/2h/*h)#<sum>"
+    ],
+    "private": [
+     "wpkh([<fpr>/84'/1'/0']<key>/0'/1'/2'/*')#<sum>"
+    ],
+    "ranges": [
+     [
+      0,
+      99
+     ]
+    ],
+    "success": true,
+    "warnings": null
+   },
+   "stored": [
+    "wpkh([<fpr>/84'/1'/0']<key>/0'/1'/2'/*')#<sum>"
+   ]
+  },
+  "backup": {
+   "application_id": -88099366,
+   "integrity_check": "ok",
+   "into a folder": {
+    "code": -4,
+    "text": "Error: Wallet backup failed!"
+   },
+   "into its own folder by name": {
+    "code": -4,
+    "text": "Error: Wallet backup failed!"
+   },
+   "journal_mode": "delete",
+   "mode": "0o600",
+   "onto a file that is no database": {
+    "code": -4,
+    "text": "Error: Wallet backup failed!"
+   },
+   "onto an empty file": null,
+   "onto an older backup": null,
+   "onto itself": {
+    "code": -4,
+    "text": "Error: Wallet backup failed!"
+   },
+   "page_size": 4096,
+   "records differ": [],
+   "the name in the folder": [],
+   "user_version": 0,
+   "where no folder is": {
+    "code": -4,
+    "text": "Error: Wallet backup failed!"
+   }
+  },
+  "checksum-charset": {
+   "deriveaddresses, a character no checksum has": {
+    "code": -5,
+    "text": "Provided checksum 'gn28ywmb' does not match computed checksum 'gn28ywm7'"
+   },
+   "deriveaddresses, a character that has none": {
+    "code": -5,
+    "text": "Missing checksum"
+   },
+   "deriveaddresses, a tab": {
+    "code": -5,
+    "text": "Missing checksum"
+   },
+   "deriveaddresses, empty": {
+    "code": -5,
+    "text": "Expected 8 character checksum, not 0 characters"
+   },
+   "deriveaddresses, long": {
+    "code": -5,
+    "text": "Expected 8 character checksum, not 9 characters"
+   },
+   "deriveaddresses, none": {
+    "code": -5,
+    "text": "Missing checksum"
+   },
+   "deriveaddresses, short": {
+    "code": -5,
+    "text": "Expected 8 character checksum, not 7 characters"
+   },
+   "deriveaddresses, two": {
+    "code": -5,
+    "text": "Multiple '#' symbols"
+   },
+   "deriveaddresses, wrong": {
+    "code": -5,
+    "text": "Provided checksum 'qqqqqqqq' does not match computed checksum 'gn28ywm7'"
+   },
+   "getdescriptorinfo, a character no checksum has": {
+    "code": -5,
+    "text": "Provided checksum 'gn28ywmb' does not match computed checksum 'gn28ywm7'"
+   },
+   "getdescriptorinfo, a character that has none": {
+    "code": -5,
+    "text": "Invalid characters in payload"
+   },
+   "getdescriptorinfo, a tab": {
+    "code": -5,
+    "text": "Invalid characters in payload"
+   },
+   "getdescriptorinfo, empty": {
+    "code": -5,
+    "text": "Expected 8 character checksum, not 0 characters"
+   },
+   "getdescriptorinfo, long": {
+    "code": -5,
+    "text": "Expected 8 character checksum, not 9 characters"
+   },
+   "getdescriptorinfo, none": null,
+   "getdescriptorinfo, short": {
+    "code": -5,
+    "text": "Expected 8 character checksum, not 7 characters"
+   },
+   "getdescriptorinfo, two": {
+    "code": -5,
+    "text": "Multiple '#' symbols"
+   },
+   "getdescriptorinfo, wrong": {
+    "code": -5,
+    "text": "Provided checksum 'qqqqqqqq' does not match computed checksum 'gn28ywm7'"
+   }
+  },
+  "dump-order": {
+   "after_VACUUM_the_same": true,
+   "by_key": false,
+   "by_rowid": true,
+   "twice_the_same": true
+  },
+  "encrypt-journal": {
+   "in_the_file_after_unload": false,
+   "in_the_file_while_loaded": false,
+   "in_the_journal_while_loaded": true,
+   "journal_after_unload": false
+  },
+  "encryption": {
+   "active_ones_are_new": true,
+   "change": {
+    "key_written_anew": true,
+    "salt_kept": true
+   },
+   "changed": {
+    "active": {
+     "activeexternalspk": 4,
+     "activeinternalspk": 4
+    },
+    "crypted_keys": 16,
+    "descriptors": 16,
+    "free_pages": 0,
+    "mkeys": 1,
+    "plain_keys": 0
+   },
+   "encrypted": {
+    "active": {
+     "activeexternalspk": 4,
+     "activeinternalspk": 4
+    },
+    "crypted_keys": 16,
+    "descriptors": 16,
+    "free_pages": 0,
+    "mkeys": 1,
+    "plain_keys": 0
+   },
+   "made": {
+    "active": {
+     "activeexternalspk": 4,
+     "activeinternalspk": 4
+    },
+    "crypted_keys": 0,
+    "descriptors": 8,
+    "free_pages": 0,
+    "mkeys": 0,
+    "plain_keys": 8
+   },
+   "mkey": {
+    "key_bytes": 48,
+    "method": 0,
+    "rounds_at_least_25000": true,
+    "salt_bytes": 8
+   }
+  },
+  "getdescriptorinfo-checksum": {
+   "spelled with '": {
+    "a_private_key_is_shown": false,
+    "checksum_of_the_input": true,
+    "checksum_of_what_it_shows": false,
+    "flags": [
+     true,
+     true,
+     true
+    ],
+    "shown": "wpkh(<key>/1'/2/*)#<sum>"
+   },
+   "spelled with h": {
+    "a_private_key_is_shown": false,
+    "checksum_of_the_input": true,
+    "checksum_of_what_it_shows": false,
+    "flags": [
+     true,
+     true,
+     true
+    ],
+    "shown": "wpkh(<key>/1h/2/*)#<sum>"
+   }
+  },
+  "import-order": {
+   "1 no desc": {
+    "error": {
+     "code": -8,
+     "text": "Descriptor not found."
+    },
+    "success": false
+   },
+   "10 label and internal": {
+    "error": {
+     "code": -8,
+     "text": "Internal addresses should not have a label"
+    },
+    "success": false
+   },
+   "11 active combo": {
+    "error": {
+     "code": -4,
+     "text": "Combo descriptors cannot be set to active"
+    },
+    "success": false
+   },
+   "12 private into watch-only": {
+    "error": {
+     "code": -4,
+     "text": "Cannot import private keys to a wallet with private keys disabled"
+    },
+    "success": false
+   },
+   "13 hardened without the key": {
+    "error": {
+     "code": -4,
+     "text": "Cannot expand descriptor. Probably because of hardened derivations without private keys provided"
+    },
+    "success": false
+   },
+   "14 public into a wallet with keys": {
+    "error": {
+     "code": -4,
+     "text": "Cannot import descriptor without private keys to a wallet with private keys enabled"
+    },
+    "success": false
+   },
+   "14a some keys": {
+    "success": true,
+    "warnings": [
+     "Not all private keys provided. Some wallet functionality may return unexpected errors"
+    ]
+   },
+   "14a some keys, two": {
+    "success": true,
+    "warnings": [
+     "Not all private keys provided. Some wallet functionality may return unexpected errors"
+    ]
+   },
+   "15 unused into watch-only": {
+    "error": {
+     "code": -4,
+     "text": "Cannot import unused() to wallet without private keys enabled"
+    },
+    "success": false
+   },
+   "16 unused twice": [
+    {
+     "error": {
+      "code": -4,
+      "text": "Cannot import an unused() descriptor when its private key is already in the wallet"
+     },
+     "success": false
+    },
+    {
+     "error": {
+      "code": -4,
+      "text": "Cannot import an unused() descriptor when its private key is already in the wallet"
+     },
+     "success": false
+    }
+   ],
+   "18 active raw": {
+    "success": true,
+    "warnings": [
+     "Unknown output type, cannot set descriptor to active."
+    ]
+   },
+   "18 active without an address type": {
+    "success": true
+   },
+   "2 label *": {
+    "error": {
+     "code": -11,
+     "text": "Invalid label name"
+    },
+    "success": false
+   },
+   "3 garbage": {
+    "error": {
+     "code": -5,
+     "text": "Missing checksum"
+    },
+    "success": false
+   },
+   "3 no checksum": {
+    "error": {
+     "code": -5,
+     "text": "Missing checksum"
+    },
+    "success": false
+   },
+   "4 internal with multipath": {
+    "error": {
+     "code": -5,
+     "text": "Cannot have multipath descriptor while also specifying 'internal'"
+    },
+    "success": false
+   },
+   "5 range without *": {
+    "error": {
+     "code": -8,
+     "text": "Range should not be specified for an un-ranged descriptor"
+    },
+    "success": false
+   },
+   "5a begin after end": {
+    "error": {
+     "code": -8,
+     "text": "Range specified as [begin,end] must not have begin after end"
+    },
+    "success": false
+   },
+   "5a below 0": {
+    "error": {
+     "code": -8,
+     "text": "Range should be greater or equal than 0"
+    },
+    "success": false
+   },
+   "5a text": {
+    "error": {
+     "code": -8,
+     "text": "Range must be specified as end or as [begin,end]"
+    },
+    "success": false
+   },
+   "5a three": {
+    "error": {
+     "code": -8,
+     "text": "Range must be specified as end or as [begin,end]"
+    },
+    "success": false
+   },
+   "5a too high": {
+    "error": {
+     "code": -8,
+     "text": "End of range is too high"
+    },
+    "success": false
+   },
+   "5a too large": {
+    "error": {
+     "code": -8,
+     "text": "Range is too large"
+    },
+    "success": false
+   },
+   "5b no range, 6 next_index": {
+    "error": {
+     "code": -8,
+     "text": "next_index is out of range"
+    },
+    "success": false,
+    "warnings": [
+     "Range not given, using default keypool range"
+    ]
+   },
+   "6 next_index": {
+    "error": {
+     "code": -8,
+     "text": "next_index is out of range"
+    },
+    "success": false
+   },
+   "7 active without *": {
+    "error": {
+     "code": -8,
+     "text": "Active descriptors must be ranged"
+    },
+    "success": false
+   },
+   "8 label with multipath": {
+    "error": {
+     "code": -8,
+     "text": "Multipath descriptors should not have a label"
+    },
+    "success": false
+   },
+   "9 label with *": {
+    "error": {
+     "code": -8,
+     "text": "Ranged descriptors should not have a label"
+    },
+    "success": false
+   },
+   "timestamp below 1": {
+    "success": true
+   },
+   "timestamp text": {
+    "the call": {
+     "code": -3,
+     "text": "Expected number or \"now\" timestamp value for key. got type string"
+    }
+   },
+   "what the other holds": [
+    "pk(<key>/9/*)#<sum>",
+    "wpkh(<key>/11/*)#<sum>",
+    "wsh(multi(1,<hex>,<hex>))#<sum>",
+    "wsh(multi(1,<key>/7/*,<key>/8/*))#<sum>",
+    "wsh(pk(<key>/9/*))#<sum> active"
+   ],
+   "what the watch-only wallet holds": 0
+  },
+  "import-timestamp-partial": {
+   "a text": {
+    "descriptors afterwards": 1,
+    "the call": {
+     "code": -3,
+     "text": "Expected number or \"now\" timestamp value for key. got type string"
+    }
+   },
+   "no timestamp": {
+    "descriptors afterwards": 1,
+    "the call": {
+     "code": -3,
+     "text": "Missing required timestamp field for key"
+    }
+   },
+   "null": {
+    "descriptors afterwards": 1,
+    "the call": {
+     "code": -3,
+     "text": "Expected number or \"now\" timestamp value for key. got type null"
+    }
+   }
+  },
+  "importdescriptors-now": {
+   "birthtime_is_the_same": true,
+   "is_the_median_time_past": true,
+   "is_the_time_of_the_tip": false
+  },
+  "keypool": {
+   "after keypoolrefill 80": {
+    "next 0, range [0, 80)": 7,
+    "next 3, range [0, 83)": 1
+   },
+   "changes with 50": [
+    "changed 8 walletdescriptor"
+   ],
+   "made with 10": {
+    "next 0, range [0, 10)": 7,
+    "next 3, range [0, 12)": 1
+   },
+   "opened with 5": {
+    "next 0, range [0, 50)": 7,
+    "next 3, range [0, 53)": 1
+   },
+   "opened with 50": {
+    "next 0, range [0, 50)": 7,
+    "next 3, range [0, 53)": 1
+   },
+   "sizes with 10": [
+    40,
+    40
+   ],
+   "sizes with 50": [
+    200,
+    200
+   ]
+  },
+  "kill9": {
+   "every_address_given_out_is_known": true,
+   "hot": 0,
+   "journal_left": 6,
+   "of": 6,
+   "with_the_journal": [
+    "loaded"
+   ],
+   "without_it": [
+    "loaded"
+   ]
+  },
+  "lh-upgrade": {
+   "locked": {
+    "after a load": {
+     "bit_2": false,
+     "lhcache_as_it_was": false
+    },
+    "after an unlock": {
+     "bit_2": true,
+     "lhcache_as_it_was": true
+    },
+    "before": {
+     "bit_2": false,
+     "lhcache_as_it_was": false
+    },
+    "opens": "loaded"
+   },
+   "plain": {
+    "after a load": {
+     "bit_2": true,
+     "lhcache_as_it_was": true
+    },
+    "before": {
+     "bit_2": false,
+     "lhcache_as_it_was": false
+    },
+    "opens": "loaded"
+   }
+  },
+  "load-writes": {
+   "stop": {
+    "records_changed": []
+   },
+   "stop_file": {
+    "same_bytes": false,
+    "writes": [
+     "BEGIN",
+     "COMMIT",
+     "INSERT"
+    ]
+   },
+   "unloadwallet": {
+    "records_changed": []
+   },
+   "unloadwallet_file": {
+    "same_bytes": false,
+    "writes": [
+     "BEGIN",
+     "COMMIT",
+     "INSERT"
+    ]
+   }
+  },
+  "lock-drop": {
+   "in a -walletdir outside": {
+    "a_third_process_gets_the_lock": {
+     "after a write": true,
+     "after createwallet": false,
+     "after listwalletdir": true,
+     "after loadwallet by its path": true,
+     "after unloadwallet": true
+    },
+    "loadwallet_by_its_path": {
+     "code": -4,
+     "text": "Wallet file verification failed. SQLiteDatabase: Unable to obtain an exclusive lock on the database, is it being used by another instance of Bitcoin Core?\n"
+    }
+   },
+   "in the datadir": {
+    "a_third_process_gets_the_lock": {
+     "after a write": true,
+     "after createwallet": false,
+     "after listwalletdir": true,
+     "after loadwallet by its path": true,
+     "after unloadwallet": true
+    },
+    "loadwallet_by_its_path": {
+     "code": -4,
+     "text": "Wallet file verification failed. SQLiteDatabase: Unable to obtain an exclusive lock on the database, is it being used by another instance of Bitcoin Core?\n"
+    }
+   }
+  },
+  "lock-selftest": {
+   "tmpfs": {
+    "a_second_process_is_kept_out": true,
+    "f_type": "1021994"
+   },
+   "virtiofs": {
+    "a_second_process_is_kept_out": true,
+    "f_type": "65735546"
+   }
+  },
+  "locked-topup": {
+   "after getnewaddress": {
+    "locked": true,
+    "next": 101,
+    "range": [
+     0,
+     199
+    ],
+    "sizes": [
+     399,
+     400
+    ]
+   },
+   "before": {
+    "locked": true,
+    "next": 0,
+    "range": [
+     0,
+     99
+    ],
+    "sizes": [
+     400,
+     400
+    ]
+   },
+   "getnewaddress": null,
+   "keypoolrefill": {
+    "code": -13,
+    "text": "Error: Please enter the wallet passphrase with walletpassphrase first."
+   },
+   "paid at the end": {
+    "locked": true,
+    "next": 100,
+    "range": [
+     0,
+     199
+    ],
+    "sizes": [
+     400,
+     400
+    ]
+   },
+   "the payment is seen": true
+  },
+  "max-conf-target": {
+   "estimatesmartfee -1": {
+    "code": -8,
+    "text": "Invalid conf_target, must be between 1 and 1008"
+   },
+   "estimatesmartfee 0": {
+    "code": -8,
+    "text": "Invalid conf_target, must be between 1 and 1008"
+   },
+   "estimatesmartfee 1": null,
+   "estimatesmartfee 1008": null,
+   "estimatesmartfee 1009": {
+    "code": -8,
+    "text": "Invalid conf_target, must be between 1 and 1008"
+   },
+   "fundrawtransaction -1": {
+    "code": -8,
+    "text": "Invalid conf_target, must be between 1 and 1008"
+   },
+   "fundrawtransaction 0": {
+    "code": -8,
+    "text": "Invalid conf_target, must be between 1 and 1008"
+   },
+   "fundrawtransaction 1": null,
+   "fundrawtransaction 1008": null,
+   "fundrawtransaction 1009": {
+    "code": -8,
+    "text": "Invalid conf_target, must be between 1 and 1008"
+   },
+   "sendtoaddress -1": {
+    "code": -8,
+    "text": "Invalid conf_target, must be between 1 and 1008"
+   },
+   "sendtoaddress 0": {
+    "code": -8,
+    "text": "Invalid conf_target, must be between 1 and 1008"
+   },
+   "sendtoaddress 1": null,
+   "sendtoaddress 1008": null,
+   "sendtoaddress 1009": {
+    "code": -8,
+    "text": "Invalid conf_target, must be between 1 and 1008"
+   }
+  },
+  "paytxfee-refused": {
+   "-paytxfee=0.0001": {
+    "refused": "Error: Error parsing command line arguments: Invalid parameter -paytxfee=0.0001"
+   },
+   "-txconfirmtarget=0": "started",
+   "-txconfirmtarget=1009": "started"
+  },
+  "psbt-v0-version-field": {
+   "a field of 2 bytes": {
+    "code": -22,
+    "text": "TX decode failed Size of value was not the stated size: iostream error"
+   },
+   "combinepsbt keeps it": false,
+   "createpsbt writes the field": false,
+   "decodepsbt": null,
+   "psbt_version": 0,
+   "version 1": {
+    "code": -22,
+    "text": "TX decode failed There is no PSBT version 1: iostream error"
+   },
+   "version 3": {
+    "code": -22,
+    "text": "TX decode failed Unsupported version number: iostream error"
+   },
+   "version 4294967295": {
+    "code": -22,
+    "text": "TX decode failed Unsupported version number: iostream error"
+   }
+  },
+  "relock-timer": {
+   "2, then 60": [
+    null,
+    null
+   ],
+   "200000000": null,
+   "200000000 stands for 100000000": true,
+   "4 s later: locked": true,
+   "4 s later: still unlocked": true,
+   "60, then 2": [
+    null,
+    null
+   ],
+   "after the wrong one: unlocked": true,
+   "after timeout 0: locked": true,
+   "at once: unlocked for": "2 s",
+   "empty": {
+    "code": -8,
+    "text": "passphrase cannot be empty"
+   },
+   "negative": {
+    "code": -8,
+    "text": "Timeout cannot be negative."
+   },
+   "timeout 0": null,
+   "wrong while unlocked": {
+    "code": -14,
+    "text": "Error: The wallet passphrase entered was incorrect."
+   }
+  },
+  "reorg-event-order": {
+   "confirmations": {
+    "instead": 3,
+    "kept": 3,
+    "lost": -3
+   },
+   "lines": [
+    "lost: update Inactive",
+    "kept: update Inactive",
+    "kept: update Confirmed",
+    "instead: Confirmed"
+   ]
+  },
+  "rescan-survives-hangup": {
+   "completed": true,
+   "scanning afterwards": false,
+   "started": true
+  },
+  "restore-hostile": {
+   "WAL mode": "restored",
+   "WAL mode: records": [],
+   "a second index": "restored",
+   "a second index: records": [],
+   "a second table": "restored",
+   "a second table: records": [],
+   "a text value": "restored",
+   "a text value: records": [
+    "added 1 xxx"
+   ],
+   "a trigger": "restored",
+   "a trigger: records": [],
+   "a view": "restored",
+   "a view: records": [],
+   "application_id 0": {
+    "code": -18,
+    "text": "Wallet file verification failed. Failed to load database path '<datadir>/regtest/wallets/hostile_9'. Data is not in recognized format."
+   },
+   "application_id 0: folder": false,
+   "as it was": "restored",
+   "as it was: records": [],
+   "main with other columns": {
+    "code": -4,
+    "text": "SQLiteDatabase: Failed to setup SQL statements: SQL logic error\n"
+   },
+   "main with other columns: folder": false,
+   "no main": "restored",
+   "no main: records": [
+    "removed 4 activeexternalspk",
+    "removed 4 activeinternalspk",
+    "removed 1 flags",
+    "removed 8 walletdescriptor",
+    "removed 8 walletdescriptorcache",
+    "removed 8 walletdescriptorkey",
+    "removed 8 walletdescriptorlhcache"
+   ],
+   "user_version 1": {
+    "code": -4,
+    "text": "Wallet file verification failed. SQLiteDatabase: Unknown sqlite wallet schema version 1. Only version 0 is supported"
+   },
+   "user_version 1: folder": false
+  },
+  "signer-io": {
+   "3 s": {
+    "signers": [
+     {
+      "fingerprint": "00000001",
+      "name": "m"
+     }
+    ]
+   },
+   "a fingerprint that is none": {
+    "code": -1,
+    "text": "'<folder>/signer' received invalid fingerprint, must be 8 hex characters"
+   },
+   "an empty first line": {
+    "code": -1,
+    "text": "Unable to parse JSON: "
+   },
+   "an entry with an error": {
+    "code": -1,
+    "text": "'<folder>/signer' error: broken"
+   },
+   "an object": {
+    "code": -1,
+    "text": "'<folder>/signer' received invalid response, expected array of signers"
+   },
+   "error null": {
+    "signers": [
+     {
+      "fingerprint": "00000001",
+      "name": "m"
+     }
+    ]
+   },
+   "exit 3": {
+    "code": -1,
+    "text": "RunCommandParseJSON error: process(<folder>/signer enumerate) returned 3: wrong\n"
+   },
+   "exit 3 without a word": {
+    "code": -1,
+    "text": "RunCommandParseJSON error: process(<folder>/signer enumerate) returned 3: \n"
+   },
+   "garbage": {
+    "code": -1,
+    "text": "Unable to parse JSON: garbage"
+   },
+   "killed": {
+    "code": -1,
+    "text": "RunCommandParseJSON error: process(<folder>/signer enumerate) returned 9: \n"
+   },
+   "no fingerprint": {
+    "code": -1,
+    "text": "'<folder>/signer' received invalid response, missing signer fingerprint"
+   },
+   "no model": {
+    "signers": [
+     {
+      "fingerprint": "00000001",
+      "name": ""
+     }
+    ]
+   },
+   "no newline": {
+    "signers": [
+     {
+      "fingerprint": "00000001",
+      "name": "m"
+     }
+    ]
+   },
+   "nothing": {
+    "code": -1,
+    "text": "Unable to parse JSON: "
+   },
+   "on stderr too": {
+    "signers": [
+     {
+      "fingerprint": "00000001",
+      "name": "m"
+     }
+    ]
+   },
+   "one line": {
+    "signers": [
+     {
+      "fingerprint": "00000001",
+      "name": "m"
+     }
+    ]
+   },
+   "one twice": {
+    "signers": [
+     {
+      "fingerprint": "00000001",
+      "name": "a"
+     }
+    ]
+   },
+   "the second line good": {
+    "code": -1,
+    "text": "Unable to parse JSON: garbage"
+   },
+   "two lines": {
+    "signers": [
+     {
+      "fingerprint": "00000001",
+      "name": "m"
+     }
+    ]
+   }
+  },
+  "sqlite-version": {
+   "-signer is there": true,
+   "sqlite": [
+    "3.50.4"
+   ]
+  },
+  "startup-resubmit-no-relay": {
+   "a peer has it 15 s later": false,
+   "in the node's mempool after the start": true
+  },
+  "tx-encoding": {
+   "abandoned": {
+    "hash": "one",
+    "index": -1,
+    "map": [
+     "fromaccount",
+     "n",
+     "timesmart"
+    ],
+    "map_sorted": true,
+    "variants": 1
+   },
+   "another witness": {
+    "hash": "a block",
+    "index": "a position",
+    "map": [
+     "fromaccount",
+     "n",
+     "timesmart"
+    ],
+    "map_sorted": true,
+    "variants": 2
+   },
+   "conflicted": {
+    "hash": "a block",
+    "index": -1,
+    "map": [
+     "fromaccount",
+     "n",
+     "timesmart"
+    ],
+    "map_sorted": true,
+    "variants": 1
+   },
+   "not sent": {
+    "hash": "zero",
+    "index": 0,
+    "map": [
+     "fromaccount",
+     "n",
+     "timesmart"
+    ],
+    "map_sorted": true,
+    "variants": 1
+   },
+   "received": {
+    "hash": "a block",
+    "index": "a position",
+    "map": [
+     "fromaccount",
+     "n",
+     "timesmart"
+    ],
+    "map_sorted": true,
+    "variants": 1
+   },
+   "replaced": {
+    "hash": "zero",
+    "index": 0,
+    "map": [
+     "comment",
+     "fromaccount",
+     "n",
+     "replaced_by_txid",
+     "timesmart",
+     "to"
+    ],
+    "map_sorted": true,
+    "variants": 1
+   },
+   "replacement in the mempool": {
+    "hash": "zero",
+    "index": 0,
+    "map": [
+     "comment",
+     "fromaccount",
+     "n",
+     "replaces_txid",
+     "timesmart",
+     "to"
+    ],
+    "map_sorted": true,
+    "variants": 1
+   }
+  },
+  "unknown-flag": {
+   "bit 3": "loaded",
+   "bit 31": "loaded",
+   "bit 31: stored after setwalletflag": "0500008004000000",
+   "bit 36": {
+    "code": -4,
+    "text": "Wallet loading failed. Error loading <datadir>/regtest/wallets/flags_2/wallet.dat: Wallet requires newer version of Bitcoin Core"
+   },
+   "bit 3: stored after setwalletflag": "0d00000004000000",
+   "bit 63": {
+    "code": -4,
+    "text": "Wallet loading failed. Error loading <datadir>/regtest/wallets/flags_3/wallet.dat: Wallet requires newer version of Bitcoin Core"
+   },
+   "no record": "the program ended"
+  },
+  "unknown-record": {
+   "changes": [
+    "changed 1 walletdescriptor"
+   ],
+   "kept": {
+    "a receive request of the GUI": true,
+    "an unknown type": true,
+    "destdata of an unknown kind": true,
+    "minversion": true
+   },
+   "opens": "loaded"
+  },
+  "unused-desc": {
+   "listed": [
+    "unused(<key>)#<sum>"
+   ],
+   "next_index": 0,
+   "range": [
+    0,
+    1
+   ],
+   "stored": "unused(<key>)#<sum>",
+   "types": {
+    "bestblock": 1,
+    "bestblock_nomerkle": 1,
+    "flags": 1,
+    "version": 1,
+    "walletdescriptor": 1,
+    "walletdescriptorcache": 1,
+    "walletdescriptorkey": 1
+   }
+  },
+  "verifymessage-header": {
+   "64 bytes": null,
+   "compressed": {
+    "False": "the other 224",
+    "True": [
+     7,
+     15,
+     23,
+     31,
+     39,
+     47,
+     55,
+     63,
+     71,
+     79,
+     87,
+     95,
+     103,
+     111,
+     119,
+     127,
+     135,
+     143,
+     151,
+     159,
+     167,
+     175,
+     183,
+     191,
+     199,
+     207,
+     215,
+     223,
+     231,
+     239,
+     247,
+     255
+    ]
+   },
+   "no base64": {
+    "code": -3,
+    "text": "Malformed base64 encoding"
+   },
+   "uncompressed": {
+    "False": "the other 224",
+    "True": [
+     3,
+     11,
+     19,
+     27,
+     35,
+     43,
+     51,
+     59,
+     67,
+     75,
+     83,
+     91,
+     99,
+     107,
+     115,
+     123,
+     131,
+     139,
+     147,
+     155,
+     163,
+     171,
+     179,
+     187,
+     195,
+     203,
+     211,
+     219,
+     227,
+     235,
+     243,
+     251
+    ]
+   }
+  },
+  "walletnotify-nochange": {
+   "a block later": {
+    "confirmed": 2,
+    "unconfirmed": 1
+   },
+   "after a rescan": {
+    "confirmed": 2,
+    "unconfirmed": 1
+   },
+   "in a block": {
+    "confirmed": 1,
+    "unconfirmed": 1
+   },
+   "in the mempool": {
+    "unconfirmed": 1
+   }
+  },
+  "warmup-28-texts": {
+   "opened": true,
+   "texts": [
+    "-28 Verifying wallet(s)…",
+    "-28 Loading P2P addresses…",
+    "-28 Loading banlist…",
+    "-28 Loading block index…",
+    "-28 Verifying blocks…",
+    "-28 Loading wallet…",
+    "-28 Rescanning…"
+   ]
+  }
+ }
+}

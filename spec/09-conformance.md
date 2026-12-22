@@ -29,10 +29,16 @@ structure only: method lists and help text, result field names, HTTP statuses an
 requests, the SQLite container facts and record-type inventory of wallets it creates, the PSBT version each
 creating RPC emits, the notify-hook argument patterns, the datadir layout.
 
+The questions about wallet files, keys and coins are asked by `conformance/oracles/probes.py`, one function for
+each: on Core first, and then on our side, whose answer must be Core's or, where a rail of ours is meant to refuse
+more, the refusal the specification names. `conformance/tools/store_probes.py` keeps Core's answers in
+`results/wallet.json`.
+
 - **CF-001** Every `probe:<name>` cited in the specification appears in `conformance/probes/STATUS.md`, generated
   by `conformance/tools/check_probes.py` from the citations, the probe map
   (`conformance/probes/core-32.1/probe-map.toml`) and the stored results
-  (`conformance/probes/core-32.1/results/`). Its status is *answered*, *partly* (with what is still open) or
+  (`conformance/probes/core-32.1/results/`). A question about our own programs is answered by tests, which the map
+  names. Its status is *answered*, *partly* (with what is still open) or
   *not run*. A requirement whose only verification is a probe that is not *answered* is unverified, and the
   documents are written so that such a requirement rests on a source citation in the meantime.
 - **CF-005** A milestone cannot close while a probe cited by the requirements it implements is *not run*: the
@@ -181,15 +187,16 @@ of expected permanent skips shrank to one: `wallet_assumeutxo` (`node-gap`, CF-0
 The same script runs against (a) real Core 32.1 and (b) stock rbitcoin plus this project, and the outputs are
 compared.
 
-CF-030 to CF-032, CF-034 for the descriptors Core makes for a new wallet, and CF-040 are
-`conformance/oracles/differential.py`, run by `conformance/harness/lab_gate.sh oracles`. Eight spends cover
-`fundrawtransaction`, `walletcreatefundedpsbt`, `send` and `sendall`, inputs of all four address types, a fee taken
-from the output, and `ALL|ANYONECANPAY`. Both wallets run on one `setmocktime` clock, so the closed list of CF-031
-is empty there. Each spend is sent to both nodes, because with the clock fixed
-the two nodes relay nothing; a
-wallet learning of a spend from its node's mempool alone is left to Core's two-node tests. Not yet covered:
-`bumpfee` and `psbtbumpfee`, anti-fee-sniping (random by design, so only its bounds can be checked), and CF-034's
-generator over the whole grammar.
+CF-030 to CF-032 and CF-040 are `conformance/oracles/differential.py`, run by `conformance/harness/lab_gate.sh
+oracles`. Nine spends cover `fundrawtransaction`, `walletcreatefundedpsbt`, `send` and `sendall`, inputs of all four
+address types, a fee taken from the output, and `ALL|ANYONECANPAY`. Bumps of them cover `psbtbumpfee` and `bumpfee`:
+with and without a fee rate, with other outputs, with a named change output, with a coin added, of a bump, and nine
+that are refused. Both wallets run on one `setmocktime` clock, so the closed list of CF-031 is empty there. Each
+spend is sent to both nodes, because with the clock fixed the two nodes relay nothing; a wallet learning of a spend
+from its node's mempool alone is left to Core's two-node tests. Not covered: anti-fee-sniping (random by design, so
+only its bounds can be checked). CF-034 is `conformance/oracles/descriptors.py`: 880 descriptors and 480 with a slip
+in the text, half of each from a fixed seed and half from the run's own. Both oracles also pass with Core on both
+sides, which shows that nothing in them is left to chance.
 
 - **CF-030** Determinism is engineered, not hoped for: both sides import the same private descriptors (regtest
   test vectors generated in the VM), share one chain (the Core node mines; the rbitcoin node syncs from it over
@@ -400,12 +407,14 @@ edge-to-wallet protocol, BIP158 filter matching, the `bitcoin:` URI parser.
 
 ## 12. Oracle 10: secret canaries
 
-- **CF-090** Test wallets are created from fixed regtest keys whose encodings are known to the checker. After a
-  run the checker scans, positively, every log of every process, the node's log and API log, process command
-  lines sampled during the run, metrics output and core-dump directories. Any canary found fails the run. The
-  checker reports counts and file names, never the matched text. It is `conformance/oracles/canaries.py`, run
-  by `conformance/harness/lab_gate.sh oracles` against the product build in managed mode with every debug
-  category on (the conformance build is excluded by SE-002).
+- **CF-090** Test wallets are created from fixed regtest keys whose encodings are known to the checker. After a run
+  the checker scans, positively, every log of every process, the node's log and API log, process command lines
+  sampled during the run, metrics output and core-dump directories. Any canary found fails the run. The checker
+  reports counts and file names, never the matched text. It is `conformance/oracles/canaries.py`, run by
+  `conformance/harness/lab_gate.sh oracles` against the product build in managed mode with every debug category on
+  (the conformance build is excluded by SE-002). The node's API log is on in that run: in the calls that publish a
+  transaction or ask for a block to a script it may hold scripts and public keys, exempt there and nowhere else, and it
+  must hold no call that is answered beside the node (`probe:no-forward`, `probe:node-api-log-clean`).
 
 ## 13. Oracle 11: the GUI
 
