@@ -136,8 +136,7 @@ name = "feature_bip68_sequence.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -172,8 +171,7 @@ name = "feature_chain_tiebreaks.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -181,8 +179,7 @@ name = "feature_cltv.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -217,8 +214,7 @@ name = "feature_csv_activation.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -235,8 +231,7 @@ name = "feature_dersig.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -289,8 +284,7 @@ name = "feature_framework_miniwallet.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -325,8 +319,7 @@ name = "feature_help.py"
 upstream = "harness"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-a"
 note = "the launcher's `-help` and `-version`"
 
@@ -335,8 +328,7 @@ name = "feature_includeconf.py"
 upstream = "core-internal"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-a"
 note = "the launcher's configuration reader (`rbw-args`)"
 
@@ -390,8 +382,7 @@ name = "feature_maxtipage.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -408,8 +399,7 @@ name = "feature_minchainwork.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 nodepin_needs = "a test peer that the newer script expects to stay connected is not connected on 32.1 (its wait on `is_connected` times out)"
 
@@ -428,8 +418,7 @@ name = "feature_nulldummy.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -555,8 +544,7 @@ name = "feature_shutdown.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-a"
 
 [[test]]
@@ -575,8 +563,7 @@ name = "feature_startupnotify.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -611,8 +598,7 @@ name = "feature_uacomment.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-a"
 
 [[test]]
@@ -647,8 +633,7 @@ name = "feature_versionbits_warning.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 note = "needs the launcher's `-alertnotify` (S23)"
 
@@ -733,8 +718,7 @@ name = "interface_rpc.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-a"
 nodepin_needs = "an invalid element of a JSON-RPC 2.0 batch: newer Core answers it with `id: null` and no `jsonrpc` member, 32.1 repeats the previous element's id and version (`01` TR-035)"
 
@@ -808,8 +792,7 @@ name = "mempool_accept_wtxid.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -817,8 +800,7 @@ name = "mempool_cluster.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -862,8 +844,7 @@ name = "mempool_expiry.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -898,8 +879,7 @@ name = "mempool_packages.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -916,8 +896,7 @@ name = "mempool_reorg.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -925,8 +904,7 @@ name = "mempool_resurrect.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -943,8 +921,7 @@ name = "mempool_spend_coinbase.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -961,8 +938,7 @@ name = "mempool_unbroadcast.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -988,8 +964,7 @@ name = "mining_getblocktemplate_longpoll.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1006,8 +981,7 @@ name = "mining_prioritisetransaction.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1015,10 +989,8 @@ name = "mining_template_verification.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
-note = "may depend on the adapter's reply rewrites; experiment E1 decides"
 
 [[test]]
 name = "p2p_1p1c_network.py"
@@ -1061,8 +1033,7 @@ name = "p2p_addrfetch.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1070,8 +1041,7 @@ name = "p2p_addrv2_relay.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1088,8 +1058,7 @@ name = "p2p_block_sync.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1115,8 +1084,7 @@ name = "p2p_blocksonly.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1124,8 +1092,7 @@ name = "p2p_compactblocks.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 nodepin_needs = "a test peer that the newer script expects to stay connected is not connected on 32.1 (its wait on `is_connected` times out)"
 
@@ -1134,8 +1101,7 @@ name = "p2p_compactblocks_blocksonly.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1143,8 +1109,7 @@ name = "p2p_compactblocks_hb.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1188,8 +1153,7 @@ name = "p2p_feefilter.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1206,8 +1170,7 @@ name = "p2p_fingerprint.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1215,8 +1178,7 @@ name = "p2p_getaddr_caching.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1224,8 +1186,7 @@ name = "p2p_getdata.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1233,8 +1194,7 @@ name = "p2p_handshake.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1278,8 +1238,7 @@ name = "p2p_ibd_txrelay.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1287,8 +1246,7 @@ name = "p2p_initial_headers_sync.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1297,8 +1255,7 @@ upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = false
 variants = ["--v2transport"]
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 note = "the node speaks BIP324 v2 only; as upstream does, only the runner's `--v2transport` entry is run, not its `--v1transport` twin"
 
@@ -1307,8 +1264,7 @@ name = "p2p_invalid_locator.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1334,8 +1290,7 @@ name = "p2p_leak.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1363,8 +1318,7 @@ name = "p2p_mutated_blocks.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1381,8 +1335,7 @@ name = "p2p_nobloomfilter_messages.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1408,8 +1361,7 @@ name = "p2p_orphan_handling.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 nodepin_needs = "orphan handling changed after 32.1 (`test_orphan_in_mempool` finds the child still in the orphanage)"
 
@@ -1427,8 +1379,7 @@ name = "p2p_permissions.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1436,8 +1387,7 @@ name = "p2p_ping.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1489,8 +1439,7 @@ name = "p2p_seednode.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1507,8 +1456,7 @@ name = "p2p_sendheaders.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1526,8 +1474,7 @@ upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
 variants = ["--v2transport"]
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 note = "the node speaks BIP324 v2 only; as upstream does, only the runner's `--v2transport` entry is run, not its `--v1transport` twin"
 
@@ -1545,8 +1492,7 @@ name = "p2p_tx_privacy.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1581,8 +1527,7 @@ name = "p2p_v2_misbehaving.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1617,8 +1562,7 @@ name = "rpc_createmultisig.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1644,8 +1588,7 @@ name = "rpc_deriveaddresses.py"
 upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-c"
 
 [[test]]
@@ -1671,8 +1614,7 @@ name = "rpc_estimatefee.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1680,18 +1622,16 @@ name = "rpc_generate.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
-note = "upstream passes through its adapter's `generateblock` reply rewrite; expected `node-dialect` unless experiment E1 shows otherwise"
+note = "upstream passes it through its adapter's `generateblock` reply rewrite"
 
 [[test]]
 name = "rpc_getblockfilter.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1717,8 +1657,7 @@ name = "rpc_getchaintips.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1735,8 +1674,7 @@ name = "rpc_getdescriptorinfo.py"
 upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-c"
 
 [[test]]
@@ -1764,8 +1702,7 @@ name = "rpc_invalid_address_message.py"
 upstream = "rpc-dialect"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 note = "rbw-util answers validateaddress in the node's place (S18); without a wallet the script calls nothing else"
 
@@ -1774,8 +1711,7 @@ name = "rpc_invalidateblock.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1792,8 +1728,7 @@ name = "rpc_named_arguments.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-a"
 
 [[test]]
@@ -1819,8 +1754,7 @@ name = "rpc_orphans.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1837,8 +1771,7 @@ name = "rpc_preciousblock.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1907,8 +1840,7 @@ name = "rpc_signmessagewithprivkey.py"
 upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-c"
 
 [[test]]
@@ -1916,8 +1848,7 @@ name = "rpc_signrawtransactionwithkey.py"
 upstream = "no-utxo-set"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-c"
 note = "`signrawtransactionwithkey` and `scantxoutset` with a `sh(wsh(multi()))` descriptor"
 
@@ -1926,18 +1857,16 @@ name = "rpc_txoutproof.py"
 upstream = "no-utxo-set"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
-note = "`gettxoutproof` and `verifytxoutproof` are built (S21); not yet run"
+note = "`gettxoutproof` and `verifytxoutproof` (S21)"
 
 [[test]]
 name = "rpc_uptime.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-a"
 
 [[test]]
@@ -1945,8 +1874,7 @@ name = "rpc_users.py"
 upstream = "core-log"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-a"
 note = "the front's own authentication; asserts Core's log lines for failed logins"
 
@@ -1964,8 +1892,7 @@ name = "rpc_whitelist.py"
 upstream = "core-net-policy"
 trees = ["v32_1", "nodepin"]
 same = false
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-a"
 nodepin_needs = "asserts a `debug.log` line in which a newline inside a name is escaped: log hardening made after 32.1"
 note = "the front's own `-rpcwhitelist`"
@@ -2011,10 +1938,9 @@ name = "tool_rpcauth.py"
 upstream = "no-tool"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-a"
-note = "starts no daemon: it tests Core's `share/rpcauth/rpcauth.py`; green as soon as the runner exists"
+note = "starts no daemon: it tests Core's `share/rpcauth/rpcauth.py`"
 
 [[test]]
 name = "tool_signet_miner.py"
@@ -2274,8 +2200,7 @@ name = "wallet_disable.py"
 upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 needs = "no wallet code: `-disablewallet`, `-32601` for `getwalletinfo`, `validateaddress` (gate G-b)"
 
