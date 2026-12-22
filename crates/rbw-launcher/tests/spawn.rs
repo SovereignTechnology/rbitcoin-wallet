@@ -1699,30 +1699,42 @@ fn what_is_wrong_with_the_options_is_said_before_the_fork() {
 #[test]
 fn daemon_refuses_a_configuration_it_cannot_read_twice() {
     let sandbox = Sandbox::new("daemon-pipe");
-    let with_input = |args: &[&str]| {
+    // The same text by a pipe, and as a file that is the standard input, which is a regular file to who opens it.
+    let redirected = sandbox.root.join("redirected.conf");
+    fs::write(&redirected, "regtest=1\n").unwrap();
+    let with_input = |piped: bool, args: &[&str]| {
         let datadir = format!("-datadir={}", sandbox.data());
         let mut all = vec![datadir.as_str(), "-conf=/dev/stdin"];
         all.extend_from_slice(args);
+        let input = if piped {
+            Stdio::piped()
+        } else {
+            Stdio::from(fs::File::open(&redirected).unwrap())
+        };
         let mut child = sandbox
             .command(&start_only_binary(), &all)
-            .stdin(Stdio::piped())
+            .stdin(input)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        let mut input = child.stdin.take().unwrap();
-        std::io::Write::write_all(&mut input, b"regtest=1\n").unwrap();
-        drop(input);
+        if let Some(mut input) = child.stdin.take() {
+            std::io::Write::write_all(&mut input, b"regtest=1\n").unwrap();
+        }
         ended(child)
     };
-    with_input(&["-printtoconsole=0"]).is(0, "", "");
-    let _ = fs::remove_file(sandbox.net("debug.log"));
-    with_input(&["-daemon"]).failed_with(
-        "Error: -daemon and -daemonwait read the configuration a second time, which a pipe does not allow. Put it in a file.\n",
-    );
-    // The background process would have started on mainnet: nothing of one is there.
-    assert!(!sandbox.net("debug.log").exists());
-    assert!(!sandbox.root.join("data/debug.log").exists());
+    for piped in [true, false] {
+        with_input(piped, &["-printtoconsole=0"]).is(0, "", "");
+        let _ = fs::remove_file(sandbox.net("debug.log"));
+        for option in ["-daemon", "-daemonwait"] {
+            with_input(piped, &[option]).failed_with(
+                "Error: -daemon and -daemonwait read the configuration a second time, which a pipe or the standard input does not allow. Give the path of a file.\n",
+            );
+            // The background process would have started on mainnet: nothing of one is there.
+            assert!(!sandbox.net("debug.log").exists());
+            assert!(!sandbox.root.join("data/debug.log").exists());
+        }
+    }
 
     // Nothing is lost with a file that has nothing.
     sandbox

@@ -592,7 +592,7 @@ impl<H: Hooks> Launcher<'_, H> {
         if self.args.config_read_once() {
             return self.init_error(
                 here!(),
-                b"-daemon and -daemonwait read the configuration a second time, which a pipe does not allow. Put it in a file.",
+                b"-daemon and -daemonwait read the configuration a second time, which a pipe or the standard input does not allow. Give the path of a file.",
             );
         }
         let client = self.hooks.client_name();

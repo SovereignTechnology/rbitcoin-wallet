@@ -165,8 +165,8 @@ impl ArgsManager {
         self.config_path.as_deref()
     }
 
-    /// Whether the last [`ArgsManager::read_config_files`] took something from a file that has it only once, such as a
-    /// pipe: reading the configuration again would give less, without an error. OURS, for `-daemon` (`spec/07-launcher.md`
+    /// Whether the last [`ArgsManager::read_config_files`] took something from a pipe or from the standard input: a
+    /// process that reads the configuration again may find less, without an error. OURS, for `-daemon` (`spec/07-launcher.md`
     /// LA-003).
     pub fn config_read_once(&self) -> bool {
         self.config_read_once

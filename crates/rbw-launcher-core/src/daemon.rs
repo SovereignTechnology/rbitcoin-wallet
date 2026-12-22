@@ -15,8 +15,8 @@
 //!   (decision D16) with `-daemonwait`. No child process exists before it.
 //!
 //! What a fork would have carried over and this does not: what the first process has read. The files are the same a
-//! moment later, but a pipe is not (`-conf=<(...)`), and a server that starts without the configuration it was given
-//! is the worst outcome, so the foreground process refuses that ([`ArgsManager::config_read_once`]).
+//! moment later, but a pipe is not (`-conf=<(...)`), nor is the standard input (`-conf=/dev/stdin < file`), and a server
+//! that starts without the configuration it was given is the worst outcome, so the foreground process refuses that ([`ArgsManager::config_read_once`]).
 //!
 //! The background process is told what it is by its `argv[0]`: that of the first process with [`ARG0_END`] behind it. No
 //! option, configuration file or `settings.json` reaches `argv[0]`, and it ends in `/`, which no path of an executable

@@ -134,8 +134,8 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
     goes through the same checks again and then on; its `argv[0]` is the first one's with `/background/` behind it,
     which no option, file or path of an executable can produce, and its name (`/proc/<pid>/comm`) is the first one's.
   - *Different from Core:* the configuration is read twice. The launcher MUST refuse to go to the background when a
-    configuration file gave its text to the first reading alone (a pipe, `-conf=<(...)`): the second would find nothing
-    and the server would start with the defaults, on mainnet.
+    configuration file gave its text to the first reading alone (a pipe, `-conf=<(...)`; the standard input,
+    `-conf=/dev/stdin < file`): the second would find nothing and the server would start with the defaults, on mainnet.
 
   *Verified by:* `crates/rbw-launcher/tests/spawn.rs`, `probe:core-daemonwait`, `differential`.
 - **LA-004** The launcher MUST take the net-datadir lock (LA-101) before it writes any file: `settings.json`,

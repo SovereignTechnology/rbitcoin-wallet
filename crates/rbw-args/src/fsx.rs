@@ -144,15 +144,29 @@ pub(crate) fn read_stream(path: &Path) -> Option<Vec<u8>> {
     Some(content)
 }
 
-/// [`read_stream`], and whether the bytes are gone from `path` with this read: those of a pipe or a terminal are,
-/// `/dev/stdin` and a shell's `<(...)` among them.
+/// [`read_stream`], and whether a process started later from this one, without its standard input, may find less at
+/// `path`: the bytes of a pipe or a terminal are gone with this read, as a shell's `<(...)`, and those of the standard
+/// input are out of its reach, a file put there with `<` included.
 pub(crate) fn read_stream_once(path: &Path) -> Option<(Vec<u8>, bool)> {
     let mut file = fs::File::open(c_path(path)).ok()?;
-    let regular = file.metadata().is_ok_and(|metadata| metadata.is_file());
+    let again = file
+        .metadata()
+        .is_ok_and(|metadata| metadata.is_file() && !is_standard_input(&metadata));
     let mut content = Vec::new();
     let _ = file.read_to_end(&mut content);
-    let gone = !regular && !content.is_empty();
+    let gone = !again && !content.is_empty();
     Some((content, gone))
+}
+
+/// Whether this is the file the process has as its standard input.
+fn is_standard_input(metadata: &fs::Metadata) -> bool {
+    use std::os::fd::AsFd;
+    use std::os::unix::fs::MetadataExt;
+
+    let input = io::stdin().as_fd().try_clone_to_owned();
+    input
+        .and_then(|input| fs::File::from(input).metadata())
+        .is_ok_and(|input| input.dev() == metadata.dev() && input.ino() == metadata.ino())
 }
 
 /// `fs::rename` with an error code, as `RenameOver` calls it (`core:src/util/fs_helpers.cpp:262`).
