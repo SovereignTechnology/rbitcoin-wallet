@@ -68,9 +68,9 @@ on ours, and it lists the KNOWN entries that no longer differ. The parser and th
 
 ## What it found
 
-At ldk-server `e355309443c8`, Core 32.1 and the node at `0e2d21f19`, with every argument the tests pass: e2e-tests
-has 92 tests (64 in `e2e`, 11 in `config`, 8 in `macaroons`, 6 in `mcp`, 3 in `postgres`, two
-of which run in the PostgreSQL step). Core passes all 92. Ours passes 91, and the one that differs is in KNOWN:
+At ldk-server `e355309443c8`, Core 32.1 and the node at v0.10.3 (`9de2ab150`), with every argument the tests pass:
+e2e-tests has 92 tests (64 in `e2e`, 11 in `config`, 8 in `macaroons`, 6 in `mcp`, 3 in `postgres`, two of which run in
+the PostgreSQL step). Core passes all 92. Ours passes 91, and the one that differs is in KNOWN:
 
 - `config::test_config_chain_source_bitcoind_rest` starts its node with `-rest=1`, which the launcher refuses
   (`-rest=1 is not supported with rbitcoin-node: the REST interface is not served yet`, spec/07 section 3.7; spec/11

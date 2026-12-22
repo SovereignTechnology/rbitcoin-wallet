@@ -94,8 +94,8 @@
     "other open files": true,
     "stdin, stdout, stderr": [
      "/dev/null",
-     "/dev/shm/rbw-f/oracle-launcher-1797919990/node1/stdout/tmpzo455skn",
-     "/dev/shm/rbw-f/oracle-launcher-1797919990/node1/stderr/tmpa4fv_eze"
+     "a file",
+     "a file"
     ],
     "the shell": [
      "sh",
@@ -116,8 +116,8 @@
     "other open files": true,
     "stdin, stdout, stderr": [
      "/dev/null",
-     "/dev/shm/rbw-f/oracle-launcher-1797919990/node1/stdout/tmpzo455skn",
-     "/dev/shm/rbw-f/oracle-launcher-1797919990/node1/stderr/tmpa4fv_eze"
+     "a file",
+     "a file"
     ],
     "the shell": [
      "sh",
@@ -138,8 +138,8 @@
     "other open files": true,
     "stdin, stdout, stderr": [
      "/dev/null",
-     "/dev/shm/rbw-f/oracle-launcher-1797919990/node1/stdout/tmpzo455skn",
-     "/dev/shm/rbw-f/oracle-launcher-1797919990/node1/stderr/tmpa4fv_eze"
+     "a file",
+     "a file"
     ],
     "the shell": [
      "sh",

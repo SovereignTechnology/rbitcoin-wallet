@@ -175,8 +175,9 @@ class LauncherTest(ProbesTest):
 
     def started(self, node, note):
         """What a note says of how the command was run, without what is another every time."""
+        # The tests' own files may be in /dev/shm; their names are other ones every time.
         kinds = [note["files"].get(str(number), "closed") for number in range(3)]
-        kinds = ["a file" if kind.startswith("/") and not kind.startswith("/dev/") else kind for kind in kinds]
+        kinds = ["a file" if kind.startswith("/") and kind != "/dev/null" else kind for kind in kinds]
         return {"stdin, stdout, stderr": kinds, "other open files": any(int(number) > 2 for number in note["files"]),
                 "in the test's folder": note["cwd"] == os.getcwd(),
                 "in the server's process group": note["group"] == os.getpgid(node.process.pid),

@@ -67,8 +67,8 @@ lists the KNOWN entries that no longer differ. Both targets run with the same nu
 
 ## What it found
 
-At rust-lightning `v0.2.9` (`cef9b40f0507`), Core 32.1 and the node at `0e2d21f19`, with `-deprecatedrpc=bip125`
-on both sides, the four feature builds have 13 tests:
+At rust-lightning `v0.2.9` (`cef9b40f0507`), Core 32.1 and the node at v0.10.3 (`9de2ab150`), with
+`-deprecatedrpc=bip125` on both sides, the four feature builds have 13 tests:
 
 - 6 integration tests that start a node and electrs: `test_esplora_syncs` under each of the three Esplora features,
   and under `electrum` `test_electrum_syncs`, `test_conflicting_output_watches_same_sync` and
@@ -79,7 +79,7 @@ on both sides, the four feature builds have 13 tests:
 - 4 doc tests, one per feature, which upstream marks `ignore`.
 
 Core passes the 9 that run, and ours passes the same 9: no test has another outcome, none goes missing, no node or
-electrs is left running after a feature's run, and `KNOWN` is empty. A feature's run took 5 to 14 s on ours and 3 to 6 s
+electrs is left running after a feature's run, and `KNOWN` is empty. A feature's run took 5 to 11 s on ours and 3 to 6 s
 on Core in the last run, electrum the longest on both.
 
 What the passing tests show on ours: the calls corepc's Core 28 client makes and reads (`createwallet`, `getnewaddress`,

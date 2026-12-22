@@ -37,11 +37,11 @@ entries that no longer differ.
 
 ## What it found
 
-At corepc `bd129f4`, Core 32.1 and the node at `0e2d21f19`: Core passes the bitcoind crate's 14 tests and 193 of
-integration_test's 242 (the other 49 fail on Core too: the client's Core 31 types against 32.1). The first runs on ours
-showed a bug of ours: while the node was not serving yet, `createwallet` made the wallet's database and then answered
-`-28`, so the harness's retry met `Database already exists` and no node came up (fixed: spec/04 CS-072). After the fix,
-ours passes 10 of the 14 and 145 of the 242, and every one of the 54 tests with another outcome is in KNOWN:
+At corepc `bd129f4`, Core 32.1 and the node at v0.10.3 (`9de2ab150`): Core passes the bitcoind crate's 14 tests and 193
+of integration_test's 242 (the other 49 fail on Core too: the client's Core 31 types against 32.1). The first runs on
+ours showed a bug of ours: while the node was not serving yet, `createwallet` made the wallet's database and then
+answered `-28`, so the harness's retry met `Database already exists` and no node came up (fixed: spec/04 CS-072). After
+the fix, ours passes 10 of the 14 and 145 of the 242, and every one of the 54 tests with another outcome is in KNOWN:
 
 - 22 call a method the node does not have (spec/02 `node-absent`);
 - 3 start the node with `-coinstatsindex` or `-txospenderindex`, which the launcher refuses (spec/07);

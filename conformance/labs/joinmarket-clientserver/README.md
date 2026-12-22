@@ -93,9 +93,8 @@ signet run (M2).
 test), run as its `test/run_tests.sh` runs them, with its arguments and its regtest configuration
 (`test/regtest_joinmarket.cfg`: `blockchain_source = regtest`, JoinMarket's regtest interface over the same Core RPC).
 Its `conftest.py` starts the node itself (`bitcoind -regtest -daemon`, from the directory given as `--btcroot`, with
-`test/bitcoin.conf` in a datadir on `/dev/shm`) and two miniircd servers, and stops them when the session ends. Our
-launcher accepts `-daemon` and stays in the foreground (`spec/07-launcher.md`, an open item); `conftest.py` starts it as
-a background process either way.
+`test/bitcoin.conf` in a datadir on `/dev/shm`) and two miniircd servers, and stops them when the session ends. So the
+suite also shows our launcher going to the background (`spec/07-launcher.md` LA-003).
 
 `conftest.py` asks for the node wallet the suite mines to and pays from, `jm-test-wallet`, as a legacy wallet on
 version 22 and later, which Core 30 and later refuse. The lab makes it a descriptor wallet with keys before

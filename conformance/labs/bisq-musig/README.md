@@ -62,10 +62,10 @@ entries that no longer differ.
 
 ## What it found
 
-At bisq-musig `04f07794b690`, Core 32.1 and the node at `0e2d21f19`, with `-deprecatedrpc=bip125` on both sides: the
-workspace has 162 tests, 3 of them ignored by upstream. Core passes the other 159. Ours passes 153. Every test
-environment starts electrs beside the node, so each test of the protocol, the wallet and testenv that passes on ours
-also shows electrs working against the launcher. The six that differ are all in KNOWN:
+At bisq-musig `04f07794b690`, Core 32.1 and the node at v0.10.3 (`9de2ab150`), with `-deprecatedrpc=bip125` on both
+sides: the workspace has 162 tests, 3 of them ignored by upstream. Core passes the other 159. Ours passes 153. Every
+test environment starts electrs beside the node, so each test of the protocol, the wallet and testenv that passes on
+ours also shows electrs working against the launcher. The six that differ are all in KNOWN:
 
 - 2 need the ZMQ publisher (M3): testenv's `test_enable_zmq` and `zmq`'s `test_stream_zmq_async_receives_broadcast_tx`.
   The launcher refuses `-zmqpubrawtx` and `-zmqpubrawblock` with `... is not supported with rbitcoin-node: the ZMQ
