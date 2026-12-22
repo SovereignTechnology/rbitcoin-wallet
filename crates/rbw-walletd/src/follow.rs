@@ -27,16 +27,17 @@
 //! A list of up to [`EXACT_MAX`] is read by every call. A longer one is read by the thread alone, and a call asks by name
 //! ([`Follower::ask`]): for the spenders of the wallet's coins, for the transactions the wallet has, and for those that a
 //! client sent through the front (`spec/04` CS-050, CS-051, CS-053). What a call can miss then is a payment to the wallet
-//! that somebody else sent since the last list.
+//! that somebody else sent since the last list. No call waits for the thread's reading ([`Follower::read_through`]): what
+//! it finds for the wallet is asked for by name too, and told in a pass.
 //!
 //! # Locks
 //!
-//! `told` is taken first and the wallet's lock under it. What the wallet calls with its own lock held
-//! ([`Follower::attach`], [`Follower::delivered`]) takes neither.
+//! `reads` is taken first, `told` under it, and the wallet's lock under either. What the wallet calls with its own lock
+//! held ([`Follower::attach`], [`Follower::reading`], [`Follower::delivered`], [`Follower::was_read`]) takes none of them.
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -70,6 +71,9 @@ const RECENT: u32 = 2016;
 const FRUITLESS_MAX: u32 = 200;
 const BEFORE_AGAIN: Duration = Duration::from_millis(25);
 
+/// The thread waits this long at least, also when the list is due and cannot be read yet: the wallet reads it itself.
+const PAUSE_MIN: Duration = Duration::from_millis(100);
+
 /// How many blocks' transactions are remembered, so that one which is still on the mempool's list is not taken for a new one.
 const CONFIRMED_BLOCKS: usize = 10;
 
@@ -100,6 +104,8 @@ pub trait Listener: Send + Sync {
     fn touches(&self, transaction: &Transaction) -> bool;
     /// What of the mempool is its own affair.
     fn watched(&self) -> Watched;
+    /// Those of these transactions which it does something with when they are told as added.
+    fn concerned(&self, transactions: &[(Txid, Transaction)]) -> Vec<Txid>;
     /// `updatedBlockTip`.
     fn updated_block_tip(&self);
 }
@@ -133,6 +139,10 @@ impl Listener for Wallet {
 
     fn watched(&self) -> Watched {
         self.watched()
+    }
+
+    fn concerned(&self, transactions: &[(Txid, Transaction)]) -> Vec<Txid> {
+        self.concerned(transactions)
     }
 
     fn updated_block_tip(&self) {
@@ -211,15 +221,13 @@ struct Told {
 }
 
 impl Told {
-    /// The mempool has to be asked for its list now: by a call, or by the thread, when the chain `moves` or stands.
+    /// The mempool's list belongs to this pass: of a call, or of the thread, when the chain `moves` or stands.
     fn due(&self, call: bool, moves: bool) -> bool {
-        let Some((when, took, len)) = self.list else {
-            return true;
-        };
-        if len <= EXACT_MAX {
-            call || moves || when.elapsed() >= interval(took)
-        } else {
-            !call && when.elapsed() >= interval(took)
+        match self.list {
+            None => call,
+            Some((when, took, len)) => {
+                len <= EXACT_MAX && (call || moves || when.elapsed() >= interval(took))
+            }
         }
     }
 
@@ -233,7 +241,17 @@ impl Told {
     }
 }
 
-/// Looking costs no more than a twentieth of the time.
+/// The node, or the way to it, was away. Then its mempool can be another, and the list is to be read again.
+fn was_away<T>(result: &Result<T, FollowError>) -> bool {
+    matches!(
+        result,
+        Err(FollowError::Chain(
+            QueryError::NotServing | QueryError::Failed(_)
+        ))
+    )
+}
+
+/// Reading the list costs no more than a twentieth of the time. What is new on it is fetched once and does not count.
 fn interval(took: Duration) -> Duration {
     took.saturating_mul(20).max(INTERVAL)
 }
@@ -299,6 +317,8 @@ struct Given {
     taken: Vec<(Txid, Option<Transaction>)>,
     /// What a client sent through the front.
     sent: Vec<Txid>,
+    /// The list the wallet read of itself: [`Told::list`].
+    list: Option<(Instant, Duration, usize)>,
 }
 
 /// The follower.
@@ -311,10 +331,26 @@ pub struct Follower<C> {
     arrivals: AtomicU64,
     listener: Mutex<Option<Weak<dyn Listener>>>,
     attached: Condvar,
+    attached_at: Mutex<Option<Instant>>,
+    /// The thread reads a list without a pass.
+    reads: Mutex<()>,
+    /// How many readings of the wallet's own are under way.
+    reading: AtomicUsize,
     given: Mutex<Given>,
     /// The best block seen last.
     tip: Mutex<Option<link::BlockHash>>,
     stopping: AtomicBool,
+}
+
+/// See [`Follower::reading`].
+#[derive(Debug)]
+#[must_use]
+pub struct Reading<'a>(&'a AtomicUsize);
+
+impl Drop for Reading<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl<C> fmt::Debug for Follower<C> {
@@ -335,6 +371,9 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
             arrivals: AtomicU64::new(0),
             listener: Mutex::new(None),
             attached: Condvar::new(),
+            attached_at: Mutex::default(),
+            reads: Mutex::default(),
+            reading: AtomicUsize::new(0),
             given: Mutex::default(),
             tip: Mutex::default(),
             stopping: AtomicBool::new(false),
@@ -343,6 +382,7 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
 
     /// From now on the wallet is told. With the wallet's lock held or not.
     pub fn attach(&self, listener: &Arc<dyn Listener>) {
+        *lock(&self.attached_at) = Some(Instant::now());
         *lock(&self.listener) = Some(Arc::downgrade(listener));
         self.attached.notify_all();
     }
@@ -350,6 +390,7 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
     /// Nobody is told any more: when it returns, no call of the listener runs and none comes. Without the wallet's lock.
     pub fn detach(&self) {
         self.stopping.store(true, Ordering::SeqCst);
+        let _reads = lock(&self.reads);
         let mut told = lock(&self.told);
         *lock(&self.listener) = None;
         *told = Told::default();
@@ -361,6 +402,17 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
     /// do with it. The next pass tells it again, or its removal. With the wallet's lock held or not.
     pub fn delivered(&self, txid: Txid, touches: Option<Transaction>) {
         lock(&self.given).taken.push((txid, touches));
+    }
+
+    /// The wallet reads the whole mempool itself, until the value is dropped: the thread does not begin to do the same.
+    pub fn reading(&self) -> Reading<'_> {
+        self.reading.fetch_add(1, Ordering::SeqCst);
+        Reading(&self.reading)
+    }
+
+    /// The wallet read a list of so many, which began then and took so long, and all that is on it was [`Self::delivered`].
+    pub fn was_read(&self, began: Instant, took: Duration, len: usize) {
+        lock(&self.given).list = Some((began, took, len));
     }
 
     /// A client sent transactions, and the node took them: tells the wallet everything up to now, them too. Not with the
@@ -386,7 +438,7 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
         let mut last: Option<FollowError> = None;
         loop {
             self.wait_until_attached();
-            let wait = interval(lock(&self.told).list.map_or(Duration::ZERO, |list| list.1));
+            let wait = self.pause();
             let tip = lock(&self.tip).unwrap_or(link::BlockHash::from_bytes([0; 32]));
             let passed = self
                 .chain
@@ -397,7 +449,11 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
                         .arrivals
                         .fetch_add(1, Ordering::SeqCst)
                         .saturating_add(1);
-                    self.pass_for(call, /* is_call */ false, /* complete */ false)
+                    self.pass_for(call, /* is_call */ false, /* complete */ false)?;
+                    if self.is_to_read() {
+                        self.read_through()?;
+                    }
+                    Ok(())
                 });
             match passed {
                 Ok(()) => last = None,
@@ -418,6 +474,16 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
         }
     }
 
+    /// How long the thread waits for the tip to move: until the list is due. A list that somebody read a moment ago is not
+    /// due for a whole interval, one that was read long ago is at once.
+    fn pause(&self) -> Duration {
+        let left = match lock(&self.told).list {
+            None => INTERVAL,
+            Some((when, took, _)) => interval(took).saturating_sub(when.elapsed()),
+        };
+        left.max(PAUSE_MIN)
+    }
+
     fn wait_until_attached(&self) {
         let mut listener = lock(&self.listener);
         while listener.is_none() {
@@ -426,6 +492,78 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
                 .wait(listener)
                 .unwrap_or_else(PoisonError::into_inner);
         }
+    }
+
+    /// The thread has to read the list, because no pass does.
+    fn is_to_read(&self) -> bool {
+        // A wallet that was attached a moment ago is about to read the mempool itself.
+        let new = lock(&self.attached_at).is_none_or(|at| at.elapsed() < INTERVAL);
+        if new || self.reading.load(Ordering::SeqCst) > 0 {
+            return false;
+        }
+        match lock(&self.told).list {
+            None => true,
+            Some((when, took, len)) => len > EXACT_MAX && when.elapsed() >= interval(took),
+        }
+    }
+
+    /// Reads the mempool's list and what is new on it while passes go on, and has a pass tell what concerns the wallet.
+    fn read_through(&self) -> Result<(), FollowError> {
+        let reads = lock(&self.reads);
+        let ours = self.new_of_ours();
+        drop(reads);
+        if was_away(&ours) {
+            lock(&self.told).list = None;
+        }
+        match ours?.as_slice() {
+            [] => Ok(()),
+            ours => self.sent(ours),
+        }
+    }
+
+    /// The transactions on the list that the wallet was not asked about yet and that concern it.
+    fn new_of_ours(&self) -> Result<Vec<Txid>, FollowError> {
+        // Dropped before `reads` is, as in a pass.
+        let listener = lock(&self.listener).as_ref().and_then(Weak::upgrade);
+        let Some(listener) = listener else {
+            return Ok(Vec::new());
+        };
+        self.go_on()?;
+        let began = Instant::now();
+        let Some(mempool) = self.chain.mempool()? else {
+            lock(&self.told).list = None;
+            return Ok(Vec::new());
+        };
+        let took = began.elapsed();
+        let mut list: HashSet<Txid> = mempool.txids.iter().map(convert::txid).collect();
+        let len = list.len();
+        let new: Vec<Txid> = {
+            let mut told = lock(&self.told);
+            self.take_given(&mut told);
+            list.iter()
+                .filter(|txid| !told.known.contains(txid) && !told.in_a_block(txid))
+                .copied()
+                .collect()
+        };
+        let mut ours = Vec::new();
+        for chunk in new.chunks(TRANSACTIONS_MAX) {
+            let (transactions, missing) = self.fetch(chunk)?;
+            ours.extend(listener.concerned(&transactions));
+            // Nobody looked at them: if they come back, they are new.
+            for txid in missing {
+                list.remove(&txid);
+            }
+        }
+        // Known once the wallet is told: until then every look at the mempool finds them.
+        for txid in &ours {
+            list.remove(txid);
+        }
+        let mut told = lock(&self.told);
+        // What a pass was told by name since is not on the list.
+        list.extend(told.kept.keys());
+        told.known = list;
+        told.list = Some((began, took, len));
+        Ok(ours)
     }
 
     fn pass_for(&self, call: u64, is_call: bool, complete: bool) -> Result<(), FollowError> {
@@ -444,8 +582,9 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
             return Ok(());
         };
         let covers = self.arrivals.load(Ordering::SeqCst);
+        self.take_given(&mut told);
         let looked = self.pass(&mut told, listener.as_ref(), is_call, complete);
-        if let Err(FollowError::Chain(QueryError::NotServing | QueryError::Failed(_))) = &looked {
+        if was_away(&looked) {
             told.list = None;
         }
         let looked = looked?;
@@ -765,6 +904,7 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
         let Some(mempool) = self.chain.mempool()? else {
             return Ok(Some(None));
         };
+        let took = began.elapsed();
         if self.chain.best_hash()? != *best {
             return Ok(None);
         }
@@ -791,7 +931,7 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
             .into_iter()
             .filter(|txid| !missing.contains(txid))
             .collect();
-        told.list = Some((began, began.elapsed(), list.len()));
+        told.list = Some((began, took, list.len()));
         told.sent.clear();
         Ok(Some(Some(Look {
             new,
@@ -811,6 +951,9 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
             told.known.insert(txid);
         }
         told.sent.extend(given.sent);
+        if given.list.is_some() {
+            told.list = given.list;
+        }
     }
 
     /// Transactions of the mempool, parents first, and those of the txids that left it since.

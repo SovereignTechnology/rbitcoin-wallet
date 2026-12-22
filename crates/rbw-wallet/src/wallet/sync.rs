@@ -241,6 +241,27 @@ impl Wallet {
         self.lock().state.watched()
     }
 
+    /// Those of these transactions for which [`Self::transaction_added_to_mempool`] would do something: they are the wallet's
+    /// (`AddToWalletIfInvolvingMe`), or spend what one of its transactions spends, or are the TRUC child of one.
+    pub fn concerned(&self, transactions: &[(Txid, Transaction)]) -> Vec<Txid> {
+        let guard = self.lock();
+        let (st, state) = (&guard.storage, &guard.state);
+        transactions
+            .iter()
+            .filter(|(_, tx)| {
+                state.touches(tx)
+                    || st.is_mine_tx(tx)
+                    || state.is_from_me(tx)
+                    || (tx.version == super::TRUC_VERSION
+                        && tx
+                            .inputs
+                            .iter()
+                            .any(|input| state.txs.contains_key(&input.prevout.txid)))
+            })
+            .map(|(txid, _)| *txid)
+            .collect()
+    }
+
     /// `BlockUntilSyncedToCurrentChain` (`core:src/wallet/wallet.cpp:1651-1659`). Not with the lock.
     pub fn block_until_synced_to_current_chain(&self) -> Result<(), WalletError> {
         let last = self.lock().state.last_block_hash();

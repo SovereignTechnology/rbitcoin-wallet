@@ -5,7 +5,7 @@ use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rbw_chainlink::{
     self as link, BasicFilter, Broadcast, COINS_MAX, ENTRIES_MAX, FILTERS_MAX, QueryError,
@@ -902,9 +902,12 @@ impl<C: WalletChain + Send + Sync + 'static> Chain for Node<C> {
         &self,
         deliver: &mut dyn FnMut(&Transaction) -> bool,
     ) -> Result<(), ChainError> {
+        let _reading = self.follower.reading();
+        let began = Instant::now();
         let Some(mempool) = self.chain.mempool().map_err(|e| away(&e))? else {
             return Ok(());
         };
+        let took = began.elapsed();
         let txids: Vec<Txid> = mempool.txids.iter().map(convert::txid).collect();
         let transactions: Vec<Transaction> =
             self.transactions(&txids)?.into_iter().flatten().collect();
@@ -913,6 +916,7 @@ impl<C: WalletChain + Send + Sync + 'static> Chain for Node<C> {
             self.follower
                 .delivered(txid, touches.then_some(transaction));
         }
+        self.follower.was_read(began, took, txids.len());
         Ok(())
     }
 }

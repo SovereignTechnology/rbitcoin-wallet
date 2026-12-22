@@ -421,7 +421,10 @@ A payment to the wallet submitted by someone else can only be found by looking a
   - **bounded** (larger pools): the diff runs on a timer (`MEMPOOL_POLL`, default 2 s) and not at the barrier.
     Wallet answers reflect every block, every own submission and every spend of wallet coins exactly, and third
     parties' unconfirmed payments at most `MEMPOOL_POLL` plus fetch time late. The diff runs at a barrier all the same
-    after a reorg (CS-057), after the node was away, and for `syncwithvalidationinterfacequeue` (CS-062).
+    after a reorg (CS-057), after the node was away, and for `syncwithvalidationinterfacequeue` (CS-062). The timer's
+    diff holds up no barrier: it reads the list and what is new on it while calls are answered, and what concerns the
+    wallet is then processed as a client's submission is (CS-050). Reading the list takes at most a twentieth of the
+    time: `MEMPOOL_POLL` is stretched when one reading takes longer than 100 ms.
   The mode in force is visible (an `rbw_` status method and a log line). Verified by: Core functional tranche in
   exact mode (test pools are tiny); a scale lab in bounded mode measuring the lag.
 - **CS-054** The first reconcile after attach examines the whole pool. It is a background task with a request

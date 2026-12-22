@@ -131,6 +131,12 @@ impl Listener for Ear {
         self.lock().watched.clone()
     }
 
+    fn concerned(&self, transactions: &[(Txid, Transaction)]) -> Vec<Txid> {
+        let inner = self.lock();
+        let txids = transactions.iter().map(|(txid, _)| *txid);
+        txids.filter(|txid| !inner.strange.contains(txid)).collect()
+    }
+
     fn updated_block_tip(&self) {
         self.lock().events.push(Tip);
     }
@@ -728,6 +734,179 @@ fn a_payment_that_a_client_sent_into_a_large_mempool() {
     stage.follower.sent(&[payment.txid()]).unwrap();
     assert_eq!(stage.ear.events(), [Added("payment")]);
     assert_eq!(stage.lists(), 1);
+}
+
+/// CS-053: what somebody else sent is found when the list is read the next time, and what is not the wallet's is not told
+/// at all, nor looked at again.
+#[test]
+fn a_payment_of_somebody_elses_in_a_large_mempool() {
+    let stage = Stage::crowded(1);
+    let payment = spend(&[elsewhere(8)], 1, 1);
+    let child = spend(&[out(&payment, 0)], 1, 2);
+    let nobodys = spend(&[elsewhere(9)], 1, 3);
+    stage.ear.name(&payment, "payment");
+    stage.ear.name(&child, "child");
+    stage.ear.strange(&nobodys, "nobody's");
+    for transaction in [&child, &payment, &nobodys] {
+        stage.node.submit(transaction);
+    }
+    assert_eq!(stage.follow(), []);
+    stage.follower.read_through().unwrap();
+    assert_eq!(stage.ear.events(), [Added("payment"), Added("child")]);
+    assert_eq!(stage.lists(), 2);
+    let fetched = stage.node.asked("transactions");
+    stage.follower.read_through().unwrap();
+    assert_eq!(stage.ear.events(), []);
+    assert_eq!(stage.lists(), 3);
+    assert_eq!(stage.node.asked("transactions"), fetched);
+
+    // One that left before it could be looked at is new when it is back.
+    let late = spend(&[elsewhere(10)], 1, 4);
+    stage.ear.name(&late, "late");
+    stage.node.submit(&late);
+    let gone = late.clone();
+    stage
+        .node
+        .once("transactions", 1, move |node| node.evict(&gone));
+    stage.follower.read_through().unwrap();
+    assert_eq!(stage.ear.events(), []);
+    stage.node.submit(&late);
+    stage.follower.read_through().unwrap();
+    assert_eq!(stage.ear.events(), [Added("late")]);
+    // It was found by name and is on no list yet: that does not make it gone, nor new.
+    let theirs = spend(&[out(&late, 0)], 1, 5);
+    stage.ear.name(&theirs, "theirs");
+    let other = theirs.clone();
+    let follower = Arc::clone(&stage.follower);
+    stage.node.once("transactions", 1, move |node| {
+        // The list was read before it came, and a call comes meanwhile.
+        node.unhook();
+        node.submit(&other);
+        follower.follow(false).unwrap();
+    });
+    stage.node.submit(&spend(&[elsewhere(11)], 1, 6));
+    stage.follower.read_through().unwrap();
+    assert!(stage.ear.events().contains(&Added("theirs")));
+    assert_eq!(stage.follow(), []);
+}
+
+/// The thread reads a short list too when nobody has read one, or not since the node was away.
+#[test]
+fn a_payment_on_a_short_list_that_the_thread_read() {
+    let stage = Stage::new(1);
+    let payment = spend(&[elsewhere(1)], 1, 1);
+    stage.ear.name(&payment, "payment");
+    stage.node.submit(&payment);
+    stage.follower.read_through().unwrap();
+    assert_eq!(stage.ear.events(), [Added("payment")]);
+    assert_eq!(stage.follow(), []);
+    stage.follower.read_through().unwrap();
+    assert_eq!(stage.ear.events(), []);
+}
+
+/// What the thread found is not lost when the pass that tells it fails.
+#[test]
+fn a_payment_that_could_not_be_told_at_once() {
+    for stage in [Stage::new(1), Stage::crowded(1)] {
+        let payment = spend(&[elsewhere(8)], 1, 1);
+        stage.ear.name(&payment, "payment");
+        stage.node.submit(&payment);
+        // The list is read, and what is new on it; the pass after that begins with the best block.
+        stage.node.once("best_hash", 1, |node| {
+            node.unhook();
+            node.lock().away = true;
+        });
+        assert_eq!(
+            stage.follower.read_through(),
+            Err(FollowError::Chain(QueryError::NotServing))
+        );
+        assert_eq!(stage.ear.events(), []);
+        stage.node.lock().away = false;
+        assert_eq!(stage.follow(), [Added("payment")]);
+    }
+}
+
+#[test]
+fn no_call_waits_while_a_long_list_is_read() {
+    let stage = Stage::crowded(1);
+    let (entered, is_in) = channel();
+    let (go, gate) = channel::<()>();
+    let gate = Mutex::new(gate);
+    stage.node.hook(move |_, name| {
+        if name == "mempool" {
+            entered.send(()).unwrap();
+            super::lock(&gate).recv().unwrap();
+        }
+    });
+    thread::scope(|scope| {
+        let reading = scope.spawn(|| stage.follower.read_through());
+        is_in.recv().unwrap();
+        stage.node.mine(&[]);
+        assert_eq!(stage.follow(), [Connected(2), Tip]);
+        // The wallet is let go only when the reading has ended.
+        let detached = scope.spawn(|| stage.follower.detach());
+        while !stage.follower.stopping.load(Ordering::SeqCst) {
+            thread::yield_now();
+        }
+        assert!(!detached.is_finished());
+        go.send(()).unwrap();
+        detached.join().unwrap();
+        assert_eq!(Arc::strong_count(&stage.ear), 1);
+        let _ = reading.join().unwrap();
+    });
+    assert_eq!(stage.ear.events(), []);
+}
+
+/// A wallet that is loaded reads the whole mempool itself: no call and no thread does it once more.
+#[test]
+fn what_the_wallet_read_itself() {
+    let stage = Stage::new(1);
+    let ours = spend(&[elsewhere(3)], 1, 1);
+    let nobodys = spend(&[elsewhere(4)], 1, 2);
+    stage.ear.name(&ours, "ours");
+    stage.ear.strange(&nobodys, "nobody's");
+    stage.node.submit(&ours);
+    stage.node.submit(&nobodys);
+    stage.follower.delivered(ours.txid(), Some(ours.clone()));
+    stage.follower.delivered(nobodys.txid(), None);
+    let now = Instant::now();
+    stage.follower.was_read(now, Duration::ZERO, EXACT_MAX + 1);
+    assert_eq!(stage.follow(), [Added("ours")]);
+    assert_eq!(stage.follow(), []);
+    assert_eq!(stage.lists(), 0);
+    // The thread begins once the wallet had the time to begin itself, and not while it reads.
+    let long_ago = now.checked_sub(2 * INTERVAL).unwrap();
+    super::lock(&stage.follower.told).list = Some((long_ago, Duration::ZERO, EXACT_MAX + 1));
+    *super::lock(&stage.follower.attached_at) = Some(Instant::now());
+    assert!(!stage.follower.is_to_read());
+    *super::lock(&stage.follower.attached_at) = Some(long_ago);
+    let reading = stage.follower.reading();
+    assert!(!stage.follower.is_to_read());
+    drop(reading);
+    assert!(stage.follower.is_to_read());
+    // A short list is a pass's.
+    super::lock(&stage.follower.told).list = Some((long_ago, Duration::ZERO, EXACT_MAX));
+    assert!(!stage.follower.is_to_read());
+    super::lock(&stage.follower.told).list = None;
+    assert!(stage.follower.is_to_read());
+}
+
+/// The thread waits for what is left of the interval, not for a whole one: a payment is found one interval late at most.
+#[test]
+fn the_thread_waits_until_the_list_is_due() {
+    let stage = Stage::new(1);
+    let second = Duration::from_secs(1);
+    let read = |ago: Duration, took: Duration| {
+        let when = Instant::now().checked_sub(ago).unwrap();
+        super::lock(&stage.follower.told).list = Some((when, took, EXACT_MAX + 1));
+        stage.follower.pause()
+    };
+    assert!(read(second, Duration::ZERO) <= INTERVAL - second);
+    assert!(read(5 * second, second) <= 15 * second);
+    assert!(read(Duration::ZERO, 60 * second) > 1100 * second);
+    assert_eq!(read(30 * second, second), PAUSE_MIN);
+    super::lock(&stage.follower.told).list = None;
+    assert_eq!(stage.follower.pause(), INTERVAL);
 }
 
 /// What is not in the mempool any more can be in a block that came while it was asked for.

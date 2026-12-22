@@ -177,6 +177,20 @@ fn touches_what_is_ours() {
     // outpoint, as a coinbase's is, touches nothing, even one that pays the wallet. The wallet's own one does.
     assert!(!wallet.touches(&tx(&[OutPoint::default()], &[(1, script.clone())])));
     assert!(wallet.touches(&coinbase));
+    // Being told that they are in the mempool is another matter: a spend of the wallet's coin and a payment concern it.
+    let named = |tx: &Transaction| (tx.txid(), tx.clone());
+    let theirs = spend(&coinbase, COIN, &foreign(1));
+    let paid = tx(
+        &[OutPoint {
+            txid: Txid([1; 32]),
+            index: 0,
+        }],
+        &[(1, foreign(1)), (1, script.clone())],
+    );
+    assert_eq!(
+        wallet.concerned(&[named(&nothing), named(&theirs), named(&paid)]),
+        [theirs.txid(), paid.txid()]
+    );
     drop(wallet);
 
     // A TRUC child of somebody else's that spends an output of an unconfirmed transaction of the wallet: once the wallet
@@ -200,6 +214,15 @@ fn touches_what_is_ours() {
     fixture.chain.add_to_mempool(&payment);
     fixture.chain.deliver();
     assert!(!process.wallet().unwrap().touches(&child));
+    let mut ordinary = child.clone();
+    ordinary.version = 2;
+    assert_eq!(
+        process
+            .wallet()
+            .unwrap()
+            .concerned(&[(child.txid(), child.clone()), (ordinary.txid(), ordinary)]),
+        [child.txid()]
+    );
     fixture.chain.add_to_mempool(&child);
     fixture.chain.deliver();
     assert!(process.wallet().unwrap().touches(&child));
