@@ -1,8 +1,10 @@
 //! Opening, closing, and passphrases.
 
+use std::fs;
 use std::sync::atomic::Ordering;
 
 use rbw_keys::{key_io, params};
+use rbw_walletdb::flags::WalletFlags;
 
 use super::{
     Fixture, call_on, combo, done, js, json, key, len, new_address, refused, st, string, text,
@@ -151,6 +153,42 @@ fn a_wallet_that_is_not_there() {
         )
     );
     assert!(process.open().is_err());
+}
+
+/// A wallet of a newer version (`core:src/wallet/wallet.cpp:296-301`): the text is Core's whether the load finds it or
+/// the audit before the load, which a wallet another program wrote gets (`spec/05` WF-170).
+#[test]
+fn a_wallet_of_a_newer_version() {
+    let fixture = Fixture::new();
+    let process = fixture.wallet();
+    // No release knows bit 36, and a flag above bit 31 is not to be passed over. The wallet itself writes no such
+    // record.
+    let flags = WalletFlags::DESCRIPTORS | 1 << 36;
+    process.wallet().unwrap().lock_and(|st, _| {
+        let mut batch = st.database().batch().unwrap();
+        batch
+            .write(b"\x05flags", &flags.to_le_bytes(), true)
+            .unwrap();
+    });
+    process.stop();
+    let text = format!(
+        "Error loading {}: Wallet requires newer version of Bitcoin Core",
+        fixture.dir.path().join("w/wallet.dat").display()
+    );
+    let state = fixture.dir.path().join("rbw-wallet-state");
+    for audited in [false, true] {
+        if audited {
+            fs::remove_dir_all(&state).unwrap();
+        }
+        let process = fixture.process();
+        assert_eq!(
+            refused(&process, "loadwallet", r#"["w"]"#),
+            format!("-4: Wallet loading failed. {text}"),
+            "audited: {audited}"
+        );
+        // At the start Core's `initError` has the text alone.
+        assert_eq!(process.open().unwrap_err(), text);
+    }
 }
 
 #[test]
@@ -409,9 +447,9 @@ fn a_wallet_with_private_keys_is_not_loaded_on_main() {
 
     let main = Fixture::on(&params::MAIN);
     let file = main.dir.path().join("w").join("wallet.dat");
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::copy(made.dir.path().join("w").join("wallet.dat"), &file).unwrap();
-    let before = std::fs::read(&file).unwrap();
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::copy(made.dir.path().join("w").join("wallet.dat"), &file).unwrap();
+    let before = fs::read(&file).unwrap();
     let process = main.process();
     let refusal = refused(&process, "loadwallet", r#"["w"]"#);
     assert!(
@@ -421,7 +459,7 @@ fn a_wallet_with_private_keys_is_not_loaded_on_main() {
         "{refusal}"
     );
     process.stop();
-    assert!(std::fs::read(&file).unwrap() == before);
+    assert!(fs::read(&file).unwrap() == before);
 }
 
 /// SE-001: what the log is given as public has none of what is secret.

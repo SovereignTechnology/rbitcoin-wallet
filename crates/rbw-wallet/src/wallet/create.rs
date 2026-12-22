@@ -8,7 +8,7 @@ use rbw_keys::{AddressParams, Destination, Script, SecretBytes, key_io};
 use rbw_spkm::{LoadCheck, ScriptPubKeyMan, SpkmError, WalletStorage};
 use rbw_walletdb::HandedFile;
 use rbw_walletdb::dir::DatabaseOptions;
-use rbw_walletdb::error::{DatabaseError, DatabaseStatus, DbErrors, LoadMessage};
+use rbw_walletdb::error::{DatabaseError, DatabaseStatus, DbErrors, LoadMessage, Rail};
 use rbw_walletdb::flags::WalletFlags;
 use rbw_walletdb::load::{
     CLIENT_VERSION, DestData, LoadOptions, LoadedWallet, load_wallet,
@@ -169,8 +169,27 @@ impl From<FileError> for Failure {
 /// Where the opening of a wallet failed.
 enum OpenError {
     File(FileError),
-    /// After the file was open. What is refused has no text before it.
+    /// After the file was open, or in the audit of its copy, which loads the records as Core does once the file is
+    /// open. What is refused has no text before it.
     Loading(Failure),
+}
+
+/// Why there is no file.
+struct NoFile {
+    error: FileError,
+    /// The records of the copy do not load (`spec/05` WF-170). Core finds the same out in `LoadExisting`, after
+    /// `MakeWalletDatabase`.
+    records: bool,
+}
+
+impl From<NoFile> for OpenError {
+    fn from(NoFile { error, records }: NoFile) -> Self {
+        if records {
+            Self::Loading(refused(Status::Load, error.text))
+        } else {
+            Self::File(error)
+        }
+    }
 }
 
 /// How the file of the wallet is opened.
@@ -214,15 +233,18 @@ impl FileOptions {
         env: &Environment,
         require_existing: bool,
         audit: Option<Audit<'_>>,
-    ) -> Result<Store, FileError> {
+    ) -> Result<Store, NoFile> {
         let folder = match &self.place {
             WalletPlace::Folder(folder) => folder,
             WalletPlace::Refused { status, text } => {
-                return Err(FileError {
-                    status: (*status).into(),
-                    text: text.clone(),
-                    // `loadwallet` and `LoadWallet` say these before they look at a file.
-                    bare: matches!(status, WalletStatus::AlreadyLoaded | WalletStatus::Load),
+                return Err(NoFile {
+                    error: FileError {
+                        status: (*status).into(),
+                        text: text.clone(),
+                        // `loadwallet` and `LoadWallet` say these before they look at a file.
+                        bare: matches!(status, WalletStatus::AlreadyLoaded | WalletStatus::Load),
+                    },
+                    records: false,
                 });
             }
         };
@@ -239,10 +261,13 @@ impl FileOptions {
         };
         make_database(folder, &options, &rails, settings, audit)
             .map(|open| Store::File(Box::new(open)))
-            .map_err(|DatabaseError { status, text, .. }| FileError {
-                status: status.into(),
-                text,
-                bare: false,
+            .map_err(|DatabaseError { status, text, rail }| NoFile {
+                error: FileError {
+                    status: status.into(),
+                    text,
+                    bare: false,
+                },
+                records: matches!(rail, Some(Rail::Audit(_))),
             })
     }
 }
@@ -306,7 +331,7 @@ impl Wallet {
         }
         let store = file
             .make_database(&env, false, None)
-            .map_err(|error| match error.into() {
+            .map_err(|NoFile { error, .. }| match error.into() {
                 // Core has a status of its own here.
                 Failure::Refused { text, .. } => refused(Status::Verify, text),
                 failure => failure,
@@ -384,9 +409,7 @@ impl Wallet {
             options: &options,
             check: &check,
         };
-        let store = file
-            .make_database(&env, true, Some(audit))
-            .map_err(OpenError::File)?;
+        let store = file.make_database(&env, true, Some(audit))?;
         drop(check);
         env.chain.init_message("Loading wallet…");
         env.args = match WalletArgs::load(wallet_options, env.chain.as_ref(), &env.log, warnings) {
