@@ -488,7 +488,7 @@ open = "the check is made on debug builds; one of the release binaries themselve
 [probe.core-daemonwait]
 status = "answered"
 keys = ["launcher.core-daemonwait"]
-finding = "Both print `Bitcoin Core starting` on standard output and nothing on standard error, and leave a server with a session of its own, the folder it was started in and `/dev/null` for its three standard streams. With `-daemonwait` calls are answered from then on. When the pid file cannot be written, `-daemon` has exited 0 by then; `-daemonwait` exits 1 with `Error during initialization - check debug.log for details`."
+finding = "Both print `Bitcoin Core starting` on standard output and nothing on standard error, and leave a server with a session of its own, the folder it was started in and `/dev/null` for its three standard streams. With `-daemonwait` calls are answered from then on. When the pid file cannot be written, `-daemon` has exited 0 by then; `-daemonwait` exits 1 with `Error during initialization - check debug.log for details`. Ours the same, but for a call right after `-daemonwait`, which may still get -28 (D16)."
 
 [probe.core-settings-before-lock]
 status = "answered"

@@ -265,6 +265,16 @@ class LauncherTest(ProbesTest):
             out[f"{option} that fails"] = self.finished(process, folder, node)
         return out
 
+    def judge_daemon(self, ours, core):
+        """Decision D16: without a wallet to load, `-daemonwait` does not wait for the node, which may need a moment
+        more before a call is answered."""
+        def without(answers):
+            return {name: {key: value for key, value in answers[name].items() if key != "answers at once"}
+                    for name in answers}
+
+        ours, core = without(ours), without(core)
+        return [f"{name}: ours {ours.get(name)}, Core {core[name]}" for name in core if ours.get(name) != core[name]]
+
     def second_start(self, node):
         """What a second program on a data directory in use leaves of its settings file."""
         settings = node.datadir_path / "regtest" / "settings.json"
@@ -490,8 +500,7 @@ class LauncherTest(ProbesTest):
         self.begin()
         self.probe("core-parse-errors", self.parse_errors, judge=self.judge_parse_errors)
         self.probe("unknown-conf-keys", self.unknown_keys)
-        self.probe("core-daemonwait", self.daemon,
-                   core_only="our launcher stays in the foreground so far (spec/07, the table of what is open)")
+        self.probe("core-daemonwait", self.daemon, judge=self.judge_daemon)
         self.probe("core-settings-before-lock", self.second_start, judge=self.judge_second_start)
         self.probe("core-lock-kind", self.lock_kind)
         self.probe("lock-interop", self.lock_interop)
