@@ -489,6 +489,19 @@ fn the_wallet_directory_is_the_launchers() {
     edge.shutdown();
 }
 
+/// The node's answer to a package of two transactions.
+fn package() -> String {
+    let of = |id: &str| {
+        let (txid, wtxid) = (id.repeat(32), "0f".repeat(32));
+        format!(r#""{wtxid}":{{"txid":"{txid}","vsize":100}}"#)
+    };
+    // The same key twice is no matter here.
+    let (one, two) = (of("b2"), of("c3"));
+    format!(
+        r#"{{"package_msg":"success","tx-results":{{{one},{two}}},"replaced-transactions":[]}}"#
+    )
+}
+
 /// CS-061, CS-062 and CS-090: every wallet has seen what a call did to the node, or to the clock, before the client has its
 /// answer, and a call that the node refused did nothing.
 #[test]
@@ -502,6 +515,8 @@ fn every_wallet_sees_what_a_call_does_to_the_node() {
             match call.method {
                 "submitblock" => Answer::error(-22, "Block decode failed"),
                 "setmocktime" | "mockscheduler" => Answer::result("null"),
+                "sendrawtransaction" => Answer::result(format!("\"{}\"", "a1".repeat(32))),
+                "submitpackage" => Answer::result(package()),
                 _ => Answer::result("\"done\""),
             }
         });
@@ -523,7 +538,9 @@ fn every_wallet_sees_what_a_call_does_to_the_node() {
                 .lock()
                 .unwrap()
                 .push(format!("{name} {method} {params}"));
-            if name == "two" && method == "syncwithvalidationinterfacequeue" {
+            if name == "two"
+                && ["syncwithvalidationinterfacequeue", "rbw_sent"].contains(&method.as_str())
+            {
                 return Err(RpcError::new(RpcErrorCode::InWarmup, "not now"));
             }
             Ok(b"null".to_vec())
@@ -535,20 +552,43 @@ fn every_wallet_sees_what_a_call_does_to_the_node() {
     seen();
 
     // A call that changes the chain, with one wallet, and one that does not.
-    for (method, params) in [
-        ("generatetoaddress", r#"[1,"a"]"#),
-        ("sendrawtransaction", r#"["00"]"#),
-        ("invalidateblock", r#"["00"]"#),
+    let txid = |byte: &str| format!("\"{}\"", byte.repeat(32));
+    for (method, params, answer, told) in [
+        (
+            "generatetoaddress",
+            r#"[1,"a"]"#,
+            "\"done\"".to_owned(),
+            "[]".to_owned(),
+        ),
+        (
+            "invalidateblock",
+            r#"["00"]"#,
+            "\"done\"".to_owned(),
+            "[]".to_owned(),
+        ),
+        // The ids of what was sent: the wallet need not look for it in the whole mempool.
+        (
+            "sendrawtransaction",
+            r#"["00"]"#,
+            txid("a1"),
+            format!("[{}]", txid("a1")),
+        ),
+        (
+            "submitpackage",
+            r#"[["00","00"]]"#,
+            package(),
+            format!("[{},{}]", txid("b2"), txid("c3")),
+        ),
     ] {
-        assert_eq!(call(addr, "/", method, params), result("\"done\""));
+        assert_eq!(call(addr, "/", method, params), result(&answer));
         assert_eq!(
             seen(),
-            [
-                format!("node {method}"),
-                "one syncwithvalidationinterfacequeue []".to_owned()
-            ]
+            [format!("node {method}"), format!("one rbw_sent {told}")]
         );
     }
+    // No client can say it.
+    assert!(call(addr, "/", "rbw_sent", "[]").contains("Method not found"));
+    assert_eq!(seen(), [""; 0]);
     assert_eq!(call(addr, "/", "getnetworkinfo", "[]"), result("\"done\""));
     assert!(call(addr, "/", "submitblock", r#"["00"]"#).contains("-22"));
     assert_eq!(seen(), ["node getnetworkinfo", "node submitblock"]);

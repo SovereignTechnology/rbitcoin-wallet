@@ -898,7 +898,7 @@ impl Rpc {
                         run.stop |= stopping;
                         if which == Local::SyncWithValidationInterfaceQueue
                             && let Some(wallets) = &self.wallets
-                            && let Err(error) = wallets.observe(method.name, &positional)
+                            && let Err(error) = wallets.observe(method.name, &positional, &result)
                         {
                             return Outcome::Error(error);
                         }
@@ -959,10 +959,10 @@ impl Rpc {
     /// Holds the answer of the node's until every wallet has seen what the call did (`spec/04-chain-sync.md` CS-061, CS-090). The
     /// answer stays what it is when a wallet cannot: its next call says so.
     fn observed(&self, method: &Method, positional: &Value, outcome: &Outcome) {
-        if let (Some(wallets), Outcome::Result(_)) = (&self.wallets, outcome)
+        if let (Some(wallets), Outcome::Result(result)) = (&self.wallets, outcome)
             && method.owner == Owner::ProxyObserved
         {
-            let _ = wallets.observe(method.name, positional);
+            let _ = wallets.observe(method.name, positional, result);
         }
     }
 

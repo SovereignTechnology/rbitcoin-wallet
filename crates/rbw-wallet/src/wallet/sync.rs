@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 
 use rbw_keys::{Transaction, Txid};
 
-use super::{State, Storage, Wallet};
+use super::{State, Storage, Wallet, Watched};
 use crate::chain::{BlockInfo, Host, RemovalReason, TIMESTAMP_WINDOW, TxBroadcast};
 use crate::error::WalletError;
 use crate::transaction::{SyncTxState, TxState};
@@ -234,6 +234,11 @@ impl Wallet {
     /// Whether the body of a mempool transaction is needed when it is removed: [`State::touches`].
     pub fn touches(&self, tx: &Transaction) -> bool {
         self.lock().state.touches(tx)
+    }
+
+    /// What the node is asked about by name: [`State::watched`].
+    pub fn watched(&self) -> Watched {
+        self.lock().state.watched()
     }
 
     /// `BlockUntilSyncedToCurrentChain` (`core:src/wallet/wallet.cpp:1651-1659`). Not with the lock.

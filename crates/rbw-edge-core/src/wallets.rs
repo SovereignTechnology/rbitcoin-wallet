@@ -37,8 +37,11 @@ const LEGACY_WALLET: &str = "This wallet is a legacy wallet and will need to be 
 /// The clock of every wallet is the node's (`spec/04-chain-sync.md` CS-090).
 const SET_MOCK_TIME: &str = "setmocktime";
 const MOCK_SCHEDULER: &str = "mockscheduler";
-/// A wallet is told everything up to the node's state of now, the whole mempool too (CS-061, CS-062).
+/// A wallet is told everything up to the node's state of now, the whole mempool too (CS-062).
 const SYNC: &str = "syncwithvalidationinterfacequeue";
+/// The same without the whole mempool when that is large, and with the transactions of these ids, which a client sent
+/// (CS-050, CS-061). A call of our own: Core has no such method, so no client's call has this name.
+const SENT: &str = "rbw_sent";
 
 /// Whether a method of the wallet's category is built.
 pub(crate) fn built(method: &Method) -> bool {
@@ -150,13 +153,20 @@ impl Wallets {
     }
 
     /// What every wallet does before the client has the node's answer to a call that changes what a wallet sees, or its
-    /// clock: CS-061, CS-062, CS-090. The error is the first wallet's that has one.
-    pub(crate) fn observe(&self, method: &str, positional: &Value) -> Result<(), ErrorObject> {
+    /// clock: CS-061, CS-062, CS-090. `result` is what the node answered. The error is the first wallet's that has one.
+    pub(crate) fn observe(
+        &self,
+        method: &str,
+        positional: &Value,
+        result: &[u8],
+    ) -> Result<(), ErrorObject> {
         let clock = method == SET_MOCK_TIME || method == MOCK_SCHEDULER;
-        let params = if clock {
-            positional.write()
+        let (own, params) = if clock {
+            (method, positional.write())
+        } else if let Some(txids) = sent(method, result) {
+            (SENT, txids)
         } else {
-            b"[]".to_vec()
+            (SYNC, b"[]".to_vec())
         };
         let clients: Vec<Client> = {
             let mut state = lock(&self.state);
@@ -171,7 +181,7 @@ impl Wallets {
         };
         let mut outcome = Ok(());
         for client in clients {
-            let own = own_call(if clock { method } else { SYNC }, params.clone());
+            let own = own_call(own, params.clone());
             // One that is gone has nothing to be told.
             if let Ok(Reply::Error { code, message }) = client.call(&own)
                 && outcome.is_ok()
@@ -500,6 +510,38 @@ impl Wallets {
             client.interrupt();
         }
     }
+}
+
+/// The parameters of [`SENT`] after a call that a client made to the node: the ids of the transactions that it brought into
+/// the mempool. `None`: that is not known, and a wallet has to look through all of it.
+fn sent(method: &str, result: &[u8]) -> Option<Vec<u8>> {
+    let txids = match method {
+        "sendrawtransaction" => vec![txid(&Value::read(result).ok()?)?],
+        // Also of those that were not taken: a wallet looks which are there.
+        "submitpackage" => Value::read(result)
+            .ok()?
+            .find_value("tx-results")
+            .values()
+            .iter()
+            .map(|of| txid(of.find_value("txid")))
+            .collect::<Option<_>>()?,
+        // These change the chain. What comes back into the mempool with it is the wallet's to find (CS-057).
+        "generate"
+        | "generateblock"
+        | "generatetoaddress"
+        | "generatetodescriptor"
+        | "invalidateblock"
+        | "reconsiderblock"
+        | "submitblock" => Vec::new(),
+        _ => return None,
+    };
+    Some(format!("[{}]", txids.join(",")).into_bytes())
+}
+
+/// A txid as JSON, if it is one.
+fn txid(value: &Value) -> Option<String> {
+    let text = value.get_str().ok()?;
+    (text.len() == 64 && text.bytes().all(|c| c.is_ascii_hexdigit())).then(|| format!("\"{text}\""))
 }
 
 /// A call of the edge's own.

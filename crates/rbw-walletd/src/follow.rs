@@ -24,6 +24,11 @@
 //! The txids of the last list are kept. Of the transactions themselves those are kept which the wallet has something to do
 //! with: a removal is told with its transaction, and of the others the wallet needs to hear nothing.
 //!
+//! A list of up to [`EXACT_MAX`] is read by every call. A longer one is read by the thread alone, and a call asks by name
+//! ([`Follower::ask`]): for the spenders of the wallet's coins, for the transactions the wallet has, and for those that a
+//! client sent through the front (`spec/04` CS-050, CS-051, CS-053). What a call can miss then is a payment to the wallet
+//! that somebody else sent since the last list.
+//!
 //! # Locks
 //!
 //! `told` is taken first and the wallet's lock under it. What the wallet calls with its own lock held
@@ -36,10 +41,13 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rbw_chainlink::{self as link, QueryError, TRANSACTIONS_MAX, WalletChain};
+use rbw_chainlink::{
+    self as link, COINS_MAX, ENTRIES_MAX, QueryError, TRANSACTIONS_MAX, WalletChain,
+};
 use rbw_keys::transaction::OutPoint;
 use rbw_keys::{Transaction, Txid};
 use rbw_wallet::chain::{BlockInfo, RemovalReason};
+use rbw_wallet::wallet::Watched;
 use rbw_wallet::{Wallet, WalletError};
 use rbw_walletdb::wallet_tx::BlockHash;
 
@@ -68,6 +76,10 @@ const CONFIRMED_BLOCKS: usize = 10;
 /// A list that is longer is not asked for by every call (`spec/04` CS-053).
 const EXACT_MAX: usize = 5_000;
 
+/// How often a pass asks by name because what it found can have children of its own. A chain of unconfirmed transactions
+/// has at most 64 (`rbitcoin`'s and Core's cluster limit): one that is longer than this grew while it was followed.
+const ASKED_MAX: u32 = 70;
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -86,6 +98,8 @@ pub trait Listener: Send + Sync {
     fn removed(&self, transaction: &Transaction, reason: RemovalReason) -> Result<(), WalletError>;
     /// Whether it has something to do with a transaction of the mempool, so that it is told of its removal.
     fn touches(&self, transaction: &Transaction) -> bool;
+    /// What of the mempool is its own affair.
+    fn watched(&self) -> Watched;
     /// `updatedBlockTip`.
     fn updated_block_tip(&self);
 }
@@ -115,6 +129,10 @@ impl Listener for Wallet {
 
     fn touches(&self, transaction: &Transaction) -> bool {
         self.touches(transaction)
+    }
+
+    fn watched(&self) -> Watched {
+        self.watched()
     }
 
     fn updated_block_tip(&self) {
@@ -173,25 +191,45 @@ impl std::error::Error for FollowError {}
 struct Told {
     /// The last pass that looked at the mempool too began after the calls with numbers up to this one came.
     covers: u64,
+    /// The same of the last pass that read the mempool's whole list.
+    covers_list: u64,
     /// The mempool's txids as they were told or need not be.
     known: HashSet<Txid>,
     /// Those of them the wallet has something to do with.
     kept: HashMap<Txid, Transaction>,
     /// Those that are told again, because the wallet was given them by somebody else since.
     again: HashSet<Txid>,
+    /// Those that a client sent, and that were not looked for yet.
+    sent: BTreeSet<Txid>,
     /// The transactions of the last blocks.
     confirmed: VecDeque<(BlockHash, HashSet<Txid>)>,
-    /// When the mempool's list was read last, how long it took, how long it was.
+    /// Blocks left the chain since the mempool's list was read: what was in them may be in the mempool again (CS-057).
+    went_back: bool,
+    /// When the mempool's list was read last, how long it took, how long it was. `None` too when the node showed none, or
+    /// was away since: what it says by name then can be of a mempool that is not cleaned of what its blocks have.
     list: Option<(Instant, Duration, usize)>,
 }
 
 impl Told {
-    /// The mempool has to be asked for its list now.
-    fn due(&self, call: bool) -> bool {
+    /// The mempool has to be asked for its list now: by a call, or by the thread, when the chain `moves` or stands.
+    fn due(&self, call: bool, moves: bool) -> bool {
         let Some((when, took, len)) = self.list else {
             return true;
         };
-        (call && len <= EXACT_MAX) || when.elapsed() >= interval(took)
+        if len <= EXACT_MAX {
+            call || moves || when.elapsed() >= interval(took)
+        } else {
+            !call && when.elapsed() >= interval(took)
+        }
+    }
+
+    /// The mempool is asked by name.
+    fn by_name(&self) -> bool {
+        self.list.is_some_and(|(_, _, len)| len > EXACT_MAX)
+    }
+
+    fn in_a_block(&self, txid: &Txid) -> bool {
+        self.confirmed.iter().any(|(_, txids)| txids.contains(txid))
     }
 }
 
@@ -234,9 +272,33 @@ struct Step {
 
 /// What is new of the mempool.
 struct Look {
-    list: HashSet<Txid>,
     /// Parents first.
     new: Vec<(Txid, Transaction)>,
+    left: Left,
+}
+
+/// What is not in the mempool any more.
+enum Left {
+    /// Whatever is not on its list.
+    NotOn(HashSet<Txid>),
+    These(Vec<Txid>),
+}
+
+/// How a pass looked at the mempool.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Looked {
+    Not,
+    ByName,
+    AtTheList,
+}
+
+/// What others tell of the mempool, for the next pass.
+#[derive(Default)]
+struct Given {
+    /// What the wallet took in from somebody else: the txid, and the transaction if the wallet has something to do with it.
+    taken: Vec<(Txid, Option<Transaction>)>,
+    /// What a client sent through the front.
+    sent: Vec<Txid>,
 }
 
 /// The follower.
@@ -249,8 +311,7 @@ pub struct Follower<C> {
     arrivals: AtomicU64,
     listener: Mutex<Option<Weak<dyn Listener>>>,
     attached: Condvar,
-    /// What the wallet took in from somebody else: the txid, and the transaction if the wallet has something to do with it.
-    given: Mutex<Vec<(Txid, Option<Transaction>)>>,
+    given: Mutex<Given>,
     /// The best block seen last.
     tip: Mutex<Option<link::BlockHash>>,
     stopping: AtomicBool,
@@ -292,14 +353,22 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
         let mut told = lock(&self.told);
         *lock(&self.listener) = None;
         *told = Told::default();
-        lock(&self.given).clear();
+        *lock(&self.given) = Given::default();
         self.stopping.store(false, Ordering::SeqCst);
     }
 
     /// The wallet took in a transaction of the mempool from somebody else than the follower: `touches`, if it has something to
     /// do with it. The next pass tells it again, or its removal. With the wallet's lock held or not.
     pub fn delivered(&self, txid: Txid, touches: Option<Transaction>) {
-        lock(&self.given).push((txid, touches));
+        lock(&self.given).taken.push((txid, touches));
+    }
+
+    /// A client sent transactions, and the node took them: tells the wallet everything up to now, them too. Not with the
+    /// wallet's lock.
+    pub fn sent(&self, txids: &[Txid]) -> Result<(), FollowError> {
+        // Before the call has its number: the pass that is this call's own finds them.
+        lock(&self.given).sent.extend_from_slice(txids);
+        self.follow(/* complete */ false)
     }
 
     /// Tells the wallet everything up to the node's state of now. `complete` asks for the mempool however long its list is.
@@ -361,7 +430,12 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
 
     fn pass_for(&self, call: u64, is_call: bool, complete: bool) -> Result<(), FollowError> {
         let mut told = lock(&self.told);
-        if told.covers >= call {
+        let covers = if complete {
+            told.covers_list
+        } else {
+            told.covers
+        };
+        if covers >= call {
             return Ok(());
         }
         // Dropped before `told` is: whoever waits for the wallet to be nobody's any more takes `told`.
@@ -370,8 +444,16 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
             return Ok(());
         };
         let covers = self.arrivals.load(Ordering::SeqCst);
-        if self.pass(&mut told, listener.as_ref(), is_call, complete)? {
+        let looked = self.pass(&mut told, listener.as_ref(), is_call, complete);
+        if let Err(FollowError::Chain(QueryError::NotServing | QueryError::Failed(_))) = &looked {
+            told.list = None;
+        }
+        let looked = looked?;
+        if looked != Looked::Not {
             told.covers = covers;
+        }
+        if looked == Looked::AtTheList {
+            told.covers_list = covers;
         }
         Ok(())
     }
@@ -383,20 +465,20 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
         Ok(())
     }
 
-    /// Gives whether the mempool was looked at.
     fn pass(
         &self,
         told: &mut Told,
         listener: &dyn Listener,
         is_call: bool,
         complete: bool,
-    ) -> Result<bool, FollowError> {
+    ) -> Result<Looked, FollowError> {
+        let mut asked = 0;
         for _ in 0..FRUITLESS_MAX {
             loop {
                 self.go_on()?;
                 let best = self.chain.best_hash()?;
                 let Some((last, height)) = listener.last_block() else {
-                    return Ok(false);
+                    return Ok(Looked::Not);
                 };
                 let Some(step) = self.step(&best, last, height)? else {
                     break;
@@ -404,8 +486,9 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
                 let Some(blocks) = self.blocks(&step)? else {
                     break;
                 };
+                let went_back = told.went_back || !step.gone.is_empty();
                 let moves = !step.gone.is_empty() || !blocks.is_empty();
-                let wanted = step.reaches && (complete || moves || told.due(is_call));
+                let wanted = step.reaches && (complete || went_back || told.due(is_call, moves));
                 let look = if wanted {
                     match self.look(told, &best, &step, &blocks)? {
                         Some(look) => look,
@@ -416,9 +499,28 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
                 };
                 let looked = look.is_some();
                 self.tell(told, listener, &step, blocks, look)?;
-                if step.reaches {
-                    *lock(&self.tip) = Some(best);
-                    return Ok(looked);
+                if !step.reaches {
+                    continue;
+                }
+                *lock(&self.tip) = Some(best);
+                if looked {
+                    told.went_back = false;
+                    return Ok(Looked::AtTheList);
+                }
+                if wanted {
+                    // The node shows no mempool.
+                    told.list = None;
+                    return Ok(Looked::Not);
+                }
+                if !told.by_name() {
+                    return Ok(Looked::Not);
+                }
+                let Some(more) = self.ask(told, listener, &best)? else {
+                    break;
+                };
+                asked += 1;
+                if !more || asked == ASKED_MAX {
+                    return Ok(Looked::ByName);
                 }
             }
             thread::sleep(BEFORE_AGAIN);
@@ -659,15 +761,7 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
         blocks: &[Block],
     ) -> Result<Option<Option<Look>>, FollowError> {
         let began = Instant::now();
-        let given = std::mem::take(&mut *lock(&self.given));
-        for (txid, transaction) in given {
-            // Known as it was given, until the list says otherwise.
-            if let Some(transaction) = transaction {
-                told.kept.insert(txid, transaction);
-                told.again.insert(txid);
-            }
-            told.known.insert(txid);
-        }
+        self.take_given(told);
         let Some(mempool) = self.chain.mempool()? else {
             return Ok(Some(None));
         };
@@ -692,9 +786,42 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
             .filter(|txid| !in_a_block(txid))
             .copied()
             .collect();
+        let (new, missing) = self.fetch(&new)?;
+        let list: HashSet<Txid> = all
+            .into_iter()
+            .filter(|txid| !missing.contains(txid))
+            .collect();
+        told.list = Some((began, began.elapsed(), list.len()));
+        told.sent.clear();
+        Ok(Some(Some(Look {
+            new,
+            left: Left::NotOn(list),
+        })))
+    }
+
+    /// What others said since the last look.
+    fn take_given(&self, told: &mut Told) {
+        let given = std::mem::take(&mut *lock(&self.given));
+        for (txid, transaction) in given.taken {
+            // Known as it was given, until the mempool says otherwise.
+            if let Some(transaction) = transaction {
+                told.kept.insert(txid, transaction);
+                told.again.insert(txid);
+            }
+            told.known.insert(txid);
+        }
+        told.sent.extend(given.sent);
+    }
+
+    /// Transactions of the mempool, parents first, and those of the txids that left it since.
+    #[allow(clippy::type_complexity)]
+    fn fetch(
+        &self,
+        txids: &[Txid],
+    ) -> Result<(Vec<(Txid, Transaction)>, HashSet<Txid>), FollowError> {
         let mut transactions = Vec::new();
         let mut missing = HashSet::new();
-        for chunk in new.chunks(TRANSACTIONS_MAX) {
+        for chunk in txids.chunks(TRANSACTIONS_MAX) {
             self.go_on()?;
             let wanted: Vec<link::Txid> = chunk.iter().map(convert::txid_to_link).collect();
             let answers = self.chain.transactions(&wanted)?;
@@ -703,22 +830,66 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
                     Some(raw) => transactions.push(convert::transaction(raw).ok_or(
                         FollowError::Malformed("the node sent something that is no transaction"),
                     )?),
-                    // It left since.
                     None => {
                         missing.insert(*txid);
                     }
                 }
             }
         }
-        let list: HashSet<Txid> = all
-            .into_iter()
-            .filter(|txid| !missing.contains(txid))
+        Ok((convert::parents_first(transactions), missing))
+    }
+
+    /// Asks the mempool by name, tells the wallet, which stands at `best`, what is new, and gives whether that can have
+    /// brought more to ask for: a payment to the wallet can be spent already. `None`: the best block is another by now.
+    fn ask(
+        &self,
+        told: &mut Told,
+        listener: &dyn Listener,
+        best: &link::BlockHash,
+    ) -> Result<Option<bool>, FollowError> {
+        self.take_given(told);
+        let watched = listener.watched();
+        let mut asked = watched.unconfirmed;
+        asked.extend(told.kept.keys().chain(&told.sent));
+        let asked: Vec<Txid> = asked.into_iter().collect();
+        let (mut here, mut left) = (BTreeSet::new(), Vec::new());
+        for chunk in asked.chunks(ENTRIES_MAX) {
+            self.go_on()?;
+            let wanted: Vec<link::Txid> = chunk.iter().map(convert::txid_to_link).collect();
+            for (txid, entry) in chunk.iter().zip(self.chain.mempool_entries(&wanted)?) {
+                if entry.is_some() {
+                    here.insert(*txid);
+                } else if told.kept.contains_key(txid) {
+                    left.push(*txid);
+                }
+            }
+        }
+        let outputs: Vec<link::OutPoint> = watched
+            .outputs
+            .iter()
+            .map(convert::out_point_to_link)
             .collect();
-        told.list = Some((began, began.elapsed(), list.len()));
-        Ok(Some(Some(Look {
-            list,
-            new: convert::parents_first(transactions),
-        })))
+        for chunk in outputs.chunks(COINS_MAX) {
+            self.go_on()?;
+            let spenders = self.chain.spenders(chunk)?;
+            here.extend(spenders.iter().flatten().map(convert::txid));
+        }
+        let new: Vec<Txid> = here
+            .into_iter()
+            .filter(|txid| !told.kept.contains_key(txid) || told.again.contains(txid))
+            .filter(|txid| !told.in_a_block(txid))
+            .collect();
+        let (new, _) = self.fetch(&new)?;
+        // What is not in the mempool any more can be in a block that the wallet was not told of.
+        if self.chain.best_hash()? != *best {
+            return Ok(None);
+        }
+        told.sent.clear();
+        let look = Look {
+            new,
+            left: Left::These(left),
+        };
+        self.tell_mempool(told, listener, &[], look).map(Some)
     }
 
     fn tell(
@@ -741,6 +912,7 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
                 chain_time_max: 0,
             })?;
             told.confirmed.retain(|(hash, _)| *hash != block.hash);
+            told.went_back = true;
         }
         for txid in conflicts(told, &blocks) {
             self.go_on()?;
@@ -779,19 +951,22 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
         Ok(())
     }
 
+    /// Gives whether the wallet has to do with something of what is new.
     fn tell_mempool(
         &self,
         told: &mut Told,
         listener: &dyn Listener,
         blocks: &[Block],
         look: Look,
-    ) -> Result<(), FollowError> {
+    ) -> Result<bool, FollowError> {
+        let mut touched = false;
         for (txid, transaction) in look.new {
             self.go_on()?;
             listener.added(&transaction)?;
             told.again.remove(&txid);
             told.known.insert(txid);
             if listener.touches(&transaction) {
+                touched = true;
                 told.kept.insert(txid, transaction);
             } else {
                 told.kept.remove(&txid);
@@ -802,12 +977,15 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
             .iter()
             .flat_map(|block| block.transactions.iter().map(|(txid, _)| txid))
             .collect();
-        let mut left: Vec<Txid> = told
-            .known
-            .iter()
-            .filter(|txid| !look.list.contains(txid) && !connected.contains(txid))
-            .copied()
-            .collect();
+        let mut left: Vec<Txid> = match look.left {
+            Left::NotOn(list) => told
+                .known
+                .iter()
+                .filter(|txid| !list.contains(txid) && !connected.contains(txid))
+                .copied()
+                .collect(),
+            Left::These(txids) => txids,
+        };
         left.sort_unstable();
         for txid in left {
             self.go_on()?;
@@ -817,7 +995,7 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
             }
             told.forget(&txid);
         }
-        Ok(())
+        Ok(touched)
     }
 }
 

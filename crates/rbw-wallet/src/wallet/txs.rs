@@ -1,6 +1,7 @@
 //! The transactions of a wallet (`core:src/wallet/wallet.cpp`).
 
 use std::collections::BTreeSet;
+use std::fmt;
 
 use rbw_keys::amount::money_range;
 use rbw_keys::transaction::OutPoint;
@@ -48,6 +49,23 @@ pub enum SpendType {
     NonMempool,
 }
 
+/// What of the mempool is the wallet's own affair: by these the node is asked when the mempool is too large for its list
+/// to be read each time (`spec/04-chain-sync.md` CS-051). What is not found this way is a payment of somebody else's.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Watched {
+    /// The outputs whose spender in the mempool concerns the wallet: its own ones that no block spends, what its
+    /// unconfirmed transactions spend, and every output of its unconfirmed TRUC transactions, which can have one child.
+    pub outputs: BTreeSet<OutPoint>,
+    /// Its transactions that can be in the mempool: those in no block that no block contradicts.
+    pub unconfirmed: BTreeSet<Txid>,
+}
+
+impl fmt::Debug for Watched {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Watched(<redacted>)")
+    }
+}
+
 /// `RefreshMempoolStatus` (`core:src/wallet/wallet.cpp:152-159`).
 pub(super) fn refresh_mempool_status(
     tx: &mut WalletTx,
@@ -90,6 +108,38 @@ impl State {
                             .get(&input.prevout.txid)
                             .is_some_and(|parent| parent.truc_child_in_mempool == Some(txid)))
             })
+    }
+
+    /// See [`Watched`].
+    pub fn watched(&self) -> Watched {
+        let mut watched = Watched {
+            outputs: self
+                .txos
+                .keys()
+                .filter(|output| self.how_spent(output) != SpendType::Confirmed)
+                .copied()
+                .collect(),
+            unconfirmed: BTreeSet::new(),
+        };
+        for (txid, tx) in &self.txs {
+            // A coinbase that left the chain is nowhere, and what it spends is no output.
+            if tx.is_confirmed() || tx.is_block_conflicted() || tx.is_coin_base() {
+                continue;
+            }
+            watched.unconfirmed.insert(*txid);
+            let tx = tx.tx();
+            watched
+                .outputs
+                .extend(tx.inputs.iter().map(|input| input.prevout));
+            if tx.version == super::TRUC_VERSION {
+                watched.outputs.extend(
+                    (0u32..)
+                        .zip(&tx.outputs)
+                        .map(|(index, _)| OutPoint { txid: *txid, index }),
+                );
+            }
+        }
+        watched
     }
 
     /// The transactions by their position in the list: `wtxOrdered`.

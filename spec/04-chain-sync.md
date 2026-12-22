@@ -385,16 +385,25 @@ sources, used together.
 - **CS-050** A transaction the wallet creates is committed to the wallet file first and then submitted, as Core
   does (`03b` commit and broadcast). A transaction a client submits through the front (`sendrawtransaction`,
   `submitpackage`) is handed, through `rbw-chain`, to every loaded wallet's process after the node accepts it and before the client receives
-  the reply. Verified by: Core `wallet_basic.py`, `wallet_balance.py` (they read wallet state immediately after
-  `sendrawtransaction`).
+  the reply. The edge gives each process the txids of the node's answer, in a call of its own that no client can make
+  (`rbw_sent`), and the process fetches what is in the mempool of them. Verified by: Core `wallet_basic.py`,
+  `wallet_balance.py` (they read wallet state immediately after `sendrawtransaction`); the unit tests of `rbw-walletd`
+  (`a_payment_that_a_client_sent_into_a_large_mempool`) and of the edge
+  (`every_wallet_sees_what_a_call_does_to_the_node`).
 
 ### 6.2 Spends of the wallet's coins (exact, cheap)
 
 - **CS-051** One `gettxspendingprevout` call over the wallet's unspent outputs and the inputs of its unconfirmed
   transactions finds every mempool transaction that spends a wallet coin or conflicts with a wallet transaction,
   whoever submitted it. Each spender not yet known is fetched (`getrawtransaction`) and processed. This runs at
-  every barrier. Verified by: Core `wallet_conflicts.py`; a lab where a second wallet with the same descriptors
-  spends.
+  every barrier; in exact mode (CS-053) the list of the whole pool answers it. Three things belong to it. The
+  outputs of the wallet's unconfirmed TRUC transactions are asked about too, also those that are not the wallet's,
+  because such a transaction can have one child (`core:src/wallet/wallet.cpp:1550-1566`). The wallet's own unconfirmed
+  transactions are asked for (`getmempoolentry`), which shows one that left the pool and one that came back. And what
+  was found can have children that spend coins the wallet did not know of: the question is asked again until nothing
+  new comes. Verified by: Core `wallet_conflicts.py`; the unit tests of `rbw-walletd`
+  (`a_spend_of_the_wallets_coin_in_a_large_mempool`, `a_block_while_a_large_mempool_is_asked`) and of `rbw-wallet`
+  (`what_is_watched`); a lab where a second wallet with the same descriptors spends.
 
 ### 6.3 Incoming payments from others (exact when small, bounded when large)
 
@@ -411,7 +420,8 @@ A payment to the wallet submitted by someone else can only be found by looking a
     every barrier. Wallet answers reflect the mempool as of the barrier.
   - **bounded** (larger pools): the diff runs on a timer (`MEMPOOL_POLL`, default 2 s) and not at the barrier.
     Wallet answers reflect every block, every own submission and every spend of wallet coins exactly, and third
-    parties' unconfirmed payments at most `MEMPOOL_POLL` plus fetch time late.
+    parties' unconfirmed payments at most `MEMPOOL_POLL` plus fetch time late. The diff runs at a barrier all the same
+    after a reorg (CS-057), after the node was away, and for `syncwithvalidationinterfacequeue` (CS-062).
   The mode in force is visible (an `rbw_` status method and a log line). Verified by: Core functional tranche in
   exact mode (test pools are tiny); a scale lab in bounded mode measuring the lag.
 - **CS-054** The first reconcile after attach examines the whole pool. It is a background task with a request

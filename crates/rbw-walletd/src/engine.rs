@@ -10,7 +10,7 @@ use std::time::Duration;
 use rbw_chainlink::WalletChain;
 use rbw_ipc::{FileStage, WalletConfig};
 use rbw_json::Value;
-use rbw_keys::AddressParams;
+use rbw_keys::{AddressParams, Txid};
 use rbw_rpc_model::{Method, RpcError, RpcErrorCode, method};
 use rbw_rpc_util::get_error;
 use rbw_signerlink::Signer;
@@ -229,6 +229,27 @@ impl<C: WalletChain + Send + Sync + 'static> Engine<C> {
         Ok(NULL.to_vec())
     }
 
+    /// A client sent these to the node, or changed the chain (`spec/04-chain-sync.md` CS-050, CS-061): when it returns, the
+    /// wallet has seen it.
+    fn sent(&self, call: &Call) -> Result<Vec<u8>, RpcError> {
+        let txids = Value::read(&call.params).ok().and_then(|params| {
+            let txids = params.values().iter();
+            txids
+                .map(|txid| txid.get_str().ok().and_then(Txid::from_hex))
+                .collect::<Option<Vec<_>>>()
+        });
+        let Some(txids) = txids else {
+            return Err(RpcError::new(
+                RpcErrorCode::InvalidParameter,
+                "These are no txids",
+            ));
+        };
+        self.node
+            .sent(&txids)
+            .map_err(|error| RpcError::new(RpcErrorCode::InWarmup, error.to_string()))?;
+        Ok(NULL.to_vec())
+    }
+
     fn mock(&self, method: &Method, call: &Call) -> Result<Vec<u8>, RpcError> {
         let params = Value::read(&call.params).map_err(|_| {
             RpcError::new(
@@ -287,6 +308,8 @@ const NULL: &[u8] = b"null";
 const SET_MOCK_TIME: &str = "setmocktime";
 const MOCK_SCHEDULER: &str = "mockscheduler";
 const SYNC: &str = "syncwithvalidationinterfacequeue";
+/// The edge's own, with the ids of transactions. No client's call has this name: the edge knows Core's methods alone.
+const SENT: &[u8] = b"rbw_sent";
 /// The calls that make or open the process's wallet: answered `-28` while the node does not serve, before anything is made
 /// (`spec/04-chain-sync.md` CS-072).
 const OPENING: [&str; 3] = ["createwallet", "loadwallet", "restorewallet"];
@@ -302,6 +325,9 @@ impl<C: WalletChain + Send + Sync + 'static> rbw_walletproc::Engine for Engine<C
 
     fn call(&self, call: &Call) -> Result<Vec<u8>, RpcError> {
         // What the edge has every wallet do beside what the node does (`spec/04-chain-sync.md` CS-061, CS-062, CS-090).
+        if call.method == SENT {
+            return self.sent(call);
+        }
         match method(&call.method) {
             Some(known) if known.name == SYNC => self.sync(),
             Some(known) if known.name == SET_MOCK_TIME || known.name == MOCK_SCHEDULER => {

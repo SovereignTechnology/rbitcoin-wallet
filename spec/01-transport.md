@@ -937,8 +937,10 @@ start on a steady clock (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:385-38
   As built at steps S12 and S13 of `docs/m0-plan.md`: the rows `help`, `getrpcinfo` and `stop` are built.
   `validateaddress` needs address decoding, which is `rbw-util`'s (step S18); the edge hands it over unread
   (TR-080). The `proxy-observed` calls are held at step W3 of `docs/m1-plan.md`: when the node has a result,
-  the edge calls each wallet process, one after the other, with `syncwithvalidationinterfacequeue`, or with `setmocktime` or
-  `mockscheduler` as the client gave it, and then the client has the node's result, also when a wallet could not. A process
+  the edge calls each wallet process, one after the other, with `rbw_sent` and the txids that the node's result names (none
+  after a call that changes the chain), or with `setmocktime` or `mockscheduler` as the client gave it, and then the client
+  has the node's result, also when a wallet could not. `rbw_sent` is between the edge and its processes: a client that calls
+  it gets `Method not found`. A process
   that starts after a `setmocktime` gets it before its first call.
   Verified by: `differential`; `probe:getnetworkinfo-fields`.
 

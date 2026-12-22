@@ -13,7 +13,7 @@ use super::{
 use crate::chain::{RemovalReason, TxBroadcast};
 use crate::played::{foreign, out, tx};
 use crate::process::Process;
-use crate::wallet::TRUC_VERSION;
+use crate::wallet::{TRUC_VERSION, Watched};
 
 /// A coinbase of 50 coins to a new address, mature.
 fn coin(fixture: &Fixture, process: &Process) -> Transaction {
@@ -203,6 +203,70 @@ fn touches_what_is_ours() {
     fixture.chain.add_to_mempool(&child);
     fixture.chain.deliver();
     assert!(process.wallet().unwrap().touches(&child));
+}
+
+/// Each of these is asked about by name when the mempool is too large for its list.
+#[test]
+fn what_is_watched() {
+    let fixture = Fixture::new();
+    let process = fixture.wallet();
+    let watched = || process.wallet().unwrap().watched();
+    assert_eq!(watched(), Watched::default());
+
+    // A coin in a block: its output, and nothing that can be in the mempool.
+    let coinbase = coin(&fixture, &process);
+    let of = |outputs: &[OutPoint], unconfirmed: &[&Transaction]| Watched {
+        outputs: outputs.iter().copied().collect(),
+        unconfirmed: unconfirmed.iter().map(|tx| tx.txid()).collect(),
+    };
+    assert_eq!(watched(), of(&[out(&coinbase, 0)], &[]));
+
+    // A payment to the wallet: what it spends is watched too, because another that spends it contradicts the payment.
+    let (_, script) = new_address(&process, "");
+    let elsewhere = OutPoint {
+        txid: Txid([2; 32]),
+        index: 7,
+    };
+    let payment = tx(
+        &[elsewhere],
+        &[(1, foreign(1)), (COIN, script.clone()), (1, foreign(2))],
+    );
+    fixture.chain.add_to_mempool(&payment);
+    fixture.chain.deliver();
+    let outputs = [out(&coinbase, 0), elsewhere, out(&payment, 1)];
+    assert_eq!(watched(), of(&outputs, &[&payment]));
+
+    // One that left the mempool can come back.
+    fixture
+        .chain
+        .remove_from_mempool(&payment.txid(), RemovalReason::Expiry);
+    fixture.chain.deliver();
+    assert_eq!(watched(), of(&outputs, &[&payment]));
+
+    // Of a TRUC transaction every output.
+    let mut truc = tx(
+        &[out(&coinbase, 0)],
+        &[(1, foreign(1)), (48 * COIN, script)],
+    );
+    truc.version = TRUC_VERSION;
+    fixture.chain.add_to_mempool(&truc);
+    fixture.chain.deliver();
+    assert_eq!(
+        watched(),
+        of(
+            &[outputs.as_slice(), &[out(&truc, 0), out(&truc, 1)]].concat(),
+            &[&payment, &truc]
+        )
+    );
+
+    // A block has it: the coin that it spends is gone, what it spent is nobody's affair, and its foreign output neither.
+    fixture.chain.mine(&foreign(9), std::slice::from_ref(&truc));
+    fixture.chain.deliver();
+    assert_eq!(
+        watched(),
+        of(&[elsewhere, out(&payment, 1), out(&truc, 1)], &[&payment])
+    );
+    assert_eq!(format!("{:?}", watched()), "Watched(<redacted>)");
 }
 
 #[test]

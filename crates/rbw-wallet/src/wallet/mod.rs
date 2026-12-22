@@ -55,7 +55,7 @@ pub use keys::{HdKeyFilter, Manager};
 pub use options::{Options, WalletArgs, fee_rate_string, format_money, parse_money};
 pub use scan::{RescanReserver, ScanResult, ScanStatus};
 pub use sign::{FillError, Filled};
-pub use txs::{SpendType, UpdateTx};
+pub use txs::{SpendType, UpdateTx, Watched};
 
 /// `COINBASE_MATURITY` (`core:src/consensus/consensus.h:19`).
 pub const COINBASE_MATURITY: i32 = 100;

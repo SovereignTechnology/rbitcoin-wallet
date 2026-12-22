@@ -185,6 +185,13 @@ impl<C: WalletChain + Send + Sync + 'static> Node<C> {
             .map_err(|error| self.failed(&error))
     }
 
+    /// [`Follower::sent`].
+    pub fn sent(&self, txids: &[Txid]) -> Result<(), ChainError> {
+        self.follower
+            .sent(txids)
+            .map_err(|error| self.failed(&error))
+    }
+
     /// What a pass that failed is to a call. One that leaves the wallet in memory other than in the file ends the process.
     pub fn failed(&self, error: &FollowError) -> ChainError {
         if let FollowError::Wallet(rbw_wallet::WalletError::Fatal(text)) = error {

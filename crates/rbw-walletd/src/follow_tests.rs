@@ -23,6 +23,8 @@ struct Inner {
     events: Vec<Event>,
     names: BTreeMap<Txid, &'static str>,
     strange: HashSet<Txid>,
+    /// The wallet's coins, and its transactions that are in no block.
+    watched: Watched,
     fail_at: Option<i32>,
     blocks: Vec<BlockHash>,
     max_times: Vec<i64>,
@@ -80,6 +82,9 @@ impl Listener for Ear {
         assert_eq!(block.height, height + 1);
         assert!(block.transactions[0].is_coin_base());
         inner.last = Some((block.hash, block.height));
+        for transaction in block.transactions {
+            inner.watched.unconfirmed.remove(&transaction.txid());
+        }
         inner.blocks.push(block.hash);
         inner.max_times.push(block.chain_time_max);
         inner.events.push(Connected(block.height));
@@ -99,7 +104,16 @@ impl Listener for Ear {
 
     fn added(&self, transaction: &Transaction) -> Result<(), WalletError> {
         let name = self.named(transaction);
-        self.lock().events.push(Added(name));
+        let mut inner = self.lock();
+        inner.events.push(Added(name));
+        if !inner.strange.contains(&transaction.txid()) {
+            inner.watched.unconfirmed.insert(transaction.txid());
+            let outputs = (0u32..).zip(&transaction.outputs);
+            inner
+                .watched
+                .outputs
+                .extend(outputs.map(|(index, _)| out(transaction, index)));
+        }
         Ok(())
     }
 
@@ -111,6 +125,10 @@ impl Listener for Ear {
 
     fn touches(&self, transaction: &Transaction) -> bool {
         !self.lock().strange.contains(&transaction.txid())
+    }
+
+    fn watched(&self) -> Watched {
+        self.lock().watched.clone()
     }
 
     fn updated_block_tip(&self) {
@@ -141,6 +159,27 @@ impl Stage {
             ear,
             follower,
         }
+    }
+
+    /// A wallet at the tip, and a mempool that is too large for its list to be read by every call. The wallet has nothing
+    /// to do with what is in it.
+    fn crowded(blocks: usize) -> Self {
+        let stage = Self::new(blocks);
+        let many: Vec<Transaction> = (0..=u32::try_from(EXACT_MAX).unwrap())
+            .map(|n| spend(&[elsewhere(1)], 0, n))
+            .collect();
+        for transaction in &many {
+            stage.ear.strange(transaction, "crowd");
+        }
+        stage.node.fill_mempool(many);
+        assert_eq!(stage.follow().len(), EXACT_MAX + 1);
+        assert_eq!(stage.lists(), 1);
+        stage
+    }
+
+    /// How often the mempool's list was read.
+    fn lists(&self) -> usize {
+        self.node.asked("mempool")
     }
 
     fn follow(&self) -> Vec<Event> {
@@ -577,22 +616,136 @@ fn a_chain_that_never_stands_still() {
 
 #[test]
 fn a_long_list_is_not_asked_for_by_every_call() {
-    let stage = Stage::new(1);
-    let many: Vec<Transaction> = (0..=u32::try_from(EXACT_MAX).unwrap())
-        .map(|n| spend(&[elsewhere(1)], 0, n))
-        .collect();
-    stage.node.fill_mempool(many);
-    stage.follower.follow(false).unwrap();
-    assert_eq!(stage.ear.events().len(), EXACT_MAX + 1);
-    let asked = stage.node.asked("mempool");
-    stage.follower.follow(false).unwrap();
-    assert_eq!(stage.node.asked("mempool"), asked);
-    // But by one that has to be exact, and when the tip moves.
-    stage.follower.follow(true).unwrap();
-    assert_eq!(stage.node.asked("mempool"), asked + 1);
+    let stage = Stage::crowded(3);
+    assert_eq!(stage.follow(), []);
+    // Nor when the tip moves.
     stage.node.mine(&[]);
-    stage.follower.follow(false).unwrap();
-    assert_eq!(stage.node.asked("mempool"), asked + 2);
+    assert_eq!(stage.follow(), [Connected(4), Tip]);
+    assert_eq!(stage.lists(), 1);
+    // But by one that has to be exact.
+    stage.follower.follow(true).unwrap();
+    assert_eq!(stage.lists(), 2);
+    // When blocks left the chain, because what was in them can be anywhere (CS-057); once.
+    stage.node.reorganize(4, &[&[], &[]]);
+    assert_eq!(
+        stage.follow(),
+        [Disconnected(4), Connected(4), Connected(5), Tip]
+    );
+    assert_eq!(stage.lists(), 3);
+    assert_eq!(stage.follow(), []);
+    assert_eq!(stage.lists(), 3);
+    // And after the node was away: its mempool can be another.
+    stage.node.lock().away = true;
+    assert!(stage.follower.follow(false).is_err());
+    stage.node.lock().away = false;
+    assert_eq!(stage.follow(), []);
+    assert_eq!(stage.lists(), 4);
+    assert_eq!(stage.follow(), []);
+    assert_eq!(stage.lists(), 4);
+}
+
+/// CS-051: what spends the wallet's coins, whoever sent it, is found without the list, and so are its children, and that it
+/// is gone.
+#[test]
+fn a_spend_of_the_wallets_coin_in_a_large_mempool() {
+    let stage = Stage::crowded(1);
+    let coin = elsewhere(7);
+    let theirs = spend(&[coin], 2, 1);
+    let child = spend(&[out(&theirs, 1)], 1, 2);
+    let last = spend(&[out(&child, 0)], 1, 3);
+    for (transaction, name) in [(&theirs, "theirs"), (&child, "child"), (&last, "last")] {
+        stage.ear.name(transaction, name);
+        stage.node.submit(transaction);
+    }
+    // Nobody's: it is on the list alone.
+    assert_eq!(stage.follow(), []);
+    stage.ear.lock().watched.outputs.insert(coin);
+    assert_eq!(
+        stage.follow(),
+        [Added("theirs"), Added("child"), Added("last")]
+    );
+    assert_eq!(stage.follow(), []);
+    stage.node.evict(&last);
+    assert_eq!(stage.follow(), [Removed("last", RemovalReason::Expiry)]);
+    // It comes back, and all of it is told again when the wallet has it from its own: as from the list.
+    stage.node.submit(&last);
+    assert_eq!(stage.follow(), [Added("last")]);
+    stage.follower.delivered(child.txid(), Some(child.clone()));
+    assert_eq!(stage.follow(), [Added("child")]);
+    // One of them in a block, and its child still in the mempool.
+    stage.node.mine(std::slice::from_ref(&theirs));
+    assert_eq!(stage.follow(), [Connected(2), Tip]);
+    assert_eq!(stage.follow(), []);
+    // A block with something else that spends the coin of the child.
+    let other = spend(&[out(&theirs, 1)], 1, 4);
+    stage.node.mine(&[other]);
+    let events = stage.follow();
+    assert_eq!(events.len(), 4);
+    assert!(events.contains(&Removed("child", RemovalReason::Conflict)));
+    assert!(events.contains(&Removed("last", RemovalReason::Conflict)));
+    assert_eq!(events[2..], [Connected(3), Tip]);
+    assert_eq!(stage.lists(), 1);
+}
+
+/// CS-050: what a client sent is told to the wallet when the client has its answer, and nothing is read for it but the
+/// transaction.
+#[test]
+fn a_payment_that_a_client_sent_into_a_large_mempool() {
+    let stage = Stage::crowded(1);
+    let payment = spend(&[elsewhere(8)], 1, 1);
+    let child = spend(&[out(&payment, 0)], 1, 2);
+    let nobodys = spend(&[elsewhere(9)], 1, 3);
+    stage.ear.name(&payment, "payment");
+    stage.ear.name(&child, "child");
+    stage.ear.strange(&nobodys, "nobody's");
+    stage.node.submit(&payment);
+    stage.node.submit(&child);
+    stage.node.submit(&nobodys);
+    assert_eq!(stage.follow(), []);
+    let fetched = stage.node.asked("transactions");
+    let sent = |transactions: &[&Transaction]| {
+        let txids: Vec<Txid> = transactions.iter().map(|tx| tx.txid()).collect();
+        stage.follower.sent(&txids).unwrap();
+        stage.ear.events()
+    };
+    assert_eq!(sent(&[&payment]), [Added("payment"), Added("child")]);
+    assert_eq!(stage.node.asked("transactions"), fetched + 2);
+    assert_eq!(sent(&[&payment]), []);
+    // It is looked at once.
+    assert_eq!(sent(&[&nobodys]), [Added("nobody's")]);
+    assert_eq!(stage.follow(), []);
+    // The node took it, and it left at once.
+    let gone = spend(&[elsewhere(10)], 1, 4);
+    assert_eq!(sent(&[&gone]), []);
+    stage.node.submit(&gone);
+    assert_eq!(stage.follow(), []);
+    assert_eq!(stage.lists(), 1);
+
+    // A short list has it anyway.
+    let stage = Stage::new(1);
+    stage.ear.name(&payment, "payment");
+    stage.node.submit(&payment);
+    stage.follower.sent(&[payment.txid()]).unwrap();
+    assert_eq!(stage.ear.events(), [Added("payment")]);
+    assert_eq!(stage.lists(), 1);
+}
+
+/// What is not in the mempool any more can be in a block that came while it was asked for.
+#[test]
+fn a_block_while_a_large_mempool_is_asked() {
+    let stage = Stage::crowded(1);
+    let coin = elsewhere(7);
+    let theirs = spend(&[coin], 1, 1);
+    stage.ear.name(&theirs, "theirs");
+    stage.ear.lock().watched.outputs.insert(coin);
+    stage.node.submit(&theirs);
+    assert_eq!(stage.follow(), [Added("theirs")]);
+    let mined = theirs.clone();
+    stage.node.once("mempool_entries", 1, move |node| {
+        node.mine(std::slice::from_ref(&mined));
+    });
+    assert_eq!(stage.follow(), [Connected(2), Tip]);
+    assert_eq!(stage.lists(), 1);
 }
 
 #[test]

@@ -229,6 +229,22 @@ fn the_calls_the_edge_makes_of_its_own() {
     assert_eq!(last.lock().state.last_block_height(), 3);
     drop(last);
 
+    // What a client sent.
+    let payment = wallet.payment(70_000, 9);
+    let sent = format!(r#"["{}"]"#, payment.txid());
+    node.submit(&payment);
+    assert!(wallet.call("rbw_sent", &sent).is_null());
+    assert_eq!(
+        wallet.balances(),
+        ["0.00000000", "0.00070000", "0.00000000"]
+    );
+    for wrong in [r#"["00"]"#, "[1]", "[null]"] {
+        assert_eq!(
+            wallet.try_call("rbw_sent", wrong).unwrap_err().code,
+            RpcErrorCode::InvalidParameter
+        );
+    }
+
     // The relock is the scheduler's, and what is told is the mocked clock's.
     let until = |wallet: &Wallet| {
         let info = wallet.call("getwalletinfo", "[]");
