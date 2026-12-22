@@ -1626,14 +1626,14 @@ environment value: list environment variable names only.
 | `node-permission-names` | `net_permission_bind=noban,relay@127.0.0.1:18555`, every Core permission name | which names the node accepts |
 | `node-peerblockfilters` | `block_filter_index=1`; a BIP157 `getcfilters` from a test peer | whether `-peerblockfilters=1` can be mapped |
 | `node-txospender-confirmed` | `gettxspendingprevout` for a confirmed spend | whether `-txospenderindex` can be emulated |
-| `node-noseeds-peersfile` | `no_seeds=1` on a fresh datadir with no peers file; watch outbound dials for 10 min | §8 `connect=0` row |
+| `node-noseeds-peersfile` | `no_seeds=1` on a fresh datadir with no peers file; watch its sockets for 90 s | §8 `connect=0` row |
 | `node-rpc-late-bind` | start with no peers on a node behind the tip; when does `rpc.sock` appear, relative to `/readyz` | P1, LA-067 |
 | `node-stop-during-catchup` | SIGTERM during signet catch-up; time to exit; restart and verify the store | LA-069 |
 | `node-sigterm-exit-code` | SIGTERM at idle and during catch-up; `echo $?` | LA-008, LA-069 |
 | `pdeathsig` | launcher started under a shell; `kill -KILL <launcher pid>`; watch the node | LA-070 |
 | `no-secret-on-argv` | start the launcher with `-torpassword` and sidecar TCP credentials; `cat /proc/<each child>/cmdline`; `grep -c` the test secret's canary value in every child's argv, `debug.log` and `node.log` | LA-027, LA-061, LA-080 |
 | `control-channel-stdin` | start our launcher; for each child of ours `ls -l /proc/<pid>/fd`: 0 is a socket, 1 is `/dev/null` or closed, 2 is a pipe, and nothing else is there that the launcher had open | LA-209, `06` SE-016 |
-| `no-exec-outside-launcher` | trace `execve` of every process in the tree during the full functional run (`strace -f -e trace=execve`) | LA-120 |
+| `no-exec-outside-launcher` | which source file starts programs; `execve` and `execveat` under each confined process's filter | LA-120 |
 | `broker-fuzz` | fuzz the broker socket's message decoder | LA-121 |
 | `no-conformance-in-release` | `strings` and symbols of the release binary contain none of §8's markers; it accepts no conformance switch. Since step S14 the gate checks this on debug builds (`tools/check-conformance-separation.py`, with the dependency budgets of `tools/check-deps.sh`); a check of the release binaries themselves is still owed | LA-140 |
 
@@ -1641,14 +1641,12 @@ environment value: list environment variable names only.
 
 Nothing below is used as a normative fact; each is a reason a requirement names a probe.
 
-1. That a BSD `flock` and a POSIX `fcntl` lock on the same Linux file do not exclude each other (P5,
-   `probe:lock-interop`).
+1. Closed: a BSD `flock` and a POSIX `fcntl` lock on the same Linux file do not exclude each other (P5); seen on
+   Core's lock and on ours (`probe:lock-interop`).
 2. That closing any descriptor of a file drops the process's POSIX locks on it (the reason for LA-101's last
    sentence).
-3. The unix socket path limit on Linux (108 bytes) and what the node does beyond it
-   (`probe:node-socket-path-limit`). LA-063's 107 bytes are what Rust's socket libraries accept, the path and
-   its final NUL in the 108 bytes of `sun_path`; what the node does beyond that is read from its source
-   (§4.1), not run.
+3. Closed: the node takes a socket path of 107 bytes, LA-063's limit, and ends with status 1 at 108
+   (`probe:node-socket-path-limit`).
 4. That `PR_SET_PDEATHSIG` fires when the launcher dies, given the thread that forked the node may exit first
    (`probe:pdeathsig`). The launcher forks the node from its only thread, and its spawn tests see a stand-in
    for the node get SIGTERM when the launcher is killed with SIGKILL; a real node is still unproven.
@@ -1659,7 +1657,8 @@ Nothing below is used as a normative fact; each is a reason a requirement names 
    without the other two, `-signer` and the `-*notify` options are not registered at all
    (`core:src/init.cpp:502-504`, `:515-517`, `:547-550`; `core:src/wallet/init.cpp:66-68`, `:74-76`). LA-040's
    option set follows the release build (`probe:core-help-options`).
-7. Every node behaviour listed in the node probes above.
+7. Closed: the node behaviour listed in the node probes above. `conformance/oracles/node.py` asks the pinned node each
+   of them and fails when an answer changes.
 8. That `apply_kv` is the only place the node accepts conf keys (the count of 117 is from its match arms only).
 9. Core's exact text for `-onlynet=onion` without a proxy, and for an `-rpcport` that cannot be bound.
 10. Core's default P2P ports per chain; this document takes them from rbitcoin's "Core-matching" values
@@ -1667,10 +1666,11 @@ Nothing below is used as a normative fact; each is a reason a requirement names 
 11. That `mempool_size_mb = n` gives about the same capacity as Core's `-maxmempool=n`.
 12. That the StartOS model (`rbitcoin-startos/startos/fileModels/rbitcoin.conf.ts`) targets node 0.9.2; taken
     from the brief. All its keys exist in master's key set.
-13. Whether `bitcoin-cli` warns on an unknown `bitcoin.conf` key (`probe:cli-unknown-conf-key`).
+13. Closed: `bitcoin-cli` says nothing of an unknown `bitcoin.conf` key (`probe:cli-unknown-conf-key`).
 14. The SIGTERM stop time of 40-125 s: taken from comments in our own deployment's units citing upstream issues, not
     measured.
-15. The node's exit status after a clean SIGTERM stop (`probe:node-sigterm-exit-code`).
+15. Closed: the node's exit status after a stop by SIGTERM is 0, and by SIGINT, SIGHUP, SIGUSR1 and SIGUSR2 too
+    (`probe:node-sigterm-exit-code`).
 16. Whether Core applies any timeout to a signer call; none was found in `core:src/common/run_command.cpp`.
 17. Whether the node raises a warning string for the cases Core's `-alertnotify` covers (unknown version
     bits), which LA-124 needs.

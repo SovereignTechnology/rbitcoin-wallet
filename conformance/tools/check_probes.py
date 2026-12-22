@@ -2,10 +2,11 @@
 """List every probe the specification cites and whether it has been run.
 
 Reads spec/ for `probe:<name>`, conformance/probes/core-32.1/probe-map.toml for what was run, and the results to check
-that every mapped key exists: results/results.json (probe.py), and results/wallet.json (conformance/oracles/probes.py),
-whose probes are `wallet.<name>` here. A probe that asks about our own programs is answered by tests, which the map
-names as `<file>::<function>`; the function must be there. Writes conformance/probes/STATUS.md. Exit status 1 when the
-map names a key or a test that is not there, or a probe nobody cites.
+that every mapped key exists: results/results.json (probe.py), and results/wallet.json, http.json and launcher.json
+(probes.py, transport.py and launcher.py of conformance/oracles), whose probes are `wallet.<name>`, `http.<name>` and
+`launcher.<name>` here. A probe that asks about our own programs is answered by tests, which the map names as
+`<file>::<function>`; the function must be there. Writes conformance/probes/STATUS.md. Exit status 1 when the map
+names a key or a test that is not there, or a probe nobody cites.
 """
 import json
 import os
@@ -36,7 +37,8 @@ def main():
     probe_dir = os.path.join(ROOT, "conformance", "probes", "core-32.1")
     mapped = tomllib.load(open(os.path.join(probe_dir, "probe-map.toml"), "rb"))["probe"]
     results = json.load(open(os.path.join(probe_dir, "results", "results.json")))
-    results["wallet"] = json.load(open(os.path.join(probe_dir, "results", "wallet.json")))["probes"]
+    for of in ("wallet", "http", "launcher"):
+        results[of] = json.load(open(os.path.join(probe_dir, "results", f"{of}.json")))["probes"]
 
     errors = []
     for probe, entry in mapped.items():

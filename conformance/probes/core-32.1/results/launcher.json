@@ -1,0 +1,546 @@
+{
+ "pin": {
+  "sha256": "61545c17c3120fb7412f896d248b11993af04ec8817aad3649c55b2afb044963",
+  "url": "https://bitcoincore.org/bin/bitcoin-core-32.1/bitcoin-32.1-x86_64-linux-gnu.tar.gz",
+  "version": "32.1"
+ },
+ "probes": {
+  "cli-ipc-auto": {
+   "as it is": {
+    "status": 0,
+    "stderr": "",
+    "stdout": "<hex>"
+   },
+   "node.sock": false,
+   "with our keys": {
+    "status": 0,
+    "stderr": "",
+    "stdout": "<hex>"
+   }
+  },
+  "core-alertnotify-text": {
+   "arguments": [
+    "Unknown new rules activated (versionbit 3)"
+   ],
+   "command": [
+    " 'Unknown new rules activated (versionbit 3)'; true"
+   ],
+   "stderr": "",
+   "warnings": [
+    "Unknown new rules activated (versionbit 3)"
+   ]
+  },
+  "core-daemonwait": {
+   "-daemon": {
+    "a session of its own": true,
+    "its folder": true,
+    "status": 0,
+    "stderr": "",
+    "stdin, stdout, stderr": [
+     "/dev/null",
+     "/dev/null",
+     "/dev/null"
+    ],
+    "stdout": "Bitcoin Core starting\n"
+   },
+   "-daemon that fails": {
+    "status": 0,
+    "stderr": "",
+    "stdout": "Bitcoin Core starting\n"
+   },
+   "-daemonwait": {
+    "a session of its own": true,
+    "answers at once": true,
+    "its folder": true,
+    "status": 0,
+    "stderr": "",
+    "stdin, stdout, stderr": [
+     "/dev/null",
+     "/dev/null",
+     "/dev/null"
+    ],
+    "stdout": "Bitcoin Core starting\n"
+   },
+   "-daemonwait that fails": {
+    "status": 1,
+    "stderr": "Error during initialization - check debug.log for details\n",
+    "stdout": "Bitcoin Core starting\n"
+   }
+  },
+  "core-lock-kind": {
+   ".lock": [
+    {
+     "kind": "POSIX ADVISORY WRITE",
+     "range": "0 EOF",
+     "the server's": true
+    }
+   ],
+   "blocks/.lock": [
+    {
+     "kind": "POSIX ADVISORY WRITE",
+     "range": "0 EOF",
+     "the server's": true
+    }
+   ]
+  },
+  "core-notify-shell": {
+   "a block": {
+    "SIGPIPE is ignored": true,
+    "arguments": [
+     "<block>"
+    ],
+    "in the server's process group": true,
+    "in the test's folder": false,
+    "other open files": true,
+    "stdin, stdout, stderr": [
+     "/dev/null",
+     "/dev/shm/rbw-f/oracle-launcher-1797919990/node1/stdout/tmpzo455skn",
+     "/dev/shm/rbw-f/oracle-launcher-1797919990/node1/stderr/tmpa4fv_eze"
+    ],
+    "the shell": [
+     "sh",
+     "-c"
+    ],
+    "the starter's variables": true
+   },
+   "in a block": {
+    "SIGPIPE is ignored": true,
+    "arguments": [
+     "<txid>",
+     "<block>",
+     "<height>",
+     "it's %s %b; $HOME"
+    ],
+    "in the server's process group": true,
+    "in the test's folder": false,
+    "other open files": true,
+    "stdin, stdout, stderr": [
+     "/dev/null",
+     "/dev/shm/rbw-f/oracle-launcher-1797919990/node1/stdout/tmpzo455skn",
+     "/dev/shm/rbw-f/oracle-launcher-1797919990/node1/stderr/tmpa4fv_eze"
+    ],
+    "the shell": [
+     "sh",
+     "-c"
+    ],
+    "the starter's variables": true
+   },
+   "in the mempool": {
+    "SIGPIPE is ignored": true,
+    "arguments": [
+     "<txid>",
+     "unconfirmed",
+     "-1",
+     "it's %s %b; $HOME"
+    ],
+    "in the server's process group": true,
+    "in the test's folder": false,
+    "other open files": true,
+    "stdin, stdout, stderr": [
+     "/dev/null",
+     "/dev/shm/rbw-f/oracle-launcher-1797919990/node1/stdout/tmpzo455skn",
+     "/dev/shm/rbw-f/oracle-launcher-1797919990/node1/stderr/tmpa4fv_eze"
+    ],
+    "the shell": [
+     "sh",
+     "-c"
+    ],
+    "the starter's variables": true
+   }
+  },
+  "core-parse-errors": {
+   "-?": {
+    "left": [
+     "regtest",
+     "regtest/settings.json",
+     "regtest/wallets"
+    ],
+    "status": 0,
+    "stderr": "",
+    "stdout": "Bitcoin Core daemon version v<version> bitcoind"
+   },
+   "-h": {
+    "left": [
+     "regtest",
+     "regtest/settings.json",
+     "regtest/wallets"
+    ],
+    "status": 0,
+    "stderr": "",
+    "stdout": "Bitcoin Core daemon version v<version> bitcoind"
+   },
+   "-includeconf": {
+    "status": 1,
+    "stderr": "Error: Error parsing command line arguments: -includeconf cannot be used from commandline; -includeconf=\"x\"\n",
+    "stdout": ""
+   },
+   "a dotted option": {
+    "status": 1,
+    "stderr": "Error: Error parsing command line arguments: Invalid parameter -regtest.port=1\n",
+    "stdout": ""
+   },
+   "a loose word": {
+    "status": 1,
+    "stderr": "Error: Command line contains unexpected token 'foo', see bitcoind -h for a list of options.\n",
+    "stdout": ""
+   },
+   "an unknown chain": {
+    "left": [],
+    "status": 1,
+    "stderr": "Error: Unknown chain other.\n",
+    "stdout": ""
+   },
+   "an unknown option": {
+    "status": 1,
+    "stderr": "Error: Error parsing command line arguments: Invalid parameter -foo\n",
+    "stdout": ""
+   },
+   "both": {
+    "status": 1,
+    "stderr": "Error: Error parsing command line arguments: Invalid parameter -foo\n",
+    "stdout": ""
+   },
+   "both, the word first": {
+    "status": 1,
+    "stderr": "Error: Command line contains unexpected token 'foo', see bitcoind -h for a list of options.\n",
+    "stdout": ""
+   },
+   "conf: # only a comment": {
+    "status": 0,
+    "stderr": "",
+    "stdout": "Bitcoin Core daemon version v<version> bitcoind"
+   },
+   "conf: -x=1": {
+    "status": 1,
+    "stderr": "Error: Error reading configuration file: parse error on line 1: -x=1, options in configuration file must be specified without leading -\n",
+    "stdout": ""
+   },
+   "conf: =1": {
+    "status": 0,
+    "stderr": "",
+    "stdout": "Bitcoin Core daemon version v<version> bitcoind"
+   },
+   "conf: [bogus]": {
+    "status": 0,
+    "stderr": "",
+    "stdout": "Bitcoin Core daemon version v<version> bitcoind"
+   },
+   "conf: [bogus]\nx=1": {
+    "status": 0,
+    "stderr": "",
+    "stdout": "Bitcoin Core daemon version v<version> bitcoind"
+   },
+   "conf: [main": {
+    "status": 1,
+    "stderr": "Error: Error reading configuration file: parse error on line 1: [main\n",
+    "stdout": ""
+   },
+   "conf: a b=1": {
+    "status": 0,
+    "stderr": "",
+    "stdout": "Bitcoin Core daemon version v<version> bitcoind"
+   },
+   "conf: bogus=1": {
+    "status": 0,
+    "stderr": "",
+    "stdout": "Bitcoin Core daemon version v<version> bitcoind"
+   },
+   "conf: conf=x": {
+    "status": 1,
+    "stderr": "Error: Error reading configuration file: conf cannot be set in the configuration file; use includeconf= if you want to include additional config files\n",
+    "stdout": ""
+   },
+   "conf: datadir=/nowhere/at/all": {
+    "status": 0,
+    "stderr": "",
+    "stdout": "Bitcoin Core daemon version v<version> bitcoind"
+   },
+   "conf: includeconf=none.conf": {
+    "status": 1,
+    "stderr": "Error: Error reading configuration file: Failed to include configuration file none.conf\n",
+    "stdout": ""
+   },
+   "conf: nolisten=1": {
+    "status": 0,
+    "stderr": "",
+    "stdout": "Bitcoin Core daemon version v<version> bitcoind"
+   },
+   "conf: noprune": {
+    "status": 1,
+    "stderr": "Error: Error reading configuration file: parse error on line 1: noprune, if you intended to specify a negated option, use noprune=1 instead\n",
+    "stdout": ""
+   },
+   "conf: regtest=1\nsignet=1": {
+    "status": 1,
+    "stderr": "Error: Invalid combination of -regtest, -signet, -testnet, -testnet4 and -chain. Can use at most one.\n",
+    "stdout": ""
+   },
+   "conf: reindex=1": {
+    "status": 0,
+    "stderr": "",
+    "stdout": "Bitcoin Core daemon version v<version> bitcoind"
+   },
+   "conf: rpcpassword=a#b": {
+    "status": 1,
+    "stderr": "Error: Error reading configuration file: parse error on line 1, using # in rpcpassword can be ambiguous and should be avoided\n",
+    "stdout": ""
+   },
+   "conf: server=1 # a comment": {
+    "status": 0,
+    "stderr": "",
+    "stdout": "Bitcoin Core daemon version v<version> bitcoind"
+   },
+   "conf: wallet": {
+    "status": 1,
+    "stderr": "Error: Error reading configuration file: parse error on line 1: wallet\n",
+    "stdout": ""
+   },
+   "help": {
+    "left": [
+     "regtest",
+     "regtest/settings.json",
+     "regtest/wallets"
+    ],
+    "status": 0,
+    "stderr": "",
+    "stdout": "Bitcoin Core daemon version v<version> bitcoind"
+   },
+   "help and a word": {
+    "left": [
+     "regtest",
+     "regtest/settings.json",
+     "regtest/wallets"
+    ],
+    "status": 1,
+    "stderr": "Error: Command line contains unexpected token 'foo', see bitcoind -h for a list of options.\n",
+    "stdout": ""
+   },
+   "help is 0": {
+    "left": [
+     "regtest",
+     "regtest/settings.json",
+     "regtest/wallets"
+    ],
+    "status": 0,
+    "stderr": "",
+    "stdout": "Bitcoin Core daemon version v<version> bitcoind"
+   },
+   "help, no such folder": {
+    "status": 1,
+    "stderr": "Error: Specified data directory \"<tmpdir>/own/missing\" does not exist.\n",
+    "stdout": ""
+   },
+   "no help": {
+    "left": [
+     "regtest",
+     "regtest/settings.json",
+     "regtest/wallets"
+    ],
+    "status": 0,
+    "stderr": "",
+    "stdout": "Bitcoin Core daemon version v<version> bitcoind"
+   },
+   "no such folder": {
+    "status": 1,
+    "stderr": "Error: Specified data directory \"<tmpdir>/own/missing\" does not exist.\n",
+    "stdout": ""
+   },
+   "no such folder and a word": {
+    "status": 1,
+    "stderr": "Error: Specified data directory \"<tmpdir>/own/missing\" does not exist.\n",
+    "stdout": ""
+   },
+   "two chains": {
+    "left": [],
+    "status": 1,
+    "stderr": "Error: Invalid combination of -regtest, -signet, -testnet, -testnet4 and -chain. Can use at most one.\n",
+    "stdout": ""
+   },
+   "version": {
+    "left": [
+     "regtest",
+     "regtest/settings.json",
+     "regtest/wallets"
+    ],
+    "status": 0,
+    "stderr": "",
+    "stdout": "Bitcoin Core daemon version v<version> bitcoind"
+   },
+   "version and help": {
+    "left": [
+     "regtest",
+     "regtest/settings.json",
+     "regtest/wallets"
+    ],
+    "status": 0,
+    "stderr": "",
+    "stdout": "Bitcoin Core daemon version v<version> bitcoind"
+   },
+   "version is 0": {
+    "left": [
+     "regtest",
+     "regtest/settings.json",
+     "regtest/wallets"
+    ],
+    "status": 0,
+    "stderr": "",
+    "stdout": "Bitcoin Core daemon version v<version> bitcoind"
+   },
+   "version, no such folder": {
+    "status": 1,
+    "stderr": "Error: Specified data directory \"<tmpdir>/own/missing\" does not exist.\n",
+    "stdout": ""
+   }
+  },
+  "core-settings-before-lock": {
+   "alone": {
+    "it holds the same": true,
+    "status": 1,
+    "stderr": "Error: Cannot obtain a lock on directory <datadir>/regtest. Bitcoin Core is probably already running.\n",
+    "the file is another": true
+   },
+   "the first answers": true,
+   "with an option that is refused": {
+    "it holds the same": true,
+    "status": 1,
+    "stderr": "Error: Cannot obtain a lock on directory <datadir>/regtest. Bitcoin Core is probably already running.\n",
+    "the file is another": true
+   }
+  },
+  "core-sighup": {
+   "after the signal": true,
+   "alive": true,
+   "it is said in the log": false,
+   "mode": "0o600",
+   "moved, without a signal": false,
+   "the moved one grows": false
+  },
+  "core-signal-shutdown": {
+   "SIGINT": {
+    "both at once": true,
+    "commands that ran to their end": 2,
+    "left": [
+     ".lock"
+    ],
+    "log": [
+     "Shutdown in progress...",
+     "Shutdown done"
+    ],
+    "status": 0,
+    "stderr": "",
+    "stdout": "",
+    "the last line": "Shutdown done"
+   },
+   "SIGTERM": {
+    "both at once": true,
+    "commands that ran to their end": 2,
+    "left": [
+     ".lock"
+    ],
+    "log": [
+     "Shutdown in progress...",
+     "Shutdown done"
+    ],
+    "status": 0,
+    "stderr": "",
+    "stdout": "",
+    "the last line": "Shutdown done"
+   }
+  },
+  "core-signer-argv": {
+   "a backslash": {
+    "answer": {
+     "signers": []
+    },
+    "arguments": [
+     "a\\",
+     "b",
+     "enumerate"
+    ],
+    "bytes of stdin": 0
+   },
+   "a variable": {
+    "answer": {
+     "signers": []
+    },
+    "arguments": [
+     "$HOME;true",
+     "enumerate"
+    ],
+    "bytes of stdin": 0
+   },
+   "quotes": {
+    "answer": {
+     "signers": []
+    },
+    "arguments": [
+     "'a",
+     "b'",
+     "\"c\"",
+     "enumerate"
+    ],
+    "bytes of stdin": 0
+   },
+   "spaces and a tab": {
+    "answer": {
+     "signers": []
+    },
+    "arguments": [
+     "",
+     "one",
+     "",
+     "",
+     "two",
+     "",
+     "enumerate"
+    ],
+    "bytes of stdin": 0
+   },
+   "words": {
+    "answer": {
+     "signers": []
+    },
+    "arguments": [
+     "one",
+     "two",
+     "enumerate"
+    ],
+    "bytes of stdin": 0
+   }
+  },
+  "lock-interop": {
+   ".lock": [
+    "flock taken",
+    "lockf Resource temporarily unavailable"
+   ],
+   "Core beside it": {
+    "status": 1,
+    "stderr": "Error: Cannot obtain a lock on directory <datadir>/regtest. Bitcoin Core is probably already running.\n",
+    "stdout": ""
+   },
+   "beside a lock of fcntl": {
+    "status": 1,
+    "stderr": "Error: Cannot obtain a lock on directory <datadir>/regtest. Bitcoin Core is probably already running.\n",
+    "stdout": ""
+   },
+   "blocks/.lock": [
+    "flock taken",
+    "lockf Resource temporarily unavailable"
+   ],
+   "starts beside a flock": true
+  },
+  "unknown-conf-keys": {
+   "log": [
+    "[warning] Ignoring unknown configuration value bogus",
+    "[warning] Ignoring unknown configuration value bogus.x",
+    "[warning] Ignoring unknown configuration value regtest.other",
+    "[warning] Ignoring unknown configuration value regtest.main.port",
+    "[warning] <datadir>/bitcoin.conf:3 Section [bogus] is not recognized.",
+    "Section [regtest.main] is not recognized."
+   ],
+   "status": 0,
+   "stderr": "Warning: <datadir>/bitcoin.conf:3 Section [bogus] is not recognized.\n<datadir>/bitcoin.conf:7 Section [regtest.main] is not recognized.\n\n",
+   "stdout": ""
+  }
+ }
+}

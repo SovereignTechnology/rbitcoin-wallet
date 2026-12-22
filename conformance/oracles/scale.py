@@ -128,6 +128,16 @@ def timed(function):
     return round((time.perf_counter() - begun) * 1000, 1)
 
 
+def spend(txid, n, values):
+    """A transaction of one input that anyone can spend, without its fee worked out."""
+    tx = CTransaction()
+    tx.vin = [CTxIn(COutPoint(txid, n))]
+    tx.vout = [CTxOut(value, PAYS) for value in values]
+    tx.wit.vtxinwit = [CTxInWitness()]
+    tx.wit.vtxinwit[0].scriptWitness.stack = [bytes(CScript([OP_TRUE]))]
+    return tx
+
+
 class Pool:
     """Transactions that anyone can spend, made without a wallet: some that split a block's reward into 2000 coins,
     confirmed, and for each coin one that spends it."""
@@ -135,7 +145,6 @@ class Pool:
     def __init__(self, rpc, most):
         # `others`: what a test put into the pool besides.
         self.rpc, self.sent, self.others = rpc, 0, 0
-        self.script = CScript([OP_TRUE])
         splits = -(-most // OUTPUTS)
         self.rpc("generatetoaddress", splits + 101, ADDRESS_BCRT1_P2WSH_OP_TRUE)
         self.coins, waiting = [], []
@@ -143,7 +152,7 @@ class Pool:
             block = from_hex(CBlock(), rpc("getblock", rpc("getblockhash", height), 0))
             reward = block.vtx[0]
             value = (reward.vout[0].nValue - SPLIT_FEE) // OUTPUTS
-            split = self.spend(int(reward.txid_hex, 16), 0, [value] * OUTPUTS)
+            split = spend(int(reward.txid_hex, 16), 0, [value] * OUTPUTS)
             txid = rpc("sendrawtransaction", split.serialize().hex())
             self.coins += [(txid, n, value) for n in range(OUTPUTS)]
             waiting.append(txid)
@@ -157,19 +166,11 @@ class Pool:
             self.rpc("generatetoaddress", 1, ADDRESS_BCRT1_P2WSH_OP_TRUE)
             assert not self.rpc("getrawmempool"), "a transaction that splits a reward was not mined"
 
-    def spend(self, txid, n, values):
-        tx = CTransaction()
-        tx.vin = [CTxIn(COutPoint(txid, n))]
-        tx.vout = [CTxOut(value, PAYS) for value in values]
-        tx.wit.vtxinwit = [CTxInWitness()]
-        tx.wit.vtxinwit[0].scriptWitness.stack = [bytes(self.script)]
-        return tx
-
     def one(self, script=PAYS):
         """A transaction besides those of `grow`, that pays to `script`, and what it pays."""
         self.others += 1
         txid, n, value = self.coins[-self.others]
-        tx = self.spend(int(txid, 16), n, [])
+        tx = spend(int(txid, 16), n, [])
         tx.vout = [CTxOut(value - LEAF_FEE, script)]
         return tx, value - LEAF_FEE
 
@@ -179,7 +180,7 @@ class Pool:
         first = self.sent
         while self.sent < size:
             some = self.coins[self.sent:min(self.sent + BATCH, size)]
-            calls = [("sendrawtransaction", [self.spend(int(txid, 16), n, [value - LEAF_FEE]).serialize().hex()])
+            calls = [("sendrawtransaction", [spend(int(txid, 16), n, [value - LEAF_FEE]).serialize().hex()])
                      for txid, n, value in some]
             assert all(self.rpc.batch(calls)), "a transaction was not taken"
             self.sent += len(some)

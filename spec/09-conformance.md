@@ -34,6 +34,14 @@ each: on Core first, and then on our side, whose answer must be Core's or, where
 more, the refusal the specification names. `conformance/tools/store_probes.py` keeps Core's answers in
 `results/wallet.json`.
 
+The questions about HTTP and JSON-RPC are asked the same way by `conformance/oracles/transport.py`, in requests written
+and replies read as bytes: the first line, every header in its order, the body, and whether the connection is served
+on. Core's answers are kept in `results/http.json`. Those about how the program is started, locked, signalled and
+stopped, and how it runs other programs, are asked by `conformance/oracles/launcher.py` (`results/launcher.json`). The
+questions about the node alone have no Core side: `conformance/oracles/node.py` starts the real `rbitcoin-node` by
+itself and holds each answer against the one this specification is written for, so a new pin that answers otherwise
+fails there.
+
 - **CF-001** Every `probe:<name>` cited in the specification appears in `conformance/probes/STATUS.md`, generated
   by `conformance/tools/check_probes.py` from the citations, the probe map
   (`conformance/probes/core-32.1/probe-map.toml`) and the stored results

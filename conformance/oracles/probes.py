@@ -1331,7 +1331,7 @@ class ProbesTest(WalletFilesTest):
         versions = re.findall(r"Using SQLite Version ([0-9.]+)", self.debug_log(node))
         return {"-signer is there": "-signer=<cmd>" in shown, "sqlite": sorted(set(versions))}
 
-    def run_test(self):
+    def begin(self):
         # A run with Core on both sides: there is no node of ours beside the program.
         self.control = not (Path(self.nodes[0].binaries.node_argv()[0]).parent / "rbitcoin-node").is_file()
         self.log.info(f"NOTE probes: {'Core on both sides' if self.control else 'ours beside Core'}")
@@ -1342,6 +1342,11 @@ class ProbesTest(WalletFilesTest):
         for node in self.nodes:
             node.changed = False
 
+    def finish(self):
+        assert not self.failures, f"checks that found a difference: {self.failures}"
+
+    def run_test(self):
+        self.begin()
         self.probe("load-writes", self.load_writes, ignore=("unloadwallet_file", "stop_file"))
         self.probe("kill9", self.kill9, core_only="ours is killed inside its writes by crash.py (CF-046)")
         self.probe("lock-drop", self.lock_drop, judge=self.lock_drop_judge)
@@ -1379,8 +1384,7 @@ class ProbesTest(WalletFilesTest):
         self.probe("rescan-survives-hangup", self.hangup)
         self.probe("warmup-28-texts", self.warmup_texts, judge=self.warmup_judge, ignore=("texts",))
         self.probe("sqlite-version", self.binary, ignore=("sqlite",))
-
-        assert not self.failures, f"checks that found a difference: {self.failures}"
+        self.finish()
 
 
 if __name__ == "__main__":

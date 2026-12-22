@@ -9,10 +9,12 @@ The scripts are not Core's, so they have no inventory row (spec/09 §6). Each ge
 `bitcoind`, and the release as the previous release 32.1 (`<OUT>/oracle-releases/v32.1/bin`), which a script asks for
 with `versions=[..., 320100]`. With `--previous-releases DIR` (fetch.py's layout, DIR/<tag>/bin), the older releases
 are beside it, for old_core.py (CF-044). `BITCOINWALLET` is the release's `bitcoin-wallet`, for dumps.
-Prints each script's `CHECK` and `NOTE` lines; for a failed script, the masked tail of its log and of its nodes' debug.log.
+Prints each script's `CHECK` and `NOTE` lines; for a failed script, the masked tail of its log and of its nodes' logs.
 """
 import argparse
 import os
+import re
+import shutil
 import subprocess
 import sys
 import time
@@ -113,6 +115,13 @@ def main():
                 lines = [line for line in tail(debug, args.log_lines * 4) if "[http]" not in line]
                 print(f"-- {debug.parent.parent.name} debug.log, last {args.log_lines} lines without HTTP, masked")
                 print("\n".join(lines[-args.log_lines:]))
+            for own in sorted(tmpdir.glob("node*/regtest/rbitcoin/node.log")):
+                said = [line for line in tail(own, 100_000) if re.search(r"\b(WARN|ERROR)\b|^[Ee]rror", line)]
+                print(f"-- {own.parents[2].name}, the node's own log, its last 40 warnings and errors, masked")
+                print("\n".join(said[-40:]))
+        # The framework leaves the directories of a script that failed, and the next one needs the room.
+        print(f"   {shutil.disk_usage(args.tmpdirprefix).free // 2**20} MiB were free after {script}", flush=True)
+        shutil.rmtree(tmpdir, ignore_errors=True)
     print(f"ORACLES: {len(args.scripts) - len(failed)} of {len(args.scripts)} passed")
     return 1 if failed else 0
 

@@ -5,7 +5,8 @@
 # status: "answered" = the recorded facts settle what the document asked;
 #         "partly"   = some of it; `open` says what is still missing.
 # A cited probe with no entry here has not been run. conformance/tools/check_probes.py writes the table.
-# `keys` that begin with `wallet.` are the probes of conformance/oracles/probes.py, in results/wallet.json.
+# `keys` that begin with `wallet.` are the probes of conformance/oracles/probes.py, in results/wallet.json; those with
+# `http.` and `launcher.` the ones of transport.py and launcher.py there, in results/http.json and launcher.json.
 # `tests` are for a question about our own programs, which a test of theirs answers: `<file>::<function>`.
 #
 # results/help.json and results/openrpc.json are NOT from that run any more. The run passed them through its
@@ -103,19 +104,18 @@ finding = "A wallet made with `-keypool=10` and opened with 50 is topped up to 5
 
 [probe.401-headers]
 status = "answered"
-keys = ["transport.noauth", "transport.badauth"]
-finding = "HTTP 401 with WWW-Authenticate: Basic realm=\"jsonrpc\", content-type text/html; charset=ISO-8859-1 and an empty body. Wrong credentials are answered after about 250 ms (251 ms measured); a request with no credentials at once."
+keys = ["transport.noauth", "transport.badauth", "http.response-headers"]
+finding = "HTTP 401 with WWW-Authenticate: Basic realm=\"jsonrpc\", content-type text/html; charset=ISO-8859-1 and an empty body; the same for another scheme and for what is no Base64. Wrong credentials are answered after about 250 ms (251 ms measured); a request with no credentials at once. In HTTP/1.1 the connection goes on."
 
 [probe.envelope-errors]
-status = "partly"
-keys = ["transport.parse_error", "transport.empty_body", "transport.top_level_string", "transport.batch_non_object", "transport.batch_empty", "transport.v11_ok_raw", "transport.v1_no_id"]
-finding = "Garbage and empty bodies: HTTP 500, -32700 Parse error, id null. A top-level string: HTTP 500, -32700 Top-level object parse error. A non-object batch item: HTTP 200 with -32600 Invalid Request object. An empty batch: HTTP 200 and []. jsonrpc 1.1: HTTP 400, -32600 JSON-RPC version not supported. A version 1 request with no id is answered without an id member."
-open = "version 2 envelope errors; bad method and params types"
+status = "answered"
+keys = ["transport.parse_error", "transport.empty_body", "transport.top_level_string", "transport.batch_non_object", "transport.batch_empty", "transport.v11_ok_raw", "transport.v1_no_id", "http.envelope-errors"]
+finding = "Garbage and empty bodies: HTTP 500, -32700 Parse error, id null. A non-object batch item: HTTP 200 with -32600 Invalid Request object. An empty batch: HTTP 200 and []. A fault of the envelope is HTTP 400 and -32600 with the id of the request: `Missing method` (`null` too), `Method must be a string`, `Params must be an array or object`, `jsonrpc field must be a string`, `JSON-RPC version not supported`, whose reply is of version 1. `jsonrpc` may be null. An id of any type comes back as it was written, `1.50`, `1e2` and `-0` too, and a version 1 request without one gets a reply without one."
 
 [probe.top-level-scalar]
 status = "answered"
-keys = ["transport.top_level_string"]
-finding = "HTTP 500, -32700 Top-level object parse error, id null."
+keys = ["transport.top_level_string", "http.top-level-scalar"]
+finding = "A string, a number, `true` and `null`: HTTP 500, -32700 Top-level object parse error, id null."
 
 [probe.getnetworkinfo-fields]
 status = "answered"
@@ -123,10 +123,9 @@ keys = ["versions.getnetworkinfo", "run1_wallets.shapes.getnetworkinfo"]
 finding = "version 320100, subversion /Satoshi:32.1.0/; field names recorded."
 
 [probe.head-put-405]
-status = "partly"
-keys = ["transport.get_root", "transport.put_root"]
-finding = "GET and PUT answer HTTP 405 with the text body `JSONRPC server handles only POST requests`."
-open = "HEAD"
+status = "answered"
+keys = ["transport.get_root", "transport.put_root", "http.head-put-405"]
+finding = "GET, PUT and HEAD on a path that is served answer HTTP 405 with the text body `JSONRPC server handles only POST requests`, HEAD too with the body itself; on any other path 404. Any other word for the method, `post` in small letters too, is 405 with no body, whatever the path. The credentials are not looked at for any of these."
 
 [probe.loadwallet-missing-text]
 status = "answered"
@@ -160,16 +159,14 @@ keys = ["stop_result_run1"]
 finding = "`Bitcoin Core stopping`."
 
 [probe.response-headers]
-status = "partly"
-keys = ["transport.v1_ok_raw"]
-finding = "A 200 reply carries Content-Type: application/json, Content-Length and Date."
-open = "header order and name case as sent"
+status = "answered"
+keys = ["transport.v1_ok_raw", "http.response-headers", "http.full-queue-503"]
+finding = "The order in HTTP/1.1: `WWW-Authenticate` on a 401, `Content-Type: application/json` on a JSON reply, `Date`, `Content-Length`, and last on every other reply `Content-Type: text/html; charset=ISO-8859-1`. What the server says itself, a path or a method word it does not have, 413, 400 for the request line and 503, begins with `Cache-Control: no-store`. 204 has `Date` alone. In HTTP/1.0 there is no `Date`. A full work queue is 503 with `Work queue depth exceeded`, and the connection goes on; after 413 it ends."
 
 [probe.null-trailing-positional-count]
-status = "partly"
-keys = ["transport.null_positional", "transport.params_null", "transport.params_missing"]
-finding = "getnewaddress [null, null] is accepted; `params: null` and a missing params member are accepted for a method with no required argument."
-open = "the count rule for methods with a fixed maximum"
+status = "answered"
+keys = ["transport.null_positional", "transport.params_null", "transport.params_missing", "http.null-trailing-positional-count"]
+finding = "getnewaddress [null, null] is accepted; `params: null` and a missing params member are accepted for a method with no required argument. A null counts as an argument where it stands: one more than the method has is -1 with its help text, for `getblockhash [0, null]` as for `getnewaddress [null, null, null]`; a null for a required one is -3 `Wrong type passed`."
 
 [probe.jm-status-set]
 status = "partly"
@@ -178,16 +175,14 @@ finding = "Statuses seen under version 1: 200, 400 (unsupported version), 401, 4
 open = "403 and 503 cases"
 
 [probe.cookie-path-per-chain]
-status = "partly"
-keys = ["cookie", "datadir.files"]
-finding = "On regtest the cookie is <datadir>/regtest/.cookie, mode 0600, `__cookie__:` followed by 64 hex characters, no trailing newline."
-open = "the other chains, mainnet in particular"
+status = "answered"
+keys = ["cookie", "datadir.files", "http.cookie-path-per-chain"]
+finding = "The cookie is `.cookie` in the data directory itself on mainnet, and in `testnet3`, `testnet4`, `signet` and `regtest` on the others: mode 0600, `__cookie__:` and 64 hex characters, no trailing newline. It is gone after the stop."
 
 [probe.amount-parse-grid]
-status = "partly"
-keys = ["wallet_errors.amount_as_string", "wallet_errors.send_bad_amount"]
-finding = "A numeric string amount is accepted; a negative amount is `Amount out of range`."
-open = "the full grid of precision and range cases"
+status = "answered"
+keys = ["wallet_errors.amount_as_string", "wallet_errors.send_bad_amount", "http.amount-parse-grid"]
+finding = "A numeric string is read as the number is. Up to eight decimals after trailing zeros are dropped, with or without an exponent: `1e-8`, `10e-9`, `0.000000010`, `1E+2`. `1e-9`, `0.123456789` and from 1e10 on are -3 `Invalid amount`; from there down to 21 million and below zero -3 `Amount out of range`; `-0` is 0. `+1`, `.5`, `5.`, `01`, a blank or a zero byte are `Invalid amount` in a string and a parse error outside. Null, a boolean, a list and an object are -3 `Amount is not a number or string`."
 
 [probe.deprecatedrpc-bip125]
 status = "answered"
@@ -220,10 +215,9 @@ keys = ["versions", "tarball_layout"]
 finding = "`bitcoind -version` begins `Bitcoin Core daemon version v32.1.0 bitcoind`; bitcoin-cli: `Bitcoin Core RPC client version v32.1.0`; bitcoin-wallet: `Bitcoin Core bitcoin-wallet utility version v32.1.0`. The release ships bin/: bitcoin, bitcoin-cli, bitcoin-qt, bitcoin-tx, bitcoin-util, bitcoin-wallet, bitcoind; libexec/: bitcoin-gui, bitcoin-node, test_bitcoin."
 
 [probe.core-notify-shell]
-status = "partly"
-keys = ["notify"]
-finding = "-walletnotify with `%s|%w|%b|%h` produced `<txid>|<wallet>|unconfirmed|-1` for a mempool transaction and `<txid>|<wallet>|<blockhash>|<height>` for a confirmed one; -blocknotify `%s` one block hash per line; -startupnotify ran once."
-open = "how the command is run (shell, escaping of the wallet name, blocking)"
+status = "answered"
+keys = ["notify", "launcher.core-notify-shell"]
+finding = "-walletnotify with `%s|%w|%b|%h` produced `<txid>|<wallet>|unconfirmed|-1` for a mempool transaction and `<txid>|<wallet>|<blockhash>|<height>` for a confirmed one; -blocknotify `%s` one block hash per line; -startupnotify ran once. The shell is called `sh`, and a wallet's name with quotes, blanks, `%`, `;` and `$` in it arrives as it is. The command has the environment and the working directory of the server; from Core also its open files, its process group and SIGPIPE ignored, none of which ours hands on (LA-126)."
 
 [probe.core-help-options]
 status = "answered"
@@ -397,3 +391,311 @@ finding = "With the wallet's own descriptors, keys and coins put through every c
 status = "answered"
 tests = ["conformance/oracles/canaries.py::api_log"]
 finding = "The node's API log of a run of the product, some 5,000 calls of 19 methods, holds no descriptor, no extended key, no private key and no address of the wallets. Scripts and public keys are only in the calls that publish a transaction or make a block for a script."
+
+[probe.disconnect-mid-call]
+status = "answered"
+keys = ["wallet.rescan-survives-hangup"]
+finding = "The scan runs to its end when the caller has gone, and `scanning` is false afterwards. (The same run as rescan-survives-hangup.)"
+
+[probe.edge-internal-fault]
+status = "answered"
+tests = ["crates/rbw-edge/tests/http.rs::a_failing_handler_is_answered_500_and_the_connection_follows_the_request"]
+finding = "A handler that fails, panics or never answers gives a 500 with `Connection: close`, the failure's text or `unknown error`, and one warning in the log. The connection is served on unless the request asked for its end."
+
+[probe.node-link-credentials]
+status = "answered"
+tests = ["crates/rbw-edge/tests/node.rs::a_call_is_forwarded_byte_for_byte", "crates/rbw-edge/tests/node.rs::the_token_is_read_from_its_file_and_again_after_a_401"]
+finding = "Over the node's socket a forwarded call has no `Authorization`, and its body nothing of the client's cookie. Over TCP it has exactly one, the node's token."
+
+[probe.node-401]
+status = "answered"
+tests = ["crates/rbw-edge/tests/node.rs::the_token_is_read_from_its_file_and_again_after_a_401"]
+finding = "With a new token in the file the client notices nothing. With a file that is wrong or cannot be read it gets -1 `Node RPC rejected the edge's credentials`, the log names the file and never the token, and a file put right is enough."
+
+[probe.node-503-retry]
+status = "answered"
+tests = ["crates/rbw-edge/tests/node.rs::the_nodes_503_is_waited_out"]
+finding = "Refusals that end in time are waited out and the client gets its answer. One that does not end becomes the client's own 503 `Work queue depth exceeded`; in a batch it is the error -32603 of that item and of all after it, which are not sent."
+
+[probe.node-link-drop]
+status = "answered"
+tests = ["crates/rbw-edge/tests/node.rs::a_reply_that_does_not_come_is_answered"]
+finding = "A call that only reads is sent again on a new connection. One that may change something is sent once and answered -1 `Node RPC connection lost; the call may have run`."
+
+[probe.node-garbage]
+status = "answered"
+tests = ["crates/rbw-edge/tests/node.rs::a_reply_that_does_not_come_is_answered"]
+finding = "What is not HTTP, not JSON, HTML, a 404, 405 or 413, or has another id is -1 `Unexpected reply from node RPC (...)`, with what came instead in the brackets and none of its body."
+
+[probe.node-budget]
+status = "answered"
+tests = ["crates/rbw-edge/tests/node.rs::the_pool_and_the_budget"]
+finding = "With the budget set to two, six calls at once never have more than two at the node, and all are answered. Long polls are outside the budget."
+
+[probe.node-down-28]
+status = "answered"
+tests = ["crates/rbw-edge/tests/node.rs::the_node_is_reported_when_it_serves", "crates/rbw-walletd/src/engine_tests.rs::a_wallet_is_not_made_while_the_node_does_not_serve"]
+finding = "Before the node serves, and again after it is gone, a forwarded call is -28 `Waiting for the node`, and so is making, loading or restoring a wallet, which leaves no folder. What the edge answers itself goes on."
+
+[probe.unknown-method-local]
+status = "answered"
+tests = ["crates/rbw-edge-core/src/rpc/tests.rs::what_nobody_answers_is_method_not_found"]
+finding = "`getinfo`, `gettxoutsetinfo` and `nosuchmethod` are answered -32601 and 404 with no request to the node."
+
+[probe.no-silent-close]
+status = "partly"
+tests = ["crates/rbw-edge/tests/startup.rs::the_stop_finishes_a_request_in_flight_and_refuses_new_ones", "crates/rbw-edge/tests/http.rs::pipelined_requests_are_answered_in_order_one_at_a_time", "crates/rbw-edge/tests/http.rs::a_request_in_flight_is_not_timed_out"]
+finding = "A stop finishes the request in flight and answers the one that comes after it with 503. A request behind another is answered in its turn, and the idle timeout does not count while one is worked on."
+open = "a request that arrives in the moment the idle timeout ends its connection"
+
+[probe.launcher-sees-no-params]
+status = "answered"
+tests = ["crates/rbw-edge/tests/wallets.rs::a_wallet_is_created_by_its_process"]
+finding = "For a `createwallet` with a passphrase the launcher is told a number, the name and that it is to be made, and the message has no field for more. The parameters reach the wallet's process as the client wrote them."
+
+[probe.node-env-scrub]
+status = "answered"
+tests = ["crates/rbw-launcher/tests/node.rs::the_node_conf_is_written_privately_and_atomically_and_is_all_the_node_gets", "crates/rbw-launcher/tests/edge/cases.rs::every_child_starts_with_the_constant_environment_alone"]
+finding = "The node starts with `PATH` and nothing else, and so does every child of ours, whatever is in the launcher's environment."
+
+[probe.control-channel-stdin]
+status = "answered"
+tests = ["crates/rbw-launcher/tests/edge/cases.rs::every_child_starts_with_the_constant_environment_alone"]
+finding = "Seen from inside, before the child confines itself: 0 is a socket, 1 is `/dev/null`, 2 is a pipe, and there is no other. The same for `rbw-edge`, `rbw-chain`, `rbw-util` and `rbw-walletd`."
+
+[probe.no-secret-on-argv]
+status = "partly"
+tests = ["crates/rbw-launcher/tests/edge/cases.rs::plain_and_hashed_credentials_authenticate_and_never_leak", "crates/rbw-launcher/tests/edge/cases.rs::every_child_starts_with_the_constant_environment_alone", "crates/rbw-launcher/tests/node.rs::the_node_conf_is_written_privately_and_atomically_and_is_all_the_node_gets"]
+finding = "Neither `-rpcpassword` nor the salt or hash of an `-rpcauth` is in the command line of the edge or the node, in a log, or in the node's conf; the edge has no argument at all. `-torpassword` is in the node's conf file, of mode 0600, and nowhere else."
+open = "the credentials of sidecar mode, which is not built"
+
+[probe.pdeathsig]
+status = "answered"
+tests = ["crates/rbw-launcher/tests/node.rs::a_node_whose_launcher_is_killed_gets_sigterm", "crates/rbw-launcher/tests/edge/cases.rs::helpers_whose_launcher_is_killed_end"]
+finding = "With the launcher killed outright the node gets SIGTERM and stops in good order, and `rbw-chain` and `rbw-util` end."
+
+[probe.node-socket-path-limit]
+status = "answered"
+tests = ["conformance/oracles/node.py::socket_path_limit", "crates/rbw-launcher/tests/node.rs::a_long_data_directory_moves_the_socket_to_a_short_private_directory"]
+finding = "A path of 107 bytes serves; from 108 on the node ends with status 1 and `configuration error: rpc start: rpc unix bind <path>: path must be shorter than SUN_LEN`. The launcher never gives it such a path: it moves the socket to a fresh directory of mode 0700 with a short name, and says so in the log."
+
+[probe.no-conformance-in-release]
+status = "partly"
+tests = ["tools/check-conformance-separation.py::check_binaries", "tools/check-conformance-separation.py::check_sources"]
+finding = "The gate looks for the markers in the product's binaries and its sources, and finds none."
+open = "the check is made on debug builds; one of the release binaries themselves is owed"
+
+[probe.core-daemonwait]
+status = "answered"
+keys = ["launcher.core-daemonwait"]
+finding = "Both print `Bitcoin Core starting` on standard output and nothing on standard error, and leave a server with a session of its own, the folder it was started in and `/dev/null` for its three standard streams. With `-daemonwait` calls are answered from then on. When the pid file cannot be written, `-daemon` has exited 0 by then; `-daemonwait` exits 1 with `Error during initialization - check debug.log for details`."
+
+[probe.core-settings-before-lock]
+status = "answered"
+keys = ["launcher.core-settings-before-lock"]
+finding = "Core puts a new `settings.json` with the same content in place before it finds the folder locked. Ours takes the lock first and leaves the file alone (LA-004). Both then exit 1 with the same text."
+
+[probe.core-lock-kind]
+status = "answered"
+keys = ["launcher.core-lock-kind"]
+finding = "A POSIX write lock on the whole file, on `.lock` and on `blocks/.lock`. Ours holds the same."
+
+[probe.lock-interop]
+status = "answered"
+keys = ["launcher.lock-interop"]
+finding = "A lock of `flock(2)` and one of `fcntl(2)` on the same file do not see each other: `flock` gets the file a server has locked, and a server starts beside a `flock`. A lock of `fcntl` stops it, and a real Core does not start on the folder of a running server of ours."
+
+[probe.core-sighup]
+status = "answered"
+keys = ["launcher.core-sighup"]
+finding = "After SIGHUP the next line goes to a new `debug.log`, of mode 0600, and the file that was moved away does not grow. The log does not mention the signal and the server goes on."
+
+[probe.core-signal-shutdown]
+status = "answered"
+keys = ["launcher.core-signal-shutdown"]
+finding = "SIGTERM and SIGINT are the same: exit status 0 and nothing on standard output or error; both `-shutdownnotify` commands run at the same time and to their end; the pid file and the cookie are gone, `.lock` stays, and `Shutdown done` is the last line of the log."
+
+[probe.core-signer-argv]
+status = "answered"
+keys = ["launcher.core-signer-argv"]
+finding = "The command is split at every space and every tab and at nothing else: quotes, a backslash and `$` arrive as they are, and two spaces in a row make an empty argument. `enumerate` is the last argument and standard input is empty."
+
+[probe.cli-ipc-auto]
+status = "answered"
+keys = ["launcher.cli-ipc-auto"]
+finding = "With no `node.sock` in the folder the stock client goes over HTTP and says nothing of it, on our folder as on that of Core."
+
+[probe.cli-unknown-conf-key]
+status = "answered"
+keys = ["launcher.cli-ipc-auto"]
+finding = "The stock client reads a configuration file with `rbw...` keys in it, above the network line and below, without a word, and its call is answered."
+
+[probe.header-name-case]
+status = "answered"
+keys = ["http.header-name-case"]
+finding = "A header is found whatever the case of its name. The scheme is not: `basic` and `BASIC` are 401."
+
+[probe.path-edge-cases]
+status = "answered"
+keys = ["http.path-edge-cases"]
+finding = "`/` is served as it is and with nothing behind it: `/?x`, `//`, `/%2F` and `http://127.0.0.1/` are 404, as are `*`, `/wallet`, `/Wallet/` and `/wallets/`. What begins with `/wallet/` is served, and for a method of the node the rest of it is not looked at."
+
+[probe.http10-keepalive]
+status = "answered"
+keys = ["http.http10-keepalive"]
+finding = "A reply has the version of its request, `HTTP/1.9` too. In 1.0 the connection ends after the reply, which then has no `Content-Length` and no `Date`, unless the request says `Connection: keep-alive`, in any case, and nothing else: that is said back, with a `Content-Length`. From 1.1 on it stays open unless the request says `close`, which is said back."
+
+[probe.v2-envelope-error-status]
+status = "answered"
+keys = ["http.v2-envelope-error-status"]
+finding = "HTTP 400 with a version 2 reply of -32600: `Missing method`, `Method must be a string`, `Params must be an array or object`. An error of the method itself is HTTP 200, an unknown method too."
+
+[probe.v2-notification-envelope-error]
+status = "answered"
+keys = ["http.v2-notification-envelope-error"]
+finding = "A notification whose envelope is at fault is answered all the same: HTTP 400 and -32600, without an id member. One that is well formed is HTTP 204 with no body, whatever became of it."
+
+[probe.batch-stale-id]
+status = "answered"
+keys = ["http.batch-stale-id"]
+finding = "An item that is no object has the id and the version of the item before it, and none where that had none; at the head of a batch it is `null` and version 1."
+
+[probe.batch-nonobject-after-notification]
+status = "answered"
+keys = ["http.batch-nonobject-after-notification"]
+finding = "An item that is no object is a notification too when the item before it was one: it gets no entry. A batch in which nothing gets one is HTTP 204 with no body."
+
+[probe.mixed-owner-batch]
+status = "answered"
+keys = ["http.mixed-owner-batch"]
+finding = "The items are worked on one after the other: a label that one sets is seen by the next and not by the one before. The entries are in the order of the items, an error in its place, and a version 2 notification has none."
+
+[probe.getinfo-32601]
+status = "answered"
+keys = ["http.getinfo-32601"]
+finding = "HTTP 404 and -32601 `Method not found`; in version 2 HTTP 200."
+
+[probe.concurrent-long-call]
+status = "answered"
+keys = ["http.concurrent-long-call"]
+finding = "A second connection is answered while `waitfornewblock` waits on the first."
+
+[probe.rpcauth-uppercase-hex]
+status = "answered"
+keys = ["http.rpcauth-uppercase-hex"]
+finding = "401: the hash is compared as text, and only one in small letters can fit."
+
+[probe.whitelist-batch-missing-method]
+status = "answered"
+keys = ["http.whitelist-batch-missing-method"]
+finding = "For a user with a whitelist the names of a batch are looked at before any item runs. One that has none, or one that is no string, ends the whole batch: HTTP 500, -32700 `JSON value of type null is not of expected type string` (or `number`), id null. An item that is no object: HTTP 400, -32600 `Invalid Request object`, id null. A name outside the list is 403 with no body, and the first of these in the batch decides. A single request without a method is `Missing method` as for anybody."
+
+[probe.rpcallowip-reject]
+status = "answered"
+keys = ["http.rpcallowip-reject"]
+finding = "An address that is not allowed gets no byte: the connection is closed."
+
+[probe.shutdown-503]
+status = "answered"
+keys = ["http.shutdown-503"]
+finding = "A request that comes after the answer to `stop`, on the same connection: HTTP 503 with no body."
+
+[probe.core-alertnotify-text]
+status = "answered"
+keys = ["launcher.core-alertnotify-text"]
+finding = "The text comes in single quotes: `Unknown new rules activated (versionbit 3)`, the same as in `warnings`. Core looks at the first five version bits alone."
+
+[probe.core-parse-errors]
+status = "answered"
+keys = ["launcher.core-parse-errors", "launcher.unknown-conf-keys"]
+finding = "Every one of these ends with exit status 1 and one line on standard error. The command line is read to its first fault, `Invalid parameter -foo` or the loose word; then the data directory has to exist, for `-help` and `-version` too; then the configuration file is read, and then a loose word behind options is seen, before `-help`. `-help=0`, `-nohelp` and `-version` with `-help` all print the help. By then Core has made the network's folder, `wallets` in it and `settings.json`; ours has not made the last one (LA-002). An unknown key, section or `[section]` of the file is a warning and no fault."
+
+[probe.node-version-line]
+status = "answered"
+tests = ["conformance/oracles/node.py::version_line"]
+finding = "`rbitcoin-node 0.10.3` and nothing else, exit status 0."
+
+[probe.node-health-port0]
+status = "answered"
+tests = ["conformance/oracles/node.py::health_port"]
+finding = "`run/health.addr` holds `127.0.0.1:<port>` and a newline, and is written anew in each run; it stays after a stop. `/healthz` is 200 `ok`, `/progress` an object of `phase`, `stage` and `finished`, any other path 404."
+
+[probe.node-dualstack-listen]
+status = "answered"
+tests = ["conformance/oracles/node.py::dual_stack"]
+finding = "They do not: the `[::]` listener takes IPv4 as well, and the node ends with status 1 and `Error: Unable to bind to 0.0.0.0:<port> on this computer.` The launcher therefore leaves the second line out there (LA-072)."
+
+[probe.node-network-marker]
+status = "answered"
+tests = ["conformance/oracles/node.py::other_network"]
+finding = "Exit status 1 and `Error: Wrong datadir for network? stored network regtest fabfb5da does not match started network signet 0a03cf40. Use a separate --datadir for each network.`"
+
+[probe.node-persist-mempool-0]
+status = "answered"
+tests = ["conformance/oracles/node.py::mempool_kept"]
+finding = "With `persist_mempool=0` the pool is empty after a restart; with 1 the five transactions are there again."
+
+[probe.node-rpc-late-bind]
+status = "answered"
+tests = ["conformance/oracles/node.py::rpc_late"]
+finding = "`run/health.addr` first, then the socket, then an answer on it. `/readyz` of a node without peers whose chain ends long ago stays 503 `not ready: initial block download`, so it does not say whether calls are answered."
+
+[probe.node-sigterm-exit-code]
+status = "answered"
+tests = ["conformance/oracles/node.py::stops"]
+finding = "0 for SIGTERM, SIGINT, SIGHUP, SIGUSR1 and SIGUSR2. Right after its health listener is there the exit is 0 or by the signal itself."
+
+[probe.node-stop-during-catchup]
+status = "answered"
+tests = ["conformance/oracles/node.py::catch_up"]
+finding = "It stops within the second with status 0, and the next start goes on to the same tip."
+
+[probe.node-txospender-confirmed]
+status = "answered"
+tests = ["conformance/oracles/node.py::confirmed_spend"]
+finding = "A spend in the pool has its `spendingtxid`; one in a block has none, with `mempool_only` false either. `-txospenderindex` cannot be emulated from it and stays refused."
+
+[probe.node-peerblockfilters]
+status = "answered"
+tests = ["conformance/oracles/node.py::peer_filters"]
+finding = "A node with the index says NODE_COMPACT_FILTERS and answers `getcfilters`; without it, neither, and the peer stays connected."
+
+[probe.broker-fuzz]
+status = "answered"
+tests = ["crates/rbw-signerlink/tests/damaged.rs::damaged_requests_are_never_read_as_others", "crates/rbw-signerlink/tests/damaged.rs::any_bytes_are_borne", "crates/rbw-ipc/tests/codec.rs::damaged_frames_never_panic_and_never_decode_loosely"]
+finding = "Frames with bytes changed, taken out, put in or cut off, in pieces of any size, make neither reader panic: the one of the external signer's link nor the one of the control channel. What is still read as a request is written with exactly the bytes that came. The generator has a fixed seed, so every run is the same."
+
+[probe.no-exec-outside-launcher]
+status = "answered"
+tests = ["crates/rbw-launcher-core/src/exec.rs::no_other_source_file_starts_a_program", "crates/rbw-sandbox/src/tests.rs::no_confined_process_starts_a_program", "crates/rbw-sandbox/tests/wallet_policy.rs::child"]
+finding = "Held by two rules in place of a trace: one source file of ours starts programs, the launcher's, and the kernel refuses `execve` and `execveat` to a wallet process, the edge, `rbw-chain` and `rbw-util`."
+
+[probe.warmup-unknown-method]
+status = "answered"
+keys = ["http.warmup-unknown-method"]
+finding = "HTTP 500 and -28 with the status of the moment for every method: one that does not exist, `help` and `stop` too."
+
+[probe.order-whitelist-vs-warmup]
+status = "answered"
+keys = ["http.warmup-unknown-method"]
+finding = "The whitelist first: a method outside the set is 403 with no body during warmup too, and one in it is -28."
+
+[probe.node-prune-toggle]
+status = "answered"
+tests = ["conformance/oracles/node.py::prune_toggle"]
+finding = "It can be turned on for a store that was made without it. Turning it off again is refused, status 1 and `datadir is pruned-seqsigwit; restart with --prune-seqsigwit enabled`, and with it the store goes on as before."
+
+[probe.node-cluster-size-units]
+status = "answered"
+tests = ["conformance/oracles/node.py::cluster_size"]
+finding = "kvB, as Core's: with 1 a chain of transactions ends at 960 virtual bytes and with 2 at 1920, the next one being too many; `getmempoolinfo.limitclustersize` says 1000 and 2000."
+
+[probe.node-permission-names]
+status = "answered"
+tests = ["conformance/oracles/node.py::permission_names"]
+finding = "All of Core's names, alone and in a list, and an empty one. `in` alone is refused, as Core refuses it; `out` is refused for a listener; another word is `Invalid P2P permission`."
+
+[probe.node-noseeds-peersfile]
+status = "answered"
+tests = ["conformance/oracles/node.py::no_seeds"]
+finding = "Nobody, on signet and watched for 90 seconds. A second node with a `connect` line is seen to call that address, so the watch sees a call."

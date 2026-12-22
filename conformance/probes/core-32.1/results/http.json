@@ -1,0 +1,1080 @@
+{
+ "pin": {
+  "sha256": "61545c17c3120fb7412f896d248b11993af04ec8817aad3649c55b2afb044963",
+  "url": "https://bitcoincore.org/bin/bitcoin-core-32.1/bitcoin-32.1-x86_64-linux-gnu.tar.gz",
+  "version": "32.1"
+ },
+ "probes": {
+  "amount-parse-grid": {
+   "\" 1\"": "500 -3 Invalid amount",
+   "\"\"": "500 -3 Invalid amount",
+   "\"+1\"": "500 -3 Invalid amount",
+   "\"- 1\"": "500 -3 Invalid amount",
+   "\"-0\"": "500 -6 Transaction amount too small",
+   "\"-1\"": "500 -3 Amount out of range",
+   "\".5\"": "500 -3 Invalid amount",
+   "\"0\"": "500 -6 Transaction amount too small",
+   "\"0.000000001\"": "500 -3 Invalid amount",
+   "\"0.00000001\"": "500 -6 Transaction amount too small",
+   "\"0.000000010\"": "500 -6 Transaction amount too small",
+   "\"0.1\"": "500 -6 Insufficient funds",
+   "\"0.123456789\"": "500 -3 Invalid amount",
+   "\"00.1\"": "500 -3 Invalid amount",
+   "\"01\"": "500 -3 Invalid amount",
+   "\"0e5\"": "500 -6 Transaction amount too small",
+   "\"0x1\"": "500 -3 Invalid amount",
+   "\"1 \"": "500 -3 Invalid amount",
+   "\"1\"": "500 -6 Insufficient funds",
+   "\"1,0\"": "500 -3 Invalid amount",
+   "\"1.\"": "500 -3 Invalid amount",
+   "\"1.0\"": "500 -6 Insufficient funds",
+   "\"10e-9\"": "500 -6 Transaction amount too small",
+   "\"1E+2\"": "500 -6 Insufficient funds",
+   "\"1\\u0000\"": "500 -3 Invalid amount",
+   "\"1_0\"": "500 -3 Invalid amount",
+   "\"1e\"": "500 -3 Invalid amount",
+   "\"1e-100\"": "500 -3 Invalid amount",
+   "\"1e-8\"": "500 -6 Transaction amount too small",
+   "\"1e-9\"": "500 -3 Invalid amount",
+   "\"1e0\"": "500 -6 Insufficient funds",
+   "\"1e10\"": "500 -3 Invalid amount",
+   "\"1e2\"": "500 -6 Insufficient funds",
+   "\"1e99999\"": "500 -3 Invalid amount",
+   "\"21000000\"": "500 -6 Insufficient funds",
+   "\"21000000.0\"": "500 -6 Insufficient funds",
+   "\"21000000.00000001\"": "500 -3 Amount out of range",
+   "\"21000001\"": "500 -3 Amount out of range",
+   "\"5.\"": "500 -3 Invalid amount",
+   "\"92233720368.54775807\"": "500 -3 Invalid amount",
+   "\"92233720368.54775808\"": "500 -3 Invalid amount",
+   "\"99999999999999999999\"": "500 -3 Invalid amount",
+   "\"NaN\"": "500 -3 Invalid amount",
+   "\"one\"": "500 -3 Invalid amount",
+   "+1": "500 -32700 Parse error",
+   "- 1": "500 -32700 Parse error",
+   "-0": "500 -6 Transaction amount too small",
+   "-1": "500 -3 Amount out of range",
+   ".5": "500 -32700 Parse error",
+   "0": "500 -6 Transaction amount too small",
+   "0.000000001": "500 -3 Invalid amount",
+   "0.00000001": "500 -6 Transaction amount too small",
+   "0.000000010": "500 -6 Transaction amount too small",
+   "0.1": "500 -6 Insufficient funds",
+   "0.123456789": "500 -3 Invalid amount",
+   "00.1": "500 -32700 Parse error",
+   "01": "500 -32700 Parse error",
+   "0e5": "500 -6 Transaction amount too small",
+   "0x1": "500 -32700 Parse error",
+   "1": "500 -6 Insufficient funds",
+   "1.": "500 -32700 Parse error",
+   "1.0": "500 -6 Insufficient funds",
+   "10e-9": "500 -6 Transaction amount too small",
+   "1E+2": "500 -6 Insufficient funds",
+   "1e": "500 -32700 Parse error",
+   "1e-100": "500 -3 Invalid amount",
+   "1e-8": "500 -6 Transaction amount too small",
+   "1e-9": "500 -3 Invalid amount",
+   "1e0": "500 -6 Insufficient funds",
+   "1e10": "500 -3 Invalid amount",
+   "1e2": "500 -6 Insufficient funds",
+   "1e99999": "500 -3 Invalid amount",
+   "21000000": "500 -6 Insufficient funds",
+   "21000000.0": "500 -6 Insufficient funds",
+   "21000000.00000001": "500 -3 Amount out of range",
+   "21000001": "500 -3 Amount out of range",
+   "5.": "500 -32700 Parse error",
+   "92233720368.54775807": "500 -3 Invalid amount",
+   "92233720368.54775808": "500 -3 Invalid amount",
+   "99999999999999999999": "500 -3 Invalid amount",
+   "NaN": "500 -32700 Parse error",
+   "[1]": "500 -3 Amount is not a number or string",
+   "[]": "500 -3 Amount is not a number or string",
+   "null": "500 -3 Amount is not a number or string",
+   "true": "500 -3 Amount is not a number or string",
+   "{}": "500 -3 Amount is not a number or string"
+  },
+  "batch-nonobject-after-notification": {
+   "[]": "200 []",
+   "[{\"id\":1,\"method\":\"getblockhash\",\"params\":[0]},{\"jsonrpc\":\"2.0\",\"method\":\"getblockhash\",\"params\":[0]},5]": "200 [{\"result\":\"<hex>\",\"error\":null,\"id\":1}]",
+   "[{\"jsonrpc\":\"2.0\",\"method\":\"getblockhash\",\"params\":[0]},5,{\"id\":1,\"method\":\"getblockhash\",\"params\":[0]}]": "200 [{\"result\":\"<hex>\",\"error\":null,\"id\":1}]",
+   "[{\"jsonrpc\":\"2.0\",\"method\":\"getblockhash\",\"params\":[0]},5]": "204 ",
+   "[{\"jsonrpc\":\"2.0\",\"method\":\"getblockhash\",\"params\":[0]}]": "204 "
+  },
+  "batch-stale-id": {
+   "[5]": "200 [{\"result\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request object\"},\"id\":null}]",
+   "[{\"id\":7,\"method\":\"getblockhash\",\"params\":[0]},5,null,[]]": "200 [{\"result\":\"<hex>\",\"error\":null,\"id\":7},{\"result\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request object\"},\"id\":7},{\"result\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request object\"},\"id\":7},{\"result\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request object\"},\"id\":7}]",
+   "[{\"id\":7,\"method\":\"getblockhash\",\"params\":[0]},5]": "200 [{\"result\":\"<hex>\",\"error\":null,\"id\":7},{\"result\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request object\"},\"id\":7}]",
+   "[{\"id\":7,\"method\":\"getblockhash\",\"params\":[0]},{},5]": "200 [{\"result\":\"<hex>\",\"error\":null,\"id\":7},{\"result\":null,\"error\":{\"code\":-32600,\"message\":\"Missing method\"}},{\"result\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request object\"}}]",
+   "[{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"getblockhash\",\"params\":[0]},5]": "200 [{\"jsonrpc\":\"2.0\",\"result\":\"<hex>\",\"id\":7},{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request object\"},\"id\":7}]",
+   "[{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":5},5]": "200 [{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Method must be a string\"},\"id\":8},{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request object\"},\"id\":8}]",
+   "[{\"jsonrpc\":\"3.0\",\"id\":9},5]": "200 [{\"result\":null,\"error\":{\"code\":-32600,\"message\":\"JSON-RPC version not supported\"},\"id\":9},{\"result\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request object\"},\"id\":9}]"
+  },
+  "concurrent-long-call": {
+   "the first": "HTTP/1.1 200 OK",
+   "the first still waits": true,
+   "the second call": "200 {\"result\":\"<hex>\",\"error\":null,\"id\":1}"
+  },
+  "cookie-path-per-chain": {
+   "main": {
+    "exit status": 0,
+    "left behind": 0,
+    "mode": "0o600",
+    "path": ".cookie",
+    "shape": "as known",
+    "stderr": ""
+   },
+   "regtest": {
+    "exit status": 0,
+    "left behind": 0,
+    "mode": "0o600",
+    "path": "regtest/.cookie",
+    "shape": "as known",
+    "stderr": ""
+   },
+   "signet": {
+    "exit status": 0,
+    "left behind": 0,
+    "mode": "0o600",
+    "path": "signet/.cookie",
+    "shape": "as known",
+    "stderr": ""
+   },
+   "test": {
+    "exit status": 0,
+    "left behind": 0,
+    "mode": "0o600",
+    "path": "testnet3/.cookie",
+    "shape": "as known",
+    "stderr": ""
+   },
+   "testnet4": {
+    "exit status": 0,
+    "left behind": 0,
+    "mode": "0o600",
+    "path": "testnet4/.cookie",
+    "shape": "as known",
+    "stderr": ""
+   }
+  },
+  "envelope-errors": {
+   "": "500 {\"result\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"},\"id\":null}",
+   "{": "500 {\"result\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"},\"id\":null}",
+   "{\"id\":\"a\",\"method\":\"getblockhash\",\"params\":[0]}": "200 {\"result\":\"<hex>\",\"error\":null,\"id\":\"a\"}",
+   "{\"id\":-0,\"method\":\"getblockhash\",\"params\":[0]}": "200 {\"result\":\"<hex>\",\"error\":null,\"id\":-0}",
+   "{\"id\":1,\"method\":\"getblockcount\",\"params\":5}": "400 {\"result\":null,\"error\":{\"code\":-32600,\"message\":\"Params must be an array or object\"},\"id\":1}",
+   "{\"id\":1,\"method\":\"getblockhash\",\"params\":\"x\"}": "400 {\"result\":null,\"error\":{\"code\":-32600,\"message\":\"Params must be an array or object\"},\"id\":1}",
+   "{\"id\":1,\"method\":\"getblockhash\",\"params\":1}": "400 {\"result\":null,\"error\":{\"code\":-32600,\"message\":\"Params must be an array or object\"},\"id\":1}",
+   "{\"id\":1,\"method\":5}": "400 {\"result\":null,\"error\":{\"code\":-32600,\"message\":\"Method must be a string\"},\"id\":1}",
+   "{\"id\":1,\"method\":null}": "400 {\"result\":null,\"error\":{\"code\":-32600,\"message\":\"Missing method\"},\"id\":1}",
+   "{\"id\":1.50,\"method\":\"getblockhash\",\"params\":[0]}": "200 {\"result\":\"<hex>\",\"error\":null,\"id\":1.50}",
+   "{\"id\":1e2,\"method\":\"getblockhash\",\"params\":[0]}": "200 {\"result\":\"<hex>\",\"error\":null,\"id\":1e2}",
+   "{\"id\":1}": "400 {\"result\":null,\"error\":{\"code\":-32600,\"message\":\"Missing method\"},\"id\":1}",
+   "{\"id\":[],\"method\":\"getblockhash\",\"params\":[0]}": "200 {\"result\":\"<hex>\",\"error\":null,\"id\":[]}",
+   "{\"id\":false,\"method\":\"getblockhash\",\"params\":[0]}": "200 {\"result\":\"<hex>\",\"error\":null,\"id\":false}",
+   "{\"id\":null,\"method\":\"getblockhash\",\"params\":[0]}": "200 {\"result\":\"<hex>\",\"error\":null,\"id\":null}",
+   "{\"id\":{\"b\":[1]},\"method\":\"getblockhash\",\"params\":[0]}": "200 {\"result\":\"<hex>\",\"error\":null,\"id\":{\"b\":[1]}}",
+   "{\"jsonrpc\":\"\",\"id\":1,\"method\":\"getblockhash\",\"params\":[0]}": "400 {\"result\":null,\"error\":{\"code\":-32600,\"message\":\"JSON-RPC version not supported\"},\"id\":1}",
+   "{\"jsonrpc\":\"\",\"method\":\"getblockhash\",\"params\":[0]}": "400 {\"result\":null,\"error\":{\"code\":-32600,\"message\":\"JSON-RPC version not supported\"}}",
+   "{\"jsonrpc\":\"1.0\",\"id\":1,\"method\":\"getblockhash\",\"params\":[0]}": "200 {\"result\":\"<hex>\",\"error\":null,\"id\":1}",
+   "{\"jsonrpc\":\"1.0\",\"method\":\"getblockhash\",\"params\":[0]}": "200 {\"result\":\"<hex>\",\"error\":null}",
+   "{\"jsonrpc\":\"1.1\",\"id\":1,\"method\":\"getblockhash\",\"params\":[0]}": "400 {\"result\":null,\"error\":{\"code\":-32600,\"message\":\"JSON-RPC version not supported\"},\"id\":1}",
+   "{\"jsonrpc\":\"1.1\",\"method\":\"getblockhash\",\"params\":[0]}": "400 {\"result\":null,\"error\":{\"code\":-32600,\"message\":\"JSON-RPC version not supported\"}}",
+   "{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"method\":\"getblockhash\",\"params\":[0]}": "200 {\"jsonrpc\":\"2.0\",\"result\":\"<hex>\",\"id\":\"a\"}",
+   "{\"jsonrpc\":\"2.0\",\"id\":-0,\"method\":\"getblockhash\",\"params\":[0]}": "200 {\"jsonrpc\":\"2.0\",\"result\":\"<hex>\",\"id\":-0}",
+   "{\"jsonrpc\":\"2.0\",\"id\":1.50,\"method\":\"getblockhash\",\"params\":[0]}": "200 {\"jsonrpc\":\"2.0\",\"result\":\"<hex>\",\"id\":1.50}",
+   "{\"jsonrpc\":\"2.0\",\"id\":1e2,\"method\":\"getblockhash\",\"params\":[0]}": "200 {\"jsonrpc\":\"2.0\",\"result\":\"<hex>\",\"id\":1e2}",
+   "{\"jsonrpc\":\"2.0\",\"id\":[],\"method\":\"getblockhash\",\"params\":[0]}": "200 {\"jsonrpc\":\"2.0\",\"result\":\"<hex>\",\"id\":[]}",
+   "{\"jsonrpc\":\"2.0\",\"id\":false,\"method\":\"getblockhash\",\"params\":[0]}": "200 {\"jsonrpc\":\"2.0\",\"result\":\"<hex>\",\"id\":false}",
+   "{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"getblockhash\",\"params\":[0]}": "200 {\"jsonrpc\":\"2.0\",\"result\":\"<hex>\",\"id\":null}",
+   "{\"jsonrpc\":\"2.0\",\"id\":{\"b\":[1]},\"method\":\"getblockhash\",\"params\":[0]}": "200 {\"jsonrpc\":\"2.0\",\"result\":\"<hex>\",\"id\":{\"b\":[1]}}",
+   "{\"jsonrpc\":\"2.1\",\"id\":1,\"method\":\"getblockhash\",\"params\":[0]}": "400 {\"result\":null,\"error\":{\"code\":-32600,\"message\":\"JSON-RPC version not supported\"},\"id\":1}",
+   "{\"jsonrpc\":\"2.1\",\"method\":\"getblockhash\",\"params\":[0]}": "400 {\"result\":null,\"error\":{\"code\":-32600,\"message\":\"JSON-RPC version not supported\"}}",
+   "{\"jsonrpc\":2,\"id\":1,\"method\":\"getblockhash\",\"params\":[0]}": "400 {\"result\":null,\"error\":{\"code\":-32600,\"message\":\"jsonrpc field must be a string\"},\"id\":1}",
+   "{\"jsonrpc\":2,\"method\":\"getblockhash\",\"params\":[0]}": "400 {\"result\":null,\"error\":{\"code\":-32600,\"message\":\"jsonrpc field must be a string\"}}",
+   "{\"jsonrpc\":2.0,\"id\":1,\"method\":\"getblockhash\",\"params\":[0]}": "400 {\"result\":null,\"error\":{\"code\":-32600,\"message\":\"jsonrpc field must be a string\"},\"id\":1}",
+   "{\"jsonrpc\":2.0,\"method\":\"getblockhash\",\"params\":[0]}": "400 {\"result\":null,\"error\":{\"code\":-32600,\"message\":\"jsonrpc field must be a string\"}}",
+   "{\"jsonrpc\":[],\"id\":1,\"method\":\"getblockhash\",\"params\":[0]}": "400 {\"result\":null,\"error\":{\"code\":-32600,\"message\":\"jsonrpc field must be a string\"},\"id\":1}",
+   "{\"jsonrpc\":[],\"method\":\"getblockhash\",\"params\":[0]}": "400 {\"result\":null,\"error\":{\"code\":-32600,\"message\":\"jsonrpc field must be a string\"}}",
+   "{\"jsonrpc\":null,\"id\":1,\"method\":\"getblockhash\",\"params\":[0]}": "200 {\"result\":\"<hex>\",\"error\":null,\"id\":1}",
+   "{\"jsonrpc\":null,\"method\":\"getblockhash\",\"params\":[0]}": "200 {\"result\":\"<hex>\",\"error\":null}",
+   "{\"method\":\"getblockhash\",\"params\":true}": "400 {\"result\":null,\"error\":{\"code\":-32600,\"message\":\"Params must be an array or object\"}}",
+   "{\"method\":5}": "400 {\"result\":null,\"error\":{\"code\":-32600,\"message\":\"Method must be a string\"}}",
+   "{}": "400 {\"result\":null,\"error\":{\"code\":-32600,\"message\":\"Missing method\"}}"
+  },
+  "full-queue-503": {
+   "ran": "HTTP/1.1 200 OK",
+   "refused": {
+    "body": "Work queue depth exceeded",
+    "first": "HTTP/1.1 503 Service Unavailable",
+    "headers": [
+     "Cache-Control: no-store",
+     "Date: <RFC 1123>",
+     "Content-Length: 25",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "refused stays": true,
+   "waited": "200 {\"result\":\"<hex>\",\"error\":null,\"id\":1}"
+  },
+  "getinfo-32601": {
+   "{\"id\":1,\"method\":\"getinfo\"}": "404 {\"result\":null,\"error\":{\"code\":-32601,\"message\":\"Method not found\"},\"id\":1}",
+   "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getinfo\"}": "200 {\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32601,\"message\":\"Method not found\"},\"id\":1}"
+  },
+  "head-put-405": {
+   "DELETE /": {
+    "body": "",
+    "first": "HTTP/1.1 405 Method Not Allowed",
+    "headers": [
+     "Cache-Control: no-store",
+     "Date: <RFC 1123>",
+     "Content-Length: 0",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "DELETE / without credentials": {
+    "body": "",
+    "first": "HTTP/1.1 405 Method Not Allowed",
+    "headers": [
+     "Cache-Control: no-store",
+     "Date: <RFC 1123>",
+     "Content-Length: 0",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "DELETE /nowhere": {
+    "body": "",
+    "first": "HTTP/1.1 405 Method Not Allowed",
+    "headers": [
+     "Cache-Control: no-store",
+     "Date: <RFC 1123>",
+     "Content-Length: 0",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "DELETE /nowhere without credentials": {
+    "body": "",
+    "first": "HTTP/1.1 405 Method Not Allowed",
+    "headers": [
+     "Cache-Control: no-store",
+     "Date: <RFC 1123>",
+     "Content-Length: 0",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "DELETE /wallet/x": {
+    "body": "",
+    "first": "HTTP/1.1 405 Method Not Allowed",
+    "headers": [
+     "Cache-Control: no-store",
+     "Date: <RFC 1123>",
+     "Content-Length: 0",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "DELETE /wallet/x without credentials": {
+    "body": "",
+    "first": "HTTP/1.1 405 Method Not Allowed",
+    "headers": [
+     "Cache-Control: no-store",
+     "Date: <RFC 1123>",
+     "Content-Length: 0",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "GET /": {
+    "body": "JSONRPC server handles only POST requests",
+    "first": "HTTP/1.1 405 Method Not Allowed",
+    "headers": [
+     "Date: <RFC 1123>",
+     "Content-Length: 41",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "GET / without credentials": {
+    "body": "JSONRPC server handles only POST requests",
+    "first": "HTTP/1.1 405 Method Not Allowed",
+    "headers": [
+     "Date: <RFC 1123>",
+     "Content-Length: 41",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "GET /nowhere": {
+    "body": "",
+    "first": "HTTP/1.1 404 Not Found",
+    "headers": [
+     "Cache-Control: no-store",
+     "Date: <RFC 1123>",
+     "Content-Length: 0",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "GET /nowhere without credentials": {
+    "body": "",
+    "first": "HTTP/1.1 404 Not Found",
+    "headers": [
+     "Cache-Control: no-store",
+     "Date: <RFC 1123>",
+     "Content-Length: 0",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "GET /wallet/x": {
+    "body": "JSONRPC server handles only POST requests",
+    "first": "HTTP/1.1 405 Method Not Allowed",
+    "headers": [
+     "Date: <RFC 1123>",
+     "Content-Length: 41",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "GET /wallet/x without credentials": {
+    "body": "JSONRPC server handles only POST requests",
+    "first": "HTTP/1.1 405 Method Not Allowed",
+    "headers": [
+     "Date: <RFC 1123>",
+     "Content-Length: 41",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "HEAD /": {
+    "body": "JSONRPC server handles only POST requests",
+    "first": "HTTP/1.1 405 Method Not Allowed",
+    "headers": [
+     "Date: <RFC 1123>",
+     "Content-Length: 41",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "HEAD / without credentials": {
+    "body": "JSONRPC server handles only POST requests",
+    "first": "HTTP/1.1 405 Method Not Allowed",
+    "headers": [
+     "Date: <RFC 1123>",
+     "Content-Length: 41",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "HEAD /nowhere": {
+    "body": "",
+    "first": "HTTP/1.1 404 Not Found",
+    "headers": [
+     "Cache-Control: no-store",
+     "Date: <RFC 1123>",
+     "Content-Length: 0",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "HEAD /nowhere without credentials": {
+    "body": "",
+    "first": "HTTP/1.1 404 Not Found",
+    "headers": [
+     "Cache-Control: no-store",
+     "Date: <RFC 1123>",
+     "Content-Length: 0",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "HEAD /wallet/x": {
+    "body": "JSONRPC server handles only POST requests",
+    "first": "HTTP/1.1 405 Method Not Allowed",
+    "headers": [
+     "Date: <RFC 1123>",
+     "Content-Length: 41",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "HEAD /wallet/x without credentials": {
+    "body": "JSONRPC server handles only POST requests",
+    "first": "HTTP/1.1 405 Method Not Allowed",
+    "headers": [
+     "Date: <RFC 1123>",
+     "Content-Length: 41",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "PUT /": {
+    "body": "JSONRPC server handles only POST requests",
+    "first": "HTTP/1.1 405 Method Not Allowed",
+    "headers": [
+     "Date: <RFC 1123>",
+     "Content-Length: 41",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "PUT / without credentials": {
+    "body": "JSONRPC server handles only POST requests",
+    "first": "HTTP/1.1 405 Method Not Allowed",
+    "headers": [
+     "Date: <RFC 1123>",
+     "Content-Length: 41",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "PUT /nowhere": {
+    "body": "",
+    "first": "HTTP/1.1 404 Not Found",
+    "headers": [
+     "Cache-Control: no-store",
+     "Date: <RFC 1123>",
+     "Content-Length: 0",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "PUT /nowhere without credentials": {
+    "body": "",
+    "first": "HTTP/1.1 404 Not Found",
+    "headers": [
+     "Cache-Control: no-store",
+     "Date: <RFC 1123>",
+     "Content-Length: 0",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "PUT /wallet/x": {
+    "body": "JSONRPC server handles only POST requests",
+    "first": "HTTP/1.1 405 Method Not Allowed",
+    "headers": [
+     "Date: <RFC 1123>",
+     "Content-Length: 41",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "PUT /wallet/x without credentials": {
+    "body": "JSONRPC server handles only POST requests",
+    "first": "HTTP/1.1 405 Method Not Allowed",
+    "headers": [
+     "Date: <RFC 1123>",
+     "Content-Length: 41",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "post /": {
+    "body": "",
+    "first": "HTTP/1.1 405 Method Not Allowed",
+    "headers": [
+     "Cache-Control: no-store",
+     "Date: <RFC 1123>",
+     "Content-Length: 0",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "post / without credentials": {
+    "body": "",
+    "first": "HTTP/1.1 405 Method Not Allowed",
+    "headers": [
+     "Cache-Control: no-store",
+     "Date: <RFC 1123>",
+     "Content-Length: 0",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "post /nowhere": {
+    "body": "",
+    "first": "HTTP/1.1 405 Method Not Allowed",
+    "headers": [
+     "Cache-Control: no-store",
+     "Date: <RFC 1123>",
+     "Content-Length: 0",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "post /nowhere without credentials": {
+    "body": "",
+    "first": "HTTP/1.1 405 Method Not Allowed",
+    "headers": [
+     "Cache-Control: no-store",
+     "Date: <RFC 1123>",
+     "Content-Length: 0",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "post /wallet/x": {
+    "body": "",
+    "first": "HTTP/1.1 405 Method Not Allowed",
+    "headers": [
+     "Cache-Control: no-store",
+     "Date: <RFC 1123>",
+     "Content-Length: 0",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "post /wallet/x without credentials": {
+    "body": "",
+    "first": "HTTP/1.1 405 Method Not Allowed",
+    "headers": [
+     "Cache-Control: no-store",
+     "Date: <RFC 1123>",
+     "Content-Length: 0",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   }
+  },
+  "header-name-case": {
+   "AUTHORIZATION": "200 {\"result\":\"<hex>\",\"error\":null,\"id\":1}",
+   "Authorization": "200 {\"result\":\"<hex>\",\"error\":null,\"id\":1}",
+   "CONTENT-LENGTH": "200 {\"result\":\"<hex>\",\"error\":null,\"id\":1}",
+   "aUTHORIZATION": "200 {\"result\":\"<hex>\",\"error\":null,\"id\":1}",
+   "authorization": "200 {\"result\":\"<hex>\",\"error\":null,\"id\":1}",
+   "content-length": "200 {\"result\":\"<hex>\",\"error\":null,\"id\":1}",
+   "the scheme BASIC": "401 ",
+   "the scheme basic": "401 "
+  },
+  "http10-keepalive": {
+   "1.0, Connection: CLOSE": {
+    "first": "HTTP/1.0 200 OK",
+    "headers": [
+     "Connection: close"
+    ],
+    "stays": false
+   },
+   "1.0, Connection: Keep-Alive": {
+    "first": "HTTP/1.0 200 OK",
+    "headers": [
+     "Connection: keep-alive",
+     "Content-Length: 98"
+    ],
+    "stays": true
+   },
+   "1.0, Connection: None": {
+    "first": "HTTP/1.0 200 OK",
+    "headers": [],
+    "stays": false
+   },
+   "1.0, Connection: close": {
+    "first": "HTTP/1.0 200 OK",
+    "headers": [
+     "Connection: close"
+    ],
+    "stays": false
+   },
+   "1.0, Connection: keep-alive": {
+    "first": "HTTP/1.0 200 OK",
+    "headers": [
+     "Connection: keep-alive",
+     "Content-Length: 98"
+    ],
+    "stays": true
+   },
+   "1.0, Connection: keep-alive, Upgrade": {
+    "first": "HTTP/1.0 200 OK",
+    "headers": [],
+    "stays": false
+   },
+   "1.1, Connection: CLOSE": {
+    "first": "HTTP/1.1 200 OK",
+    "headers": [
+     "Content-Length: 98",
+     "Connection: close"
+    ],
+    "stays": false
+   },
+   "1.1, Connection: Keep-Alive": {
+    "first": "HTTP/1.1 200 OK",
+    "headers": [
+     "Content-Length: 98"
+    ],
+    "stays": true
+   },
+   "1.1, Connection: None": {
+    "first": "HTTP/1.1 200 OK",
+    "headers": [
+     "Content-Length: 98"
+    ],
+    "stays": true
+   },
+   "1.1, Connection: close": {
+    "first": "HTTP/1.1 200 OK",
+    "headers": [
+     "Content-Length: 98",
+     "Connection: close"
+    ],
+    "stays": false
+   },
+   "1.1, Connection: keep-alive": {
+    "first": "HTTP/1.1 200 OK",
+    "headers": [
+     "Content-Length: 98"
+    ],
+    "stays": true
+   },
+   "1.1, Connection: keep-alive, Upgrade": {
+    "first": "HTTP/1.1 200 OK",
+    "headers": [
+     "Content-Length: 98"
+    ],
+    "stays": true
+   },
+   "1.9, Connection: CLOSE": {
+    "first": "HTTP/1.9 200 OK",
+    "headers": [
+     "Content-Length: 98",
+     "Connection: close"
+    ],
+    "stays": false
+   },
+   "1.9, Connection: Keep-Alive": {
+    "first": "HTTP/1.9 200 OK",
+    "headers": [
+     "Content-Length: 98"
+    ],
+    "stays": true
+   },
+   "1.9, Connection: None": {
+    "first": "HTTP/1.9 200 OK",
+    "headers": [
+     "Content-Length: 98"
+    ],
+    "stays": true
+   },
+   "1.9, Connection: close": {
+    "first": "HTTP/1.9 200 OK",
+    "headers": [
+     "Content-Length: 98",
+     "Connection: close"
+    ],
+    "stays": false
+   },
+   "1.9, Connection: keep-alive": {
+    "first": "HTTP/1.9 200 OK",
+    "headers": [
+     "Content-Length: 98"
+    ],
+    "stays": true
+   },
+   "1.9, Connection: keep-alive, Upgrade": {
+    "first": "HTTP/1.9 200 OK",
+    "headers": [
+     "Content-Length: 98"
+    ],
+    "stays": true
+   }
+  },
+  "mixed-owner-batch": {
+   "version 1": "200 [{\"result\":0.00000000,\"error\":null,\"id\":0},{\"result\":\"<hex>\",\"error\":null,\"id\":1},{\"result\":[\"\"],\"error\":null,\"id\":2},{\"result\":null,\"error\":null,\"id\":3},{\"result\":null,\"error\":{\"code\":-32601,\"message\":\"Method not found\"},\"id\":4},{\"result\":[\"first\"],\"error\":null,\"id\":5},{\"result\":null,\"error\":{\"code\":-8,\"message\":\"Block height out of range\"},\"id\":6},{\"result\":null,\"error\":null,\"id\":7},{\"result\":{\"isvalid\":false,\"error_locations\":[],\"error\":\"Invalid checksum or length of Base58 address (P2PKH or P2SH)\"},\"error\":null,\"id\":8},{\"result\":[\"second\"],\"error\":null,\"id\":9},{\"result\":[\"last\"],\"error\":null,\"id\":10}]",
+   "version 2": "200 [{\"jsonrpc\":\"2.0\",\"result\":0.00000000,\"id\":0},{\"jsonrpc\":\"2.0\",\"result\":\"<hex>\",\"id\":1},{\"jsonrpc\":\"2.0\",\"result\":[\"\"],\"id\":2},{\"jsonrpc\":\"2.0\",\"result\":null,\"id\":3},{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32601,\"message\":\"Method not found\"},\"id\":4},{\"jsonrpc\":\"2.0\",\"result\":[\"first\"],\"id\":5},{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-8,\"message\":\"Block height out of range\"},\"id\":6},{\"jsonrpc\":\"2.0\",\"result\":{\"isvalid\":false,\"error_locations\":[],\"error\":\"Invalid checksum or length of Base58 address (P2PKH or P2SH)\"},\"id\":8},{\"jsonrpc\":\"2.0\",\"result\":[\"second\"],\"id\":9},{\"jsonrpc\":\"2.0\",\"result\":[\"last\"],\"id\":10}]"
+  },
+  "null-trailing-positional-count": {
+   "getbalance [null,null,null,null,null]": "500 -1 'getbalance ( \"dummy\" minconf include_watchonly avoid_reuse )\\n\\nReturns the total ', sha256 c4a40f4205f542d1",
+   "getbalance [null,null,null,null]": "200 no error",
+   "getblockhash [0,null]": "500 -1 'getblockhash height\\n\\nReturns hash of block in best-block-chain at height provide', sha256 a250add4f1efef2e",
+   "getblockhash [0]": "200 no error",
+   "getblockhash []": "500 -1 'getblockhash height\\n\\nReturns hash of block in best-block-chain at height provide', sha256 a250add4f1efef2e",
+   "getblockhash [null]": "500 -3 Wrong type passed:\n{\n    \"Position 1 (height)\": \"JSON value of type null is not of expected type number\"\n}",
+   "getnewaddress [null,null,null]": "500 -1 'getnewaddress ( \"label\" \"address_type\" )\\n\\nReturns a new Bitcoin address for rece', sha256 cc17063aa8c734d2",
+   "getnewaddress [null,null]": "200 no error"
+  },
+  "path-edge-cases": {
+   "*": "404 ",
+   "/": "200 {\"result\":\"<hex>\",\"error\":null,\"id\":1}",
+   "/%2F": "404 ",
+   "//": "404 ",
+   "/?x": "404 ",
+   "/Wallet/": "404 ",
+   "/wallet": "404 ",
+   "/wallet/": "200 {\"result\":\"<hex>\",\"error\":null,\"id\":1}",
+   "/wallet//": "200 {\"result\":\"<hex>\",\"error\":null,\"id\":1}",
+   "/wallet/?x": "200 {\"result\":\"<hex>\",\"error\":null,\"id\":1}",
+   "/wallet/none": "200 {\"result\":\"<hex>\",\"error\":null,\"id\":1}",
+   "/wallets/": "404 ",
+   "http://127.0.0.1/": "404 "
+  },
+  "response-headers": {
+   "1.0 200": {
+    "reply": {
+     "body": "{\"result\":\"<hex>\",\"error\":null,\"id\":1}\n",
+     "first": "HTTP/1.0 200 OK",
+     "headers": [
+      "Content-Type: application/json"
+     ]
+    },
+    "stays": false
+   },
+   "1.0 204": {
+    "reply": {
+     "body": "",
+     "first": "HTTP/1.0 204 No Content",
+     "headers": []
+    },
+    "stays": false
+   },
+   "1.0 400 of the envelope": {
+    "reply": {
+     "body": "{\"result\":null,\"error\":{\"code\":-32600,\"message\":\"Missing method\"},\"id\":1}\n",
+     "first": "HTTP/1.0 400 Bad Request",
+     "headers": [
+      "Content-Type: application/json"
+     ]
+    },
+    "stays": false
+   },
+   "1.0 401 for a wrong password": {
+    "reply": {
+     "body": "",
+     "first": "HTTP/1.0 401 Unauthorized",
+     "headers": [
+      "WWW-Authenticate: Basic realm=\"jsonrpc\"",
+      "Content-Type: text/html; charset=ISO-8859-1"
+     ]
+    },
+    "stays": false
+   },
+   "1.0 401 for another scheme": {
+    "reply": {
+     "body": "",
+     "first": "HTTP/1.0 401 Unauthorized",
+     "headers": [
+      "WWW-Authenticate: Basic realm=\"jsonrpc\"",
+      "Content-Type: text/html; charset=ISO-8859-1"
+     ]
+    },
+    "stays": false
+   },
+   "1.0 401 for no Base64": {
+    "reply": {
+     "body": "",
+     "first": "HTTP/1.0 401 Unauthorized",
+     "headers": [
+      "WWW-Authenticate: Basic realm=\"jsonrpc\"",
+      "Content-Type: text/html; charset=ISO-8859-1"
+     ]
+    },
+    "stays": false
+   },
+   "1.0 401 without credentials": {
+    "reply": {
+     "body": "",
+     "first": "HTTP/1.0 401 Unauthorized",
+     "headers": [
+      "WWW-Authenticate: Basic realm=\"jsonrpc\"",
+      "Content-Type: text/html; charset=ISO-8859-1"
+     ]
+    },
+    "stays": false
+   },
+   "1.0 403": {
+    "reply": {
+     "body": "",
+     "first": "HTTP/1.0 403 Forbidden",
+     "headers": [
+      "Content-Type: text/html; charset=ISO-8859-1"
+     ]
+    },
+    "stays": false
+   },
+   "1.0 404 for a method": {
+    "reply": {
+     "body": "{\"result\":null,\"error\":{\"code\":-32601,\"message\":\"Method not found\"},\"id\":1}\n",
+     "first": "HTTP/1.0 404 Not Found",
+     "headers": [
+      "Content-Type: application/json"
+     ]
+    },
+    "stays": false
+   },
+   "1.0 404 for a path": {
+    "reply": {
+     "body": "",
+     "first": "HTTP/1.0 404 Not Found",
+     "headers": [
+      "Cache-Control: no-store",
+      "Content-Type: text/html; charset=ISO-8859-1"
+     ]
+    },
+    "stays": false
+   },
+   "1.0 405": {
+    "reply": {
+     "body": "JSONRPC server handles only POST requests",
+     "first": "HTTP/1.0 405 Method Not Allowed",
+     "headers": [
+      "Content-Type: text/html; charset=ISO-8859-1"
+     ]
+    },
+    "stays": false
+   },
+   "1.0 405 for an unknown method": {
+    "reply": {
+     "body": "",
+     "first": "HTTP/1.0 405 Method Not Allowed",
+     "headers": [
+      "Cache-Control: no-store",
+      "Content-Type: text/html; charset=ISO-8859-1"
+     ]
+    },
+    "stays": false
+   },
+   "1.0 413": {
+    "reply": {
+     "body": "",
+     "first": "HTTP/1.0 413 Content too large",
+     "headers": [
+      "Cache-Control: no-store",
+      "Content-Type: text/html; charset=ISO-8859-1"
+     ]
+    },
+    "stays": false
+   },
+   "1.0 500": {
+    "reply": {
+     "body": "{\"result\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"},\"id\":null}\n",
+     "first": "HTTP/1.0 500 Internal Server Error",
+     "headers": [
+      "Content-Type: application/json"
+     ]
+    },
+    "stays": false
+   },
+   "1.1 200": {
+    "reply": {
+     "body": "{\"result\":\"<hex>\",\"error\":null,\"id\":1}\n",
+     "first": "HTTP/1.1 200 OK",
+     "headers": [
+      "Content-Type: application/json",
+      "Date: <RFC 1123>",
+      "Content-Length: 98"
+     ]
+    },
+    "stays": true
+   },
+   "1.1 204": {
+    "reply": {
+     "body": "",
+     "first": "HTTP/1.1 204 No Content",
+     "headers": [
+      "Date: <RFC 1123>"
+     ]
+    },
+    "stays": true
+   },
+   "1.1 400 of the envelope": {
+    "reply": {
+     "body": "{\"result\":null,\"error\":{\"code\":-32600,\"message\":\"Missing method\"},\"id\":1}\n",
+     "first": "HTTP/1.1 400 Bad Request",
+     "headers": [
+      "Content-Type: application/json",
+      "Date: <RFC 1123>",
+      "Content-Length: 74"
+     ]
+    },
+    "stays": true
+   },
+   "1.1 401 for a wrong password": {
+    "reply": {
+     "body": "",
+     "first": "HTTP/1.1 401 Unauthorized",
+     "headers": [
+      "WWW-Authenticate: Basic realm=\"jsonrpc\"",
+      "Date: <RFC 1123>",
+      "Content-Length: 0",
+      "Content-Type: text/html; charset=ISO-8859-1"
+     ]
+    },
+    "stays": true
+   },
+   "1.1 401 for another scheme": {
+    "reply": {
+     "body": "",
+     "first": "HTTP/1.1 401 Unauthorized",
+     "headers": [
+      "WWW-Authenticate: Basic realm=\"jsonrpc\"",
+      "Date: <RFC 1123>",
+      "Content-Length: 0",
+      "Content-Type: text/html; charset=ISO-8859-1"
+     ]
+    },
+    "stays": true
+   },
+   "1.1 401 for no Base64": {
+    "reply": {
+     "body": "",
+     "first": "HTTP/1.1 401 Unauthorized",
+     "headers": [
+      "WWW-Authenticate: Basic realm=\"jsonrpc\"",
+      "Date: <RFC 1123>",
+      "Content-Length: 0",
+      "Content-Type: text/html; charset=ISO-8859-1"
+     ]
+    },
+    "stays": true
+   },
+   "1.1 401 without credentials": {
+    "reply": {
+     "body": "",
+     "first": "HTTP/1.1 401 Unauthorized",
+     "headers": [
+      "WWW-Authenticate: Basic realm=\"jsonrpc\"",
+      "Date: <RFC 1123>",
+      "Content-Length: 0",
+      "Content-Type: text/html; charset=ISO-8859-1"
+     ]
+    },
+    "stays": true
+   },
+   "1.1 403": {
+    "reply": {
+     "body": "",
+     "first": "HTTP/1.1 403 Forbidden",
+     "headers": [
+      "Date: <RFC 1123>",
+      "Content-Length: 0",
+      "Content-Type: text/html; charset=ISO-8859-1"
+     ]
+    },
+    "stays": true
+   },
+   "1.1 404 for a method": {
+    "reply": {
+     "body": "{\"result\":null,\"error\":{\"code\":-32601,\"message\":\"Method not found\"},\"id\":1}\n",
+     "first": "HTTP/1.1 404 Not Found",
+     "headers": [
+      "Content-Type: application/json",
+      "Date: <RFC 1123>",
+      "Content-Length: 76"
+     ]
+    },
+    "stays": true
+   },
+   "1.1 404 for a path": {
+    "reply": {
+     "body": "",
+     "first": "HTTP/1.1 404 Not Found",
+     "headers": [
+      "Cache-Control: no-store",
+      "Date: <RFC 1123>",
+      "Content-Length: 0",
+      "Content-Type: text/html; charset=ISO-8859-1"
+     ]
+    },
+    "stays": true
+   },
+   "1.1 405": {
+    "reply": {
+     "body": "JSONRPC server handles only POST requests",
+     "first": "HTTP/1.1 405 Method Not Allowed",
+     "headers": [
+      "Date: <RFC 1123>",
+      "Content-Length: 41",
+      "Content-Type: text/html; charset=ISO-8859-1"
+     ]
+    },
+    "stays": true
+   },
+   "1.1 405 for an unknown method": {
+    "reply": {
+     "body": "",
+     "first": "HTTP/1.1 405 Method Not Allowed",
+     "headers": [
+      "Cache-Control: no-store",
+      "Date: <RFC 1123>",
+      "Content-Length: 0",
+      "Content-Type: text/html; charset=ISO-8859-1"
+     ]
+    },
+    "stays": true
+   },
+   "1.1 413": {
+    "reply": {
+     "body": "",
+     "first": "HTTP/1.1 413 Content too large",
+     "headers": [
+      "Cache-Control: no-store",
+      "Date: <RFC 1123>",
+      "Content-Length: 0",
+      "Content-Type: text/html; charset=ISO-8859-1"
+     ]
+    },
+    "stays": false
+   },
+   "1.1 500": {
+    "reply": {
+     "body": "{\"result\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"},\"id\":null}\n",
+     "first": "HTTP/1.1 500 Internal Server Error",
+     "headers": [
+      "Content-Type: application/json",
+      "Date: <RFC 1123>",
+      "Content-Length: 74"
+     ]
+    },
+    "stays": true
+   },
+   "400 of the request line": {
+    "body": "",
+    "first": "HTTP/1.1 400 Bad Request",
+    "headers": [
+     "Cache-Control: no-store",
+     "Date: <RFC 1123>",
+     "Content-Length: 0",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   }
+  },
+  "rpcallowip-reject": {
+   "an allowed address": "200 {\"result\":\"<hex>\",\"error\":null,\"id\":1}",
+   "bytes for another": 0
+  },
+  "rpcauth-uppercase-hex": {
+   "lower": "200 {\"result\":\"<hex>\",\"error\":null,\"id\":1}",
+   "upper": "401 "
+  },
+  "shutdown-503": {
+   "exit status": 0,
+   "late": {
+    "body": "",
+    "first": "HTTP/1.1 503 Service Unavailable",
+    "headers": [
+     "Cache-Control: no-store",
+     "Date: <RFC 1123>",
+     "Content-Length: 0",
+     "Content-Type: text/html; charset=ISO-8859-1"
+    ]
+   },
+   "stop": "200 {\"result\":\"Bitcoin Core stopping\",\"error\":null,\"id\":1}"
+  },
+  "top-level-scalar": {
+   "\"x\"": "500 {\"result\":null,\"error\":{\"code\":-32700,\"message\":\"Top-level object parse error\"},\"id\":null}",
+   "1": "500 {\"result\":null,\"error\":{\"code\":-32700,\"message\":\"Top-level object parse error\"},\"id\":null}",
+   "null": "500 {\"result\":null,\"error\":{\"code\":-32700,\"message\":\"Top-level object parse error\"},\"id\":null}",
+   "true": "500 {\"result\":null,\"error\":{\"code\":-32700,\"message\":\"Top-level object parse error\"},\"id\":null}"
+  },
+  "v2-envelope-error-status": {
+   "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getblockhash\",\"params\":[-1]}": "200 {\"jsonrpc\":\"2.0\",\"error\":{\"code\":-8,\"message\":\"Block height out of range\"},\"id\":1}",
+   "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"nosuchmethod\"}": "200 {\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32601,\"message\":\"Method not found\"},\"id\":1}",
+   "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"x\",\"params\":1}": "400 {\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Params must be an array or object\"},\"id\":1}",
+   "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":5}": "400 {\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Method must be a string\"},\"id\":1}",
+   "{\"jsonrpc\":\"2.0\",\"id\":1}": "400 {\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Missing method\"},\"id\":1}"
+  },
+  "v2-notification-envelope-error": {
+   "{\"jsonrpc\":\"2.0\",\"method\":\"getblockhash\",\"params\":[-1]}": "204 ",
+   "{\"jsonrpc\":\"2.0\",\"method\":\"nosuchmethod\"}": "204 ",
+   "{\"jsonrpc\":\"2.0\",\"method\":\"x\",\"params\":1}": "400 {\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Params must be an array or object\"}}",
+   "{\"jsonrpc\":\"2.0\",\"method\":5}": "400 {\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Method must be a string\"}}",
+   "{\"jsonrpc\":\"2.0\"}": "400 {\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Missing method\"}}"
+  },
+  "warmup-unknown-method": {
+   "anybody: help": "500 {\"result\":null,\"error\":{\"code\":-28,\"message\":\"<status>\"},\"id\":1}",
+   "anybody: nosuchmethod": "500 {\"result\":null,\"error\":{\"code\":-28,\"message\":\"<status>\"},\"id\":1}",
+   "anybody: stop": "500 {\"result\":null,\"error\":{\"code\":-28,\"message\":\"<status>\"},\"id\":1}",
+   "limited: getblockcount": "403 ",
+   "limited: nosuchmethod": "403 ",
+   "limited: uptime": "500 {\"result\":null,\"error\":{\"code\":-28,\"message\":\"<status>\"},\"id\":1}"
+  },
+  "whitelist-batch-missing-method": {
+   "5": "500 {\"result\":null,\"error\":{\"code\":-32700,\"message\":\"Top-level object parse error\"},\"id\":null}",
+   "[5]": "400 {\"result\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request object\"},\"id\":null}",
+   "[]": "200 []",
+   "[{\"id\":1,\"method\":\"getblockhash\",\"params\":[0]},5]": "400 {\"result\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request object\"},\"id\":null}",
+   "[{\"id\":1,\"method\":\"getblockhash\",\"params\":[0]},{\"id\":2,\"method\":\"uptime\"}]": "403 ",
+   "[{\"id\":1,\"method\":\"getblockhash\",\"params\":[0]},{\"id\":2}]": "500 {\"result\":null,\"error\":{\"code\":-32700,\"message\":\"JSON value of type null is not of expected type string\"},\"id\":null}",
+   "[{\"id\":1,\"method\":\"getblockhash\",\"params\":[0]}]": "200 [{\"result\":\"<hex>\",\"error\":null,\"id\":1}]",
+   "[{\"id\":1,\"method\":5}]": "500 {\"result\":null,\"error\":{\"code\":-32700,\"message\":\"JSON value of type number is not of expected type string\"},\"id\":null}",
+   "[{\"id\":1,\"method\":null}]": "500 {\"result\":null,\"error\":{\"code\":-32700,\"message\":\"JSON value of type null is not of expected type string\"},\"id\":null}",
+   "[{\"id\":1,\"params\":[]}]": "500 {\"result\":null,\"error\":{\"code\":-32700,\"message\":\"JSON value of type null is not of expected type string\"},\"id\":null}",
+   "[{\"id\":2,\"method\":\"uptime\"},5]": "403 ",
+   "{": "500 {\"result\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"},\"id\":null}",
+   "{\"id\":1,\"method\":\"nosuchmethod\"}": "403 ",
+   "{\"id\":1,\"method\":\"uptime\"}": "403 ",
+   "{\"id\":1}": "400 {\"result\":null,\"error\":{\"code\":-32600,\"message\":\"Missing method\"},\"id\":1}"
+  }
+ }
+}

@@ -1416,11 +1416,11 @@ Not normative until the named probe or a source read settles it.
 - How the node reads interior `null` arguments, per method.
 - What the node's `--api-log` line holds for `generatetodescriptor`. (That it accepts the call is read, not run:
   `rbitcoin:crates/rbitcoin-rpc/src/methods/mine.rs:236-247`.)
-- Core's response header order, header-name case handling, the HEAD 405 body, and connection persistence after
-  401 (`probe:response-headers`, `probe:header-name-case`, `probe:head-put-405`, `probe:401-headers`).
-- The release-build answer to a version 2 envelope error, and to a malformed version 2 notification
-  (`probe:v2-envelope-error-status`, `probe:v2-notification-envelope-error`).
-- The exact whitelist-batch type-error message (`probe:whitelist-batch-missing-method`).
+- Settled by `conformance/oracles/transport.py`, which asks the released 32.1 and then ours the same bytes
+  (`conformance/probes/core-32.1/results/http.json`): the order of the response headers, the case of header names,
+  the body of a 405 to HEAD, a connection after 401, HTTP/1.0 keep-alive, the paths, the answers to a version 2
+  envelope error and to a malformed version 2 notification, the ids of batch items that are no object, the
+  whitelist's answers to a batch, and which texts and numbers are an amount. Ours gave the same answers.
 - That `bitcoind` emits the warmup strings untranslated with U+2026, and the order they appear in
   (`probe:warmup-status-strings`); whether `Rescanning…` appears during warmup for a startup wallet.
 - The full message assembly for `loadwallet` of a missing wallet (`probe:loadwallet-missing-text`).

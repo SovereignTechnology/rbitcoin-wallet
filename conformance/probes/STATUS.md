@@ -6,61 +6,61 @@ Every `probe:<name>` cited in `spec/`, and whether the probe run in `core-32.1/r
 our own programs a test of theirs, settles it.
 A requirement whose only verification is a probe marked *not run* is not yet verified.
 
-Cited: 141. Answered: 60. Partly: 12. Not run: 69.
+Cited: 141. Answered: 125. Partly: 8. Not run: 8.
 
 | Probe | Cited in | Status | Finding |
 |---|---|---|---|
-| `401-headers` | 01 | answered | HTTP 401 with WWW-Authenticate: Basic realm="jsonrpc", content-type text/html; charset=ISO-8859-1 and an empty body. Wrong credentials are answered after about 250 ms (251 ms measured); a request with no credentials at once. |
-| `amount-parse-grid` | 01 | partly | A numeric string amount is accepted; a negative amount is `Amount out of range`. **Still open:** the full grid of precision and range cases. |
+| `401-headers` | 01 | answered | HTTP 401 with WWW-Authenticate: Basic realm="jsonrpc", content-type text/html; charset=ISO-8859-1 and an empty body; the same for another scheme and for what is no Base64. Wrong credentials are answered after about 250 ms (251 ms measured); a request with no credentials at once. In HTTP/1.1 the connection goes on. |
+| `amount-parse-grid` | 01 | answered | A numeric string is read as the number is. Up to eight decimals after trailing zeros are dropped, with or without an exponent: `1e-8`, `10e-9`, `0.000000010`, `1E+2`. `1e-9`, `0.123456789` and from 1e10 on are -3 `Invalid amount`; from there down to 21 million and below zero -3 `Amount out of range`; `-0` is 0. `+1`, `.5`, `5.`, `01`, a blank or a zero byte are `Invalid amount` in a string and a parse error outside. Null, a boolean, a list and an object are -3 `Amount is not a number or string`. |
 | `apostrophe-mixed` | 03a | answered | The stored string spells every hardened step with an apostrophe as soon as the input mixed the two, and `getdescriptorinfo` and `listdescriptors true` show that spelling. `listdescriptors` without private keys spells the steps with h. The same descriptor in the other spelling is taken for the one that is there: a wider range updates it and a narrower one is refused with -4 `new range must include current range`, with the descriptor in the text as the request gave it. |
 | `backup` | 05 | answered | The backup has the same records, application_id, user_version 0, page size 4096, journal_mode delete, mode 0600, and passes integrity_check. Written over: an empty file and an older backup. Refused with -4 `Error: Wallet backup failed!`: a file that is no database, a folder, the wallet's own folder, its own `wallet.dat`, and a path whose folder is not there. |
-| `batch-nonobject-after-notification` | 01 | not run |  |
-| `batch-stale-id` | 01 | not run |  |
+| `batch-nonobject-after-notification` | 01 | answered | An item that is no object is a notification too when the item before it was one: it gets no entry. A batch in which nothing gets one is HTTP 204 with no body. |
+| `batch-stale-id` | 01 | answered | An item that is no object has the id and the version of the item before it, and none where that had none; at the head of a batch it is `null` and version 1. |
 | `block-merkle` | 04 | answered | A block is taken only when its transactions hash to the merkle root of its header and its witnesses to the coinbase's commitment. Refused: another root, bytes past the last transaction, no transactions, a first transaction that is no coinbase, a second coinbase, a repeated transaction or pair (CVE-2012-2459), an altered witness, and witnesses without a commitment. The ten testnet3 blocks of Core's BIP158 vectors pass. |
-| `broker-fuzz` | 07 | not run |  |
+| `broker-fuzz` | 07 | answered | Frames with bytes changed, taken out, put in or cut off, in pieces of any size, make neither reader panic: the one of the external signer's link nor the one of the control channel. What is still read as a request is written with exactly the bytes that came. The generator has a fixed seed, so every run is the same. |
 | `checksum-charset` | 03a | answered | Two `#`: `Multiple '#' symbols`. A character outside the charset: `Invalid characters in payload` from `getdescriptorinfo`, and `Missing checksum` where a checksum is required. Lengths: `Expected 8 character checksum, not N characters`. All with -5. |
-| `cli-ipc-auto` | 07 | not run |  |
-| `cli-unknown-conf-key` | 07 | not run |  |
+| `cli-ipc-auto` | 07 | answered | With no `node.sock` in the folder the stock client goes over HTTP and says nothing of it, on our folder as on that of Core. |
+| `cli-unknown-conf-key` | 07 | answered | The stock client reads a configuration file with `rbw...` keys in it, above the network line and below, without a word, and its call is answered. |
 | `compat-id` | 03a | answered | Same measurement as desc-id. |
-| `concurrent-long-call` | 01 | not run |  |
-| `control-channel-stdin` | 06, 07 | not run |  |
-| `cookie-path-per-chain` | 01 | partly | On regtest the cookie is <datadir>/regtest/.cookie, mode 0600, `__cookie__:` followed by 64 hex characters, no trailing newline. **Still open:** the other chains, mainnet in particular. |
-| `core-alertnotify-text` | 07 | not run |  |
-| `core-daemonwait` | 07 | not run |  |
+| `concurrent-long-call` | 01 | answered | A second connection is answered while `waitfornewblock` waits on the first. |
+| `control-channel-stdin` | 06, 07 | answered | Seen from inside, before the child confines itself: 0 is a socket, 1 is `/dev/null`, 2 is a pipe, and there is no other. The same for `rbw-edge`, `rbw-chain`, `rbw-util` and `rbw-walletd`. |
+| `cookie-path-per-chain` | 01 | answered | The cookie is `.cookie` in the data directory itself on mainnet, and in `testnet3`, `testnet4`, `signet` and `regtest` on the others: mode 0600, `__cookie__:` and 64 hex characters, no trailing newline. It is gone after the stop. |
+| `core-alertnotify-text` | 07 | answered | The text comes in single quotes: `Unknown new rules activated (versionbit 3)`, the same as in `warnings`. Core looks at the first five version bits alone. |
+| `core-daemonwait` | 07 | answered | Both print `Bitcoin Core starting` on standard output and nothing on standard error, and leave a server with a session of its own, the folder it was started in and `/dev/null` for its three standard streams. With `-daemonwait` calls are answered from then on. When the pid file cannot be written, `-daemon` has exited 0 by then; `-daemonwait` exits 1 with `Error during initialization - check debug.log for details`. |
 | `core-help-options` | 07 | answered | Recorded by the oracle job of 2026-11-30 as conformance/data/core-32.1/texts/bitcoind-help-debug.txt. The 184 option names it prints are exactly the visible options the source registers at the pin (conformance/data/core-32.1/options.json); with the 13 hidden ones they are the 197 rows of 07 section 3. conformance/tools/check_core_options.py repeats the comparison in every gate. |
-| `core-lock-kind` | 07 | not run |  |
-| `core-notify-shell` | 07 | partly | -walletnotify with `%s|%w|%b|%h` produced `<txid>|<wallet>|unconfirmed|-1` for a mempool transaction and `<txid>|<wallet>|<blockhash>|<height>` for a confirmed one; -blocknotify `%s` one block hash per line; -startupnotify ran once. **Still open:** how the command is run (shell, escaping of the wallet name, blocking). |
-| `core-parse-errors` | 07 | not run |  |
-| `core-settings-before-lock` | 07 | not run |  |
-| `core-sighup` | 07 | not run |  |
-| `core-signal-shutdown` | 07 | not run |  |
-| `core-signer-argv` | 07 | not run |  |
+| `core-lock-kind` | 07 | answered | A POSIX write lock on the whole file, on `.lock` and on `blocks/.lock`. Ours holds the same. |
+| `core-notify-shell` | 07 | answered | -walletnotify with `%s|%w|%b|%h` produced `<txid>|<wallet>|unconfirmed|-1` for a mempool transaction and `<txid>|<wallet>|<blockhash>|<height>` for a confirmed one; -blocknotify `%s` one block hash per line; -startupnotify ran once. The shell is called `sh`, and a wallet's name with quotes, blanks, `%`, `;` and `$` in it arrives as it is. The command has the environment and the working directory of the server; from Core also its open files, its process group and SIGPIPE ignored, none of which ours hands on (LA-126). |
+| `core-parse-errors` | 07 | answered | Every one of these ends with exit status 1 and one line on standard error. The command line is read to its first fault, `Invalid parameter -foo` or the loose word; then the data directory has to exist, for `-help` and `-version` too; then the configuration file is read, and then a loose word behind options is seen, before `-help`. `-help=0`, `-nohelp` and `-version` with `-help` all print the help. By then Core has made the network's folder, `wallets` in it and `settings.json`; ours has not made the last one (LA-002). An unknown key, section or `[section]` of the file is a warning and no fault. |
+| `core-settings-before-lock` | 07 | answered | Core puts a new `settings.json` with the same content in place before it finds the folder locked. Ours takes the lock first and leaves the file alone (LA-004). Both then exit 1 with the same text. |
+| `core-sighup` | 07 | answered | After SIGHUP the next line goes to a new `debug.log`, of mode 0600, and the file that was moved away does not grow. The log does not mention the signal and the server goes on. |
+| `core-signal-shutdown` | 07 | answered | SIGTERM and SIGINT are the same: exit status 0 and nothing on standard output or error; both `-shutdownnotify` commands run at the same time and to their end; the pid file and the cookie are gone, `.lock` stays, and `Shutdown done` is the last line of the log. |
+| `core-signer-argv` | 07 | answered | The command is split at every space and every tab and at nothing else: quotes, a backslash and `$` arrive as they are, and two spaces in a row make an empty argument. `enumerate` is the last argument and standard input is empty. |
 | `core-version-text` | 07 | answered | `bitcoind -version` begins `Bitcoin Core daemon version v32.1.0 bitcoind`; bitcoin-cli: `Bitcoin Core RPC client version v32.1.0`; bitcoin-wallet: `Bitcoin Core bitcoin-wallet utility version v32.1.0`. The release ships bin/: bitcoin, bitcoin-cli, bitcoin-qt, bitcoin-tx, bitcoin-util, bitcoin-wallet, bitcoind; libexec/: bitcoin-gui, bitcoin-node, test_bitcoin. |
 | `create-default` | 05 | answered | A fresh default wallet holds 8 each of walletdescriptor, walletdescriptorcache, walletdescriptorlhcache and walletdescriptorkey, 4 activeexternalspk, 4 activeinternalspk, flags, version, bestblock and bestblock_nomerkle; orderposnext appears with the first transaction. There is no minversion record. A blank wallet holds only flags, version and the two best-block records. Every tx record has a wtxvariant record beside it. |
 | `db-string-form` | 03a | answered | The stored string of a generated descriptor uses h markers, carries its checksum, and has no origin bracket (root key, then the full path). listdescriptors prints the same descriptor in the normalized form with an origin bracket. |
 | `deprecatedrpc-bip125` | 03b | answered | By default gettransaction has no bip125-replaceable member; with -deprecatedrpc=bip125 it has one. |
 | `desc-id` | 05 | answered | For all 42 descriptor records in five wallets, the record id equals SHA-256 of the apostrophe-marker form of the stored string with a checksum recomputed over that form. It equals SHA-256 of the stored string itself only for a descriptor with no hardened marker. |
 | `destdata` | 05 | partly | An avoid_reuse wallet that has spent from an address holds a destdata record with subkey `used` and a 2-byte value. **Still open:** receive-request (rr) records, which only Bitcoin-Qt writes. |
-| `disconnect-mid-call` | 01 | not run |  |
+| `disconnect-mid-call` | 01 | answered | The scan runs to its end when the caller has gone, and `scanning` is false afterwards. (The same run as rescan-survives-hangup.) |
 | `dump-order` | 05 | answered | `bitcoin-wallet dump` writes records in the order of their rowids, not of their keys. Two dumps of one file are equal, and `VACUUM` does not change the order. |
-| `edge-internal-fault` | 01 | not run |  |
+| `edge-internal-fault` | 01 | answered | A handler that fails, panics or never answers gives a 500 with `Connection: close`, the failure's text or `unknown error`, and one warning in the log. The connection is served on unless the request asked for its end. |
 | `encrypt-journal` | 05 | answered | After `encryptwallet` the private keys of before are in `wallet.dat-journal`, in the clear, for as long as Core has the wallet loaded. They are not in `wallet.dat`. `unloadwallet` deletes the journal. |
 | `encryption` | 05 | answered | `encryptwallet` leaves one `mkey` (48-byte key, 8-byte salt, method 0, at least 25000 rounds), 16 descriptors where 8 were, each with a `walletdescriptorckey` and none with a `walletdescriptorkey`; the active ones are the new ones, and the file has no free page. `walletpassphrasechange` writes the key anew and keeps the salt. Each side unlocks and re-keys what the other encrypted. |
-| `envelope-errors` | 01 | partly | Garbage and empty bodies: HTTP 500, -32700 Parse error, id null. A top-level string: HTTP 500, -32700 Top-level object parse error. A non-object batch item: HTTP 200 with -32600 Invalid Request object. An empty batch: HTTP 200 and []. jsonrpc 1.1: HTTP 400, -32600 JSON-RPC version not supported. A version 1 request with no id is answered without an id member. **Still open:** version 2 envelope errors; bad method and params types. |
+| `envelope-errors` | 01 | answered | Garbage and empty bodies: HTTP 500, -32700 Parse error, id null. A non-object batch item: HTTP 200 with -32600 Invalid Request object. An empty batch: HTTP 200 and []. A fault of the envelope is HTTP 400 and -32600 with the id of the request: `Missing method` (`null` too), `Method must be a string`, `Params must be an array or object`, `jsonrpc field must be a string`, `JSON-RPC version not supported`, whose reply is of version 1. `jsonrpc` may be null. An id of any type comes back as it was written, `1.50`, `1e2` and `-0` too, and a version 1 request without one gets a reply without one. |
 | `ext-signer` | 05 | answered | `-help-debug` of the release lists `-signer=<cmd>`: external signers are compiled in. |
 | `flags` | 05 | answered | flags values: default 0x400000004, blank 0x600000004, disable_private_keys 0x500000004, avoid_reuse 0x400000005; getwalletinfo.flags names them last_hardened_xpub_cached, blank, disable_private_keys, avoid_reuse, descriptor_wallet. |
 | `getbalances-shape` | 03b | answered | mine has trusted, untrusted_pending, immature and nonmempool, plus used only in an avoid_reuse wallet; lastprocessedblock has hash and height. |
 | `getdescriptorinfo-checksum` | 03a | answered | `checksum` is that of the input as given, and not of the descriptor shown, which is public, with the hardened marker of the input. No private key is shown. |
-| `getinfo-32601` | 01 | not run |  |
+| `getinfo-32601` | 01 | answered | HTTP 404 and -32601 `Method not found`; in version 2 HTTP 200. |
 | `getnetworkinfo-fields` | 01 | answered | version 320100, subversion /Satoshi:32.1.0/; field names recorded. |
 | `gui-file-access` | 08 | not run |  |
 | `gui-rpc-trace` | 08 | not run |  |
 | `gui-secrets` | 08 | not run |  |
 | `gui-settings-keys` | 08 | not run |  |
-| `head-put-405` | 01 | partly | GET and PUT answer HTTP 405 with the text body `JSONRPC server handles only POST requests`. **Still open:** HEAD. |
+| `head-put-405` | 01 | answered | GET, PUT and HEAD on a path that is served answer HTTP 405 with the text body `JSONRPC server handles only POST requests`, HEAD too with the body itself; on any other path 404. Any other word for the method, `post` in small letters too, is 405 with no body, whatever the path. The credentials are not looked at for any of these. |
 | `header` | 05 | answered | application_id is the network magic (fabfb5da on regtest), user_version 0, journal_mode delete, page size 4096, UTF-8; sqlite_master holds table main with Core's CREATE TABLE text and its automatic index, nothing else. |
-| `header-name-case` | 01 | not run |  |
-| `http10-keepalive` | 01 | not run |  |
+| `header-name-case` | 01 | answered | A header is found whatever the case of its name. The scheme is not: `basic` and `BASIC` are 401. |
+| `http10-keepalive` | 01 | answered | A reply has the version of its request, `HTTP/1.9` too. In 1.0 the connection ends after the reply, which then has no `Content-Length` and no `Date`, unless the request says `Connection: keep-alive`, in any case, and nothing else: that is said back, with a `Content-Length`. From 1.1 on it stays open unless the request says `close`, which is said back. |
 | `import-order` | 03a | answered | Every row of 03a section 3.6 but 13a was met with the code and the text it gives (17 in `apostrophe-mixed`), and the warning about the missing range is kept on a request that fails. A `timestamp` below 1 is taken. |
 | `import-timestamp-partial` | 03a | answered | A request without a timestamp, or with one that is null or a text, fails the call with -3, and the request before it in the batch has been imported by then. |
 | `importdescriptors-now` | 04a | answered | The birth time stored for `now` is the median time past of the tip, not the time of its block. |
@@ -69,55 +69,55 @@ Cited: 141. Answered: 60. Partly: 12. Not run: 69.
 | `keypool` | 05 | answered | A wallet made with `-keypool=10` and opened with 50 is topped up to 50 past next_index as it loads, by a new range end in each `walletdescriptor` and no new cache record. Opened with 5, nothing is taken away. `keypoolrefill 80` fills to 80 past next_index. |
 | `keypool-counts` | 03a | answered | A default wallet reports keypoolsize 4000 and keypoolsize_hd_internal 4000; listdescriptors shows range [0, 1000]; the stored record has range_start 0 and range_end 1001 once one address is issued (next_index 1). |
 | `kill9` | 05 | partly | Killed six times during `getnewaddress`, Core left `wallet.dat-journal` each time, with a zeroed header: the kill never fell inside a commit. Every copy loaded, with that journal beside it and without, and every address given out was known afterwards. **Still open:** a journal that is hot, from a kill inside a commit; on our side `crash.py` makes one (CF-046). |
-| `launcher-sees-no-params` | 07 | not run |  |
+| `launcher-sees-no-params` | 07 | answered | For a `createwallet` with a passphrase the launcher is told a number, the name and that it is to be made, and the message has no field for more. The parameters reach the wallet's process as the client wrote them. |
 | `lh-upgrade` | 05 | answered | Without flag bit 2 and without its `walletdescriptorlhcache` records, an unencrypted wallet has both again after a load, with the bytes they had. An encrypted one has neither until its first unlock, and both after it. |
 | `load-writes` | 05 | answered | Loading a used wallet and unloading it, or stopping with it loaded, leaves every record with the bytes it had. The file's bytes change all the same: the load writes rows again (BEGIN, INSERT, COMMIT) that are equal to what was there. |
 | `loadwallet-missing-text` | 01 | answered | -18 `Wallet file verification failed. Failed to load database path '<path>'. Path does not exist.`, HTTP 500 under version 1. |
 | `locator` | 05 | answered | bestblock is an empty locator (5 bytes: version 70016, count 0). bestblock_nomerkle carries version 70016 and the hashes (18 at height 106). |
 | `lock-drop` | 05, 06, 09, 11 | answered | With a wallet loaded in Core 32.1 another process is refused (`database is locked`) until Core itself opens and closes the file once more: after `listwalletdir`, and after a `loadwallet` of the same wallet by its absolute path (refused with -4, `Unable to obtain an exclusive lock on the database`), another process gets an EXCLUSIVE lock. Core never takes it back, not with a write either. The same in the datadir and in a `-walletdir` outside it. After a `loadwallet` of the same name (-35) it is so too. |
-| `lock-interop` | 07 | not run |  |
+| `lock-interop` | 07 | answered | A lock of `flock(2)` and one of `fcntl(2)` on the same file do not see each other: `flock` gets the file a server has locked, and a server starts beside a `flock`. A lock of `fcntl` stops it, and a real Core does not start on the folder of a running server of ours. |
 | `lock-selftest` | 05 | partly | On tmpfs (`f_type` 1021994) and on virtiofs (65735546, FUSE_SUPER_MAGIC, what the shared folders of a Kata guest are) a second process is kept out while a first one has the lock. **Still open:** a network filesystem (NFS, SMB) and 9p: none is at hand in the guests. |
 | `locked-topup` | 03a | answered | While the wallet is locked a payment to a key near the end advances next_index and extends the range: the public derivations do not need the key. `getnewaddress` works too, and `keypoolrefill` is refused with -13. |
 | `max-conf-target` | 03b | answered | `Invalid conf_target, must be between 1 and 1008` (-8), from `estimatesmartfee`, `sendtoaddress` and `fundrawtransaction` alike, on a fresh node. |
-| `mixed-owner-batch` | 01 | not run |  |
-| `no-conformance-in-release` | 07 | not run |  |
-| `no-exec-outside-launcher` | 06, 07 | not run |  |
+| `mixed-owner-batch` | 01 | answered | The items are worked on one after the other: a label that one sets is seen by the next and not by the one before. The entries are in the order of the items, an error in its place, and a version 2 notification has none. |
+| `no-conformance-in-release` | 07 | partly | The gate looks for the markers in the product's binaries and its sources, and finds none. **Still open:** the check is made on debug builds; one of the release binaries themselves is owed. |
+| `no-exec-outside-launcher` | 06, 07 | answered | Held by two rules in place of a trace: one source file of ours starts programs, the launcher's, and the kernel refuses `execve` and `execveat` to a wallet process, the edge, `rbw-chain` and `rbw-util`. |
 | `no-forward` | 03a, 09 | answered | With the wallet's own descriptors, keys and coins put through every call of WK-709 and WK-710, the node's API log holds none of those calls. |
-| `no-secret-on-argv` | 06, 07 | not run |  |
-| `no-silent-close` | 01 | not run |  |
-| `node-401` | 01 | not run |  |
-| `node-503-retry` | 01 | not run |  |
+| `no-secret-on-argv` | 06, 07 | partly | Neither `-rpcpassword` nor the salt or hash of an `-rpcauth` is in the command line of the edge or the node, in a log, or in the node's conf; the edge has no argument at all. `-torpassword` is in the node's conf file, of mode 0600, and nowhere else. **Still open:** the credentials of sidecar mode, which is not built. |
+| `no-silent-close` | 01 | partly | A stop finishes the request in flight and answers the one that comes after it with 503. A request behind another is answered in its turn, and the idle timeout does not count while one is worked on. **Still open:** a request that arrives in the moment the idle timeout ends its connection. |
+| `node-401` | 01 | answered | With a new token in the file the client notices nothing. With a file that is wrong or cannot be read it gets -1 `Node RPC rejected the edge's credentials`, the log names the file and never the token, and a file put right is enough. |
+| `node-503-retry` | 01 | answered | Refusals that end in time are waited out and the client gets its answer. One that does not end becomes the client's own 503 `Work queue depth exceeded`; in a batch it is the error -32603 of that item and of all after it, which are not sent. |
 | `node-api-log-clean` | 01, 04, 09 | answered | The node's API log of a run of the product, some 5,000 calls of 19 methods, holds no descriptor, no extended key, no private key and no address of the wallets. Scripts and public keys are only in the calls that publish a transaction or make a block for a script. |
-| `node-budget` | 01 | not run |  |
-| `node-cluster-size-units` | 07 | not run |  |
+| `node-budget` | 01 | answered | With the budget set to two, six calls at once never have more than two at the node, and all are answered. Long polls are outside the budget. |
+| `node-cluster-size-units` | 07 | answered | kvB, as Core's: with 1 a chain of transactions ends at 960 virtual bytes and with 2 at 1920, the next one being too many; `getmempoolinfo.limitclustersize` says 1000 and 2000. |
 | `node-conf-keys` | 08 | not run |  |
-| `node-down-28` | 01 | not run |  |
-| `node-dualstack-listen` | 07 | not run |  |
-| `node-env-scrub` | 06, 07 | not run |  |
-| `node-garbage` | 01 | not run |  |
-| `node-health-port0` | 07 | not run |  |
-| `node-link-credentials` | 01 | not run |  |
-| `node-link-drop` | 01 | not run |  |
+| `node-down-28` | 01 | answered | Before the node serves, and again after it is gone, a forwarded call is -28 `Waiting for the node`, and so is making, loading or restoring a wallet, which leaves no folder. What the edge answers itself goes on. |
+| `node-dualstack-listen` | 07 | answered | They do not: the `[::]` listener takes IPv4 as well, and the node ends with status 1 and `Error: Unable to bind to 0.0.0.0:<port> on this computer.` The launcher therefore leaves the second line out there (LA-072). |
+| `node-env-scrub` | 06, 07 | answered | The node starts with `PATH` and nothing else, and so does every child of ours, whatever is in the launcher's environment. |
+| `node-garbage` | 01 | answered | What is not HTTP, not JSON, HTML, a 404, 405 or 413, or has another id is -1 `Unexpected reply from node RPC (...)`, with what came instead in the brackets and none of its body. |
+| `node-health-port0` | 07 | answered | `run/health.addr` holds `127.0.0.1:<port>` and a newline, and is written anew in each run; it stays after a stop. `/healthz` is 200 `ok`, `/progress` an object of `phase`, `stage` and `finished`, any other path 404. |
+| `node-link-credentials` | 01 | answered | Over the node's socket a forwarded call has no `Authorization`, and its body nothing of the client's cookie. Over TCP it has exactly one, the node's token. |
+| `node-link-drop` | 01 | answered | A call that only reads is sent again on a new connection. One that may change something is sent once and answered -1 `Node RPC connection lost; the call may have run`. |
 | `node-method-on-wallet-path` | 01 | answered | A node RPC sent to /wallet/<name> succeeds whether or not that wallet exists, and so does listwallets. Only a wallet RPC needs the wallet: -18 for an unknown one, -19 at / when several are loaded, -18 `No wallet is loaded...` when none is. |
-| `node-network-marker` | 07 | not run |  |
-| `node-noseeds-peersfile` | 07 | not run |  |
-| `node-peerblockfilters` | 07 | not run |  |
-| `node-permission-names` | 07 | not run |  |
-| `node-persist-mempool-0` | 07 | not run |  |
-| `node-prune-toggle` | 07 | not run |  |
-| `node-rpc-late-bind` | 07 | not run |  |
-| `node-sigterm-exit-code` | 07 | not run |  |
-| `node-socket-path-limit` | 07 | not run |  |
-| `node-stop-during-catchup` | 07 | not run |  |
-| `node-txospender-confirmed` | 07 | not run |  |
-| `node-version-line` | 07 | not run |  |
-| `null-trailing-positional-count` | 01 | partly | getnewaddress [null, null] is accepted; `params: null` and a missing params member are accepted for a method with no required argument. **Still open:** the count rule for methods with a fixed maximum. |
-| `order-whitelist-vs-warmup` | 01 | not run |  |
+| `node-network-marker` | 07 | answered | Exit status 1 and `Error: Wrong datadir for network? stored network regtest fabfb5da does not match started network signet 0a03cf40. Use a separate --datadir for each network.` |
+| `node-noseeds-peersfile` | 07 | answered | Nobody, on signet and watched for 90 seconds. A second node with a `connect` line is seen to call that address, so the watch sees a call. |
+| `node-peerblockfilters` | 07 | answered | A node with the index says NODE_COMPACT_FILTERS and answers `getcfilters`; without it, neither, and the peer stays connected. |
+| `node-permission-names` | 07 | answered | All of Core's names, alone and in a list, and an empty one. `in` alone is refused, as Core refuses it; `out` is refused for a listener; another word is `Invalid P2P permission`. |
+| `node-persist-mempool-0` | 07 | answered | With `persist_mempool=0` the pool is empty after a restart; with 1 the five transactions are there again. |
+| `node-prune-toggle` | 07 | answered | It can be turned on for a store that was made without it. Turning it off again is refused, status 1 and `datadir is pruned-seqsigwit; restart with --prune-seqsigwit enabled`, and with it the store goes on as before. |
+| `node-rpc-late-bind` | 07 | answered | `run/health.addr` first, then the socket, then an answer on it. `/readyz` of a node without peers whose chain ends long ago stays 503 `not ready: initial block download`, so it does not say whether calls are answered. |
+| `node-sigterm-exit-code` | 07 | answered | 0 for SIGTERM, SIGINT, SIGHUP, SIGUSR1 and SIGUSR2. Right after its health listener is there the exit is 0 or by the signal itself. |
+| `node-socket-path-limit` | 07 | answered | A path of 107 bytes serves; from 108 on the node ends with status 1 and `configuration error: rpc start: rpc unix bind <path>: path must be shorter than SUN_LEN`. The launcher never gives it such a path: it moves the socket to a fresh directory of mode 0700 with a short name, and says so in the log. |
+| `node-stop-during-catchup` | 07 | answered | It stops within the second with status 0, and the next start goes on to the same tip. |
+| `node-txospender-confirmed` | 07 | answered | A spend in the pool has its `spendingtxid`; one in a block has none, with `mempool_only` false either. `-txospenderindex` cannot be emulated from it and stays refused. |
+| `node-version-line` | 07 | answered | `rbitcoin-node 0.10.3` and nothing else, exit status 0. |
+| `null-trailing-positional-count` | 01 | answered | getnewaddress [null, null] is accepted; `params: null` and a missing params member are accepted for a method with no required argument. A null counts as an argument where it stands: one more than the method has is -1 with its help text, for `getblockhash [0, null]` as for `getnewaddress [null, null, null]`; a null for a required one is -3 `Wrong type passed`. |
+| `order-whitelist-vs-warmup` | 01 | answered | The whitelist first: a method outside the set is 403 with no body during warmup too, and one in it is -28. |
 | `own-build` | 05 | answered | The SQLite our programs carry is built with DQS=0 and without extension loading, JSON or a shared cache, and every open of a wallet checks the library's compile options against a list first (WF-028): `the_build` shows that a build without any one of them is refused. On an open connection triggers, views and trusted schemas are off and defensive mode is on, `load_extension()` does not exist, a URI file name and a double-quoted string are errors, locking_mode is exclusive, journal_mode delete, synchronous 2 and fullfsync 1, before and after a reopen. NOFOLLOW is in force: a `wallet.dat` that is a symbolic link is refused, a wallet directory that is one is not. |
 | `package-desktop` | 08 | not run |  |
-| `path-edge-cases` | 01 | not run |  |
+| `path-edge-cases` | 01 | answered | `/` is served as it is and with nothing behind it: `/?x`, `//`, `/%2F` and `http://127.0.0.1/` are 404, as are `*`, `/wallet`, `/Wallet/` and `/wallets/`. What begins with `/wallet/` is served, and for a method of the node the rest of it is not looked at. |
 | `paytxfee-refused` | 03b | answered | Refused at the start: `Error: Error parsing command line arguments: Invalid parameter -paytxfee=0.0001`. `-txconfirmtarget` is not held against its range: 0 and 1009 start. |
-| `pdeathsig` | 07 | not run |  |
+| `pdeathsig` | 07 | answered | With the launcher killed outright the node gets SIGTERM and stops in good order, and `rbw-chain` and `rbw-util` end. |
 | `psbt` | 03 | answered | See psbt-v2-default; result field names of the PSBT RPCs are recorded. |
 | `psbt-v0-version-field` | 03a | answered | `createpsbt` writes no version field into a PSBT of version 0. One that carries the field with 0 is read, and `combinepsbt` writes it without. Version 1, a version above 2 and a field of another length are -22. |
 | `psbt-v2-default` | 03b | answered | createpsbt and walletcreatefundedpsbt emit PSBT version 2 by default; psbt_version 0 gives version 0. |
@@ -126,28 +126,28 @@ Cited: 141. Answered: 60. Partly: 12. Not run: 69.
 | `relock-timer` | 03a | answered | The last `walletpassphrase` counts: 2 s after 60 s locks after 2 s, 60 s after 2 s does not. A timeout of 0 locks at once, 200000000 stands for 100000000, a negative one is -8. No -17 occurs. A wrong passphrase on an unlocked wallet is -14 and leaves it unlocked. |
 | `reorg-event-order` | 04a | answered | In order: the transactions of the old blocks become inactive, the last block's first; then those of the new blocks are confirmed. The payment a new block conflicts with has no `AddToWallet` line of its own for that: it is at -3 confirmations afterwards. |
 | `rescan-survives-hangup` | 04a | answered | The scan runs to its end when the caller has gone, and `scanning` is false afterwards. |
-| `response-headers` | 01 | partly | A 200 reply carries Content-Type: application/json, Content-Length and Date. **Still open:** header order and name case as sent. |
+| `response-headers` | 01 | answered | The order in HTTP/1.1: `WWW-Authenticate` on a 401, `Content-Type: application/json` on a JSON reply, `Date`, `Content-Length`, and last on every other reply `Content-Type: text/html; charset=ISO-8859-1`. What the server says itself, a path or a method word it does not have, 413, 400 for the request line and 503, begins with `Cache-Control: no-store`. 204 has `Date` alone. In HTTP/1.0 there is no `Date`. A full work queue is 503 with `Work queue depth exceeded`, and the connection goes on; after 413 it ends. |
 | `restore-hostile` | 05 | answered | Core restores and loads a backup with a trigger, a view, a second table, a second index, WAL mode and a value of type text, all with their records as they were. One without the table `main` it takes too, and has an empty wallet then, without a word. It refuses other columns in `main` (-4 `Failed to setup SQL statements: SQL logic error`), application_id 0 (-18 `Data is not in recognized format.`) and user_version 1 (-4 `Unknown sqlite wallet schema version 1. Only version 0 is supported`), and leaves no folder behind then. |
-| `rpcallowip-reject` | 01 | not run |  |
-| `rpcauth-uppercase-hex` | 01 | not run |  |
+| `rpcallowip-reject` | 01 | answered | An address that is not allowed gets no byte: the connection is closed. |
+| `rpcauth-uppercase-hex` | 01 | answered | 401: the hash is compared as text, and only one in small letters can fit. |
 | `settings-shape` | 05 | answered | settings.json lives in the network datadir and holds a _warning_ string and "wallet": [names]. A wallet created with load_on_startup is loaded at the next start. |
-| `shutdown-503` | 01 | not run |  |
+| `shutdown-503` | 01 | answered | A request that comes after the answer to `stop`, on the same connection: HTTP 503 with no body. |
 | `signer-io` | 03a | answered | Core reads the first line of the signer's output and no more; a first line that is no JSON is an error whatever follows. An exit status other than 0 is an error with the status and what was written to stderr; with status 0 stderr is not looked at. A signer that takes 3 s is waited for. `"error": null` is no error. A signer listed twice is listed once. |
 | `sqlite-version` | 05 | answered | `Using SQLite Version 3.50.4` in debug.log, which is the version depends pins. |
 | `startup-resubmit-no-relay` | 03b, 04a | answered | After a start with `-persistmempool=0` the wallet's unconfirmed payment is in the node's mempool again, and a peer that connects then has not heard of it 15 s later. |
 | `stop-reply` | 01 | answered | `Bitcoin Core stopping`. |
-| `top-level-scalar` | 01 | answered | HTTP 500, -32700 Top-level object parse error, id null. |
+| `top-level-scalar` | 01 | answered | A string, a number, `true` and `null`: HTTP 500, -32700 Top-level object parse error, id null. |
 | `tx-encoding` | 05 | answered | The pair of hash and index of a `tx` record: in a block, the block's hash and the position; conflicted, the hash of the block that conflicts and -1; abandoned, 1 and -1; in the mempool, not sent, or replaced, 0 and 0. The map always has `fromaccount`, `n` and `timesmart`, and by case `comment`, `to`, `replaced_by_txid`, `replaces_txid`, sorted. A transaction met with two witnesses has two `wtxvariant` records, any other has one. |
 | `unknown-flag` | 03a, 05 | answered | An unknown flag below bit 32 (3, 31) is let pass and kept when another flag is set. One above it (36, 63) is refused: -4 `Wallet requires newer version of Bitcoin Core`. Without a `flags` record Core 32.1 ends: the program is gone and the call has no answer. |
-| `unknown-method-local` | 01 | not run |  |
+| `unknown-method-local` | 01 | answered | `getinfo`, `gettxoutsetinfo` and `nosuchmethod` are answered -32601 and 404 with no request to the node. |
 | `unknown-record` | 05 | answered | A record of an unknown type, a `destdata` of an unknown kind, a receive request of the GUI and a `minversion` do not keep a wallet from loading, and all are there afterwards with the bytes they had. |
 | `unused-desc` | 05 | answered | `addhdkey` in a blank wallet stores one `walletdescriptor` whose string is `unused(<extended public key>)`, with the range 0 to 1 and next_index 0, one `walletdescriptorkey` and one `walletdescriptorcache`. |
-| `v2-envelope-error-status` | 01 | not run |  |
-| `v2-notification-envelope-error` | 01 | not run |  |
+| `v2-envelope-error-status` | 01 | answered | HTTP 400 with a version 2 reply of -32600: `Missing method`, `Method must be a string`, `Params must be an array or object`. An error of the method itself is HTTP 200, an unknown method too. |
+| `v2-notification-envelope-error` | 01 | answered | A notification whose envelope is at fault is answered all the same: HTTP 400 and -32600, without an id member. One that is well formed is HTTP 204 with no body, whatever became of it. |
 | `verifymessage-header` | 03a | answered | Only the low three bits of the header byte minus 27 count: for each signature 32 of the 256 values verify, 8 apart, those below 27 and above 34 included. No value is an error. 64 bytes instead of 65 are `false`; what is no base64 is -3 `Malformed base64 encoding`. |
 | `wallet-url-decoding` | 01 | answered | /wallet/sub%2Fw_path reaches the wallet named sub/w_path. |
 | `walletnotify-nochange` | 03b | answered | One run when the payment comes into the mempool, one when it is mined, and one more for a rescan that changes nothing. A later block brings none. |
 | `warmup-28-texts` | 04a | answered | Every answer until the wallet is open is a -28, in this order: `Verifying wallet(s)…`, `Loading P2P addresses…`, `Loading banlist…`, `Loading block index…`, `Verifying blocks…`, `Loading wallet…`, `Rescanning…`. The polls see a text only while it stands, so a run may miss one of the short ones. |
 | `warmup-status-strings` | 01 | partly | During startup with a load-on-startup wallet: HTTP 500, -28 `Loading wallet…` (U+2026). **Still open:** the full sequence of status strings. |
-| `warmup-unknown-method` | 01 | not run |  |
-| `whitelist-batch-missing-method` | 01 | not run |  |
+| `warmup-unknown-method` | 01 | answered | HTTP 500 and -28 with the status of the moment for every method: one that does not exist, `help` and `stop` too. |
+| `whitelist-batch-missing-method` | 01 | answered | For a user with a whitelist the names of a batch are looked at before any item runs. One that has none, or one that is no string, ends the whole batch: HTTP 500, -32700 `JSON value of type null is not of expected type string` (or `number`), id null. An item that is no object: HTTP 400, -32600 `Invalid Request object`, id null. A name outside the list is 403 with no body, and the first of these in the batch decides. A single request without a method is `Missing method` as for anybody. |
