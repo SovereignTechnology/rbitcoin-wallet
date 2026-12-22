@@ -1033,7 +1033,8 @@ instead (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:146-148`).
   text of what failed; with `enumerate`, the line and the command (`03a` §8.3). A request that cannot be decoded ends the link and nothing else. *Verified
   by:* the tests of `rbw-signerlink` and of `rbw-launcher-core`, `probe:broker-fuzz`.
 - **LA-122** Shell hooks MUST be run as `/bin/sh -c -- <command>` (what `system(3)` runs since glibc 2.38; before
-  that without `--`, which only a command with a leading dash could tell) with Core's substitution order and
+  that without `--`, which only a command with a leading dash could tell), with `sh` as the shell's own name (`$0`), and
+  with Core's substitution order and
   escaping, byte for byte, including `ShellEscape` for `%w`, `SanitizeString` plus quotes for `-alertnotify`, and `-1` /
   `unconfirmed` for an unconfirmed transaction. *Verified by:* `test/functional/feature_notifications.py`,
   `probe:core-notify-shell`.

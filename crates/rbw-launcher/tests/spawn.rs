@@ -879,7 +879,7 @@ fn the_pid_file_lives_as_long_as_the_launcher() {
 #[test]
 fn shutdownnotify_commands_run_at_once_and_the_shutdown_waits_for_them() {
     let sandbox = Sandbox::new("shutdownnotify");
-    let first = ": > a; until [ -e b ]; do sleep 0.01; done; printf %s \"$HOME\" > a.done";
+    let first = ": > a; until [ -e b ]; do sleep 0.01; done; printf %s \"$0:$HOME\" > a.done";
     let second = ": > b; until [ -e a ]; do sleep 0.01; done; sleep 0.2; \
          grep -c '^[^ ]* Shutdown in progress' data/regtest/debug.log > b.done; \
          [ -e data/regtest/bitcoind.pid ] && echo pid >> b.done; exit 3";
@@ -891,7 +891,8 @@ fn shutdownnotify_commands_run_at_once_and_the_shutdown_waits_for_them() {
         ])
         .succeeded();
     let read = |name: &str| fs::read_to_string(sandbox.root.join(name)).unwrap();
-    assert_eq!(read("a.done"), sandbox.path("home"));
+    // The shell is `sh`, whatever file it is, as `system(3)` has it.
+    assert_eq!(read("a.done"), format!("sh:{}", sandbox.path("home")));
     assert_eq!(read("b.done"), "0\npid\n");
     let log = sandbox.log();
     let failure = format!("Z [warning] runCommand error: system({second}) returned 768\n");

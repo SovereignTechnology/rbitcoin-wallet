@@ -217,7 +217,8 @@ pub(crate) fn spawn_child(program: &Path, control: OwnedFd) -> io::Result<Child>
 
 /// Starts a command of the operator's as `system(3)` does, and does not wait for it
 /// (`core:src/common/system.cpp:51`; LA-122, LA-126): `/bin/sh -c -- <command>`, with the launcher's
-/// environment, working directory, standard output and standard error. `--` is what glibc passes since
+/// environment, working directory, standard output and standard error. The shell's own name is `sh`: a script
+/// sees it in `$0` and the shell's error messages begin with it. `--` is what glibc passes since
 /// 2.38; with it a command that starts with a dash is no option of the shell. The command ends at its first
 /// zero byte, as a C string does.
 ///
@@ -227,6 +228,7 @@ pub(crate) fn spawn_child(program: &Path, control: OwnedFd) -> io::Result<Child>
 pub(crate) fn spawn_shell(text: &[u8]) -> io::Result<Child> {
     let text = text.split(|&byte| byte == 0).next().unwrap_or_default();
     detached(OsStr::new("/bin/sh"))
+        .arg0("sh")
         .arg("-c")
         .arg("--")
         .arg(OsStr::from_bytes(text))
