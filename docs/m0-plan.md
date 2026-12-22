@@ -800,7 +800,8 @@ real node or Core's test framework.)
   `overrides: Overrides<'_>`, which is `&dyn Fn(&'static OptionRow, &[Verdict]) -> Option<Vec<Verdict>>`; `None`
   keeps the product's. `evaluate` passes `|_, _| None`; the start sequence passes
   `Hooks::conformance_verdicts(option, args, product)`, whose default is `None` (`spec/07` LA-144). The caller
-  stops at the first `Refused` or `Invalid` in table order and gives the warnings as it meets them.
+  stopped at the first `Refused` or `Invalid` in table order; since 2026-12-22 it gives Core's errors and warnings
+  in the order of Core's start and a refusal after them (`crates/rbw-launcher-core/src/order.rs`, LA-041).
 - Overlay keys added: `fn` and `function`; `node_does` (`-txindex = true`, `-natpmp = false`), the value the node
   acts as, accepted without a warning while the other one, given explicitly, is warned; `node_follows`
   (`-fixedseeds` follows `-dnsseed`), where a value equal to the followed option's is not warned; `silent` also on

@@ -23,6 +23,7 @@ use rbw_coreutil::{SafeChars, sanitize_bytes, split_host_port_parts, to_integral
 
 use crate::disposition::{NodeConf, Verdict};
 use crate::options::OptionRow;
+use crate::order::{CoreStep, check_ports_of};
 
 /// What a mapping function is given.
 pub(crate) struct Ctx<'a> {
@@ -109,9 +110,17 @@ pub(crate) fn run(id: &str, ctx: &Ctx<'_>) -> Option<Result<Vec<Verdict>, ArgsEr
 
 // ------------------------------------------------------------------------------------------- the verdicts
 
-/// Core's own init error for a value (LA-043): the text is Core's, byte for byte.
-fn invalid(parts: &[&[u8]]) -> Stop {
-    Stop::Verdict(Verdict::Invalid(parts.concat()))
+/// Core's own init error for a value (LA-043), and where Core's start gives it: the text is Core's, byte for byte.
+fn invalid(step: CoreStep, parts: &[&[u8]]) -> Stop {
+    Stop::Verdict(Verdict::Invalid(step, parts.concat()))
+}
+
+/// Core's error for a bad port in a value of `option` (`core:src/init.cpp:1301-1333`), an option that names an address.
+fn ports(args: &ArgsManager, option: &str) -> Result<(), Stop> {
+    match check_ports_of(args, option)? {
+        Some(text) => Err(Stop::Verdict(Verdict::Invalid(CoreStep::HostPorts, text))),
+        None => Ok(()),
+    }
 }
 
 /// `-<name>=<value> is not supported with rbitcoin-node: <reason>` (LA-041). No option that is refused
@@ -243,11 +252,6 @@ fn utf8(value: &[u8]) -> Option<&str> {
     std::str::from_utf8(value).ok()
 }
 
-/// `SplitHostPort` over a value Core checks at start (`CheckHostPortOptions`, `core:src/init.cpp:1302-1332`).
-fn port_is_valid(hostport: &str) -> bool {
-    split_host_port_parts(hostport).valid
-}
-
 /// Whether `host` could be the name of a host: labels of letters, digits, `-` and `_` with single dots
 /// between them. A name that is not, such as `abc..abc`, is one no resolver finds, and Core says so
 /// (`core:test/functional/feature_proxy.py:384-386`).
@@ -264,18 +268,18 @@ fn could_be_host_name(host: &str) -> bool {
 /// The TCP endpoint `text` names, for a node key that takes `ip:port`: Core's `Lookup` with
 /// `default_port`. A `unix:` path and a host name are refused: the node parses a socket address
 /// (`rbitcoin:crates/rbitcoin-node/src/config.rs:2180-2186`). `core_error` is the start of Core's text for
-/// an address it cannot use, where Core has one: for an address that is not valid
+/// an address it cannot use and where Core gives it, where Core has one: for an address that is not valid
 /// (`CNetAddr::IsValid`), for a name no resolver could find, and for a `unix:` path longer than a socket
 /// address holds, which Core then takes for a host name (`core:src/netbase.cpp:226-242`).
 fn endpoint(
     option: &str,
     text: &str,
     default_port: u16,
-    core_error: Option<&str>,
+    core_error: Option<(CoreStep, &str)>,
 ) -> Result<SocketAddr, Stop> {
     let raw = text.as_bytes();
     let unusable = |fallback: &str| match core_error {
-        Some(start) => invalid(&[start.as_bytes(), raw, b"'"]),
+        Some((step, start)) => invalid(step, &[start.as_bytes(), raw, b"'"]),
         None => refuse(option, raw, fallback),
     };
     if let Some(path) = text.strip_prefix("unix:") {
@@ -314,11 +318,14 @@ fn assumevalid(ctx: &Ctx<'_>) -> Out {
         return Ok(Vec::new());
     };
     let Some(digits) = from_user_hex(&value) else {
-        return Err(invalid(&[
-            b"Invalid assumevalid block hash specified (",
-            &value,
-            b"), must be up to 64 hex digits (or 0 to disable)",
-        ]));
+        return Err(invalid(
+            CoreStep::AssumeValid,
+            &[
+                b"Invalid assumevalid block hash specified (",
+                &value,
+                b"), must be up to 64 hex digits (or 0 to disable)",
+            ],
+        ));
     };
     if digits.iter().any(|digit| *digit != b'0') {
         let reason = "the node's milestone is a block height, not a block hash; only 0, which turns the skipping of script checks off, can be mapped";
@@ -346,11 +353,10 @@ fn maxmempool(ctx: &Ctx<'_>) -> Out {
         // The division is Core's, in floating point.
         #[allow(clippy::cast_precision_loss)]
         let least = stream_double((floor as f64 / 1_000_000.0).ceil());
-        return Err(invalid(&[
-            b"-maxmempool must be at least ",
-            least.as_bytes(),
-            b" MB",
-        ]));
+        return Err(invalid(
+            CoreStep::MempoolSize,
+            &[b"-maxmempool must be at least ", least.as_bytes(), b" MB"],
+        ));
     }
     if megabytes == 0 {
         let reason = "the node's mempool cannot be turned off: its mempool_size_mb is at least 1";
@@ -370,11 +376,14 @@ fn minimumchainwork(ctx: &Ctx<'_>) -> Out {
         return Ok(Vec::new());
     };
     let Some(digits) = from_user_hex(&value) else {
-        return Err(invalid(&[
-            b"Invalid minimum work specified (",
-            &value,
-            b"), must be up to 64 hex digits",
-        ]));
+        return Err(invalid(
+            CoreStep::MinimumChainWork,
+            &[
+                b"Invalid minimum work specified (",
+                &value,
+                b"), must be up to 64 hex digits",
+            ],
+        ));
     };
     let digits = if digits.is_empty() { &b"0"[..] } else { digits };
     Ok(vec![conf("min_chain_work", digits)])
@@ -402,13 +411,14 @@ fn prune(ctx: &Ctx<'_>) -> Out {
     ];
     for (option, text) in incompatible {
         if ctx.args.get_bool_arg_or(option, false)? {
-            return Err(invalid(&[text.as_bytes()]));
+            return Err(invalid(CoreStep::Prune, &[text.as_bytes()]));
         }
     }
     if megabytes < 0 {
-        return Err(invalid(&[
-            b"Prune cannot be configured with a negative value.",
-        ]));
+        return Err(invalid(
+            CoreStep::PruneTarget,
+            &[b"Prune cannot be configured with a negative value."],
+        ));
     }
     let value = shown(ctx)?;
     if megabytes == 1 {
@@ -416,9 +426,10 @@ fn prune(ctx: &Ctx<'_>) -> Out {
         return Err(refuse("-prune", &value, reason));
     }
     if megabytes < 550 {
-        return Err(invalid(&[
-            b"Prune configured below the minimum of 550 MiB.  Please use a higher number.",
-        ]));
+        return Err(invalid(
+            CoreStep::PruneTarget,
+            &[b"Prune configured below the minimum of 550 MiB.  Please use a higher number."],
+        ));
     }
     let text = "the node keeps the witness data of its last 288 blocks and never prunes to a size, so the target size has no effect; a node data directory that was started this way cannot be started without -prune again";
     Ok(vec![
@@ -439,7 +450,10 @@ fn filter_index(args: &ArgsManager) -> Result<bool, Stop> {
     }
     for name in args.get_args("-blockfilterindex")? {
         if name != b"basic" {
-            return Err(invalid(&[b"Unknown -blockfilterindex value ", &name, b"."]));
+            return Err(invalid(
+                CoreStep::BlockFilterIndex,
+                &[b"Unknown -blockfilterindex value ", &name, b"."],
+            ));
         }
     }
     Ok(true)
@@ -464,9 +478,10 @@ fn blockfilterindex(ctx: &Ctx<'_>) -> Out {
 /// There is no node key: a node with the index serves the filters.
 fn peerblockfilters(ctx: &Ctx<'_>) -> Out {
     if ctx.args.get_bool_arg_or("-peerblockfilters", false)? && !filter_index(ctx.args)? {
-        return Err(invalid(&[
-            b"Cannot set -peerblockfilters without -blockfilterindex.",
-        ]));
+        return Err(invalid(
+            CoreStep::PeerBlockFilters,
+            &[b"Cannot set -peerblockfilters without -blockfilterindex."],
+        ));
     }
     Ok(Vec::new())
 }
@@ -489,7 +504,10 @@ fn asmap(ctx: &Ctx<'_>) -> Out {
     }
     let bytes = std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str());
     if !path.exists() {
-        return Err(invalid(&[b"Could not find asmap file ", &quoted(bytes)]));
+        return Err(invalid(
+            CoreStep::Asmap,
+            &[b"Could not find asmap file ", &quoted(bytes)],
+        ));
     }
     Ok(vec![conf("asmap", bytes)])
 }
@@ -567,11 +585,15 @@ fn parse_permissions(text: &str, allow_out: bool) -> Result<(usize, bool), Vec<u
     Ok((at + 1, noban))
 }
 
-/// One `-bind` value: Core's port check (`core:src/init.cpp:1306`, `:1722-1729`) and its lookup
-/// (`core:src/init.cpp:2225-2249`). `port` is the port of a value that names none; an `=onion` bind gets
+/// One `-bind` value, whose port [`ports`] has checked: Core's lookup (`core:src/init.cpp:2225-2249`). `port` is the port of a value that names none; an `=onion` bind gets
 /// the next one.
 fn parse_bind(raw: &[u8], port: u16) -> Result<Bind, Stop> {
-    let unresolved = || invalid(&[b"Cannot resolve -bind address: '", raw, b"'"]);
+    let unresolved = || {
+        invalid(
+            CoreStep::Bind,
+            &[b"Cannot resolve -bind address: '", raw, b"'"],
+        )
+    };
     let text = utf8(raw).ok_or_else(unresolved)?;
     let (hostport, suffix) = match text.rfind('=') {
         Some(at) => (
@@ -581,9 +603,6 @@ fn parse_bind(raw: &[u8], port: u16) -> Result<Bind, Stop> {
         None => (text, None),
     };
     let parts = split_host_port_parts(hostport);
-    if !parts.valid {
-        return Err(invalid(&[b"Invalid port specified in -bind: '", raw, b"'"]));
-    }
     let onion = match suffix {
         None => false,
         Some("onion") => true,
@@ -599,34 +618,38 @@ fn parse_bind(raw: &[u8], port: u16) -> Result<Bind, Stop> {
     })
 }
 
-/// One `-whitebind` value: Core's port check (`core:src/init.cpp:1309`), then
-/// `NetWhitebindPermissions::TryParse` (`core:src/net_permissions.cpp:104-124`).
+/// One `-whitebind` value, whose port [`ports`] has checked: `NetWhitebindPermissions::TryParse`
+/// (`core:src/net_permissions.cpp:104-124`).
 fn parse_whitebind(raw: &[u8]) -> Result<WhiteBind, Stop> {
-    let text =
-        utf8(raw).ok_or_else(|| invalid(&[b"Cannot resolve -whitebind address: '", raw, b"'"]))?;
-    if !port_is_valid(text) {
-        return Err(invalid(&[
-            b"Invalid port specified in -whitebind: '",
-            raw,
-            b"'",
-        ]));
-    }
-    let (offset, noban) = parse_permissions(text, false).map_err(|error| invalid(&[&error]))?;
+    let text = utf8(raw).ok_or_else(|| {
+        invalid(
+            CoreStep::WhiteBind,
+            &[b"Cannot resolve -whitebind address: '", raw, b"'"],
+        )
+    })?;
+    let (offset, noban) =
+        parse_permissions(text, false).map_err(|error| invalid(CoreStep::WhiteBind, &[&error]))?;
     let (permissions, address) = text.split_at_checked(offset).unwrap_or(("", text));
     let parts = split_host_port_parts(address);
     let Some(ip) = ip_literal(&parts.host) else {
-        return Err(invalid(&[
-            b"Cannot resolve -whitebind address: '",
-            address.as_bytes(),
-            b"'",
-        ]));
+        return Err(invalid(
+            CoreStep::WhiteBind,
+            &[
+                b"Cannot resolve -whitebind address: '",
+                address.as_bytes(),
+                b"'",
+            ],
+        ));
     };
     let Some(port) = parts.port.filter(|port| *port != 0) else {
-        return Err(invalid(&[
-            b"Need to specify a port with -whitebind: '",
-            address.as_bytes(),
-            b"'",
-        ]));
+        return Err(invalid(
+            CoreStep::WhiteBind,
+            &[
+                b"Need to specify a port with -whitebind: '",
+                address.as_bytes(),
+                b"'",
+            ],
+        ));
     };
     Ok(WhiteBind {
         permissions: permissions.to_owned(),
@@ -636,25 +659,32 @@ fn parse_whitebind(raw: &[u8]) -> Result<WhiteBind, Stop> {
 }
 
 /// Reads the listener options, with Core's checks in Core's order: `-bind` or `-whitebind` without
-/// listening (`core:src/init.cpp:1046-1050`), `-port` (`core:src/init.cpp:1289-1299`), each `-bind` and each
-/// `-whitebind`.
+/// listening (`core:src/init.cpp:1046-1050`), `-port` (`core:src/init.cpp:1289-1299`), the ports of both, each `-bind`
+/// and each `-whitebind`.
 fn net(ctx: &Ctx<'_>) -> Result<Net, Stop> {
     let args = ctx.args;
     let listening = args.get_bool_arg_or("-listen", true)?;
     let (bind_values, whitebind_values) = (args.get_args("-bind")?, args.get_args("-whitebind")?);
     if !listening && !(bind_values.is_empty() && whitebind_values.is_empty()) {
-        return Err(invalid(&[
-            b"Cannot set -bind or -whitebind together with -listen=0",
-        ]));
+        return Err(invalid(
+            CoreStep::BindWithoutListen,
+            &[b"Cannot set -bind or -whitebind together with -listen=0"],
+        ));
     }
     let port = match args.get_arg("-port")? {
         None => default_port(ctx.chain),
         Some(given) => {
             let port = utf8(&given).and_then(to_integral::<u16>);
-            port.filter(|port| *port != 0)
-                .ok_or_else(|| invalid(&[b"Invalid port specified in -port: '", &given, b"'"]))?
+            port.filter(|port| *port != 0).ok_or_else(|| {
+                invalid(
+                    CoreStep::HostPorts,
+                    &[b"Invalid port specified in -port: '", &given, b"'"],
+                )
+            })?
         }
     };
+    ports(args, "-bind")?;
+    ports(args, "-whitebind")?;
     let binds: Result<Vec<Bind>, Stop> = bind_values
         .iter()
         .map(|value| parse_bind(value, port))
@@ -734,11 +764,11 @@ fn is_bad_port(port: u16) -> bool {
 }
 
 /// Core's warning for a listener on a bad port (`core:src/init.cpp:2217-2223`), an `InitWarning`.
-fn bad_port_warning(option: &str, port: u16) -> Verdict {
+fn bad_port_warning(step: CoreStep, option: &str, port: u16) -> Verdict {
     let text = format!(
         "{option} request to listen on port {port}. This port is considered \"bad\" and thus it is unlikely that any peer will connect to it. See doc/p2p-bad-ports.md for details and a full list."
     );
-    Verdict::CoreWarning(text.into_bytes())
+    Verdict::CoreWarning(step, text.into_bytes())
 }
 
 /// `-bind` (section 3.3): each value is a `listen` line of the node, `=onion` kept
@@ -757,7 +787,7 @@ fn bind_with(ctx: &Ctx<'_>, extra_onions_plain: bool) -> Out {
     let mut onion_seen = false;
     for bind in &net.binds {
         if !bind.onion && is_bad_port(bind.addr.port()) {
-            out.push(bad_port_warning("-bind", bind.addr.port()));
+            out.push(bad_port_warning(CoreStep::Bind, "-bind", bind.addr.port()));
         }
         if bind.addr.port() == 0 {
             return Err(refuse(
@@ -812,7 +842,7 @@ fn listen(ctx: &Ctx<'_>) -> Out {
         let text = format!(
             "Duplicate binding configuration for address {addr}. Please check your -bind, -bind=...=onion and -whitebind settings."
         );
-        return Err(invalid(&[text.as_bytes()]));
+        return Err(invalid(CoreStep::BindingConflict, &[text.as_bytes()]));
     }
     if !net.listening {
         return Ok(vec![conf("listen", "0")]);
@@ -834,7 +864,7 @@ fn port(ctx: &Ctx<'_>) -> Out {
     let net = net(ctx)?;
     let any = net.binds.is_empty() && net.whitebinds.is_empty();
     if any && ctx.args.is_arg_set("-port") && is_bad_port(net.port) {
-        return Ok(vec![bad_port_warning("-port", net.port)]);
+        return Ok(vec![bad_port_warning(CoreStep::Port, "-port", net.port)]);
     }
     Ok(Vec::new())
 }
@@ -876,10 +906,15 @@ fn netmask_prefix(addr: IpAddr, mask: IpAddr) -> Option<u8> {
 fn whitelist(ctx: &Ctx<'_>) -> Out {
     let mut out = Vec::new();
     for raw in ctx.args.get_args("-whitelist")? {
-        let bad_mask =
-            |net: &[u8]| invalid(&[b"Invalid netmask specified in -whitelist: '", net, b"'"]);
+        let bad_mask = |net: &[u8]| {
+            invalid(
+                CoreStep::Whitelist,
+                &[b"Invalid netmask specified in -whitelist: '", net, b"'"],
+            )
+        };
         let text = utf8(&raw).ok_or_else(|| bad_mask(&raw))?;
-        let (offset, _) = parse_permissions(text, true).map_err(|error| invalid(&[&error]))?;
+        let (offset, _) = parse_permissions(text, true)
+            .map_err(|error| invalid(CoreStep::Whitelist, &[&error]))?;
         let (permissions, subnet) = text.split_at_checked(offset).unwrap_or(("", text));
         let (host, mask) = match subnet.rfind('/') {
             Some(slash) => (
@@ -954,18 +989,27 @@ fn externalip(ctx: &Ctx<'_>) -> Out {
     if values.is_empty() {
         return Ok(Vec::new());
     }
-    let listen_port = net(ctx)?.listen_port();
+    // Core resolves these before it reads its listeners, so an error of theirs waits until an address needs the port.
+    let listen_port = net(ctx).map(|net| net.listen_port());
+    for raw in &values {
+        let resolves = utf8(raw)
+            .filter(|text| !text.is_empty())
+            .map(|text| ip_literal(&split_host_port_parts(text).host))
+            .is_some_and(|ip| ip.is_none_or(is_valid_ip));
+        if !resolves {
+            return Err(invalid(
+                CoreStep::ExternalIp,
+                &[b"Cannot resolve -externalip address: '", raw, b"'"],
+            ));
+        }
+    }
+    let listen_port = listen_port?;
     let mut out = Vec::new();
     for raw in values {
-        let unresolved = || invalid(&[b"Cannot resolve -externalip address: '", &raw, b"'"]);
-        let text = utf8(&raw)
-            .filter(|text| !text.is_empty())
-            .ok_or_else(unresolved)?;
-        let parts = split_host_port_parts(text);
+        let parts = split_host_port_parts(utf8(&raw).unwrap_or_default());
         let port = parts.port.unwrap_or(listen_port);
         let value = match ip_literal(&parts.host) {
-            Some(ip) if is_valid_ip(ip) => SocketAddr::new(ip, port).to_string(),
-            Some(_) => return Err(unresolved()),
+            Some(ip) => SocketAddr::new(ip, port).to_string(),
             None if parts.host.ends_with(".onion") => format!("{}:{port}", parts.host),
             None => {
                 let reason =
@@ -997,9 +1041,10 @@ fn onion_service(args: &ArgsManager) -> Result<bool, ArgsError> {
 fn inbound_slots(args: &ArgsManager) -> Result<(i32, i32), Stop> {
     let connections = args.get_arg_as_or::<i32>("-maxconnections", 200)?;
     if connections < 0 {
-        return Err(invalid(&[
-            b"-maxconnections must be greater or equal than zero",
-        ]));
+        return Err(invalid(
+            CoreStep::MaxConnections,
+            &[b"-maxconnections must be greater or equal than zero"],
+        ));
     }
     let connections = connections.min(2000);
     Ok((connections, connections.saturating_sub(11).max(0)))
@@ -1011,9 +1056,10 @@ fn inbound_slots(args: &ArgsManager) -> Result<(i32, i32), Stop> {
 fn listenonion(ctx: &Ctx<'_>) -> Out {
     let args = ctx.args;
     if !args.get_bool_arg_or("-listen", true)? && args.get_bool_arg_or("-listenonion", true)? {
-        return Err(invalid(&[
-            b"Cannot set -listen=0 together with -listenonion=1",
-        ]));
+        return Err(invalid(
+            CoreStep::ListenOnion,
+            &[b"Cannot set -listen=0 together with -listenonion=1"],
+        ));
     }
     if !onion_service(args)? {
         return Ok(Vec::new());
@@ -1032,20 +1078,12 @@ fn listenonion(ctx: &Ctx<'_>) -> Out {
 /// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1574-1580`).
 fn torcontrol(ctx: &Ctx<'_>) -> Out {
     let args = ctx.args;
-    for value in args.get_args("-torcontrol")? {
-        if !utf8(&value).is_some_and(port_is_valid) {
-            return Err(invalid(&[
-                b"Invalid port specified in -torcontrol: '",
-                &value,
-                b"'",
-            ]));
-        }
-    }
+    ports(args, "-torcontrol")?;
     let given = args
         .get_arg("-torcontrol")?
         .filter(|_| !args.is_arg_negated("-torcontrol"));
     let addr = match given {
-        Some(value) => endpoint("-torcontrol", utf8(&value).unwrap_or_default(), 9051, None)?,
+        Some(value) => endpoint("-torcontrol", &String::from_utf8_lossy(&value), 9051, None)?,
         None if onion_service(args)? => SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 9051),
         None => return Ok(Vec::new()),
     };
@@ -1061,7 +1099,10 @@ fn maxconnections(ctx: &Ctx<'_>) -> Out {
     let mut out = Vec::new();
     if asked > connections {
         let text = format!("Reducing -maxconnections from {asked} to {connections}.");
-        out.push(Verdict::CoreWarning(text.into_bytes()));
+        out.push(Verdict::CoreWarning(
+            CoreStep::MaxConnections,
+            text.into_bytes(),
+        ));
     }
     if connections == 0 {
         let reason = "the node always makes outbound connections (its max_outbound is at least 1), so it cannot run with none";
@@ -1078,7 +1119,10 @@ fn maxconnections(ctx: &Ctx<'_>) -> Out {
 fn peertimeout(ctx: &Ctx<'_>) -> Out {
     let seconds = ctx.args.get_int_arg_or("-peertimeout", 60)?;
     if seconds <= 0 {
-        return Err(invalid(&[b"peertimeout must be a positive integer."]));
+        return Err(invalid(
+            CoreStep::PeerTimeout,
+            &[b"peertimeout must be a positive integer."],
+        ));
     }
     if seconds == 60 {
         return Ok(Vec::new());
@@ -1105,6 +1149,8 @@ struct Proxies {
 /// then Core's own loop over `-proxy` (`:1762-1803`) and its reading of `-onion` (`:1823-1843`).
 fn proxies(args: &ArgsManager) -> Result<Proxies, Stop> {
     let mut found = Proxies::default();
+    ports(args, "-onion")?;
+    ports(args, "-proxy")?;
     for raw in args.get_args("-proxy")? {
         let unusable = "Invalid -proxy address or hostname: '";
         // Core names the address without its `=network` (`core:src/init.cpp:1764`, `:1780`).
@@ -1112,30 +1158,32 @@ fn proxies(args: &ArgsManager) -> Result<Proxies, Stop> {
             Some(at) => raw.get(..at).unwrap_or_default(),
             None => &raw[..],
         };
-        let text = utf8(&raw).ok_or_else(|| invalid(&[unusable.as_bytes(), proxy_str, b"'"]))?;
+        let text = utf8(&raw)
+            .ok_or_else(|| invalid(CoreStep::Proxy, &[unusable.as_bytes(), proxy_str, b"'"]))?;
         let eq = text.rfind('=');
         let address = eq.map_or(text, |at| text.get(..at).unwrap_or_default());
-        if !port_is_valid(address) && !text.starts_with("unix:") {
-            return Err(invalid(&[
-                b"Invalid port specified in -proxy: '",
-                &raw,
-                b"'",
-            ]));
-        }
         let network = match eq {
             Some(at) if at + 1 == text.len() => {
-                return Err(invalid(&[
-                    b"Invalid -proxy address or hostname, ends with '=': '",
-                    &raw,
-                    b"'",
-                ]));
+                return Err(invalid(
+                    CoreStep::Proxy,
+                    &[
+                        b"Invalid -proxy address or hostname, ends with '=': '",
+                        &raw,
+                        b"'",
+                    ],
+                ));
             }
             Some(at) => text.get(at + 1..),
             None => None,
         };
         let proxy = match address {
             "" | "0" => None,
-            address => Some(endpoint("-proxy", address, 9050, Some(unusable))?),
+            address => Some(endpoint(
+                "-proxy",
+                address,
+                9050,
+                Some((CoreStep::Proxy, unusable)),
+            )?),
         };
         match network.map(str::to_ascii_lowercase).as_deref() {
             None => {
@@ -1148,24 +1196,17 @@ fn proxies(args: &ArgsManager) -> Result<Proxies, Stop> {
             Some("cjdns") => found.cjdns = proxy,
             Some(_) => {
                 let network = network.unwrap_or_default();
-                return Err(invalid(&[
-                    b"Unrecognized network in -proxy='",
-                    &raw,
-                    b"': '",
-                    network.as_bytes(),
-                    b"'",
-                ]));
+                return Err(invalid(
+                    CoreStep::Proxy,
+                    &[
+                        b"Unrecognized network in -proxy='",
+                        &raw,
+                        b"': '",
+                        network.as_bytes(),
+                        b"'",
+                    ],
+                ));
             }
-        }
-    }
-    for value in args.get_args("-onion")? {
-        let checked = |text: &str| port_is_valid(text) || text.starts_with("unix:");
-        if !utf8(&value).is_some_and(checked) {
-            return Err(invalid(&[
-                b"Invalid port specified in -onion: '",
-                &value,
-                b"'",
-            ]));
         }
     }
     // -noonion (or -onion=0) disables connecting to .onion entirely
@@ -1175,8 +1216,14 @@ fn proxies(args: &ArgsManager) -> Result<Proxies, Stop> {
         (found.onion, found.onion_forbidden) = (None, true);
     } else if !onion.is_empty() {
         let unusable = "Invalid -onion address or hostname: '";
-        let text = utf8(&onion).unwrap_or_default();
-        found.onion = Some(endpoint("-onion", text, 9050, Some(unusable))?);
+        let text = utf8(&onion)
+            .ok_or_else(|| invalid(CoreStep::Onion, &[unusable.as_bytes(), &onion, b"'"]))?;
+        found.onion = Some(endpoint(
+            "-onion",
+            text,
+            9050,
+            Some((CoreStep::Onion, unusable)),
+        )?);
     }
     Ok(found)
 }
@@ -1232,22 +1279,15 @@ fn onion(ctx: &Ctx<'_>) -> Out {
 /// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1597-1603`). Core's checks: `core:src/init.cpp:1303`,
 /// `:2348-2353`.
 fn i2psam(ctx: &Ctx<'_>) -> Out {
-    for value in ctx.args.get_args("-i2psam")? {
-        if !utf8(&value).is_some_and(port_is_valid) {
-            return Err(invalid(&[
-                b"Invalid port specified in -i2psam: '",
-                &value,
-                b"'",
-            ]));
-        }
-    }
+    ports(ctx.args, "-i2psam")?;
     let value = ctx.args.get_arg_or("-i2psam", "")?;
     if value.is_empty() {
         return Ok(Vec::new());
     }
     let unusable = "Invalid -i2psam address or hostname: '";
-    let text = utf8(&value).unwrap_or_default();
-    let addr = endpoint("-i2psam", text, 7656, Some(unusable))?;
+    let text = utf8(&value)
+        .ok_or_else(|| invalid(CoreStep::I2pSam, &[unusable.as_bytes(), &value, b"'"]))?;
+    let addr = endpoint("-i2psam", text, 7656, Some((CoreStep::I2pSam, unusable)))?;
     Ok(vec![conf("i2p_sam", addr.to_string())])
 }
 
@@ -1281,57 +1321,62 @@ fn onlynet(ctx: &Ctx<'_>) -> Out {
             .map(str::to_ascii_lowercase)
             .unwrap_or_default();
         if !matches!(name.as_str(), "ipv4" | "ipv6" | "onion" | "i2p" | "cjdns") {
-            return Err(invalid(&[
-                b"Unknown network specified in -onlynet: '",
-                &value,
-                b"'",
-            ]));
+            return Err(invalid(
+                CoreStep::OnlyNet,
+                &[b"Unknown network specified in -onlynet: '", &value, b"'"],
+            ));
         }
         nets.push(name);
     }
     let has = |net: &str| nets.iter().any(|name| name == net);
     if has("cjdns") && !args.is_arg_set("-cjdnsreachable") {
-        return Err(invalid(&[
+        return Err(invalid(CoreStep::OnlyNet, &[
             b"Outbound connections restricted to CJDNS (-onlynet=cjdns) but -cjdnsreachable is not provided",
         ]));
-    }
-    if has("cjdns") && !args.get_bool_arg_or("-cjdnsreachable", false)? {
-        let reason = "the node dials CJDNS addresses only with -cjdnsreachable=1";
-        return Err(refuse("-onlynet", b"cjdns", reason));
     }
     if !nets.is_empty()
         && !has("ipv4")
         && !has("ipv6")
         && args.get_bool_arg("-dnsseed")? == Some(true)
     {
-        return Err(invalid(&[
+        return Err(invalid(CoreStep::DnsSeed, &[
             b"Incompatible options: -dnsseed=1 was explicitly specified, but -onlynet forbids connections to IPv4/IPv6",
         ]));
     }
+    let mut without_proxy = false;
     if has("onion") {
         let found = proxies(args)?;
         let start = "Outbound connections restricted to Tor (-onlynet=onion) but the proxy for reaching the Tor network is ";
         if found.onion_forbidden {
-            return Err(invalid(&[
-                start.as_bytes(),
-                b"explicitly forbidden: -onion=0",
-            ]));
+            return Err(invalid(
+                CoreStep::Onion,
+                &[start.as_bytes(), b"explicitly forbidden: -onion=0"],
+            ));
         }
         if found.onion.is_none() && !args.get_bool_arg_or("-listenonion", true)? {
-            return Err(invalid(&[
-                start.as_bytes(),
-                b"not provided: none of -proxy, -onion or -listenonion is given",
-            ]));
+            return Err(invalid(
+                CoreStep::Onion,
+                &[
+                    start.as_bytes(),
+                    b"not provided: none of -proxy, -onion or -listenonion is given",
+                ],
+            ));
         }
-        if found.onion.is_none() {
-            let reason = "the node needs -proxy or -onion to reach Tor; it does not learn a proxy from the Tor control port";
-            return Err(refuse("-onlynet", b"onion", reason));
-        }
+        without_proxy = found.onion.is_none();
     }
     if has("i2p") && args.get_arg_or("-i2psam", "")?.is_empty() {
-        return Err(invalid(&[
+        return Err(invalid(CoreStep::I2pSam, &[
             b"Outbound connections restricted to i2p (-onlynet=i2p) but -i2psam is not provided",
         ]));
+    }
+    // What the node cannot do comes after everything Core itself would stop at.
+    if has("cjdns") && !args.get_bool_arg_or("-cjdnsreachable", false)? {
+        let reason = "the node dials CJDNS addresses only with -cjdnsreachable=1";
+        return Err(refuse("-onlynet", b"cjdns", reason));
+    }
+    if without_proxy {
+        let reason = "the node needs -proxy or -onion to reach Tor; it does not learn a proxy from the Tor control port";
+        return Err(refuse("-onlynet", b"onion", reason));
     }
     Ok(nets.into_iter().map(|net| conf("only_net", net)).collect())
 }
@@ -1344,7 +1389,10 @@ fn onlynet(ctx: &Ctx<'_>) -> Out {
 fn test(ctx: &Ctx<'_>) -> Out {
     let options = ctx.args.get_args("-test")?;
     if !options.is_empty() && ctx.chain != ChainType::Regtest {
-        return Err(invalid(&[b"-test=<option> can only be used with regtest"]));
+        return Err(invalid(
+            CoreStep::Test,
+            &[b"-test=<option> can only be used with regtest"],
+        ));
     }
     let mut out = Vec::new();
     for option in options {
@@ -1360,6 +1408,7 @@ fn test(ctx: &Ctx<'_>) -> Out {
                 return Err(refuse("-test", &option, reason));
             }
             _ => out.push(Verdict::CoreWarning(
+                CoreStep::Test,
                 [
                     &b"Unrecognised option \""[..],
                     &option,
@@ -1381,9 +1430,10 @@ fn limitclustercount(ctx: &Ctx<'_>) -> Out {
     };
     let count = u32::try_from(given & 0xffff_ffff).unwrap_or(u32::MAX);
     if count > 64 {
-        return Err(invalid(&[
-            b"limitclustercount must be less than or equal to 64",
-        ]));
+        return Err(invalid(
+            CoreStep::LimitClusterCount,
+            &[b"limitclustercount must be less than or equal to 64"],
+        ));
     }
     if given == 64 {
         return Ok(Vec::new());
@@ -1431,11 +1481,14 @@ fn uacomment(ctx: &Ctx<'_>) -> Out {
     let mut out = Vec::new();
     for comment in ctx.args.get_args("-uacomment")? {
         if sanitize_bytes(&comment, SafeChars::UaComment).as_bytes() != comment {
-            return Err(invalid(&[
-                b"User Agent comment (",
-                &comment,
-                b") contains unsafe characters.",
-            ]));
+            return Err(invalid(
+                CoreStep::UserAgentComment,
+                &[
+                    b"User Agent comment (",
+                    &comment,
+                    b") contains unsafe characters.",
+                ],
+            ));
         }
         // A space is the one white space Core lets through; the node trims its conf values
         // (`rbitcoin:crates/rbitcoin-node/src/config.rs:1422`).
@@ -1453,7 +1506,7 @@ const DUST_RELAY_TX_FEE: i64 = 3000;
 
 /// `-dustrelayfee` (section 3.6): the wallets' rate. The node has none, which is a rate of 0.
 fn dustrelayfee(ctx: &Ctx<'_>) -> Out {
-    let Some(amount) = money(ctx)? else {
+    let Some(amount) = money(ctx, CoreStep::DustRelayFee)? else {
         return Ok(Vec::new());
     };
     let mut out = vec![Verdict::Emulated(ctx.row.owner)];
@@ -1469,36 +1522,39 @@ fn dustrelayfee(ctx: &Ctx<'_>) -> Out {
 
 /// `-minrelaytxfee` (section 3.6): `min_relay_tx_fee`; see [`fee`].
 fn minrelaytxfee(ctx: &Ctx<'_>) -> Out {
-    fee(ctx, "min_relay_tx_fee")
+    fee(ctx, "min_relay_tx_fee", CoreStep::MinRelayTxFee)
 }
 
 /// `-blockmintxfee` (section 3.6): `block_min_tx_fee`; see [`fee`].
 fn blockmintxfee(ctx: &Ctx<'_>) -> Out {
-    fee(ctx, "block_min_tx_fee")
+    fee(ctx, "block_min_tx_fee", CoreStep::BlockMinTxFee)
 }
 
 /// An amount in BTC per kvB, in satoshis. Core's check is `ParseMoney` (`core:src/node/mempool_args.cpp:65-91`,
 /// `core:src/node/mining_args.cpp:63-67`, `core:src/common/messages.cpp:158-161`).
-fn money(ctx: &Ctx<'_>) -> Result<Option<i64>, Stop> {
+fn money(ctx: &Ctx<'_>, step: CoreStep) -> Result<Option<i64>, Stop> {
     let Some(value) = ctx.args.get_arg(ctx.row.name)? else {
         return Ok(None);
     };
     let Some(amount) = parse_money(&value) else {
-        return Err(invalid(&[
-            b"Invalid amount for ",
-            ctx.row.name.as_bytes(),
-            b"=<amount>: '",
-            &value,
-            b"'",
-        ]));
+        return Err(invalid(
+            step,
+            &[
+                b"Invalid amount for ",
+                ctx.row.name.as_bytes(),
+                b"=<amount>: '",
+                &value,
+                b"'",
+            ],
+        ));
     };
     Ok(Some(amount))
 }
 
 /// [`money`] under `key`, in BTC per kvB on both sides
 /// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1943-1952`, `:2119-2128`).
-fn fee(ctx: &Ctx<'_>, key: &'static str) -> Out {
-    Ok(money(ctx)?
+fn fee(ctx: &Ctx<'_>, key: &'static str, step: CoreStep) -> Out {
+    Ok(money(ctx, step)?
         .map(|amount| conf(key, btc(amount)))
         .into_iter()
         .collect())
@@ -1602,14 +1658,15 @@ fn testactivationheight(ctx: &Ctx<'_>) -> Out {
     let mut out = Vec::new();
     for value in &values {
         if let Some(text) = activation_height_error(value) {
-            return Err(Stop::Verdict(Verdict::Invalid(text)));
+            return Err(Stop::Verdict(Verdict::Invalid(CoreStep::ChainParams, text)));
         }
         out.push(conf("test_activation_height", value.clone()));
     }
     if ctx.chain == ChainType::Main && ctx.args.is_arg_set("-testactivationheight") {
-        return Err(invalid(&[
-            b"The -testactivationheight option may not be used on mainnet.",
-        ]));
+        return Err(invalid(
+            CoreStep::Mainnet,
+            &[b"The -testactivationheight option may not be used on mainnet."],
+        ));
     }
     match values.first() {
         Some(first) if ctx.chain != ChainType::Regtest => {

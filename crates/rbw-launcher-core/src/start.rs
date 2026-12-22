@@ -18,8 +18,10 @@
 //! 10. The logging options and the version line (`InitLogging`, `core:src/init.cpp:883`), then parameter
 //!     interaction (`InitParameterInteraction`, `core:src/bitcoind.cpp:189`; LA-026).
 //! 11. Of `AppInitParameterInteraction` (`core:src/init.cpp:949`): the warnings for removed options, the
-//!     options that only apply in their chain's section, the testnet3 line, the unknown sections; OURS: the
-//!     disposition engine (LA-041); the blocks directory and its lock; `-debug` and `-loglevel`.
+//!     options that only apply in their chain's section, the testnet3 line, the unknown sections, the blocks
+//!     directory, then its checks of the values, `-debug` and `-loglevel` in their place among them; the
+//!     lock on the blocks directory; the checks that Core makes later, in `AppInitMain`, in Core's order (the
+//!     module `order`). OURS: only then what this node cannot do (LA-041).
 //!     With `-daemon` or `-daemonwait` the process the operator started ends here, and the one it has
 //!     started in its place has come through steps 1 to 11 too (LA-003; the module `daemon`).
 //! 12. The pid file (`core:src/init.cpp:1507`), then the log is opened and the lines kept so far are
@@ -33,6 +35,7 @@
 //! handlers: before the pid file exists, so that a SIGTERM never leaves one behind.
 
 use std::ffi::{OsStr, OsString};
+use std::ops::RangeInclusive;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -55,6 +58,7 @@ use crate::log::{
 };
 use crate::notify::run_all;
 use crate::options::{register_launcher_options, register_options};
+use crate::order::{CoreStep, check_host_port_options, core_findings};
 use crate::output::{Console, Secrets, mask_error, mask_log_line, masked_log_args};
 use crate::signals::Signals;
 
@@ -237,6 +241,7 @@ impl StartContext<'_> {
         let entry = Entry {
             time: (self.clock)(),
             level,
+            thread: self.logger.thread(),
             loc: here!(),
             message: message.to_vec(),
         };
@@ -373,6 +378,7 @@ impl<H: Hooks> Launcher<'_, H> {
         let entry = Entry {
             time: self.hooks.now(),
             level,
+            thread: self.logger.thread(),
             loc,
             message: message.to_vec(),
         };
@@ -400,6 +406,18 @@ impl<H: Hooks> Launcher<'_, H> {
             Ok(value) => Ok(value),
             Err(error) => self.init_error(loc, error.as_bytes()),
         }
+    }
+
+    /// Gives Core's own warnings about the options at the places `steps` of its start, up to its first error there.
+    fn core_checks(&mut self, findings: &[Finding], steps: RangeInclusive<CoreStep>) -> Step {
+        for verdict in core_findings(findings, &steps) {
+            match verdict {
+                Verdict::Invalid(_, text) => return self.init_error(here!(), &text),
+                Verdict::CoreWarning(_, text) => self.init_warning(here!(), &text),
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     /// Takes over what `rbw-args` would have logged or printed, masked (LA-027), and notes the secrets
@@ -735,40 +753,25 @@ impl<H: Hooks> Launcher<'_, H> {
             self.init_warning(here!(), &warnings);
         }
 
-        // core:src/init.cpp:1041-1044, after what parameter interaction made of -dnsseed.
-        let forced = self.check(here!(), self.args.get_bool_arg_or("-forcednsseed", false))?;
-        let seeds = self.check(here!(), self.args.get_bool_arg_or("-dnsseed", true))?;
-        if forced && !seeds {
-            return self.init_error(
-                here!(),
-                b"Cannot set -forcednsseed to true when setting -dnsseed to false.",
-            );
-        }
-
-        // OURS (LA-041, LA-043): a refused option, or a value Core itself rejects, stops the start
-        // before any child could run. A conformance build answers for its own rows (section 8).
+        // What the options mean on this node (LA-041, LA-043). A conformance build answers for its own rows (section
+        // 8). Core's own errors and warnings among it are given where Core's start gives them; what this node cannot
+        // do comes after all of those.
         let hooks = self.hooks;
         let found = evaluate_with(&self.args, chain, &|option, product| {
             hooks.conformance_verdicts(option, &self.args, product)
         });
         let findings = self.check(here!(), found)?;
-        for finding in &findings {
-            match &finding.verdict {
-                Verdict::Refused(text) | Verdict::Invalid(text) => {
-                    return self.init_error(here!(), text);
-                }
-                Verdict::CoreWarning(text) => self.init_warning(here!(), text),
-                Verdict::Warning(text) => self.log(Level::Warning, here!(), text),
-                Verdict::NodeConf(_) | Verdict::Emulated(_) => {}
-            }
-        }
-        // Decision D12.
-        let defaults: Vec<&str> = defaults_not_applied(&self.args).collect();
-        for line in defaults {
-            self.log(Level::Info, here!(), line.as_bytes());
-        }
 
-        // core:src/init.cpp:998, and the second lock of core:src/init.cpp:1245 (decision D20).
+        // core:src/init.cpp:998. OURS: a -blocksdir that is there is refused first, before the next line would make
+        // folders in it, which may be another server's.
+        let given = self.check(here!(), self.args.get_path_arg("-blocksdir", Path::new("")))?;
+        let refused = findings.iter().find_map(|finding| match &finding.verdict {
+            Verdict::Refused(text) if finding.option.name == "-blocksdir" => Some(text),
+            _ => None,
+        });
+        if let Some(text) = refused.filter(|_| given.is_dir()) {
+            return self.init_error(here!(), text);
+        }
         let blocks_dir = self.check(here!(), self.args.get_blocks_dir_path())?;
         if !blocks_dir.is_dir() {
             let given = self.check(here!(), self.args.get_arg_or("-blocksdir", ""))?;
@@ -781,8 +784,22 @@ impl<H: Hooks> Launcher<'_, H> {
                 ]),
             );
         }
-        let blocks_lock = self.lock(&blocks_dir)?;
-        // core:src/init.cpp:1079-1083, after the checks above in Core's order and whatever -server says.
+        self.core_checks(&findings, CoreStep::ChainParams..=CoreStep::Prune)?;
+        // core:src/init.cpp:1041-1044, after what parameter interaction made of -dnsseed.
+        let forced = self.check(here!(), self.args.get_bool_arg_or("-forcednsseed", false))?;
+        let seeds = self.check(here!(), self.args.get_bool_arg_or("-dnsseed", true))?;
+        if forced && !seeds {
+            return self.init_error(
+                here!(),
+                b"Cannot set -forcednsseed to true when setting -dnsseed to false.",
+            );
+        }
+
+        self.core_checks(
+            &findings,
+            CoreStep::BindWithoutListen..=CoreStep::MaxConnections,
+        )?;
+        // core:src/init.cpp:1079-1083, whatever -server says.
         if let Err(text) = crate::edge_config::check_parameter_interaction(&self.args) {
             return self.init_error(here!(), &text);
         }
@@ -803,6 +820,38 @@ impl<H: Hooks> Launcher<'_, H> {
         for _ in 0..deprecated {
             self.log(Level::Warning, here!(), DEPRECATED_CATEGORY_TEXT);
         }
+        self.core_checks(
+            &findings,
+            CoreStep::PeerTimeout..=CoreStep::LimitClusterCount,
+        )?;
+        // The second lock of core:src/init.cpp:1245 (decision D20).
+        let blocks_lock = self.lock(&blocks_dir)?;
+
+        // Core makes the rest in AppInitMain, some of it once its chain is loaded; here nothing is started before all
+        // of it has passed.
+        if let Some(text) = self.check(here!(), check_host_port_options(&self.args))? {
+            return self.init_error(here!(), &text);
+        }
+        self.core_checks(&findings, CoreStep::HostPorts..=CoreStep::BindingConflict)?;
+
+        // OURS (LA-041): a refused option stops the start before any child could run, and what has no effect is named.
+        // An error of Core's that no step above gave would stop it here too: none passes.
+        for finding in &findings {
+            if let Verdict::Refused(text) | Verdict::Invalid(_, text) = &finding.verdict {
+                return self.init_error(here!(), text);
+            }
+        }
+        for finding in &findings {
+            if let Verdict::Warning(text) = &finding.verdict {
+                self.log(Level::Warning, here!(), text);
+            }
+        }
+        // Decision D12.
+        let defaults: Vec<&str> = defaults_not_applied(&self.args).collect();
+        for line in defaults {
+            self.log(Level::Info, here!(), line.as_bytes());
+        }
+
         // core:src/init/common.cpp:111-117, read here so that no option error comes after the pid file.
         let shrink_default = self.categories.none_enabled();
         let shrink_logs = self.check(
@@ -874,6 +923,7 @@ impl<H: Hooks> Launcher<'_, H> {
         // Core's two lines, as Core stops its own services between them.
         self.interrupt();
         self.log(Level::Info, here!(), b"Shutdown in progress...");
+        self.logger.shutdown_begins();
         let stopped = match logging {
             Ok(()) => self.with_children(&seam, |context| children.stop(context)),
             Err(_) => Ok(()),

@@ -675,11 +675,11 @@ fn a_start_makes_cores_files_with_cores_modes() {
         messages,
         [
             format!("{CLIENT} version {VERSION} (release build)"),
+            "Log output may contain privacy-sensitive information. Be cautious when sharing logs."
+                .to_owned(),
             DEFAULTS_NOT_APPLIED[0].to_owned(),
             DEFAULTS_NOT_APPLIED[1].to_owned(),
             DEFAULTS_NOT_APPLIED[2].to_owned(),
-            "Log output may contain privacy-sensitive information. Be cautious when sharing logs."
-                .to_owned(),
             format!(
                 "Default data directory {}/home/.local/share/rbitcoin-wallet",
                 sandbox.root.display()
@@ -935,7 +935,7 @@ fn shutdownnotify_commands_run_after_an_init_error_and_not_after_a_usage_error()
 
     sandbox
         .run(&[notify, "-blocksdir=nodir"])
-        .failed_with("Error: -blocksdir=nodir is not supported with rbitcoin-node: the node keeps no block files, so there is no blocks directory to move\n");
+        .failed_with("Error: Specified blocks directory \"nodir\" does not exist.\n");
     assert_eq!(ran(), 1);
     sandbox.run(&["-blocksdir=nodir", notify, "-noshutdownnotify"]);
     assert_eq!(ran(), 0);
@@ -1358,6 +1358,257 @@ fn sensitive_values_never_reach_the_log_or_the_console() {
 }
 
 // ----------------------------------------------------------------------- the option table (LA-041, LA-044)
+
+/// Bad values with the text Core has for each, in the order its start comes to them on regtest. The oracle script
+/// `conformance/oracles/launcher.py` asks Bitcoin Core for the same order (`BAD_VALUES`).
+const BAD_VALUES: [(&[&str], &str); 38] = [
+    (
+        &["-blocksdir=nodir"],
+        "Specified blocks directory \"nodir\" does not exist.",
+    ),
+    (
+        &["-blockfilterindex=abc"],
+        "Unknown -blockfilterindex value abc.",
+    ),
+    (
+        &["-prune=600", "-txindex=1"],
+        "Prune mode is incompatible with -txindex.",
+    ),
+    (
+        &["-forcednsseed=1", "-dnsseed=0"],
+        "Cannot set -forcednsseed to true when setting -dnsseed to false.",
+    ),
+    (
+        &["-listen=0", "-bind=127.0.0.1"],
+        "Cannot set -bind or -whitebind together with -listen=0",
+    ),
+    (
+        &["-listen=0", "-listenonion=1"],
+        "Cannot set -listen=0 together with -listenonion=1",
+    ),
+    (
+        &["-maxconnections=-1"],
+        "-maxconnections must be greater or equal than zero",
+    ),
+    (
+        &["-rpcmaxconnections=0"],
+        "-rpcmaxconnections must be greater than zero. Use -server=0 to disable HTTP.",
+    ),
+    (&["-debug=abc"], "Unsupported logging category -debug=abc."),
+    (
+        &["-peertimeout=0"],
+        "peertimeout must be a positive integer.",
+    ),
+    (
+        &["-blockmintxfee=abc"],
+        "Invalid amount for -blockmintxfee=<amount>: 'abc'",
+    ),
+    (
+        &["-minimumchainwork=xyz"],
+        "Invalid minimum work specified (xyz), must be up to 64 hex digits",
+    ),
+    (
+        &["-assumevalid=xyz"],
+        "Invalid assumevalid block hash specified (xyz), must be up to 64 hex digits (or 0 to disable)",
+    ),
+    (
+        &["-prune=2"],
+        "Prune configured below the minimum of 550 MiB.  Please use a higher number.",
+    ),
+    (
+        &["-minrelaytxfee=abc"],
+        "Invalid amount for -minrelaytxfee=<amount>: 'abc'",
+    ),
+    (
+        &["-dustrelayfee=abc"],
+        "Invalid amount for -dustrelayfee=<amount>: 'abc'",
+    ),
+    (
+        &["-limitclustercount=65"],
+        "limitclustercount must be less than or equal to 64",
+    ),
+    (&["-port=0"], "Invalid port specified in -port: '0'"),
+    (&["-rpcport=0"], "Invalid port specified in -rpcport: '0'"),
+    (
+        &["-i2psam=1.2.3.4:x"],
+        "Invalid port specified in -i2psam: '1.2.3.4:x'",
+    ),
+    (
+        &["-onion=1.2.3.4:x"],
+        "Invalid port specified in -onion: '1.2.3.4:x'",
+    ),
+    (
+        &["-proxy=1.2.3.4:x"],
+        "Invalid port specified in -proxy: '1.2.3.4:x'",
+    ),
+    (
+        &["-bind=1.2.3.4:x"],
+        "Invalid port specified in -bind: '1.2.3.4:x'",
+    ),
+    (
+        &["-rpcbind=1.2.3.4:x"],
+        "Invalid port specified in -rpcbind: '1.2.3.4:x'",
+    ),
+    (
+        &["-torcontrol=1.2.3.4:x"],
+        "Invalid port specified in -torcontrol: '1.2.3.4:x'",
+    ),
+    (
+        &["-whitebind=1.2.3.4:x"],
+        "Invalid port specified in -whitebind: '1.2.3.4:x'",
+    ),
+    (
+        &["-zmqpubhashblock=abc:x"],
+        "Invalid port specified in -zmqpubhashblock: 'abc:x'",
+    ),
+    (
+        &["-onlynet=abc"],
+        "Unknown network specified in -onlynet: 'abc'",
+    ),
+    (
+        &["-asmap=/no/such/file"],
+        "Could not find asmap file \"/no/such/file\"",
+    ),
+    (
+        &["-uacomment=/"],
+        "User Agent comment (/) contains unsafe characters.",
+    ),
+    (
+        &["-proxy=0.0.0.0:1"],
+        "Invalid -proxy address or hostname: '0.0.0.0:1'",
+    ),
+    (
+        &["-onion=0.0.0.0:1"],
+        "Invalid -onion address or hostname: '0.0.0.0:1'",
+    ),
+    (
+        &["-externalip=0.0.0.0"],
+        "Cannot resolve -externalip address: '0.0.0.0'",
+    ),
+    (&["-maxmempool=1"], "-maxmempool must be at least 5 MB"),
+    (
+        &["-bind=nowhere"],
+        "Cannot resolve -bind address: 'nowhere'",
+    ),
+    (
+        &["-whitebind=127.0.0.1"],
+        "Need to specify a port with -whitebind: '127.0.0.1'",
+    ),
+    (
+        &["-whitelist=nowhere"],
+        "Invalid netmask specified in -whitelist: 'nowhere'",
+    ),
+    (
+        &["-i2psam=0.0.0.0:1"],
+        "Invalid -i2psam address or hostname: '0.0.0.0:1'",
+    ),
+];
+
+/// LA-041, LA-043: of two bad values the one is named that Core's start comes to first, wherever the two stand on the
+/// command line and in the option table.
+#[test]
+fn of_two_bad_values_the_one_core_meets_first_is_named() {
+    let sandbox = Sandbox::new("order");
+    let fails = |options: &[&str], text: &str| {
+        let run = sandbox.run(options);
+        assert_eq!(
+            (run.status, run.stderr.as_str(), run.stdout.as_str()),
+            (Some(1), format!("Error: {text}\n").as_str(), ""),
+            "{options:?}"
+        );
+    };
+    let mut next = BAD_VALUES.iter().skip(1);
+    for (options, text) in BAD_VALUES {
+        fails(options, text);
+        if let Some((others, _)) = next.next() {
+            fails(&[options, *others].concat(), text);
+            fails(&[*others, options].concat(), text);
+        }
+    }
+    // An option whose own checks are far apart, and one whose check needs what another one is wrong about.
+    let conflict = ["-bind=127.0.0.1:18555", "-bind=127.0.0.1:18555"];
+    let duplicate = "Duplicate binding configuration for address 127.0.0.1:18555. Please check your -bind, -bind=...=onion and -whitebind settings.";
+    fails(&conflict, duplicate);
+    fails(
+        &[&conflict[..], &["-whitelist=nowhere"]].concat(),
+        "Invalid netmask specified in -whitelist: 'nowhere'",
+    );
+    fails(
+        &["-bind=nowhere", "-externalip=0.0.0.0"],
+        "Cannot resolve -externalip address: '0.0.0.0'",
+    );
+    fails(
+        &["-bind=nowhere", "-whitebind=1.2.3.4:x"],
+        "Invalid port specified in -whitebind: '1.2.3.4:x'",
+    );
+    fails(
+        &["-onlynet=i2p", "-bind=nowhere"],
+        "Cannot resolve -bind address: 'nowhere'",
+    );
+    fails(
+        &["-onlynet=onion", "-dnsseed=1", "-uacomment=/"],
+        "User Agent comment (/) contains unsafe characters.",
+    );
+    fails(
+        &["-onlynet=onion", "-dnsseed=1", "-proxy=0.0.0.0:1"],
+        "Incompatible options: -dnsseed=1 was explicitly specified, but -onlynet forbids connections to IPv4/IPv6",
+    );
+    fails(
+        &["-peerblockfilters=1", "-prune=600", "-txindex=1"],
+        "Cannot set -peerblockfilters without -blockfilterindex.",
+    );
+
+    // What this node cannot do is said after everything that Core itself would stop at.
+    let refusal = "-coinstatsindex=1 is not supported with rbitcoin-node: the node keeps no UTXO set to index";
+    fails(&["-coinstatsindex=1"], refusal);
+    for (options, text) in BAD_VALUES {
+        fails(&[&["-coinstatsindex=1"], options].concat(), text);
+    }
+
+    // A warning of Core's is given if Core comes to it before it stops.
+    let cut = "Warning: Reducing -maxconnections from 3000 to 2000.\n";
+    let stops = |options: &[&str], text: &str| {
+        let run = sandbox.run(options);
+        assert_eq!(
+            (run.status, run.stderr.as_str()),
+            (Some(1), text),
+            "{options:?}"
+        );
+    };
+    stops(
+        &["-maxconnections=3000", "-blockfilterindex=abc"],
+        "Error: Unknown -blockfilterindex value abc.\n",
+    );
+    stops(
+        &["-maxconnections=3000", "-peertimeout=0"],
+        &format!("{cut}Error: peertimeout must be a positive integer.\n"),
+    );
+    stops(
+        &["-maxconnections=3000", "-coinstatsindex=1"],
+        &format!("{cut}Error: {refusal}\n"),
+    );
+
+    // Mainnet's own errors (core:src/init.cpp:1172, :1186-1193): nothing is started before any of these.
+    let datadir = format!("-datadir={}", sandbox.data());
+    let height = "Error: The -testactivationheight option may not be used on mainnet.\n";
+    let vbparams = "Error: The -vbparams option may not be used on mainnet.\n";
+    let test = "Error: -test=<option> can only be used with regtest\n";
+    for (options, text) in [
+        (
+            ["-vbparams=testdummy:0:9", "-testactivationheight=segwit@1"],
+            height,
+        ),
+        (["-assumevalid=xyz", "-vbparams=testdummy:0:9"], vbparams),
+        (["-testactivationheight=segwit@1", "-test=bip94"], test),
+    ] {
+        let run = sandbox.run_raw(&[&datadir, options[0], options[1]]);
+        assert_eq!(
+            (run.status, run.stderr.as_str()),
+            (Some(1), text),
+            "{options:?}"
+        );
+    }
+}
 
 #[test]
 fn options_are_refused_warned_about_or_accepted_as_the_table_says() {

@@ -61,6 +61,27 @@ with open(f"{out}.{os.getpid()}.part", "w") as handle:
 os.rename(f"{out}.{os.getpid()}.part", f"{out}.{os.getpid()}.note")
 '''
 PATIENCE = 120
+# Bad values in the order Core's start comes to them on regtest, one row for each of its checks that ours makes too. The
+# test `of_two_bad_values_the_one_core_meets_first_is_named` of crates/rbw-launcher has the same rows with their texts.
+BAD_VALUES = [
+    ["-blocksdir=nodir"], ["-blockfilterindex=abc"], ["-prune=600", "-txindex=1"], ["-forcednsseed=1", "-dnsseed=0"],
+    ["-listen=0", "-bind=127.0.0.1"], ["-listen=0", "-listenonion=1"], ["-maxconnections=-1"], ["-rpcmaxconnections=0"],
+    ["-debug=abc"], ["-peertimeout=0"], ["-blockmintxfee=abc"], ["-minimumchainwork=xyz"], ["-assumevalid=xyz"],
+    ["-prune=2"], ["-minrelaytxfee=abc"], ["-dustrelayfee=abc"], ["-limitclustercount=65"], ["-port=0"], ["-rpcport=0"],
+    ["-i2psam=1.2.3.4:x"], ["-onion=1.2.3.4:x"], ["-proxy=1.2.3.4:x"], ["-bind=1.2.3.4:x"], ["-rpcbind=1.2.3.4:x"],
+    ["-torcontrol=1.2.3.4:x"], ["-whitebind=1.2.3.4:x"], ["-zmqpubhashblock=abc:x"], ["-onlynet=abc"],
+    ["-asmap=/no/such/file"], ["-uacomment=/"], ["-proxy=0.0.0.0:1"], ["-onion=0.0.0.0:1"], ["-externalip=0.0.0.0"],
+    ["-maxmempool=1"], ["-bind=nowhere"], ["-whitebind=127.0.0.1"], ["-whitelist=nowhere"], ["-i2psam=0.0.0.0:1"]]
+# The same for an option with checks that are far apart, and for the warnings on the way.
+BAD_TOGETHER = [
+    ["-bind=127.0.0.1:18555", "-bind=127.0.0.1:18555"],
+    ["-bind=127.0.0.1:18555", "-bind=127.0.0.1:18555", "-whitelist=nowhere"],
+    ["-bind=nowhere", "-externalip=0.0.0.0"], ["-bind=nowhere", "-whitebind=1.2.3.4:x"],
+    ["-onlynet=i2p", "-bind=nowhere"], ["-onlynet=onion", "-dnsseed=1", "-uacomment=/"],
+    ["-onlynet=onion", "-dnsseed=1", "-proxy=0.0.0.0:1"], ["-peerblockfilters=1", "-prune=600", "-txindex=1"],
+    ["-maxconnections=3000", "-blockfilterindex=abc"], ["-maxconnections=3000", "-peertimeout=0"],
+    ["-test=other", "-maxconnections=3000", "-assumevalid=xyz"], ["-bind=127.0.0.1:22", "-whitelist=nowhere"],
+    ["-port=22", "-i2psam=0.0.0.0:1"]]
 SIGPIPE_BIT = 1 << (signal.SIGPIPE - 1)
 
 
@@ -233,6 +254,21 @@ class LauncherTest(ProbesTest):
             if ours[name] != wanted:
                 problems.append(f"{name}: ours {json.dumps(ours[name])[:500]}, wanted {json.dumps(wanted)[:500]}")
         return problems
+
+    def error_order(self, node):
+        """Which of two bad values a start names. Each row stands before the next, so the rows' order is Core's. A
+        warning about the machine's limit on open files, which Core alone gives (spec/07 section 3.9), is left out."""
+        out = {}
+        for options in [*BAD_VALUES, *map(list.__add__, BAD_VALUES, BAD_VALUES[1:]), *BAD_TOGETHER]:
+            folder = self.folder(node)
+            with socket.socket() as free:
+                free.bind(("127.0.0.1", 0))
+                port = free.getsockname()[1]
+            usual = ["-printtoconsole=0", f"-rpcport={port}"]
+            ended = self.run_program(node, *self.chosen(folder, [*usual, *options]), folder=folder)
+            said = [line for line in ended["stderr"].splitlines(True) if "because of system limitations" not in line]
+            out[" ".join(options)] = [ended["status"], "".join(said)]
+        return out
 
     def unknown_keys(self, node):
         """What a start that goes on says of what it does not know."""
@@ -500,6 +536,7 @@ class LauncherTest(ProbesTest):
     def run_test(self):
         self.begin()
         self.probe("core-parse-errors", self.parse_errors, judge=self.judge_parse_errors)
+        self.probe("core-error-order", self.error_order)
         self.probe("unknown-conf-keys", self.unknown_keys)
         self.probe("core-daemonwait", self.daemon, judge=self.judge_daemon)
         self.probe("core-settings-before-lock", self.second_start, judge=self.judge_second_start)

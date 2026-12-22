@@ -36,7 +36,7 @@ use std::path::{Path, PathBuf};
 
 use bitcoin_hashes::{HashEngine, HmacEngine, sha256};
 use rbw_args::{ArgsError, ArgsManager, ChainType};
-use rbw_coreutil::{hex_str, split_host_port_parts, to_integral};
+use rbw_coreutil::{hex_str, split_host_port_parts};
 use rbw_ipc::{
     AuthEntry, Chain, EdgeConfig, Limits, LogCategory, LogLevel, Secret, Subnet, WhitelistEntry,
 };
@@ -47,6 +47,7 @@ use crate::listeners::{Binder, bind_endpoints};
 use crate::log::{Categories, Level, LogConfig};
 use crate::managed::NodeLink;
 use crate::netaddr::{Allowed, lookup_subnet};
+use crate::order::check_host_port_options;
 
 /// What Core tells its user when the RPC server cannot be started (`core:src/init.cpp:1635-1636`). The
 /// edge's `init_error` has the same text (LA-211).
@@ -215,33 +216,6 @@ pub fn check_parameter_interaction(args: &ArgsManager) -> Result<(), Vec<u8>> {
             b"-rpcmaxconnections must be greater than zero. Use -server=0 to disable HTTP."
                 .to_vec(),
         );
-    }
-    Ok(())
-}
-
-/// Core's check of the ports in `-rpcport` and `-rpcbind`, made whether or not there is to be a server:
-/// `CheckHostPortOptions` (`core:src/init.cpp:1288-1326`), with `InvalidPortErrMsg`
-/// (`core:src/common/messages.cpp:148-151`). A port is 1 to 65535 in digits.
-fn check_host_port_options(args: &ArgsManager) -> Result<(), Failure> {
-    let invalid = |option: &str, value: &[u8]| {
-        Failure::Init(cat(&[
-            b"Invalid port specified in ",
-            option.as_bytes(),
-            b": '",
-            value,
-            b"'",
-        ]))
-    };
-    if let Some(port) = args.get_arg("-rpcport")? {
-        let number = std::str::from_utf8(&port).ok().and_then(to_integral::<u16>);
-        if number.is_none_or(|number| number == 0) {
-            return Err(invalid("-rpcport", &port));
-        }
-    }
-    for value in args.get_args("-rpcbind")? {
-        if !split_host_port_parts(&String::from_utf8_lossy(&value)).valid {
-            return Err(invalid("-rpcbind", &value));
-        }
     }
     Ok(())
 }
@@ -549,7 +523,9 @@ pub fn rpc_options(
         auth_log: Vec::new(),
     };
     let built = (|| {
-        check_host_port_options(args)?;
+        if let Some(text) = check_host_port_options(args)? {
+            return Err(Failure::Init(text));
+        }
         if !args.get_bool_arg_or("-server", false)? {
             return Ok(());
         }

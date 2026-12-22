@@ -15,6 +15,7 @@ use rbw_args::{ArgsError, ArgsManager, ChainType};
 
 use crate::mappings::{self, Ctx};
 use crate::options::{Conversion, CoreDefault, Disposition, OptionRow, Owner, option_table};
+use crate::order::CoreStep;
 
 /// One line for the node's conf file: `key=value`.
 #[derive(Clone, PartialEq, Eq)]
@@ -47,11 +48,11 @@ pub enum Verdict {
     /// node cannot do what the option asks.
     Refused(Vec<u8>),
     /// The start stops in the same way with a text that is Core's own: the value is one Core itself
-    /// rejects (LA-043). No build may accept it.
-    Invalid(Vec<u8>),
+    /// rejects (LA-043), at that place of its start. No build may accept it.
+    Invalid(CoreStep, Vec<u8>),
     /// A warning Core itself gives (`InitWarning`, `core:src/node/interface_ui.cpp:33`): logged and
     /// printed on standard error as `Warning: ` and this text.
-    CoreWarning(Vec<u8>),
+    CoreWarning(CoreStep, Vec<u8>),
     /// A warning line of ours for `debug.log` (accepted-no-effect; decision D9: never stderr).
     Warning(Vec<u8>),
     /// A line of the node's conf file.
@@ -193,7 +194,7 @@ pub fn evaluate_option(
     if row.name == "-vbparams" && chain == ChainType::Main && args.is_arg_set(row.name) {
         // Core has its own error there (`core:src/init.cpp:1190-1192`), before the node would have a say.
         let text = b"The -vbparams option may not be used on mainnet.";
-        return Ok(vec![Verdict::Invalid(text.to_vec())]);
+        return Ok(vec![Verdict::Invalid(CoreStep::Mainnet, text.to_vec())]);
     }
     let Some(value) = non_default(row, args)? else {
         return Ok(Vec::new());
@@ -268,8 +269,8 @@ pub type Overrides<'a> = &'a dyn Fn(&'static OptionRow, &[Verdict]) -> Option<Ve
 
 /// The findings for every option of the table, in the table's order, as the product has them. `chain` is
 /// the chain that `init_config_dirs` selected; `args` have been through parameter interaction (LA-026).
-/// The caller stops at the first [`Verdict::Refused`] or [`Verdict::Invalid`], before any child process
-/// is started (LA-041), and logs the warnings.
+/// The caller stops at the first [`Verdict::Invalid`] by its [`CoreStep`], and without one at the first
+/// [`Verdict::Refused`], before any child process is started (LA-041), and logs the warnings.
 pub fn evaluate(args: &ArgsManager, chain: ChainType) -> Result<Vec<Finding>, ArgsError> {
     evaluate_with(args, chain, &|_, _| None)
 }

@@ -34,7 +34,7 @@ fn show(finding: &Finding) -> Option<String> {
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     Some(match &finding.verdict {
         Verdict::NodeConf(line) => format!("{}={}", line.key, text(&line.value)),
-        Verdict::Invalid(error) => format!("Error: {}", text(error)),
+        Verdict::Invalid(_, error) => format!("Error: {}", text(error)),
         Verdict::Refused(error) => {
             let error = text(error);
             let (shown, reason) = error
@@ -42,7 +42,7 @@ fn show(finding: &Finding) -> Option<String> {
                 .unwrap_or_else(|| panic!("{error}"));
             format!("Refused: {shown}: {reason}")
         }
-        Verdict::CoreWarning(warning) => format!("Warning: {}", text(warning)),
+        Verdict::CoreWarning(_, warning) => format!("Warning: {}", text(warning)),
         Verdict::Warning(warning) => format!("[warning] {}", text(warning)),
         Verdict::Emulated(_) => return None,
     })
@@ -1568,8 +1568,8 @@ fn no_text_of_a_mapping_holds_a_sensitive_value() {
         for finding in &found {
             match &finding.verdict {
                 Verdict::Refused(text)
-                | Verdict::Invalid(text)
-                | Verdict::CoreWarning(text)
+                | Verdict::Invalid(_, text)
+                | Verdict::CoreWarning(_, text)
                 | Verdict::Warning(text) => {
                     assert!(
                         !String::from_utf8_lossy(text).contains(CANARY),

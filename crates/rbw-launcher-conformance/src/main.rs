@@ -446,8 +446,8 @@ mod tests {
                         format!("warning: {}", String::from_utf8(text).unwrap())
                     }
                     Verdict::Refused(_) => "refused".to_owned(),
-                    Verdict::Invalid(_) => "invalid".to_owned(),
-                    Verdict::CoreWarning(_) => "Core's warning".to_owned(),
+                    Verdict::Invalid(..) => "invalid".to_owned(),
+                    Verdict::CoreWarning(..) => "Core's warning".to_owned(),
                     Verdict::Emulated(_) => "emulated".to_owned(),
                 })
                 .collect()

@@ -547,8 +547,8 @@ fn no_text_holds_a_sensitive_value() {
     for finding in &found {
         match &finding.verdict {
             Verdict::Refused(text)
-            | Verdict::Invalid(text)
-            | Verdict::CoreWarning(text)
+            | Verdict::Invalid(_, text)
+            | Verdict::CoreWarning(_, text)
             | Verdict::Warning(text) => {
                 assert!(!String::from_utf8_lossy(text).contains(CANARY));
             }

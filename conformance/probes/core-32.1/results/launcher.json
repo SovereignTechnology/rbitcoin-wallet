@@ -67,6 +67,360 @@
     "stdout": "Bitcoin Core starting\n"
    }
   },
+  "core-error-order": {
+   "-asmap=/no/such/file": [
+    1,
+    "Error: Could not find asmap file \"/no/such/file\"\n"
+   ],
+   "-asmap=/no/such/file -uacomment=/": [
+    1,
+    "Error: Could not find asmap file \"/no/such/file\"\n"
+   ],
+   "-assumevalid=xyz": [
+    1,
+    "Error: Invalid assumevalid block hash specified (xyz), must be up to 64 hex digits (or 0 to disable)\n"
+   ],
+   "-assumevalid=xyz -prune=2": [
+    1,
+    "Error: Invalid assumevalid block hash specified (xyz), must be up to 64 hex digits (or 0 to disable)\n"
+   ],
+   "-bind=1.2.3.4:x": [
+    1,
+    "Error: Invalid port specified in -bind: '1.2.3.4:x'\n"
+   ],
+   "-bind=1.2.3.4:x -rpcbind=1.2.3.4:x": [
+    1,
+    "Error: Invalid port specified in -bind: '1.2.3.4:x'\n"
+   ],
+   "-bind=127.0.0.1:18555 -bind=127.0.0.1:18555": [
+    1,
+    "Error: Duplicate binding configuration for address 127.0.0.1:18555. Please check your -bind, -bind=...=onion and -whitebind settings.\n"
+   ],
+   "-bind=127.0.0.1:18555 -bind=127.0.0.1:18555 -whitelist=nowhere": [
+    1,
+    "Error: Invalid netmask specified in -whitelist: 'nowhere'\n"
+   ],
+   "-bind=127.0.0.1:22 -whitelist=nowhere": [
+    1,
+    "Warning: -bind request to listen on port 22. This port is considered \"bad\" and thus it is unlikely that any peer will connect to it. See doc/p2p-bad-ports.md for details and a full list.\nError: Invalid netmask specified in -whitelist: 'nowhere'\n"
+   ],
+   "-bind=nowhere": [
+    1,
+    "Error: Cannot resolve -bind address: 'nowhere'\n"
+   ],
+   "-bind=nowhere -externalip=0.0.0.0": [
+    1,
+    "Error: Cannot resolve -externalip address: '0.0.0.0'\n"
+   ],
+   "-bind=nowhere -whitebind=1.2.3.4:x": [
+    1,
+    "Error: Invalid port specified in -whitebind: '1.2.3.4:x'\n"
+   ],
+   "-bind=nowhere -whitebind=127.0.0.1": [
+    1,
+    "Error: Cannot resolve -bind address: 'nowhere'\n"
+   ],
+   "-blockfilterindex=abc": [
+    1,
+    "Error: Unknown -blockfilterindex value abc.\n"
+   ],
+   "-blockfilterindex=abc -prune=600 -txindex=1": [
+    1,
+    "Error: Unknown -blockfilterindex value abc.\n"
+   ],
+   "-blockmintxfee=abc": [
+    1,
+    "Error: Invalid amount for -blockmintxfee=<amount>: 'abc'\n"
+   ],
+   "-blockmintxfee=abc -minimumchainwork=xyz": [
+    1,
+    "Error: Invalid amount for -blockmintxfee=<amount>: 'abc'\n"
+   ],
+   "-blocksdir=nodir": [
+    1,
+    "Error: Specified blocks directory \"nodir\" does not exist.\n"
+   ],
+   "-blocksdir=nodir -blockfilterindex=abc": [
+    1,
+    "Error: Specified blocks directory \"nodir\" does not exist.\n"
+   ],
+   "-debug=abc": [
+    1,
+    "Error: Unsupported logging category -debug=abc.\n"
+   ],
+   "-debug=abc -peertimeout=0": [
+    1,
+    "Error: Unsupported logging category -debug=abc.\n"
+   ],
+   "-dustrelayfee=abc": [
+    1,
+    "Error: Invalid amount for -dustrelayfee=<amount>: 'abc'\n"
+   ],
+   "-dustrelayfee=abc -limitclustercount=65": [
+    1,
+    "Error: Invalid amount for -dustrelayfee=<amount>: 'abc'\n"
+   ],
+   "-externalip=0.0.0.0": [
+    1,
+    "Error: Cannot resolve -externalip address: '0.0.0.0'\n"
+   ],
+   "-externalip=0.0.0.0 -maxmempool=1": [
+    1,
+    "Error: Cannot resolve -externalip address: '0.0.0.0'\n"
+   ],
+   "-forcednsseed=1 -dnsseed=0": [
+    1,
+    "Error: Cannot set -forcednsseed to true when setting -dnsseed to false.\n"
+   ],
+   "-forcednsseed=1 -dnsseed=0 -listen=0 -bind=127.0.0.1": [
+    1,
+    "Error: Cannot set -forcednsseed to true when setting -dnsseed to false.\n"
+   ],
+   "-i2psam=0.0.0.0:1": [
+    1,
+    "Error: Invalid -i2psam address or hostname: '0.0.0.0:1'\n"
+   ],
+   "-i2psam=1.2.3.4:x": [
+    1,
+    "Error: Invalid port specified in -i2psam: '1.2.3.4:x'\n"
+   ],
+   "-i2psam=1.2.3.4:x -onion=1.2.3.4:x": [
+    1,
+    "Error: Invalid port specified in -i2psam: '1.2.3.4:x'\n"
+   ],
+   "-limitclustercount=65": [
+    1,
+    "Error: limitclustercount must be less than or equal to 64\n"
+   ],
+   "-limitclustercount=65 -port=0": [
+    1,
+    "Error: limitclustercount must be less than or equal to 64\n"
+   ],
+   "-listen=0 -bind=127.0.0.1": [
+    1,
+    "Error: Cannot set -bind or -whitebind together with -listen=0\n"
+   ],
+   "-listen=0 -bind=127.0.0.1 -listen=0 -listenonion=1": [
+    1,
+    "Error: Cannot set -bind or -whitebind together with -listen=0\n"
+   ],
+   "-listen=0 -listenonion=1": [
+    1,
+    "Error: Cannot set -listen=0 together with -listenonion=1\n"
+   ],
+   "-listen=0 -listenonion=1 -maxconnections=-1": [
+    1,
+    "Error: Cannot set -listen=0 together with -listenonion=1\n"
+   ],
+   "-maxconnections=-1": [
+    1,
+    "Error: -maxconnections must be greater or equal than zero\n"
+   ],
+   "-maxconnections=-1 -rpcmaxconnections=0": [
+    1,
+    "Error: -maxconnections must be greater or equal than zero\n"
+   ],
+   "-maxconnections=3000 -blockfilterindex=abc": [
+    1,
+    "Error: Unknown -blockfilterindex value abc.\n"
+   ],
+   "-maxconnections=3000 -peertimeout=0": [
+    1,
+    "Warning: Reducing -maxconnections from 3000 to 2000.\nError: peertimeout must be a positive integer.\n"
+   ],
+   "-maxmempool=1": [
+    1,
+    "Error: -maxmempool must be at least 5 MB\n"
+   ],
+   "-maxmempool=1 -bind=nowhere": [
+    1,
+    "Error: -maxmempool must be at least 5 MB\n"
+   ],
+   "-minimumchainwork=xyz": [
+    1,
+    "Error: Invalid minimum work specified (xyz), must be up to 64 hex digits\n"
+   ],
+   "-minimumchainwork=xyz -assumevalid=xyz": [
+    1,
+    "Error: Invalid minimum work specified (xyz), must be up to 64 hex digits\n"
+   ],
+   "-minrelaytxfee=abc": [
+    1,
+    "Error: Invalid amount for -minrelaytxfee=<amount>: 'abc'\n"
+   ],
+   "-minrelaytxfee=abc -dustrelayfee=abc": [
+    1,
+    "Error: Invalid amount for -minrelaytxfee=<amount>: 'abc'\n"
+   ],
+   "-onion=0.0.0.0:1": [
+    1,
+    "Error: Invalid -onion address or hostname: '0.0.0.0:1'\n"
+   ],
+   "-onion=0.0.0.0:1 -externalip=0.0.0.0": [
+    1,
+    "Error: Invalid -onion address or hostname: '0.0.0.0:1'\n"
+   ],
+   "-onion=1.2.3.4:x": [
+    1,
+    "Error: Invalid port specified in -onion: '1.2.3.4:x'\n"
+   ],
+   "-onion=1.2.3.4:x -proxy=1.2.3.4:x": [
+    1,
+    "Error: Invalid port specified in -onion: '1.2.3.4:x'\n"
+   ],
+   "-onlynet=abc": [
+    1,
+    "Error: Unknown network specified in -onlynet: 'abc'\n"
+   ],
+   "-onlynet=abc -asmap=/no/such/file": [
+    1,
+    "Error: Unknown network specified in -onlynet: 'abc'\n"
+   ],
+   "-onlynet=i2p -bind=nowhere": [
+    1,
+    "Error: Cannot resolve -bind address: 'nowhere'\n"
+   ],
+   "-onlynet=onion -dnsseed=1 -proxy=0.0.0.0:1": [
+    1,
+    "Error: Incompatible options: -dnsseed=1 was explicitly specified, but -onlynet forbids connections to IPv4/IPv6\n"
+   ],
+   "-onlynet=onion -dnsseed=1 -uacomment=/": [
+    1,
+    "Error: User Agent comment (/) contains unsafe characters.\n"
+   ],
+   "-peerblockfilters=1 -prune=600 -txindex=1": [
+    1,
+    "Error: Cannot set -peerblockfilters without -blockfilterindex.\n"
+   ],
+   "-peertimeout=0": [
+    1,
+    "Error: peertimeout must be a positive integer.\n"
+   ],
+   "-peertimeout=0 -blockmintxfee=abc": [
+    1,
+    "Error: peertimeout must be a positive integer.\n"
+   ],
+   "-port=0": [
+    1,
+    "Error: Invalid port specified in -port: '0'\n"
+   ],
+   "-port=0 -rpcport=0": [
+    1,
+    "Error: Invalid port specified in -port: '0'\n"
+   ],
+   "-port=22 -i2psam=0.0.0.0:1": [
+    1,
+    "Warning: -port request to listen on port 22. This port is considered \"bad\" and thus it is unlikely that any peer will connect to it. See doc/p2p-bad-ports.md for details and a full list.\nError: Invalid -i2psam address or hostname: '0.0.0.0:1'\n"
+   ],
+   "-proxy=0.0.0.0:1": [
+    1,
+    "Error: Invalid -proxy address or hostname: '0.0.0.0:1'\n"
+   ],
+   "-proxy=0.0.0.0:1 -onion=0.0.0.0:1": [
+    1,
+    "Error: Invalid -proxy address or hostname: '0.0.0.0:1'\n"
+   ],
+   "-proxy=1.2.3.4:x": [
+    1,
+    "Error: Invalid port specified in -proxy: '1.2.3.4:x'\n"
+   ],
+   "-proxy=1.2.3.4:x -bind=1.2.3.4:x": [
+    1,
+    "Error: Invalid port specified in -proxy: '1.2.3.4:x'\n"
+   ],
+   "-prune=2": [
+    1,
+    "Error: Prune configured below the minimum of 550 MiB.  Please use a higher number.\n"
+   ],
+   "-prune=2 -minrelaytxfee=abc": [
+    1,
+    "Error: Prune configured below the minimum of 550 MiB.  Please use a higher number.\n"
+   ],
+   "-prune=600 -txindex=1": [
+    1,
+    "Error: Prune mode is incompatible with -txindex.\n"
+   ],
+   "-prune=600 -txindex=1 -forcednsseed=1 -dnsseed=0": [
+    1,
+    "Error: Prune mode is incompatible with -txindex.\n"
+   ],
+   "-rpcbind=1.2.3.4:x": [
+    1,
+    "Error: Invalid port specified in -rpcbind: '1.2.3.4:x'\n"
+   ],
+   "-rpcbind=1.2.3.4:x -torcontrol=1.2.3.4:x": [
+    1,
+    "Error: Invalid port specified in -rpcbind: '1.2.3.4:x'\n"
+   ],
+   "-rpcmaxconnections=0": [
+    1,
+    "Error: -rpcmaxconnections must be greater than zero. Use -server=0 to disable HTTP.\n"
+   ],
+   "-rpcmaxconnections=0 -debug=abc": [
+    1,
+    "Error: -rpcmaxconnections must be greater than zero. Use -server=0 to disable HTTP.\n"
+   ],
+   "-rpcport=0": [
+    1,
+    "Error: Invalid port specified in -rpcport: '0'\n"
+   ],
+   "-rpcport=0 -i2psam=1.2.3.4:x": [
+    1,
+    "Error: Invalid port specified in -rpcport: '0'\n"
+   ],
+   "-test=other -maxconnections=3000 -assumevalid=xyz": [
+    1,
+    "Warning: Reducing -maxconnections from 3000 to 2000.\nWarning: Unrecognised option \"other\" provided in -test=<option>.\nError: Invalid assumevalid block hash specified (xyz), must be up to 64 hex digits (or 0 to disable)\n"
+   ],
+   "-torcontrol=1.2.3.4:x": [
+    1,
+    "Error: Invalid port specified in -torcontrol: '1.2.3.4:x'\n"
+   ],
+   "-torcontrol=1.2.3.4:x -whitebind=1.2.3.4:x": [
+    1,
+    "Error: Invalid port specified in -torcontrol: '1.2.3.4:x'\n"
+   ],
+   "-uacomment=/": [
+    1,
+    "Error: User Agent comment (/) contains unsafe characters.\n"
+   ],
+   "-uacomment=/ -proxy=0.0.0.0:1": [
+    1,
+    "Error: User Agent comment (/) contains unsafe characters.\n"
+   ],
+   "-whitebind=1.2.3.4:x": [
+    1,
+    "Error: Invalid port specified in -whitebind: '1.2.3.4:x'\n"
+   ],
+   "-whitebind=1.2.3.4:x -zmqpubhashblock=abc:x": [
+    1,
+    "Error: Invalid port specified in -whitebind: '1.2.3.4:x'\n"
+   ],
+   "-whitebind=127.0.0.1": [
+    1,
+    "Error: Need to specify a port with -whitebind: '127.0.0.1'\n"
+   ],
+   "-whitebind=127.0.0.1 -whitelist=nowhere": [
+    1,
+    "Error: Need to specify a port with -whitebind: '127.0.0.1'\n"
+   ],
+   "-whitelist=nowhere": [
+    1,
+    "Error: Invalid netmask specified in -whitelist: 'nowhere'\n"
+   ],
+   "-whitelist=nowhere -i2psam=0.0.0.0:1": [
+    1,
+    "Error: Invalid netmask specified in -whitelist: 'nowhere'\n"
+   ],
+   "-zmqpubhashblock=abc:x": [
+    1,
+    "Error: Invalid port specified in -zmqpubhashblock: 'abc:x'\n"
+   ],
+   "-zmqpubhashblock=abc:x -onlynet=abc": [
+    1,
+    "Error: Invalid port specified in -zmqpubhashblock: 'abc:x'\n"
+   ]
+  },
   "core-lock-kind": {
    ".lock": [
     {

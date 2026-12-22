@@ -605,6 +605,11 @@ status = "answered"
 keys = ["launcher.core-alertnotify-text"]
 finding = "The text comes in single quotes: `Unknown new rules activated (versionbit 3)`, the same as in `warnings`. Core looks at the first five version bits alone."
 
+[probe.core-error-order]
+status = "answered"
+keys = ["launcher.core-error-order"]
+finding = "Core names the bad value its start comes to first, wherever it stands on the command line: 38 values, each beside the next one in the order of its source, give 38 times the first one's text. The ports of all options are checked before anything else about an address. A warning is printed if it comes before the error. Ours says the same in every case. With `-maxconnections=3000` Core also warns when the machine allows it fewer open files; ours does not look at that limit."
+
 [probe.core-parse-errors]
 status = "answered"
 keys = ["launcher.core-parse-errors", "launcher.unknown-conf-keys"]

@@ -6,7 +6,7 @@ Every `probe:<name>` cited in `spec/`, and whether the probe run in `core-32.1/r
 our own programs a test of theirs, settles it.
 A requirement whose only verification is a probe marked *not run* is not yet verified.
 
-Cited: 141. Answered: 125. Partly: 8. Not run: 8.
+Cited: 142. Answered: 126. Partly: 8. Not run: 8.
 
 | Probe | Cited in | Status | Finding |
 |---|---|---|---|
@@ -27,6 +27,7 @@ Cited: 141. Answered: 125. Partly: 8. Not run: 8.
 | `cookie-path-per-chain` | 01 | answered | The cookie is `.cookie` in the data directory itself on mainnet, and in `testnet3`, `testnet4`, `signet` and `regtest` on the others: mode 0600, `__cookie__:` and 64 hex characters, no trailing newline. It is gone after the stop. |
 | `core-alertnotify-text` | 07 | answered | The text comes in single quotes: `Unknown new rules activated (versionbit 3)`, the same as in `warnings`. Core looks at the first five version bits alone. |
 | `core-daemonwait` | 07 | answered | Both print `Bitcoin Core starting` on standard output and nothing on standard error, and leave a server with a session of its own, the folder it was started in and `/dev/null` for its three standard streams. With `-daemonwait` calls are answered from then on. When the pid file cannot be written, `-daemon` has exited 0 by then; `-daemonwait` exits 1 with `Error during initialization - check debug.log for details`. Ours the same, but for a call right after `-daemonwait`, which may still get -28 (D16). |
+| `core-error-order` | 07 | answered | Core names the bad value its start comes to first, wherever it stands on the command line: 38 values, each beside the next one in the order of its source, give 38 times the first one's text. The ports of all options are checked before anything else about an address. A warning is printed if it comes before the error. Ours says the same in every case. With `-maxconnections=3000` Core also warns when the machine allows it fewer open files; ours does not look at that limit. |
 | `core-help-options` | 07 | answered | Recorded by the oracle job of 2026-11-30 as conformance/data/core-32.1/texts/bitcoind-help-debug.txt. The 184 option names it prints are exactly the visible options the source registers at the pin (conformance/data/core-32.1/options.json); with the 13 hidden ones they are the 197 rows of 07 section 3. conformance/tools/check_core_options.py repeats the comparison in every gate. |
 | `core-lock-kind` | 07 | answered | A POSIX write lock on the whole file, on `.lock` and on `blocks/.lock`. Ours holds the same. |
 | `core-notify-shell` | 07 | answered | -walletnotify with `%s|%w|%b|%h` produced `<txid>|<wallet>|unconfirmed|-1` for a mempool transaction and `<txid>|<wallet>|<blockhash>|<height>` for a confirmed one; -blocknotify `%s` one block hash per line; -startupnotify ran once. The shell is called `sh`, and a wallet's name with quotes, blanks, `%`, `;` and `$` in it arrives as it is. The command has the environment and the working directory of the server; from Core also its open files, its process group and SIGPIPE ignored, none of which ours hands on (LA-126). |

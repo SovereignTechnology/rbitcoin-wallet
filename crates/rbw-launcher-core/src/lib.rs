@@ -58,6 +58,7 @@ mod options;
 // rustfmt would rewrap it.
 #[rustfmt::skip]
 mod options_gen;
+mod order;
 mod output;
 mod own_child;
 mod signals;
@@ -97,6 +98,7 @@ pub use options::{
     is_sensitive_name, option_table, option_table_inputs, register_launcher_options,
     register_options,
 };
+pub use order::{CoreStep, check_host_port_options};
 /// The arguments as [`Hooks::conformance_verdicts`] is handed them.
 pub use rbw_args::ArgsManager;
 pub use signals::Signals;

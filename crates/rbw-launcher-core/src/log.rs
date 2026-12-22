@@ -145,6 +145,8 @@ pub struct Entry {
     pub time: Timestamp,
     /// Its level.
     pub level: Level,
+    /// The name Core gives the thread that logged it.
+    pub thread: &'static str,
     /// Where it was logged.
     pub loc: SourceLoc,
     /// The message, as bytes: it may quote input that is not UTF-8.
@@ -156,8 +158,9 @@ pub struct Entry {
 ///
 /// Port of `Logger::Format` with `LogTimestampStr`, `GetLogPrefix` and `LogEscapeMessage`
 /// (`core:src/logging.cpp:416`, `:309`, `:352`, `:338`). The launcher logs without a category, and its
-/// lines come from its one thread, which Core names `init` (`core:src/bitcoind.cpp:277`). A mock time
-/// (`-mocktime`) is not shown: the launcher's clock is never mocked.
+/// lines come from its one thread, which Core names `init` and, once it shuts down, `shutoff`
+/// (`core:src/bitcoind.cpp:277`, `core:src/init.cpp:321`). A mock time (`-mocktime`) is not shown: the
+/// launcher's clock is never mocked.
 pub fn format_entry(config: &LogConfig, entry: &Entry) -> Vec<u8> {
     let mut line = Vec::new();
     if config.timestamps {
@@ -170,7 +173,7 @@ pub fn format_entry(config: &LogConfig, entry: &Entry) -> Vec<u8> {
         line.push(b' ');
     }
     if config.thread_names {
-        line.extend_from_slice(b"[init] ");
+        line.extend_from_slice(format!("[{}] ", entry.thread).as_bytes());
     }
     if config.source_locations {
         let SourceLoc {
@@ -502,9 +505,26 @@ pub struct Logger {
     started: bool,
     /// `m_reopen_file` (`core:src/logging.h:178`): set on SIGHUP, acted on by the next line.
     reopen: bool,
+    /// Whether the shutdown has begun, after which Core's main thread has another name.
+    shutting_down: bool,
 }
 
 impl Logger {
+    /// What Core calls the thread that logs now: `init`, and `shutoff` once `Shutdown` has logged its first line
+    /// (`core:src/bitcoind.cpp:277`, `core:src/init.cpp:314-321`).
+    pub(crate) fn thread(&self) -> &'static str {
+        if self.shutting_down {
+            "shutoff"
+        } else {
+            "init"
+        }
+    }
+
+    /// The lines from here on are those of the shutdown.
+    pub(crate) fn shutdown_begins(&mut self) {
+        self.shutting_down = true;
+    }
+
     /// Logs one line: kept while the log is not open, written at once after.
     ///
     /// Port of `LogPrint_` (`core:src/logging.cpp:442`).
@@ -616,6 +636,7 @@ impl Logger {
         now: Timestamp,
     ) -> std::io::Result<()> {
         let mut shrink_warning = None;
+        let thread = self.thread();
         if config.print_to_file {
             if shrink {
                 shrink_warning = shrink_debug_file(&config.file_path);
@@ -632,6 +653,7 @@ impl Logger {
         let note = |level, message: String| Entry {
             time: now,
             level,
+            thread,
             loc: here!(),
             message: message.into_bytes(),
         };
@@ -678,6 +700,7 @@ mod tests {
                 micros: 7_089,
             },
             level,
+            thread: "init",
             loc: SourceLoc {
                 file: "crates/x/src/start.rs",
                 line: 42,
