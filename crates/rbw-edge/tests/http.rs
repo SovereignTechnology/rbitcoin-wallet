@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use common::{Binary, Edge, End, Http, MAX_BODY_SIZE, PATIENCE, assert_reply, config, get, header};
 use rbw_http::BodyFraming;
+use rbw_ipc::Message;
 
 /// Core's `MAX_HEADERS_SIZE` (`core:src/httpserver.h:78`).
 const MAX_HEADERS_SIZE: usize = 8192;
@@ -22,6 +23,49 @@ const TIMEOUT: u32 = 2;
 
 /// Long enough for the server's 50 ms turn to have come several times.
 const A_WHILE: Duration = Duration::from_millis(400);
+
+/// A reply waits until the launcher has the lines before it in `debug.log` (`spec/07-launcher.md` LA-214), and only when
+/// there are any; `shutdown` ends the wait.
+#[test]
+fn a_reply_comes_after_its_lines_are_logged() {
+    let (mut edge, addr) = Edge::start_one(Binary::Product, config());
+    // The answers of the harness come at once.
+    assert_reply(&Http::connect(addr).request(get("/none")), 404, b"");
+
+    edge.keep_log_sync();
+    let mut client = Http::connect(addr);
+    client.send(get("/none"));
+    let seq = match edge.recv() {
+        Ok(Message::LogSync { seq }) => seq,
+        other => panic!("no log_sync: {other:?}\n{}", edge.log_text()),
+    };
+    // Less than what a reply waits at most.
+    assert!(client.is_quiet_for(Duration::from_millis(200)));
+    edge.send(&Message::LogSynced { seq });
+    assert_reply(&client.reply(), 404, b"");
+
+    // A launcher that says nothing holds a reply for a second.
+    let begun = Instant::now();
+    client.send(get("/none"));
+    assert_reply(&client.reply(), 404, b"");
+    assert!(begun.elapsed() >= Duration::from_millis(900));
+    edge.shutdown();
+
+    // Nothing is logged, nothing is asked.
+    let mut silent = config();
+    silent.log = Vec::new();
+    let (mut edge, addr) = Edge::start_one(Binary::Product, silent);
+    edge.keep_log_sync();
+    let mut client = Http::connect(addr);
+    let _ = client.request(get("/none"));
+    // What the start logged may be asked about once.
+    if let Ok(Some(seq)) = edge.log_sync_within(A_WHILE) {
+        edge.send(&Message::LogSynced { seq });
+    }
+    assert_reply(&client.request(get("/none")), 404, b"");
+    assert_eq!(edge.log_sync_within(A_WHILE), Ok(None));
+    edge.shutdown();
+}
 
 /// `check_default_connection`, `check_keepalive_connection` and `check_close_connection`
 /// (`core:test/functional/interface_http.py:168-223`), and HTTP/1.0 (`spec/01-transport.md` TR-009,

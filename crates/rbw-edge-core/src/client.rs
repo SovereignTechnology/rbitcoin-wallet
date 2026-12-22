@@ -151,6 +151,9 @@ impl Client {
             )
         });
 
+        // A client that has the reply finds the lines before it in the log (`spec/07-launcher.md` LA-214).
+        self.ctx.log.before_reply();
+
         // If the send buffer was empty before we wrote this reply, we can try an
         // optimistic send: push the data out the socket right now, instead
         // of waiting for the next iteration of the I/O loop.

@@ -552,6 +552,10 @@ impl ManagedChildren {
                 Ok(Some(Message::Warning { text })) => {
                     context.log(Level::Warning, text.as_bytes());
                 }
+                // Its lines before it are in `debug.log` already: a message is taken only after them (LA-214).
+                Ok(Some(Message::LogSync { seq })) => {
+                    edge.answer(context, &Message::LogSynced { seq })?;
+                }
                 Ok(Some(message)) => {
                     let Some(wallets) = self.wallets.as_mut() else {
                         return Err(edge.unexpected(&message));

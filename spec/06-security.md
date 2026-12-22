@@ -224,7 +224,8 @@ decision D22 there). This section defines the channel; the launcher's side is `0
   process can ask it for an answer as often as it likes (`log_sync`, `07` LA-214). The answer to a question the
   process asked (`log_synced`, `settings_updated`) MUST be written without waiting: a process that reads its channel
   has room for it, as it asks again only after it has read the last answer, so a channel with no room for the whole
-  frame is one the process does not read, and the process is taken as failed and killed. Every other write to a
+  frame is one the process does not read, and the process is taken as failed and killed. The edge asks `log_sync` too,
+  one question at a time, and is answered in the same way. Every other write to a
   wallet process MUST be bounded in time: one the process does not take in 10 seconds fails as a broken channel
   does. While the edge stops, the launcher reads at most as many messages of a wallet process per round as in a
   turn of its loop, so that a process that says without end does not hold the stop. *Verified by:* the channel test
@@ -286,7 +287,7 @@ can be on at level `info`, which `logging` lists as active and which writes no d
 | `wallet_opened`, `wallet_closed` | wallet process to launcher, once each | the wallet is open; nothing of it is open any more, because of `unloadwallet` or because a call that was to open it failed, and the process ends. What the call said of opening it at startup |
 | `wallet_transaction` | wallet process to launcher, when `-walletnotify` is set | a transaction of the wallet came in or changed: its txid, and the block it is in with its height or none (`07` LA-121). The launcher makes the command and knows the wallet's name |
 | `settings_updated` | launcher to wallet process, after each of the two | whether `settings.json` is as the call wanted it |
-| `log_sync`, `log_synced` | wallet process to launcher and back, before the reply to a call during which the process wrote log lines | a number, which the answer repeats; the launcher answers once the lines written before the question are in `debug.log` (`07` LA-214) |
+| `log_sync`, `log_synced` | wallet process or edge to launcher and back, before the reply to a call during which the process wrote log lines | a number, which the answer repeats; the launcher answers once the lines written before the question are in `debug.log` (`07` LA-214) |
 | `listeners_bound` | edge to launcher, once | the addresses it accepts on, those of its `listener`s, with the kernel's port where 0 was asked (since version 12 the launcher bound them; before, the edge did); the launcher then writes the cookie file (`07` LA-212). The edge's own warmup is over before it sends this (`01` TR-070), and `node_serving` never comes before it |
 | `init_error` | child to launcher | start-up failed; the text is Core's message without the `Error: ` prefix; the launcher prints it, shuts down and exits 1 (`07` LA-008, LA-011) |
 | `node_serving` | edge to launcher, each time the node starts to answer | the node answered `getblockchaininfo` on the node link and its `chain` is the launcher's (`07` LA-067). Sent by the edge's probe, which asks once a second while the node does not serve: never before `listeners_bound`; once when the node first answers; and again each time it answers after a connection to it was refused or found no socket (`01` TR-104). Never sent for a node of another chain. Nothing is sent when the node stops answering |

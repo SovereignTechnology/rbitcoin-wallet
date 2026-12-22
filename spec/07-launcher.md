@@ -1431,8 +1431,15 @@ and the table of messages. Here: what the launcher does with it, and in which or
   the last answer, it sends `log_sync` with a number and waits for `log_synced` with the same number, which the
   launcher sends after it has taken the question and so written those lines (`rbw-walletproc` `Launcher::sync_log`;
   `06` §3.1 table). It does not wait once the launcher is gone or has asked it to stop. Without it a test that reads
-  `debug.log` at once after the reply missed the wallet's line (`wallet_groups.py`, lab of 2026-12-06). *Verified by:* the edge's spawn tests (every line of every run is checked against
-  the form); the launcher's spawn tests (step S10 of `docs/m0-plan.md`); the edge test
+  `debug.log` at once after the reply missed the wallet's line (`wallet_groups.py`, lab of 2026-12-06). The edge MUST
+  do the same before it writes a reply (`rbw-edge-core` `Log::before_reply`): `interface_http.py` missed a line of
+  the edge in the same way (lab of 2026-12-21). It asks from `listeners_bound` until `shutdown`, one question at a
+  time for all its threads, and only when it wrote a line since the last answer, so without `-debug` a reply hardly
+  ever waits. A reply waits one second at most; after that none waits until the answer has come, so that a launcher
+  that is held up does not hold the clients. *Verified by:* the edge's spawn tests (every line of every run is checked against
+  the form) and there `a_reply_comes_after_its_lines_are_logged`; the unit tests of `rbw-edge-core` `log.rs`; the
+  launcher's spawn tests (step S10 of `docs/m0-plan.md`), with
+  `the_edges_lines_are_in_the_log_before_the_reply`; the edge test
   `the_wallets_of_the_startup_are_opened_in_order_before_the_warmup_ends`; the unit tests of `own_child.rs`
   `lines_are_cut_at_line_feeds_at_the_cap_and_at_the_end` and
   `a_line_without_end_is_cut_at_the_cap_while_the_child_writes`.

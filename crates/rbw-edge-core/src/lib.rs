@@ -433,7 +433,10 @@ fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
             .map_err(|e| fault("cannot start a thread", &e));
     }
     if outcome.is_ok() {
-        outcome = until_shutdown(&mut reader, &rpc, &control, wallets.as_deref());
+        // The launcher takes questions once it has `listeners_bound`, and the answers are read here only.
+        ctx.log.sync_with(control.clone());
+        outcome = until_shutdown(&mut reader, &rpc, &control, wallets.as_deref(), &ctx.log);
+        ctx.log.end_sync();
     }
     match server {
         Some(server) => {
@@ -449,12 +452,14 @@ fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
     outcome
 }
 
-/// Reads what the launcher says until it says `shutdown`: what there is to say is about the wallets.
+/// Reads what the launcher says until it says `shutdown`: what there is to say is about the wallets, and that it has
+/// written our log lines.
 fn until_shutdown(
     reader: &mut LinkReader,
     rpc: &Rpc,
     control: &Control,
     wallets: Option<&Wallets>,
+    log: &Log,
 ) -> Result<(), String> {
     let unexpected =
         |message: &Message| Err(format!("control channel: unexpected {}", message.tag()));
@@ -468,6 +473,7 @@ fn until_shutdown(
         };
         match (message, wallets) {
             (Message::Shutdown, _) => return Ok(()),
+            (Message::LogSynced { seq }, _) => log.synced(seq),
             (Message::WarmupFinished, Some(_)) => {
                 rpc.warmup_finished();
                 // The launcher logs `Done loading` only after this answer (LA-211): warmup is over before it.

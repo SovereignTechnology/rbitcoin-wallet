@@ -9,6 +9,8 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -124,7 +126,10 @@ pub struct Edge {
     child: Option<Child>,
     /// The launcher's end of the control channel.
     pub launcher: Option<UnixStream>,
-    reader: MessageReader,
+    /// What the edge says, but for its `log_sync`.
+    said: Receiver<Result<Message, RecvError>>,
+    /// Whether `log_sync` is answered at once, as the launcher does ([`Self::keep_log_sync`]).
+    answers: Arc<AtomicBool>,
     log: Arc<Mutex<Vec<Vec<u8>>>>,
     log_thread: Option<JoinHandle<()>>,
     /// The listening sockets the test bound and handed over, as the launcher does: its own copies, kept for as
@@ -161,11 +166,34 @@ impl Edge {
                 }
             })
         };
-        let reader = MessageReader::new(launcher.try_clone().unwrap(), CHILD_FRAME_LIMIT);
+        let mut reader = MessageReader::new(launcher.try_clone().unwrap(), CHILD_FRAME_LIMIT);
+        let answering = launcher.try_clone().unwrap();
+        let answers = Arc::new(AtomicBool::new(true));
+        let (say, said) = mpsc::channel();
+        {
+            let answers = Arc::clone(&answers);
+            thread::spawn(move || {
+                loop {
+                    let message = reader.read_message(None);
+                    if let Ok(Message::LogSync { seq }) = message
+                        && answers.load(Ordering::SeqCst)
+                    {
+                        // An edge that is gone needs no answer.
+                        let _ = write_message(&answering, &Message::LogSynced { seq });
+                        continue;
+                    }
+                    let last = message.is_err();
+                    if say.send(message).is_err() || last {
+                        return;
+                    }
+                }
+            });
+        }
         Self {
             child: Some(child),
             launcher: Some(launcher),
-            reader,
+            said,
+            answers,
             log,
             log_thread: Some(log_thread),
             held: Vec::new(),
@@ -264,7 +292,25 @@ impl Edge {
 
     /// Reads the edge's next control message.
     pub fn recv(&mut self) -> Result<Message, RecvError> {
-        self.reader.read_message(Some(PATIENCE))
+        match self.said.recv_timeout(PATIENCE) {
+            Ok(message) => message,
+            Err(RecvTimeoutError::Timeout) => Err(RecvError::TimedOut),
+            Err(RecvTimeoutError::Disconnected) => Err(RecvError::Closed),
+        }
+    }
+
+    /// From here on [`Self::recv`] gives the edge's `log_sync` too, and the test answers it.
+    pub fn keep_log_sync(&self) {
+        self.answers.store(false, Ordering::SeqCst);
+    }
+
+    /// The number of a `log_sync` that comes in the time, after [`Self::keep_log_sync`]. Another message is an error.
+    pub fn log_sync_within(&mut self, time: Duration) -> Result<Option<u64>, String> {
+        match self.said.recv_timeout(time) {
+            Ok(Ok(Message::LogSync { seq })) => Ok(Some(seq)),
+            Err(RecvTimeoutError::Timeout) => Ok(None),
+            other => Err(format!("{other:?}")),
+        }
     }
 
     /// Closes the launcher's end for writing: to the edge, the launcher is gone.

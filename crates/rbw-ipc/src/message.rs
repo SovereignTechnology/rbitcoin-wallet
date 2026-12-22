@@ -646,13 +646,14 @@ pub enum Message {
         /// Whether the file could be written, or did not have to be.
         ok: bool,
     },
-    /// **Wallet to launcher**, before the reply to a call that logged: the lines the process wrote are to be in
+    /// **Wallet or edge to launcher**, before the reply to a call that logged: the lines the process wrote are to be in
     /// `debug.log` before the reply goes, as Core's are (`spec/07-launcher.md` LA-214).
     LogSync {
         /// The question's number, which the answer repeats.
         seq: u64,
     },
-    /// **Launcher to wallet**: the answer to [`Message::LogSync`], once what the process wrote before it is in the log.
+    /// **Launcher to wallet or edge**: the answer to [`Message::LogSync`], once what the process wrote before it is in the
+    /// log.
     LogSynced {
         /// The question's number.
         seq: u64,

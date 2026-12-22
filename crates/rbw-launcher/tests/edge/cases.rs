@@ -1032,6 +1032,29 @@ fn logging_lists_a_category_at_level_info_as_active_and_it_writes_no_debug_line(
     }
 }
 
+/// A client that has its reply finds the edge's lines about the call in `debug.log` (LA-214), as with Core: its tests read
+/// the file once, at once (`core:test/functional/test_framework/test_node.py:612-642`, `timeout=0`).
+#[test]
+fn the_edges_lines_are_in_the_log_before_the_reply() {
+    let sandbox = Sandbox::new("lines");
+    let mut launcher = sandbox.start(&["-debug=http", "-debug=rpc"]);
+    launcher.wait_ready();
+    let auth = cookie(&sandbox.net());
+    // Without the wait it is a race that the reply seldom wins (`interface_http.py`, lab of 2026-12-21).
+    for number in 1..=400 {
+        let id = format!("line{number}");
+        let request = format!(r#"{{"method":"getblockcount","params":[],"id":"{id}"}}"#);
+        let (status, body) = post(launcher.port, Some((&auth.0, &auth.1)), &request);
+        assert_eq!(status, 200, "{body}");
+        let log = launcher.log();
+        let answered = log.matches("HTTPResponse (status code: 200 ").count();
+        assert_eq!(answered, number, "after reply {number}");
+        let called = log.matches("ThreadRPCServer method=getblockcount ").count();
+        assert_eq!(called, number, "after reply {number}");
+    }
+    launcher.stop().stopped_cleanly();
+}
+
 /// SIGTERM is the same shutdown (LA-006), and with `-debug=http -debug=rpc` the edge's debug lines
 /// arrive in `debug.log` with Core's prefixes (LA-214; `core:src/httpserver.cpp:1131`,
 /// `core:src/httprpc.cpp:105-110`; `core:test/functional/feature_logging.py`).
