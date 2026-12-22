@@ -93,10 +93,9 @@ Not asked for, by decision: a wallet, ZMQ, or anything the maintainers have call
 
 ## 3. To settle by measurement (before M1 closes)
 
-From `04-chain-sync.md` §11: the cost of `getrawmempool false true` at 10k, 50k and 150k transactions;
-`getblockfilter` batch throughput; `gettxspendingprevout` with 10,000 outpoints; `waitforblockheight` across a
-same-height reorg; the delay between `generatetoaddress` returning and `getbestblockhash` showing the new tip, with
-and without the test knob. These set `MEMPOOL_EXACT_MAX`, `MEMPOOL_POLL`, `NODE_INFLIGHT` and batch sizes.
+Settled: the measurements of `04-chain-sync.md` §11 are made, and `MEMPOOL_EXACT_MAX`, `MEMPOOL_POLL`,
+`NODE_INFLIGHT` and the batch sizes are set from them there. Left for M2, because it needs the public chain: what the
+filters of full blocks cost.
 
 ## 4. To settle by spike (G0)
 

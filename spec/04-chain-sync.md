@@ -141,7 +141,8 @@ The follower re-examines the tip when any of these happens:
 `waitfornewblock` is not used yet. Since 0.10.1 it takes Core's `current_tip`
 (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1787-1810`), so it returns on every change of the tip, a reorg to the
 same height among them, and one call could do the work of the first two rows. Up to 0.10.0 it took a timeout alone, and a
-block that arrived between two calls was missed.
+block that arrived between two calls was missed. Measured at the pin (§11): across a reorg to the same height
+`waitforblockheight` answers only when its time is up, and `waitfornewblock` at once.
 
 ### 4.2 The walk
 
@@ -416,7 +417,7 @@ A payment to the wallet submitted by someone else can only be found by looking a
   start and transactions loaded from disk take no number (`rbitcoin:docs/rpc.md:177`), so an equal value after a
   restart proves nothing. Any reconnect, or a changed marker, forces a full diff.
 - **CS-053** Two modes, chosen by the pool size the node last reported:
-  - **exact** (pool at or below `MEMPOOL_EXACT_MAX`, default to be set by measurement, §11): the diff runs at
+  - **exact** (pool at or below `MEMPOOL_EXACT_MAX`, default 5000 transactions, §11): the diff runs at
     every barrier. Wallet answers reflect the mempool as of the barrier.
   - **bounded** (larger pools): the diff runs on a timer (`MEMPOOL_POLL`, default 2 s) and not at the barrier.
     Wallet answers reflect every block, every own submission and every spend of wallet coins exactly, and third
@@ -584,10 +585,26 @@ tip (`04a` synchronisation section names the function and the RPCs that call it)
 | Reason a transaction left the mempool | exact with `ESPLORA`, inferred otherwise |
 | First mempool view after attach | background; flagged until complete |
 
-To set the defaults honestly, these are measured on a real node before M1 closes (`09-conformance.md`, scale lab):
-the cost of `getrawmempool false true` at 10k, 50k and 150k transactions; `getblockfilter` batch throughput on
-mainnet; `gettxspendingprevout` with 10,000 outpoints; `waitforblockheight` behaviour across a reorg to the same
-height; the time from `generatetoaddress` returning to `getbestblockhash` reporting the new tip, with and without
-the test knob.
+The defaults are set from measurements of the node at the pin (`09-conformance.md` CF-071), made on regtest by
+`conformance/oracles/scale.py`. The numbers are in `conformance/data/measurements/`. They are of one guest with 12
+processors: what is taken from them is how a cost grows, not a bound.
+
+| Default | Value | What was measured |
+|---|---|---|
+| `MEMPOOL_EXACT_MAX` | 5000 transactions | `getrawmempool false true` takes the node 5.9 ms at 10,000 transactions, 31 ms at 50,000 and 117 ms at 150,000, for 67 bytes each. With what the wallet does with the list it is 22, 106 and 422 ms (`syncwithvalidationinterfacequeue`, which always reads it). In exact mode every call pays that: by the line through these, some 11 ms at 5000, beside 1 to 2 ms for the call itself |
+| `MEMPOOL_POLL` | 2 s, or 20 times the reading if that is longer | from the same numbers: at 150,000 transactions the list is read about every 8 s |
+| `NODE_INFLIGHT` | 4 | transactions, 100 a request: 98,000 a second with one request at the node, 186,000 with 4, 161,000 with 8. Filters, 50 a request: 63,000, 115,000 and 110,000. More than 4 gain nothing, and the best block's hash, asked for beside them, then takes 1.2 to 3.1 ms at the median and not 0.6 to 0.7 |
+| Outputs a question | 1000 | `gettxspendingprevout` takes 4 µs for each: 4 ms for 1000, 44 ms for 10,000, whatever the size of the mempool |
+| Transactions a question | 100 | 84,000 a second at 25 a request and 186,000 at 100, with 4 at the node. At 400 the runs say nothing certain (105,000 to 271,000). The limit is the length of the answer: 100 transactions of at most 400,000 bytes |
+| Filters a question | 50 | 39,000 a second at 10 a request, 115,000 at 50, 155,000 at 200, with 4 at the node. These are filters of nearly empty blocks. What those of full blocks cost is measured with the rescans of M2 |
+| Mempool entries a question | 1000 | not measured by itself: the link's largest batch, as for outputs |
+
+What a wallet costs then, at 10,000, 50,000 and 150,000 transactions in the mempool (medians): a call that reads the
+balance 1.8, 1.8 and 2.3 ms, with Core 0.3 to 0.4 ms; a transaction that a client sends 4.0, 5.3 and 10.4 ms, without a
+wallet 2.0, 3.8 and 8.8 ms; loading a wallet 0.3, 1.5 and 5.1 s, with Core 0.03, 0.2 and 0.7 s. One payment that a peer
+sent was seen after 1.8, 1.7 and 6.9 s.
+
+Two answers besides: after `generatetoaddress` returned, `getbestblockhash` gave the new tip for each of 100 blocks, with
+and without the node's test knob; and the wait across a reorg to the same height is in §4.1.
 
 Upstream changes that would turn "bounded" into "exact" are listed in `11-open-questions.md`.

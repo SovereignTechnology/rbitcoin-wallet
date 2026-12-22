@@ -332,6 +332,11 @@ signet node on the fleet's lab host.
 - **CF-071** The defaults of `04` (`MEMPOOL_EXACT_MAX`, `MEMPOOL_POLL`, `NODE_INFLIGHT`, batch sizes) are set from
   these measurements and the measurements are kept in the repository.
 
+What needs no public chain is measured by `conformance/oracles/scale.py`: the listing of the pool, the spenders of
+up to 10,000 outpoints and batches of transactions and of filters against the node alone, at pools of up to 150,000
+transactions; the tip after `generatetoaddress`, and a wait for a height across a reorg to the same height; and a
+wallet's calls over the same pools, on our side and on Core's.
+
 ## 10. Oracle 8: consumer labs
 
 Each lab pins the consumer, the node and this project, runs in Kata with the fleet's lab pattern (pins file,

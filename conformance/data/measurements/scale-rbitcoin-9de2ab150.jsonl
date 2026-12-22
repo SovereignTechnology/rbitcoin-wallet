@@ -1,0 +1,123 @@
+{"what": "the run", "date": "2026-12-22", "script": "conformance/oracles/scale.py", "node": "rbitcoin 0.10.3 (9de2ab150)", "core": "32.1"}
+{"what": "the machine", "cpus": 12, "pools": [10000, 50000, 150000]}
+{"what": "the tip after generatetoaddress", "knob": false, "blocks": 100, "not_yet_there": 0, "longest_ms": 0.0}
+{"what": "the tip after generatetoaddress", "knob": true, "blocks": 100, "not_yet_there": 0, "longest_ms": 0.0}
+{"what": "a reorg to the same height", "method": "waitforblockheight", "answered_after_ms": 4004, "timeout_ms": 4000, "reorg_at_ms": 1000, "says": "the new tip"}
+{"what": "a reorg to the same height", "method": "waitfornewblock", "answered_after_ms": 1007, "timeout_ms": 4000, "reorg_at_ms": 1000, "says": "the block below both"}
+{"what": "coins made", "seconds": 2.0, "coins": 152000}
+{"what": "getrawmempool false true", "pool": 0, "reply_bytes": 70, "sent_per_second": null, "median_ms": 0.15, "max_ms": 0.25, "calls": 20}
+{"what": "one transaction more", "side": "the node alone", "pool": 0, "send_ms": 1.0, "list_after_ms": 0.2, "list_again_ms": 0.2}
+{"what": "its reply parsed by Python", "pool": 0, "median_ms": 0.0, "max_ms": 0.01, "calls": 5}
+{"what": "getbestblockhash", "pool": 0, "median_ms": 0.19, "max_ms": 0.35, "calls": 100}
+{"what": "gettxspendingprevout", "pool": 0, "outpoints": 100, "median_ms": 0.46, "max_ms": 0.6, "calls": 10}
+{"what": "gettxspendingprevout", "pool": 0, "outpoints": 1000, "median_ms": 3.03, "max_ms": 5.25, "calls": 10}
+{"what": "gettxspendingprevout", "pool": 0, "outpoints": 10000, "median_ms": 34.52, "max_ms": 44.07, "calls": 10}
+{"what": "getrawmempool false true", "pool": 10000, "reply_bytes": 670138, "sent_per_second": 1217, "median_ms": 5.86, "max_ms": 7.72, "calls": 20}
+{"what": "one transaction more", "side": "the node alone", "pool": 10000, "send_ms": 1.8, "list_after_ms": 7.1, "list_again_ms": 7.5}
+{"what": "its reply parsed by Python", "pool": 10000, "median_ms": 1.12, "max_ms": 1.18, "calls": 5}
+{"what": "getbestblockhash", "pool": 10000, "median_ms": 0.26, "max_ms": 0.63, "calls": 100}
+{"what": "gettxspendingprevout", "pool": 10000, "outpoints": 100, "median_ms": 0.67, "max_ms": 0.97, "calls": 10}
+{"what": "gettxspendingprevout", "pool": 10000, "outpoints": 1000, "median_ms": 4.09, "max_ms": 4.86, "calls": 10}
+{"what": "gettxspendingprevout", "pool": 10000, "outpoints": 10000, "median_ms": 46.43, "max_ms": 50.55, "calls": 10}
+{"what": "getrawmempool false true", "pool": 50000, "reply_bytes": 3350205, "sent_per_second": 711, "median_ms": 30.8, "max_ms": 34.96, "calls": 20}
+{"what": "one transaction more", "side": "the node alone", "pool": 50000, "send_ms": 2.6, "list_after_ms": 39.6, "list_again_ms": 38.6}
+{"what": "its reply parsed by Python", "pool": 50000, "median_ms": 7.17, "max_ms": 8.14, "calls": 5}
+{"what": "getbestblockhash", "pool": 50000, "median_ms": 0.22, "max_ms": 0.93, "calls": 100}
+{"what": "gettxspendingprevout", "pool": 50000, "outpoints": 100, "median_ms": 0.73, "max_ms": 0.81, "calls": 10}
+{"what": "gettxspendingprevout", "pool": 50000, "outpoints": 1000, "median_ms": 4.21, "max_ms": 5.39, "calls": 10}
+{"what": "gettxspendingprevout", "pool": 50000, "outpoints": 10000, "median_ms": 44.67, "max_ms": 52.61, "calls": 10}
+{"what": "getrawmempool false true", "pool": 150000, "reply_bytes": 10050273, "sent_per_second": 299, "median_ms": 116.94, "max_ms": 133.0, "calls": 20}
+{"what": "one transaction more", "side": "the node alone", "pool": 150000, "send_ms": 5.8, "list_after_ms": 154.6, "list_again_ms": 141.5}
+{"what": "its reply parsed by Python", "pool": 150000, "median_ms": 22.46, "max_ms": 25.38, "calls": 5}
+{"what": "getbestblockhash", "pool": 150000, "median_ms": 0.16, "max_ms": 0.41, "calls": 100}
+{"what": "gettxspendingprevout", "pool": 150000, "outpoints": 100, "median_ms": 0.66, "max_ms": 0.86, "calls": 10}
+{"what": "gettxspendingprevout", "pool": 150000, "outpoints": 1000, "median_ms": 4.22, "max_ms": 4.52, "calls": 10}
+{"what": "gettxspendingprevout", "pool": 150000, "outpoints": 10000, "median_ms": 43.61, "max_ms": 48.69, "calls": 10}
+{"what": "getrawtransaction of the pool", "batch": 25, "in_flight": 1, "items": 10000, "per_second": 54746, "tip_median_ms": 0.34, "tip_max_ms": 1.06}
+{"what": "getrawtransaction of the pool", "batch": 25, "in_flight": 2, "items": 10000, "per_second": 87169, "tip_median_ms": 0.68, "tip_max_ms": 1.04}
+{"what": "getrawtransaction of the pool", "batch": 25, "in_flight": 4, "items": 10000, "per_second": 83794, "tip_median_ms": 1.16, "tip_max_ms": 2.2}
+{"what": "getrawtransaction of the pool", "batch": 25, "in_flight": 8, "items": 10000, "per_second": 79325, "tip_median_ms": 2.26, "tip_max_ms": 3.5}
+{"what": "getrawtransaction of the pool", "batch": 100, "in_flight": 1, "items": 10000, "per_second": 97581, "tip_median_ms": 0.38, "tip_max_ms": 0.91}
+{"what": "getrawtransaction of the pool", "batch": 100, "in_flight": 2, "items": 10000, "per_second": 178112, "tip_median_ms": 0.67, "tip_max_ms": 0.94}
+{"what": "getrawtransaction of the pool", "batch": 100, "in_flight": 4, "items": 10000, "per_second": 186131, "tip_median_ms": 0.62, "tip_max_ms": 3.26}
+{"what": "getrawtransaction of the pool", "batch": 100, "in_flight": 8, "items": 10000, "per_second": 160605, "tip_median_ms": 3.14, "tip_max_ms": 5.39}
+{"what": "getrawtransaction of the pool", "batch": 400, "in_flight": 1, "items": 10000, "per_second": 126727, "tip_median_ms": 0.5, "tip_max_ms": 1.28}
+{"what": "getrawtransaction of the pool", "batch": 400, "in_flight": 2, "items": 10000, "per_second": 218483, "tip_median_ms": 0.83, "tip_max_ms": 1.79}
+{"what": "getrawtransaction of the pool", "batch": 400, "in_flight": 4, "items": 10000, "per_second": 104641, "tip_median_ms": 5.23, "tip_max_ms": 11.59}
+{"what": "getrawtransaction of the pool", "batch": 400, "in_flight": 8, "items": 10000, "per_second": 270718, "tip_median_ms": 4.36, "tip_max_ms": 6.57}
+{"what": "getblockfilter", "batch": 10, "in_flight": 1, "items": 2000, "per_second": 26404, "tip_median_ms": 0.4, "tip_max_ms": 0.64}
+{"what": "getblockfilter", "batch": 10, "in_flight": 2, "items": 2000, "per_second": 38416, "tip_median_ms": 0.55, "tip_max_ms": 1.28}
+{"what": "getblockfilter", "batch": 10, "in_flight": 4, "items": 2000, "per_second": 39423, "tip_median_ms": 1.22, "tip_max_ms": 1.51}
+{"what": "getblockfilter", "batch": 10, "in_flight": 8, "items": 2000, "per_second": 36033, "tip_median_ms": 1.88, "tip_max_ms": 6.93}
+{"what": "getblockfilter", "batch": 50, "in_flight": 1, "items": 2000, "per_second": 63078, "tip_median_ms": 0.64, "tip_max_ms": 1.0}
+{"what": "getblockfilter", "batch": 50, "in_flight": 2, "items": 2000, "per_second": 75942, "tip_median_ms": 0.52, "tip_max_ms": 1.41}
+{"what": "getblockfilter", "batch": 50, "in_flight": 4, "items": 2000, "per_second": 115106, "tip_median_ms": 0.71, "tip_max_ms": 1.5}
+{"what": "getblockfilter", "batch": 50, "in_flight": 8, "items": 2000, "per_second": 110320, "tip_median_ms": 1.19, "tip_max_ms": 2.94}
+{"what": "getblockfilter", "batch": 200, "in_flight": 1, "items": 2000, "per_second": 82211, "tip_median_ms": 0.41, "tip_max_ms": 0.86}
+{"what": "getblockfilter", "batch": 200, "in_flight": 2, "items": 2000, "per_second": 136632, "tip_median_ms": 0.43, "tip_max_ms": 1.58}
+{"what": "getblockfilter", "batch": 200, "in_flight": 4, "items": 2000, "per_second": 154738, "tip_median_ms": 1.82, "tip_max_ms": 2.77}
+{"what": "getblockfilter", "batch": 200, "in_flight": 8, "items": 2000, "per_second": 157021, "tip_median_ms": 1.28, "tip_max_ms": 1.74}
+{"what": "one transaction more", "side": "ours, no wallet loaded", "pool": 0, "send_ms": 1.3, "list_after_ms": 0.6, "list_again_ms": 0.5}
+{"what": "transactions sent one by one", "side": "ours, no wallet loaded", "pool": 0, "median_ms": 1.42, "max_ms": 2.82, "calls": 20, "beside_median_ms": 0.76, "beside_max_ms": 1.03}
+{"what": "a wallet's call", "side": "ours", "pool": 0, "load_ms": 708.3, "first_ms": 1.8, "median_ms": 1.22, "max_ms": 3.1, "calls": 20}
+{"what": "getblockcount beside it", "side": "ours", "pool": 0, "median_ms": 0.51, "max_ms": 1.71, "calls": 50}
+{"what": "syncwithvalidationinterfacequeue", "side": "ours", "pool": 0, "median_ms": 2.14, "max_ms": 2.57, "calls": 5}
+{"what": "transactions sent one by one", "side": "ours", "pool": 0, "median_ms": 2.57, "max_ms": 4.84, "calls": 20, "beside_median_ms": 0.81, "beside_max_ms": 3.43}
+{"what": "a payment that a client sends", "side": "ours", "pool": 0, "send_ms": 3.7, "next_call_ms": 1.4}
+{"what": "a payment that a peer sends", "side": "ours", "pool": 0, "seen_after_ms": 3}
+{"what": "one transaction more", "side": "ours, no wallet loaded", "pool": 10000, "send_ms": 2.4, "list_after_ms": 12.7, "list_again_ms": 10.6}
+{"what": "transactions sent one by one", "side": "ours, no wallet loaded", "pool": 10000, "median_ms": 1.99, "max_ms": 3.25, "calls": 20, "beside_median_ms": 1.52, "beside_max_ms": 2.24}
+{"what": "a wallet's call", "side": "ours", "pool": 10000, "load_ms": 310.0, "first_ms": 7.5, "median_ms": 1.78, "max_ms": 3.1, "calls": 20}
+{"what": "getblockcount beside it", "side": "ours", "pool": 10000, "median_ms": 0.48, "max_ms": 1.65, "calls": 50}
+{"what": "syncwithvalidationinterfacequeue", "side": "ours", "pool": 10000, "median_ms": 21.96, "max_ms": 22.92, "calls": 5}
+{"what": "transactions sent one by one", "side": "ours", "pool": 10000, "median_ms": 3.95, "max_ms": 5.81, "calls": 20, "beside_median_ms": 1.38, "beside_max_ms": 3.74}
+{"what": "a payment that a client sends", "side": "ours", "pool": 10000, "send_ms": 6.8, "next_call_ms": 1.8}
+{"what": "a payment that a peer sends", "side": "ours", "pool": 10000, "seen_after_ms": 1777}
+{"what": "one transaction more", "side": "ours, no wallet loaded", "pool": 50000, "send_ms": 2.9, "list_after_ms": 61.1, "list_again_ms": 50.2}
+{"what": "transactions sent one by one", "side": "ours, no wallet loaded", "pool": 50000, "median_ms": 3.77, "max_ms": 5.43, "calls": 20, "beside_median_ms": 2.41, "beside_max_ms": 3.29}
+{"what": "a wallet's call", "side": "ours", "pool": 50000, "load_ms": 1504.2, "first_ms": 10.2, "median_ms": 1.77, "max_ms": 3.45, "calls": 20}
+{"what": "getblockcount beside it", "side": "ours", "pool": 50000, "median_ms": 0.52, "max_ms": 1.56, "calls": 50}
+{"what": "syncwithvalidationinterfacequeue", "side": "ours", "pool": 50000, "median_ms": 106.2, "max_ms": 109.18, "calls": 5}
+{"what": "transactions sent one by one", "side": "ours", "pool": 50000, "median_ms": 5.27, "max_ms": 7.07, "calls": 20, "beside_median_ms": 2.55, "beside_max_ms": 4.08}
+{"what": "a payment that a client sends", "side": "ours", "pool": 50000, "send_ms": 7.1, "next_call_ms": 2.0}
+{"what": "a payment that a peer sends", "side": "ours", "pool": 50000, "seen_after_ms": 1737}
+{"what": "one transaction more", "side": "ours, no wallet loaded", "pool": 150000, "send_ms": 6.6, "list_after_ms": 248.0, "list_again_ms": 236.5}
+{"what": "transactions sent one by one", "side": "ours, no wallet loaded", "pool": 150000, "median_ms": 8.75, "max_ms": 12.54, "calls": 20, "beside_median_ms": 5.05, "beside_max_ms": 7.25}
+{"what": "a wallet's call", "side": "ours", "pool": 150000, "load_ms": 5143.7, "first_ms": 28.9, "median_ms": 2.25, "max_ms": 8.2, "calls": 20}
+{"what": "getblockcount beside it", "side": "ours", "pool": 150000, "median_ms": 0.72, "max_ms": 1.79, "calls": 50}
+{"what": "syncwithvalidationinterfacequeue", "side": "ours", "pool": 150000, "median_ms": 421.88, "max_ms": 455.84, "calls": 5}
+{"what": "transactions sent one by one", "side": "ours", "pool": 150000, "median_ms": 10.41, "max_ms": 16.9, "calls": 20, "beside_median_ms": 5.18, "beside_max_ms": 6.02}
+{"what": "a payment that a client sends", "side": "ours", "pool": 150000, "send_ms": 12.7, "next_call_ms": 3.6}
+{"what": "a payment that a peer sends", "side": "ours", "pool": 150000, "seen_after_ms": 6859}
+{"what": "one transaction more", "side": "core, no wallet loaded", "pool": 0, "send_ms": 0.5, "list_after_ms": 0.4, "list_again_ms": 0.3}
+{"what": "transactions sent one by one", "side": "core, no wallet loaded", "pool": 0, "median_ms": 0.56, "max_ms": 0.67, "calls": 20, "beside_median_ms": 0.66, "beside_max_ms": 0.68}
+{"what": "a wallet's call", "side": "core", "pool": 0, "load_ms": 92.9, "first_ms": 0.4, "median_ms": 0.28, "max_ms": 0.34, "calls": 20}
+{"what": "getblockcount beside it", "side": "core", "pool": 0, "median_ms": 0.26, "max_ms": 0.43, "calls": 50}
+{"what": "syncwithvalidationinterfacequeue", "side": "core", "pool": 0, "median_ms": 0.32, "max_ms": 0.33, "calls": 5}
+{"what": "transactions sent one by one", "side": "core", "pool": 0, "median_ms": 0.51, "max_ms": 0.68, "calls": 20, "beside_median_ms": 0.65, "beside_max_ms": 0.7}
+{"what": "a payment that a client sends", "side": "core", "pool": 0, "send_ms": 2.0, "next_call_ms": 0.4}
+{"what": "a payment that a peer sends", "side": "core", "pool": 0, "seen_after_ms": 0}
+{"what": "one transaction more", "side": "core, no wallet loaded", "pool": 10000, "send_ms": 0.7, "list_after_ms": 20.7, "list_again_ms": 19.6}
+{"what": "transactions sent one by one", "side": "core, no wallet loaded", "pool": 10000, "median_ms": 0.54, "max_ms": 2.65, "calls": 20, "beside_median_ms": 2.61, "beside_max_ms": 2.67}
+{"what": "a wallet's call", "side": "core", "pool": 10000, "load_ms": 25.1, "first_ms": 0.4, "median_ms": 0.26, "max_ms": 0.3, "calls": 20}
+{"what": "getblockcount beside it", "side": "core", "pool": 10000, "median_ms": 0.23, "max_ms": 0.42, "calls": 50}
+{"what": "syncwithvalidationinterfacequeue", "side": "core", "pool": 10000, "median_ms": 0.32, "max_ms": 0.37, "calls": 5}
+{"what": "transactions sent one by one", "side": "core", "pool": 10000, "median_ms": 0.53, "max_ms": 2.67, "calls": 20, "beside_median_ms": 2.35, "beside_max_ms": 2.55}
+{"what": "a payment that a client sends", "side": "core", "pool": 10000, "send_ms": 1.1, "next_call_ms": 0.4}
+{"what": "a payment that a peer sends", "side": "core", "pool": 10000, "seen_after_ms": 0}
+{"what": "one transaction more", "side": "core, no wallet loaded", "pool": 50000, "send_ms": 1.1, "list_after_ms": 192.5, "list_again_ms": 183.8}
+{"what": "transactions sent one by one", "side": "core, no wallet loaded", "pool": 50000, "median_ms": 0.68, "max_ms": 10.32, "calls": 20, "beside_median_ms": 14.32, "beside_max_ms": 16.79}
+{"what": "a wallet's call", "side": "core", "pool": 50000, "load_ms": 178.9, "first_ms": 0.4, "median_ms": 0.33, "max_ms": 0.48, "calls": 20}
+{"what": "getblockcount beside it", "side": "core", "pool": 50000, "median_ms": 0.31, "max_ms": 0.38, "calls": 50}
+{"what": "syncwithvalidationinterfacequeue", "side": "core", "pool": 50000, "median_ms": 0.41, "max_ms": 0.45, "calls": 5}
+{"what": "transactions sent one by one", "side": "core", "pool": 50000, "median_ms": 0.7, "max_ms": 9.63, "calls": 20, "beside_median_ms": 8.96, "beside_max_ms": 9.62}
+{"what": "a payment that a client sends", "side": "core", "pool": 50000, "send_ms": 3.0, "next_call_ms": 0.5}
+{"what": "a payment that a peer sends", "side": "core", "pool": 50000, "seen_after_ms": 0}
+{"what": "one transaction more", "side": "core, no wallet loaded", "pool": 150000, "send_ms": 1.0, "list_after_ms": 737.2, "list_again_ms": 741.0}
+{"what": "transactions sent one by one", "side": "core, no wallet loaded", "pool": 150000, "median_ms": 0.56, "max_ms": 26.21, "calls": 20, "beside_median_ms": 34.53, "beside_max_ms": 34.53}
+{"what": "a wallet's call", "side": "core", "pool": 150000, "load_ms": 671.6, "first_ms": 0.4, "median_ms": 0.36, "max_ms": 0.75, "calls": 20}
+{"what": "getblockcount beside it", "side": "core", "pool": 150000, "median_ms": 0.28, "max_ms": 0.66, "calls": 50}
+{"what": "syncwithvalidationinterfacequeue", "side": "core", "pool": 150000, "median_ms": 0.38, "max_ms": 0.43, "calls": 5}
+{"what": "transactions sent one by one", "side": "core", "pool": 150000, "median_ms": 32.76, "max_ms": 57.83, "calls": 20, "beside_median_ms": 28.26, "beside_max_ms": 52.75}
+{"what": "a payment that a client sends", "side": "core", "pool": 150000, "send_ms": 1.1, "next_call_ms": 0.7}
+{"what": "a payment that a peer sends", "side": "core", "pool": 150000, "seen_after_ms": 1}

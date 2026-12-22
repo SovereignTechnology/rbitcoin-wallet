@@ -1302,7 +1302,7 @@ variants = ["--v2transport"]
 status = "skip"
 reason = "not-yet"
 gate = "G-b"
-note = "the node speaks BIP324 v2 only; as upstream does, only the runner's `--v2transport` entry is run, not its `--v1transport` twin"
+note = "the node speaks BIP324 v2 only; as upstream does, only the runner's `--v2transport` entry is run, not its `--v1transport` twin; its result varies: it passed in one of four labs at the node pin v0.10.3"
 
 [[test]]
 name = "p2p_message_capture.py"
