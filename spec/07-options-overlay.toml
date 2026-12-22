@@ -373,8 +373,8 @@ owner = "node"
 disposition = "refused"
 requirement = "LA-041"
 default = false
-reason = "the node is not yet shown to answer confirmed spends"
-note = "until probe:node-txospender-confirmed shows confirmed spends are answered"
+reason = "the node does not name the transaction that spent a confirmed output"
+note = "gettxspendingprevout has no spendingtxid for a spend in a block, with mempool_only false either (probe:node-txospender-confirmed)"
 
 ["-blockfilterindex"]
 owner = "node"

@@ -71,7 +71,7 @@ KNOWN=(
     "network::network__get_addr_man_info|a call the node does not have (spec/02 node-absent: getaddrmaninfo)"
     "blockchain::blockchain__get_descriptor_activity__modelled|-coinstatsindex is refused: the node keeps no UTXO set (spec/07 options table, spec/00 N6)"
     "blockchain::blockchain__scan_tx_out_set__modelled|-coinstatsindex is refused: the node keeps no UTXO set (spec/07 options table, spec/00 N6)"
-    "blockchain::blockchain__get_tx_spending_prevout_spending_tx_and_block_hash__modelled|-txospenderindex is refused until the node is shown to answer confirmed spends (spec/07 options table)"
+    "blockchain::blockchain__get_tx_spending_prevout_spending_tx_and_block_hash__modelled|-txospenderindex is refused: the node does not name the spender of a confirmed output (spec/07 options table)"
     "lib::test::test_p2p|the node's getpeerinfo has no session_id (node gap, spec/11 U16)"
     "lib::test::test_multi_p2p|the node's getpeerinfo has no session_id (node gap, spec/11 U16)"
     "blockchain::blockchain__get_block__modelled|the node puts n in each input of a decoded transaction (node gap, spec/11 U17)"
