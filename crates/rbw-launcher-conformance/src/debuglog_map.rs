@@ -9,6 +9,8 @@
 pub struct Rule {
     /// Searched for anywhere in the line.
     pub pattern: &'static str,
+    /// In every line the pattern is found in: what is looked for first, because it costs far less.
+    pub needs: &'static str,
     /// Added after the line, in this order, when the pattern is found.
     pub emit: &'static [&'static str],
 }
@@ -17,220 +19,273 @@ pub struct Rule {
 pub const RULES: [Rule; 53] = [
     Rule {
         pattern: r"p2p: trying connection \(([^)]+)\) to (.+)$",
+        needs: r"p2p: trying connection (",
         emit: &[r"trying v1 connection ({1}) to {2}"],
     },
     Rule {
         pattern: r"rpc: listening on 127\.0\.0\.1:(\d+)",
+        needs: r"rpc: listening on 127.0.0.1:",
         emit: &[r"Bound to 127.0.0.1:{1}"],
     },
     Rule {
         pattern: r"rbitcoin-node listening on (\S+)",
+        needs: r"rbitcoin-node listening on ",
         emit: &[r"Bound to {1}"],
     },
     Rule {
         pattern: r"p2p: getblocktxn with out-of-bounds tx indices",
+        needs: r"p2p: getblocktxn with out-of-bounds tx indices",
         emit: &[r"getblocktxn with out-of-bounds tx indices"],
     },
     Rule {
         pattern: r"p2p: previous compact block reconstruction attempt failed",
+        needs: r"p2p: previous compact block reconstruction attempt failed",
         emit: &[r"previous compact block reconstruction attempt failed"],
     },
     Rule {
         pattern: r"p2p: ignore low-work compact block from peer (\d+)",
+        needs: r"p2p: ignore low-work compact block from peer ",
         emit: &[r"[net] Ignoring low-work compact block from peer {1}"],
     },
     Rule {
         pattern: r"Block validation error: (.+)",
+        needs: r"Block validation error: ",
         emit: &[r"Block validation error: {1}"],
     },
     Rule {
         pattern: r"unexpected witness before segwit",
+        needs: r"unexpected witness before segwit",
         emit: &[r"unexpected-witness"],
     },
     Rule {
         pattern: r"block-script-verify-flag-failed \(p2wsh empty witness\)",
+        needs: r"block-script-verify-flag-failed (p2wsh empty witness)",
         emit: &[r"block-script-verify-flag-failed (Witness program was passed an empty witness)"],
     },
     Rule {
         pattern: r"([0-9a-f]{64}), bad-version\(0x([0-9a-f]{8})\)",
+        needs: r", bad-version(0x",
         emit: &[r"{1}, bad-version(0x{2})"],
     },
     Rule {
         pattern: r"p2p: pong peer=(\d+): (.+)$",
+        needs: r"p2p: pong peer=",
         emit: &[r"pong peer={1}: {2}"],
     },
     Rule {
         pattern: r"p2p: ping timeout: ([0-9.]+)s",
+        needs: r"p2p: ping timeout: ",
         emit: &[r"ping timeout: {1}s"],
     },
     Rule {
         pattern: r"p2p: local tx ([0-9a-f]{64}) left the unbroadcast set before a peer fetched it",
+        needs: r" left the unbroadcast set before a peer fetched it",
         emit: &[
             r"Removed {1} from set of unbroadcast txns before confirmation that txn was sent out",
         ],
     },
     Rule {
         pattern: r"p2p: v2 peer sent a message type we do not know",
+        needs: r"p2p: v2 peer sent a message type we do not know",
         emit: &[r"V2 transport error: invalid message type"],
     },
     Rule {
         pattern: r"p2p: v2 packet is longer than the cap \((\d+) bytes\)",
+        needs: r"p2p: v2 packet is longer than the cap (",
         emit: &[r"V2 transport error: packet too large ({1} bytes)"],
     },
     Rule {
         pattern: r"p2p: redundant version message from peer(=.*)?",
+        needs: r"p2p: redundant version message from peer",
         emit: &[r"redundant version message from peer"],
     },
     Rule {
         pattern: r"p2p: v2 handshake timed out, disconnecting peer=(\d+)",
+        needs: r"p2p: v2 handshake timed out, disconnecting peer=",
         emit: &[r"V2 handshake timeout, disconnecting peer={1}"],
     },
     Rule {
         pattern: r"p2p: v2 handshake had no garbage terminator",
+        needs: r"p2p: v2 handshake had no garbage terminator",
         emit: &[r"V2 transport error: missing garbage terminator"],
     },
     Rule {
         pattern: r"p2p: v2 packet did not decrypt",
+        needs: r"p2p: v2 packet did not decrypt",
         emit: &[r"V2 transport error: packet decryption failure"],
     },
     Rule {
         pattern: r"p2p: sendaddrv2 received after verack, disconnecting peer=(\d+)",
+        needs: r"p2p: sendaddrv2 received after verack, disconnecting peer=",
         emit: &[r"sendaddrv2 received after verack, disconnecting peer={1}"],
     },
     Rule {
         pattern: r"p2p: addrv2 message size = (\d+)",
+        needs: r"p2p: addrv2 message size = ",
         emit: &[r"addrv2 message size = {1}"],
     },
     Rule {
         pattern: r"p2p: received: addrv2 \((\d+) bytes\) peer=(\d+)",
+        needs: r"p2p: received: addrv2 (",
         emit: &[r"received: addrv2 ({1} bytes) peer={2}"],
     },
     Rule {
         pattern: r"p2p: sending addrv2 \((\d+) bytes\) peer=(\d+)",
+        needs: r"p2p: sending addrv2 (",
         emit: &[r"sending addrv2 ({1} bytes) peer={2}"],
     },
     Rule {
         pattern: r"p2p: header ([0-9a-f]{64}) missing pow proof — not stored",
+        needs: r" missing pow proof — not stored",
         emit: &[
             r"AcceptBlockHeader: not adding new block header {1}, missing anti-dos proof-of-work validation",
         ],
     },
     Rule {
         pattern: r"p2p: accept dropped [0-9a-f]{64} \(prev not found\)",
+        needs: r"p2p: accept dropped ",
         emit: &[r"AcceptBlock FAILED (prev-blk-not-found)"],
     },
     Rule {
         pattern: r"p2p: ignore low-work headers height=(\d+)",
+        needs: r"p2p: ignore low-work headers height=",
         emit: &[r"[net] Ignoring low-work chain (height={1})"],
     },
     Rule {
         pattern: r"p2p: initial getheaders height=(\d+) peer=(\d+)",
+        needs: r"p2p: initial getheaders height=",
         emit: &[r"initial getheaders ({1}) to peer={2}"],
     },
     Rule {
         pattern: r"p2p: headers sync height=(\d+)",
+        needs: r"p2p: headers sync height=",
         emit: &[r"Synchronizing blockheaders, height: {1}"],
     },
     Rule {
         pattern: r"p2p: headers sync timeout, disconnect peer=(\d+)",
+        needs: r"p2p: headers sync timeout, disconnect peer=",
         emit: &[r"Timeout downloading headers, disconnecting peer={1}"],
     },
     Rule {
         pattern: r"p2p: headers sync timeout, keep peer=(\d+)",
+        needs: r"p2p: headers sync timeout, keep peer=",
         emit: &[r"Timeout downloading headers from noban peer, not disconnecting peer={1}"],
     },
     Rule {
         pattern: r"SetNetworkActive: (true|false)",
+        needs: r"SetNetworkActive: ",
         emit: &[r"SetNetworkActive: {1}"],
     },
     Rule {
         pattern: r"received: addr",
+        needs: r"received: addr",
         emit: &[r"received: addr"],
     },
     Rule {
         pattern: r"txrelay: received tx",
+        needs: r"txrelay: received tx",
         emit: &[r"received: tx"],
     },
     Rule {
         pattern: r"txrelay: park ",
+        needs: r"txrelay: park ",
         emit: &[r"was not accepted", r"missingorspent"],
     },
     Rule {
         pattern: r"Error: peer-timeout must be a positive integer\.",
+        needs: r"Error: peer-timeout must be a positive integer.",
         emit: &[r"Error: peertimeout must be a positive integer."],
     },
     Rule {
         pattern: r"p2p: transaction sent in violation of protocol, disconnecting peer=(\d+)",
+        needs: r"p2p: transaction sent in violation of protocol, disconnecting peer=",
         emit: &[r"transaction sent in violation of protocol, disconnecting peer={1}"],
     },
     Rule {
         pattern: r"p2p: transaction \(([0-9a-f]+)\) inv sent in violation of protocol, disconnecting peer",
+        needs: r") inv sent in violation of protocol, disconnecting peer",
         emit: &[r"transaction ({1}) inv sent in violation of protocol, disconnecting peer"],
     },
     Rule {
         pattern: r"txrelay: getdata wtx ([0-9a-f]+) peer",
+        needs: r"txrelay: getdata wtx ",
         emit: &[r"received getdata for: wtx {1} peer"],
     },
     Rule {
         pattern: r"tip: best=([0-9a-f]{64}) height=(\d+) version=(-?\d+) tx=(\d+) date=(\d+)",
+        needs: r"tip: best=",
         emit: &[r"UpdateTip: new best={1} height={2} version={3} tx={4} date={5} progress=tip"],
     },
     Rule {
         pattern: r"Store tip time is more than two hours ahead of the node clock",
+        needs: r"Store tip time is more than two hours ahead of the node clock",
         emit: &[r"The block database contains a block which appears to be from the future."],
     },
     Rule {
         pattern: r"Cannot obtain a lock on directory (.+)\. rbitcoin is probably already running",
+        needs: r". rbitcoin is probably already running",
         emit: &[
             r"Error: Cannot obtain a lock on directory {1}. Bitcoin Core is probably already running.",
         ],
     },
     Rule {
         pattern: r"Cannot resolve --net-permission-bind address",
+        needs: r"Cannot resolve --net-permission-bind address",
         emit: &[r"Cannot resolve -whitebind address"],
     },
     Rule {
         pattern: r"Need to specify a port with --net-permission-bind",
+        needs: r"Need to specify a port with --net-permission-bind",
         emit: &[r"Need to specify a port with -whitebind"],
     },
     Rule {
         pattern: r"Invalid netmask specified in --net-permission",
+        needs: r"Invalid netmask specified in --net-permission",
         emit: &[r"Invalid netmask specified in -whitelist"],
     },
     Rule {
         pattern: r"--net-permission-bind may only be used for incoming connections",
+        needs: r"--net-permission-bind may only be used for incoming connections",
         emit: &[r"whitebind may only be used for incoming connections"],
     },
     Rule {
         pattern: r"p2p: Added connection peer=(\d+)",
+        needs: r"p2p: Added connection peer=",
         emit: &[r"Added connection peer={1}"],
     },
     Rule {
         pattern: r#"p2p: Unsupported message "([^"]+)" prior to verack from peer=(\d+)"#,
+        needs: r#"" prior to verack from peer="#,
         emit: &[r#"Unsupported message "{1}" prior to verack from peer={2}"#],
     },
     Rule {
         pattern: r#"p2p: non-version message before version handshake. Message "([^"]+)" from peer=(\d+)"#,
+        needs: r"p2p: non-version message before version handshake",
         emit: &[r#"non-version message before version handshake. Message "{1}" from peer={2}"#],
     },
     Rule {
         pattern: r"p2p: version handshake timeout, disconnecting peer=(\d+)",
+        needs: r"p2p: version handshake timeout, disconnecting peer=",
         emit: &[r"version handshake timeout, disconnecting peer={1}"],
     },
     Rule {
         pattern: r"p2p: Force relaying tx ([0-9a-f]+) \(wtxid=([0-9a-f]+)\) from peer=(\d+)",
+        needs: r"p2p: Force relaying tx ",
         emit: &[r"Force relaying tx {1} (wtxid={2}) from peer={3}"],
     },
     Rule {
         pattern: r"p2p: Not relaying non-mempool transaction ([0-9a-f]+) \(wtxid=([0-9a-f]+)\) from forcerelay peer=(\d+)",
+        needs: r"p2p: Not relaying non-mempool transaction ",
         emit: &[r"Not relaying non-mempool transaction {1} (wtxid={2}) from forcerelay peer={3}"],
     },
     Rule {
         pattern: r"mempool: rolling minimum fee bumped",
+        needs: r"mempool: rolling minimum fee bumped",
         emit: &[r"rolling minimum fee bumped"],
     },
     Rule {
         pattern: r"p2p: using obsolete version (\d+), disconnecting peer=(\d+)",
+        needs: r"p2p: using obsolete version ",
         emit: &[r"using obsolete version {1}, disconnecting peer={2}"],
     },
 ];

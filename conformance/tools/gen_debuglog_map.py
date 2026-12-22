@@ -16,6 +16,9 @@ The patterns are Python's; the launcher compiles them with the `regex` crate. Th
 uses the same way. Anything where they differ (lookaround, backreferences, `\\Z`, possessive or atomic groups) stops
 the generator, so that a rule never silently means something else.
 
+Each rule gets the longest fixed text of its pattern beside it. The launcher looks for that first: the node logs some
+thousand lines for a wallet that reads a large mempool, and 53 patterns tried on each took a quarter of a millisecond.
+
 Read-only apart from its output files. Standard library only.
 """
 
@@ -62,6 +65,22 @@ def raw(text):
     return f'r{fence}"{text}"{fence}'
 
 
+def fixed_text(pattern):
+    """The longest text that is in every line the pattern is found in, or "": a run of plain characters outside every
+    group, repetition and alternative."""
+    # The parser of `re` itself (Python 3.11 and later, as tomllib is), so that nothing is read in another way than there.
+    parsed = re._parser.parse(pattern)
+    if parsed.state.flags & re.IGNORECASE:
+        return ""
+    runs = [""]
+    for operation, argument in parsed:
+        if operation is re._constants.LITERAL:
+            runs[-1] += chr(argument)
+        else:
+            runs.append("")
+    return max(runs, key=len)
+
+
 def rules_of(content):
     try:
         data = tomllib.loads(content.decode("utf-8"))
@@ -89,7 +108,10 @@ def rules_of(content):
             for number in re.findall(r"\{(\d+)\}", line):
                 if not 1 <= int(number) <= groups:
                     fail(f"rule {index}: {line!r} names group {number}, the pattern has {groups}")
-        rules.append((pattern, emit))
+        needs = fixed_text(pattern)
+        if not needs:
+            fail(f"rule {index}: {pattern!r} has no fixed text to look for first")
+        rules.append((pattern, needs, emit))
     return rules
 
 
@@ -108,6 +130,8 @@ def render(content):
         "pub struct Rule {",
         "    /// Searched for anywhere in the line.",
         "    pub pattern: &'static str,",
+        "    /// In every line the pattern is found in: what is looked for first, because it costs far less.",
+        "    pub needs: &'static str,",
         "    /// Added after the line, in this order, when the pattern is found.",
         "    pub emit: &'static [&'static str],",
         "}",
@@ -115,9 +139,10 @@ def render(content):
         "/// The rules, in the map's order: every rule whose pattern is found adds its lines.",
         f"pub const RULES: [Rule; {len(rules)}] = [",
     ]
-    for pattern, emit in rules:
+    for pattern, needs, emit in rules:
         out.append("    Rule {")
         out.append(f"        pattern: {raw(pattern)},")
+        out.append(f"        needs: {raw(needs)},")
         # rustfmt's layout (max_width 100): on one line when it fits, else one element per line.
         one_line = f"        emit: &[{', '.join(raw(line) for line in emit)}],"
         if len(one_line) <= 100:

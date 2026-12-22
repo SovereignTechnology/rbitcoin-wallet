@@ -14,7 +14,15 @@ use crate::debuglog_map::RULES;
 /// The rules of [`RULES`], compiled.
 #[derive(Clone, Debug)]
 pub struct NodeLogMap {
-    rules: Vec<(Regex, &'static [&'static str])>,
+    rules: Vec<Compiled>,
+}
+
+#[derive(Clone, Debug)]
+struct Compiled {
+    /// [`crate::debuglog_map::Rule::needs`].
+    needs: &'static str,
+    pattern: Regex,
+    emit: &'static [&'static str],
 }
 
 impl NodeLogMap {
@@ -23,7 +31,11 @@ impl NodeLogMap {
     pub fn new() -> Result<Self, String> {
         let compile = |rule: &crate::debuglog_map::Rule| {
             Regex::new(rule.pattern)
-                .map(|pattern| (pattern, rule.emit))
+                .map(|pattern| Compiled {
+                    needs: rule.needs,
+                    pattern,
+                    emit: rule.emit,
+                })
                 .map_err(|error| format!("{}: {error}", rule.pattern))
         };
         let rules = RULES.iter().map(compile).collect::<Result<_, _>>()?;
@@ -37,11 +49,15 @@ impl NodeLogMap {
     pub fn needles(&self, line: &[u8]) -> Vec<Vec<u8>> {
         let text = String::from_utf8_lossy(line);
         let mut lines = Vec::new();
-        for (pattern, emit) in &self.rules {
-            let Some(groups) = pattern.captures(&text) else {
+        for rule in &self.rules {
+            // Hardly any line has it, and the patterns are slow: the crate is built without what makes it fast.
+            if !text.contains(rule.needs) {
+                continue;
+            }
+            let Some(groups) = rule.pattern.captures(&text) else {
                 continue;
             };
-            for template in *emit {
+            for template in rule.emit {
                 let mut needle = (*template).to_owned();
                 for index in 1..groups.len() {
                     let group = groups.get(index).map_or("", |found| found.as_str());
@@ -235,13 +251,31 @@ mod tests {
 
     /// A group that took no part leaves nothing, and the groups are put in one after the other, as Python's
     /// `str.replace` in `apply_line` does: a group whose text is `{2}` is itself replaced by the second group.
+    /// What is looked for first keeps no line from its pattern.
+    #[test]
+    fn a_line_has_the_fixed_text_of_every_pattern_found_in_it() {
+        let map = NodeLogMap::new().unwrap();
+        let mut found = 0;
+        for (line, _) in RBITCOIN_CASES {
+            for rule in &map.rules {
+                assert!(!rule.needs.is_empty());
+                if rule.pattern.is_match(line) {
+                    found += 1;
+                    assert!(line.contains(rule.needs), "{line}: {}", rule.needs);
+                }
+            }
+        }
+        assert!(found >= 20, "{found}");
+    }
+
     #[test]
     fn groups_are_put_in_as_the_adapter_does() {
         let map = NodeLogMap {
-            rules: vec![(
-                Regex::new(r"a=(\S+)(?: b=(\S+))? c=(\S+)").unwrap(),
-                &["{1}|{2}|{3}"],
-            )],
+            rules: vec![Compiled {
+                needs: " c=",
+                pattern: Regex::new(r"a=(\S+)(?: b=(\S+))? c=(\S+)").unwrap(),
+                emit: &["{1}|{2}|{3}"],
+            }],
         };
         assert_eq!(map.needles(b"x a=1 c=3"), [b"1||3".to_vec()]);
         assert_eq!(map.needles(b"a={2} b=two c=3"), [b"two|two|3".to_vec()]);
