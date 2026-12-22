@@ -1454,3 +1454,281 @@ fn options_are_refused_warned_about_or_accepted_as_the_table_says() {
         "[warning] Option '-checkpoints' is set but checkpoints were removed.",
     );
 }
+
+// ------------------------------------------------------------- -daemon and -daemonwait (LA-003)
+
+const STARTING: &str = "rbitcoin-wallet starting\n";
+
+/// What waits at most two minutes for `what` to be true.
+#[track_caller]
+fn wait_until(what: &str, mut is_so: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while !is_so() {
+        assert!(Instant::now() < deadline, "waited in vain: {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The server `-daemon` has left behind, by its process id.
+struct Server(u32);
+
+impl Server {
+    /// The one that wrote the pid file of this sandbox, once it holds.
+    fn holding(sandbox: &Sandbox) -> Server {
+        wait_until("the background process holds", || {
+            fs::read_to_string(sandbox.net("debug.log"))
+                .is_ok_and(|log| log.contains("Holding until rbw-hold-release appears"))
+        });
+        let pid = fs::read_to_string(sandbox.net("bitcoind.pid")).unwrap();
+        Server(pid.trim_end().parse().unwrap())
+    }
+
+    fn proc(&self, name: &str) -> PathBuf {
+        PathBuf::from(format!("/proc/{}/{name}", self.0))
+    }
+
+    /// The fields of `/proc/<pid>/stat` from the state on: state, parent, process group, session, terminal.
+    fn stat(&self) -> Option<Vec<String>> {
+        let stat = fs::read_to_string(self.proc("stat")).ok()?;
+        let fields = stat.rsplit_once(") ")?.1;
+        Some(fields.split(' ').map(str::to_owned).collect())
+    }
+
+    /// Whether it has ended. Nobody may be there to reap it, in a container.
+    fn is_gone(&self) -> bool {
+        self.stat().is_none_or(|fields| fields[0] == "Z")
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        // A test that failed leaves nothing behind.
+        if !self.is_gone()
+            && let Some(pid) = rustix::process::Pid::from_raw(self.0.cast_signed())
+        {
+            let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+        }
+    }
+}
+
+impl Sandbox {
+    /// The `hold` example on this data directory with `args`, its three streams caught.
+    fn holder(&self, args: &[&str]) -> Command {
+        let datadir = format!("-datadir={}", self.data());
+        let mut all = vec![datadir.as_str(), "-regtest"];
+        all.extend_from_slice(args);
+        let mut command = self.command(&hold_binary(), &all);
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        command
+    }
+
+    fn signal(&self, name: &str) {
+        fs::write(self.net(name), "").unwrap();
+    }
+}
+
+fn ended(child: Child) -> Run {
+    let output = child.wait_with_output().unwrap();
+    Run {
+        status: output.status.code(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    }
+}
+
+impl Run {
+    #[track_caller]
+    fn is(&self, status: i32, stdout: &str, stderr: &str) {
+        assert_eq!(
+            (self.status, self.stdout.as_str(), self.stderr.as_str()),
+            (Some(status), stdout, stderr)
+        );
+    }
+}
+
+#[test]
+fn daemon_leaves_a_server_behind_that_has_nothing_of_the_terminal() {
+    let sandbox = Sandbox::new("daemon");
+    // The foreground process is told at once, whatever becomes of the start. That its streams end shows
+    // that the background process has none of them.
+    ended(sandbox.holder(&["-daemon"]).spawn().unwrap()).is(0, STARTING, "");
+    let server = Server::holding(&sandbox);
+
+    let stat = server.stat().unwrap();
+    let own = server.0.to_string();
+    // A process group and a session of its own, and no terminal (`setsid`).
+    assert_eq!(
+        (stat[2].as_str(), stat[3].as_str(), stat[4].as_str()),
+        (own.as_str(), own.as_str(), "0")
+    );
+    for stream in 0..3 {
+        let target = fs::read_link(server.proc(&format!("fd/{stream}"))).unwrap();
+        assert_eq!(target, Path::new("/dev/null"), "descriptor {stream}");
+    }
+    // The pipe to the foreground process is closed. One this test was itself started with may be handed on.
+    let pipes = |fds: PathBuf| -> Vec<PathBuf> {
+        let targets = fs::read_dir(fds).unwrap().flatten();
+        let targets = targets.filter_map(|entry| fs::read_link(entry.path()).ok());
+        targets
+            .filter(|target| target.to_string_lossy().starts_with("pipe:"))
+            .collect()
+    };
+    let ours = pipes(PathBuf::from("/proc/self/fd"));
+    let mut its = pipes(server.proc("fd"));
+    its.retain(|pipe| !ours.contains(pipe));
+    assert_eq!(its, Vec::<PathBuf>::new());
+    assert_eq!(fs::read_link(server.proc("cwd")).unwrap(), sandbox.root);
+    // It is known by the name it was started with.
+    assert_eq!(fs::read_to_string(server.proc("comm")).unwrap(), "hold\n");
+    let command = fs::read(server.proc("cmdline")).unwrap();
+    let mut words = command.split(|&byte| byte == 0);
+    let arg0 = format!("{}/background/", hold_binary().display());
+    assert_eq!(words.next().unwrap(), arg0.as_bytes());
+    assert_eq!(
+        words.next().unwrap(),
+        format!("-datadir={}", sandbox.data()).as_bytes()
+    );
+
+    // It holds the lock: a second one ends on the terminal, before it goes to the background.
+    ended(sandbox.holder(&["-daemon"]).spawn().unwrap()).is(
+        1,
+        "",
+        &format!(
+            "Error: Cannot obtain a lock on directory {}. {CLIENT} is probably already running.\n",
+            sandbox.net_dir()
+        ),
+    );
+
+    sandbox.signal("rbw-hold-release");
+    wait_until("the server ends", || server.is_gone());
+    let log = sandbox.log();
+    assert_eq!(
+        after_stamp(lines(&log).last().unwrap(), false),
+        Some("Shutdown done")
+    );
+    assert!(!sandbox.net("bitcoind.pid").exists());
+}
+
+#[test]
+fn daemonwait_waits_until_the_start_is_complete() {
+    let sandbox = Sandbox::new("daemonwait");
+    // In the configuration file, as on a machine that starts it so every time.
+    sandbox.write_conf("[regtest]\ndaemonwait=1\n");
+    let mut child = sandbox.holder(&[]).spawn().unwrap();
+    let server = Server::holding(&sandbox);
+    // Core has its signal handlers by the time it forks, and nothing in the parent looks at what they note.
+    let foreground = rustix::process::Pid::from_child(&child);
+    for signal in [rustix::process::Signal::INT, rustix::process::Signal::TERM] {
+        rustix::process::kill_process(foreground, signal).unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(child.try_wait().unwrap().is_none(), "it did not wait");
+    sandbox.signal("rbw-hold-complete");
+    ended(child).is(0, STARTING, "");
+    assert!(!server.is_gone());
+    sandbox.signal("rbw-hold-release");
+    wait_until("the server ends", || server.is_gone());
+}
+
+#[test]
+fn daemonwait_tells_of_a_start_that_failed() {
+    let failed = |file: &str| format!("Error during initialization - check {file} for details\n");
+    let sandbox = Sandbox::new("daemonwait-fails");
+    // Core's own case: the pid file is written after the fork (core:src/init.cpp:1507).
+    let nowhere = format!("-pid={}/none/x.pid", sandbox.data());
+    ended(sandbox.holder(&["-daemonwait", &nowhere]).spawn().unwrap()).is(
+        1,
+        STARTING,
+        &failed("debug.log"),
+    );
+    // Without -daemonwait nobody waits for that.
+    ended(sandbox.holder(&["-daemon", &nowhere]).spawn().unwrap()).is(0, STARTING, "");
+
+    // A child process that fails; the name is that of the log file, without its folder.
+    let options = ["-daemonwait", "-debuglogfile=logs/other.log"];
+    fs::create_dir_all(sandbox.net("logs")).unwrap();
+    let child = sandbox.holder(&options).spawn().unwrap();
+    let log = sandbox.net("logs/other.log");
+    wait_until("the background process holds", || {
+        fs::read_to_string(&log).is_ok_and(|log| log.contains("Holding until"))
+    });
+    sandbox.signal("rbw-hold-fail");
+    ended(child).is(1, STARTING, &failed("other.log"));
+    wait_until("the reason is in the log", || {
+        fs::read_to_string(&log)
+            .is_ok_and(|log| log.contains("stand-in failure") && log.contains("Shutdown done"))
+    });
+}
+
+#[test]
+fn daemonwait_takes_a_shutdown_during_the_start_for_a_start() {
+    // `AppInitMain` returns true when shutdown was asked for (core:src/init.cpp:1944).
+    let sandbox = Sandbox::new("daemonwait-stops");
+    let child = sandbox.holder(&["-daemonwait"]).spawn().unwrap();
+    let server = Server::holding(&sandbox);
+    let pid = rustix::process::Pid::from_raw(server.0.cast_signed()).unwrap();
+    rustix::process::kill_process(pid, rustix::process::Signal::TERM).unwrap();
+    ended(child).is(0, STARTING, "");
+    wait_until("the server ends", || server.is_gone());
+}
+
+#[test]
+fn only_the_background_process_shuts_down() {
+    let sandbox = Sandbox::new("daemon-notify");
+    let said = sandbox.path("said");
+    let notify = format!("-shutdownnotify=echo down >> '{said}'");
+    sandbox.run(&["-daemonwait", &notify]).is(0, STARTING, "");
+    wait_until("the server ends", || {
+        fs::read_to_string(sandbox.net("debug.log")).is_ok_and(|log| log.contains("Shutdown done"))
+    });
+    assert_eq!(fs::read_to_string(&said).unwrap(), "down\n");
+}
+
+#[test]
+fn what_is_wrong_with_the_options_is_said_before_the_fork() {
+    let sandbox = Sandbox::new("daemon-errors");
+    sandbox
+        .run(&["-daemon", "-foo"])
+        .failed_with("Error: Error parsing command line arguments: Invalid parameter -foo\n");
+    sandbox
+        .run(&["-daemon", "-maxmempool=4"])
+        .failed_with("Error: -maxmempool must be at least 5 MB\n");
+    assert!(!sandbox.net("debug.log").exists());
+}
+
+#[test]
+fn daemon_refuses_a_configuration_it_cannot_read_twice() {
+    let sandbox = Sandbox::new("daemon-pipe");
+    let with_input = |args: &[&str]| {
+        let datadir = format!("-datadir={}", sandbox.data());
+        let mut all = vec![datadir.as_str(), "-conf=/dev/stdin"];
+        all.extend_from_slice(args);
+        let mut child = sandbox
+            .command(&start_only_binary(), &all)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        std::io::Write::write_all(&mut input, b"regtest=1\n").unwrap();
+        drop(input);
+        ended(child)
+    };
+    with_input(&["-printtoconsole=0"]).is(0, "", "");
+    let _ = fs::remove_file(sandbox.net("debug.log"));
+    with_input(&["-daemon"]).failed_with(
+        "Error: -daemon and -daemonwait read the configuration a second time, which a pipe does not allow. Put it in a file.\n",
+    );
+    // The background process would have started on mainnet: nothing of one is there.
+    assert!(!sandbox.net("debug.log").exists());
+    assert!(!sandbox.root.join("data/debug.log").exists());
+
+    // Nothing is lost with a file that has nothing.
+    sandbox
+        .run(&["-daemonwait", "-conf=/dev/null"])
+        .is(0, STARTING, "");
+    wait_until("the server ends", || {
+        fs::read_to_string(sandbox.net("debug.log")).is_ok_and(|log| log.contains("Shutdown done"))
+    });
+}

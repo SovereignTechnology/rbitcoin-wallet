@@ -12,7 +12,7 @@
 //!  5. A loose token on the command line (`core:src/bitcoind.cpp:128`).
 //!  6. `-help`, `-h`, `-?`, `-help-debug` and `-version` print and exit 0 (`core:src/bitcoind.cpp:137`).
 //!  7. OURS: the lock on the chain's data directory (`LockDirectory`, `core:src/init.cpp:1230`). Core takes
-//!     it after step 12; the launcher must hold it before it writes any file (LA-004).
+//!     it after step 11; the launcher must hold it before it writes any file (LA-004).
 //!  8. `settings.json` is read again under the lock and written back (`core:src/common/init.cpp:101-114`).
 //!  9. `-server` is soft-set (`core:src/bitcoind.cpp:186`).
 //! 10. The logging options and the version line (`InitLogging`, `core:src/init.cpp:883`), then parameter
@@ -20,6 +20,8 @@
 //! 11. Of `AppInitParameterInteraction` (`core:src/init.cpp:949`): the warnings for removed options, the
 //!     options that only apply in their chain's section, the testnet3 line, the unknown sections; OURS: the
 //!     disposition engine (LA-041); the blocks directory and its lock; `-debug` and `-loglevel`.
+//!     With `-daemon` or `-daemonwait` the process the operator started ends here, and the one it has
+//!     started in its place has come through steps 1 to 11 too (LA-003; the module `daemon`).
 //! 12. The pid file (`core:src/init.cpp:1507`), then the log is opened and the lines kept so far are
 //!     written (`init::StartLogging`, `core:src/init.cpp:1511`).
 //! 13. The seam: [`Children::run`] starts the node and the edge (steps S10 and S14 of `docs/m0-plan.md`)
@@ -42,6 +44,7 @@ use rbw_args::{
 use rbw_coreutil::{format_paragraph, try_parse_hex};
 use rustix::fs::Mode;
 
+use crate::daemon::{Token, background_arg0, enter_background, run_in_background};
 use crate::disposition::{Finding, Verdict, evaluate_with};
 use crate::files::{DirLock, LockError, PidFile, lock_directory};
 use crate::hooks::{Hooks, Timestamp};
@@ -198,6 +201,7 @@ pub struct StartContext<'a> {
     logger: &'a mut Logger,
     console: &'a Console,
     clock: &'a dyn Fn() -> Timestamp,
+    token: &'a mut Option<Token>,
 }
 
 /// A message for the terminal as `debug.log` writes it (`log.rs`, `format_entry`): a byte below 32 but the line feed,
@@ -216,6 +220,15 @@ fn console_text(message: &[u8]) -> Vec<u8> {
 }
 
 impl StartContext<'_> {
+    /// “Initialization complete” (decision D16): under `-daemonwait` the process the operator started exits now, with
+    /// status 0 (LA-003). [`Children::run`] calls it once the start is through; without `-daemonwait`, or a second time,
+    /// it does nothing.
+    pub fn start_complete(&mut self) {
+        if let Some(token) = self.token.take() {
+            token.send();
+        }
+    }
+
     /// Writes a line to `debug.log`, and to the console under `-printtoconsole`.
     pub fn log(&mut self, level: Level, message: &[u8]) {
         let entry = Entry {
@@ -346,6 +359,10 @@ struct Launcher<'a, H: Hooks> {
     categories: Categories,
     /// Whether the `-shutdownnotify` commands were run.
     interrupted: bool,
+    /// Whether this is the process `-daemon` has started: the module `daemon`.
+    background: bool,
+    /// What the foreground process waits for, until it is sent; none in any other process.
+    token: Option<Token>,
 }
 
 impl<H: Hooks> Launcher<'_, H> {
@@ -522,7 +539,7 @@ impl<H: Hooks> Launcher<'_, H> {
         // Step 7 (core:src/init.cpp:1244; LA-004). Core takes the lock after what is step 9 here, in
         // `AppInit`, whose failures are followed by `Interrupt`.
         let datadir_net = self.check(here!(), self.args.get_data_dir_net())?;
-        let _datadir_lock = match self.lock(&datadir_net) {
+        let datadir_lock = match self.lock(&datadir_net) {
             Ok(lock) => lock,
             Err(exit) => {
                 self.interrupt();
@@ -538,7 +555,16 @@ impl<H: Hooks> Launcher<'_, H> {
             return self.init_error(here!(), &error.full_message());
         }
 
-        let outcome = self.app_init(environment, children, chain, &datadir_net, default_datadir);
+        let place = Place {
+            argv,
+            environment,
+            chain,
+            datadir_net: &datadir_net,
+            default_datadir,
+        };
+        let outcome = self.app_init(&place, datadir_lock, children);
+        // core:src/bitcoind.cpp:252-258: a start that failed is told before anything else is done about it.
+        self.token = None;
         // core:src/bitcoind.cpp:286-290: whether the start failed or not.
         self.interrupt();
         outcome
@@ -558,15 +584,59 @@ impl<H: Hooks> Launcher<'_, H> {
         }
     }
 
-    /// Steps 9 to 14: what Core does in `AppInit`, while it runs and in `Shutdown`.
+    /// The end of the foreground process (LA-003; the module `daemon`): it starts the background process, waits for its
+    /// token and exits. `locks` were a probe and are let go of before it runs. `Exit` is the only way back.
+    ///
+    /// Port of the parent's half of `core:src/bitcoind.cpp:209-237`.
+    fn daemonize(&mut self, argv: &[Vec<u8>], locks: [DirLock; 2], log_path: &Path) -> Step {
+        if self.args.config_read_once() {
+            return self.init_error(
+                here!(),
+                b"-daemon and -daemonwait read the configuration a second time, which a pipe does not allow. Put it in a file.",
+            );
+        }
+        let client = self.hooks.client_name();
+        Console::stdout_constant(format!("{client} starting\n").as_bytes());
+        drop(locks);
+        let started = match run_in_background(argv) {
+            Ok(started) => started,
+            Err(error) => {
+                let reason = crate::files::sys_error_string(&error);
+                return self.init_error(
+                    here!(),
+                    format!("fork_daemon() failed: {reason}").as_bytes(),
+                );
+            }
+        };
+        // Core's parent process calls `exit` here: what follows an end of the start is the background process's.
+        self.interrupted = true;
+        if started {
+            return Err(Exit(0));
+        }
+        let path = bytes(log_path);
+        let name = path.rsplit(|&byte| byte == b'/').next().unwrap_or(path);
+        self.console.stderr(&cat(&[
+            b"Error during initialization - check ",
+            name,
+            b" for details\n",
+        ]));
+        Err(Exit(1))
+    }
+
+    /// Steps 9 to 14: what Core does in `AppInit`, while it runs and in `Shutdown`. `datadir_lock` is step 7's.
     fn app_init(
         &mut self,
-        environment: &Environment,
+        place: &Place<'_>,
+        datadir_lock: DirLock,
         children: &mut dyn Children,
-        chain: ChainType,
-        datadir_net: &Path,
-        default_datadir: Option<PathBuf>,
     ) -> Step {
+        let Place {
+            argv,
+            environment,
+            chain,
+            datadir_net,
+            ref default_datadir,
+        } = *place;
         // Step 9 (core:src/bitcoind.cpp:186): -server defaults to true for bitcoind.
         self.args.soft_set_bool_arg("-server", true);
 
@@ -693,7 +763,7 @@ impl<H: Hooks> Launcher<'_, H> {
                 ]),
             );
         }
-        let _blocks_lock = self.lock(&blocks_dir)?;
+        let blocks_lock = self.lock(&blocks_dir)?;
         // core:src/init.cpp:1079-1083, after the checks above in Core's order and whatever -server says.
         if let Err(text) = crate::edge_config::check_parameter_interaction(&self.args) {
             return self.init_error(here!(), &text);
@@ -716,6 +786,19 @@ impl<H: Hooks> Launcher<'_, H> {
             self.args
                 .get_bool_arg_or("-shrinkdebugfile", shrink_default),
         )?;
+
+        // core:src/bitcoind.cpp:209-218 (LA-003): the foreground process ends here, and without -daemonwait it is
+        // told so by the background process at once.
+        let daemon = self.check(here!(), self.args.get_bool_arg_or("-daemon", false))?;
+        let wait = self.check(here!(), self.args.get_bool_arg_or("-daemonwait", false))?;
+        if (daemon || wait) && !self.background {
+            return self.daemonize(argv, [datadir_lock, blocks_lock], &log_config.file_path);
+        }
+        // Held from here on, to the end of the process.
+        let _locks = [datadir_lock, blocks_lock];
+        if !wait && let Some(token) = self.token.take() {
+            token.send();
+        }
 
         // Step 12 (core:src/init.cpp:1507): the pid file, unless `-nopid`.
         let mut pid_file = None;
@@ -755,6 +838,13 @@ impl<H: Hooks> Launcher<'_, H> {
             Ok(()) => self.with_children(&seam, |context| children.run(context)),
             Err(exit) => Err(exit),
         };
+        // core:src/bitcoind.cpp:252-258: what `AppInit` returns is what the foreground process is told, before Core
+        // shuts down. Without an error it was a start, or a shutdown that was asked for during it.
+        if let Some(token) = self.token.take()
+            && ran.is_ok()
+        {
+            token.send();
+        }
 
         // Step 14 (core:src/init.cpp:288, :314, :432, :434; LA-010). What was started is stopped between
         // Core's two lines, as Core stops its own services between them.
@@ -803,6 +893,7 @@ impl<H: Hooks> Launcher<'_, H> {
             logger: &mut self.logger,
             console: &self.console,
             clock: &clock,
+            token: &mut self.token,
         };
         match call(&mut context) {
             Ok(()) => Ok(()),
@@ -925,16 +1016,39 @@ impl<H: Hooks> Launcher<'_, H> {
     }
 }
 
+/// What steps 9 to 14 are done with.
+struct Place<'a> {
+    argv: &'a [Vec<u8>],
+    environment: &'a Environment,
+    chain: ChainType,
+    datadir_net: &'a Path,
+    default_datadir: Option<PathBuf>,
+}
+
 /// Runs the launcher: the start sequence of this module's head, then `children`, then shutdown. `argv` is
 /// the command line with the program name first, as bytes, and `environment` what the launcher reads of
 /// its environment. Returns the exit status: 0 after help, version or a completed shutdown, 1 after an
 /// init error, an unexpected exit of a child or a stop that did not complete (LA-008). Never panics,
 /// whatever the arguments, the configuration files and `settings.json` hold.
+///
+/// With `-daemon` or `-daemonwait` this is the foreground process: it returns once the background process, which
+/// is started from `/proc/self/exe` and so has to go through [`launcher_main`], has told how its start went (LA-003).
 pub fn run<H: Hooks>(
     argv: &[Vec<u8>],
     environment: &Environment,
     hooks: &H,
     children: &mut dyn Children,
+) -> u8 {
+    run_as(argv, environment, hooks, children, None)
+}
+
+/// [`run`], or the background process that holds `token`.
+fn run_as<H: Hooks>(
+    argv: &[Vec<u8>],
+    environment: &Environment,
+    hooks: &H,
+    children: &mut dyn Children,
+    token: Option<Token>,
 ) -> u8 {
     // Step 1 (core:src/common/system.cpp:86; LA-103): before any file is created.
     let _inherited = rustix::process::umask(Mode::from_raw_mode(0o077));
@@ -945,6 +1059,8 @@ pub fn run<H: Hooks>(
         args: ArgsManager::new(),
         categories: Categories::default(),
         interrupted: false,
+        background: token.is_some(),
+        token,
     };
     match launcher.start(argv, environment, children) {
         Ok(()) => 0,
@@ -953,15 +1069,23 @@ pub fn run<H: Hooks>(
 }
 
 /// `main` for a launcher binary: [`run`] on the process's own command line and environment. Started
-/// under the name of the node shim it is that shim and nothing else (LA-070; the module `exec`): no
-/// option, configuration file or `settings.json` entry can select it, because none of them reaches
+/// under the name of the node shim it is that shim and nothing else (LA-070; the module `exec`), and under
+/// that of the background process it is what `-daemon` has started (LA-003; the module `daemon`): no
+/// option, configuration file or `settings.json` entry can select either, because none of them reaches
 /// `argv[0]`.
 pub fn launcher_main<H: Hooks>(hooks: &H, children: &mut dyn Children) -> ExitCode {
     let argv: Vec<Vec<u8>> = std::env::args_os().map(OsStringExt::into_vec).collect();
     if crate::exec::is_shim_invocation(&argv) {
         return ExitCode::from(crate::exec::shim_main(&argv, hooks.node_environment()));
     }
-    ExitCode::from(run(&argv, &Environment::from_process(), hooks, children))
+    let environment = Environment::from_process();
+    let token = match background_arg0(&argv).map(enter_background) {
+        None => None,
+        Some(Ok(token)) => Some(token),
+        // Nobody would read the reason: the foreground process reports the failure (`core:src/bitcoind.cpp:82`).
+        Some(Err(_)) => return ExitCode::from(1),
+    };
+    ExitCode::from(run_as(&argv, &environment, hooks, children, token))
 }
 
 #[cfg(test)]

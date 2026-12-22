@@ -126,8 +126,18 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
   `test/functional/feature_help.py`, `test/functional/tool_bitcoin.py`, `probe:core-version-text`,
   `probe:core-parse-errors`.
 - **LA-003** `-daemon` and `-daemonwait` MUST behave as in §1.1: the `starting` line, `setsid`, closed stdio, the
-  success token at once or at "initialization complete" (D16), the failure line and exit 1. The fork happens
-  before any child process is started. *Verified by:* `probe:core-daemonwait`, `differential`.
+  success token at once or at "initialization complete" (D16), the failure line and exit 1. No child process is
+  started before that. `fork` needs `unsafe` (`06` SE-050), so the launcher starts itself again instead, from
+  `/proc/self/exe`, with its own command line, environment and working directory:
+  - The process the operator started checks the options, the data directory and the locks, prints the `starting` line,
+    lets go of the locks (LA-101), starts the background process and exits as its token says. The background process
+    goes through the same checks again and then on; its `argv[0]` is the first one's with `/background/` behind it,
+    which no option, file or path of an executable can produce, and its name (`/proc/<pid>/comm`) is the first one's.
+  - *Different from Core:* the configuration is read twice. The launcher MUST refuse to go to the background when a
+    configuration file gave its text to the first reading alone (a pipe, `-conf=<(...)`): the second would find nothing
+    and the server would start with the defaults, on mainnet.
+
+  *Verified by:* `crates/rbw-launcher/tests/spawn.rs`, `probe:core-daemonwait`, `differential`.
 - **LA-004** The launcher MUST take the net-datadir lock (LA-101) before it writes any file: `settings.json`,
   pid file, `debug.log`, cookie, node conf; and the blocks-directory lock before every one of these but
   `settings.json`, which is written under the net-datadir lock alone. A second launcher on a held datadir MUST
@@ -652,7 +662,6 @@ named closes it; "open" names no step, "none" says why no step is owed.
 | Core's mainnet error for `-vbparams` | A well-formed value is refused with LA-041's text, where Core says `The -vbparams option may not be used on mainnet.` (`core:src/init.cpp:1190-1191`) | open |
 | D12's startup lines | Not logged: the Core defaults the node does not apply (`-natpmp=1`, `-listenonion=1`) and the one it cannot honour (`-txindex=0`) are not named at start. Only an explicit `-natpmp=1` or `-txindex=0` gets LA-041's warning | open |
 | A Tor control port that does not answer | `-torcontrol`, or an explicit `-listenonion=1`, writes `tor_control`, and a node that cannot connect to it or authenticate ends its start (§4.1, then LA-068). Core logs and retries in the background (`core:src/torcontrol.cpp:710-725`) | open |
-| Daemon mode: `-daemon`, `-daemonwait` (LA-003) | Accepted and ignored: the launcher stays in the foreground and probes no lock. The one effect is Core's own, `-printtoconsole` then defaults to 0. Step S14 left it out | open |
 | Rate limiting (`-logratelimit`) | Core limits each source location of its unconditional lines to 1 MiB an hour (`core:src/logging.h:66-68`). Ours limits each child's stderr to 10,000 lines a minute, debug categories too, and `-logratelimit=0` does not lift that (LA-214); the launcher's own lines are not limited. `-logratelimit=0` logs Core's `Log rate limiting disabled` (`core:src/init.cpp:1550-1557`) | open |
 | Lines kept before the log file is open | Capped as in Core at 1,000,000, with Core's `Early logging buffer overflowed, %d log lines discarded.`, but a line counts as its message bytes plus 64 where Core counts the memory of the entry (`core:src/logging.cpp:378-383`, `:444-461`) | open |
 | The `libevent` category of `-debug` | Accepted, without Core's deprecation warning (§3.8) | open |

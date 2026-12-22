@@ -902,6 +902,7 @@ impl Children for ManagedNode {
         if !self.start(context)? {
             return Ok(());
         }
+        context.start_complete();
         while self.watch(context)? {
             std::thread::sleep(POLL);
         }

@@ -13,7 +13,8 @@
 # rbw-signerlink        what rbw-util and the wallet processes ask of -signer, and the reply (spec/07 LA-121); nothing of it parses what a signer wrote
 # rustix                safe system calls: the POSIX fcntl lock on Core's `.lock` files, umask, the node's
 #                       parent-death signal and SIGTERM, a pipe read without blocking, getrandom(2) for the
-#                       cookie's password and the salt
+#                       cookie's password and the salt; for -daemon setsid(2), the background process's standard input
+#                       and its name (spec/07 LA-003)
 # signal-hook           signal handlers that set a flag: SIGTERM, SIGINT and SIGHUP (spec/07 LA-006)
 # signal-hook-registry  the one process-wide table of signal actions behind signal-hook; pulled in by it
 bitcoin-consensus-encoding

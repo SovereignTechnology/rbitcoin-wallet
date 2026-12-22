@@ -24,5 +24,5 @@ rbw-walletdir.workspace = true
 # poll(2), to wait for all control channels at once. `net`: the RPC server's listening sockets (spec/01 TR-001): socket,
 # the options Core sets before bind (IPV6_V6ONLY), bind and listen as separate calls, which
 # `std::net::TcpListener::bind` does in one with no way in between.
-rustix = { workspace = true, features = ["event", "fs", "net", "process", "rand"] }
+rustix = { workspace = true, features = ["event", "fs", "net", "process", "rand", "stdio", "thread"] }
 signal-hook.workspace = true

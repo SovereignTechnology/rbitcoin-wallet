@@ -872,7 +872,7 @@ real node or Core's test framework.)
 - What an edge sent before it exited is read before its end is judged, so an `init_error` is never lost to the exit
   that follows it (`spec/07` LA-211). A stop request that comes during the bring-up, by a signal or by the `stop`
   call, is acted on once the edge has answered, and no cookie is written then.
-- `-daemon` is not built (`spec/07` section 3.9): the launcher stays in the foreground.
+- `-daemon` is not built: the launcher stays in the foreground. (Built since: `spec/07` LA-003.)
 - The build identity is `rbw_ipc::BUILD_IDENTITY`: `RBW_BUILD_ID` at compile time, else the package version (LA-217).
 - Conformance binaries (D14): `rbw-launcher-conformance` and `rbw-edge-conformance`, with the table
   `conformance/conformance-mode.toml`. Built rows: CM-001 client name (a profile file beside the binary), CM-002 edge

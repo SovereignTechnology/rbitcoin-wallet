@@ -35,6 +35,7 @@
 //! and exit status 1.
 
 mod cookie;
+mod daemon;
 mod disposition;
 mod edge;
 mod edge_config;

@@ -144,6 +144,17 @@ pub(crate) fn read_stream(path: &Path) -> Option<Vec<u8>> {
     Some(content)
 }
 
+/// [`read_stream`], and whether the bytes are gone from `path` with this read: those of a pipe or a terminal are,
+/// `/dev/stdin` and a shell's `<(...)` among them.
+pub(crate) fn read_stream_once(path: &Path) -> Option<(Vec<u8>, bool)> {
+    let mut file = fs::File::open(c_path(path)).ok()?;
+    let regular = file.metadata().is_ok_and(|metadata| metadata.is_file());
+    let mut content = Vec::new();
+    let _ = file.read_to_end(&mut content);
+    let gone = !regular && !content.is_empty();
+    Some((content, gone))
+}
+
 /// `fs::rename` with an error code, as `RenameOver` calls it (`core:src/util/fs_helpers.cpp:262`).
 pub(crate) fn rename_over(src: &Path, dest: &Path) -> bool {
     fs::rename(c_path(src), c_path(dest)).is_ok()

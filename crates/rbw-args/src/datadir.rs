@@ -165,6 +165,13 @@ impl ArgsManager {
         self.config_path.as_deref()
     }
 
+    /// Whether the last [`ArgsManager::read_config_files`] took something from a file that has it only once, such as a
+    /// pipe: reading the configuration again would give less, without an error. OURS, for `-daemon` (`spec/07-launcher.md`
+    /// LA-003).
+    pub fn config_read_once(&self) -> bool {
+        self.config_read_once
+    }
+
     /// A path from a configuration value: as it is when absolute or empty, else relative to the data
     /// directory, the chain's (`net_specific`) or the base one.
     ///
@@ -215,6 +222,7 @@ impl ArgsManager {
             abs_path_join(&self.get_data_dir(false)?, &conf_val)?
         };
         self.config_path = Some(conf_path.clone());
+        let mut read_once = false;
 
         // A stream that was never opened is `good()` and has nothing to read: that is `-noconf`.
         let mut stream = Some(Vec::new());
@@ -227,7 +235,11 @@ impl ArgsManager {
                     b"\" is a directory.",
                 ])));
             }
-            stream = fsx::read_stream(&conf_path);
+            let read = fsx::read_stream_once(&conf_path);
+            stream = read.map(|(content, gone)| {
+                read_once |= gone;
+                content
+            });
             // If the file is explicitly specified, it must be readable
             if self.is_arg_set("-conf") && stream.is_none() {
                 return Err(ConfigFileError::Failed(ArgsError::cat(&[
@@ -252,10 +264,14 @@ impl ArgsManager {
                             path_bytes(&include_conf_path).to_vec(),
                         ));
                     }
-                    fsx::read_stream(&include_conf_path).ok_or(IncludeError::NotReadable)
+                    let (content, gone) = fsx::read_stream_once(&include_conf_path)
+                        .ok_or(IncludeError::NotReadable)?;
+                    read_once |= gone;
+                    Ok(content)
                 },
             )?;
         }
+        self.config_read_once = read_once;
 
         // If datadir is changed in .conf file:
         self.clear_path_cache();

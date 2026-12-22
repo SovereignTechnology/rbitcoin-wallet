@@ -545,6 +545,7 @@ impl ManagedChildren {
                     }
                     self.warm = true;
                     self.startup_notify(context)?;
+                    context.start_complete();
                     self.started(context);
                 }
                 // LA-009: as SIGTERM; the edge has written its reply.

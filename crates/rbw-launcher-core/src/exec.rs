@@ -3,7 +3,7 @@
 //! LA-120). The rules for every child are in [`command`]: a cleared environment, a process group of its
 //! own, no standard input. The commands of the operator's are the exception: in the environment, which is
 //! theirs ([`spawn_shell`], [`spawn_signer`], LA-126), and in how the signer's program is found, and is
-//! written to.
+//! written to. So is the launcher's own background process ([`spawn_background`], LA-003).
 //!
 //! # The node shim
 //!
@@ -32,7 +32,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::{self, PipeWriter, Read};
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::MetadataExt;
@@ -81,7 +81,7 @@ const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 /// The most that is read of what `<node> --version` prints.
 const VERSION_OUTPUT_MAX: usize = 1024;
 
-/// The one place a `Command` is made. Every child gets:
+/// The place where a `Command` is made, for every child but the background process ([`spawn_background`]). It gets:
 ///
 /// * a cleared environment with [`CHILD_ENVIRONMENT`] and nothing else (LA-062, decision D22);
 /// * a process group of its own, so that a terminal's Ctrl-C, which goes to the foreground process
@@ -199,6 +199,27 @@ pub(crate) fn spawn_node(node: &Path, conf: &Path, log: File) -> io::Result<Chil
         .stdout(log)
         .stderr(errors)
         .spawn()
+}
+
+/// Starts the launcher's background process (LA-003; the module `daemon`): this very executable file, with `arg0` as its
+/// `argv[0]` and `arguments` after it. The one child that goes on as the launcher, so none of [`command`]'s rules is
+/// for it: it has the environment and the working directory of this process, and it leaves the process group itself,
+/// with `setsid`, which a group's leader could not. `token` is its standard input, and `/dev/null` its standard output
+/// and standard error. This process's own copy of `token` is closed when this returns.
+pub(crate) fn spawn_background(
+    arg0: &[u8],
+    arguments: &[Vec<u8>],
+    token: PipeWriter,
+) -> io::Result<()> {
+    // It is not waited for: this process ends before it does.
+    let _child = Command::new(OWN_EXECUTABLE)
+        .arg0(OsStr::from_bytes(arg0))
+        .args(arguments.iter().map(|arg| OsStr::from_bytes(arg)))
+        .stdin(Stdio::from(token))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    Ok(())
 }
 
 /// Starts a child of the launcher's own (LA-209, `spec/06-security.md` SE-016): `program` with no
