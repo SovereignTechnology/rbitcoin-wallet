@@ -50,6 +50,10 @@ def ended(*errors):
 # What the node did when it was asked; spec/07 builds on these. Another answer is a change of the node.
 WANTED = {
     "node-version-line": {"status": 0, "stdout": "rbitcoin-node 0.10.3\n", "stderr": ""},
+    # `-assumevalid` in crates/rbw-launcher-core/src/mappings.rs says the same of it.
+    "node-default-milestone": {
+        "status": 0, "Core's block": ["mainnet", "testnet"], "another block": [],
+        "none": ["regtest", "signet", "testnet4", "testnet5"]},
     "node-health-port0": {
         "written": "127.0.0.1:<port>\n", "/healthz": [200, "ok\n"], "/progress": ["finished", "phase", "stage"],
         "phase": "following", "/nowhere": 404, "stopped": 0, "left": True, "another file in the next run": True},
@@ -274,6 +278,26 @@ class NodeTest(WalletFilesTest):
     def version_line(self):
         done = subprocess.run([str(self.binary), "--version"], capture_output=True, text=True, timeout=PATIENCE)
         return {"status": done.returncode, "stdout": done.stdout, "stderr": done.stderr}
+
+    def default_milestone(self):
+        """On which chains it checks no scripts up to a block of its own choice, and whether that is the one Core has as
+        default of -assumevalid: by its help and by Core's, which our `bitcoind` gives word for word."""
+        def text(*argv):
+            done = subprocess.run([*map(str, argv)], capture_output=True, text=True, timeout=PATIENCE)
+            return done.returncode, " ".join(done.stdout.split())
+
+        status, node = text(self.binary, "--help")
+        folder = Path(self.options.tmpdir) / "alone"
+        folder.mkdir()
+        _, core = text(self.nodes[0].binaries.node_argv()[0], f"-datadir={folder}", "-regtest", "-help-debug")
+        core = core.split(" -assumevalid=")[1].split(" -blockfilterindex=")[0]
+        core = dict(re.findall(r"(\w+): ([0-9a-f]{64})", core))
+        core = {"mainnet": core["default"], "testnet": core["testnet3"]}
+        node = node.split("Milestone: ")[1].split("Explicit HEIGHT")[0]
+        its = dict(re.findall(r"(\w+) \d+ anchored to block ([0-9a-f]{64})", node))
+        return {"status": status, "Core's block": sorted(net for net in its if its[net] == core.get(net)),
+                "another block": sorted(net for net in its if its[net] != core.get(net)),
+                "none": sorted(re.findall(r"\b(\w+) 0\b", node))}
 
     def health_port(self):
         """`health_listen` with port 0: what it writes, and what the listener answers."""
@@ -576,6 +600,7 @@ class NodeTest(WalletFilesTest):
             self.log.info("NOTE node: there is no rbitcoin-node beside the program")
             return
         self.question("node-version-line", self.version_line)
+        self.question("node-default-milestone", self.default_milestone)
         self.question("node-health-port0", self.health_port)
         self.question("node-dualstack-listen", self.dual_stack)
         self.question("node-socket-path-limit", self.socket_path_limit)

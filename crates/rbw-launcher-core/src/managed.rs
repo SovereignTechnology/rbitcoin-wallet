@@ -92,9 +92,17 @@ const COPY_BUDGET: usize = 1 << 20;
 /// The longest line of the node's that is copied whole; what is longer is copied in pieces of this size.
 const COPY_LINE_MAX: usize = 64 * 1024;
 
-/// How much of the end of the node's log is searched for `Error:` lines, and how many are relayed.
+/// How much of the end of the node's log is searched for its errors, and how many are relayed.
 const ERROR_TAIL: u64 = 64 * 1024;
 const ERROR_LINES: usize = 4;
+
+/// How the node's line begins when the tip of its chain is from the future. It goes on with what to do, in options of
+/// the node's. It comes twice and has no `Error:` before it (`rbitcoin:crates/rbitcoin-node/src/error.rs:10`,
+/// `rbitcoin:crates/rbitcoin-node/src/run.rs:733-740`).
+const FUTURE_TIP: &[u8] = b"Store tip time is more than two hours ahead of the node clock.";
+
+/// Core's text for the same (`core:src/node/chainstate.cpp:249-255`).
+const FUTURE_TIP_TEXT: &[u8] = b"The block database contains a block which appears to be from the future. This may be due to your computer's date and time being set incorrectly. Only rebuild the block database if you are sure that your computer's date and time are correct.";
 
 /// Where the managed node is: what the edge is handed to reach it (LA-067; step S14).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -553,11 +561,35 @@ fn rehearse_binds(
     Ok(notes)
 }
 
-/// The lines of the node's log that start with `Error:`, without that word, among what the node wrote
-/// from offset `from` on (LA-066). At most the last [`ERROR_TAIL`] bytes are searched and
-/// [`ERROR_LINES`] lines given, each cut to 512 bytes and with control characters replaced: it is
-/// another program's text.
-fn error_lines(log: &Path, from: u64) -> Vec<Vec<u8>> {
+/// Another program's text as the launcher prints it: cut to 512 bytes, and with control characters replaced.
+fn shown(text: &[u8]) -> Vec<u8> {
+    let text = text.trim_ascii();
+    let printable = |&byte: &u8| {
+        if byte < 0x20 || byte == 0x7f {
+            b'?'
+        } else {
+            byte
+        }
+    };
+    let cut = text.get(..512).unwrap_or(text);
+    cut.iter().map(printable).collect()
+}
+
+/// The text of a line that the node logged as an error: `<time> ERROR <text>`, with a time of 24 characters
+/// (`rbitcoin:crates/rbitcoin-log/src/lib.rs:103-112`, `:243-249`).
+fn logged_error(line: &[u8]) -> Option<&[u8]> {
+    let (time, text) = line.split_at_checked(24)?;
+    text.strip_prefix(b" ERROR ")
+        .filter(|_| time.ends_with(b"Z"))
+}
+
+/// The launcher's errors for what the node wrote to `log` from offset `from` on, before it was serving (LA-066). A line
+/// that starts with `Error:` is given in the node's words, and [`FUTURE_TIP`] in Core's. `failed` is whether the node
+/// ended with status 1. If it has said neither by then, what it logged as its last error is given: that is where most
+/// of its errors go (`rbitcoin:crates/rbitcoin-node/src/cli.rs:642-648`).
+///
+/// At most the last [`ERROR_TAIL`] bytes are searched and [`ERROR_LINES`] errors given.
+fn relayed_errors(log: &Path, from: u64, failed: bool) -> Vec<Vec<u8>> {
     let Ok(mut file) = File::open(log) else {
         return Vec::new();
     };
@@ -573,23 +605,42 @@ fn error_lines(log: &Path, from: u64) -> Vec<Vec<u8>> {
         // The search began inside a line.
         lines.next();
     }
-    lines
-        .filter_map(|line| line.strip_prefix(b"Error:"))
-        .map(|text| {
-            let text = text.trim_ascii();
-            let shown = text.get(..512).unwrap_or(text);
-            let printable = |&byte: &u8| {
-                if byte < 0x20 || byte == 0x7f {
-                    b'?'
-                } else {
-                    byte
-                }
-            };
-            shown.iter().map(printable).collect::<Vec<u8>>()
-        })
-        .filter(|text| !text.is_empty())
-        .take(ERROR_LINES)
-        .collect()
+    let of_node = |text: &[u8]| {
+        let text = shown(text);
+        let wipes = text
+            .windows(4)
+            .any(|word| word.eq_ignore_ascii_case(b"wipe"));
+        // What the node calls its datadir is not what the user gave as -datadir, which has the wallets.
+        let place = log.parent().filter(|_| wipes).map(|datadir| {
+            cat(&[
+                b" (The datadir of rbitcoin-node is \"",
+                bytes(datadir),
+                b"\" and no other directory. No wallet is in there unless -walletdir or -wallet put it there.)",
+            ])
+        });
+        cat(&[b"rbitcoin-node: ", &text, &place.unwrap_or_default()])
+    };
+    let mut errors = Vec::new();
+    let mut last_logged = None;
+    for line in lines {
+        let error = match line.strip_prefix(b"Error:") {
+            Some(text) if text.trim_ascii().is_empty() => continue,
+            Some(text) => of_node(text),
+            None if line.starts_with(FUTURE_TIP) => FUTURE_TIP_TEXT.to_vec(),
+            None => {
+                last_logged = logged_error(line).or(last_logged);
+                continue;
+            }
+        };
+        if !errors.contains(&error) {
+            errors.push(error);
+        }
+    }
+    if errors.is_empty() && failed {
+        errors.extend(last_logged.map(of_node));
+    }
+    errors.truncate(ERROR_LINES);
+    errors
 }
 
 impl ManagedNode {
@@ -605,7 +656,7 @@ impl ManagedNode {
     }
 
     /// The edge has reported that the node serves (`node_serving`; LA-067). From here on a node that
-    /// ends is not one that failed to start, and its `Error:` lines are no longer relayed (LA-066).
+    /// ends is not one that failed to start, and its errors are no longer relayed (LA-066).
     pub fn node_serving(&mut self) {
         self.serving = true;
     }
@@ -672,15 +723,14 @@ impl ManagedNode {
         false
     }
 
-    /// Relays the `Error:` lines the node wrote in this run as init errors of the launcher, each with
-    /// the prefix that says whose it is (LA-011, LA-066): while the node has not been serving, which
-    /// the edge reports.
-    fn relay_errors(&self, context: &mut StartContext<'_>) {
+    /// Relays the errors the node wrote in this run as init errors of the launcher ([`relayed_errors`]; LA-011,
+    /// LA-066): while the node has not been serving, which the edge reports.
+    fn relay_errors(&self, context: &mut StartContext<'_>, status: ExitStatus) {
         if self.serving {
             return;
         }
-        for line in error_lines(&self.log_path, self.log_start) {
-            context.init_error(&cat(&[b"rbitcoin-node: ", &line]));
+        for error in relayed_errors(&self.log_path, self.log_start, status.code() == Some(1)) {
+            context.init_error(&error);
         }
     }
 
@@ -711,11 +761,11 @@ impl ManagedNode {
         }
     }
 
-    /// The node ended although nobody told it to (LA-068). Its `Error:` lines are relayed as the
-    /// launcher's own init errors (LA-011, LA-066); what is returned is the last error's text, which
-    /// names how the node ended. A full disk ends it too, and it says so in its log alone (LA-056).
+    /// The node ended although nobody told it to (LA-068). Its errors are relayed as the launcher's own init
+    /// errors (LA-011, LA-066); what is returned is the last error's text, which names how the node ended. A full disk
+    /// ends it too (LA-056).
     fn unexpected_exit(&self, context: &mut StartContext<'_>, status: ExitStatus) -> Vec<u8> {
-        self.relay_errors(context);
+        self.relay_errors(context, status);
         if let Some(dir) = disk_space::low(&self.disks, disk_space::RESERVE) {
             context.init_error(&disk_space::low_text(dir));
         }
@@ -858,7 +908,7 @@ impl ManagedNode {
             context.log(Level::Info, line.as_bytes());
             Ok(())
         } else {
-            self.relay_errors(context);
+            self.relay_errors(context, status);
             let how = format!("rbitcoin-node did not stop cleanly ({}).", describe(status));
             Err(cat(&[how.as_bytes(), &self.log_note()]))
         }
@@ -1106,6 +1156,85 @@ mod tests {
         // A file that is not there gives no watch: the copy keeps the loop's pace.
         assert!(watch_writes(&dir.join("absent")).is_none());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// LA-066: what the launcher says of a node that ended before it was serving, by what it wrote.
+    #[test]
+    fn the_errors_of_a_node_that_ended_are_relayed() {
+        const TIME: &str = "2026-12-23T18:00:00.123Z";
+        const FUTURE: &str = "Store tip time is more than two hours ahead of the node clock. Check the clock (or --mock-time). Wipe the datadir and redo IBD only if you are sure the clock is correct.\n";
+        let dir = std::env::temp_dir().join(format!("rbw-relayed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(NODE_LOG_NAME);
+        let relayed = |before: &str, text: &str, failed: bool| -> Vec<String> {
+            std::fs::write(&path, format!("{before}{text}")).unwrap();
+            let errors = relayed_errors(&path, before.len().try_into().unwrap(), failed);
+            let text = |error: Vec<u8>| String::from_utf8(error).unwrap();
+            errors.into_iter().map(text).collect()
+        };
+        let line = |level: &str, text: &str| format!("{TIME} {level:<5} {text}\n");
+
+        // Its own init errors, in its words, however it ended. What it logged beside them is not needed then.
+        let own = format!(
+            "{}Error: one\n{}Error:\nError: two\n",
+            line("INFO", "a start"),
+            line("ERROR", "logged")
+        );
+        for failed in [true, false] {
+            assert_eq!(
+                relayed("Error: of an earlier run\n", &own, failed),
+                ["rbitcoin-node: one", "rbitcoin-node: two"]
+            );
+        }
+        // Core's text for a tip from the future, once.
+        let core = [std::str::from_utf8(FUTURE_TIP_TEXT).unwrap()];
+        assert_eq!(relayed("", &format!("{FUTURE}{FUTURE}"), true), core);
+
+        // Else the last line of the level ERROR, for a node that says by its status that it failed.
+        let logged = [
+            line("ERROR", "ibd: a peer task ended"),
+            line("ERROR", "io_uring unavailable"),
+            line("INFO", "a line with ERROR in it"),
+            line("WARN", "ERROR"),
+            "ERROR of nobody\n".to_owned(),
+        ]
+        .concat();
+        assert_eq!(
+            relayed("", &logged, true),
+            ["rbitcoin-node: io_uring unavailable"]
+        );
+        assert_eq!(relayed("", &logged, false), [""; 0]);
+        assert_eq!(relayed(&logged, &line("INFO", "a start"), true), [""; 0]);
+
+        // Where the node says to wipe its datadir, the user has to know which directory that is.
+        let place = format!(
+            " (The datadir of rbitcoin-node is \"{}\" and no other directory. No wallet is in there unless -walletdir or -wallet put it there.)",
+            dir.display()
+        );
+        assert_eq!(
+            relayed(
+                "",
+                &line("ERROR", "an old schema; wipe datadir and redo IBD"),
+                true
+            ),
+            [format!(
+                "rbitcoin-node: an old schema; wipe datadir and redo IBD{place}"
+            )]
+        );
+        assert_eq!(
+            relayed("", "Error: Wipe store/tx.head\n", true),
+            [format!("rbitcoin-node: Wipe store/tx.head{place}")]
+        );
+
+        // It is another program's text: no control characters, 512 bytes, four errors.
+        let long = format!("Error: a\x1b[1mb{}\n", "c".repeat(600));
+        let relayed_long = relayed("", &long, true).concat();
+        assert!(relayed_long.starts_with("rbitcoin-node: a?[1mbccc"));
+        assert_eq!(relayed_long.len(), "rbitcoin-node: ".len() + 512);
+        let many: String = (0..9).map(|n| format!("Error: {n}\n")).collect();
+        assert_eq!(relayed("", &many, true).len(), ERROR_LINES);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(relayed_errors(&path, 0, true), Vec::<Vec<u8>>::new());
     }
 
     #[test]

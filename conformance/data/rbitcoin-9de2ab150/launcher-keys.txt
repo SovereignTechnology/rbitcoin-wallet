@@ -17,15 +17,15 @@ bytes_per_sigop             int         -bytespersigop
 check_blocks                int         -checkblocks
 cjdns_reachable             bool        -cjdnsreachable
 discover_from_peers         bool        -discover, where the node can do that part of it
-max_tip_age                 int         -maxtipage
+max_tip_age                 int         -maxtipage, 0 or more
 mempool_expiry              int         -mempoolexpiry
 net_permission_force_relay  bool        -whitelistforcerelay
 net_permission_relay        bool        -whitelistrelay
 no_discover                 bool        -discover, inverted
-no_seeds                    bool        -dnsseed, inverted; not where -onlynet leaves neither IPv4 nor IPv6, unless with -fixedseeds=0
+no_seeds                    bool        -dnsseed, inverted; not where -onlynet leaves neither IPv4 nor IPv6, unless with -fixedseeds=0; and with -signetseednode on the public signet
 persist_mempool             bool        -persistmempool
 proxy_randomize             bool        -proxyrandomize
-seed_node                   text        -seednode, one line per value: an address with its port
+seed_node                   text        -seednode, and on signet -signetseednode, one line per value: an address with its port
 tor_control_password        secret      -torpassword; "none" where Tor asks for no sign-in (LA-053)
 tor_control_cookie          path        the file of the cookie that Tor names when it is asked (LA-053)
 asmap                       path        -asmap, made absolute against the net datadir
@@ -45,7 +45,7 @@ max_inbound                 int         -maxconnections less Core's 11 outbound 
 max_outbound                int         -maxconnections, 8 at most
 mempool_size_mb             int         -maxmempool
 milestone                   int         -assumevalid=0
-min_chain_work              text        -minimumchainwork: hex digits
+min_chain_work              text        -minimumchainwork: hex digits; on the public signet Core's default if it is not given
 min_relay_tx_fee            text        -minrelaytxfee: BTC per kvB with 8 decimals
 mock_time                   int         -mocktime
 net_permission              text        -whitelist, one line per value: [permissions@]ip/prefix
@@ -55,7 +55,7 @@ only_net                    text        -onlynet, one line per value
 peer_timeout                int         -peertimeout
 proxy                       endpoint    -proxy
 prune_seqsigwit             bool        -prune of 550 or more
-signet_challenge            text        -signetchallenge, on signet
+signet_challenge            text        -signetchallenge, on signet: hex digits
 test                        text        -test=bip94
 test_activation_height      text        -testactivationheight, one line per value, on regtest
 tor_control                 endpoint    -torcontrol, or else 127.0.0.1:9051, with an explicit -listenonion=1

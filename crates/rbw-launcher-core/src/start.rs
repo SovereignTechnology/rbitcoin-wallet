@@ -891,7 +891,7 @@ impl<H: Hooks> Launcher<'_, H> {
             }
         }
         // Decision D12.
-        let defaults: Vec<&str> = defaults_not_applied(&self.args).collect();
+        let defaults: Vec<&str> = defaults_not_applied(&self.args, chain).collect();
         for line in defaults {
             self.log(Level::Info, here!(), line.as_bytes());
         }

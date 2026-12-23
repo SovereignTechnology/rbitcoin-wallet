@@ -197,7 +197,7 @@ fn every_option_has_one_overlay_row_and_one_disposition() {
             count(Disposition::AcceptedNoEffect),
             count(Disposition::Refused)
         ],
-        [73, 53, 42, 29]
+        [73, 54, 42, 28]
     );
 }
 
@@ -274,7 +274,7 @@ fn every_refused_row_refuses_only_a_non_default_value() {
         }
         refused += 1;
     }
-    assert_eq!(refused, 29);
+    assert_eq!(refused, 28);
     // Core's own readings of "the default": a negated boolean, a bare boolean, an integer with a unit.
     assert_eq!(verdicts(&["-nocoinstatsindex"], "-coinstatsindex"), []);
     assert_eq!(verdicts(&["-dns"], "-dns"), []);
@@ -300,7 +300,7 @@ fn every_refused_row_refuses_only_a_non_default_value() {
 }
 
 /// Every mapping that is a function has its function (step S22 of `docs/m0-plan.md`): none is left that
-/// would be refused as not built. The 38 are listed, in the table's order.
+/// would be refused as not built. The 40 are listed, in the table's order.
 #[test]
 fn every_mapping_that_is_a_function_has_one() {
     assert_eq!(pending_mappings().count(), 0);
@@ -346,6 +346,7 @@ fn every_mapping_that_is_a_function_has_one() {
             "-limitclustercount",
             "-limitclustersize",
             "-mocktime",
+            "-maxtipage",
             "-uacomment",
             "-dustrelayfee",
             "-minrelaytxfee",
@@ -353,6 +354,7 @@ fn every_mapping_that_is_a_function_has_one() {
             "-blockversion",
             "-testactivationheight",
             "-signetchallenge",
+            "-signetseednode",
         ],
         "in the table's order"
     );
@@ -503,7 +505,7 @@ fn trivial_mappings_give_node_conf_lines() {
         .iter()
         .filter_map(|row| row.mapping)
         .filter(|mapping| mapping.conversion != Conversion::Function);
-    assert_eq!(data.count(), 15);
+    assert_eq!(data.count(), 14);
 }
 
 /// An emulated option that is set is handed to its owner by a later step; nothing is said about one that

@@ -232,9 +232,13 @@ pub fn evaluate_option(
                 CoreDefault::Bool(default) => Some(default),
                 _ => None,
             });
+        let followed_value = |default| match followed {
+            // `-signetseednode` turns the node's own seeds off too.
+            "-dnsseed" => mappings::has_seeds(args, chain),
+            _ => args.get_bool_arg_or(followed, default),
+        };
         if let Some(followed_default) = followed_default
-            && args.get_bool_arg_or(followed, followed_default)?
-                == args.get_bool_arg_or(row.name, default)?
+            && followed_value(followed_default)? == args.get_bool_arg_or(row.name, default)?
         {
             return Ok(Vec::new());
         }
@@ -299,9 +303,16 @@ pub fn evaluate(args: &ArgsManager, chain: ChainType) -> Result<Vec<Finding>, Ar
     evaluate_with(args, chain, &|_, _| None)
 }
 
-/// Core's defaults that do not hold with this node, one line for `debug.log` each (decision D12). An option that was
-/// given, or that parameter interaction has set, is not among them: [`evaluate`] answers for it.
-pub(crate) fn defaults_not_applied(args: &ArgsManager) -> impl Iterator<Item = &'static str> {
+/// Core's defaults that do not hold with this node on this chain, one line for `debug.log` each (decision D12). An
+/// option that was given, or that parameter interaction has set, is not among them: [`evaluate`] answers for it.
+pub(crate) fn defaults_not_applied(
+    args: &ArgsManager,
+    chain: ChainType,
+) -> impl Iterator<Item = &'static str> {
+    let scripts = mappings::checks_more_scripts(args, chain).then_some((
+        "-assumevalid",
+        "Bitcoin Core's default -assumevalid is not applied on this chain: rbitcoin-node checks the scripts of every block",
+    ));
     [
         (
             "-txindex",
@@ -321,6 +332,7 @@ pub(crate) fn defaults_not_applied(args: &ArgsManager) -> impl Iterator<Item = &
         ),
     ]
     .into_iter()
+    .chain(scripts)
     .filter(|(option, _)| !args.is_arg_set(option))
     .map(|(_, line)| line)
 }

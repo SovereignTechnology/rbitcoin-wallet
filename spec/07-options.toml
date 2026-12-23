@@ -8,7 +8,7 @@
 "conformance/data/core-32.1/options.json" = "71d1fb545d1be60175b80ce10ea0b9ea0f6d85ae9921eecdcb978212ede38178"
 "conformance/data/core-32.1/texts/bitcoind-help-debug.txt" = "1194b20a27d4aa3e583c4083ef7e88a51e736c5b267a11ca6401c908caabcb49"
 "conformance/data/core-32.1/texts/bitcoind-help.txt" = "b042e5d43423a45a76d15161fd6dbac7d0de2295a25c7fbb57784b2828f87269"
-"spec/07-options-overlay.toml" = "56808b8ea92ed00dec434321c35a5e2141362fb6c013877a1aa64512d153ccf7"
+"spec/07-options-overlay.toml" = "0e0af6ce7d276600fc6e4c20224792873636f0f35cc8bc878d6051085c87a6fd"
 
 [options."-help"]
 registration = "-help"
@@ -198,8 +198,10 @@ default_varies = true
 mapping = "assumevalid"
 conversion = "fn"
 node_key = "milestone"
-refused_when = "any hash other than 0: the node's explicit milestone is height-only"
-note = "0 -> milestone=0. Unset -> the node's anchored default milestone (rbitcoin:crates/rbitcoin-node/src/cli.rs:405-410). Any other hash refused: the node's explicit milestone is height-only"
+refused_when = "any hash but 0 and Core's default for the chain: the node's explicit milestone is height-only"
+function = "Core's own default changes nothing: the node has the same block for mainnet and testnet3"
+warning = "on signet and testnet4 the node has no such block, and checks the scripts of every one"
+note = "0 -> milestone=0. Unset or Core's default -> the node's anchored default milestone (rbitcoin:crates/rbitcoin-node/src/cli.rs:405-410), which signet and testnet4 have not. Any other hash refused: the node's explicit milestone is height-only"
 
 [options."-blocksdir"]
 registration = "-blocksdir=<dir>"
@@ -428,7 +430,7 @@ default_varies = true
 mapping = "minimumchainwork"
 conversion = "fn"
 node_key = "min_chain_work"
-function = "Core checks the hex number"
+function = "Core checks the hex number; on the public signet Core's default is written, which the node does not have"
 note = "min_chain_work (rbitcoin:crates/rbitcoin-node/src/config.rs:2011)"
 
 [options."-par"]
@@ -762,7 +764,7 @@ default = true
 mapping = "dnsseed"
 conversion = "fn"
 node_key = "no_seeds"
-function = "0 is not written where -onlynet leaves neither IPv4 nor IPv6, unless -fixedseeds=0 or -connect is given"
+function = "0 is not written where -onlynet leaves neither IPv4 nor IPv6, unless -fixedseeds=0 or -connect is given; it is written for -signetseednode on the public signet"
 warning = "the node's fixed seeds are off too, because it has one switch for both"
 note = "0 -> no_seeds=1 (rbitcoin:crates/rbitcoin-node/src/config.rs:2134), which also turns fixed seeds off; warned"
 
@@ -1622,9 +1624,10 @@ disposition = "mapped"
 requirement = "LA-043"
 default = 86400
 mapping = "maxtipage"
-conversion = "int"
+conversion = "fn"
 node_key = "max_tip_age"
-note = "max_tip_age"
+refused_when = "a negative number, which the node does not take"
+note = "max_tip_age (rbitcoin:crates/rbitcoin-node/src/config.rs:2104)"
 
 [options."-printpriority"]
 registration = "-printpriority"
@@ -2394,7 +2397,7 @@ requirement = "LA-043"
 mapping = "signetchallenge"
 conversion = "fn"
 node_key = "signet_challenge"
-function = "read on signet only; one hex value (checked at start already)"
+function = "read on signet only; one hex value (checked at start already), written without the white space that Core skips"
 note = "signet_challenge; more than one value is Core's error (core:src/chainparams.cpp:105-111)"
 
 [options."-signetseednode"]
@@ -2405,10 +2408,15 @@ hidden = false
 core = "src/chainparamsbase.cpp:25"
 help = "Specify a seed node for the signet network, in the hostname[:port] format, e.g. sig.net:1234 (may be used multiple times to specify multiple seed nodes; defaults to the global default signet test network seed node(s))"
 owner = "node"
-disposition = "refused"
-requirement = "LA-041"
-reason = "the node has no seed source of this kind; its seed_node is a different thing"
-note = "Core uses it as a seed source; the node's seed_node is not the same thing"
+disposition = "mapped"
+requirement = "LA-043"
+mapping = "signetseednode"
+conversion = "fn"
+node_key = "seed_node"
+refused_when = "a host name, which the node does not look up here; a value the node cannot use"
+function = "read on signet only, and not with -dnsseed=0 or -connect; an address goes with its port"
+warning = "the node cannot connect to a seed node of this network"
+note = "on signet each -> seed_node, in the place of the node's own seeds (no_seeds=1, which -dnsseed's function writes)"
 
 [options."-addresstype"]
 registration = "-addresstype"

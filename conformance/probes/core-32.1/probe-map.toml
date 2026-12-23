@@ -700,6 +700,11 @@ status = "answered"
 tests = ["conformance/oracles/node.py::second_directory"]
 finding = "With `datadir_cold` the witnesses, the inputs, the statistics and the block filters are made in the second directory. From then on it starts only with that key and with the files where the key says, and it moves none itself. To do without, the files are moved back and `store/seqsigwit.reloc` is removed. It does not notice the second directory of another node: one with 10 blocks took that of a node with 30, cut it down to its own chain, and the other node never started again (`Class A ends below a committed create`). A new node ends there with `store meta missing` and leaves the files as they are. Without `txstat.*` it runs, without `input.*` it does not."
 
+[probe.node-default-milestone]
+status = "answered"
+tests = ["conformance/oracles/node.py::default_milestone"]
+finding = "By both programs' help it is Core's own block on mainnet and testnet3. On testnet4, signet, testnet5 and regtest the node has none and checks the scripts of every block."
+
 [probe.node-cluster-size-units]
 status = "answered"
 tests = ["conformance/oracles/node.py::cluster_size"]
