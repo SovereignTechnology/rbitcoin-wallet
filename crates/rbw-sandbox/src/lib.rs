@@ -110,6 +110,10 @@ pub enum Rule {
     /// `EPERM` when the second argument is one of these commands, compared on its low 32 bits, which are all the
     /// kernel reads of it.
     DenyCommands(&'static [u32]),
+    /// `EPERM` when any bit of the first argument's low 32 bits is in this mask: a `clone` that makes a namespace.
+    DenyFlags(u32),
+    /// This error number, always: `clone3` is `ENOSYS` so libc falls back to `clone`, whose flags the filter reads.
+    Errno(i32),
 }
 
 /// A system call: its name, its number on this architecture, and what the filter does with it.
@@ -136,6 +140,29 @@ const fn deny(name: &'static str, number: c_long) -> Syscall {
 const FCNTL_SET_OWNER: &[u32] = &[8, 15];
 /// `ioctl`'s commands that do the same for a socket (`asm-generic/sockios.h`): `FIOSETOWN`, `SIOCSPGRP`.
 const IOCTL_SET_OWNER: &[u32] = &[0x8901, 0x8902];
+/// `clone`'s flags that make a new namespace (`linux/sched.h`): all of `CLONE_NEW*`.
+const CLONE_NAMESPACE_FLAGS: u32 = (libc::CLONE_NEWTIME
+    | libc::CLONE_NEWNS
+    | libc::CLONE_NEWCGROUP
+    | libc::CLONE_NEWUTS
+    | libc::CLONE_NEWIPC
+    | libc::CLONE_NEWUSER
+    | libc::CLONE_NEWPID
+    | libc::CLONE_NEWNET) as u32;
+
+/// `clone` with a namespace flag is `EPERM`; a plain thread clone passes.
+const CLONE: Syscall = Syscall {
+    name: "clone",
+    number: libc::SYS_clone,
+    rule: Rule::DenyFlags(CLONE_NAMESPACE_FLAGS),
+};
+
+/// `clone3` is always `ENOSYS`: libc and Rust fall back to `clone`, which the filter can read.
+const CLONE3: Syscall = Syscall {
+    name: "clone3",
+    number: libc::SYS_clone3,
+    rule: Rule::Errno(libc::ENOSYS),
+};
 
 /// What a wallet process gives up (`spec/06-security.md` §7): running a program; making a socket; reaching another
 /// process by tracing it, through its memory, by taking its descriptors, or with a signal, sent or asked for through a
@@ -166,6 +193,8 @@ pub const WALLET_DENIED: &[Syscall] = &[
     deny("request_key", libc::SYS_request_key),
     deny("unshare", libc::SYS_unshare),
     deny("setns", libc::SYS_setns),
+    CLONE,
+    CLONE3,
     deny("bpf", libc::SYS_bpf),
     deny("perf_event_open", libc::SYS_perf_event_open),
     deny("userfaultfd", libc::SYS_userfaultfd),
@@ -231,7 +260,9 @@ fn jump(code: u32, k: u32, jt: u8, jf: u8) -> sock_filter {
 /// whose rule reads an argument, a block that loads it and ends in its own ALLOW and EPERM, since a filter only jumps
 /// forward.
 pub fn filter(calls: &[Syscall], own: u32) -> Option<Vec<sock_filter>> {
-    use libc::{BPF_ABS, BPF_JEQ, BPF_JGE, BPF_JMP, BPF_K, BPF_LD, BPF_RET, BPF_W};
+    use libc::{
+        BPF_ABS, BPF_ALU, BPF_AND, BPF_JEQ, BPF_JGE, BPF_JMP, BPF_K, BPF_LD, BPF_RET, BPF_W,
+    };
     let arch = AUDIT_ARCH?;
     let kill = libc::SECCOMP_RET_KILL_PROCESS;
     let allow = libc::SECCOMP_RET_ALLOW;
@@ -274,6 +305,23 @@ pub fn filter(calls: &[Syscall], own: u32) -> Option<Vec<sock_filter>> {
                     blocks.push(jump(BPF_JMP | BPF_JEQ | BPF_K, *command, past, 0));
                 }
                 blocks.extend([ret(allow), ret(eperm)]);
+                start
+            }
+            Rule::DenyFlags(flags) => {
+                let start = denied_at + 1 + blocks.len();
+                blocks.extend([
+                    load(OFFSET_ARG0),
+                    statement(BPF_ALU | BPF_AND | BPF_K, flags),
+                    // No namespace bit: skip the EPERM to ALLOW; any bit: fall through to EPERM.
+                    jump(BPF_JMP | BPF_JEQ | BPF_K, 0, 1, 0),
+                    ret(eperm),
+                    ret(allow),
+                ]);
+                start
+            }
+            Rule::Errno(errno) => {
+                let start = denied_at + 1 + blocks.len();
+                blocks.push(ret(libc::SECCOMP_RET_ERRNO | u32::try_from(errno).ok()?));
                 start
             }
         };
@@ -644,6 +692,8 @@ pub const EDGE_DENIED: &[Syscall] = &[
     deny("request_key", libc::SYS_request_key),
     deny("unshare", libc::SYS_unshare),
     deny("setns", libc::SYS_setns),
+    CLONE,
+    CLONE3,
     deny("bpf", libc::SYS_bpf),
     deny("perf_event_open", libc::SYS_perf_event_open),
     deny("userfaultfd", libc::SYS_userfaultfd),
@@ -769,6 +819,8 @@ pub const CHAIN_DENIED: &[Syscall] = &[
     deny("request_key", libc::SYS_request_key),
     deny("unshare", libc::SYS_unshare),
     deny("setns", libc::SYS_setns),
+    CLONE,
+    CLONE3,
     deny("bpf", libc::SYS_bpf),
     deny("perf_event_open", libc::SYS_perf_event_open),
     deny("userfaultfd", libc::SYS_userfaultfd),
@@ -827,6 +879,8 @@ pub const UTIL_DENIED: &[Syscall] = &[
     deny("request_key", libc::SYS_request_key),
     deny("unshare", libc::SYS_unshare),
     deny("setns", libc::SYS_setns),
+    CLONE,
+    CLONE3,
     deny("bpf", libc::SYS_bpf),
     deny("perf_event_open", libc::SYS_perf_event_open),
     deny("userfaultfd", libc::SYS_userfaultfd),
