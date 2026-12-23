@@ -116,7 +116,8 @@ fn chain_info_is_asked_for_each_time() {
     );
     let info = chain.info(bulk()).unwrap();
     assert!(info.initial_download && info.pruned);
-    assert_eq!(info.prune_height, Some(5));
+    // 5 is the last height the node dropped.
+    assert_eq!(info.prune_height, Some(6));
     assert_eq!(info.warnings, ["one", "two \"2\""]);
     for bad in [
         "{}",

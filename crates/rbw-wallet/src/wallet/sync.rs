@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 use rbw_keys::{Transaction, Txid};
 
 use super::{State, Storage, Wallet, Watched};
-use crate::chain::{BlockInfo, Host, RemovalReason, TIMESTAMP_WINDOW, TxBroadcast};
+use crate::chain::{BlockInfo, Host, OldBlocks, RemovalReason, TxBroadcast};
 use crate::error::WalletError;
 use crate::transaction::{SyncTxState, TxState};
 
@@ -23,21 +23,39 @@ pub(super) fn default_next_resend(host: &dyn Host) -> i64 {
 }
 
 impl State {
+    /// The part of `blockConnected` for blocks from before the wallet's birth: the wallet stands at the last of them.
+    /// Counted and logged, so that a silent gap is visible (`spec/04` CS-033). `false`, and nothing done, when they are
+    /// not that old.
+    fn pass_over(&mut self, st: &Storage, old: &OldBlocks) -> bool {
+        if !st.passes_over(old.chain_time_max) {
+            return false;
+        }
+        self.set_last_block_processed_in_mem(old.height, old.last);
+        if st
+            .skipped_old_blocks
+            .fetch_add(old.count, Ordering::Relaxed)
+            == 0
+        {
+            st.wallet_log(format!(
+                "Skipping blocks older than the wallet's birth: block {} at height {} and every one before it",
+                old.last, old.height
+            ));
+        }
+        true
+    }
+
     /// `blockConnected` (`core:src/wallet/wallet.cpp:1570-1597`).
     fn block_connected(&mut self, st: &Storage, block: &BlockInfo<'_>) -> Result<(), WalletError> {
-        self.set_last_block_processed_in_mem(block.height, block.hash);
-
-        // Blocks from before the wallet's birthday have nothing for it. Counted and logged, so a silent gap is visible.
-        if block.chain_time_max < st.birth_time().saturating_sub(TIMESTAMP_WINDOW * 2) {
-            let skipped = st.skipped_old_blocks.fetch_add(1, Ordering::Relaxed) + 1;
-            if skipped == 1 {
-                st.wallet_log(format!(
-                    "Skipping blocks older than the wallet's birth: block {} at height {} and every one before it",
-                    block.hash, block.height
-                ));
-            }
+        let alone = OldBlocks {
+            last: block.hash,
+            height: block.height,
+            count: 1,
+            chain_time_max: block.chain_time_max,
+        };
+        if self.pass_over(st, &alone) {
             return Ok(());
         }
+        self.set_last_block_processed_in_mem(block.height, block.hash);
         let skipped = st.skipped_old_blocks.swap(0, Ordering::Relaxed);
         if skipped > 0 {
             st.wallet_log(format!(
@@ -204,6 +222,15 @@ impl Wallet {
         let mut guard = self.lock();
         let (st, state) = guard.split();
         state.block_connected(st, block)
+    }
+
+    /// `blockConnected` for blocks that nobody read, because [`super::Shared::passes_over`] said so of the last one.
+    /// Asked again with the lock: `false`, and the wallet stands where it stood, when an older key came into it
+    /// meanwhile.
+    pub fn blocks_passed_over(&self, old: &OldBlocks) -> bool {
+        let mut guard = self.lock();
+        let (st, state) = guard.split();
+        state.pass_over(st, old)
     }
 
     /// `blockDisconnected`.

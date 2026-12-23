@@ -103,12 +103,19 @@ somebody asks; it is not persisted yet. Verified by:
 **CC-104** MUST. `findLocatorFork` returns the height of the first locator hash that is on the active chain, or none
 (core:src/node/interfaces.cpp:580-587). Verified by: `test/functional/wallet_reorgsrestore.py`.
 
-**CC-105** MUST. Block availability: `havePruned` is `getblockchaininfo.pruned`; `getPruneHeight` is `pruneheight`;
-`haveBlockOnDisk(h)` and `hasBlocks(hash, min, max)` are true exactly when every height in the range is at or above
-`pruneheight`, or the node is not pruned (core:src/node/interfaces.cpp:574-579, 652-670, 771-780). Under
-`--prune-seqsigwit`, `getblock` verbosity 0 and 2 fail below `pruneheight` with `-1` "Block not available (pruned
-data)" (rbitcoin:docs/rpc.md:168), and a block that cannot be read is treated as Core treats a pruned block.
-Verified by: `test/functional/feature_pruning.py`.
+**CC-105** MUST. Block availability. The node's `pruneheight` is the last height whose body it dropped, and is there
+once it dropped one (rbitcoin:crates/rbitcoin-query/src/lib.rs:1623-1663;
+rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:110-112). Core's function `GetPruneHeight` means the same block
+(core:src/rpc/blockchain.cpp:923-946), and Core's `getblockchaininfo` shows one more, the first that is left (`:1430`,
+`:1485`). So `getPruneHeight` is the node's `pruneheight`; `havePruned` is that there is one, as Core's flag is set when
+the first file is pruned and not when pruning is on (core:src/node/interfaces.cpp:771-780);
+`haveBlockOnDisk(h)` and `hasBlocks(hash, min, max)` are true exactly when every height in the range is above it
+(core:src/node/interfaces.cpp:574-579, 652-670). `rbw-chain` hands on the first height that is left. A client sees
+the node's number (`11` U21): a rescan that begins there is refused with Core's text, and one that begins one higher
+is not. Under `--prune-seqsigwit`, `getblock` verbosity 0 and 2 fail at `pruneheight` and below with `-1` "Block not
+available (pruned data)" (rbitcoin:docs/rpc.md:168), and a block that cannot be read is treated as Core treats a pruned
+block. Verified by: `test/functional/feature_pruning.py`; `rbw-walletd` `a_pruned_node_and_one_that_is_not_ready`,
+`a_young_wallet_on_a_pruned_node`; `rbw-chain` `chain_info_is_asked_for_each_time`.
 
 **CC-106** MUST. Fast rescan: `hasBlockFilterIndex(BASIC)` is true when rbitcoin's `getindexinfo` lists `basic block
 filter index` (rbitcoin:docs/rpc.md:199). `blockFilterMatchesAny` fetches `getblockfilter <hash> basic` and matches
@@ -317,6 +324,12 @@ are configuration documented with the product, and `-28`-free. Verified by: `dif
 returns `-28` with progress text (plan, sync barrier). `send*` already committed to the wallet stays committed and is
 rebroadcast later (03b WT-701, WT-705). Verified by: `probe:warmup-28-texts`.
 
+**CC-307** MUST. What does not pass by itself is not a warmup: clients ask again on `-28` for as long as it comes. When
+the follower cannot reach the tip because the node pruned a block that the wallet has to read (`04` CS-031), or
+because the wallet and the node have no block in common in the last 2016 (`04` CS-032), a barrier-gated RPC returns `-4`
+with a text that says what is missing. Core has no such answer, because its chain never leaves a wallet behind.
+Verified by: `rbw-walletd` `a_wallet_that_pruning_overtook`, `progress_and_the_end`.
+
 ## 4. Startup attach
 
 Core's `AttachChain` (core:src/wallet/wallet.cpp:3232-3350) and `postInitProcess` (3362-3370), in order:
@@ -492,9 +505,7 @@ the node uses the wall clock. Verified by: `differential`.
 
 - Whether rbitcoin re-admits transactions from disconnected blocks to its mempool after a reorg (CC-603 avoids
   depending on it).
-- Whether rbitcoin's `getblockchaininfo.pruned` is true before any block has been dropped, and what `pruneheight` is
-  then (Core's `havePruned` means data was actually pruned).
-- Whether `getblock` verbosity 3 is refused below `pruneheight` like verbosity 2.
+- Whether `getblock` verbosity 3 is refused at `pruneheight` and below like verbosity 2.
 - Whether rbitcoin's `initialblockdownload` changes at the same moments as Core's `IsInitialBlockDownload`
   (rbitcoin documents it as relay-inhibited).
 - The iteration order of Core's `requestMempoolTransactions` (`entryAll()`, core:src/node/interfaces.cpp:863).

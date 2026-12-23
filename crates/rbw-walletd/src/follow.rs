@@ -19,6 +19,10 @@
 //! asked about and never changes. When the wallet's last block is not among them, or `rbw-chain` cannot say, the way is
 //! found by headers, back from the best block to a block the wallet has.
 //!
+//! Blocks from before the wallet's birth are not read (`spec/04` CS-033): the wallet is told the last one of a run of
+//! them. In a node's first download these are most blocks or all, for every wallet, and a node that prunes may not have
+//! them any more.
+//!
 //! # The mempool
 //!
 //! The txids of the last list are kept. Of the transactions themselves those are kept which the wallet has something to do
@@ -43,11 +47,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rbw_chainlink::{
-    self as link, COINS_MAX, ENTRIES_MAX, QueryError, TRANSACTIONS_MAX, WalletChain,
+    self as link, ANCESTORS_MAX, COINS_MAX, ENTRIES_MAX, QueryError, TRANSACTIONS_MAX, WalletChain,
 };
 use rbw_keys::transaction::OutPoint;
 use rbw_keys::{Transaction, Txid};
-use rbw_wallet::chain::{BlockInfo, RemovalReason};
+use rbw_wallet::chain::{BlockInfo, OldBlocks, RemovalReason};
 use rbw_wallet::wallet::Watched;
 use rbw_wallet::{Wallet, WalletError};
 use rbw_walletdb::wallet_tx::BlockHash;
@@ -57,8 +61,9 @@ use crate::convert;
 /// How long a change of the mempool, or a reorganization to a tip that is not higher, can go unseen when nobody asks.
 pub const INTERVAL: Duration = Duration::from_secs(2);
 
-/// How long the thread waits after something went wrong.
+/// How long the thread waits after something went wrong, and after something that only the user can put right.
 const AFTER_ERROR: Duration = Duration::from_secs(1);
+const AFTER_LOSS: Duration = Duration::from_secs(30);
 
 /// How many blocks are in memory at once.
 const BLOCKS_AT_ONCE: u32 = 6;
@@ -84,6 +89,8 @@ const EXACT_MAX: usize = 5_000;
 /// has at most 64 (`rbitcoin`'s and Core's cluster limit): one that is longer than this grew while it was followed.
 const ASKED_MAX: u32 = 70;
 
+const NO_WORK: &str = "a block does not satisfy its header's nBits";
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -92,6 +99,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub trait Listener: Send + Sync {
     /// The last block processed; `None` before there is one.
     fn last_block(&self) -> Option<(BlockHash, i32)>;
+    /// Whether a block is from before the wallet's birth, by the greatest time among it and its ancestors.
+    fn passes_over(&self, chain_time_max: i64) -> bool;
+    /// `blockConnected` for blocks of that kind, which nobody read. `false`, and nothing happened, when the birth moved
+    /// back since and they are to be read after all.
+    fn passed_over(&self, old: &OldBlocks) -> bool;
     /// `blockConnected`.
     fn block_connected(&self, block: &BlockInfo<'_>) -> Result<(), WalletError>;
     /// `blockDisconnected`.
@@ -115,6 +127,14 @@ impl Listener for Wallet {
         let locked = self.lock();
         let height = locked.state.last_block_height();
         (height >= 0).then(|| (locked.state.last_block_hash(), height))
+    }
+
+    fn passes_over(&self, chain_time_max: i64) -> bool {
+        self.shared().passes_over(chain_time_max)
+    }
+
+    fn passed_over(&self, old: &OldBlocks) -> bool {
+        self.blocks_passed_over(old)
     }
 
     fn block_connected(&self, block: &BlockInfo<'_>) -> Result<(), WalletError> {
@@ -163,8 +183,17 @@ pub enum FollowError {
     Moving,
     /// No common block within `RECENT`; the wallet needs a rescan.
     Unsettled,
+    /// The node has pruned the block at this height, which the wallet has to read next.
+    Overtaken(i32),
     /// [`Follower::detach`].
     Stopped,
+}
+
+impl FollowError {
+    /// The next pass meets the same, and every later one, until the user does something about it.
+    pub fn is_lasting(&self) -> bool {
+        matches!(self, Self::Unsettled | Self::Overtaken(_))
+    }
 }
 
 impl From<QueryError> for FollowError {
@@ -188,6 +217,11 @@ impl fmt::Display for FollowError {
             Self::Moving => f.write_str("the chain does not stand still"),
             Self::Unsettled => f.write_str(
                 "the wallet shares no block with the node within 2016 blocks; a rescan is required",
+            ),
+            Self::Overtaken(height) => write!(
+                f,
+                "the node has pruned block {height}, which this wallet has not read yet; \
+                 the wallet can only go on with a node that does not prune"
             ),
             Self::Stopped => f.write_str("the wallet is being closed"),
         }
@@ -462,13 +496,13 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
                     if last.as_ref() != Some(&error) {
                         complain(&error);
                     }
-                    let slow = error == FollowError::Unsettled;
-                    last = Some(error);
-                    thread::sleep(if slow {
-                        Duration::from_secs(30)
+                    let wait = if error.is_lasting() {
+                        AFTER_LOSS
                     } else {
                         AFTER_ERROR
-                    });
+                    };
+                    last = Some(error);
+                    thread::sleep(wait);
                 }
             }
         }
@@ -619,10 +653,19 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
                 let Some((last, height)) = listener.last_block() else {
                     return Ok(Looked::Not);
                 };
-                let Some(step) = self.step(&best, last, height)? else {
+                let Some(mut step) = self.step(&best, last, height)? else {
                     break;
                 };
-                let Some(blocks) = self.blocks(&step)? else {
+                if self.pass_over(listener, &best, &step)? {
+                    continue;
+                }
+                let blocks = match self.blocks(&mut step) {
+                    Err(FollowError::Overtaken(_)) if self.pass_over_next(listener, &step)? => {
+                        continue;
+                    }
+                    blocks => blocks?,
+                };
+                let Some(blocks) = blocks else {
                     break;
                 };
                 let went_back = told.went_back || !step.gone.is_empty();
@@ -685,7 +728,7 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
         if best_hash == last {
             return Ok(Some(straight(Vec::new(), true)));
         }
-        if let Some((path, reaches)) = self.ahead(best, last, height)? {
+        if let Some((path, reaches)) = self.ahead(best, last, height, BLOCKS_AT_ONCE)? {
             return Ok(Some(straight(path, reaches)));
         }
         let Some(tip) = self.chain.header(best)? else {
@@ -724,8 +767,8 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
     }
 
     /// The way when the wallet's last block is an ancestor of the best one, as `rbw-chain` has walked the chain: the next
-    /// blocks of the best one's chain, and whether the best one is among them. `None` when it is not so, or `rbw-chain`
-    /// cannot say.
+    /// blocks of the best one's chain, at most `count`, and whether the best one is among them. `None` when it is not
+    /// so, or `rbw-chain` cannot say.
     ///
     /// The answer is of `best` and holds whatever the chain does meanwhile. A reorganization since `best` was read is
     /// the next pass's: this one reads blocks that the node has had on its chain, each the child of the one before
@@ -735,11 +778,13 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
         best: &link::BlockHash,
         last: BlockHash,
         height: i32,
+        count: u32,
     ) -> Result<Option<(Path, bool)>, FollowError> {
         let Ok(from) = u32::try_from(height) else {
             return Ok(None);
         };
-        let Some(ancestors) = self.chain.ancestors(best, from, BLOCKS_AT_ONCE + 1)? else {
+        let count = count.saturating_add(1).min(ANCESTORS_MAX);
+        let Some(ancestors) = self.chain.ancestors(best, from, count)? else {
             return Ok(None);
         };
         let mut ancestors = ancestors.into_iter();
@@ -851,20 +896,114 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
         }))
     }
 
-    /// The blocks of the path; `None` when they are not one chain.
-    fn blocks(&self, step: &Step) -> Result<Option<Vec<Block>>, FollowError> {
+    /// Tells the wallet of the next blocks without reading them, as many as are from before its birth (CS-033).
+    /// `false`: the next one is not, or it is read all the same.
+    ///
+    /// The last blocks up to the best one are read whatever their age, since what is in them can still be on the
+    /// mempool's list. A node in its initial download takes no transactions, and its last blocks are passed over like
+    /// the others.
+    fn pass_over(
+        &self,
+        listener: &dyn Listener,
+        best: &link::BlockHash,
+        step: &Step,
+    ) -> Result<bool, FollowError> {
+        let is_old = |time: &Option<i64>| time.is_some_and(|time| listener.passes_over(time));
+        if !step.gone.is_empty() || !step.path.first().is_some_and(|(_, time)| is_old(time)) {
+            return Ok(false);
+        }
+        let read = if self.chain.state()?.initial_download {
+            0
+        } else {
+            usize::try_from(BLOCKS_AT_ONCE).unwrap_or(usize::MAX)
+        };
+        if step.reaches && read > 0 {
+            return Ok(false);
+        }
+        let ahead = self.ahead(best, step.fork, step.fork_height, ANCESTORS_MAX)?;
+        let Some((mut path, reaches)) = ahead else {
+            return Ok(false);
+        };
+        if reaches {
+            path.truncate(path.len().saturating_sub(read));
+        }
+        // The greatest time of a chain never falls from one block to the next: they are the first ones of the path.
+        path.truncate(path.partition_point(|(_, time)| is_old(time)));
+        self.tell_old(listener, step, &path)
+    }
+
+    /// The same for the next block alone, whose body the node has pruned. It is not needed when the block is old.
+    fn pass_over_next(&self, listener: &dyn Listener, step: &Step) -> Result<bool, FollowError> {
+        let Some((hash, time)) = step.path.first() else {
+            return Ok(false);
+        };
+        let time = match time {
+            Some(time) => Some(*time),
+            None => self.chain.max_time(&convert::to_link(hash))?,
+        };
+        if !time.is_some_and(|time| listener.passes_over(time)) {
+            return Ok(false);
+        }
+        self.tell_old(listener, step, &[(*hash, time)])
+    }
+
+    /// Tells the wallet, which stands at the step's fork, of the blocks after it that nobody read. Gives whether it
+    /// stands at the last of them now. The work of that one is checked, as that of every block where the wallet comes
+    /// to stand (CS-028).
+    fn tell_old(
+        &self,
+        listener: &dyn Listener,
+        step: &Step,
+        old: &[(BlockHash, Option<i64>)],
+    ) -> Result<bool, FollowError> {
+        let Some((last, Some(chain_time_max))) = old.last() else {
+            return Ok(false);
+        };
+        let height = i32::try_from(old.len())
+            .ok()
+            .and_then(|count| step.fork_height.checked_add(count));
+        let (Some(height), Ok(count)) = (height, u64::try_from(old.len())) else {
+            return Ok(false);
+        };
+        let Some(header) = self.chain.header(&convert::to_link(last))? else {
+            return Ok(false);
+        };
+        if !header.pow_ok(self.pow_floor) {
+            return Err(FollowError::Malformed(NO_WORK));
+        }
+        self.go_on()?;
+        let passed = listener.passed_over(&OldBlocks {
+            last: *last,
+            height,
+            count,
+            chain_time_max: *chain_time_max,
+        });
+        if passed {
+            listener.updated_block_tip();
+        }
+        Ok(passed)
+    }
+
+    /// The blocks of the path; `None` when they are not one chain. At a block whose body the node has pruned the step
+    /// ends, if there is something to tell before it.
+    fn blocks(&self, step: &mut Step) -> Result<Option<Vec<Block>>, FollowError> {
         let mut blocks = Vec::with_capacity(step.path.len());
         let (mut prev, mut height) = (step.fork, step.fork_height);
         for (hash, max_time) in &step.path {
             self.go_on()?;
             let raw = match self.chain.raw_block(&convert::to_link(hash)) {
                 Err(QueryError::BlockUnknown) => return Ok(None),
+                Err(QueryError::BlockPruned) if blocks.is_empty() && step.gone.is_empty() => {
+                    return Err(FollowError::Overtaken(height.saturating_add(1)));
+                }
+                Err(QueryError::BlockPruned) => {
+                    step.reaches = false;
+                    break;
+                }
                 raw => raw?,
             };
             if !link::pow_ok(raw.header(), self.pow_floor) {
-                return Err(FollowError::Malformed(
-                    "a block does not satisfy its header's nBits",
-                ));
+                return Err(FollowError::Malformed(NO_WORK));
             }
             // CS-021.
             if convert::block_hash(&raw.prev()) != prev {
