@@ -12,9 +12,7 @@ the latest `main` commit.
 
 ## Reporting a Vulnerability
 
-**Do not open a public issue.** Report it privately, either on GitHub (Security tab, then
-[Report a vulnerability](https://github.com/SovereignTechnology/rbitcoin-wallet/security/advisories/new))
-or by email to <services@sovtech.pro>, with:
+**Do not open a public issue.** Report it by email to <services@sovtech.pro>, with:
 
 - the issue and its impact;
 - steps to reproduce, or a proof of concept (regtest/signet preferred);

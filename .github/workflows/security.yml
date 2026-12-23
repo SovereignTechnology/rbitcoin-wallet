@@ -71,17 +71,24 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: gitleaks 8.30.1 (pinned, checksummed)
         run: |
           set -euo pipefail
-          curl -sSfL -o "$RUNNER_TEMP/gitleaks.tgz" \
+          curl --retry 5 --retry-all-errors -sSfL -o "$RUNNER_TEMP/gitleaks.tgz" \
             https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
           echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/gitleaks.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP" gitleaks
-          "$RUNNER_TEMP/gitleaks" version
-      - name: gitleaks (tree scan)
-        run: '"$RUNNER_TEMP/gitleaks" dir --config .gitleaks.toml --redact --no-banner .'
+      # Both scans are needed. The files show what a merge commit slipped in. The commits show a
+      # secret that was added and then removed again: it is public all the same.
+      - name: every file
+        run: '"$RUNNER_TEMP/gitleaks" dir --redact --no-banner .'
+      - name: every commit of the pull request
+        if: github.event_name == 'pull_request'
+        env:
+          RANGE: ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}
+        run: '"$RUNNER_TEMP/gitleaks" git --redact --no-banner --log-opts="$RANGE" .'
 
   lint:
     name: shellcheck / python syntax
