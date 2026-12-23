@@ -10,7 +10,10 @@ use std::rc::Rc;
 
 use iced::advanced::text::{self, Paragraph};
 use iced::{Color, Font, Pixels, Point, Rectangle, Size, Vector, alignment};
+use rbw_gui_core::text::mnemonic;
 use unicode_segmentation::UnicodeSegmentation;
+
+use crate::look::{area, fill};
 
 /// The longest text that is looked at, in characters. Nobody reads more on one line, and a text that somebody else
 /// wrote can have any length.
@@ -77,6 +80,35 @@ impl<P: Paragraph<Font = Font>> Line<P> {
     }
 }
 
+/// The label of something that Alt and a letter choose: the text, and a line below that letter.
+#[derive(Clone, Debug)]
+pub struct Label<P> {
+    line: Line<P>,
+    /// Where the letter begins, and how wide it is.
+    letter: Option<(f32, f32)>,
+}
+
+impl<P: Paragraph<Font = Font>> Label<P> {
+    /// How much room it takes.
+    #[must_use]
+    pub fn size(&self) -> Size {
+        self.line.size
+    }
+
+    /// Draws it, see [`Line::draw`].
+    pub fn draw<R>(&self, renderer: &mut R, at: Point, color: Color, clip: Rectangle)
+    where
+        R: text::Renderer<Font = Font, Paragraph = P>,
+    {
+        self.line.draw(renderer, at, color, clip);
+        if let Some((from, width)) = self.letter {
+            let y = at.y + (self.line.size.height * 0.87).round();
+            let below = area((at.x + from).round(), y, width.round(), 1.0);
+            fill(renderer, below, color);
+        }
+    }
+}
+
 /// The words on the screen.
 #[derive(Debug)]
 pub struct Words<P> {
@@ -137,6 +169,20 @@ impl<P: Paragraph<Font = Font>> Words<P> {
             add(&mut line, word);
         }
         line
+    }
+
+    /// Lays out a label with Qt's `&` before the letter that Alt chooses it by.
+    pub fn label(&mut self, label: &str) -> Label<P> {
+        let (text, letter) = mnemonic(label);
+        let letter = letter.filter(|_| !turns(&text)).map(|at| {
+            let before: String = text.chars().take(at).collect();
+            let letter: String = text.chars().skip(at).take(1).collect();
+            (self.line(&before).size.width, self.line(&letter).size.width)
+        });
+        Label {
+            line: self.line(&text),
+            letter,
+        }
     }
 
     fn word(&mut self, word: &str) -> Option<Rc<P>> {
@@ -373,6 +419,21 @@ mod tests {
         drop(other);
         words.sweep();
         assert!(words.words.is_empty());
+    }
+
+    #[test]
+    fn a_label_has_a_line_below_its_letter() {
+        let mut words = words();
+        let marked = |words: &mut Words<Shaped>, label: &str| words.label(label).letter;
+        let width = |words: &mut Words<Shaped>, text: &str| words.line(text).size().width;
+        assert_eq!(words.label("E&xit").size(), words.line("Exit").size());
+        let (before, letter) = marked(&mut words, "E&xit").unwrap();
+        assert_eq!(before, width(&mut words, "E"));
+        assert_eq!(letter, width(&mut words, "x"));
+        assert_eq!(marked(&mut words, "&File").unwrap().0, 0.0);
+        assert_eq!(marked(&mut words, "R && D"), None);
+        // Where a letter stands in a word of this script is up to the letters after it.
+        assert_eq!(marked(&mut words, "&שלום"), None);
     }
 
     #[test]

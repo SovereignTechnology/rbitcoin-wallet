@@ -16,11 +16,11 @@ use std::time::{Duration, Instant};
 use iced::advanced::text;
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, renderer, widget};
 use iced::{
-    Alignment, Background, Color, Element, Event, Font, Length, Pixels, Point, Rectangle, Size,
-    Theme, alignment, keyboard, window,
+    Alignment, Element, Event, Font, Length, Point, Rectangle, Size, Theme, keyboard, window,
 };
 use rbw_gui_core::select::Pick;
 
+use crate::look::{area, fill, icon, line_height, middle, outline};
 use crate::words::{Elide, Line, Style, Words};
 
 /// How thick a scroll bar is.
@@ -334,7 +334,7 @@ impl<P: text::Paragraph<Font = Font>> Texts<P> {
 
 /// The height of a row and that of the titles.
 fn heights(style: Style) -> (f32, f32) {
-    let line = (style.size.0 * 1.6).round();
+    let line = line_height(style);
     (line, line + 2.0)
 }
 
@@ -681,43 +681,14 @@ where
         let (size, frame) = (renderer.default_size().0, &state.frame);
         let mut texts = state.texts.borrow_mut();
         texts.start();
-        let fill =
-            |renderer: &mut Renderer, x: f32, y: f32, width: f32, height: f32, color: Color| {
-                let bounds = Rectangle {
-                    x: bounds.x + x,
-                    y: bounds.y + y,
-                    width,
-                    height,
-                };
-                renderer.fill_quad(
-                    renderer::Quad {
-                        bounds,
-                        ..renderer::Quad::default()
-                    },
-                    Background::Color(color),
-                );
-            };
-        let border = |renderer: &mut Renderer, y: f32, size: Size, color: Color| {
-            fill(renderer, 0.0, y, size.width, 1.0, color);
-            fill(renderer, 0.0, y + size.height - 1.0, size.width, 1.0, color);
-            fill(renderer, 0.0, y, 1.0, size.height, color);
-            fill(renderer, size.width - 1.0, y, 1.0, size.height, color);
+        let at = |x: f32, y: f32, width: f32, height: f32| {
+            area(bounds.x + x, bounds.y + y, width, height)
         };
         let line = palette.background.strong.color;
-        let head = Rectangle {
-            height: frame.head,
-            ..bounds
-        };
+        let head = at(0.0, 0.0, bounds.width, frame.head);
         renderer.with_layer(head, |renderer| {
-            fill(
-                renderer,
-                0.0,
-                0.0,
-                bounds.width,
-                frame.head,
-                palette.background.weaker.color,
-            );
-            fill(renderer, 0.0, frame.head - 1.0, bounds.width, 1.0, line);
+            fill(renderer, head, palette.background.weaker.color);
+            fill(renderer, at(0.0, frame.head - 1.0, bounds.width, 1.0), line);
             for (index, x, width) in frame.columns(state.left) {
                 let Some(column) = self
                     .columns
@@ -726,52 +697,36 @@ where
                 else {
                     continue;
                 };
-                fill(renderer, x + width - 1.0, 3.0, 1.0, frame.head - 7.0, line);
+                fill(
+                    renderer,
+                    at(x + width - 1.0, 3.0, 1.0, frame.head - 7.0),
+                    line,
+                );
                 let ordered = self.order.filter(|(ordered, _)| *ordered == index);
                 let arrow = if ordered.is_some() { size } else { 0.0 };
                 let room = width - 2.0 * GAP - arrow;
                 let title = texts.fit(column.title.clone(), room, self.elide);
-                let cell = Rectangle {
-                    x: x + GAP,
-                    y: 0.0,
-                    width: room,
-                    height: frame.head,
-                };
-                let at = place(title.size(), cell, Alignment::Start);
+                let cell = at(x + GAP, 0.0, room, frame.head);
                 let color = palette.background.weaker.text;
                 title.draw(
                     renderer,
-                    at + (bounds.position() - Point::ORIGIN),
+                    place(title.size(), cell, Alignment::Start),
                     color,
                     head,
                 );
                 if let Some((_, ascending)) = ordered {
-                    let icon = if ascending {
+                    let sign = if ascending {
                         Renderer::SCROLL_UP_ICON
                     } else {
                         Renderer::SCROLL_DOWN_ICON
                     };
-                    let icon = text::Text {
-                        content: icon.to_string(),
-                        bounds: Size::new(arrow, frame.head),
-                        size: Pixels(size * 0.7),
-                        line_height: text::LineHeight::default(),
-                        font: Renderer::ICON_FONT,
-                        align_x: text::Alignment::Center,
-                        align_y: alignment::Vertical::Center,
-                        shaping: text::Shaping::Basic,
-                        wrapping: text::Wrapping::None,
-                    };
-                    let at = Point::new(
-                        bounds.x + x + width - GAP - arrow / 2.0,
-                        bounds.y + frame.head / 2.0,
-                    );
-                    renderer.fill_text(icon, at, color, head);
+                    let place = at(x + width - GAP - arrow, 0.0, arrow, frame.head);
+                    icon(renderer, sign, size * 0.7, place, color);
                 }
             }
         });
 
-        let body = Rectangle::new(Point::new(bounds.x, bounds.y + frame.head), frame.body);
+        let body = at(0.0, frame.head, frame.body.width, frame.body.height);
         let end = state
             .top
             .saturating_add((frame.body.height / frame.line).ceil() as usize)
@@ -779,27 +734,14 @@ where
         renderer.with_layer(body, |renderer| {
             for (place_in_view, row) in (state.top..end).enumerate() {
                 let y = frame.head + place_in_view as f32 * frame.line;
+                let whole = at(0.0, y, frame.body.width, frame.line);
                 let chosen = (self.chosen)(row);
                 let color = if chosen {
-                    fill(
-                        renderer,
-                        0.0,
-                        y,
-                        frame.body.width,
-                        frame.line,
-                        palette.primary.base.color,
-                    );
+                    fill(renderer, whole, palette.primary.base.color);
                     palette.primary.base.text
                 } else {
                     if self.striped && row % 2 == 1 {
-                        fill(
-                            renderer,
-                            0.0,
-                            y,
-                            frame.body.width,
-                            frame.line,
-                            palette.background.weakest.color,
-                        );
+                        fill(renderer, whole, palette.background.weakest.color);
                     }
                     palette.background.base.text
                 };
@@ -813,16 +755,10 @@ where
                     };
                     let room = width - 2.0 * GAP;
                     let text = texts.fit((self.cell)(row, index), room, self.elide);
-                    let cell = Rectangle {
-                        x: x + GAP,
-                        y,
-                        width: room,
-                        height: frame.line,
-                    };
-                    let at = place(text.size(), cell, column.align);
+                    let cell = at(x + GAP, y, room, frame.line);
                     text.draw(
                         renderer,
-                        at + (bounds.position() - Point::ORIGIN),
+                        place(text.size(), cell, column.align),
                         color,
                         body,
                     );
@@ -833,8 +769,7 @@ where
                     } else {
                         palette.primary.base.color
                     };
-                    let size = Size::new(frame.body.width, frame.line);
-                    border(renderer, y, size, color.scale_alpha(0.6));
+                    outline(renderer, whole, color.scale_alpha(0.6));
                 }
             }
         });
@@ -843,30 +778,17 @@ where
             palette.background.weakest.color,
             palette.background.strong.color,
         );
-        if let Some((length, at)) = frame.rows_handle(state.top) {
-            fill(
-                renderer,
-                frame.body.width,
-                frame.head,
-                BAR,
-                frame.body.height,
-                track,
-            );
-            fill(
-                renderer,
-                frame.body.width + 2.0,
-                frame.head + at,
-                BAR - 4.0,
-                length,
-                handle,
-            );
+        if let Some((length, from)) = frame.rows_handle(state.top) {
+            let (x, y) = (frame.body.width, frame.head);
+            fill(renderer, at(x, y, BAR, frame.body.height), track);
+            fill(renderer, at(x + 2.0, y + from, BAR - 4.0, length), handle);
         }
-        if let Some((length, at)) = frame.columns_handle(state.left) {
+        if let Some((length, from)) = frame.columns_handle(state.left) {
             let y = frame.head + frame.body.height;
-            fill(renderer, 0.0, y, frame.body.width, BAR, track);
-            fill(renderer, at, y + 2.0, length, BAR - 4.0, handle);
+            fill(renderer, at(0.0, y, frame.body.width, BAR), track);
+            fill(renderer, at(from, y + 2.0, length, BAR - 4.0), handle);
         }
-        border(renderer, 0.0, bounds.size(), line);
+        outline(renderer, bounds, line);
     }
 }
 
@@ -878,10 +800,7 @@ fn place(text: Size, cell: Rectangle, align: Alignment) -> Point {
         Alignment::Center => free / 2.0,
         Alignment::End => free,
     };
-    Point::new(
-        (cell.x + shift).round(),
-        (cell.y + (cell.height - text.height) / 2.0).round(),
-    )
+    Point::new((cell.x + shift).round(), middle(cell, text.height))
 }
 
 impl<Message> Table<'_, Message> {

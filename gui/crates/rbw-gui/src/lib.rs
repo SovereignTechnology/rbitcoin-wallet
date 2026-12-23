@@ -3,6 +3,9 @@
 //! What a window shows and why is in `rbw-gui-core`, and how the endpoint is reached in `rbw-gui-link`. Here is what
 //! needs a screen: the widgets, the windows made of them, and the program.
 
+pub mod keys;
+mod look;
+pub mod menu;
 #[cfg(test)]
 mod screen;
 pub mod table;
