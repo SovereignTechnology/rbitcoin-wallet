@@ -1,12 +1,13 @@
 //! `restorewallet`: `core:test/functional/wallet_backup.py`.
 
-use std::fs;
+use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
 use rbw_ipc::{WalletPlace, WalletStatus};
 use rbw_walletdb::Handed;
 use rbw_walletdb::network::MessageStart;
+use rbw_walletdb::rails::sidecar_path;
 
 use super::{Fixture, call_handed, done, handed_file, len, new_address, refused, st, text};
 use crate::played::foreign;
@@ -211,6 +212,32 @@ fn a_directory_that_is_there() {
     fs::rename(&file, &second).unwrap();
     restore();
     assert_eq!(fs::read(&second).unwrap(), before);
+}
+
+/// Another process is making a wallet of that name, or opening one (`spec/05` WF-172): Core's text for a wallet that is
+/// locked, and what the other one has there stays.
+#[test]
+fn a_wallet_that_another_process_is_at() {
+    let fixture = Fixture::new();
+    let path = backup(&fixture);
+    let dir = fixture.dir.path().join("res0");
+    fs::create_dir(&dir).unwrap();
+    let sidecar = sidecar_path(&fixture.dir.path().join("rbw-wallet-state"), &dir).unwrap();
+    let home = sidecar.parent().unwrap();
+    fs::create_dir(home).unwrap();
+    fs::write(&sidecar, "its marker").unwrap();
+    let turn = File::open(home).unwrap();
+    turn.lock().unwrap();
+    let process = fixture.restoring("res0");
+    let error = refused(&process, "restorewallet", &params("res0", &path));
+    assert_eq!(fs::read_to_string(&sidecar).unwrap(), "its marker");
+    assert_eq!(
+        error,
+        "-4: SQLiteDatabase: Unable to obtain an exclusive lock on the database, is it being used by another instance of Bitcoin Core?\n"
+    );
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+    drop(turn);
+    done(&process, "restorewallet", &params("res0", &path));
 }
 
 /// `core:test/functional/wallet_backup.py:163-169`.

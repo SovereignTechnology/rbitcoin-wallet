@@ -5,7 +5,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -17,7 +17,7 @@ use rbw_walletdb::error::{DatabaseError, DatabaseStatus, Rail};
 use rbw_walletdb::log::Log;
 use rbw_walletdb::network::MessageStart;
 use rbw_walletdb::rails::{
-    LockTest, OpenWallet, Rails, lock_self_test, make_database, sidecar_path,
+    LockTest, OpenWallet, Rails, lock_self_test, make_database, restore_file, sidecar_path,
 };
 use rbw_walletdb::sqlite::Settings;
 use rustix::fs::{FlockOperation, flock};
@@ -72,20 +72,27 @@ fn open_with(dir: &Path, force_journal: bool) -> Result<OpenWallet, DatabaseErro
 }
 
 fn open_logged(dir: &Path, force_journal: bool, log: Log) -> Result<OpenWallet, DatabaseError> {
-    let rails = Rails {
+    let (rails, options) = (rails(dir, force_journal), DatabaseOptions::default());
+    make_database(dir, &options, &rails, settings(log), None)
+}
+
+fn rails(dir: &Path, force_journal: bool) -> Rails {
+    Rails {
         wallet_name: "w".to_owned(),
         copies_dir: dir.parent().unwrap().join("rbw-wallet-copies"),
         state_dir: state_dir(dir),
         version: "test".to_owned(),
         allow_network_fs: true,
         force_journal,
-    };
-    let settings = Settings {
+    }
+}
+
+fn settings(log: Log) -> Settings {
+    Settings {
         network: MessageStart::REGTEST,
         client_name: "Bitcoin Core".to_owned(),
         log,
-    };
-    make_database(dir, &DatabaseOptions::default(), &rails, settings, None)
+    }
 }
 
 fn open(dir: &Path) -> Result<OpenWallet, DatabaseError> {
@@ -341,6 +348,31 @@ fn turns() {
     }
     assert!(open_wallet.is_none());
     assert_eq!(opened_by(&wallet), None);
+}
+
+/// Between a restore and its load another process opened the wallet: the load is refused, and what was restored is not taken
+/// away from the other one (WF-172).
+#[test]
+fn a_restored_wallet_of_another_process() {
+    let dir = TempDir::new("restored");
+    let wallet = dir.wallet();
+    make(&wallet);
+    let backup = dir.0.join("w.bak");
+    std::fs::rename(wallet.join("wallet.dat"), &backup).unwrap();
+    let restored = restore_file(&backup, &wallet, &rails(&wallet, false)).unwrap();
+    let second = Second::start("write", &wallet);
+    let marked = std::fs::read(sidecar(&wallet)).unwrap();
+    assert_eq!(open(&wallet).unwrap_err().text, LOCKED);
+    assert_eq!(
+        restored.remove().unwrap_err().kind(),
+        ErrorKind::ResourceBusy
+    );
+    assert_eq!(std::fs::read(sidecar(&wallet)).unwrap(), marked);
+    assert!(wallet.join("wallet.dat-journal").exists());
+    second.end();
+    let open = open(&wallet).unwrap();
+    assert_eq!(records(&open).len(), 11);
+    open.close().unwrap();
 }
 
 /// The lock stays while this process looks at the file in every way it can.
