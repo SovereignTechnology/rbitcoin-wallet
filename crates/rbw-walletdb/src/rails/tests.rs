@@ -1082,6 +1082,19 @@ fn a_restore_that_cannot_list_the_copies() {
     assert_eq!(wallet.copies(), [before.as_path()]);
 }
 
+/// The copy that a failed load kept holds the keys of the backup. When it cannot be looked for, the caller hears of it.
+#[test]
+fn a_clean_up_that_cannot_list_the_copies() {
+    let (backup, wallet) = to_restore();
+    let restored = wallet.restore(&backup).expect("restored");
+    // A file is in the place of the directory.
+    fs::write(&wallet.rails.copies_dir, b"").expect("write");
+    let error = restored.remove().expect_err("the copies are not listed");
+    assert_eq!(error.kind(), io::ErrorKind::NotADirectory);
+    // The rest of the restore is gone all the same.
+    assert!(!wallet.dir().exists());
+}
+
 /// A hostile file is refused before SQLite has it.
 #[test]
 fn a_hostile_backup_is_not_opened() {
