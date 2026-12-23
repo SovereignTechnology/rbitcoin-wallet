@@ -474,7 +474,6 @@ mod tests {
         let content = rendered(
             &[
                 b"-regtest",
-                b"-blocksonly",
                 b"-mempoolexpiry=10",
                 b"-persistmempool=0",
                 b"-cjdnsreachable",
@@ -501,7 +500,6 @@ mod tests {
                 "network=regtest",
                 "rpc=1",
                 "health_listen=127.0.0.1:0",
-                "blocks_only=1",
                 "mempool_expiry=10",
                 "persist_mempool=0",
                 "cjdns_reachable=1",

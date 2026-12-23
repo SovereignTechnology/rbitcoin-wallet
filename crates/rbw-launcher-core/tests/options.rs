@@ -197,7 +197,7 @@ fn every_option_has_one_overlay_row_and_one_disposition() {
             count(Disposition::AcceptedNoEffect),
             count(Disposition::Refused)
         ],
-        [73, 53, 41, 30]
+        [73, 52, 42, 30]
     );
 }
 
@@ -425,7 +425,7 @@ fn accepted_no_effect_rows_warn_only_for_a_non_default_value() {
 
 /// The rows whose Core default is not what the node does (the overlay's `node_does`): the value the
 /// node acts as earns no warning, and the other one, given explicitly, does. The node always has its
-/// transaction index and never maps a port (spec/07 sections 3.2 and 3.3).
+/// transaction index, never maps a port and has no standardness rules (spec/07 sections 3.2, 3.3 and 3.6).
 #[test]
 fn what_the_node_does_anyway_is_not_warned_about() {
     let rows: Vec<(&str, Option<bool>)> = option_table()
@@ -433,7 +433,14 @@ fn what_the_node_does_anyway_is_not_warned_about() {
         .filter(|row| row.node_does.is_some())
         .map(|row| (row.name, row.node_does))
         .collect();
-    assert_eq!(rows, [("-txindex", Some(true)), ("-natpmp", Some(false))]);
+    assert_eq!(
+        rows,
+        [
+            ("-txindex", Some(true)),
+            ("-natpmp", Some(false)),
+            ("-acceptnonstdtxn", Some(true))
+        ]
+    );
     let warning = |text: &str| vec![Verdict::Warning(text.as_bytes().to_vec())];
     assert_eq!(verdicts(&["-txindex=1"], "-txindex"), []);
     assert_eq!(verdicts(&["-txindex"], "-txindex"), []);
@@ -468,11 +475,17 @@ fn conf(argv: &[&str], name: &str) -> Vec<String> {
 /// The mappings that are plain data (spec/07 section 3; the overlay's `conversion`).
 #[test]
 fn trivial_mappings_give_node_conf_lines() {
-    assert_eq!(conf(&["-blocksonly"], "-blocksonly"), ["blocks_only=1"]);
-    assert_eq!(conf(&["-blocksonly=0"], "-blocksonly"), [] as [&str; 0]);
+    assert_eq!(conf(&["-discover=0"], "-discover"), ["no_discover=1"]);
     assert_eq!(
         conf(&["-nopersistmempool"], "-persistmempool"),
-        ["persist_mempool=0"]
+        [
+            "persist_mempool=0",
+            "warning: -persistmempool=0: the node saves its mempool all the same, and a later start without this option loads it"
+        ]
+    );
+    assert_eq!(
+        conf(&["-persistmempool"], "-persistmempool"),
+        [] as [&str; 0]
     );
     assert_eq!(
         conf(&["-dnsseed=0"], "-dnsseed"),
@@ -499,7 +512,7 @@ fn trivial_mappings_give_node_conf_lines() {
         .iter()
         .filter_map(|row| row.mapping)
         .filter(|mapping| mapping.conversion != Conversion::Function);
-    assert_eq!(data.count(), 18);
+    assert_eq!(data.count(), 17);
 }
 
 /// An emulated option that is set is handed to its owner by a later step; nothing is said about one that
