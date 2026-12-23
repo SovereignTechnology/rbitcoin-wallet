@@ -255,18 +255,23 @@ height is one more than the parent's is checked on every step.
 - **CS-033** Blocks from before the wallet's birth are not examined, as in Core
   (`core:src/wallet/wallet.cpp:1582-1584`): those whose chain has only times earlier than `2 * TIMESTAMP_WINDOW`
   before it. They are not read either. `rbw-chain` says the greatest time of each block on the way (CS-005), and the
-  wallet is told the last one of a run of them, up to 999 at a time. In a node's first download these are most blocks
+  wallet is told the last one of a run of them, up to 993 at a time. In a node's first download these are most blocks
   or all of them, for every wallet. The birth is asked for again under the wallet's lock when it is told: if an older
   key came in meanwhile, the blocks are read.
   - The last six blocks up to the node's best one are read whatever their age, because what is in them can still be on
-    the mempool's list. While the node is in its initial download it takes no transactions, and nothing is read.
+    the mempool's list. The last six that one answer names are left for the next question, since the answer can end
+    shortly before the best block. While the node is in its initial download it takes no transactions, and nothing is
+    read, so that a run then has up to 999 blocks.
   - The header of the block where the wallet comes to stand is asked for and its work checked (CS-028). The next block
-    that is read must name it as its parent (CS-021).
+    that is read must name it as its parent (CS-021). Where `rbw-chain` names no ancestors, a pruned block is passed
+    over alone, and only when its header names the wallet's last block as its parent.
   - The first skip is logged with height and hash, and the end of the skipping with the number of blocks, so that a
     silent gap is visible in `debug.log`.
 
   Verified by: `rbw-walletd` `follow` tests `blocks_from_before_the_birth_are_not_read`, `old_blocks_at_the_tip`,
-  `a_birth_that_moves_back_meanwhile`, `old_blocks_without_work`; `rbw-wallet` `blocks_that_nobody_read`.
+  `old_blocks_when_an_answer_ends_shortly_before_the_tip`, `a_birth_that_moves_back_meanwhile`,
+  `old_blocks_without_work`, `an_old_block_that_is_pruned_and_on_another_chain`; `rbw-wallet`
+  `blocks_that_nobody_read`.
 
 ### 4.3 Pruned nodes
 

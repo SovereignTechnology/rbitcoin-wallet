@@ -921,12 +921,12 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
             return Ok(false);
         }
         let ahead = self.ahead(best, step.fork, step.fork_height, ANCESTORS_MAX)?;
-        let Some((mut path, reaches)) = ahead else {
+        let Some((mut path, _)) = ahead else {
             return Ok(false);
         };
-        if reaches {
-            path.truncate(path.len().saturating_sub(read));
-        }
+        // An answer that is full can end among the last blocks, so it is shortened whether it reaches the best one or
+        // not.
+        path.truncate(path.len().saturating_sub(read));
         // The greatest time of a chain never falls from one block to the next: they are the first ones of the path.
         path.truncate(path.partition_point(|(_, time)| is_old(time)));
         self.tell_old(listener, step, &path)
@@ -994,6 +994,12 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
             let raw = match self.chain.raw_block(&convert::to_link(hash)) {
                 Err(QueryError::BlockUnknown) => return Ok(None),
                 Err(QueryError::BlockPruned) if blocks.is_empty() && step.gone.is_empty() => {
+                    // CS-021 for a block that nobody can read: its header names its parent too.
+                    let header = self.chain.header(&convert::to_link(hash))?;
+                    let parent = header.and_then(|header| header.prev);
+                    if parent.as_ref().map(convert::block_hash) != Some(prev) {
+                        return Ok(None);
+                    }
                     return Err(FollowError::Overtaken(height.saturating_add(1)));
                 }
                 Err(QueryError::BlockPruned) => {
