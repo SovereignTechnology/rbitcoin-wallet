@@ -1137,6 +1137,54 @@ fn backups_into_a_handed_file() {
     loaded.verify().expect("verify");
 }
 
+/// A backup that cannot grow the destination (a full disk or growth seal) leaves the old backup as it was.
+#[test]
+fn a_backup_that_cannot_grow_keeps_the_old_file() {
+    let (dir, lines) = (TempDir::new("handed-full"), Lines::default());
+    let db = create(&dir, &lines);
+    let mut batch = db.batch().expect("batch");
+    for i in 0..200_u8 {
+        batch.write(&[i], &[i; 200], true).expect("write");
+    }
+    let scratch_dir = TempDir::new("handed-full-scratch");
+    let scratch = crate::rails::backup_scratch(scratch_dir.path()).expect("scratch");
+    let fd = rustix::fs::memfd_create(
+        "backup",
+        rustix::fs::MemfdFlags::ALLOW_SEALING | rustix::fs::MemfdFlags::CLOEXEC,
+    )
+    .expect("memfd");
+    let mut dest = File::from(fd);
+    let old = b"SQLite format 3\0old backup that must survive".to_vec();
+    dest.write_all(&old).expect("write old");
+    let mut reader = dest.try_clone().expect("clone");
+    rustix::fs::fcntl_add_seals(&dest, rustix::fs::SealFlags::GROW).expect("seal");
+    let handed = HandedFile::new(std::os::fd::OwnedFd::from(dest));
+    assert!(!db.backup_into(handed, &scratch), "it cannot grow");
+    reader.seek(SeekFrom::Start(0)).expect("seek");
+    let mut after = Vec::new();
+    reader.read_to_end(&mut after).expect("read");
+    assert_eq!(after, old);
+    assert!(!scratch.exists());
+}
+
+/// Each backup gets its own scratch, for its owner alone.
+#[test]
+fn backup_scratches_are_unique_and_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new("scratches");
+    let one = crate::rails::backup_scratch(dir.path()).expect("one");
+    let two = crate::rails::backup_scratch(dir.path()).expect("two");
+    assert_ne!(one, two);
+    for path in [&one, &two] {
+        assert!(path.is_file());
+        assert_eq!(
+            fs::metadata(path).expect("stat").permissions().mode() & 0o777,
+            0o600
+        );
+        fs::remove_file(path).expect("remove");
+    }
+}
+
 /// A copy is read and not written, has no journal, and is shown by the name of its wallet.
 #[test]
 fn copies_are_for_reading() {
