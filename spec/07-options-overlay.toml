@@ -190,13 +190,11 @@ default = 100
 
 ["-blocksonly"]
 owner = "node"
-disposition = "mapped"
-requirement = "LA-043"
+disposition = "refused"
+requirement = "LA-041"
 default = false
-mapping = "blocksonly"
-conversion = "bool"
-node_key = "blocks_only"
-note = "blocks_only (rbitcoin:crates/rbitcoin-node/src/config.rs:1941) after the section 2.1 soft-sets"
+reason = "the node asks its peers for transactions all the same, and turns each one that then sends some away for a day"
+note = "blocks_only (rbitcoin:crates/rbitcoin-node/src/config.rs:1941) does not do it: spec/11 U30. Conformance: blocks_only, after the section 2.1 soft-sets"
 
 ["-coinstatsindex"]
 owner = "node"
@@ -301,7 +299,8 @@ default = true
 mapping = "persistmempool"
 conversion = "bool"
 node_key = "persist_mempool"
-note = "persist_mempool (rbitcoin:crates/rbitcoin-node/src/config.rs:1909); what 0 does on the node: probe:node-persist-mempool-0"
+warning = "the node saves its mempool all the same, and a later start without this option loads it"
+note = "persist_mempool (rbitcoin:crates/rbitcoin-node/src/config.rs:1909); what 0 does on the node: probe:node-persist-mempool-0, spec/11 U31. Warned"
 
 ["-persistmempoolv1"]
 owner = "node"
@@ -982,11 +981,12 @@ note = "each -> ua_comment (repeatable, rbitcoin:crates/rbitcoin-node/src/config
 
 ["-acceptnonstdtxn"]
 owner = "node"
-disposition = "refused"
-requirement = "LA-041"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
 default = false
-reason = "the node has no such switch"
-note = "the node has no such switch. Conformance: accepted-no-effect, as the node's adapter does"
+reason = "the node takes every transaction that the consensus rules allow, but for a few limits of its own"
+node_does = true
+note = "the node does what 1 asks already; the default 0 cannot be honoured and goes on D12's startup list; spec/11 U32. On mainnet 1 is Core's error"
 
 ["-incrementalrelayfee"]
 owner = "node"

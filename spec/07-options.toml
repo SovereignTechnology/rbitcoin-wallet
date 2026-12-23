@@ -8,7 +8,7 @@
 "conformance/data/core-32.1/options.json" = "71d1fb545d1be60175b80ce10ea0b9ea0f6d85ae9921eecdcb978212ede38178"
 "conformance/data/core-32.1/texts/bitcoind-help-debug.txt" = "1194b20a27d4aa3e583c4083ef7e88a51e736c5b267a11ca6401c908caabcb49"
 "conformance/data/core-32.1/texts/bitcoind-help.txt" = "b042e5d43423a45a76d15161fd6dbac7d0de2295a25c7fbb57784b2828f87269"
-"spec/07-options-overlay.toml" = "914e48ad84cd4f30fb1dfc09f426ea9bbcf9e78bbcc5470097bdd8c7c754a92b"
+"spec/07-options-overlay.toml" = "e95dbdde6bd26a0c125c3f8df7c630c1a35cc68b93179216778f7323c922d1fb"
 
 [options."-help"]
 registration = "-help"
@@ -273,13 +273,11 @@ hidden = false
 core = "src/init.cpp:519"
 help = "Whether to reject transactions from network peers. Disables automatic broadcast and rebroadcast of transactions, unless the source peer has the 'forcerelay' permission. RPC transactions are not affected. (default: 0)"
 owner = "node"
-disposition = "mapped"
-requirement = "LA-043"
+disposition = "refused"
+requirement = "LA-041"
 default = false
-mapping = "blocksonly"
-conversion = "bool"
-node_key = "blocks_only"
-note = "blocks_only (rbitcoin:crates/rbitcoin-node/src/config.rs:1941) after the section 2.1 soft-sets"
+reason = "the node asks its peers for transactions all the same, and turns each one that then sends some away for a day"
+note = "blocks_only (rbitcoin:crates/rbitcoin-node/src/config.rs:1941) does not do it: spec/11 U30. Conformance: blocks_only, after the section 2.1 soft-sets"
 
 [options."-coinstatsindex"]
 registration = "-coinstatsindex"
@@ -468,7 +466,8 @@ default = true
 mapping = "persistmempool"
 conversion = "bool"
 node_key = "persist_mempool"
-note = "persist_mempool (rbitcoin:crates/rbitcoin-node/src/config.rs:1909); what 0 does on the node: probe:node-persist-mempool-0"
+warning = "the node saves its mempool all the same, and a later start without this option loads it"
+note = "persist_mempool (rbitcoin:crates/rbitcoin-node/src/config.rs:1909); what 0 does on the node: probe:node-persist-mempool-0, spec/11 U31. Warned"
 
 [options."-persistmempoolv1"]
 registration = "-persistmempoolv1"
@@ -1647,11 +1646,12 @@ hidden = false
 core = "src/init.cpp:696"
 help = "Relay and mine \"non-standard\" transactions (test networks only; default: 0)"
 owner = "node"
-disposition = "refused"
-requirement = "LA-041"
+disposition = "accepted-no-effect"
+requirement = "LA-040"
 default = false
-reason = "the node has no such switch"
-note = "the node has no such switch. Conformance: accepted-no-effect, as the node's adapter does"
+reason = "the node takes every transaction that the consensus rules allow, but for a few limits of its own"
+node_does = true
+note = "the node does what 1 asks already; the default 0 cannot be honoured and goes on D12's startup list; spec/11 U32. On mainnet 1 is Core's error"
 
 [options."-incrementalrelayfee"]
 registration = "-incrementalrelayfee=<amt>"

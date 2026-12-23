@@ -28,7 +28,7 @@
 //! * `wallets_on_shared_fs`: true when the file [`SHARED_FS_FILE`] is beside the binary: wallets are opened on a
 //!   network or FUSE filesystem as with `-rbwallownetfs`.
 //! * `conformance_verdicts`: the options of [`ANSWERED`] (LA-144). `-noconnect` and `connect=0` are
-//!   `no_seeds=1`, `-maxmempool=n` is `mempool_size_mb=4n`, `-acceptnonstdtxn` has no effect, a second
+//!   `no_seeds=1`, `-maxmempool=n` is `mempool_size_mb=4n`, `-blocksonly` is `blocks_only=1`, a second
 //!   `-bind=…=onion` is a plain listener, and `-blocksdir` is the launcher's: Core's existence check and
 //!   `blocks/.lock` only (CM-012).
 //!
@@ -107,17 +107,12 @@ pub const BANNER: &str = "Conformance mode: this is rbw-launcher-conformance, wh
 
 /// The options whose verdicts this build replaces: one built row of the table each (LA-144).
 pub const ANSWERED: [&str; 5] = [
-    "-acceptnonstdtxn",
     "-bind",
     "-blocksdir",
+    "-blocksonly",
     "-connect",
     "-maxmempool",
 ];
-
-/// The warning for `-acceptnonstdtxn`, which the product refuses: rbitcoin's own adapter ignores it
-/// (`rbitcoin:scripts/core-functional/bitcoind:162-242`).
-pub const ACCEPTNONSTDTXN: &str =
-    "-acceptnonstdtxn is accepted by the conformance build and has no effect";
 
 fn node_conf(key: &'static str, value: Vec<u8>) -> Verdict {
     Verdict::NodeConf(NodeConf {
@@ -291,8 +286,9 @@ impl Hooks for ConformanceHooks {
                 .then(|| vec![Verdict::Emulated(Owner::Launcher)]),
             "-connect" => connect(args),
             "-maxmempool" => maxmempool(args, product),
-            "-acceptnonstdtxn" => (!product.is_empty())
-                .then(|| vec![Verdict::Warning(ACCEPTNONSTDTXN.as_bytes().to_vec())]),
+            "-blocksonly" => {
+                (!product.is_empty()).then(|| vec![node_conf("blocks_only", b"1".to_vec())])
+            }
             _ => None,
         }
     }
@@ -462,10 +458,9 @@ mod tests {
         )
     }
 
-    /// The built rows CM-010, CM-013, CM-014 and CM-026 (LA-144), and that everything else is the product's.
+    /// The built rows CM-010, CM-013, CM-026 and CM-031 (LA-144), and that everything else is the product's.
     #[test]
     fn the_answered_options_are_the_rows_of_the_table() {
-        let warning = format!("warning: {ACCEPTNONSTDTXN}");
         let cases: [Case<'_>; 23] = [
             // p2p_getaddr_caching's binds, beside the framework's own -bind=127.0.0.1 (CM-026).
             (
@@ -572,14 +567,14 @@ mod tests {
                 &["refused"],
                 &["refused"],
             ),
-            ("-acceptnonstdtxn", &[], &[], &[]),
+            ("-blocksonly", &[], &[], &[]),
             (
-                "-acceptnonstdtxn",
-                &["-acceptnonstdtxn=1"],
+                "-blocksonly",
+                &["-blocksonly"],
                 &["refused"],
-                &[&warning],
+                &["blocks_only=1"],
             ),
-            ("-acceptnonstdtxn", &["-acceptnonstdtxn=0"], &[], &[]),
+            ("-blocksonly", &["-blocksonly=0"], &[], &[]),
             // The pending rows: as the product.
             (
                 "-addnode",
