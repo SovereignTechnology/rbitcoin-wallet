@@ -32,7 +32,8 @@ use rusqlite::backup::{Backup, StepResult};
 use rusqlite::config::DbConfig;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, Statement};
-use rustix::fs::{Mode, OFlags};
+use rustix::fs::{FallocateFlags, Mode, OFlags};
+use rustix::io::Errno;
 
 use crate::dir::DATA_FILE;
 use crate::error::{DatabaseError, DatabaseStatus, Rail};
@@ -305,10 +306,30 @@ pub(crate) fn try_create_directories(dir: &Path) -> Result<(), DatabaseError> {
     }
 }
 
-/// `IsDirWritable` (`core:src/util/fs_helpers.cpp:326-347`).
-/// What `file` holds becomes the bytes of the file at `from`, written through.
+/// Finds out whether the disk has room for `length` bytes of `file`, whose contents and length stay as they are. A filesystem
+/// that cannot tell says nothing: then the write finds out.
+fn check_room(file: &File, length: u64) -> io::Result<()> {
+    let taken = loop {
+        match rustix::fs::fallocate(file, FallocateFlags::KEEP_SIZE, 0, length) {
+            Err(Errno::INTR) => {}
+            taken => break taken,
+        }
+    };
+    match taken {
+        Ok(()) | Err(Errno::OPNOTSUPP | Errno::NOSYS) => Ok(()),
+        Err(error) => {
+            // What there was of it is given back.
+            let _ = file.metadata().and_then(|m| file.set_len(m.len()));
+            Err(error.into())
+        }
+    }
+}
+
+/// What `file` holds becomes the bytes of the file at `from`, written through. When there is no room for them it stays what it
+/// was: the backup from before is not lost to a full disk.
 fn replace_with(file: &mut File, from: &Path) -> io::Result<()> {
     let mut from = File::open(from)?;
+    check_room(file, from.metadata()?.len())?;
     file.set_len(0)?;
     file.seek(SeekFrom::Start(0))?;
     // Keys pass through it when the wallet is not encrypted.
@@ -323,6 +344,7 @@ fn replace_with(file: &mut File, from: &Path) -> io::Result<()> {
     file.sync_all()
 }
 
+/// `IsDirWritable` (`core:src/util/fs_helpers.cpp:326-347`).
 fn is_dir_writable(dir: &Path) -> Result<bool, DatabaseError> {
     if !fs::metadata(dir).is_ok_and(|m| m.is_dir()) {
         return Err(DatabaseError::load(format!(
@@ -998,7 +1020,7 @@ impl Database {
         let copied = self.backup_with(scratch, &list) && {
             let written = replace_with(&mut file, scratch);
             if let Err(error) = &written {
-                let full = [rustix::io::Errno::NOSPC, rustix::io::Errno::DQUOT]
+                let full = [Errno::NOSPC, Errno::DQUOT]
                     .iter()
                     .any(|errno| error.raw_os_error() == Some(errno.raw_os_error()));
                 warn(if full {
