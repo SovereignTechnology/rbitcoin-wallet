@@ -261,11 +261,12 @@ mod tests {
 
     /// Every key the launcher can emit is a key of the pinned release and has a type: the keys it sets
     /// itself and the node key of every mapping (LA-061). The functions write no key that is not the
-    /// node key of some row.
+    /// node key of some row. `blocks_only` is the conformance build's alone: the product refuses `-blocksonly`.
     #[test]
     fn every_key_the_launcher_can_emit_is_in_the_table() {
         let table = NodeKeyTable::for_version("0.10.3").unwrap();
         let mut emitted: Vec<&str> = LAUNCHER_KEYS.to_vec();
+        emitted.push("blocks_only");
         for row in option_table() {
             if let Some(mapping) = row.mapping
                 && !mapping.node_key.is_empty()

@@ -49,6 +49,8 @@ pub enum CoreStep {
     MinRelayTxFee,
     /// `-dustrelayfee` (`core:src/node/mempool_args.cpp:85-90`).
     DustRelayFee,
+    /// `-acceptnonstdtxn` on mainnet (`core:src/node/mempool_args.cpp:101-104`).
+    AcceptNonStdTxn,
     /// `-limitclustercount` (`core:src/node/mempool_args.cpp:110-112`).
     LimitClusterCount,
     /// The ports of every option that names an address (`core:src/init.cpp:1600`): [`check_host_port_options`].
