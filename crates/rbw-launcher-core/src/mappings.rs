@@ -982,41 +982,88 @@ fn connect(ctx: &Ctx<'_>) -> Out {
     Ok(out)
 }
 
-/// `-discover` (section 3.3). The node looks for no address of its own: its `no_discover` means that it
-/// announces none, one of `external_ip` neither (`rbitcoin:crates/rbitcoin-net/src/peers.rs:2299`,
-/// `:2972-3001`). Core's `-discover=0`, which `-externalip` sets, leaves an address the user has named alone
-/// (`core:src/net.cpp:285`). So the key is not written beside one. Core announces nothing while it does not
-/// listen (`core:src/net_processing.cpp:5747`), and there the key stays.
+/// Whether an address names an onion service, as [`externalip`] reads it.
+fn is_onion(raw: &[u8]) -> bool {
+    utf8(raw).is_some_and(|text| split_host_port_parts(text).host.ends_with(".onion"))
+}
+
+/// Whether an address is one of CJDNS (`rbitcoin:crates/rbitcoin-net/src/netaddr.rs:376-378`).
+fn is_cjdns(ip: IpAddr) -> bool {
+    matches!(ip, IpAddr::V6(v6) if v6.octets().starts_with(&[0xfc]))
+}
+
+/// Whether the node may dial peers of IPv4 or IPv6, or by name, through `-proxy`. It takes such a peer for one of
+/// Tor's and tells it the onion address it has (`rbitcoin:crates/rbitcoin-net/src/peers.rs:1051-1074`,
+/// `:927-932`; `rbitcoin:docs/operator/operations.md:233-234`). Core keeps that address from every peer of another
+/// network (`core:src/net.cpp:176-182`). A peer that `addnode` names later is not known here, and an error in the
+/// options read here is for their own rows to give.
+fn dials_clearnet_through_proxy(args: &ArgsManager) -> Result<bool, ArgsError> {
+    let given = args.get_arg_or("-proxy", "")?;
+    let proxy = proxies(args).and_then(|found| found.clearnet(&given));
+    if !matches!(proxy, Ok(Some(_))) {
+        return Ok(false);
+    }
+    // With -connect the node dials those peers and no other, whatever -onlynet says. Those of I2P and CJDNS it reaches
+    // without the proxy (`rbitcoin:crates/rbitcoin-net/src/socks.rs:150-159`).
+    let named = args.get_args("-connect")?;
+    if !named.is_empty() {
+        return Ok(named.iter().any(|peer| {
+            let host = split_host_port_parts(utf8(peer).unwrap_or_default()).host;
+            let elsewhere = host.ends_with(".onion")
+                || host.ends_with(".i2p")
+                || ip_literal(&host).is_some_and(is_cjdns);
+            peer != b"0" && !elsewhere
+        }));
+    }
+    let nets = args.get_args("-onlynet")?;
+    let clearnet =
+        |net: &Vec<u8>| net.eq_ignore_ascii_case(b"ipv4") || net.eq_ignore_ascii_case(b"ipv6");
+    Ok(nets.is_empty() || nets.iter().any(clearnet))
+}
+
+/// `-discover` (section 3.3). The node looks for no address of its own, so the option decides only what it says of
+/// those it has. With `no_discover` it announces no address of `external_ip` and none it listens on
+/// (`rbitcoin:crates/rbitcoin-net/src/peers.rs:2777-2786`, `:2998-3018`); its onion service and its I2P address it
+/// announces all the same (`:2809-2811`, `:2832-2835`), as Core does.
+///
+/// Core's `-discover=0`, which `-externalip` sets, leaves an address the user has named alone
+/// (`core:src/net.cpp:285`), so the key is not written beside one. But it is, `-discover=1` or not, where the node
+/// would tell a named onion address to peers that Core keeps it from ([`dials_clearnet_through_proxy`]). Without a
+/// listener, or without an inbound slot, the node announces nothing anyway, and there the key stays.
 fn discover(ctx: &Ctx<'_>) -> Out {
     let args = ctx.args;
-    if args.get_bool_arg_or("-discover", true)? {
-        return Ok(Vec::new());
-    }
+    let on = args.get_bool_arg_or("-discover", true)?;
+    let key = || conf("no_discover", "1");
     let named = args.get_args("-externalip")?;
-    if named.is_empty() || !args.get_bool_arg_or("-listen", true)? {
-        return Ok(vec![conf("no_discover", "1")]);
+    let listens = args.get_bool_arg_or("-listen", true)?
+        && inbound_slots(args).is_ok_and(|(_, inbound)| inbound > 0);
+    if named.is_empty() || !listens {
+        return Ok(if on { Vec::new() } else { vec![key()] });
     }
-    // Without the key the node also announces the CJDNS address it listens on
-    // (`rbitcoin:crates/rbitcoin-node/src/run.rs:3997-4015`), which Core does not (`core:src/net.cpp:3532`).
-    // What is wrong with a -bind is that option's to say.
-    if args.get_bool_arg_or("-cjdnsreachable", false)?
+    if let Some(onion) = named.iter().find(|raw| is_onion(raw))
+        && dials_clearnet_through_proxy(args)?
+    {
+        let text = "no address is announced, because the node would also tell this one to the IPv4 and IPv6 peers it reaches through -proxy, which could then link those connections to it; with -onlynet=onion it is announced, to onion peers only";
+        return Ok(vec![key(), warning("-externalip", onion, text)]);
+    }
+    // Without the key the node also announces the address of its first listener that is not Tor's, if that is one of
+    // CJDNS and no other of CJDNS is named (`rbitcoin:crates/rbitcoin-node/src/run.rs:834-838`, `:3999-4015`;
+    // `rbitcoin:crates/rbitcoin-net/src/peers.rs:3014-3017`). Core does not (`core:src/net.cpp:3532`). What is wrong
+    // with a -bind is that option's to say.
+    if !on
+        && args.get_bool_arg_or("-cjdnsreachable", false)?
         && let Ok(net) = net(ctx)
     {
-        let is_named = |ip: IpAddr| {
-            named.iter().any(|raw| {
-                let host = split_host_port_parts(utf8(raw).unwrap_or_default()).host;
-                ip_literal(&host) == Some(ip)
-            })
-        };
-        let binds = net.binds.iter().map(|bind| bind.addr.ip());
-        let whitebinds = net.whitebinds.iter().map(|bind| bind.addr.ip());
-        let unnamed = |ip: IpAddr| match ip {
-            IpAddr::V6(v6) => v6.octets().starts_with(&[0xfc]) && !is_named(ip),
-            IpAddr::V4(_) => false,
-        };
-        if binds.chain(whitebinds).any(unnamed) {
+        let mut binds = net.binds.iter().filter(|bind| !bind.onion);
+        let first = binds.next().map(|bind| bind.addr.ip());
+        let first = first.or_else(|| net.whitebinds.first().map(|bind| bind.addr.ip()));
+        let names_cjdns = named.iter().any(|raw| {
+            let host = split_host_port_parts(utf8(raw).unwrap_or_default()).host;
+            ip_literal(&host).is_some_and(is_cjdns)
+        });
+        if first.is_some_and(is_cjdns) && !names_cjdns {
             let shown = named.first().map(Vec::as_slice).unwrap_or_default();
-            let reason = "the node would announce the CJDNS address it listens on too: name that address with -externalip as well, or leave -cjdnsreachable out";
+            let reason = "the node would announce the CJDNS address it listens on too: name that address with -externalip as well, put another -bind before it, or leave -cjdnsreachable out";
             return Err(refuse("-externalip", shown, reason));
         }
     }
@@ -1111,7 +1158,12 @@ fn listenonion(ctx: &Ctx<'_>) -> Out {
             "the node's onion service needs inbound slots: -maxconnections must be above 11";
         return Err(refuse("-listenonion", b"1", reason));
     }
-    Ok(vec![conf("listen_onion", "1")])
+    let mut out = vec![conf("listen_onion", "1")];
+    if dials_clearnet_through_proxy(args)? {
+        let text = "the node also tells the address of its onion service to the IPv4 and IPv6 peers it reaches through -proxy, which can then link those connections to it; with -onlynet=onion it tells onion peers only";
+        out.push(warning("-listenonion", b"1", text));
+    }
+    Ok(out)
 }
 
 /// `-torcontrol` (section 3.3): `tor_control`, when the option is set or the onion service is asked for;

@@ -95,6 +95,8 @@ fn check_stops(cases: &[(&[&str], &str)]) {
 }
 
 const NONE: &[&str] = &[];
+/// What `-discover=0` is for the node.
+const OFF: &[&str] = &["no_discover=1"];
 
 // ------------------------------------------------------------------------------------------ section 3.2
 
@@ -640,7 +642,6 @@ fn connect_is_exclusive_and_connecting_to_nobody_is_refused() {
 /// (`core:src/net.cpp:285`, `core:test/functional/p2p_addr_selfannouncement.py`).
 #[test]
 fn discovery_that_is_off_leaves_a_named_address_alone() {
-    const OFF: &[&str] = &["no_discover=1"];
     check(
         "-discover",
         &[
@@ -655,36 +656,118 @@ fn discovery_that_is_off_leaves_a_named_address_alone() {
             (&["-externalip=1.2.3.4", "-listen=0"], OFF),
             (&["-externalip=1.2.3.4", "-proxy=127.0.0.1"], OFF),
             (&["-externalip=1.2.3.4", "-connect=1.2.3.5"], OFF),
+            // The node opens no listener without an inbound slot: 11 are Core's outbound ones.
+            (&["-externalip=1.2.3.4", "-maxconnections=11"], OFF),
+            (&["-externalip=1.2.3.4", "-maxconnections=12"], NONE),
             (
                 &["-externalip=1.2.3.4", "-proxy=127.0.0.1", "-listen=1"],
                 NONE,
             ),
         ],
     );
-    // The node also announces the CJDNS address it listens on, which Core does only when the discovery is on.
-    const TOO: &str = "Refused: -externalip=1.2.3.4: the node would announce the CJDNS address it listens on too: name that address with -externalip as well, or leave -cjdnsreachable out";
-    let cjdns = ["-cjdnsreachable", "-bind=[fc00::1]:8333"];
-    let with = |more: &[&'static str]| of(&[&cjdns[..], more].concat(), "-discover");
-    assert_eq!(with(&["-externalip=1.2.3.4"]), [TOO]);
-    assert_eq!(with(&["-externalip=1.2.3.4", "-discover=1"]), NONE);
+}
+
+/// The node also announces the CJDNS address it listens on, which Core does only when the discovery is on
+/// (`core:src/net.cpp:3532`): of its listeners the first that is not Tor's, and only if no other CJDNS address is
+/// named (`rbitcoin:crates/rbitcoin-node/src/run.rs:3999-4015`).
+#[test]
+fn no_cjdns_address_is_announced_that_the_user_has_not_named() {
+    const TOO: &str = "Refused: -externalip=1.2.3.4: the node would announce the CJDNS address it listens on too: name that address with -externalip as well, put another -bind before it, or leave -cjdnsreachable out";
+    const NAMED: &str = "-externalip=1.2.3.4";
+    const BIND: &str = "-bind=[fc00::1]:8333";
+    let with = |more: &[&'static str]| of(&[&["-cjdnsreachable"], more].concat(), "-discover");
+    for refused in [
+        &[NAMED, BIND][..],
+        &[NAMED, BIND, "-bind=1.2.3.4"],
+        &[NAMED, BIND, "-whitebind=noban@1.2.3.4:8335"],
+        &[NAMED, "-bind=127.0.0.1:8334=onion", BIND],
+        &[NAMED, "-whitebind=relay@[fc00::1]:8333"],
+        &[NAMED, "-discover=0", BIND],
+    ] {
+        assert_eq!(with(refused), [TOO], "{refused:?}");
+    }
+    for taken in [
+        &[NAMED, "-discover=1", BIND][..],
+        &[NAMED, "-externalip=[fc00::1]:8333", BIND],
+        // The first named address of CJDNS is the one that is told.
+        &["-externalip=[fc00::2]:8333", BIND],
+        &[NAMED, "-bind=1.2.3.4", BIND],
+        &[NAMED, "-bind=127.0.0.1", "-bind=[fc00::1]:8334=onion"],
+        &[NAMED, "-bind=[fc00::1]:8334=onion"],
+        &[NAMED, "-bind=1.2.3.4", "-whitebind=noban@[fc00::1]:8335"],
+        &[NAMED, "-bind=127.0.0.1"],
+        &[BIND],
+    ] {
+        assert_eq!(with(taken), NONE, "{taken:?}");
+    }
+    assert_eq!(with(&["-discover=0", BIND]), OFF);
+    assert_eq!(with(&[NAMED, "-maxconnections=11", BIND]), OFF);
     assert_eq!(
-        with(&["-externalip=1.2.3.4", "-externalip=[fc00::1]:8333"]),
-        NONE
-    );
-    assert_eq!(with(&[]), NONE);
-    assert_eq!(with(&["-discover=0"]), OFF);
-    assert_eq!(
-        of(&["-externalip=1.2.3.4", cjdns[1]], "-discover"),
+        of(&[NAMED, BIND], "-discover"),
         NONE,
         "without -cjdnsreachable it is an address like any other"
     );
-    assert_eq!(
-        of(
-            &["-externalip=1.2.3.4", cjdns[0], "-bind=127.0.0.1"],
-            "-discover"
-        ),
-        NONE
+}
+
+/// The node takes a peer that it dials through its proxy for one of Tor's and tells it the onion address it has
+/// (`rbitcoin:crates/rbitcoin-net/src/peers.rs:1051-1074`). Core keeps that address from every peer of another
+/// network (`core:src/net.cpp:176-182`), also with the command line of its own guide (`core:doc/tor.md:221-223`).
+#[test]
+fn an_onion_address_is_not_told_to_clearnet_peers_behind_the_proxy() {
+    const HOST: &str = "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion";
+    let named = format!("-externalip={HOST}");
+    let peer = format!("-connect={HOST}:8333");
+    let silent = format!(
+        "[warning] {named}: no address is announced, because the node would also tell this one to the IPv4 and IPv6 peers it reaches through -proxy, which could then link those connections to it; with -onlynet=onion it is announced, to onion peers only"
     );
+    let with = |more: &[&str]| of(&[&[named.as_str()], more].concat(), "-discover");
+    let (proxy, listen) = ("-proxy=127.0.0.1:9050", "-listen=1");
+    for kept in [
+        &[proxy, listen][..],
+        &[proxy, listen, "-discover=0"],
+        &[proxy, listen, "-discover=1"],
+        &[proxy, listen, "-externalip=1.2.3.4"],
+        &[proxy, listen, "-bind=127.0.0.1:8334=onion"],
+        &[proxy, listen, "-onlynet=onion", "-onlynet=IPv4"],
+        &[proxy, listen, "-onlynet=ipv6"],
+        &[proxy, listen, "-connect=1.2.3.5"],
+        &[proxy, listen, "-connect=node.example"],
+        // -connect is not held to -onlynet, in Core or in the node.
+        &[proxy, listen, "-onlynet=onion", "-connect=1.2.3.5"],
+        &[proxy, listen, &peer, "-connect=1.2.3.5"],
+    ] {
+        assert_eq!(with(kept), ["no_discover=1", &silent], "{kept:?}");
+    }
+    for announced in [
+        &[][..],
+        &["-onion=127.0.0.1:9050"],
+        &["-proxy=127.0.0.1:9050=onion", listen],
+        &[proxy, listen, "-onlynet=onion"],
+        &[proxy, listen, "-onlynet=onion", "-discover=1"],
+        &[proxy, listen, &peer],
+        &[proxy, listen, "-connect=[fc00::1]:8333"],
+    ] {
+        assert_eq!(with(announced), NONE, "{announced:?}");
+    }
+    // Without a listener nothing is announced, and there is nothing to warn of. Any -proxy turns it off, for Core too.
+    assert_eq!(with(&[proxy]), OFF);
+    assert_eq!(with(&["-proxy=127.0.0.1:9050=onion"]), OFF);
+    assert_eq!(with(&[proxy, listen, "-maxconnections=11"]), OFF);
+
+    // The address of the node's own onion service has no such switch.
+    const OWN: &str = "[warning] -listenonion=1: the node also tells the address of its onion service to the IPv4 and IPv6 peers it reaches through -proxy, which can then link those connections to it; with -onlynet=onion it tells onion peers only";
+    let service = |more: &[&str]| of(&[&["-listenonion=1"], more].concat(), "-listenonion");
+    assert_eq!(service(&[proxy, listen]), ["listen_onion=1", OWN]);
+    assert_eq!(
+        service(&[proxy, listen, "-discover=0"]),
+        ["listen_onion=1", OWN]
+    );
+    for quiet in [
+        &["-onion=127.0.0.1:9050"][..],
+        &[proxy, listen, "-onlynet=onion"],
+    ] {
+        assert_eq!(service(quiet), ["listen_onion=1"], "{quiet:?}");
+    }
 }
 
 #[test]

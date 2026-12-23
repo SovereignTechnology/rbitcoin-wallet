@@ -449,7 +449,8 @@ default = true
 mapping = "discover"
 conversion = "fn"
 node_key = "no_discover"
-note = "0 -> no_discover=1, but not beside an -externalip while the node listens: the node's key would keep that address unannounced too"
+warning = "with -proxy the node would tell an onion -externalip to clearnet peers too"
+note = "0 -> no_discover=1, but not beside an -externalip while the node listens: the node's key would keep that address unannounced too. It stays, with a warning, for an onion address when IPv4 or IPv6 peers are dialled through -proxy: the node would tell them that address"
 
 ["-dns"]
 owner = "node"
@@ -515,7 +516,8 @@ mapping = "listenonion"
 conversion = "fn"
 node_key = "listen_onion"
 function = "only an explicit 1 is mapped (D12)"
-note = "an explicit 1 -> listen_onion=1 plus tor_control. Core's default is not applied (D12)"
+warning = "with -proxy the node tells its onion address to clearnet peers too"
+note = "an explicit 1 -> listen_onion=1 plus tor_control. Core's default is not applied (D12). Warned when IPv4 or IPv6 peers are dialled through -proxy: the node tells them its onion address"
 
 ["-maxconnections"]
 owner = "node"
