@@ -8,9 +8,15 @@ import refused with the descriptor in its error, PSBT signing, a signed message,
 a private key or a PSBT and is not a wallet's (spec/03a WK-709, WK-710), a backup and encryption. The checker knows
 every encoding of those keys and addresses (keys, descriptors, addresses in both cases, scripts, public keys) and
 scans, positively: every file the run left under the datadir that is not an SQLite database (the wallets themselves
-hold their keys), the launcher's console output, the command lines and environments of our processes sampled during
-the run, the node's /metrics and /progress, and core dumps. Any canary found fails the run. Only counts, file names
-and the kind of canary are printed, never a matched text.
+hold their keys), the launcher's console output, the command lines of our processes sampled during the run, the node's
+/metrics and /progress, and core dumps. Any canary found fails the run, and so does a program of ours whose command
+line was never read. Only counts, the names of files and processes and the kind of canary are printed, never a matched
+text.
+
+The environments of the launcher and of the node are sampled as well. Those of the others cannot be read from outside:
+these processes are not dumpable (spec/06 §7). That each of them starts with the launcher's constant environment alone
+is tested from inside (`every_child_starts_with_the_constant_environment_alone`,
+crates/rbw-launcher/tests/edge/cases.rs).
 
 The node writes its API log (`--api-log`: every call it is asked, with its parameters), which a wrapper turns on. It
 is scanned as well (probe:node-api-log-clean, spec/01 TR-081), except that a call which hands over a transaction or
@@ -33,11 +39,14 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import Counter
 from decimal import Decimal
 from pathlib import Path
 
 from test_framework.key import ECKey
 from test_framework.wallet_util import bytes_to_wif
+
+from crash import children
 
 SQLITE = b"SQLite format 3\x00"
 # Answered beside the node, whatever they are given (spec/03a WK-709 and WK-710, spec/01 TR-081).
@@ -54,6 +63,9 @@ HOLDS_SCRIPTS = {"sendrawtransaction", "testmempoolaccept", "submitpackage", "su
 PRIVATE_KEY = bytes([9] * 32)
 KEY = re.compile(r"[tx](?:pub|prv)[1-9A-HJ-NP-Za-km-z]{100,}")
 SHORTEST = 20
+# Every program that runs here, by its name in /proc: the launcher, what it keeps running from its start to its stop,
+# and an `rbw-walletd` for each loaded wallet. No wallet is loaded at the first sample.
+PROGRAMS = ("rbitcoin-node", "rbw-chain", "rbw-edge", "rbw-launcher", "rbw-util", "rbw-walletd")
 
 
 class RpcError(Exception):
@@ -77,6 +89,7 @@ class Stack:
         self.api_log = workdir / "node-api.log"
         self.rpcport = free_port()
         self.samples = []  # (label, bytes): command lines and environments, kept in memory only
+        self.sampled = {"cmdline": Counter(), "environment": Counter()}  # how many of each, by the process's name
 
     def start(self):
         # The launcher has no option for the node's API log yet (spec/07 section 2.4, `-rbwnode-<key>`).
@@ -124,20 +137,19 @@ exec "{real}" "$@" --api-log "{self.api_log}"
         return data["result"]
 
     def sample(self, when):
-        """The command line and environment of every process running one of our binaries."""
-        ours = str(self.bindir.resolve())
-        for proc in Path("/proc").iterdir():
-            if not proc.name.isdigit():
-                continue
-            try:
-                exe = os.readlink(proc / "exe")
-                if not exe.startswith(ours):
+        """The command line of the launcher and of every process below it, and the environment of those that let it be
+        read. The name is the one in `status`, as in crash.py: the `exe` link of a confined process cannot be read."""
+        for pid in (self.process.pid, *children(self.process.pid)):
+            proc = Path(f"/proc/{pid}")
+            for what, file in (("cmdline", "cmdline"), ("environment", "environ")):
+                try:
+                    name = (proc / "status").read_text().partition("\n")[0].partition("\t")[2]
+                    data = (proc / file).read_bytes()
+                except OSError:
                     continue
-                name = Path(exe).name
-                self.samples.append((f"cmdline of {name} ({when})", (proc / "cmdline").read_bytes()))
-                self.samples.append((f"environment of {name} ({when})", (proc / "environ").read_bytes()))
-            except OSError:
-                continue
+                if data:  # a process that has ended and is not waited for yet has neither
+                    self.samples.append((f"{what} of {name} ({when})", data))
+                    self.sampled[what][name] += 1
 
     def health(self):
         """The node's /metrics and /progress, written beside the console output to be scanned."""
@@ -389,6 +401,8 @@ def main():
     code = stack.stop()
     if code != 0:
         problems.append(f"the launcher exited with {code}")
+    # In a command line that was never read, nothing would be found either.
+    problems += [f"no command line of {name} was read" for name in PROGRAMS if not stack.sampled["cmdline"][name]]
 
     sources = []
     for path in sorted(workdir.rglob("*")):
@@ -415,6 +429,9 @@ def main():
         kinds[kind] = kinds.get(kind, 0) + 1
     print(f"CHECK canaries known: {sum(kinds.values())} ({', '.join(f'{n} {k}' for k, n in sorted(kinds.items()))})")
     print(f"CHECK sources scanned: {len(sources)} ({sum(len(d) for _, d in sources)} bytes)")
+    for what, names in stack.sampled.items():
+        counts = ", ".join(f"{count} {name}" for name, count in sorted(names.items()))
+        print(f"CHECK {what} samples: {sum(names.values())} ({counts})")
     for problem in problems:
         print(f"CHECK run: {problem}")
     if hits:

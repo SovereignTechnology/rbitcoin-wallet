@@ -52,7 +52,9 @@ def main():
     pin = json.loads((RESULTS / "results.json").read_text())["pin"]
     stored = json.loads(path.read_text())["probes"] if path.exists() else {}
     if args.check:
-        other = [name for name, answer in sorted(seen.items()) if stored.get(name) != answer]
+        # As JSON: Python holds `true` equal to 1.
+        other = [name for name, answer in sorted(seen.items())
+                 if json.dumps(stored.get(name), sort_keys=True) != json.dumps(answer, sort_keys=True)]
         for name in other:
             print(f"ERROR {name}: another answer than the stored one")
         print(f"checked {len(seen)} probes of {len(stored)}")

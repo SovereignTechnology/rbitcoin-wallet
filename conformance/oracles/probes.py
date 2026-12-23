@@ -45,7 +45,7 @@ from test_framework.test_node import FailedToStartError
 from test_framework.util import rpc_port
 from test_framework.wallet_util import bytes_to_wif
 
-from wallet_files import WalletFilesTest, record_type
+from wallet_files import WalletFilesTest, differing_paths, record_type
 
 PASS = "throwaway"
 # The seeds of the keys the probes import: nobody's, and known to everybody.
@@ -197,7 +197,7 @@ class ProbesTest(WalletFilesTest):
         else:
             problems = []
             for key in sorted(set(ours) | set(core)):
-                if key not in ignore and ours.get(key) != core.get(key):
+                if key not in ignore and differing_paths(ours.get(key), core.get(key)):
                     problems.append(f"{key}: ours {json.dumps(ours.get(key), sort_keys=True, default=str)[:400]}, "
                                     f"Core {json.dumps(core.get(key), sort_keys=True, default=str)[:400]}")
         self.check(f"probe {name}", problems)
