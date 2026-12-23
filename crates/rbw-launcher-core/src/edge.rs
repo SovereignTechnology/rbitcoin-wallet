@@ -513,6 +513,16 @@ impl ManagedChildren {
             .find_map(|child| child.stop_end_text(context.signals))
     }
 
+    /// The end of the warmup, with wallets or without: `-startupnotify`, and then the process that the operator started
+    /// can go if it waits for this (`-daemonwait`, LA-003).
+    fn warmed_up(&mut self, context: &mut StartContext<'_>) -> Result<(), Vec<u8>> {
+        self.warm = true;
+        self.startup_notify(context)?;
+        context.start_complete();
+        self.started(context);
+        Ok(())
+    }
+
     /// The line Core logs when its start is done, once: when the edge's warmup is over (`warmup_ended`) and the node has
     /// served. `-startupnotify`, run when the warmup ends, is before it if the node serves by then.
     fn started(&mut self, context: &mut StartContext<'_>) {
@@ -543,10 +553,7 @@ impl ManagedChildren {
                     if !sent || self.warm {
                         return Err(edge.unexpected(&Message::WarmupEnded));
                     }
-                    self.warm = true;
-                    self.startup_notify(context)?;
-                    context.start_complete();
-                    self.started(context);
+                    self.warmed_up(context)?;
                 }
                 // LA-009: as SIGTERM; the edge has written its reply.
                 Ok(Some(Message::StopRequested)) => return Ok(false),
@@ -616,8 +623,7 @@ impl ManagedChildren {
         chain: &mut OwnChild,
     ) -> Result<(), Vec<u8>> {
         if self.wallets.is_none() {
-            self.warm = true;
-            self.startup_notify(context)?;
+            self.warmed_up(context)?;
         }
         loop {
             edge.log_lines(context);

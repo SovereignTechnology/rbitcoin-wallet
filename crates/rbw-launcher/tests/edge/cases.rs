@@ -447,9 +447,9 @@ impl Running {
         kill_process(Pid::from_child(&self.child), signal).unwrap();
     }
 
-    /// Waits for the launcher to end by itself, and checks that its children are gone.
+    /// Waits for the process that was started to end by itself, whatever it leaves behind.
     #[track_caller]
-    fn wait_exit(&mut self) -> Run {
+    fn wait_end(&mut self) -> Run {
         let deadline = Instant::now() + PATIENCE;
         let status = loop {
             self.note_pids();
@@ -461,17 +461,24 @@ impl Running {
             }
             std::thread::sleep(Duration::from_millis(5));
         };
+        Run {
+            status: status.code(),
+            stdout: read(&self.out),
+            stderr: read(&self.err),
+        }
+    }
+
+    /// Waits for the launcher to end by itself, and checks that its children are gone.
+    #[track_caller]
+    fn wait_exit(&mut self) -> Run {
+        let run = self.wait_end();
         // No thread and no child outlives the launcher's shutdown.
         assert!(
             !self.edge_alive() && !self.node_alive(),
             "a child outlived the launcher\n{}",
             self.report()
         );
-        Run {
-            status: status.code(),
-            stdout: read(&self.out),
-            stderr: read(&self.err),
-        }
+        run
     }
 
     /// SIGTERM, and the wait for the end.
@@ -1479,6 +1486,37 @@ fn startupnotify_runs_once_and_is_neither_waited_for_nor_killed() {
             read(&slow)
         );
         std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Under `-daemonwait` the process that the operator started ends when the start is over, with wallets and without
+/// (LA-003, decision D16), and leaves a server behind that serves until it is stopped.
+#[test]
+fn daemonwait_ends_when_the_start_is_over_with_wallets_and_without() {
+    for more in [&["-daemonwait"][..], &["-daemonwait", "-disablewallet"]] {
+        let sandbox = Sandbox::new("daemonwait");
+        let mut launcher = sandbox.start(more);
+        let foreground = launcher.wait_end();
+        assert_eq!(
+            (foreground.status, foreground.stdout, foreground.stderr),
+            (Some(0), format!("{CLIENT} starting\n"), String::new()),
+            "{more:?}\n{}",
+            launcher.report()
+        );
+        assert!(launcher.edge_alive(), "{more:?}\n{}", launcher.report());
+        let (user, password) = cookie(&sandbox.net());
+        let (status, body) = call(launcher.port, (&user, &password), "stop");
+        assert_eq!(status, 200, "{more:?}: {body}");
+        let deadline = Instant::now() + PATIENCE;
+        while !launcher.log().contains("Shutdown done\n") {
+            assert!(
+                Instant::now() < deadline,
+                "{more:?}: the server did not end\n{}",
+                launcher.report()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!launcher.edge_alive() && !launcher.node_alive());
     }
 }
 
