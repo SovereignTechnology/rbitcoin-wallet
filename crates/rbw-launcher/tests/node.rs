@@ -66,6 +66,12 @@ fn throwaway_password() -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// Whether a text gives a password away: the whole of it, or no more than its first or its second half.
+fn gives_away(text: &str, password: &str) -> bool {
+    let (first, second) = password.split_at(password.len() / 2);
+    text.contains(first) || text.contains(second)
+}
+
 /// An example of this package, beside the test binaries.
 fn example(name: &str) -> PathBuf {
     let test = std::env::current_exe().unwrap();
@@ -841,7 +847,7 @@ fn the_node_conf_is_written_privately_and_atomically_and_is_all_the_node_gets() 
         "rbitcoin/fake-node.started",
     ] {
         let text = read(&net.join(file));
-        assert!(!text.contains(&password), "{file}: {text}");
+        assert!(!gives_away(&text, &password), "{file}: {text}");
     }
     assert!(read(&net.join("debug.log")).contains("Command-line arg: torpassword=****"));
 }
@@ -869,7 +875,7 @@ fn a_value_the_conf_file_cannot_hold_and_a_refused_option_never_start_the_node()
         .failed_with(
             "Error: Cannot write the configuration of rbitcoin-node 0.10.3: the value of -torpassword for the key tor_control_password starts or ends with white space\n",
         );
-    assert!(!read(&net.join("debug.log")).contains(&password));
+    assert!(!gives_away(&read(&net.join("debug.log")), &password));
 
     // LA-041: a refused option ends the start before the node's version is even asked for.
     let fresh = Sandbox::new("refused-option");
