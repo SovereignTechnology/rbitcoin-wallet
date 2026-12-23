@@ -1,0 +1,3 @@
+//! `rbw-gui`.
+
+fn main() {}

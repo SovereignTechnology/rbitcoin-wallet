@@ -96,6 +96,12 @@ impl<K: Ord + Clone> Selection<K> {
     pub fn contains(&self, row: &K) -> bool {
         self.chosen.contains(row)
     }
+
+    /// The row where the arrow keys go on from.
+    #[must_use]
+    pub fn current(&self) -> Option<&K> {
+        self.current.as_ref()
+    }
 }
 
 #[cfg(test)]
@@ -152,8 +158,10 @@ mod tests {
         ] {
             assert_eq!(selection.step(&ROWS, by, extend), Some(at), "{by}");
             assert_eq!(chosen(&selection), now, "{by}");
+            assert_eq!(selection.current(), ROWS.get(at), "{by}");
         }
         selection.clear();
+        assert_eq!(selection.current(), None);
         assert_eq!(selection.step(&ROWS, -1, false), Some(4));
         selection.all(&ROWS);
         assert_eq!(chosen(&selection), ROWS);
@@ -167,8 +175,12 @@ mod tests {
         // The same rows in another order.
         selection.keep(&[5, 10, 20, 30, 40]);
         assert_eq!(chosen(&selection), [30, 20, 10]);
+        assert_eq!(selection.current(), Some(&10));
         selection.keep(&[40, 20, 10]);
         assert_eq!(chosen(&selection), [20, 10]);
+        assert_eq!(selection.current(), Some(&10));
+        selection.keep(&[40, 20]);
+        assert_eq!(selection.current(), None);
         // The row a range started from is gone.
         selection.pick(&[40, 20, 10], &40, Pick::Range);
         assert_eq!(chosen(&selection), [40]);

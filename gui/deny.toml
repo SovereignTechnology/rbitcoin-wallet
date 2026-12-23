@@ -2,6 +2,9 @@
 # check`, which finds this file beside the manifest. Every exception needs a one-line reason in this file.
 
 [graph]
+# What the GUI is built for. Without this the toolkit's crates for Windows and macOS would be checked too, which are
+# neither downloaded nor compiled here.
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
 all-features = false
 no-default-features = false
 
@@ -18,13 +21,50 @@ allow = [
     "MIT",
     "Apache-2.0",
 ]
+# What the toolkit brings along, each crate by its name, so that another one under the same licence still fails the
+# gate. All of these ask for no more than that their text comes with the program.
+exceptions = [
+    # The painter, and what it takes slices of arrays with.
+    { allow = ["BSD-3-Clause"], crate = "tiny-skia" },
+    { allow = ["BSD-3-Clause"], crate = "tiny-skia-path" },
+    { allow = ["BSD-2-Clause"], crate = "arrayref" },
+    # Fonts: tables of glyphs, and the hash of `hashbrown`.
+    { allow = ["Zlib"], crate = "slotmap" },
+    { allow = ["Zlib"], crate = "foldhash" },
+    # The library that finds the ones of Wayland and X11 when the program starts.
+    { allow = ["ISC"], crate = "libloading" },
+    # Tables of the Unicode standard, and the readers of such tables.
+    { allow = ["Unicode-3.0"], crate = "unicode-ident" },
+    { allow = ["Unicode-3.0"], crate = "yoke" },
+    { allow = ["Unicode-3.0"], crate = "yoke-derive" },
+    { allow = ["Unicode-3.0"], crate = "zerofrom" },
+    { allow = ["Unicode-3.0"], crate = "zerofrom-derive" },
+]
 
 [bans]
 multiple-versions = "deny"
 # `workspace = true` lines are reported as wildcards by cargo-deny 0.20; the tree has no `version = "*"`.
 wildcards = "allow"
 deny = []
-skip = []
+# The toolkit's crates do not agree on the versions of these yet. Each line is the older one of a pair, with the crate
+# that asks for it; when that one moves on, `cargo deny` says that the line matches nothing any more, and it goes.
+skip = [
+    # Wayland, for the windows by the older and for the clipboard by the newer version.
+    { crate = "calloop@0.13.0", reason = "winit 0.30" },
+    { crate = "calloop-wayland-source@0.3.0", reason = "smithay-client-toolkit 0.19" },
+    { crate = "smithay-client-toolkit@0.19.2", reason = "winit 0.30; smithay-clipboard 0.7 asks for the newer one" },
+    { crate = "rustix@0.38.44", reason = "winit 0.30" },
+    { crate = "linux-raw-sys@0.4.15", reason = "rustix 0.38" },
+    { crate = "thiserror@1.0.69", reason = "calloop 0.13" },
+    { crate = "thiserror-impl@1.0.69", reason = "thiserror 1" },
+    # Fonts, which are shaped by the older and painted by the newer version.
+    { crate = "font-types@0.10.1", reason = "read-fonts 0.35" },
+    { crate = "read-fonts@0.35.0", reason = "harfrust 0.3" },
+    { crate = "skrifa@0.37.0", reason = "cosmic-text 0.15; swash 0.2 asks for the newer one" },
+    { crate = "rustc-hash@1.1.0", reason = "cosmic-text 0.15" },
+    # Only macros, which are not in the program.
+    { crate = "syn@2.0.119", reason = "zerocopy-derive 0.8" },
+]
 
 [sources]
 unknown-registry = "deny"

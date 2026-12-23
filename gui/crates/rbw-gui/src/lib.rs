@@ -1,0 +1,9 @@
+//! The desktop GUI: Bitcoin-Qt's windows over an RPC endpoint and nothing else (`spec/08-gui.md`).
+//!
+//! What a window shows and why is in `rbw-gui-core`, and how the endpoint is reached in `rbw-gui-link`. Here is what
+//! needs a screen: the widgets, the windows made of them, and the program.
+
+#[cfg(test)]
+mod screen;
+pub mod table;
+pub mod words;
