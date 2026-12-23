@@ -39,3 +39,5 @@
 64ba4983d4603d9325f2f3d2078dd17c7d737033:crates/rbw-spkm/src/aes.rs:generic-api-key:584
 d0367134033235cf511c3f3d924e77b2469da3fa:crates/rbw-descriptor/tests/suite/descriptor_tests.rs:generic-api-key:647
 d0367134033235cf511c3f3d924e77b2469da3fa:crates/rbw-miniscript/tests/suite/secrecy.rs:generic-api-key:9
+33a2bfb3ea4652129b3f599b1d03c3098fe998b4:conformance/oracles/probes.py:generic-api-key:879
+5be16854f91edf5ddc2890b6a99d25983c92c22b:conformance/labs/joinmarket-clientserver/run.sh:generic-api-key:54
