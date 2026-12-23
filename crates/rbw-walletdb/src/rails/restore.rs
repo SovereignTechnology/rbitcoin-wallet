@@ -317,10 +317,13 @@ impl Restored {
             then(gone(fs::remove_file(&file)));
             then(gone(fs::remove_file(self.dir.join(JOURNAL_FILE))));
             then(self.forget());
-            for copy in copies(&self.copies_dir, &self.wallet_name).unwrap_or_default() {
-                if !self.copies.contains(&copy) {
-                    then(gone(fs::remove_file(&copy)));
+            match copies(&self.copies_dir, &self.wallet_name) {
+                Ok(found) => {
+                    for copy in found.iter().filter(|copy| !self.copies.contains(copy)) {
+                        then(gone(fs::remove_file(copy)));
+                    }
                 }
+                Err(error) => then(Err(error)),
             }
         }
         if self.made {
