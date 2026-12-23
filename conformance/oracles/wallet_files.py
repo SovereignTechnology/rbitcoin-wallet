@@ -56,6 +56,11 @@ def canonical(value):
     return value
 
 
+def is_number(value):
+    """A JSON number: Python counts `True` among its integers, and holds it equal to 1."""
+    return isinstance(value, (int, Decimal)) and not isinstance(value, bool)
+
+
 def differing_paths(a, b, path="$"):
     """Where two JSON values differ, as paths: never the values."""
     if isinstance(a, dict) and isinstance(b, dict):
@@ -75,7 +80,7 @@ def differing_paths(a, b, path="$"):
         for i, (x, y) in enumerate(zip(a, b)):
             out += differing_paths(x, y, f"{path}[{i}]")
         return out
-    if type(a) is not type(b) and not (isinstance(a, (int, Decimal)) and isinstance(b, (int, Decimal))):
+    if type(a) is not type(b) and not (is_number(a) and is_number(b)):
         return [f"{path} (type {type(a).__name__} vs {type(b).__name__})"]
     return [] if a == b else [path]
 

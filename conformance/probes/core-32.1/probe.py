@@ -892,6 +892,17 @@ def emit():
     print("-----END RBW PROBE-----", flush=True)
 
 
+def finish():
+    """Emits what there is and gives the exit status: a refresh of the pin is complete only when every probe ran and the
+    two documents beside the results are there."""
+    for name, got in (("help.json", HELP.get("help")), ("openrpc.json", OPENRPC)):
+        if not got:
+            R["errors"].setdefault(name, "not recorded")
+    log("errors: " + (", ".join(sorted(R["errors"])) or "none"))
+    emit()
+    return 1 if R["errors"] else 0
+
+
 def main():
     if not os.environ.get("CI"):
         raise SystemExit("refusing to run outside a CI/Kata job: use kata-run")
@@ -940,9 +951,7 @@ def main():
         probe("file_" + name, lambda n=name: inspect_wallet(n))
     probe("wallet_tool", lambda: p_wallet_tool(bins))
     probe("datadir", p_datadir)
-    log("errors: " + (", ".join(sorted(R["errors"])) or "none"))
-    emit()
-    return 0
+    return finish()
 
 
 if __name__ == "__main__":
