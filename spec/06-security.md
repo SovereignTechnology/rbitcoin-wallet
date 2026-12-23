@@ -549,14 +549,14 @@ would otherwise fail.
     (`fallocate` with `FALLOC_FL_KEEP_SIZE`, where the filesystem has it), so that a full disk leaves an earlier
     backup as it was. What SQLite would refuse of the destination is refused first with Core's warning: a file that
     is not empty and does not begin with SQLite's header (`Unable to continue sqlite backup: file is not a
-    database`), and one another process holds SQLite's lock on  (`database is locked`). WF-006 holds for the
-    descriptor: a file this process has open, under any name, or this
-    wallet's journal is refused, and its descriptor is never closed. A restore copies the handed file into the new
-    wallet's folder, where the hostile-file checks (`05` WF-173) run before SQLite opens it; the folder made for a
-    restore that fails is removed by the launcher, as Core removes it (`07` LA-205). A failed export's
-    file goes as in Core (`core:src/wallet/export.cpp:60-62`): the edge says after the call, with `file_close`,
-    that it failed, the launcher removes the file it made if the path is still that file, and the client has its
-    reply once the launcher has answered.
+    database`), and one another process holds SQLite's lock on (`database is locked`). WF-006 holds for the
+    descriptor: a file this process has open, under any name, or this wallet's journal is refused, and its
+    descriptor is never closed. A restore copies the handed file into the new wallet's folder, where the
+    hostile-file checks (`05` WF-173) run before SQLite opens it; the folder made for a restore that fails is
+    removed by the launcher, as Core removes it (`07` LA-205). A failed export's file goes as in Core
+    (`core:src/wallet/export.cpp:60-62`): the edge says after the call, with `file_close`, that it failed, the
+    launcher removes the file it made if the path is still that file, and the client has its reply once the
+    launcher has answered.
 
   *Verified by:* the link and codec tests of `rbw-ipc`; `rbw-launcher-core` `handoff.rs` (how each access opens,
   pipes, the wallet's own files, a file the launcher has locked, the removal of a failed export's file); the spawn
