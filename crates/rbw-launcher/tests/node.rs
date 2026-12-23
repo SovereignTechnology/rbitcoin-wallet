@@ -783,25 +783,25 @@ fn the_node_conf_is_written_privately_and_atomically_and_is_all_the_node_gets() 
     let stale_inode = fs::metadata(&conf).unwrap().ino();
 
     let mut launcher = sandbox.start(&[
-        "-blocksonly",
+        "-maxmempool=5",
         "-mempoolexpiry=10",
         "-persistmempool=0",
         "-seednode=a.example:8333",
         "-seednode=b.example",
         "-torpassword=hunter2hunter2",
         "-maxtipage=100",
+        "-whitelistrelay=0",
     ]);
     launcher.wait_up();
     // LA-061: the launcher's keys, then each mapping under the node key of its table row, in the table's
     // order; no `rpc_socket`, because the default path fits; never a notify key (LA-071). LA-026: what
-    // Core sets for the user is there too: blocks-only mode makes the mempool 5 MB and takes the relay
-    // permission from whitelisted peers, and `-listen=0`, which every test here passes, turns address
-    // discovery off (core:src/init.cpp:831-857).
+    // Core sets for the user is there too: `-listen=0`, which every test here passes, turns address
+    // discovery off (core:src/init.cpp:831-843).
     let node_dir = sandbox.node_dir();
     assert_eq!(
         read(&conf),
         format!(
-            "{CONF_HEADER}datadir={}\nnetwork=regtest\nrpc=1\nhealth_listen=127.0.0.1:0\nblocks_only=1\nmempool_size_mb=5\nmempool_expiry=10\npersist_mempool=0\nno_discover=1\nlisten=0\nseed_node=a.example:8333\nseed_node=b.example\ntor_control_password=hunter2hunter2\nmax_tip_age=100\nnet_permission_relay=0\n",
+            "{CONF_HEADER}datadir={}\nnetwork=regtest\nrpc=1\nhealth_listen=127.0.0.1:0\nmempool_size_mb=5\nmempool_expiry=10\npersist_mempool=0\nno_discover=1\nlisten=0\nseed_node=a.example:8333\nseed_node=b.example\ntor_control_password=hunter2hunter2\nmax_tip_age=100\nnet_permission_relay=0\n",
             node_dir.display()
         )
     );

@@ -12,7 +12,7 @@ rpc                         bool        always 1: the node's unix socket (LA-063
 rpc_socket                  path        only when <node datadir>/rpc.sock is too long for a unix socket path (LA-063)
 rpc_listen                  socketaddr  -rbwnoderpcport: 127.0.0.1 and that port (LA-063)
 health_listen               socketaddr  always 127.0.0.1:0 (LA-064)
-blocks_only                 bool        -blocksonly
+blocks_only                 bool        -blocksonly, in the conformance build alone: the product refuses it
 bytes_per_sigop             int         -bytespersigop
 check_blocks                int         -checkblocks
 cjdns_reachable             bool        -cjdnsreachable

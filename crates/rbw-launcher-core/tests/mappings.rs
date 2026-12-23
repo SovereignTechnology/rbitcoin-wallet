@@ -164,6 +164,18 @@ fn maxmempool_has_cores_floor_and_the_nodes() {
                 &["-maxmempool=9223372036855"],
                 &["Refused: -maxmempool=9223372036855: the number is out of range"],
             ),
+            // The default has to reach the floor too.
+            (&["-limitclustersize=7500"], NONE),
+            (
+                &["-limitclustersize=8000"],
+                &["Error: -maxmempool must be at least 320 MB"],
+            ),
+            (
+                &["-limitclustersize=8000", "-maxmempool=320"],
+                &["mempool_size_mb=320"],
+            ),
+            // -limitclustersize refuses such a number itself.
+            (&["-limitclustersize=9223372036854775807"], NONE),
             // core:src/init.cpp:855-857: the soft-set of blocks-only mode is mapped like a given value.
             (&["-blocksonly"], &["mempool_size_mb=5"]),
         ],
@@ -1255,6 +1267,24 @@ fn the_test_options_are_regtest_only() {
             (&["-signet", "-vbparams=testdummy:0:9"], refused),
         ],
     );
+    // core:src/node/mempool_args.cpp:101-104. Elsewhere the node does what 1 asks.
+    check(
+        "-acceptnonstdtxn",
+        &[
+            (
+                &["-acceptnonstdtxn=1"],
+                &["Error: acceptnonstdtxn is not currently supported for main chain"],
+            ),
+            (
+                &["-acceptnonstdtxn=0"],
+                &[
+                    "[warning] -acceptnonstdtxn=0 has no effect with rbitcoin-node: the node takes every transaction that the consensus rules allow, but for a few limits of its own",
+                ],
+            ),
+            (&["-regtest", "-acceptnonstdtxn=1"], NONE),
+            (&["-signet", "-acceptnonstdtxn"], NONE),
+        ],
+    );
     // spec/07 section 3.5; core:src/chainparams.cpp:99-113.
     check(
         "-signetchallenge",
@@ -1548,16 +1578,12 @@ fn the_soft_sets_reach_the_nodes_conf() {
     };
     has(
         &["-blocksonly"],
-        &[
-            "blocks_only=1",
-            "mempool_size_mb=5",
-            "net_permission_relay=0",
-        ],
+        &["mempool_size_mb=5", "net_permission_relay=0"],
         &[],
     );
     has(
         &["-blocksonly", "-maxmempool=50", "-whitelistrelay=1"],
-        &["blocks_only=1", "mempool_size_mb=50"],
+        &["mempool_size_mb=50"],
         &["net_permission_relay=0", "net_permission_relay=1"],
     );
     has(

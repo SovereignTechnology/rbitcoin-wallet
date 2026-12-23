@@ -702,6 +702,7 @@ fn a_start_makes_cores_files_with_cores_modes() {
             DEFAULTS_NOT_APPLIED[0].to_owned(),
             DEFAULTS_NOT_APPLIED[1].to_owned(),
             DEFAULTS_NOT_APPLIED[2].to_owned(),
+            DEFAULTS_NOT_APPLIED[3].to_owned(),
             format!(
                 "Default data directory {}/home/.local/share/rbitcoin-wallet",
                 sandbox.root.display()
@@ -1686,6 +1687,9 @@ fn options_are_refused_warned_about_or_accepted_as_the_table_says() {
     sandbox
         .run_quiet(&["-coinstatsindex=0", "-nozmqpubrawtx", "-rest=0"])
         .succeeded();
+    sandbox.run(&["-blocksonly"]).failed_with(
+        "Error: -blocksonly=1 is not supported with rbitcoin-node: the node asks its peers for transactions all the same, and turns each one that then sends some away for a day\n",
+    );
     let blocks = sandbox.path("elsewhere");
     fs::create_dir(&blocks).unwrap();
     sandbox.run(&[&format!("-blocksdir={blocks}")]).failed_with(&format!(
@@ -1724,7 +1728,7 @@ fn options_are_refused_warned_about_or_accepted_as_the_table_says() {
             "-dbcache=100",
             "-natpmp=1",
             "-lang=es",
-            "-blocksonly",
+            "-whitelistforcerelay",
             "-dnsseed=0",
             "-txindex=1",
         ])
@@ -1745,17 +1749,13 @@ fn options_are_refused_warned_about_or_accepted_as_the_table_says() {
     // Nothing is said about a GUI-only option, about a mapped one, or about `-txindex=1`, which is what
     // the node does anyway (spec/07 section 3.2).
     assert!(
-        !log.contains("-lang") && !log.contains("-blocksonly=1 has") && !log.contains("-txindex=1"),
+        !log.contains("-lang") && !log.contains("forcerelay=1 has") && !log.contains("-txindex=1"),
         "{log}"
     );
-    // LA-026: Core's parameter interaction, with Core's lines (core:src/init.cpp:851-857).
+    // LA-026: Core's parameter interaction, with Core's lines (core:src/init.cpp:860-863).
     assert_logged(
         &log,
-        "parameter interaction: -blocksonly=1 -> setting -whitelistrelay=0\n",
-    );
-    assert_logged(
-        &log,
-        "parameter interaction: -blocksonly=1 -> setting -maxmempool=5\n",
+        "parameter interaction: -whitelistforcerelay=1 -> setting -whitelistrelay=1\n",
     );
     // LA-044: Core's own warnings for removed options, on standard error as Core prints them
     // (core:src/init.cpp:957-965).
@@ -1784,10 +1784,11 @@ fn options_are_refused_warned_about_or_accepted_as_the_table_says() {
 }
 
 /// What the log says of them, in this order.
-const DEFAULTS_NOT_APPLIED: [&str; 3] = [
+const DEFAULTS_NOT_APPLIED: [&str; 4] = [
     "Bitcoin Core's default -txindex=0 does not hold: rbitcoin-node finds every transaction by its txid",
     "Bitcoin Core's default -natpmp=1 is not applied: rbitcoin-node asks no router to forward its port",
     "Bitcoin Core's default -listenonion=1 is not applied: rbitcoin-node makes an onion service when -listenonion=1 is given",
+    "Bitcoin Core's default -acceptnonstdtxn=0 does not hold: rbitcoin-node takes and relays transactions that Bitcoin Core calls nonstandard",
 ];
 
 /// Decision D12: each of Core's defaults that does not hold here is named in the log, and only while it is the default.
@@ -1802,7 +1803,9 @@ fn the_defaults_that_do_not_hold_are_logged() {
     }
     // Given, or set by parameter interaction: -listen=0 sets the other two to 0 (core:src/init.cpp:831-843).
     let sandbox = Sandbox::new("defaults-given");
-    sandbox.run_quiet(&["-txindex=0", "-listen=0"]).succeeded();
+    sandbox
+        .run_quiet(&["-txindex=0", "-listen=0", "-acceptnonstdtxn"])
+        .succeeded();
     let log = sandbox.log();
     assert!(!log.contains("Bitcoin Core's default"), "{log}");
 }
