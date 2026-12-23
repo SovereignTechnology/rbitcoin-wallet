@@ -189,6 +189,11 @@ impl Results {
             .iter()
             .map(|method| {
                 let name = method.find_value("name").get_str_bytes().ok()?.to_vec();
+                if name == b"help" {
+                    // Its second description, anything at all, is for `dump_all_command_conversions` and hidden
+                    // (`core:src/rpc/server.cpp:135-141`): the document has only the first.
+                    return Some((name, Schema::Any));
+                }
                 let schema = Schema::read(method.find_value("result").find_value("schema"))?;
                 Some((name, schema))
             })
@@ -345,6 +350,9 @@ mod tests {
         let results = Results::of_core().unwrap();
         assert_eq!(results.mismatch("getblockcount", b"7"), None);
         assert_eq!(results.mismatch("echo", b"[\"a\"]"), None);
+        // `help` gives a text, or for `dump_all_command_conversions` a list.
+        assert_eq!(results.mismatch("help", b"\"a\""), None);
+        assert_eq!(results.mismatch("help", b"[[\"a\",0,\"b\",true]]"), None);
         assert_eq!(
             results.mismatch("syncwithvalidationinterfacequeue", b"7"),
             None

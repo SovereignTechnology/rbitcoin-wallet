@@ -1831,7 +1831,7 @@ fn every_mapping_reaches_the_node_under_a_key_it_knows() {
     // The fake node knows the 117 keys of the pinned release and no other: it is up, so it knew them all.
     launcher.wait_up();
     // In the table's order. What Core sets for the user is there too (LA-026): -connect turns the DNS
-    // seeds off, -externalip and -proxy turn address discovery off, and -bind keeps the node listening
+    // seeds off, and -bind keeps the node listening
     // although -connect and -proxy are set (core:src/init.cpp:798-849).
     assert_eq!(
         mapped_lines(&net),
@@ -1845,7 +1845,6 @@ fn every_mapping_reaches_the_node_under_a_key_it_knows() {
             format!("listen=127.0.0.1:{p2p}"),
             format!("listen=127.0.0.1:{tor}=onion"),
             format!("connect=127.0.0.1:{peer}"),
-            "no_discover=1".to_owned(),
             "no_seeds=1".to_owned(),
             format!("external_ip=1.2.3.4:{p2p}"),
             "listen_onion=1".to_owned(),

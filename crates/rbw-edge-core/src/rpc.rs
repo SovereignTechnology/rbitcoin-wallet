@@ -890,6 +890,7 @@ impl Rpc {
                     active: &self.active,
                     openrpc: &self.openrpc,
                     log: caller.log,
+                    wallets: self.wallets.is_some(),
                 };
                 run.ran = true;
                 let (util, wallets) = (self.util.is_some(), self.wallets.is_some());

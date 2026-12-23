@@ -14,7 +14,7 @@ pub(crate) const INPUTS: &[(&str, &str)] = &[
     ("conformance/data/core-32.1/options.json", "71d1fb545d1be60175b80ce10ea0b9ea0f6d85ae9921eecdcb978212ede38178"),
     ("conformance/data/core-32.1/texts/bitcoind-help-debug.txt", "1194b20a27d4aa3e583c4083ef7e88a51e736c5b267a11ca6401c908caabcb49"),
     ("conformance/data/core-32.1/texts/bitcoind-help.txt", "b042e5d43423a45a76d15161fd6dbac7d0de2295a25c7fbb57784b2828f87269"),
-    ("spec/07-options-overlay.toml", "37f9ed0c69141a4f938720bda01fc59f9df9a42415b1a3b55b8a886bd91f011b"),
+    ("spec/07-options-overlay.toml", "914e48ad84cd4f30fb1dfc09f426ea9bbcf9e78bbcc5470097bdd8c7c754a92b"),
 ];
 
 /// Every option `bitcoind` 32.1 registers in the release build, in the order Core registers them.
@@ -1019,9 +1019,9 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         disposition: Disposition::Mapped,
         requirement: "LA-043",
         default: CoreDefault::Bool(true),
-        mapping: Some(Mapping { id: "discover", conversion: Conversion::NotBool, node_key: "no_discover" }),
+        mapping: Some(Mapping { id: "discover", conversion: Conversion::Function, node_key: "no_discover" }),
         reason: "",
-        warning: "",
+        warning: "with -proxy the node would tell an onion -externalip to clearnet peers too",
         silent: false,
         node_does: None,
         node_follows: None,
@@ -1154,7 +1154,7 @@ pub(crate) static OPTIONS: [OptionRow; 197] = [
         default: CoreDefault::Varies,
         mapping: Some(Mapping { id: "listenonion", conversion: Conversion::Function, node_key: "listen_onion" }),
         reason: "",
-        warning: "",
+        warning: "with -proxy the node tells its onion address to clearnet peers too",
         silent: false,
         node_does: None,
         node_follows: None,

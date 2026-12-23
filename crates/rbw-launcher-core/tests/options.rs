@@ -300,7 +300,7 @@ fn every_refused_row_refuses_only_a_non_default_value() {
 }
 
 /// Every mapping that is a function has its function (step S22 of `docs/m0-plan.md`): none is left that
-/// would be refused as not built. The 34 are listed, in the table's order.
+/// would be refused as not built. The 35 are listed, in the table's order.
 #[test]
 fn every_mapping_that_is_a_function_has_one() {
     assert_eq!(pending_mappings().count(), 0);
@@ -323,6 +323,7 @@ fn every_mapping_that_is_a_function_has_one() {
             "-asmap",
             "-bind",
             "-connect",
+            "-discover",
             "-externalip",
             "-listen",
             "-listenonion",
@@ -473,7 +474,6 @@ fn trivial_mappings_give_node_conf_lines() {
         conf(&["-nopersistmempool"], "-persistmempool"),
         ["persist_mempool=0"]
     );
-    assert_eq!(conf(&["-discover=0"], "-discover"), ["no_discover=1"]);
     assert_eq!(
         conf(&["-dnsseed=0"], "-dnsseed"),
         [
@@ -499,7 +499,7 @@ fn trivial_mappings_give_node_conf_lines() {
         .iter()
         .filter_map(|row| row.mapping)
         .filter(|mapping| mapping.conversion != Conversion::Function);
-    assert_eq!(data.count(), 19);
+    assert_eq!(data.count(), 18);
 }
 
 /// An emulated option that is set is handed to its owner by a later step; nothing is said about one that
