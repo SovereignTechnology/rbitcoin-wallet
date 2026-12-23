@@ -35,7 +35,7 @@ These are the drafter's choices where the plan is silent. Each needs the owner's
 | D9 | Warnings for options accepted with no effect go to `debug.log`, not to stderr. | Core's framework fails a test whose node wrote anything unexpected to stderr (`core:test/functional/test_framework/test_node.py:516-545`). Core's own stderr warnings are still reproduced on stderr. |
 | D10 | The launcher takes the datadir lock before it writes anything, `settings.json` included. Core rewrites `settings.json` before it locks. On the `-help` and `-version` path, where Core takes no lock at all, the launcher reads `settings.json` and does not rewrite it (LA-002). The file can itself ask for help or version (§2.1), so the launcher reads it once without the lock to learn which path it is on, and on the normal path again under the lock; that second reading is the one it uses, logs and writes back. | Two launchers racing on a file the GUI also changes. |
 | D11 | `-prune>=550` maps to the node's `prune_seqsigwit`, with a warning that the size target has no effect; `-prune=1` is refused. | Nearest node behaviour; both are one-way in practice (§3). |
-| D12 | Core defaults that need a node feature are applied when the node has it (`-listen=1` binds all interfaces, as Core does) and not applied when it does not or its failure mode is unproven (`-natpmp=1`, `-listenonion=1`). Each non-applied default is logged at startup, and so is the one the node cannot honour (`-txindex=0`), while the option is not given. | Honest about every difference; no unproven start path. |
+| D12 | Core defaults that need a node feature are applied when the node has it (`-listen=1` binds all interfaces, as Core does) and not applied when it does not or its failure mode is unproven (`-natpmp=1`, `-listenonion=1`). Each non-applied default is logged at startup, and so are the two the node cannot honour (`-txindex=0`, `-acceptnonstdtxn=0`), while the option is not given. | Honest about every difference; no unproven start path. |
 | D13 | Conformance mode is a separate build (`rbw-launcher-conformance`), not a flag or variable in the shipped binary. | "Never in the product" (plan) is then checkable on the release binary. |
 | D14 | The launcher is the only writer of `settings.json`. The GUI sends changes over an inherited control descriptor; `rbw-walletd` sends load-on-startup changes over its broker socket. | Core writes the file from one process (`core:src/common/args.cpp:485-503`); we have three. |
 | D15 | Default datadir: `${XDG_DATA_HOME:-$HOME/.local/share}/<product>`. An unset `HOME` is a start error, not Core's `/.bitcoin`. | Plan: never default to `~/.bitcoin`. |
@@ -452,7 +452,7 @@ Defaults: constants and their locations are in Appendix A. "chain" means a per-c
 | `-fastprune` (debug) | 0 | node | refused | `the node keeps no block files whose size could be reduced`: it stores no `blk*.dat` (`-blocksxor`) and has no conf key for it (`rbitcoin:crates/rbitcoin-node/src/config.rs:1480-2160`) | 514 |
 | `-blocknotify=<cmd>` | unset | launcher | emulated | §7 | 516 |
 | `-blockreconstructionextratxn=<n>` | 100 | node | accepted-no-effect | | 518 |
-| `-blocksonly` | 0 | node | mapped | `blocks_only` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1941`) after the §2.1 soft-sets | 519 |
+| `-blocksonly` | 0 | node | refused | `the node asks its peers for transactions all the same, and turns each one that then sends some away for a day`. The node has a key for it, `blocks_only` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1941`), but what it does with it is not what Core does (`11` U30): it would lose one peer after another, and with `-connect` its only one. Conformance: `blocks_only`, after the §2.1 soft-sets | 519 |
 | `-coinstatsindex` | 0 | node | refused | no UTXO set (`00-overview.md` N6) | 520 |
 | `-conf=<file>` | `bitcoin.conf` | launcher | emulated | §2 | 521 |
 | `-datadir=<dir>` | §6 | launcher | emulated | default differs (D15) | 522 |
@@ -461,12 +461,12 @@ Defaults: constants and their locations are in Appendix A. "chain" means a per-c
 | `-includeconf=<file>` | | launcher | emulated | §2 | 525 |
 | `-allowignoredconf` | 0 | launcher | emulated | §2 | 526 |
 | `-loadblock=<file>` | | node | refused | `the node cannot import blocks from a file; it takes blocks from its peers only`: no conf key and no import path (`rbitcoin:crates/rbitcoin-node/src/config.rs:1480-2160`) | 527 |
-| `-maxmempool=<n>` | 300 (5 with `-blocksonly`) | node | mapped | `mempool_size_mb = n` (`rbitcoin:crates/rbitcoin-node/src/config.rs:2037-2047`), no line at 300. The node's budget is n x 1,000,000 weight units and `getmempoolinfo.maxmempool` reports weight / 4 (`rbitcoin:docs/rpc.md:177`), so the reported number is a quarter of Core's. Conformance uses `4 x n` as the node's adapter does (`rbitcoin:scripts/core-functional/bitcoind:288-303`). Core's floor first: below 40 times `-limitclustersize` (negative included) is `-maxmempool must be at least %d MB` (`core:src/txmempool.cpp:166-173`, `core:src/node/mempool_args.cpp:47-53`). Refused: `0`, `the node's mempool cannot be turned off: its mempool_size_mb is at least 1`; a number whose bytes overflow, `the number is out of range` | 528 |
+| `-maxmempool=<n>` | 300 (5 with `-blocksonly`) | node | mapped | `mempool_size_mb = n` (`rbitcoin:crates/rbitcoin-node/src/config.rs:2037-2047`), no line at 300. The node's budget is n x 1,000,000 weight units and `getmempoolinfo.maxmempool` reports weight / 4 (`rbitcoin:docs/rpc.md:177`), so the reported number is a quarter of Core's. Conformance uses `4 x n` as the node's adapter does (`rbitcoin:scripts/core-functional/bitcoind:288-303`). Core's floor first: below 40 times `-limitclustersize` (negative included) is `-maxmempool must be at least %d MB` (`core:src/txmempool.cpp:166-173`, `core:src/node/mempool_args.cpp:47-53`), for the default of 300 as for a given number. Refused: `0`, `the node's mempool cannot be turned off: its mempool_size_mb is at least 1`; a number whose bytes overflow, `the number is out of range` | 528 |
 | `-mempoolexpiry=<n>` | 336 | node | mapped | `mempool_expiry` (minimum 1, `rbitcoin:crates/rbitcoin-node/src/config.rs:1953`) | 529 |
 | `-minimumchainwork=<hex>` (debug) | chain | node | mapped | `min_chain_work`, the hex digits without `0x`, an empty value as `0` (`rbitcoin:crates/rbitcoin-node/src/config.rs:2011-2014`, `:2246-2264`). Core's check first: `Invalid minimum work specified (%s), must be up to 64 hex digits` (`core:src/node/chainstatemanager_args.cpp:32-38`) | 530 |
 | `-par=<n>` | 0 (auto, up to 15) | node | accepted-no-effect | | 531 |
 | `-prevoutfetchthreads=<n>` | 8 (up to 16) | node | accepted-no-effect | | 533 |
-| `-persistmempool` | 1 | node | mapped | `persist_mempool` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1909`); what `0` does on the node: `probe:node-persist-mempool-0` | 534 |
+| `-persistmempool` | 1 | node | mapped | `persist_mempool` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1909`); what `0` does on the node: `probe:node-persist-mempool-0`. Warned: the node starts with an empty mempool, as Core does, but saves it all the same, so that a later start without the option loads what this run leaves, and not what the run before it left (`11` U31) | 534 |
 | `-persistmempoolv1` | 0 | node | accepted-no-effect | no `mempool.dat` | 535 |
 | `-pid=<file>` | `bitcoind.pid` | launcher | emulated | LA-005 | 540 |
 | `-prune=<n>` | 0 | node | mapped / refused | Core's checks first, in Core's order: with `-txindex`, `-txospenderindex` or `-reindex-chainstate` on, `Prune mode is incompatible with -txindex.` and its two siblings (`core:src/init.cpp:1031-1039`); a negative number `Prune cannot be configured with a negative value.`; 2-549 `Prune configured below the minimum of 550 MiB.  Please use a higher number.` (`core:src/node/blockmanager_args.cpp:23-35`). `1` refused, `the node has no manual pruning: it has no pruneblockchain`. >= 550 → `prune_seqsigwit=1` with the warning that the node keeps the witness data of its last 288 blocks, never prunes to a size, and cannot start that datadir without `-prune` again (D11). Turning it off on a node datadir that had it is the node's to refuse (`rbitcoin:docs/operator/operations.md:381-383`; `probe:node-prune-toggle`) | 541 |
@@ -597,7 +597,7 @@ passes the effective values to `rbw-walletd` at start.
 
 | Option | Core default | Owner | Disposition | Mapping and notes | Line |
 |---|---|---|---|---|---|
-| `-acceptnonstdtxn` (debug) | 0 | node | refused | the node has no such switch. Conformance: accepted-no-effect, as the node's adapter does | 696 |
+| `-acceptnonstdtxn` (debug) | 0 | node | accepted-no-effect | the node has no such switch and does what `1` asks already: it takes, relays and mines nearly everything the consensus rules allow, dust and unusual scripts too (`rbitcoin:crates/rbitcoin-consensus/src/policy.rs:6-11`, `:186-206`; `rbitcoin:docs/operator/operations.md:721-727`). So `testmempoolaccept` and `sendrawtransaction` take transactions that Core's peers do not (`11` U32). `1`, and Core's default left alone, get no warning; an explicit `0` gets LA-041's warning (overlay `node_does = true`). That the default `0` is not honoured is logged at start (D12). On mainnet `1` is Core's error `acceptnonstdtxn is not currently supported for main chain` (`core:src/node/mempool_args.cpp:101-104`) | 696 |
 | `-incrementalrelayfee=<amt>` (debug) | 0.000001 | node | refused | the wallet follows `03` WE-030 | 697 |
 | `-dustrelayfee=<amt>` (debug) | 0.00003 | walletd | mapped | the wallet's rate (`03b` WT-470); Core's check of the amount. The node enforces no dust limit (`rbitcoin:docs/operator/operations.md:726`), hence a warning for a rate above 0 that is not the default | 698 |
 | `-acceptstalefeeestimates` (debug) | 0 | node | accepted-no-effect | | 699 |
@@ -1126,7 +1126,7 @@ under test (`rbitcoin:scripts/core-functional/bitcoind`, `rbitcoin:docs/core-fun
 | `-addnode` | refused | `connect` | the adapter does the same (`rbitcoin:scripts/core-functional/bitcoind:810-815`) |
 | `-blocksdir` | refused | existence check (Core's text) and `blocks/.lock` only | `core:test/functional/feature_filelock.py:36-38`, `feature_blocksdir.py` |
 | `-maxmempool=n` | `mempool_size_mb = n` | `4 x n` | the reported `maxmempool` equals Core's (`rbitcoin:docs/core-functional.md:80-81`) |
-| `-acceptnonstdtxn` | refused | accepted-no-effect | the adapter ignores it (`rbitcoin:scripts/core-functional/bitcoind:162-242`) |
+| `-blocksonly` | refused | `blocks_only=1` | `p2p_blocksonly.py`, `p2p_compactblocks_blocksonly.py`, `p2p_feefilter.py`: what the scripts check of the mode, the node does |
 | The transaction an external signer returns | another one than it was sent is refused (`06` SE-033) | any is taken | `core:test/functional/wallet_signer.py:153-246`: the signer of the test answers every PSBT with the same one |
 | Mainnet | allowed | refused at start | `06` SE-002 |
 | Banner | none | one `debug.log` line naming conformance mode at start | makes a misplaced binary visible |
@@ -1147,7 +1147,7 @@ under test (`rbitcoin:scripts/core-functional/bitcoind`, `rbitcoin:docs/core-fun
   for that option, or `None` to keep them. The release build keeps the default, `None` for every option (LA-140).
   The launcher calls it at every start for every option of §3, in table order, after parameter interaction and
   after the product's verdicts are made (`evaluate_with`), so a row may start from what the product found. The
-  conformance binary answers this way for `-acceptnonstdtxn`, `-bind`, `-blocksdir`, `-connect` and `-maxmempool`;
+  conformance binary answers this way for `-bind`, `-blocksdir`, `-blocksonly`, `-connect` and `-maxmempool`;
   `-addnode` is still refused there as in the product. *Verified by:* `probe:no-conformance-in-release`,
   `differential`.
 

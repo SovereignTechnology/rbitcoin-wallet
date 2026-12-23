@@ -25,7 +25,8 @@
 #
 # Retired rows keep their numbers: CM-029 (wallet processes without the path rules of spec/06-security.md section 7, for
 # Core's tests that back up and restore outside the wallet folder) went when the launcher came to open those files for
-# the wallet process (spec/06-security.md SE-053).
+# the wallet process (spec/06-security.md SE-053). CM-014 (-acceptnonstdtxn without effect) went when the product came to
+# take the option too (spec/07-launcher.md section 3.6).
 #
 # The test `the_table_is_the_hooks_and_the_hooks_are_the_table` in crates/rbw-launcher-conformance/src/main.rs
 # holds the table and the binaries together: every overridden hook has a built row, every row names a hook of
@@ -148,15 +149,15 @@ option = "-maxmempool"
 status = "built"
 
 [[row]]
-id = "CM-014"
-difference = "-acceptnonstdtxn"
+id = "CM-031"
+difference = "-blocksonly"
 product = "refused"
-conformance = "accepted, no effect: one [warning] line in debug.log"
-needed_by = "the tests that pass it, such as feature_cltv.py, feature_segwit.py, mempool_truc.py and p2p_segwit.py; rbitcoin's adapter ignores it (rbitcoin:scripts/core-functional/bitcoind:162-242, as spec/07 section 8 cites it)"
-why = "the node has no such switch (spec/07 section 3)"
+conformance = "blocks_only = 1"
+needed_by = "p2p_blocksonly.py, p2p_compactblocks_blocksonly.py, p2p_feefilter.py:128: what they check of the mode, the node does"
+why = "the node still asks its peers for transactions, and turns each one that then sends some away for a day (spec/07 section 3.2, spec/11 U30)"
 binary = "rbw-launcher-conformance"
 hook = "conformance_verdicts"
-option = "-acceptnonstdtxn"
+option = "-blocksonly"
 status = "built"
 
 [[row]]

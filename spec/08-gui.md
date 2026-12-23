@@ -316,7 +316,7 @@ addr (`HOST:PORT`), list (repeatable), str, hex, btc (amount).
 | `net_permission_bind` | list spec | empty (:136) | Permissions and relay | node | `v1` takes plaintext P2P; loopback preferred (:136) | adv |
 | `net_permission_relay` | bool | on (:137) | Permissions and relay | node | | adv |
 | `net_permission_force_relay` | bool | off (:138) | Permissions and relay | node | | adv |
-| `blocks_only` | bool | off (:129) | Permissions and relay | node | | shown |
+| `blocks_only` | bool | off (:129) | Permissions and relay | node | loses its peers: `07` `-blocksonly`, `11` U30 | never |
 | `prefill_compact` | bool | on (:130) | Permissions and relay | node | | adv |
 | `mempool_size_mb` | int | 300, in 10^6 weight units, not MiB (:89) | Mempool and policy | node | unit is weight (:89) | shown |
 | `mempool_expiry` | int h | hub default; min 1 (:128) | Mempool and policy | node | | shown |

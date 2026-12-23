@@ -158,6 +158,22 @@ fn no_effect(row: &OptionRow, value: &[u8]) -> Verdict {
     Verdict::Warning(text)
 }
 
+/// Core's own error for an option that it does not take on mainnet, before the node would have a say.
+fn mainnet_error(row: &OptionRow, args: &ArgsManager) -> Result<Option<Verdict>, ArgsError> {
+    let (step, text) = match row.name {
+        "-vbparams" if args.is_arg_set(row.name) => (
+            CoreStep::Mainnet,
+            "The -vbparams option may not be used on mainnet.",
+        ),
+        "-acceptnonstdtxn" if args.get_bool_arg_or(row.name, false)? => (
+            CoreStep::AcceptNonStdTxn,
+            "acceptnonstdtxn is not currently supported for main chain",
+        ),
+        _ => return Ok(None),
+    };
+    Ok(Some(Verdict::Invalid(step, text.as_bytes().to_vec())))
+}
+
 /// What one option leads to: nothing while it is unset or at Core's default, else its verdicts (a mapped
 /// row can give several conf lines, and a warning beside them). A mapping that is a function decides for
 /// itself, set or not.
@@ -182,6 +198,11 @@ pub fn evaluate_option(
             Ok(vec![refusal(row, b"", &reason)])
         });
     }
+    if chain == ChainType::Main
+        && let Some(error) = mainnet_error(row, args)?
+    {
+        return Ok(vec![error]);
+    }
     if let (Some(node_does), CoreDefault::Bool(default)) = (row.node_does, row.default) {
         // The node acts as `node_does` whatever is asked: only the other value, given explicitly, is
         // without effect.
@@ -190,11 +211,6 @@ pub fn evaluate_option(
             return Ok(Vec::new());
         }
         return Ok(vec![no_effect(row, &bool_text(value))]);
-    }
-    if row.name == "-vbparams" && chain == ChainType::Main && args.is_arg_set(row.name) {
-        // Core has its own error there (`core:src/init.cpp:1190-1192`), before the node would have a say.
-        let text = b"The -vbparams option may not be used on mainnet.";
-        return Ok(vec![Verdict::Invalid(CoreStep::Mainnet, text.to_vec())]);
     }
     let Some(value) = non_default(row, args)? else {
         return Ok(Vec::new());
@@ -290,6 +306,10 @@ pub(crate) fn defaults_not_applied(args: &ArgsManager) -> impl Iterator<Item = &
         (
             "-listenonion",
             "Bitcoin Core's default -listenonion=1 is not applied: rbitcoin-node makes an onion service when -listenonion=1 is given",
+        ),
+        (
+            "-acceptnonstdtxn",
+            "Bitcoin Core's default -acceptnonstdtxn=0 does not hold: rbitcoin-node takes and relays transactions that Bitcoin Core calls nonstandard",
         ),
     ]
     .into_iter()
