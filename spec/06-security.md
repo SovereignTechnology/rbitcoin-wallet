@@ -545,12 +545,14 @@ would otherwise fail.
     is there, the file that could not be made, or the `filesystem error` of a `stat` that failed; for a restore,
     `Backup file does not exist` for a `stat` that found nothing, and Core's `cannot copy file` error for an open
     that failed. A backup is made as before inside the process's own directories, by SQLite's backup API, and its
-    bytes then replace what the handed file holds, which is synced. Before that the disk is asked for the room
-    (`fallocate` with `FALLOC_FL_KEEP_SIZE`, where the filesystem has it), so that a full disk leaves an earlier
-    backup as it was. What SQLite would refuse of the destination is refused first with Core's warning: a file that
-    is not empty and does not begin with SQLite's header (`Unable to continue sqlite backup: file is not a
-    database`), and one another process holds SQLite's lock on (`database is locked`). WF-006 holds for the
-    descriptor: a file this process has open, under any name, or this wallet's journal is refused, and its
+    bytes then replace what the handed file holds, which is synced. Before that the disk is asked for the room, so
+    that a full disk leaves an earlier backup as it was: with `fallocate` and `FALLOC_FL_KEEP_SIZE`, or, where the
+    filesystem has none (exFAT, NFS 3), by what `fstatvfs` says is free and the blocks the file will give back. A
+    write that does not come to its end after that loses the earlier backup: another program took the room, the disk
+    failed, or the process was killed. What SQLite would refuse of the destination is refused first with Core's
+    warning: a file that is not empty and does not begin with SQLite's header (`Unable to continue sqlite backup:
+    file is not a database`), and one another process holds SQLite's lock on (`database is locked`). WF-006 holds
+    for the descriptor: a file this process has open, under any name, or this wallet's journal is refused, and its
     descriptor is never closed. A restore copies the handed file into the new wallet's folder, where the
     hostile-file checks (`05` WF-173) run before SQLite opens it; the folder made for a restore that fails is
     removed by the launcher, as Core removes it (`07` LA-205). A failed export's file goes as in Core

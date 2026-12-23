@@ -83,7 +83,7 @@ impl Wallet {
 
     /// What `restorewallet` does before the load.
     fn restore(&self, backup: &Path) -> Result<Restored, DatabaseError> {
-        restore_file(backup, &self.dir(), &self.rails)
+        restore_file(backup, &self.dir(), &self.rails, &settings(&self.lines))
     }
 
     /// The open is refused by this rule, and the directory and the sidecar are as they were before.
@@ -1071,7 +1071,8 @@ fn what_cannot_be_restored() {
     let dir = wallet.dir();
     let home = wallet.home.path();
     let failed = |backup: &Path, dir: &Path| {
-        let error = restore_file(backup, dir, &wallet.rails).expect_err("refused");
+        let settings = settings(&wallet.lines);
+        let error = restore_file(backup, dir, &wallet.rails, &settings).expect_err("refused");
         (error.status, error.text)
     };
     let unexpected = |text: String| {

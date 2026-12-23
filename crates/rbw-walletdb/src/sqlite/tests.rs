@@ -1168,6 +1168,32 @@ fn a_backup_that_finds_no_room() {
     assert!(!scratch.exists());
 }
 
+/// Where there is no `fallocate`, what is free for this user and what the earlier backup gives back is the room there is.
+#[test]
+fn the_room_on_a_disk() {
+    let dir = TempDir::new("room");
+    let real = rustix::fs::statvfs(dir.path()).expect("statvfs");
+    let disk = |size: u64, free: u64| StatVfs {
+        f_bsize: 1 << 20,
+        f_frsize: 4096,
+        f_blocks: size,
+        f_bfree: size,
+        f_bavail: free,
+        ..real
+    };
+    assert!(has_room(&disk(1000, 10), 0, 40_960));
+    assert!(!has_room(&disk(1000, 10), 0, 40_961));
+    assert!(has_room(&disk(1000, 10), 8, 45_056));
+    assert!(!has_room(&disk(1000, 10), 8, 45_057));
+    // A full disk has room for a backup that is not larger than the one before.
+    assert!(has_room(&disk(1000, 0), 8, 4096));
+    assert!(!has_room(&disk(1000, 0), 8, 4097));
+    assert!(!has_room(&disk(1000, 0), 0, 1));
+    // One that does not say how large it is.
+    assert!(has_room(&disk(0, 0), 0, 1 << 40));
+    assert!(has_room(&disk(1000, u64::MAX), u64::MAX, u64::MAX));
+}
+
 /// A copy is read and not written, has no journal, and is shown by the name of its wallet.
 #[test]
 fn copies_are_for_reading() {

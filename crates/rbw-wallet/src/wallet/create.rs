@@ -227,6 +227,14 @@ impl FileOptions {
         }
     }
 
+    pub(super) fn settings(&self, env: &Environment) -> Settings {
+        Settings {
+            network: self.network,
+            client_name: self.client_name.clone(),
+            log: env.log.clone(),
+        }
+    }
+
     /// `MakeWalletDatabase` (`core:src/wallet/wallet.cpp:2996-3005`).
     fn make_database(
         &self,
@@ -249,11 +257,7 @@ impl FileOptions {
             }
         };
         let rails = self.rails(&env.name);
-        let settings = Settings {
-            network: self.network,
-            client_name: self.client_name.clone(),
-            log: env.log.clone(),
-        };
+        let settings = self.settings(env);
         let options = DatabaseOptions {
             require_existing,
             require_create: !require_existing,

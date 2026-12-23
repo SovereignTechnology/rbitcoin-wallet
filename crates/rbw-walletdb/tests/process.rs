@@ -359,7 +359,8 @@ fn a_restored_wallet_of_another_process() {
     make(&wallet);
     let backup = dir.0.join("w.bak");
     std::fs::rename(wallet.join("wallet.dat"), &backup).unwrap();
-    let restored = restore_file(&backup, &wallet, &rails(&wallet, false)).unwrap();
+    let (rails, settings) = (rails(&wallet, false), settings(Log::none()));
+    let restored = restore_file(&backup, &wallet, &rails, &settings).unwrap();
     let second = Second::start("write", &wallet);
     let marked = std::fs::read(sidecar(&wallet)).unwrap();
     assert_eq!(open(&wallet).unwrap_err().text, LOCKED);

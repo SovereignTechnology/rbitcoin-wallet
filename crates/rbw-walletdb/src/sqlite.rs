@@ -22,7 +22,7 @@ use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::fs::{self, DirBuilder, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::{DirBuilderExt, FileExt};
+use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -32,7 +32,7 @@ use rusqlite::backup::{Backup, StepResult};
 use rusqlite::config::DbConfig;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, Statement};
-use rustix::fs::{FallocateFlags, Mode, OFlags};
+use rustix::fs::{FallocateFlags, Mode, OFlags, StatVfs};
 use rustix::io::Errno;
 
 use crate::dir::DATA_FILE;
@@ -306,8 +306,15 @@ pub(crate) fn try_create_directories(dir: &Path) -> Result<(), DatabaseError> {
     }
 }
 
+/// Whether `length` bytes fit on the disk once a file gives back its `blocks`, which are of 512 bytes. A filesystem that
+/// does not say how large it is does not say what is free either.
+fn has_room(disk: &StatVfs, blocks: u64, length: u64) -> bool {
+    let free = disk.f_bavail.saturating_mul(disk.f_frsize);
+    disk.f_blocks == 0 || length <= free.saturating_add(blocks.saturating_mul(512))
+}
+
 /// Finds out whether the disk has room for `length` bytes of `file`, whose contents and length stay as they are. A filesystem
-/// that cannot tell says nothing: then the write finds out.
+/// without `fallocate` (exFAT, NFS 3) is asked what is free. One that cannot tell says nothing: then the write finds out.
 fn check_room(file: &File, length: u64) -> io::Result<()> {
     let taken = loop {
         match rustix::fs::fallocate(file, FallocateFlags::KEEP_SIZE, 0, length) {
@@ -316,7 +323,14 @@ fn check_room(file: &File, length: u64) -> io::Result<()> {
         }
     };
     match taken {
-        Ok(()) | Err(Errno::OPNOTSUPP | Errno::NOSYS) => Ok(()),
+        Ok(()) => Ok(()),
+        Err(Errno::OPNOTSUPP | Errno::NOSYS) => {
+            let blocks = file.metadata()?.blocks();
+            match rustix::fs::fstatvfs(file) {
+                Ok(disk) if !has_room(&disk, blocks, length) => Err(Errno::NOSPC.into()),
+                _ => Ok(()),
+            }
+        }
         Err(error) => {
             // What there was of it is given back.
             let _ = file.metadata().and_then(|m| file.set_len(m.len()));
@@ -327,6 +341,9 @@ fn check_room(file: &File, length: u64) -> io::Result<()> {
 
 /// What `file` holds becomes the bytes of the file at `from`, written through. When there is no room for them it stays what it
 /// was: the backup from before is not lost to a full disk.
+///
+/// It is still lost when the write does not come to its end. The old bytes are given up first, and after that another program
+/// can take the room, the disk can fail and this process can be killed.
 fn replace_with(file: &mut File, from: &Path) -> io::Result<()> {
     let mut from = File::open(from)?;
     check_room(file, from.metadata()?.len())?;
