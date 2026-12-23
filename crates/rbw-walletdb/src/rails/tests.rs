@@ -1038,6 +1038,50 @@ fn what_is_restored_is_taken_away() {
     assert_eq!(fs::read(wallet.file()).expect("read"), b"another's");
 }
 
+/// Which copies were there before the restore cannot be told: it is refused. Should the wallet not load, all of them would be
+/// taken for copies that its load made, and be deleted.
+#[test]
+fn a_restore_that_cannot_list_the_copies() {
+    let (backup, wallet) = to_restore();
+    let dir = &wallet.rails.copies_dir;
+    private_dir(dir).expect("mkdir");
+    let before = dir.join("w-20260101T000000Z.sqlite");
+    fs::write(&before, b"").expect("write");
+    // A file is in the place of the directory, for as long as the restore takes.
+    let aside = wallet.home.path().join("aside");
+    fs::rename(dir, &aside).expect("rename");
+    fs::write(dir, b"").expect("write");
+    let restored = wallet.restore(&backup);
+    // Core's error for a directory that cannot be made comes before ours.
+    let under_a_file = backup.join("w");
+    let settings = settings(&wallet.lines);
+    let error = restore_file(&backup, &under_a_file, &wallet.rails, &settings).expect_err("a file");
+    assert!(
+        error
+            .text
+            .contains("cannot create directories: Not a directory"),
+        "{error}"
+    );
+    fs::remove_file(dir).expect("remove");
+    fs::rename(&aside, dir).expect("rename");
+
+    let restored = restored.map(|restored| restored.remove().expect("removed"));
+    assert_eq!(wallet.copies(), [before.as_path()]);
+    let error = restored.expect_err("refused");
+    assert_eq!(error.rail, Some(Rail::Copy));
+    assert_eq!(
+        error.text,
+        format!(
+            "The copies of the wallet in {} cannot be listed: Not a directory",
+            path_text(dir)
+        )
+    );
+    assert!(!wallet.dir().exists());
+    let restored = wallet.restore(&backup).expect("restored");
+    restored.remove().expect("removed");
+    assert_eq!(wallet.copies(), [before.as_path()]);
+}
+
 /// A hostile file is refused before SQLite has it.
 #[test]
 fn a_hostile_backup_is_not_opened() {
@@ -1294,6 +1338,52 @@ fn a_turn_waited_for_while_the_directory_goes() {
     assert!(!is_free());
     drop(second);
     assert!(is_free());
+}
+
+/// A turn changes nothing of directories that are as they should be. A full ZFS dataset refuses a `chmod` to the mode that is
+/// there too, and a restore that found no room needs its turn to take away what it has copied.
+#[test]
+fn a_turn_changes_nothing_of_the_directories() {
+    let wallet = Wallet::new();
+    let sidecar = wallet.sidecar();
+    let dirs = [&wallet.rails.state_dir, &sidecar.home];
+    let changed = || {
+        dirs.map(|dir| {
+            let metadata = fs::metadata(dir).expect("stat");
+            (metadata.ctime(), metadata.ctime_nsec())
+        })
+    };
+    let before = changed();
+    // Longer than a tick of the clock that these times are taken from.
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(sidecar.turn(Duration::ZERO).expect("turn").is_some());
+    assert_eq!(changed(), before);
+
+    // Those that others can enter are closed to them.
+    for dir in dirs {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    assert!(sidecar.turn(Duration::ZERO).expect("turn").is_some());
+    assert_eq!(dirs.map(|dir| mode(dir)), [0o700; 2]);
+}
+
+/// A child that is being started has a copy of every descriptor until it runs its program. The turn ends for the copy too, and
+/// the end of the copy is not the end of the turn that comes next.
+#[test]
+fn a_turn_ends_for_a_child_too() {
+    let wallet = Wallet::none();
+    let sidecar = wallet.sidecar();
+    let turn = || sidecar.turn(Duration::ZERO).expect("turn");
+    let first = turn().expect("free");
+    let of_the_child = first._home.try_clone().expect("a copy");
+    assert!(turn().is_none());
+    drop(first);
+    let second = turn();
+    assert!(second.is_some(), "the first one has ended");
+    drop(of_the_child);
+    assert!(turn().is_none(), "the second one has not");
+    drop(second);
+    assert!(turn().is_some());
 }
 
 #[test]
