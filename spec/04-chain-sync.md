@@ -439,6 +439,12 @@ A payment to the wallet submitted by someone else can only be found by looking a
   becomes inactive. Its conflicts and replacements are derived as Core derives them from its own records (`03b`).
   With `ESPLORA`, `/mempool/removed` supplies the reason and the replacing txid and MUST be preferred, because it
   distinguishes replacement from eviction and expiry.
+- **CS-059** What a block has settled is not taken back from the node's mempool. A transaction that is on its list, or
+  that it shows by name, changes nothing in the wallet while a block of the chain holds it, or holds a transaction of
+  the wallet that spends the same coin. Core's mempool has no such transaction. The node's can have one: it is cleaned of
+  what the blocks have only once the node has caught up (`rbitcoin:crates/rbitcoin-net/src/tx_relay.rs:6413-6425`), and
+  with `blocks_only` never (`rbitcoin:crates/rbitcoin-node/src/run.rs:2136-2138`), so it lists it until it expires.
+  Verified by: the unit test of `rbw-wallet` (`a_confirmed_payment_that_the_mempool_still_lists`).
 - **CS-056** The wallet rebroadcasts its own unconfirmed transactions on Core's schedule (`03b`). The node's
   mempool rules differ from Core's (it replaces by feerate without BIP125 signalling,
   `rbitcoin:docs/operator/operations.md:721-736`); the wallet applies Core's rules to what it creates and treats

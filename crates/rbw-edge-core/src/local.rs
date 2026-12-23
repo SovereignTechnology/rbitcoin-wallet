@@ -9,7 +9,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rbw_json::Value;
-use rbw_rpc_model::{Method, RpcError, RpcErrorCode, help_result};
+use rbw_rpc_model::{
+    DUMP_ALL_COMMAND_CONVERSIONS, Method, Owner, RpcError, RpcErrorCode, help_result,
+};
 
 use crate::log::Log;
 use crate::pool::lock;
@@ -134,6 +136,8 @@ pub(crate) struct LocalContext<'a> {
     pub(crate) openrpc: &'a OnceLock<Vec<u8>>,
     /// The process's log, whose categories `logging` reads and changes.
     pub(crate) log: &'a Log,
+    /// Whether there are wallet processes.
+    pub(crate) wallets: bool,
 }
 
 /// The recorded `getopenrpcinfo` of the 32.1 release binary, hidden methods and arguments left out
@@ -183,7 +187,13 @@ pub(crate) fn run(
         Local::Help => {
             let command = params.at(0);
             let command = (!command.is_null()).then(|| command.val_bytes());
-            done(help_result(command, served))
+            // The conversions are those of the whole command table, a method nobody here answers included: a
+            // client's own table has it (TR-073). The wallet's are left out with the wallet, as in Core.
+            let dump = command == Some(DUMP_ALL_COMMAND_CONVERSIONS.as_bytes());
+            let whole = |m: &Method| context.wallets || m.owner != Owner::Wallet;
+            done(help_result(command, |m| {
+                if dump { whole(m) } else { served(m) }
+            }))
         }
         // `core:src/rpc/server.cpp:170-179`. Core asks for the shutdown first, sleeps and answers;
         // the edge sleeps, answers and then tells the launcher (`rbw_ipc::Message::StopRequested`).
@@ -269,6 +279,7 @@ mod tests {
             active,
             openrpc: &OPENRPC,
             log,
+            wallets: false,
         }
     }
 
@@ -419,7 +430,27 @@ mod tests {
         assert!(!listing.contains("== Wallet =="));
         assert!(listing.contains("\n== Control ==\n"));
         assert_eq!(help("[null]", no_wallet).get_str().unwrap(), listing);
-        assert!(help(r#"["dump_all_command_conversions"]"#, all).is_array());
+        // The dump is not the listing: it has every method, but none of a wallet that is not there.
+        let dumped = |wallets: bool| -> Vec<String> {
+            let params = Value::read(r#"["dump_all_command_conversions"]"#).unwrap();
+            let context = LocalContext {
+                wallets,
+                ..context(&active)
+            };
+            let json = text(run(Local::Help, &params, &context, |_| false));
+            let rows = Value::read(json).unwrap();
+            let name = |row: &Value| row.at(0).get_str().unwrap().to_owned();
+            rows.values().iter().map(name).collect()
+        };
+        let (without, with) = (dumped(false), dumped(true));
+        assert!(with.len() > without.len());
+        for absent in ["dumptxoutset", "setban"] {
+            let method = rbw_rpc_model::method(absent).unwrap();
+            assert_eq!(method.owner, Owner::NodeAbsent, "{absent}");
+            assert!(without.iter().any(|name| name == absent), "{absent}");
+        }
+        assert!(with.iter().any(|name| name == "getbalance"));
+        assert!(!without.iter().any(|name| name == "getbalance"));
     }
 
     /// TR-075 and `core:test/functional/rpc_openrpc.py:27-41`: the document's three members, the

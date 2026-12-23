@@ -307,7 +307,8 @@ of 157 and Core's client conversion table; not yet against a running binary).
 - Open for S12, from M1 on: `rpc_help.py`, once the test configuration says a wallet is compiled in, wants
   the non-string rows of `help dump_all_command_conversions` to equal Core's client table, which includes
   methods the node lacks (`dumptxoutset`). Either that dump is not filtered like the `help` listing, or the test
-  stays expected-fail; `dump_arg_map(served)` takes the predicate either way.
+  stays expected-fail; `dump_arg_map(served)` takes the predicate either way. (Decided 2026-12-23: not filtered, but
+  for the wallet's methods where there is no wallet; TR-073.)
 - The first probe run masked its help recordings (40 of 176 texts); the generator restored those runs from
   Core's source. The oracle job of 2026-11-30 recorded them unmasked (`conformance/harness/record_core_rpc.py`)
   and they replaced the probe's files: the generator now restores nothing and wrote the same help texts, so
