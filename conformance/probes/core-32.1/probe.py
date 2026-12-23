@@ -870,7 +870,19 @@ KEYSHAPED = re.compile(r"[tx]p(ub|rv)[1-9A-HJ-NP-Za-km-z]{20,}|\b(bcrt|tb|bc)1[0
                        r"|\b[KLc5][1-9A-HJ-NP-Za-km-z]{50,51}\b")
 
 
+def status():
+    """The exit status: a probe that failed is not a clean pin refresh."""
+    return 1 if R["errors"] else 0
+
+
 def emit():
+    missing = []
+    if not HELP.get("listing") or not HELP.get("help"):
+        missing.append("help.json")
+    if OPENRPC is None:
+        missing.append("openrpc.json")
+    if missing:
+        raise SystemExit("refusing to emit: missing " + ", ".join(missing))
     for name, obj in (("results.json", R), ("help.json", HELP), ("openrpc.json", OPENRPC)):
         hits = len(KEYSHAPED.findall(json.dumps(obj, default=lambda o: sorted(o))))
         log(f"key-shaped strings in {name}: {hits}")
@@ -942,7 +954,7 @@ def main():
     probe("datadir", p_datadir)
     log("errors: " + (", ".join(sorted(R["errors"])) or "none"))
     emit()
-    return 0
+    return status()
 
 
 if __name__ == "__main__":
