@@ -336,18 +336,20 @@ fn assumevalid(ctx: &Ctx<'_>) -> Out {
 }
 
 /// `-maxmempool` (section 3.2): `mempool_size_mb`, the same number
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:2037-2047`). Core's floor comes first: 40 times the cluster
-/// size limit (`core:src/node/mempool_args.cpp:47-53`, `core:src/txmempool.cpp:166-173`). `0` is refused:
-/// the node's key must be at least 1.
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:2037-2047`). Core's floor comes first, for its default of 300 too:
+/// 40 times the cluster size limit (`core:src/node/mempool_args.cpp:47-53`, `core:src/txmempool.cpp:166-173`). `0` is
+/// refused: the node's key must be at least 1.
 fn maxmempool(ctx: &Ctx<'_>) -> Out {
-    let Some(megabytes) = ctx.args.get_int_arg("-maxmempool")? else {
-        return Ok(Vec::new());
-    };
+    let given = ctx.args.get_int_arg("-maxmempool")?;
+    let megabytes = given.unwrap_or(300);
     let value = shown(ctx)?;
     let cluster_kvb = ctx.args.get_int_arg_or("-limitclustersize", 101)?;
     let bytes = megabytes.checked_mul(1_000_000);
     let floor = cluster_kvb.checked_mul(40_000);
     let (Some(bytes), Some(floor)) = (bytes, floor) else {
+        if given.is_none() {
+            return Ok(Vec::new()); // -limitclustersize refuses such a number itself.
+        }
         return Err(refuse("-maxmempool", &value, "the number is out of range"));
     };
     if bytes < 0 || (bytes > 0 && bytes < floor) {
