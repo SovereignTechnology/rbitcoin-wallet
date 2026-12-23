@@ -61,6 +61,9 @@ ci)
     # The M1-faults lab's proxy against a stand-in node (spec/09 CF-061): a few seconds, no Core tree.
     step "fault proxy"
     python3 conformance/harness/fault_proxy_test.py
+    # The oracle helpers: differing_paths types, the probe's status/emit, the node oracle's missing-node check.
+    step "oracle tools"
+    python3 conformance/harness/oracle_tools_test.py
     ;;
 quick)
     [[ $# -gt 0 ]] || { echo "usage: tools/check.sh quick <crate>..." >&2; exit 2; }

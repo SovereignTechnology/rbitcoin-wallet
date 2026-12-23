@@ -1,7 +1,10 @@
 //! The filter and the rights, checked without applying them: what applies them is in `tests/wallet_policy.rs` and
 //! `tests/confine.rs`.
 
-use libc::{BPF_ABS, BPF_JEQ, BPF_JGE, BPF_JMP, BPF_K, BPF_LD, BPF_RET, BPF_W, sock_filter};
+use libc::{
+    BPF_ABS, BPF_ALU, BPF_AND, BPF_JEQ, BPF_JGE, BPF_JMP, BPF_K, BPF_LD, BPF_RET, BPF_W,
+    sock_filter,
+};
 
 use super::*;
 
@@ -35,6 +38,9 @@ fn verdict(program: &[sock_filter], data: Data) -> u32 {
             pc += 1 + if accumulator == statement.k { jt } else { jf };
         } else if code == BPF_JMP | BPF_JGE | BPF_K {
             pc += 1 + if accumulator >= statement.k { jt } else { jf };
+        } else if code == BPF_ALU | BPF_AND | BPF_K {
+            accumulator &= statement.k;
+            pc += 1;
         } else if code == BPF_RET | BPF_K {
             return statement.k;
         } else {
@@ -80,7 +86,6 @@ fn every_denied_call_is_denied_and_others_pass() {
         libc::SYS_close,
         libc::SYS_futex,
         libc::SYS_clone,
-        libc::SYS_clone3,
         libc::SYS_mmap,
         libc::SYS_getrandom,
         libc::SYS_recvmsg,
@@ -233,6 +238,67 @@ fn another_architecture_or_an_x32_call_kills() {
                 libc::SECCOMP_RET_KILL_PROCESS
             );
         }
+    }
+}
+
+/// Namespace flags on `clone` are refused; threads and a plain clone pass; `clone3` is ENOSYS so libc falls back.
+#[test]
+fn clone_makes_no_namespace_and_clone3_falls_back() {
+    if AUDIT_ARCH.is_none() {
+        return;
+    }
+    let namespaces = [
+        libc::CLONE_NEWTIME,
+        libc::CLONE_NEWNS,
+        libc::CLONE_NEWCGROUP,
+        libc::CLONE_NEWUTS,
+        libc::CLONE_NEWIPC,
+        libc::CLONE_NEWUSER,
+        libc::CLONE_NEWPID,
+        libc::CLONE_NEWNET,
+    ];
+    for calls in [WALLET_DENIED, EDGE_DENIED, CHAIN_DENIED, UTIL_DENIED] {
+        let program = filter(calls, OWN).expect("a filter");
+        for flag in namespaces {
+            let flags = u64::try_from(flag).expect("a flag");
+            assert_eq!(
+                verdict(&program, data(libc::SYS_clone, [flags, 0])),
+                EPERM,
+                "{flag:#x}"
+            );
+            // Together with a thread's flags.
+            assert_eq!(
+                verdict(
+                    &program,
+                    data(
+                        libc::SYS_clone,
+                        [flags | u64::from(libc::CLONE_THREAD as u32), 0]
+                    )
+                ),
+                EPERM,
+                "{flag:#x}"
+            );
+        }
+        for flags in [
+            libc::CLONE_THREAD as u64
+                | libc::CLONE_VM as u64
+                | libc::CLONE_FS as u64
+                | libc::CLONE_FILES as u64
+                | libc::CLONE_SIGHAND as u64
+                | libc::CLONE_SYSVSEM as u64,
+            (libc::SIGCHLD as u64) | (libc::CLONE_VM as u64),
+            0,
+        ] {
+            assert_eq!(
+                verdict(&program, data(libc::SYS_clone, [flags, 0])),
+                libc::SECCOMP_RET_ALLOW,
+                "{flags:#x}"
+            );
+        }
+        assert_eq!(
+            verdict(&program, data(libc::SYS_clone3, [1, 2])),
+            libc::SECCOMP_RET_ERRNO | libc::ENOSYS as u32
+        );
     }
 }
 

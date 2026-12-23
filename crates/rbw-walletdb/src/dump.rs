@@ -213,6 +213,21 @@ fn parse_hex(text: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
     try_parse_hex(text).map(Zeroizing::new)
 }
 
+/// Reads a dump file, reserving its declared size without trusting it: a sparse or lying `metadata.len()` fails as an
+/// error, not an abort.
+fn read_dump(file: &mut File, len: u64) -> io::Result<Zeroizing<Vec<u8>>> {
+    let len = usize::try_from(len).unwrap_or(usize::MAX);
+    let mut contents = Zeroizing::new(Vec::new());
+    contents.try_reserve_exact(len).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::OutOfMemory,
+            "the dump file is too large to hold in memory",
+        )
+    })?;
+    file.read_to_end(&mut contents)?;
+    Ok(contents)
+}
+
 /// `CreateFromDump` (`core:src/wallet/dump.cpp:122-291`): a new wallet with the records of a dump. `wallet_path` is what
 /// [`crate::dir::get_wallet_path`] answers for `name`. Nothing is loaded; a first load of it audits it, as any wallet
 /// we did not write (WF-170).
@@ -240,18 +255,16 @@ pub fn create_from_dump(
             path_text(&path)
         )));
     }
-    let contents = match read_plain(&path, |file, metadata| {
-        let len = usize::try_from(metadata.len()).unwrap_or(0);
-        let mut contents = Zeroizing::new(Vec::with_capacity(len.saturating_add(1)));
-        file.read_to_end(&mut contents)?;
-        Ok(contents)
-    }) {
+    let contents = match read_plain(&path, |file, metadata| read_dump(file, metadata.len())) {
         Ok(contents) => contents,
         Err(PlainError::OpenHere) => {
             return Err(error(format!(
                 "Dump file {} is a wallet that is loaded.",
                 path_text(&path)
             )));
+        }
+        Err(PlainError::Io(err)) if err.kind() == io::ErrorKind::OutOfMemory => {
+            return Err(error("Error: Dump file is too large"));
         }
         // A stream that cannot be read gives nothing.
         Err(PlainError::NotRegular | PlainError::Io(_)) => Zeroizing::new(Vec::new()),

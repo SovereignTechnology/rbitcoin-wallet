@@ -75,7 +75,9 @@ def differing_paths(a, b, path="$"):
         for i, (x, y) in enumerate(zip(a, b)):
             out += differing_paths(x, y, f"{path}[{i}]")
         return out
-    if type(a) is not type(b) and not (isinstance(a, (int, Decimal)) and isinstance(b, (int, Decimal))):
+    numeric = (isinstance(a, (int, Decimal)) and isinstance(b, (int, Decimal))
+               and not isinstance(a, bool) and not isinstance(b, bool))
+    if type(a) is not type(b) and not numeric:
         return [f"{path} (type {type(a).__name__} vs {type(b).__name__})"]
     return [] if a == b else [path]
 

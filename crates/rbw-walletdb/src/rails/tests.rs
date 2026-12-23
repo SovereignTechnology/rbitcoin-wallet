@@ -540,6 +540,57 @@ fn open_twice() {
     open.close().expect("close");
 }
 
+/// An open and a close wait for the sidecar lock, so two processes cannot clobber each other's marker.
+#[test]
+fn opens_and_closes_take_turns_on_the_sidecar() {
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
+
+    let wallet = Wallet::new();
+    let held = wallet.sidecar().lock().expect("lock");
+    let dir = wallet.dir();
+    let rails = wallet.rails.clone();
+    let lines = wallet.lines.clone();
+    let (tx, rx) = mpsc::channel();
+    let opener = thread::spawn(move || {
+        tx.send(()).expect("ready");
+        make_database(
+            &dir,
+            &DatabaseOptions::default(),
+            &rails,
+            settings(&lines),
+            None,
+        )
+        .map(|open| open.close())
+    });
+    rx.recv().expect("ready");
+    thread::sleep(Duration::from_millis(50));
+    assert!(!opener.is_finished(), "the open waits for the sidecar lock");
+    drop(held);
+    opener
+        .join()
+        .expect("thread")
+        .expect("open")
+        .expect("close");
+
+    let open_wallet = wallet.audited().expect("open");
+    let held = wallet.sidecar().lock().expect("lock");
+    let (tx, rx) = mpsc::channel();
+    let closer = thread::spawn(move || {
+        tx.send(()).expect("ready");
+        open_wallet.close()
+    });
+    rx.recv().expect("ready");
+    thread::sleep(Duration::from_millis(50));
+    assert!(
+        !closer.is_finished(),
+        "the close waits for the sidecar lock"
+    );
+    drop(held);
+    closer.join().expect("thread").expect("close");
+}
+
 /// WF-024 beyond the header: SQLite would read a `-wal` beside a file in rollback mode.
 #[test]
 fn a_wal_file() {

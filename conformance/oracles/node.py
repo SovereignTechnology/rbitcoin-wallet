@@ -8,7 +8,8 @@ what the pinned release was seen to do. So the script says when a new pin of the
 nothing of Core's in the answers; Core (node 1 of the test) is only a peer that has blocks.
 
 Run by conformance/harness/run_oracle.py with Core's framework on the path, never on a workstation. Where there is no
-`rbitcoin-node` beside the program (a run with Core on both sides) it asks nothing.
+`rbitcoin-node` beside the program it fails, unless the run is explicitly the control (Core on both sides:
+`RBW_CORE_BOTH_SIDES=1`, which run_oracle.py sets when `--bindir` is the Core release), where it asks nothing.
 """
 import http.client
 import ipaddress
@@ -478,7 +479,11 @@ class NodeTest(WalletFilesTest):
     def run_test(self):
         self.binary = Path(self.nodes[0].binaries.node_argv()[0]).parent / "rbitcoin-node"
         if not self.binary.is_file():
-            self.log.info("NOTE node: there is no rbitcoin-node beside the program")
+            if os.environ.get("RBW_CORE_BOTH_SIDES") == "1":
+                self.log.info("NOTE node: Core on both sides, there is no rbitcoin-node beside the program")
+                return
+            self.check("node binary present", [f"missing rbitcoin-node beside the program: {self.binary}"])
+            assert not self.failures, f"checks that found a difference: {self.failures}"
             return
         self.question("node-version-line", self.version_line)
         self.question("node-health-port0", self.health_port)
