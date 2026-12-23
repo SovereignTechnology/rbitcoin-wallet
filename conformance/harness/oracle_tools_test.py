@@ -9,6 +9,8 @@
   the launcher, a confined one too. A run that never read the command line of one of our programs fails;
 - the end of a probe run (conformance/probes/core-32.1/probe.py): one with a probe that failed, or without the help texts
   or the OpenRPC document, is no complete refresh of the pin. Its exit status says so, and what there is comes out still;
+- the end of a record of Core's RPC help (conformance/harness/record_core_rpc.py): the same when Core gives no conversion
+  table;
 - the end of the baseline run (conformance/harness/baseline.sh): one that did not record a text of Core's ends with 1,
   after the rest is done.
 
@@ -19,6 +21,7 @@ Runs ONLY inside a throwaway VM (kata-run), as every test of this repository. St
 
 import base64
 import contextlib
+import gzip
 import importlib.util
 import io
 import json
@@ -240,6 +243,37 @@ class ProbeRun(unittest.TestCase):
         self.probe.OPENRPC = None
         status, results = self.finish()
         self.assertEqual((status, sorted(results["errors"])), (1, ["help.json", "openrpc.json"]))
+
+
+class RpcRecord(unittest.TestCase):
+    def record(self, **reply):
+        """The exit status, and the conversion table as it came out, when Core answers the request for the table so."""
+        recorder, out = load("harness/record_core_rpc.py"), io.StringIO()
+
+        def raw(_, method, params):
+            if params == ["dump_all_command_conversions"]:
+                return 500 if "error" in reply else 200, json.dumps(reply)
+            result = {"methods": []} if method == "getopenrpcinfo" else "== Control ==\nuptime"
+            return 200, json.dumps({"result": result})
+
+        argv = ["record_core_rpc.py", "--bindir", "bin", "--emit"]
+        with mock.patch.object(recorder.subprocess, "Popen") as popen, mock.patch.object(recorder.Node, "raw", raw), \
+                mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(out):
+            popen.return_value.poll.return_value = None
+            status = recorder.main()
+        lines = out.getvalue().splitlines()
+        blob = lines[lines.index(recorder.BEGIN) + 1:lines.index(recorder.END)]
+        files = json.loads(gzip.decompress(base64.b64decode("".join(blob))))
+        self.assertEqual(json.loads(files["rpc-help.json"])["categories"]["Control"], ["uptime"])
+        return status, json.loads(files["rpc-help-conversions.json"])
+
+    def test_a_table_that_core_does_not_give(self):
+        table = [["getblockhash", 0, "height", False]]
+        self.assertEqual(self.record(result=table), (0, table))
+        self.assertEqual(self.record(error={"code": -1}), (1, {"error": "help: HTTP 500, error code -1"}))
+        # What `help` says of a command it does not know is a result.
+        unknown = "help: unknown command: dump_all_command_conversions"
+        self.assertEqual(self.record(result=unknown), (1, unknown))
 
 
 class Baseline(unittest.TestCase):
