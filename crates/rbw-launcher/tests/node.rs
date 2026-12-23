@@ -1805,7 +1805,8 @@ fn every_mapping_reaches_the_node_under_a_key_it_knows() {
     let sandbox = Sandbox::new("every-key");
     let net = sandbox.net();
     fs::create_dir_all(&net).unwrap();
-    fs::write(net.join("ip_asn.dat"), b"not read by the launcher").unwrap();
+    // The smallest map: every address is of one autonomous system.
+    fs::write(net.join("ip_asn.dat"), [0, 0, 0]).unwrap();
     let (p2p, tor, white, peer) = (free_port(), free_port(), free_port(), free_port());
     let args = [
         "-assumevalid=0".to_owned(),
@@ -1847,8 +1848,8 @@ fn every_mapping_reaches_the_node_under_a_key_it_knows() {
     // The fake node knows the 117 keys of the pinned release and no other: it is up, so it knew them all.
     launcher.wait_up();
     // In the table's order. What Core sets for the user is there too (LA-026): -connect turns the DNS
-    // seeds off, and -bind keeps the node listening
-    // although -connect and -proxy are set (core:src/init.cpp:798-849).
+    // seeds off, and -bind keeps the node listening although -connect and -proxy are set
+    // (core:src/init.cpp:798-849). The first listener is the launcher's, for the I2P router.
     assert_eq!(
         mapped_lines(&net),
         [
@@ -1858,6 +1859,7 @@ fn every_mapping_reaches_the_node_under_a_key_it_knows() {
             "prune_seqsigwit=1".to_owned(),
             "block_filter_index=1".to_owned(),
             format!("asmap={}", net.join("ip_asn.dat").display()),
+            "listen=127.0.0.1:0".to_owned(),
             format!("listen=127.0.0.1:{p2p}"),
             format!("listen=127.0.0.1:{tor}=onion"),
             format!("connect=127.0.0.1:{peer}"),
@@ -1865,6 +1867,7 @@ fn every_mapping_reaches_the_node_under_a_key_it_knows() {
             format!("external_ip=1.2.3.4:{p2p}"),
             "listen_onion=1".to_owned(),
             "max_inbound=29".to_owned(),
+            "max_outbound=8".to_owned(),
             "onion=127.0.0.1:9050".to_owned(),
             "i2p_sam=127.0.0.1:7656".to_owned(),
             "i2p_accept_incoming=1".to_owned(),
@@ -1874,7 +1877,7 @@ fn every_mapping_reaches_the_node_under_a_key_it_knows() {
             "proxy=127.0.0.1:9150".to_owned(),
             "peer_timeout=30".to_owned(),
             "tor_control=127.0.0.1:9151".to_owned(),
-            format!("net_permission_bind=noban@127.0.0.1:{white}"),
+            format!("net_permission_bind=v1,noban@127.0.0.1:{white}"),
             "net_permission=noban,in,out@127.0.0.1/32".to_owned(),
             "test=bip94".to_owned(),
             "limit_cluster_count=10".to_owned(),
@@ -2152,6 +2155,7 @@ fn options_that_act_together_give_the_conf_core_would_act_on() {
         [
             format!("listen=127.0.0.1:{p2p}"),
             "max_inbound=29".to_owned(),
+            "max_outbound=8".to_owned(),
             "ua_comment=a".to_owned(),
             "ua_comment=b c".to_owned(),
         ]
@@ -2195,6 +2199,8 @@ fn the_default_listeners_are_cores_and_a_busy_p2p_port_fails_the_start() {
         Some(format!("listen=127.0.0.1:{}=onion", port + 1)),
         "{lines:?}"
     );
+    // Core's default -discover=1.
+    assert_eq!(lines.remove(0), "discover_from_peers=1");
     let log = launcher.log();
     let left_out =
         log.matches("No separate listener on ").count() + log.matches("Not listening on ").count();

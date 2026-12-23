@@ -3403,6 +3403,7 @@ fn the_frameworks_default_start_is_served_but_for_connect_0_in_the_product() {
             "no_discover=1".to_owned(),
             "no_seeds=1".to_owned(),
             "max_inbound=65".to_owned(),
+            "max_outbound=8".to_owned(),
             "peer_timeout=999999999".to_owned(),
             format!("ua_comment=testnode{n}"),
         ]);

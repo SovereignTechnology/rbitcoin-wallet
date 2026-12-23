@@ -4,7 +4,8 @@
 //! One table per group of options. A case is a command line, the option whose verdicts are looked at, and
 //! what they are: `key=value` for a line of the node's conf file, `Error: ` and Core's own text for a
 //! value Core rejects, `Refused: ` and the reason for what the node cannot do, `Warning: ` for a warning
-//! of Core's and `[warning] ` for one of ours. The chain is main unless the command line says otherwise.
+//! of Core's, `[warning] ` for one of ours and `[note] ` for a line of ours that warns of nothing. The chain is main
+//! unless the command line says otherwise.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -44,6 +45,7 @@ fn show(finding: &Finding) -> Option<String> {
         }
         Verdict::CoreWarning(_, warning) => format!("Warning: {}", text(warning)),
         Verdict::Warning(warning) => format!("[warning] {}", text(warning)),
+        Verdict::Note(note) => format!("[note] {}", text(note)),
         Verdict::Emulated(_) => return None,
     })
 }
@@ -95,8 +97,32 @@ fn check_stops(cases: &[(&[&str], &str)]) {
 }
 
 const NONE: &[&str] = &[];
-/// What `-discover=0` is for the node.
+/// What `-discover=0` is for the node, and `-discover=1` where the node can do what it can of it.
 const OFF: &[&str] = &["no_discover=1"];
+const ASKS: &[&str] = &["discover_from_peers=1"];
+
+/// What the product finds for the options that decide who can reach the node, in the table's order.
+fn listeners(argv: &[&str]) -> Vec<String> {
+    let (args, chain, _) = interacted(argv, "");
+    let found = evaluate(&args, chain).unwrap();
+    let theirs = ["-bind", "-listen", "-i2pacceptincoming", "-whitebind"];
+    found
+        .iter()
+        .filter(|finding| theirs.contains(&finding.option.name))
+        .filter_map(show)
+        .collect()
+}
+
+/// The listener that the launcher adds, with the line that says why.
+fn own(reason: &str) -> [String; 2] {
+    [
+        "listen=127.0.0.1:0".to_owned(),
+        format!(
+            "[note] The node also listens on 127.0.0.1, at a port that the system picks, {reason}."
+        ),
+    ]
+}
+const FOR_FORWARDERS: &str = "for the peers that the I2P router or Tor brings";
 
 // ------------------------------------------------------------------------------------------ section 3.2
 
@@ -286,23 +312,44 @@ fn blockfilterindex_and_peerblockfilters_follow_cores_checks() {
 }
 
 #[test]
-fn asmap_is_a_file_that_exists() {
-    // spec/07 section 3.3; core:src/init.cpp:1662-1675.
-    let own = std::env::current_exe().unwrap();
-    let own = own.to_str().unwrap();
+fn asmap_is_a_file_that_holds_a_map() {
+    // spec/07 section 3.3; core:src/init.cpp:1662-1682; core:test/functional/feature_asmap.py:112-126.
+    let dir = std::env::temp_dir().join(format!("rbw-mappings-asmap-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("a \"map\".dat");
+    let shown = file.to_str().unwrap().replace('"', "\\\"");
+    let asked = format!("-asmap={}", file.to_str().unwrap());
+    // One RETURN: every address is of the same autonomous system.
+    std::fs::write(&file, [0, 0, 0]).unwrap();
     assert_eq!(
-        of(&[&format!("-asmap={own}")], "-asmap"),
-        [format!("asmap={own}")]
+        of(&[&asked], "-asmap"),
+        [format!("asmap={}", file.to_str().unwrap())]
+    );
+    for bad in [&b""[..], b"not a map", &[0, 0, 0, 0]] {
+        std::fs::write(&file, bad).unwrap();
+        assert_eq!(
+            of(&[&asked], "-asmap"),
+            [format!("Error: Could not parse asmap file \"{shown}\"")],
+            "{bad:?}"
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(
+        of(&[&asked], "-asmap"),
+        [format!("Error: Could not find asmap file \"{shown}\"")]
+    );
+    // A folder is there, and is no map.
+    let folder = std::env::temp_dir();
+    let folder = folder.to_str().unwrap().trim_end_matches('/');
+    assert_eq!(
+        of(&[&format!("-asmap={folder}")], "-asmap"),
+        [format!("Error: Could not parse asmap file \"{folder}\"")]
     );
     check(
         "-asmap",
         &[
             (&[], NONE),
             (&["-noasmap"], NONE),
-            (
-                &["-asmap=/nonexistent/s22 \"asmap\".dat"],
-                &["Error: Could not find asmap file \"/nonexistent/s22 \\\"asmap\\\".dat\""],
-            ),
             (
                 &["-asmap"],
                 &[
@@ -518,30 +565,33 @@ fn bind_gives_the_nodes_listen_lines() {
 #[test]
 fn whitebind_and_whitelist_carry_cores_permissions() {
     // spec/07 section 3.3; core:src/net_permissions.cpp:26-146; core:src/init.cpp:1309.
+    let idle = |value: &str| {
+        format!(
+            "[warning] {value}: the permissions mempool and bloomfilter have no effect: the node ends the connection to any peer that asks for its mempool or sends it a bloom filter (BIP 35, BIP 37)"
+        )
+    };
+    let (idle_bind, idle_list) = (
+        idle("-whitebind=relay,bloom@10.0.0.5:8555"),
+        idle("-whitelist=mempool@fd00::/ffff:ffff::"),
+    );
     check(
         "-whitebind",
         &[
             (&[], NONE),
             (
                 &["-whitebind=noban@127.0.0.1:8555"],
-                &["net_permission_bind=noban@127.0.0.1:8555"],
+                &["net_permission_bind=v1,noban@127.0.0.1:8555"],
             ),
             (
-                &["-whitebind=127.0.0.1:8555"],
-                &["net_permission_bind=127.0.0.1:8555"],
-            ),
-            (
+                &["-whitebind=relay,bloom@10.0.0.5:8555"],
                 &[
-                    "-whitebind=noban,relay@[::1]:8555",
-                    "-whitebind=@0.0.0.0:8556",
-                ],
-                &[
-                    "net_permission_bind=noban,relay@[::1]:8555",
-                    "net_permission_bind=@0.0.0.0:8556",
+                    "net_permission_bind=v1,relay,bloom@10.0.0.5:8555",
+                    &idle_bind,
                 ],
             ),
         ],
     );
+    let out = "[warning] -whitelist=noban,in,out@127.0.0.1: the node gives these permissions to every peer of the network that it connects to, where Bitcoin Core gives them only to those that -connect, -addnode or the addnode RPC names";
     check(
         "-whitelist",
         &[
@@ -549,7 +599,7 @@ fn whitebind_and_whitelist_carry_cores_permissions() {
             // core:test/functional/test_framework/test_framework.py:452
             (
                 &["-whitelist=noban,in,out@127.0.0.1"],
-                &["net_permission=noban,in,out@127.0.0.1/32"],
+                &["net_permission=noban,in,out@127.0.0.1/32", out],
             ),
             (&["-whitelist=127.0.0.1"], &["net_permission=127.0.0.1/32"]),
             (
@@ -563,7 +613,7 @@ fn whitebind_and_whitelist_carry_cores_permissions() {
             ),
             (
                 &["-whitelist=mempool@fd00::/ffff:ffff::"],
-                &["net_permission=mempool@fd00::/32"],
+                &["net_permission=mempool@fd00::/32", &idle_list],
             ),
             (
                 &["-whitelist=1.2.3.0/255.0.255.0"],
@@ -621,6 +671,287 @@ fn whitebind_and_whitelist_carry_cores_permissions() {
     ]);
 }
 
+/// A listener of Core's takes v1 connections and those of v2, one of the node's v2 alone, unless it is a `-whitebind`
+/// with the node's own permission `v1` (`rbitcoin:crates/rbitcoin-net/src/v1.rs:210-238`), which it takes on a loopback
+/// or private address, at another port than its first plain listener and its `=onion` one
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:967-1006`).
+#[test]
+fn a_whitebind_takes_v1_connections_where_the_node_lets_it() {
+    let own = own("because the node needs one beside those of -whitebind that take v1 connections");
+    let [own_line, own_note] = &own;
+    let only_v2 = |value: &str| {
+        format!(
+            "[warning] {value}: this listener takes v2 connections only (BIP 324), so a program that knows only v1 cannot use it; on a loopback or private address, at a port that no -bind has, it takes both"
+        )
+    };
+    const ONION: &str = "listen=127.0.0.1:8334=onion";
+    let cases: [(&[&str], Vec<&str>); 13] = [
+        // The bare form names its permissions, as the node would give them (core:src/net.cpp:586-592).
+        (
+            &["-whitebind=127.0.0.1:8555"],
+            vec![
+                own_line,
+                own_note,
+                ONION,
+                "net_permission_bind=v1,noban,mempool,relay@127.0.0.1:8555",
+            ],
+        ),
+        (
+            &[
+                "-whitebind=127.0.0.1:8555",
+                "-whitelistrelay=0",
+                "-whitelistforcerelay=1",
+            ],
+            vec![
+                own_line,
+                own_note,
+                ONION,
+                "net_permission_bind=v1,noban,mempool,forcerelay@127.0.0.1:8555",
+            ],
+        ),
+        // One that names none has none.
+        (
+            &["-bind=1.2.3.4", "-whitebind=@127.0.0.1:8555"],
+            vec![
+                "listen=1.2.3.4:8333",
+                "net_permission_bind=v1,@127.0.0.1:8555",
+            ],
+        ),
+        (
+            &["-bind=127.0.0.1", "-whitebind=noban@192.168.1.5:8555"],
+            vec![
+                "listen=127.0.0.1:8333",
+                "net_permission_bind=v1,noban@192.168.1.5:8555",
+            ],
+        ),
+        (
+            &[
+                "-bind=127.0.0.1",
+                "-whitebind=noban@100.64.0.5:8555",
+                "-whitebind=noban@[fd00::5]:8555",
+                "-whitebind=noban@[::1]:8555",
+            ],
+            vec![
+                "listen=127.0.0.1:8333",
+                "net_permission_bind=v1,noban@100.64.0.5:8555",
+                "net_permission_bind=v1,noban@[fd00::5]:8555",
+                "net_permission_bind=v1,noban@[::1]:8555",
+            ],
+        ),
+        // The port of another -bind than the first is no obstacle.
+        (
+            &[
+                "-bind=127.0.0.1",
+                "-bind=127.0.0.1:8555",
+                "-whitebind=noban@127.0.0.2:8555",
+            ],
+            vec![
+                "listen=127.0.0.1:8333",
+                "listen=127.0.0.1:8555",
+                "net_permission_bind=v1,noban@127.0.0.2:8555",
+            ],
+        ),
+        (
+            &["-bind=127.0.0.1", "-whitebind=noban@127.0.0.2:8333"],
+            vec![
+                "listen=127.0.0.1:8333",
+                "net_permission_bind=noban@127.0.0.2:8333",
+                "V2:-whitebind=noban@127.0.0.2:8333",
+            ],
+        ),
+        (
+            &["-whitebind=noban@127.0.0.2:8334", "-whitebind=1.2.3.4:8555"],
+            vec![
+                ONION,
+                "net_permission_bind=noban@127.0.0.2:8334",
+                "V2:-whitebind=noban@127.0.0.2:8334",
+                "net_permission_bind=1.2.3.4:8555",
+                "V2:-whitebind=1.2.3.4:8555",
+            ],
+        ),
+        // A public address, and one of every interface: no v1 there, and then it is the node's first listener.
+        (
+            &[
+                "-whitebind=noban,relay@[::1]:8555",
+                "-whitebind=@0.0.0.0:8556",
+            ],
+            vec![
+                ONION,
+                "net_permission_bind=v1,noban,relay@[::1]:8555",
+                "net_permission_bind=@0.0.0.0:8556",
+                "V2:-whitebind=@0.0.0.0:8556",
+            ],
+        ),
+        // At the port of the one that cannot, the one before it cannot either.
+        (
+            &[
+                "-whitebind=noban@127.0.0.1:8555",
+                "-whitebind=relay@1.2.3.4:8555",
+            ],
+            vec![
+                ONION,
+                "net_permission_bind=noban@127.0.0.1:8555",
+                "V2:-whitebind=noban@127.0.0.1:8555",
+                "net_permission_bind=relay@1.2.3.4:8555",
+                "V2:-whitebind=relay@1.2.3.4:8555",
+            ],
+        ),
+        (
+            &["-bind=127.0.0.1", "-whitebind=noban@[fc00::5]:8555"],
+            vec![
+                "listen=127.0.0.1:8333",
+                "net_permission_bind=noban@[fc00::5]:8555",
+                "V2:-whitebind=noban@[fc00::5]:8555",
+            ],
+        ),
+        // With only the one for Tor beside it, too.
+        (
+            &[
+                "-bind=127.0.0.1:8334=onion",
+                "-whitebind=noban@127.0.0.1:8555",
+            ],
+            vec![
+                own_line,
+                own_note,
+                ONION,
+                "net_permission_bind=v1,noban@127.0.0.1:8555",
+            ],
+        ),
+        // Nobody gets in, so there is no listener.
+        (
+            &[
+                "-whitebind=127.0.0.1:8555",
+                "-bind=127.0.0.1:8556",
+                "-maxconnections=11",
+            ],
+            vec!["listen=0"],
+        ),
+    ];
+    for (argv, expected) in cases {
+        let expected: Vec<String> = expected
+            .into_iter()
+            .map(|line| {
+                line.strip_prefix("V2:")
+                    .map_or_else(|| line.to_owned(), only_v2)
+            })
+            .collect();
+        assert_eq!(listeners(argv), expected, "{argv:?}");
+    }
+}
+
+/// The I2P router brings its peers to the port of the node's first plain listener, at 127.0.0.1, and so does Tor where
+/// no listener is marked `=onion` (`rbitcoin:crates/rbitcoin-node/src/run.rs:919-958`): they get one that is for nobody
+/// else.
+#[test]
+fn the_peers_of_i2p_and_tor_come_in_at_a_listener_of_their_own() {
+    let own = own(FOR_FORWARDERS);
+    let [own_line, own_note] = &own;
+    const SAM: &str = "-i2psam=127.0.0.1:7656";
+    const ELSEWHERE: &str = "-i2psam=192.0.2.1:7656";
+    const ACCEPTS: &str = "i2p_accept_incoming=1";
+    const OUT_OF_REACH: &str = "[warning] -i2psam=192.0.2.1:7656: nobody can connect to this node over I2P, because the node has the router bring such peers to 127.0.0.1, and this router is on another machine; with a router on this one they can";
+    const USUAL: [&str; 3] = [
+        "listen=[::]:8333",
+        "listen=0.0.0.0:8333",
+        "listen=127.0.0.1:8334=onion",
+    ];
+    let cases: [(&[&str], Vec<&str>); 13] = [
+        (
+            &[SAM],
+            [&[own_line.as_str(), own_note][..], &USUAL, &[ACCEPTS]].concat(),
+        ),
+        (
+            &[SAM, "-bind=1.2.3.4"],
+            vec![own_line, own_note, "listen=1.2.3.4:8333", ACCEPTS],
+        ),
+        (
+            &[SAM, "-bind=127.0.0.1:8334=onion"],
+            vec![own_line, own_note, "listen=127.0.0.1:8334=onion", ACCEPTS],
+        ),
+        // What they come in at is not the -whitebind, which gives permissions. And the first listener is another then,
+        // so that a -whitebind at the port of -bind can take v1 connections.
+        (
+            &[SAM, "-bind=127.0.0.1", "-whitebind=noban@127.0.0.2:8333"],
+            vec![
+                own_line,
+                own_note,
+                "listen=127.0.0.1:8333",
+                ACCEPTS,
+                "net_permission_bind=v1,noban@127.0.0.2:8333",
+            ],
+        ),
+        (&[SAM, "-i2pacceptincoming=0"], USUAL.to_vec()),
+        (&[ELSEWHERE], [&USUAL[..], &[OUT_OF_REACH]].concat()),
+        (&[ELSEWHERE, "-i2pacceptincoming=0"], USUAL.to_vec()),
+        (&[SAM, "-maxconnections=11"], vec!["listen=0"]),
+        (&[ELSEWHERE, "-maxconnections=11"], vec!["listen=0"]),
+        // The onion service has Core's target, or the one that is named; without both it needs one.
+        (&["-listenonion=1"], USUAL.to_vec()),
+        (
+            &["-listenonion=1", "-bind=1.2.3.4"],
+            vec![own_line, own_note, "listen=1.2.3.4:8333"],
+        ),
+        (
+            &[
+                "-listenonion=1",
+                "-bind=1.2.3.4",
+                "-bind=127.0.0.1:8334=onion",
+            ],
+            vec!["listen=1.2.3.4:8333", "listen=127.0.0.1:8334=onion"],
+        ),
+        (
+            &["-listenonion=1", "-port=65535"],
+            vec![
+                own_line,
+                own_note,
+                "listen=[::]:65535",
+                "listen=0.0.0.0:65535",
+            ],
+        ),
+    ];
+    for (argv, expected) in cases {
+        assert_eq!(listeners(argv), expected, "{argv:?}");
+    }
+}
+
+/// Where the node takes a connection from this machine for one of Tor's or of the I2P router's, a rule of `-whitelist`
+/// for it does not hold (`rbitcoin:crates/rbitcoin-net/src/peers.rs:2598-2617`).
+#[test]
+fn a_whitelist_rule_for_this_machine_does_not_hold_beside_forwarded_peers() {
+    const SAM: &str = "-i2psam=127.0.0.1:7656";
+    const LOST: &str = "a connection from this machine does not get these permissions, because the peers that the I2P router or Tor brings come from here too; a -whitebind at a port of its own gives them";
+    let onion = "-externalip=abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion";
+    for (rule, argv, lost) in [
+        ("noban@127.0.0.1", &[][..], false),
+        ("noban@127.0.0.1", &[SAM], true),
+        ("noban@0.0.0.0/0", &[SAM], true),
+        ("noban@[::1]", &[SAM], true),
+        ("noban@10.0.0.0/8", &[SAM], false),
+        ("noban@127.0.0.1", &[SAM, "-i2pacceptincoming=0"], false),
+        ("noban@127.0.0.1", &[SAM, "-maxconnections=11"], false),
+        ("noban@127.0.0.1", &["-i2psam=192.0.2.1:7656"], false),
+        // Tor's have a listener of their own, but for a -bind that is not marked.
+        ("noban@127.0.0.1", &["-listenonion=1"], false),
+        (
+            "noban@127.0.0.1",
+            &["-listenonion=1", "-bind=1.2.3.4"],
+            true,
+        ),
+        ("noban@127.0.0.1", &[onion], false),
+        ("noban@127.0.0.1", &[onion, "-bind=127.0.0.1"], true),
+    ] {
+        let option = format!("-whitelist={rule}");
+        let found = of(&[&[option.as_str()], argv].concat(), "-whitelist");
+        assert!(found[0].starts_with("net_permission=noban@"), "{found:?}");
+        let warned = found[1..] == [format!("[warning] {option}: {LOST}")];
+        assert_eq!(warned, lost, "{rule} {argv:?}: {found:?}");
+        assert_eq!(found.len(), if lost { 2 } else { 1 }, "{found:?}");
+    }
+    // A rule for what the node connects to is not in question.
+    let found = of(&["-whitelist=noban,out@127.0.0.1", SAM], "-whitelist");
+    assert!(found.len() == 2 && !found[1].contains(LOST), "{found:?}");
+}
+
 // ------------------------------------------------------------------------------------ section 3.3: peers
 
 #[test]
@@ -657,12 +988,9 @@ fn discovery_that_is_off_leaves_a_named_address_alone() {
     check(
         "-discover",
         &[
-            (&[], NONE),
-            (&["-discover=1"], NONE),
             (&["-discover=0"], OFF),
             (&["-externalip=1.2.3.4"], NONE),
             (&["-externalip=1.2.3.4", "-discover=0"], NONE),
-            (&["-externalip=1.2.3.4", "-discover=1"], NONE),
             (&["-noexternalip", "-discover=0"], OFF),
             // Nothing is announced without a listener, and -proxy and -connect turn that off.
             (&["-externalip=1.2.3.4", "-listen=0"], OFF),
@@ -679,44 +1007,129 @@ fn discovery_that_is_off_leaves_a_named_address_alone() {
     );
 }
 
-/// The node also announces the CJDNS address it listens on, which Core does only when the discovery is on
-/// (`core:src/net.cpp:3532`): of its listeners the first that is not Tor's, and only if no other CJDNS address is
-/// named (`rbitcoin:crates/rbitcoin-node/src/run.rs:3999-4015`).
+/// Core's `-discover=1` also tells a peer the address which that peer reports (`core:src/net.cpp:234-267`). The node
+/// does it at the port of its first listener, unless that is on loopback
+/// (`rbitcoin:crates/rbitcoin-node/src/run.rs:3988-3994`).
 #[test]
-fn no_cjdns_address_is_announced_that_the_user_has_not_named() {
-    const TOO: &str = "Refused: -externalip=1.2.3.4: the node would announce the CJDNS address it listens on too: name that address with -externalip as well, put another -bind before it, or leave -cjdnsreachable out";
+fn discovery_asks_the_peers_where_the_node_would_announce_the_right_port() {
+    let not_in_full = |why: &str| {
+        format!(
+            "[note] Bitcoin Core's -discover=1 does not hold in full: rbitcoin-node does not look for its address, and {why}. An address that others are to know is one for -externalip."
+        )
+    };
+    let port = not_in_full(
+        "it announces the one its peers report only for its first listener, which is not the one to announce here",
+    );
+    let port = &[port.as_str()][..];
+    let proxied =
+        not_in_full("it announces none that a peer reports which it reaches through -proxy");
+    let proxied = &[proxied.as_str()][..];
+    check(
+        "-discover",
+        &[
+            (&[], ASKS),
+            (&["-discover=1"], ASKS),
+            (&["-port=1234"], ASKS),
+            (&["-externalip=1.2.3.4", "-discover=1"], ASKS),
+            (&["-bind=1.2.3.4"], ASKS),
+            (&["-bind=192.168.1.5:7777"], ASKS),
+            (&["-bind=127.0.0.1:8334=onion", "-bind=0.0.0.0"], ASKS),
+            (&["-whitebind=relay@1.2.3.4:7777"], ASKS),
+            // Core announces the first port that a -bind names (core:src/net.cpp:139-163).
+            (&["-bind=1.2.3.4", "-bind=1.2.3.5:7777"], port),
+            (&["-bind=127.0.0.1", "-bind=1.2.3.4"], port),
+            // One with noban does not count for the port, but it is the first listener.
+            (&["-whitebind=noban@1.2.3.4:7777"], port),
+            // The first listener is the launcher's own.
+            (&["-i2psam=127.0.0.1"], port),
+            (&["-listenonion=1", "-bind=1.2.3.4"], port),
+            // Only programs on this machine can connect: there is no address to announce.
+            (&["-bind=127.0.0.1"], NONE),
+            (&["-bind=127.0.0.1:8334=onion"], NONE),
+            (&["-whitebind=noban@127.0.0.1:8555"], NONE),
+            (&["-i2psam=127.0.0.1", "-bind=127.0.0.1"], NONE),
+            // Nobody can.
+            (&["-maxconnections=11"], NONE),
+            (&["-listen=0", "-discover=1"], NONE),
+            // Core takes no address of a network that -onlynet leaves out (core:src/net.cpp:220-227).
+            (&["-onlynet=onion", "-onion=127.0.0.1"], NONE),
+            (
+                &["-onlynet=onion", "-onlynet=IPv6", "-onion=127.0.0.1"],
+                ASKS,
+            ),
+            // A peer that is reached through the proxy sees another address.
+            (&["-proxy=127.0.0.1", "-listen=1", "-discover=1"], proxied),
+            (
+                &[
+                    "-proxy=127.0.0.1=onion",
+                    "-listen=1",
+                    "-discover=1",
+                    "-bind=127.0.0.1",
+                    "-bind=1.2.3.4",
+                ],
+                port,
+            ),
+            // What is wrong with another option is that one's to say.
+            (&["-bind=localhost"], NONE),
+        ],
+    );
+}
+
+/// The node announces a CJDNS address that its first plain listener is on, unless `no_discover` keeps it from that
+/// (`rbitcoin:crates/rbitcoin-node/src/run.rs:3999-4015`), and Core only with the discovery on
+/// (`core:src/net.cpp:3532`). So where the two differ that listener is not the first.
+#[test]
+fn no_cjdns_address_is_announced_that_core_does_not_announce() {
+    let own = own("so that the node does not announce the CJDNS address that it listens on");
     const NAMED: &str = "-externalip=1.2.3.4";
     const BIND: &str = "-bind=[fc00::1]:8333";
-    let with = |more: &[&'static str]| of(&[&["-cjdnsreachable"], more].concat(), "-discover");
-    for refused in [
+    let with =
+        |more: &[&'static str], option: &str| of(&[&["-cjdnsreachable"], more].concat(), option);
+    let has_own = |argv: &[&'static str]| {
+        let found = with(argv, "-bind");
+        let own_line = found.iter().any(|line| line == "listen=127.0.0.1:0");
+        assert_eq!(own_line, found.starts_with(&own), "{argv:?}: {found:?}");
+        own_line
+    };
+    for hidden in [
         &[NAMED, BIND][..],
         &[NAMED, BIND, "-bind=1.2.3.4"],
         &[NAMED, BIND, "-whitebind=noban@1.2.3.4:8335"],
         &[NAMED, "-bind=127.0.0.1:8334=onion", BIND],
         &[NAMED, "-whitebind=relay@[fc00::1]:8333"],
         &[NAMED, "-discover=0", BIND],
-    ] {
-        assert_eq!(with(refused), [TOO], "{refused:?}");
-    }
-    for taken in [
-        &[NAMED, "-discover=1", BIND][..],
-        &[NAMED, "-externalip=[fc00::1]:8333", BIND],
-        // The first named address of CJDNS is the one that is told.
         &["-externalip=[fc00::2]:8333", BIND],
+        // Core announces none that gives noban, and none of a network that -onlynet leaves out.
+        &["-whitebind=noban@[fc00::1]:8333"],
+        &["-onlynet=ipv4", BIND],
+    ] {
+        assert!(has_own(hidden), "{hidden:?}");
+    }
+    for plain in [
+        // Core announces it as well.
+        &[BIND][..],
+        &[NAMED, "-discover=1", BIND],
+        &["-whitebind=relay@[fc00::1]:8333"],
+        &["-onlynet=cjdns", BIND],
+        // The user has named it.
+        &[NAMED, "-externalip=[fc00::1]:8333", BIND],
+        // It is not the first listener, or not a plain one.
         &[NAMED, "-bind=1.2.3.4", BIND],
         &[NAMED, "-bind=127.0.0.1", "-bind=[fc00::1]:8334=onion"],
-        &[NAMED, "-bind=[fc00::1]:8334=onion"],
         &[NAMED, "-bind=1.2.3.4", "-whitebind=noban@[fc00::1]:8335"],
         &[NAMED, "-bind=127.0.0.1"],
-        &[BIND],
+        // `no_discover` is written.
+        &["-discover=0", BIND],
+        &[NAMED, "-maxconnections=11", BIND],
     ] {
-        assert_eq!(with(taken), NONE, "{taken:?}");
+        assert!(!has_own(plain), "{plain:?}");
     }
-    assert_eq!(with(&["-discover=0", BIND]), OFF);
-    assert_eq!(with(&[NAMED, "-maxconnections=11", BIND]), OFF);
+    assert_eq!(with(&["-discover=0", BIND], "-discover"), OFF);
+    assert_eq!(with(&[NAMED, "-maxconnections=11", BIND], "-discover"), OFF);
+    assert_eq!(with(&[NAMED, BIND], "-discover"), NONE);
     assert_eq!(
-        of(&[NAMED, BIND], "-discover"),
-        NONE,
+        of(&[NAMED, BIND], "-bind"),
+        ["listen=[fc00::1]:8333"],
         "without -cjdnsreachable it is an address like any other"
     );
 }
@@ -827,6 +1240,79 @@ fn externalip_gets_cores_listening_port() {
     );
 }
 
+/// With `-discover=1` Core announces the addresses it is bound to as well, those that others can reach
+/// (`core:src/net.cpp:3532-3534`); the node only those of `external_ip`.
+#[test]
+fn an_address_that_core_is_bound_to_is_announced() {
+    check(
+        "-externalip",
+        &[
+            (&["-bind=1.2.3.4"], &["external_ip=1.2.3.4:8333"]),
+            (
+                &[
+                    "-bind=127.0.0.1",
+                    "-bind=1.2.3.4:7777",
+                    "-bind=[2a00::1]:7778",
+                ],
+                &["external_ip=1.2.3.4:7777", "external_ip=[2a00::1]:7778"],
+            ),
+            (&["-bind=1.2.3.4", "-discover=0"], NONE),
+            (&["-bind=1.2.3.4:8334=onion"], NONE),
+            (&["-bind=192.168.1.5"], NONE),
+            (&["-bind=0.0.0.0"], NONE),
+            (
+                &["-whitebind=relay@1.2.3.4:7777"],
+                &["external_ip=1.2.3.4:7777"],
+            ),
+            // The bare form gives noban later, and is announced (core:src/net_permissions.h:43-46).
+            (&["-whitebind=1.2.3.4:7777"], &["external_ip=1.2.3.4:7777"]),
+            (&["-whitebind=noban@1.2.3.4:7777"], NONE),
+            (&["-bind=1.2.3.4", "-onlynet=ipv6"], NONE),
+            (
+                &["-bind=1.2.3.4", "-onlynet=IPv4"],
+                &["external_ip=1.2.3.4:8333"],
+            ),
+            // The ones that the user names come first, and an IP address is there once.
+            (
+                &[
+                    "-bind=1.2.3.4",
+                    "-bind=1.2.3.5",
+                    "-externalip=1.2.3.6",
+                    "-externalip=1.2.3.4:9999",
+                    "-discover=1",
+                ],
+                &[
+                    "external_ip=1.2.3.6:8333",
+                    "external_ip=1.2.3.4:9999",
+                    "external_ip=1.2.3.5:8333",
+                ],
+            ),
+            (
+                &["-bind=1.2.3.4", "-externalip=1.2.3.6"],
+                &["external_ip=1.2.3.6:8333"],
+            ),
+            (&["-bind=[fc00::1]:8333"], NONE),
+            (
+                &["-bind=[fc00::1]:8333", "-cjdnsreachable"],
+                &["external_ip=[fc00::1]:8333"],
+            ),
+            (&["-bind=1.2.3.4", "-maxconnections=11"], NONE),
+            // What is wrong with -bind is that option's to say.
+            (&["-bind=localhost"], NONE),
+        ],
+    );
+    // Beside the listener for Tor the node would announce no address that the user names.
+    let own = own("because without one beside that for Tor it announces no address of -externalip");
+    let onion = "-externalip=abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion";
+    let bind = "-bind=127.0.0.1:8334=onion";
+    let marked = "listen=127.0.0.1:8334=onion".to_owned();
+    assert_eq!(
+        of(&[bind, "-externalip=1.2.3.4"], "-bind"),
+        [&own[..], std::slice::from_ref(&marked)].concat()
+    );
+    assert_eq!(of(&[bind, onion], "-bind"), [marked]);
+}
+
 #[test]
 fn the_onion_service_is_mapped_only_when_asked_for() {
     // spec/07 section 3.3 (-listenonion, -torcontrol), decision D12; core:src/init.cpp:1052-1055, :1308.
@@ -892,13 +1378,40 @@ fn maxconnections_and_peertimeout_follow_cores_bounds() {
             (&[], NONE),
             (&["-maxconnections=200"], NONE),
             // core:test/functional/test_framework/util.py:571
-            (&["-maxconnections=76"], &["max_inbound=65"]),
-            (&["-maxconnections=5"], &["max_inbound=0"]),
+            (
+                &["-maxconnections=76"],
+                &["max_inbound=65", "max_outbound=8"],
+            ),
+            (
+                &["-maxconnections=12"],
+                &["max_inbound=1", "max_outbound=8"],
+            ),
+            (
+                &["-maxconnections=11"],
+                &[
+                    "max_inbound=0",
+                    "max_outbound=8",
+                    "[note] With -maxconnections=11 nobody can connect to this node, because the first 11 connections are for those it makes itself. So it does not listen, and a -bind or -whitebind opens no port.",
+                ],
+            ),
+            (
+                &["-maxconnections=5"],
+                &[
+                    "max_inbound=0",
+                    "max_outbound=5",
+                    "[note] With -maxconnections=5 nobody can connect to this node, because the first 11 connections are for those it makes itself. So it does not listen, and a -bind or -whitebind opens no port.",
+                ],
+            ),
+            (
+                &["-maxconnections=5", "-listen=0"],
+                &["max_inbound=0", "max_outbound=5"],
+            ),
             (
                 &["-maxconnections=3000"],
                 &[
                     "Warning: Reducing -maxconnections from 3000 to 2000.",
                     "max_inbound=1989",
+                    "max_outbound=8",
                 ],
             ),
             (
@@ -913,6 +1426,24 @@ fn maxconnections_and_peertimeout_follow_cores_bounds() {
             ),
         ],
     );
+    // Core's checks of the listeners stay, and so does its warning; what the node could not do does not matter.
+    assert_eq!(
+        of(
+            &[
+                "-maxconnections=5",
+                "-bind=127.0.0.1:22",
+                "-bind=0.0.0.0:8334=onion"
+            ],
+            "-bind"
+        ),
+        [
+            "Warning: -bind request to listen on port 22. This port is considered \"bad\" and thus it is unlikely that any peer will connect to it. See doc/p2p-bad-ports.md for details and a full list."
+        ]
+    );
+    check_stops(&[(
+        &["-maxconnections=5", "-bind=1.2.3.4", "-bind=1.2.3.4"],
+        "Error: Duplicate binding configuration for address 1.2.3.4:8333. Please check your -bind, -bind=...=onion and -whitebind settings.",
+    )]);
     check(
         "-peertimeout",
         &[
@@ -1694,6 +2225,7 @@ fn the_frameworks_default_start_is_refused_only_for_connect_0() {
                 "[warning] -dnsseed=0: the node's no_seeds also turns its fixed seeds off"
                     .to_owned(),
                 "max_inbound=65".to_owned(),
+                "max_outbound=8".to_owned(),
                 "[warning] -v2transport=0 has no effect with rbitcoin-node".to_owned(),
                 "peer_timeout=999999999".to_owned(),
                 format!("ua_comment=testnode{n}"),
@@ -1713,7 +2245,9 @@ fn no_text_of_a_mapping_holds_a_sensitive_value() {
         format!("-rpcauth={CANARY}:x$y"),
         format!("-torpassword={CANARY}"),
     ];
-    let cases: [&[&str]; 6] = [
+    let cases: [&[&str]; 7] = [
+        // With a warning and two notes.
+        &["-i2psam=127.0.0.1", "-bind=1.2.3.4", "-whitelist=127.0.0.1"],
         &["-prune=1"],
         &["-bind=localhost"],
         &["-proxy=tor.example"],
@@ -1735,7 +2269,8 @@ fn no_text_of_a_mapping_holds_a_sensitive_value() {
                 Verdict::Refused(text)
                 | Verdict::Invalid(_, text)
                 | Verdict::CoreWarning(_, text)
-                | Verdict::Warning(text) => {
+                | Verdict::Warning(text)
+                | Verdict::Note(text) => {
                     assert!(
                         !String::from_utf8_lossy(text).contains(CANARY),
                         "{finding:?}"
