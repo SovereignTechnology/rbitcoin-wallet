@@ -36,8 +36,10 @@
 
 mod address_book;
 mod asmap;
+mod block_files;
 mod cookie;
 mod daemon;
+mod disk_space;
 mod disposition;
 mod edge;
 mod edge_config;

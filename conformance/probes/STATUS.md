@@ -6,7 +6,7 @@ Every `probe:<name>` cited in `spec/`, and whether the probe run in `core-32.1/r
 our own programs a test of theirs, settles it.
 A requirement whose only verification is a probe marked *not run* is not yet verified.
 
-Cited: 143. Answered: 127. Partly: 8. Not run: 8.
+Cited: 144. Answered: 128. Partly: 8. Not run: 8.
 
 | Probe | Cited in | Status | Finding |
 |---|---|---|---|
@@ -108,6 +108,7 @@ Cited: 143. Answered: 127. Partly: 8. Not run: 8.
 | `node-persist-mempool-0` | 07 | answered | With `persist_mempool=0` the pool is empty after a restart; with 1 the five transactions are there again. |
 | `node-prune-toggle` | 07 | answered | It can be turned on for a store that was made without it. Turning it off again is refused, status 1 and `datadir is pruned-seqsigwit; restart with --prune-seqsigwit enabled`, and with it the store goes on as before. |
 | `node-rpc-late-bind` | 07 | answered | `run/health.addr` first, then the socket, then an answer on it. `/readyz` of a node without peers whose chain ends long ago stays 503 `not ready: initial block download`, so it does not say whether calls are answered. |
+| `node-second-directory` | 07, 11 | answered | With `datadir_cold` the witnesses, the inputs, the statistics and the block filters are made in the second directory. From then on it starts only with that key and with the files where the key says, and it moves none itself. To do without, the files are moved back and `store/seqsigwit.reloc` is removed. It does not notice the second directory of another node: one with 10 blocks took that of a node with 30, cut it down to its own chain, and the other node never started again (`Class A ends below a committed create`). A new node ends there with `store meta missing` and leaves the files as they are. Without `txstat.*` it runs, without `input.*` it does not. |
 | `node-sigterm-exit-code` | 07 | answered | 0 for SIGTERM, SIGINT, SIGHUP, SIGUSR1 and SIGUSR2. Right after its health listener is there the exit is 0 or by the signal itself. |
 | `node-socket-path-limit` | 07 | answered | A path of 107 bytes serves; from 108 on the node ends with status 1 and `configuration error: rpc start: rpc unix bind <path>: path must be shorter than SUN_LEN`. The launcher never gives it such a path: it moves the socket to a fresh directory of mode 0700 with a short name, and says so in the log. |
 | `node-stop-during-catchup` | 07 | answered | It stops within the second with status 0, and the next start goes on to the same tip. |

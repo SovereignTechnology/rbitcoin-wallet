@@ -138,6 +138,14 @@ impl ArgsManager {
             return Ok(path);
         }
 
+        self.push_blocks(&mut path)?;
+        let _ = self.path_cache.blocks.set(path.clone());
+        fsx::create_directories(&path)?;
+        Ok(path)
+    }
+
+    /// Appends `<chain directory>/blocks` to the directory that holds it.
+    fn push_blocks(&self, path: &mut PathBuf) -> Result<(), ArgsError> {
         let Some(base_params) = self.base_params else {
             return Err(ArgsError::new("no chain is selected"));
         };
@@ -145,9 +153,25 @@ impl ArgsManager {
             path.push(base_params.data_dir());
         }
         path.push("blocks");
-        let _ = self.path_cache.blocks.set(path.clone());
-        fsx::create_directories(&path)?;
-        Ok(path)
+        Ok(())
+    }
+
+    /// The path that [`ArgsManager::get_blocks_dir_path`] gives when `-blocksdir` puts the blocks outside of the data
+    /// directory; `None` without the option, when it names the data directory itself, and when it names no directory.
+    /// Makes nothing. OURS: what a launcher does with the option depends on whether it changes anything.
+    pub fn blocks_dir_elsewhere(&self) -> Result<Option<PathBuf>, ArgsError> {
+        if self.get_setting("-blocksdir").is_null() {
+            return Ok(None);
+        }
+        let mut path = fsx::absolute(&self.get_path_arg("-blocksdir", Path::new(""))?)?;
+        let data = self.get_data_dir(false)?;
+        if !fsx::is_directory(&path)?
+            || (fsx::is_directory(&data)? && fsx::equivalent(&path, &data)?)
+        {
+            return Ok(None);
+        }
+        self.push_blocks(&mut path)?;
+        Ok(Some(path))
     }
 
     /// Forgets the cached directory paths.
@@ -166,8 +190,8 @@ impl ArgsManager {
     }
 
     /// Whether the last [`ArgsManager::read_config_files`] took something from a pipe or from the standard input: a
-    /// process that reads the configuration again may find less, without an error. OURS, for `-daemon` (`spec/07-launcher.md`
-    /// LA-003).
+    /// process that reads the configuration again may find less, without an error. OURS, for `-daemon`
+    /// (`spec/07-launcher.md` LA-003).
     pub fn config_read_once(&self) -> bool {
         self.config_read_once
     }

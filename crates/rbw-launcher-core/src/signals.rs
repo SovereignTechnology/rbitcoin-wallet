@@ -31,7 +31,7 @@ pub struct Signals {
 
 impl Signals {
     /// The flags, none of them set, and no handler.
-    fn unset() -> Self {
+    pub(crate) fn unset() -> Self {
         Signals {
             terminate: Arc::new(AtomicBool::new(false)),
             interrupt: Arc::new(AtomicBool::new(false)),

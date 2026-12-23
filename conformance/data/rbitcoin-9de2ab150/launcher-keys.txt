@@ -33,6 +33,7 @@ block_filter_index          bool        -blockfilterindex: 1 for 1 and basic
 block_min_tx_fee            text        -blockmintxfee: BTC per kvB with 8 decimals
 block_version               int         -blockversion, on regtest
 connect                     text        -connect, one line per value: an address with its port, or a host name
+datadir_cold                path        -blocksdir: a directory of the node's own in the blocks directory
 external_ip                 text        -externalip, one line per value: ip:port or onion:port; and with -discover the addresses of -bind and -whitebind that Core announces
 i2p_accept_incoming         bool        -i2pacceptincoming with -i2psam
 i2p_sam                     endpoint    -i2psam

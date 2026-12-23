@@ -197,7 +197,7 @@ fn every_option_has_one_overlay_row_and_one_disposition() {
             count(Disposition::AcceptedNoEffect),
             count(Disposition::Refused)
         ],
-        [73, 52, 42, 30]
+        [73, 53, 42, 29]
     );
 }
 
@@ -274,7 +274,7 @@ fn every_refused_row_refuses_only_a_non_default_value() {
         }
         refused += 1;
     }
-    assert_eq!(refused, 30);
+    assert_eq!(refused, 29);
     // Core's own readings of "the default": a negated boolean, a bare boolean, an integer with a unit.
     assert_eq!(verdicts(&["-nocoinstatsindex"], "-coinstatsindex"), []);
     assert_eq!(verdicts(&["-dns"], "-dns"), []);
@@ -300,7 +300,7 @@ fn every_refused_row_refuses_only_a_non_default_value() {
 }
 
 /// Every mapping that is a function has its function (step S22 of `docs/m0-plan.md`): none is left that
-/// would be refused as not built. The 37 are listed, in the table's order.
+/// would be refused as not built. The 38 are listed, in the table's order.
 #[test]
 fn every_mapping_that_is_a_function_has_one() {
     assert_eq!(pending_mappings().count(), 0);
@@ -316,6 +316,7 @@ fn every_mapping_that_is_a_function_has_one() {
         functions,
         [
             "-assumevalid",
+            "-blocksdir",
             "-maxmempool",
             "-minimumchainwork",
             "-prune",

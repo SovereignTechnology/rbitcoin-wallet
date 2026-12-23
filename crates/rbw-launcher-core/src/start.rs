@@ -229,8 +229,8 @@ fn console_text(message: &[u8]) -> Vec<u8> {
 
 impl StartContext<'_> {
     /// “Initialization complete” (decision D16): under `-daemonwait` the process the operator started exits now, with
-    /// status 0 (LA-003). [`Children::run`] calls it once the start is through; without `-daemonwait`, or a second time,
-    /// it does nothing.
+    /// status 0 (LA-003). [`Children::run`] calls it once the start is through; without `-daemonwait`, or a second
+    /// time, it does nothing.
     pub fn start_complete(&mut self) {
         if let Some(token) = self.token.take() {
             token.send();
@@ -285,8 +285,8 @@ impl StartContext<'_> {
         self.console.stderr(&cat(&[b"Error: ", &shown, b"\n"]));
     }
 
-    /// `InitWarning` (`core:src/node/interface_ui.cpp:14`, `core:src/noui.cpp:20`): logs `message` as a warning and prints
-    /// `Warning: <message>` on standard error.
+    /// `InitWarning` (`core:src/node/interface_ui.cpp:14`, `core:src/noui.cpp:20`): logs `message` as a warning and
+    /// prints `Warning: <message>` on standard error.
     pub fn init_warning(&mut self, message: &[u8]) {
         self.log(Level::Warning, message);
         let shown = console_text(message);
@@ -310,6 +310,37 @@ impl StartContext<'_> {
     /// (LA-006). Nothing is logged for it.
     pub fn reopen_log(&mut self) {
         self.logger.request_reopen();
+    }
+}
+
+#[cfg(test)]
+impl StartContext<'_> {
+    /// Runs `call` with a context of the product's on `args`, and gives what it returns and the lines it logged: for
+    /// the unit tests of what is done with one.
+    pub(crate) fn in_test<T>(
+        args: &mut ArgsManager,
+        datadir_net: &Path,
+        call: impl FnOnce(&mut StartContext<'_>) -> T,
+    ) -> (T, Vec<String>) {
+        let hooks = crate::ProductHooks;
+        let mut logger = Logger::default();
+        let mut context = StartContext {
+            chain: args.get_chain_type().unwrap_or(ChainType::Main),
+            args,
+            datadir_net,
+            findings: &[],
+            client_name: hooks.client_name(),
+            hooks: &hooks,
+            runtime_dir: None,
+            shrink_logs: false,
+            signals: &Signals::unset(),
+            logger: &mut logger,
+            console: &Console::default(),
+            clock: &|| hooks.now(),
+            token: &mut None,
+        };
+        let outcome = call(&mut context);
+        (outcome, logger.waiting())
     }
 }
 
@@ -768,16 +799,7 @@ impl<H: Hooks> Launcher<'_, H> {
         // do comes after all of those.
         let mut findings = self.evaluate(chain)?;
 
-        // core:src/init.cpp:998. OURS: a -blocksdir that is there is refused first, before the next line would make
-        // folders in it, which may be another server's.
-        let given = self.check(here!(), self.args.get_path_arg("-blocksdir", Path::new("")))?;
-        let refused = findings.iter().find_map(|finding| match &finding.verdict {
-            Verdict::Refused(text) if finding.option.name == "-blocksdir" => Some(text),
-            _ => None,
-        });
-        if let Some(text) = refused.filter(|_| given.is_dir()) {
-            return self.init_error(here!(), text);
-        }
+        // core:src/init.cpp:998.
         let blocks_dir = self.check(here!(), self.args.get_blocks_dir_path())?;
         if !blocks_dir.is_dir() {
             let given = self.check(here!(), self.args.get_arg_or("-blocksdir", ""))?;

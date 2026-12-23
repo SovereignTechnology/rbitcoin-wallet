@@ -1196,7 +1196,7 @@ fn early_lines_and_the_argument_log_reach_the_file() {
         "[warning] Ignoring unknown configuration value dash_conf\n",
         "[warning] reindex=1 is set in the configuration file, which will significantly slow down startup. Consider removing or commenting out this option for better performance, unless there is currently a condition which makes rebuilding the indexes necessary\n",
         // Ours, for an option that is accepted and does nothing here (spec/07 section 3.1).
-        "[warning] -reindex=1 has no effect with rbitcoin-node\n",
+        "[warning] -reindex=1 has no effect with rbitcoin-node: it rebuilds nothing, and a data directory that was used with -prune stays pruned\n",
         "Command-line arg: rpcauth=****\n",
         "Command-line arg: rpcpassword=****\n",
         "Command-line arg: rpcuser=****\n",
@@ -1690,16 +1690,17 @@ fn options_are_refused_warned_about_or_accepted_as_the_table_says() {
     sandbox.run(&["-blocksonly"]).failed_with(
         "Error: -blocksonly=1 is not supported with rbitcoin-node: the node asks its peers for transactions all the same, and turns each one that then sends some away for a day\n",
     );
+    // Decision D20: Core's blocks directory is made and locked where Core has it, and holds nothing else of ours.
     let blocks = sandbox.path("elsewhere");
     fs::create_dir(&blocks).unwrap();
-    sandbox.run(&[&format!("-blocksdir={blocks}")]).failed_with(&format!(
-        "Error: -blocksdir={blocks} is not supported with rbitcoin-node: the node keeps no block files, so there is no blocks directory to move\n"
-    ));
-    assert_eq!(
-        fs::read_dir(&blocks).unwrap().count(),
-        0,
-        "nothing was made there"
-    );
+    sandbox
+        .run_quiet(&[&format!("-blocksdir={blocks}")])
+        .succeeded();
+    let made: Vec<_> = fs::read_dir(sandbox.root.join("elsewhere/regtest/blocks"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(made, [".lock"]);
     sandbox.write_conf("[regtest]\naddnode=some.node\n");
     sandbox.run(&[]).failed_with(
         "Error: -addnode=some.node is not supported with rbitcoin-node: the node has no additive peer list; its connect list is exclusive\n",

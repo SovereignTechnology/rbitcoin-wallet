@@ -26,7 +26,7 @@ fn interacted(argv: &[&str], conf: &str) -> (ArgsManager, ChainType, Vec<String>
         args.read_config_string(conf.as_bytes()).unwrap();
     }
     let chain = args.get_chain_type().unwrap();
-    args.select_config_network(chain.as_str());
+    args.select_base_params(chain);
     let log = init_parameter_interaction(&mut args).unwrap();
     (args, chain, log)
 }
@@ -226,6 +226,54 @@ fn minimumchainwork_is_cores_hex_number() {
 }
 
 #[test]
+fn blocksdir_is_the_nodes_second_directory() {
+    // spec/07 section 3.2, LA-055; core:src/common/args.cpp:298.
+    let root = std::env::temp_dir().join(format!("rbw-mappings-blocksdir-{}", std::process::id()));
+    let (data, blocks) = (root.join("data"), root.join("blocks"));
+    for dir in [&data, &blocks] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let datadir = format!("-datadir={}", data.display());
+    let given = |dir: &std::path::Path, more: &[&str]| {
+        let option = format!("-blocksdir={}", dir.display());
+        let argv = [&[datadir.as_str(), option.as_str()], more].concat();
+        of(&argv, "-blocksdir")
+    };
+    let shown = blocks.display();
+    let warning = |moved: u32| {
+        format!(
+            "[warning] -blocksdir={shown}: rbitcoin-node keeps a part of its block data there: on the main chain some {moved} GiB, while some 210 GiB stay in the data directory. The next starts need -blocksdir too"
+        )
+    };
+    assert_eq!(
+        given(&blocks, &[]),
+        [
+            format!("datadir_cold={shown}/blocks/rbitcoin"),
+            warning(552)
+        ]
+    );
+    // A directory for each chain, as Core has it, and less there with -prune.
+    assert_eq!(
+        given(&blocks, &["-regtest", "-prune=550"]),
+        [
+            format!("datadir_cold={shown}/regtest/blocks/rbitcoin"),
+            warning(45)
+        ]
+    );
+    // What is used without the option is no second directory, and one that is not there is Core's error, which the
+    // start gives (core:src/init.cpp:998-1000).
+    assert_eq!(given(&data, &[]), NONE);
+    assert_eq!(given(&root.join("missing"), &[]), NONE);
+    check("-blocksdir", &[(&[], NONE)]);
+    assert_eq!(
+        std::fs::read_dir(&blocks).unwrap().count(),
+        0,
+        "nothing was made there"
+    );
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn prune_is_the_nodes_witness_pruning_or_refused() {
     // spec/07 section 3.2, decision D11; core:src/node/blockmanager_args.cpp:23-35;
     // core:src/init.cpp:1031-1039; core:test/functional/feature_pruning.py:123.
@@ -241,7 +289,7 @@ fn prune_is_the_nodes_witness_pruning_or_refused() {
                 &["-prune=550"],
                 &[
                     "prune_seqsigwit=1",
-                    "[warning] -prune=550: the node keeps the witness data of its last 288 blocks and never prunes to a size, so the target size has no effect; a node data directory that was started this way cannot be started without -prune again",
+                    "[warning] -prune=550: the target size has no effect: rbitcoin-node drops the signatures of the blocks before its last 288 and nothing else, so that on the main chain some 255 GiB stay. This data directory cannot be used without -prune again, and a wallet that has to read older blocks cannot follow the node",
                 ],
             ),
             (

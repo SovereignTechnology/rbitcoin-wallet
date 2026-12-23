@@ -8,7 +8,7 @@
 "conformance/data/core-32.1/options.json" = "71d1fb545d1be60175b80ce10ea0b9ea0f6d85ae9921eecdcb978212ede38178"
 "conformance/data/core-32.1/texts/bitcoind-help-debug.txt" = "1194b20a27d4aa3e583c4083ef7e88a51e736c5b267a11ca6401c908caabcb49"
 "conformance/data/core-32.1/texts/bitcoind-help.txt" = "b042e5d43423a45a76d15161fd6dbac7d0de2295a25c7fbb57784b2828f87269"
-"spec/07-options-overlay.toml" = "d93e1567ecf871a24549b3ddc7419ea8430c53dc7963ac8e85dcb626143b30ea"
+"spec/07-options-overlay.toml" = "56808b8ea92ed00dec434321c35a5e2141362fb6c013877a1aa64512d153ccf7"
 
 [options."-help"]
 registration = "-help"
@@ -208,11 +208,14 @@ category = "OPTIONS"
 hidden = false
 core = "src/init.cpp:506"
 help = "Specify directory to hold blocks subdirectory for *.dat files (default: <datadir>)"
-owner = "launcher"
-disposition = "refused"
-requirement = "LA-041"
-reason = "the node keeps no block files, so there is no blocks directory to move"
-note = "the node has no block files. Conformance: existence check and lock only (section 8)"
+owner = "node"
+disposition = "mapped"
+requirement = "LA-055"
+mapping = "blocksdir"
+conversion = "fn"
+node_key = "datadir_cold"
+function = "the directory is one of the node's own in Core's blocks directory; the data directory itself is what is used without the option"
+note = "datadir_cold = <the blocks directory>/rbitcoin (rbitcoin:crates/rbitcoin-node/src/config.rs:1484-1490): the node keeps no block files, but the large ones of its files that only grow are there, with a warning that says how much stays in the data directory. Leaving it out or changing it later: LA-055"
 
 [options."-blocksxor"]
 registration = "-blocksxor"
@@ -508,8 +511,8 @@ default = 0
 mapping = "prune"
 conversion = "fn"
 node_key = "prune_seqsigwit"
-refused_when = "1 (no pruneblockchain); 2 to 549 is Core's error; turning it off on a node datadir that had it"
-note = "1 refused (no pruneblockchain); 2-549 Core's error Prune configured below the minimum of %d MiB.  Please use a higher number. (core:src/node/blockmanager_args.cpp:32); >= 550 -> prune_seqsigwit=1 with a warning that the target size has no effect (D11). Turning it off on a node datadir that had it: refused until probe:node-prune-toggle"
+refused_when = "1 (no pruneblockchain); 2 to 549 is Core's error"
+note = "1 refused (no pruneblockchain); 2-549 Core's error Prune configured below the minimum of %d MiB.  Please use a higher number. (core:src/node/blockmanager_args.cpp:32); >= 550 -> prune_seqsigwit=1 with a warning that the target size has no effect and says what stays (D11). A later start without it: LA-055"
 
 [options."-reindex"]
 registration = "-reindex"
@@ -522,6 +525,7 @@ owner = "node"
 disposition = "accepted-no-effect"
 requirement = "LA-040"
 default = false
+reason = "it rebuilds nothing, and a data directory that was used with -prune stays pruned"
 note = "spec/07 says warned, which is accepted-no-effect (section 3.1). accepted and logged as a warning: the node has no reindex and rebuilds nothing, and the wallet's state is untouched. Was refused until 2026-11-30; Core's wallet_basic.py restarts every node with it (09 section 4)"
 
 [options."-reindex-chainstate"]

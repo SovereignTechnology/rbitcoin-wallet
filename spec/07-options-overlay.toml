@@ -155,11 +155,14 @@ refused_when = "any hash other than 0: the node's explicit milestone is height-o
 note = "0 -> milestone=0. Unset -> the node's anchored default milestone (rbitcoin:crates/rbitcoin-node/src/cli.rs:405-410). Any other hash refused: the node's explicit milestone is height-only"
 
 ["-blocksdir"]
-owner = "launcher"
-disposition = "refused"
-requirement = "LA-041"
-reason = "the node keeps no block files, so there is no blocks directory to move"
-note = "the node has no block files. Conformance: existence check and lock only (section 8)"
+owner = "node"
+disposition = "mapped"
+requirement = "LA-055"
+mapping = "blocksdir"
+conversion = "fn"
+node_key = "datadir_cold"
+function = "the directory is one of the node's own in Core's blocks directory; the data directory itself is what is used without the option"
+note = "datadir_cold = <the blocks directory>/rbitcoin (rbitcoin:crates/rbitcoin-node/src/config.rs:1484-1490): the node keeps no block files, but the large ones of its files that only grow are there, with a warning that says how much stays in the data directory. Leaving it out or changing it later: LA-055"
 
 ["-blocksxor"]
 owner = "node"
@@ -323,14 +326,15 @@ default = 0
 mapping = "prune"
 conversion = "fn"
 node_key = "prune_seqsigwit"
-refused_when = "1 (no pruneblockchain); 2 to 549 is Core's error; turning it off on a node datadir that had it"
-note = "1 refused (no pruneblockchain); 2-549 Core's error Prune configured below the minimum of %d MiB.  Please use a higher number. (core:src/node/blockmanager_args.cpp:32); >= 550 -> prune_seqsigwit=1 with a warning that the target size has no effect (D11). Turning it off on a node datadir that had it: refused until probe:node-prune-toggle"
+refused_when = "1 (no pruneblockchain); 2 to 549 is Core's error"
+note = "1 refused (no pruneblockchain); 2-549 Core's error Prune configured below the minimum of %d MiB.  Please use a higher number. (core:src/node/blockmanager_args.cpp:32); >= 550 -> prune_seqsigwit=1 with a warning that the target size has no effect and says what stays (D11). A later start without it: LA-055"
 
 ["-reindex"]
 owner = "node"
 disposition = "accepted-no-effect"
 requirement = "LA-040"
 default = false
+reason = "it rebuilds nothing, and a data directory that was used with -prune stays pruned"
 note = "spec/07 says warned, which is accepted-no-effect (section 3.1). accepted and logged as a warning: the node has no reindex and rebuilds nothing, and the wallet's state is untouched. Was refused until 2026-11-30; Core's wallet_basic.py restarts every node with it (09 section 4)"
 
 ["-reindex-chainstate"]

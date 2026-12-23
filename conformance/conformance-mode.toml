@@ -26,7 +26,8 @@
 # Retired rows keep their numbers: CM-029 (wallet processes without the path rules of spec/06-security.md section 7, for
 # Core's tests that back up and restore outside the wallet folder) went when the launcher came to open those files for
 # the wallet process (spec/06-security.md SE-053). CM-014 (-acceptnonstdtxn without effect) went when the product came to
-# take the option too (spec/07-launcher.md section 3.6).
+# take the option too (spec/07-launcher.md section 3.6). CM-012 (-blocksdir as Core's check and lock alone) went when the
+# product came to take it: the check and the lock are the product's now (spec/07-launcher.md section 3.2).
 #
 # The test `the_table_is_the_hooks_and_the_hooks_are_the_table` in crates/rbw-launcher-conformance/src/main.rs
 # holds the table and the binaries together: every overridden hook has a built row, every row names a hook of
@@ -123,18 +124,6 @@ hook = "conformance_verdicts"
 option = "-addnode"
 status = "pending"
 step = "S26"
-
-[[row]]
-id = "CM-012"
-difference = "-blocksdir"
-product = "refused"
-conformance = "Core's existence check and text, and blocks/.lock only"
-needed_by = "feature_filelock.py:36-38, feature_blocksdir.py"
-why = "the node has no block files (spec/07 section 3)"
-binary = "rbw-launcher-conformance"
-hook = "conformance_verdicts"
-option = "-blocksdir"
-status = "built"
 
 [[row]]
 id = "CM-013"

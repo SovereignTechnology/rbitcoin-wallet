@@ -29,8 +29,7 @@
 //!   network or FUSE filesystem as with `-rbwallownetfs`.
 //! * `conformance_verdicts`: the options of [`ANSWERED`] (LA-144). `-noconnect` and `connect=0` are
 //!   `no_seeds=1`, `-maxmempool=n` is `mempool_size_mb=4n`, `-blocksonly` is `blocks_only=1`, a second
-//!   `-bind=…=onion` is a plain listener, a `-whitebind` has the permissions it names and no other, and `-blocksdir` is
-//!   the launcher's: Core's existence check and `blocks/.lock` only (CM-012).
+//!   `-bind=…=onion` is a plain listener, and a `-whitebind` has the permissions it names and no other.
 //!
 //! It fabricates nothing (LA-142): no hook writes a file of the node's, a log line that is not the node's
 //! or Core's words for one of its lines, or an answer the node did not give. The row for `-addnode` is listed in
@@ -45,7 +44,7 @@ mod node_log;
 
 use rbw_args::{ArgsManager, ChainType};
 use rbw_launcher_core::{
-    Hooks, ManagedChildren, NodeConf, OptionRow, Owner, ProductHooks, Timestamp, Verdict,
+    Hooks, ManagedChildren, NodeConf, OptionRow, ProductHooks, Timestamp, Verdict,
     conformance_listeners, launcher_main,
 };
 
@@ -107,9 +106,8 @@ pub const BAD_PROFILE: &str = "The file rbw-conformance-client-name beside the l
 pub const BANNER: &str = "Conformance mode: this is rbw-launcher-conformance, which differs from the product as conformance/conformance-mode.toml lists";
 
 /// The options whose verdicts this build replaces: one built row of the table each (LA-144).
-pub const ANSWERED: [&str; 6] = [
+pub const ANSWERED: [&str; 5] = [
     "-bind",
-    "-blocksdir",
     "-blocksonly",
     "-connect",
     "-maxmempool",
@@ -283,12 +281,6 @@ impl Hooks for ConformanceHooks {
             "-bind" | "-whitebind" => {
                 conformance_listeners(option, args, args.get_chain_type().ok()?)?.ok()
             }
-            // CM-012: the launcher's own check and lock (`-blocksdir` is `Owner::Launcher`), not the node's.
-            // The product refuses the option; here it is taken as far as the blocks directory goes, which
-            // Core's `feature_filelock.py` alone needs (the node keeps no block files).
-            "-blocksdir" => args
-                .is_arg_set(option.name)
-                .then(|| vec![Verdict::Emulated(Owner::Launcher)]),
             "-connect" => connect(args),
             "-maxmempool" => maxmempool(args, product),
             "-blocksonly" => {
@@ -469,7 +461,7 @@ mod tests {
     fn the_answered_options_are_the_rows_of_the_table() {
         let idle = "warning: -whitebind=bloomfilter,forcerelay@127.0.0.1:11001: the permissions mempool and bloomfilter have no effect: the node ends the connection to any peer that asks for its mempool or sends it a bloom filter (BIP 35, BIP 37)";
         let v2 = "warning: -whitebind=192.0.2.1:11001: this listener takes v2 connections only (BIP 324), so a program that knows only v1 cannot use it; on a loopback or private address, at a port that no -bind has, it takes both";
-        let cases: [Case<'_>; 27] = [
+        let cases: [Case<'_>; 26] = [
             // p2p_getaddr_caching's binds, beside the framework's own -bind=127.0.0.1 (CM-026).
             (
                 "-bind",
@@ -619,19 +611,12 @@ mod tests {
                 &["blocks_only=1"],
             ),
             ("-blocksonly", &["-blocksonly=0"], &[], &[]),
-            // The pending rows: as the product.
+            // The pending row: as the product.
             (
                 "-addnode",
                 &["-addnode=a.example"],
                 &["refused"],
                 &["refused"],
-            ),
-            // CM-012: the launcher's existence check and lock; `-addnode` alone is still pending.
-            (
-                "-blocksdir",
-                &["-blocksdir=/x"],
-                &["refused"],
-                &["emulated"],
             ),
             ("-par", &[], &[], &[]),
         ];

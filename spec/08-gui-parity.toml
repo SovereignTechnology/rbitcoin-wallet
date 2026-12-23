@@ -825,7 +825,7 @@ backend = "launcher"
 rpc = []
 qt_uses = "none"
 stock_node = "degraded"
-stock_node_note = "Qt reads chain-size constants from chainparams; no rbitcoin size figure was found (defaults table rbitcoin:docs/operator/storage.md:37-54 has none), so the needed-space line shows only what the launcher can state (Unverified)"
+stock_node_note = "Qt reads chain-size constants from chainparams; the launcher's figures are those of the node's documents, for the main chain alone (07 LA-056)"
 milestone = "G0"
 
 [[feature]]
@@ -837,7 +837,7 @@ backend = "launcher"
 rpc = []
 qt_uses = "none"
 stock_node = "degraded"
-stock_node_note = "rbitcoin prunes only witness data older than 288 blocks and has no size target (rbitcoin:docs/operator/operations.md:97); the checkbox maps to prune_seqsigwit and the GB field is disabled with that reason"
+stock_node_note = "rbitcoin prunes only witness data older than 288 blocks and has no size target (rbitcoin:docs/operator/operations.md:97); the checkbox maps to prune_seqsigwit and the GB field is disabled with that reason. Some 255 GiB of the main chain stay (07 LA-056)"
 milestone = "G0"
 
 [[feature]]
@@ -1713,7 +1713,7 @@ backend = "launcher"
 rpc = []
 qt_uses = "none"
 stock_node = "degraded"
-stock_node_note = "no blocks directory; the nearest is datadir_cold for append-only IBD files (rbitcoin:docs/operator/operations.md:65). Row shows datadir_cold or 'same as Datadir'"
+stock_node_note = "the node keeps a part of its files in a directory of its own there (07 section 3.2, -blocksdir). Row shows the blocks directory or 'same as Datadir'"
 milestone = "G0"
 
 [[feature]]

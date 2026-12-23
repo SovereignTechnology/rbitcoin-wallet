@@ -11,7 +11,8 @@
 //! 2. `<node> --version`, and the key table of the release it names (LA-060).
 //! 3. The node's data directory `<net datadir>/rbitcoin/` (decision D5, LA-065) and the place of its
 //!    socket (LA-063).
-//! 4. A rehearsal of the node's binds: every TCP address it is told to listen on is bound, all at once,
+//! 4. A look at what earlier starts left in the node's directories (LA-055) and at the free space there (LA-056). Then
+//!    a rehearsal of the node's binds: every TCP address it is told to listen on is bound, all at once,
 //!    and let go (LA-072); a question to Tor's control port and to each SOCKS proxy, if the options name one
 //!    (LA-053, LA-054); then `rbw-node.conf` is written (LA-061), and the node's address book put aside or back
 //!    (LA-052).
@@ -20,8 +21,8 @@
 //! 6. The wait for `run/health.addr` and for the first answer of `/healthz` (LA-064, LA-067). With that
 //!    the node is up and [`ManagedNode::link`] says where it is; whether it is serving is the edge's to
 //!    judge (step S14).
-//! 7. The watch: until a signal asks for shutdown (LA-006) or the node exits, which it must not do by
-//!    itself (LA-068). The launcher never starts it again.
+//! 7. The watch: until a signal asks for shutdown (LA-006), a disk is full (LA-056) or the node exits, which it must
+//!    not do by itself (LA-068). The launcher never starts it again.
 //!
 //! [`Children::stop`], between Core's two shutdown lines, in the order of LA-010: the node gets SIGTERM
 //! and all the time it needs (LA-069); then the cookie's place (none is written before step S14); then
@@ -35,6 +36,7 @@
 //! health request (two seconds at most), the version check (ten), and the questions to Tor and to the proxies (two
 //! each).
 
+use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
@@ -52,6 +54,8 @@ use rustix::fs::inotify;
 use rustix::net::sockopt;
 
 use crate::address_book;
+use crate::block_files::{self, Wanted};
+use crate::disk_space;
 use crate::exec::{self, ProbeError};
 use crate::files::sys_error_string;
 use crate::health::{file_id, is_alive, progress, read_listener_addr};
@@ -74,8 +78,8 @@ const POLL: Duration = Duration::from_millis(25);
 /// (`rbitcoin:crates/rbitcoin-node/src/run.rs:619-631`), so this does not depend on catch-up.
 const START_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// How often a running node is asked whether it is alive, and how often a node that takes its time to
-/// stop is reported (LA-069).
+/// How often a running node is asked whether it is alive and its disks are looked at (LA-056), and how often a node
+/// that takes its time to stop is reported (LA-069).
 const REPORT_INTERVAL: Duration = Duration::from_secs(10);
 
 /// The node's log in its data directory (decision D17).
@@ -114,6 +118,8 @@ pub struct ManagedNode {
     log_path: PathBuf,
     /// The length `node.log` had when this run opened it.
     log_start: u64,
+    /// The directories whose disks must not become full while the node runs (LA-056).
+    disks: Vec<PathBuf>,
     /// Whether the node answered `/healthz` when it was last asked, and when that was.
     alive: bool,
     asked: Option<Instant>,
@@ -376,6 +382,46 @@ fn release(held: &mut Vec<Held>, address: SocketAddr) -> Vec<(SocketAddr, usize)
     };
     let released = held.extract_if(.., is_pair);
     released.map(|other| (other.address, other.line)).collect()
+}
+
+/// Whether the node can start on what earlier starts left in its directories (LA-055), and whether there is room for it
+/// (LA-056); gives the directories whose disks have to be watched from then on. What this start asks for is in `lines`.
+/// The order is Core's: its chain first, then the space (`core:src/init.cpp:1912`, `:2034-2060`).
+fn look_at_files(
+    context: &mut StartContext<'_>,
+    lines: &[ConfLine],
+    net: &Path,
+    datadir: &Path,
+) -> Result<Vec<PathBuf>, Vec<u8>> {
+    let value = |key: &str| {
+        let line = lines.iter().find(|line| line.key == key);
+        line.map(|line| line.value.as_slice())
+    };
+    let second = value("datadir_cold").map(|path| Path::new(OsStr::from_bytes(path)));
+    let last_second = block_files::second_of(&net.join(NODE_CONF_NAME));
+    let pruned = value("prune_seqsigwit") == Some(b"1");
+    block_files::check(&Wanted {
+        datadir,
+        second,
+        last_second: last_second.as_deref(),
+        pruned,
+    })?;
+    let blocks = context
+        .args
+        .get_blocks_dir_path()
+        .map_err(|error| error.as_bytes().to_vec())?;
+    let disks = vec![net.to_path_buf(), datadir.to_path_buf(), blocks.clone()];
+    if let Some(dir) = disk_space::low(&disks, 0) {
+        // Core's text begins with the word that its printing puts before every init error.
+        return Err(cat(&[b"Error: ", &disk_space::low_text(dir)]));
+    }
+    if !block_files::has_chain(datadir) {
+        let elsewhere = second.map(|_| blocks.as_path());
+        for warning in disk_space::new_chain_warnings(context.chain, pruned, datadir, elsewhere) {
+            context.init_warning(&warning);
+        }
+    }
+    Ok(disks)
 }
 
 /// Rehearses the node's binds (LA-072): every TCP address `lines` tell the node to listen on is bound,
@@ -667,9 +713,12 @@ impl ManagedNode {
 
     /// The node ended although nobody told it to (LA-068). Its `Error:` lines are relayed as the
     /// launcher's own init errors (LA-011, LA-066); what is returned is the last error's text, which
-    /// names how the node ended.
+    /// names how the node ended. A full disk ends it too, and it says so in its log alone (LA-056).
     fn unexpected_exit(&self, context: &mut StartContext<'_>, status: ExitStatus) -> Vec<u8> {
         self.relay_errors(context);
+        if let Some(dir) = disk_space::low(&self.disks, disk_space::RESERVE) {
+            context.init_error(&disk_space::low_text(dir));
+        }
         let how = format!("rbitcoin-node exited unexpectedly ({}).", describe(status));
         cat(&[how.as_bytes(), &self.log_note()])
     }
@@ -710,6 +759,7 @@ impl ManagedNode {
         let mut lines = conf_lines(&endpoints, context.chain, context.findings);
         // Every value is checked before any of them is used as an address.
         render(table, &lines)?;
+        self.disks = look_at_files(context, &lines, net, datadir)?;
         for (level, note) in rehearse_binds(table, &mut lines, context.client_name)? {
             context.log(level, note.as_bytes());
         }
@@ -927,10 +977,10 @@ impl ManagedNode {
     }
 
     /// Step 7 of the module's sequence, one look: `Ok(true)` while the node runs and nothing asks for
-    /// shutdown, `Ok(false)` once SIGTERM or SIGINT has arrived (LA-006), `Err` with the error's text
-    /// when the node has exited by itself (LA-068). Every ten seconds the node is asked whether it is
-    /// alive (LA-067); a change is logged, and nothing else is done about it: the launcher neither
-    /// restarts nor kills a node. Call this every [`Self::POLL`].
+    /// shutdown, `Ok(false)` once SIGTERM or SIGINT has arrived (LA-006) or a disk is full (LA-056), `Err` with
+    /// the error's text when the node has exited by itself (LA-068). Every ten seconds the node is asked
+    /// whether it is alive (LA-067); a change is logged, and nothing else is done about it: the launcher neither
+    /// restarts nor kills a node. Call this every [`Self::POLL`], and not again after `Ok(false)`.
     pub fn watch(&mut self, context: &mut StartContext<'_>) -> Result<bool, Vec<u8>> {
         match self.tick(context)? {
             Tick::Stop => return Ok(false),
@@ -957,6 +1007,12 @@ impl ManagedNode {
                 );
             }
             self.alive = answers;
+            if let Some(dir) = disk_space::low(&self.disks, disk_space::RESERVE) {
+                // core:src/init.cpp:1543, and which disk it is.
+                context.log(Level::Error, b"Shutting down due to lack of disk space!");
+                context.log(Level::Error, &disk_space::low_text(dir));
+                return Ok(false);
+            }
         }
         Ok(true)
     }
@@ -1058,6 +1114,104 @@ mod tests {
         assert_eq!(describe(ExitStatus::from_raw(3 << 8)), "exit status 3");
         assert_eq!(describe(ExitStatus::from_raw(9)), "signal 9");
         assert_eq!(describe(ExitStatus::from_raw(15)), "signal 15");
+    }
+
+    /// LA-056. `/proc` has a file system of its own, which says that none of its space is free: that is a full disk.
+    #[test]
+    fn a_full_disk_ends_the_start_and_the_run() {
+        let full = Path::new("/proc");
+        let room = std::env::temp_dir().join(format!("rbw-room-{}", std::process::id()));
+        std::fs::create_dir_all(&room).unwrap();
+        let mut args = rbw_args::ArgsManager::new();
+        crate::register_options(&mut args).unwrap();
+        let datadir = format!("-datadir={}", room.display());
+        args.parse_parameters(&["bitcoind", datadir.as_str()])
+            .unwrap();
+        args.select_base_params(rbw_args::ChainType::Main);
+
+        // Before the start: Core's text, which begins with the word that is printed before it.
+        let (found, logged) = StartContext::in_test(&mut args, full, |context| {
+            look_at_files(context, &[], full, &full.join(NODE_DATADIR_NAME))
+        });
+        let error = b"Error: Disk space is low for \"/proc\"".to_vec();
+        assert_eq!((found, logged), (Err(error), Vec::new()));
+
+        // While it runs: at the look every ten seconds, not before.
+        let mut node = ManagedNode {
+            link: Some(NodeLink {
+                rpc_socket: PathBuf::new(),
+                health: SocketAddr::from((Ipv4Addr::LOCALHOST, free_port())),
+            }),
+            disks: vec![room.clone(), full.to_path_buf()],
+            asked: Some(Instant::now()),
+            ..ManagedNode::default()
+        };
+        let mut watch = |node: &mut ManagedNode| {
+            StartContext::in_test(&mut args, full, |context| node.watch(context))
+        };
+        assert_eq!(watch(&mut node), (Ok(true), Vec::new()));
+        node.asked = None;
+        let low = "Disk space is low for \"/proc\"";
+        assert_eq!(
+            watch(&mut node),
+            (
+                Ok(false),
+                owned(&["Shutting down due to lack of disk space!", low])
+            )
+        );
+
+        // A node that was faster: the disk is named before its end is.
+        let mut ended = |node: &ManagedNode| {
+            let status = ExitStatus::from_raw(0);
+            StartContext::in_test(&mut args, full, |context| {
+                String::from_utf8(node.unexpected_exit(context, status)).unwrap()
+            })
+        };
+        let text = "rbitcoin-node exited unexpectedly (exit status 0). Its log is .";
+        assert_eq!(ended(&node), (text.to_owned(), owned(&[low])));
+        node.disks = Vec::new();
+        assert_eq!(ended(&node), (text.to_owned(), Vec::new()));
+        std::fs::remove_dir_all(&room).unwrap();
+    }
+
+    /// LA-056: Core's warning about the space for the whole chain is for a data directory that has none yet.
+    #[test]
+    fn the_space_for_the_whole_chain_is_looked_at_before_there_is_one() {
+        let room = std::env::temp_dir().join(format!("rbw-new-chain-{}", std::process::id()));
+        let datadir = room.join(NODE_DATADIR_NAME);
+        std::fs::create_dir_all(datadir.join("store")).unwrap();
+        let mut args = rbw_args::ArgsManager::new();
+        crate::register_options(&mut args).unwrap();
+        let option = format!("-datadir={}", room.display());
+        args.parse_parameters(&["bitcoind", option.as_str()])
+            .unwrap();
+        args.select_base_params(rbw_args::ChainType::Main);
+        let mut look = |lines: &[ConfLine]| {
+            StartContext::in_test(&mut args, &room, |context| {
+                look_at_files(context, lines, &room, &datadir)
+            })
+        };
+        let disks = vec![room.clone(), datadir.clone(), room.join("blocks")];
+        // How much is free here is the machine's: the texts are those of `disk_space`.
+        let texts = |pruned: bool, blocks: Option<&Path>| -> Vec<String> {
+            let chain = rbw_args::ChainType::Main;
+            let texts = disk_space::new_chain_warnings(chain, pruned, &datadir, blocks);
+            let text = |text: &Vec<u8>| String::from_utf8_lossy(text).into_owned();
+            texts.iter().map(text).collect()
+        };
+        assert_eq!(look(&[]), (Ok(disks.clone()), texts(false, None)));
+        let pruned = [line("prune_seqsigwit", "1", "-prune")];
+        assert_eq!(look(&pruned), (Ok(disks.clone()), texts(true, None)));
+        // The disk of the second directory is the one of the blocks directory it will be in.
+        let second = room.join("blocks").join(NODE_DATADIR_NAME);
+        let split = [line("datadir_cold", second.to_str().unwrap(), "-blocksdir")];
+        assert_eq!(
+            look(&split),
+            (Ok(disks.clone()), texts(false, Some(&room.join("blocks"))))
+        );
+        std::fs::write(datadir.join("store").join("meta"), "").unwrap();
+        assert_eq!(look(&[]), (Ok(disks), Vec::new()));
+        std::fs::remove_dir_all(&room).unwrap();
     }
 
     fn line(key: &'static str, value: &str, source: &'static str) -> ConfLine {

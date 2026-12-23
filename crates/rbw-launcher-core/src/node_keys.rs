@@ -318,7 +318,7 @@ mod tests {
             .iter()
             .filter_map(|row| row.mapping)
             .filter(|mapping| mapping.conversion == Conversion::Function);
-        assert_eq!(functions.count(), 37);
+        assert_eq!(functions.count(), 38);
     }
 
     #[test]
