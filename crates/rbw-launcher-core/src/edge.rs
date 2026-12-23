@@ -20,7 +20,8 @@
 //! 4. To each, when it is started: the launcher's `hello`, then the child's, checked for the protocol, the
 //!    role and this build's identity, `rbw_ipc::BUILD_IDENTITY` (LA-210, LA-217).
 //! 5. `chain_config`, with the node's socket; `util_config`; `edge_config`, with the node's socket and health
-//!    address (LA-067) and the addresses bound at step 1. The edge then gets a `listener` for each of them, with
+//!    address (LA-067), what is to be asked of the node when it starts to serve (LA-057) and the addresses bound at
+//!    step 1. The edge then gets a `listener` for each of them, with
 //!    the socket: the launcher keeps its own copy and never accepts on it (`01` TR-001). To each a `worker_link`
 //!    after that, with its end of a socket pair: the one between the edge and `rbw-util`, and the one between that
 //!    and `rbw-chain` (`06` SE-023). The launcher keeps no copy of any end. With `-signer`, `rbw-util` gets one more,
@@ -30,7 +31,8 @@
 //! 8. In the loop below: the wallets of the startup, one after the other, and `warmup_finished` after the last one.
 //!    Without wallets the edge's warmup is over at step 6; with them the edge's answer `warmup_ended` (`06` §3.1) is
 //!    the moment it is over. `-startupnotify` then (decision D16, LA-124): the command is looked at again in the loop
-//!    and is never waited for (LA-123).
+//!    and is never waited for (LA-123). When the edge gives the node the time of `-mocktime`, all of this waits until
+//!    the node serves (LA-057): a wallet that is opened gives the node its transactions, and their time is to be that.
 //!
 //! A request to shut down that arrives at step 1 or 2 ends the start there (`Shutdown requested.
 //! Exiting.`, LA-008). One that arrives during steps 3 to 6, a signal or the edge's `stop_requested`
@@ -44,16 +46,17 @@
 //!
 //! # Running
 //!
-//! The loop waits for what its own children say, [`ManagedNode::POLL`] at most. In each turn the launcher logs what its own children wrote to their standard errors
-//! (LA-214), looks at the signals and the node ([`ManagedNode::watch`]), at the exits of the others, and reads
-//! their control channels: `node_serving` is logged and ends the relay of the node's `Error:` lines
-//! (LA-066, LA-067); `stop_requested` is a request to shut down like SIGTERM (LA-009); `warning` is
-//! one `debug.log` line (LA-007). `chain_tip` and `chain_warning` from `rbw-chain` start `-blocknotify` and
-//! `-alertnotify` (LA-124). The end of one of the three or of its channel, a frame that cannot be decoded
-//! and a message out of place are an unexpected child exit (LA-008, LA-210, LA-213). `rbw-util` has nothing to
-//! send but a `warning`. The edge's `wallet_start` and `wallet_dir_query` and all that a wallet process says are for
-//! `wallets.rs`; the end of a wallet process ends nothing else (LA-206). What `rbw-util` and the wallet processes ask of the external
-//! signer is run in the same loop (`signer.rs`).
+//! The loop waits for what its own children say, [`ManagedNode::POLL`] at most. In each turn the launcher logs what its
+//! own children wrote to their standard errors (LA-214), looks at the signals and the node ([`ManagedNode::watch`]), at
+//! the exits of the others, and reads their control channels: `node_serving` is logged and ends the relay of the node's
+//! `Error:` lines (LA-066, LA-067); an `init_error` in its place, for a node that does not take the time of the start,
+//! ends the launcher (LA-057); `stop_requested` is a request to shut down like SIGTERM (LA-009); `warning` is one
+//! `debug.log` line (LA-007). `chain_tip` and `chain_warning` from `rbw-chain` start `-blocknotify` and `-alertnotify`
+//! (LA-124). The end of one of the three or of its channel, a frame that cannot be decoded and a message out of place
+//! are an unexpected child exit (LA-008, LA-210, LA-213). `rbw-util` has nothing to send but a `warning`. The edge's
+//! `wallet_start` and `wallet_dir_query` and all that a wallet process says are for `wallets.rs`; the end of a wallet
+//! process ends nothing else (LA-206). What `rbw-util` and the wallet processes ask of the external signer is run in
+//! the same loop (`signer.rs`).
 //!
 //! The line Core logs when its start is done, `init message: Done loading`, is logged once the edge has answered
 //! `warmup_ended` and the node has served, whichever is later (`core:src/init.cpp:2411`, `core:src/noui.cpp:52-55`).
@@ -145,6 +148,8 @@ pub struct ManagedChildren {
     signer: Option<Broker>,
     /// Whether the node has served.
     served: bool,
+    /// Whether the edge gives the node the time of `-mocktime` before it reports it (LA-057).
+    sets_clock: bool,
     /// Whether the wallets of the startup are open, if there are wallets.
     warm: bool,
     /// Whether Core's `Done loading` line is logged.
@@ -310,6 +315,7 @@ impl ManagedChildren {
         let EdgeSetup { mut config, .. } = setup;
         config.util = true;
         config.wallets = self.wallets.is_some();
+        self.sets_clock = config.mock_time.is_some();
         let tx_index = context
             .args
             .get_bool_arg_or("-txindex", false)
@@ -523,8 +529,8 @@ impl ManagedChildren {
         Ok(())
     }
 
-    /// The line Core logs when its start is done, once: when the edge's warmup is over (`warmup_ended`) and the node has
-    /// served. `-startupnotify`, run when the warmup ends, is before it if the node serves by then.
+    /// The line Core logs when its start is done, once: when the edge's warmup is over (`warmup_ended`) and the node
+    /// has served. `-startupnotify`, run when the warmup ends, is before it if the node serves by then.
     fn started(&mut self, context: &mut StartContext<'_>) {
         if self.warm && self.served && !std::mem::replace(&mut self.done_loading, true) {
             context.log(Level::Info, b"init message: Done loading");
@@ -555,6 +561,8 @@ impl ManagedChildren {
                     }
                     self.warmed_up(context)?;
                 }
+                // LA-057: the node does not take what the start gives it.
+                Ok(Some(Message::InitError { text })) => return Err(text.into_bytes()),
                 // LA-009: as SIGTERM; the edge has written its reply.
                 Ok(Some(Message::StopRequested)) => return Ok(false),
                 Ok(Some(Message::Warning { text })) => {
@@ -622,9 +630,6 @@ impl ManagedChildren {
         util: &mut OwnChild,
         chain: &mut OwnChild,
     ) -> Result<(), Vec<u8>> {
-        if self.wallets.is_none() {
-            self.warmed_up(context)?;
-        }
         loop {
             edge.log_lines(context);
             util.log_lines(context);
@@ -650,10 +655,16 @@ impl ManagedChildren {
                 Err(RecvError::Closed) => return Err(util.unexpected_end(context)),
                 Err(error) => return Err(util.broken(&error)),
             }
+            // LA-057: what is in the node before its clocks have the time of the start keeps the real one.
+            let may_load = self.served || !self.sets_clock;
             if let Some(wallets) = self.wallets.as_mut() {
                 wallets.turn(context, edge, chain)?;
                 // `warmup_finished` goes out at this turn; the edge's `warmup_ended` (hear_edge) ends the warmup.
-                wallets.startup_turn(context, edge)?;
+                if may_load {
+                    wallets.startup_turn(context, edge)?;
+                }
+            } else if may_load && !self.warm {
+                self.warmed_up(context)?;
             }
             if !self.hear_edge(edge, chain, context)? {
                 return Ok(());
@@ -698,7 +709,7 @@ impl Children for ManagedChildren {
         let Some(link) = self.node.link() else {
             return Err(b"rbitcoin-node is up but its place is not known".to_vec());
         };
-        let setup = setup.with_node(link);
+        let setup = setup.with_node(link).with_start_calls(context.findings);
         match self.bring_up(context, setup) {
             Ok(true) => self.serve(context),
             Ok(false) => Ok(()),

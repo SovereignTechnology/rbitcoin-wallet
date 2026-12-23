@@ -4,7 +4,8 @@
 //! Each function does three things in this order: Core's own check of the value, with Core's text, where
 //! Core checks it (LA-043; a [`Verdict::Invalid`]); the row's "mapped / refused" rule (LA-041, LA-042; a
 //! [`Verdict::Refused`] that says what the node lacks); then the node's conf line or lines, in the form
-//! the node's `apply_kv` reads (`rbitcoin:crates/rbitcoin-node/src/config.rs:1480-2160`). They are pure
+//! the node's `apply_kv` reads (`rbitcoin:crates/rbitcoin-node/src/config.rs:1480-2160`), or the call that the edge
+//! makes in their place once the node serves ([`StartCall`], LA-057). They are pure
 //! functions of the arguments, called at every start whether their option is set or not, after
 //! parameter interaction (LA-026). They look outside in three places: `-asmap` reads its file, `-blocksdir` looks
 //! whether it names the data directory, and `-i2psam` asks whether an address is one of this machine's.
@@ -25,11 +26,12 @@ use std::os::unix::ffi::OsStrExt;
 
 use rbw_args::{ArgsError, ArgsManager, ChainType};
 use rbw_coreutil::{
-    SafeChars, hex_str, sanitize_bytes, split_host_port_parts, to_integral, try_parse_hex,
+    SafeChars, hex_str, sanitize_bytes, split_host_port_parts, to_integral, trim_bytes,
+    try_parse_hex,
 };
 
 use crate::disk_space::MAIN_CHAIN;
-use crate::disposition::{NodeConf, Verdict};
+use crate::disposition::{NodeConf, StartCall, Verdict};
 use crate::node_conf::NODE_DATADIR_NAME;
 use crate::options::OptionRow;
 use crate::order::{CoreStep, check_ports_of};
@@ -71,6 +73,7 @@ fn function(id: &str) -> Option<MapFn> {
         "blocksdir" => blocksdir,
         "prune" => prune,
         "blockfilterindex" => blockfilterindex,
+        "addnode" => addnode,
         "asmap" => asmap,
         "bind" => bind,
         "connect" => connect,
@@ -1420,12 +1423,14 @@ fn whitelist(ctx: &Ctx<'_>) -> Out {
     Ok(out)
 }
 
-/// A peer to connect to, as `-connect` or `-seednode` names it.
+/// A peer to connect to, as `-addnode`, `-connect` or `-seednode` names it.
 struct Peer {
     /// Its network, as [`network_of`] has it.
     net: &'static str,
-    /// What the node is given: an address with its port, or the name as it was given.
+    /// What the node's conf file is given: an address with its port, or a name.
     value: String,
+    /// What the node's `addnode` call is given: the text of the option.
+    named: String,
 }
 
 /// The network of an address, as the node sorts it (`rbitcoin:crates/rbitcoin-net/src/netaddr.rs:449-457`, `:506-542`)
@@ -1464,12 +1469,18 @@ fn is_overlay_address(host: &str, net: &str) -> bool {
     host.len() == length + suffix.len() && name.iter().all(base32)
 }
 
-/// Reads one value of `option`, `-connect` or `-seednode`, for the node.
+/// Reads one value of `option`, `-addnode`, `-connect` or `-seednode`, for the node.
 ///
 /// Core gives an address without a port the chain's default port, and one of I2P port 0 (`core:src/net.cpp:3509-3517`).
-/// The node takes an address without a port for the name of a host, which it then has looked up
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:2274-2299`), so the port is always written. An onion or I2P address
-/// that is none ends the node's start with a line in its own log, and is refused here.
+/// The node takes an address without a port in its conf file for the name of a host, which it then has looked up
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:2274-2299`), so the port is always written there. An onion or I2P
+/// address that is none ends the node's start with a line in its own log, and is refused here.
+///
+/// Its `addnode` call adds the port by itself (`rbitcoin:crates/rbitcoin-net/src/peers.rs:5009-5027`), and gets the
+/// text as it is: `addnode` with `remove` has to give the same text again, there as in Core
+/// (`rbitcoin:crates/rbitcoin-net/src/peers.rs:4211-4219`, `core:src/net.cpp:3862-3872`). It gets the other form where
+/// it reads something else than Core does: in brackets around what is no IPv6 address, and in an IPv4 address written
+/// as one of IPv6.
 fn peer(option: &str, raw: &[u8], chain: ChainType) -> Result<Peer, Stop> {
     let bad = |reason: &str| Err(refuse(option, raw, reason));
     const NOTHING: &str = "it is neither an address nor a host name";
@@ -1486,7 +1497,8 @@ fn peer(option: &str, raw: &[u8], chain: ChainType) -> Result<Peer, Stop> {
     if port == 0 && net != "i2p" {
         return bad("the node needs a port other than 0");
     }
-    let value = match (net, ip_literal(host)) {
+    let ip = ip_literal(host);
+    let value = match (net, ip) {
         (_, Some(ip)) if !is_valid_ip(ip) => {
             return bad("the address is not one a connection can be made to");
         }
@@ -1496,9 +1508,15 @@ fn peer(option: &str, raw: &[u8], chain: ChainType) -> Result<Peer, Stop> {
         }
         ("onion" | "i2p", _) => format!("{host}:{port}"),
         _ if !could_be_host_name(host) => return bad(NOTHING),
-        _ => text.to_owned(),
+        _ => match parts.port {
+            Some(port) => format!("{host}:{port}"),
+            None => host.clone(),
+        },
     };
-    Ok(Peer { net, value })
+    let v6 = ip.is_some_and(|ip| ip.is_ipv6());
+    let read_alike = host.parse().ok() == ip && (v6 || !text.starts_with('['));
+    let named = if read_alike { text } else { &value }.to_owned();
+    Ok(Peer { net, value, named })
 }
 
 /// Which networks the node can connect to while it catches up with the chain. It does that at every start, and for as
@@ -1614,6 +1632,27 @@ fn connect(ctx: &Ctx<'_>) -> Out {
     }
     let warnings = unreachable.into_iter();
     out.extend(warnings.map(|(raw, problem)| warning("-connect", raw, problem)));
+    Ok(out)
+}
+
+/// `-addnode` (section 3.3): a peer that the node is to keep a connection to beside its others, and with `-connect`
+/// too. Its conf file has no key for one, so the edge asks for it once the node serves ([`StartCall`], LA-057). Such a
+/// peer is not one of those that `-onlynet` is about, in the node as in Core.
+///
+/// Core drops an empty value with this warning (`core:src/init.cpp:2196-2204`).
+fn addnode(ctx: &Ctx<'_>) -> Out {
+    let reach = Reach::read(ctx.args)?;
+    let mut out = Vec::new();
+    for raw in &ctx.args.get_args("-addnode")? {
+        if trim_bytes(raw).is_empty() {
+            out.push(Verdict::Warning(b"Ignoring empty -addnode value".to_vec()));
+            continue;
+        }
+        let peer = peer("-addnode", raw, ctx.chain)?;
+        out.push(Verdict::StartCall(StartCall::AddNode(peer.named)));
+        let problem = reach.as_ref().and_then(|reach| reach.no_way(peer.net));
+        out.extend(problem.map(|problem| warning("-addnode", raw, problem)));
+    }
     Ok(out)
 }
 
@@ -2422,19 +2461,37 @@ fn limitclustersize(ctx: &Ctx<'_>) -> Out {
     Ok(vec![conf("limit_cluster_size", kvb.to_string())])
 }
 
-/// `-mocktime` (section 3.5): `mock_time` (`rbitcoin:crates/rbitcoin-node/src/config.rs:2089-2097`). Core
-/// asserts that the time is not negative (`core:src/init.cpp:1161-1164`, `core:src/util/time.cpp:53-57`):
-/// it has no error text for that, so a negative time is refused in words of ours.
+/// `-mocktime` (section 3.5): `mock_time` (`rbitcoin:crates/rbitcoin-node/src/config.rs:2089-2097`), with which the
+/// node starts. It sets the clock of the node's chain alone (`rbitcoin:crates/rbitcoin-node/src/run.rs:730-732`). Core
+/// has one clock for everything, so on regtest the edge also makes the call that sets those of the node's mempool and
+/// of its peers (`rbitcoin:crates/rbitcoin-rpc/src/methods/mine.rs:557-573`, LA-057). On the other chains the node
+/// refuses that call, as Core does, and a warning says what keeps the real time.
+///
+/// Core asserts that the time is not negative (`core:src/init.cpp:1161-1164`, `core:src/util/time.cpp:53-57`), and its
+/// clock, which counts nanoseconds, overflows with one after the last that the node takes. It has no error text for
+/// either, so both are refused in words of ours.
 fn mocktime(ctx: &Ctx<'_>) -> Out {
-    let seconds = ctx.args.get_int_arg_or("-mocktime", 0)?;
-    if seconds < 0 {
+    // rbitcoin:crates/rbitcoin-rpc/src/methods/mine.rs:594
+    const LAST: u64 = 9_223_372_036;
+    let Ok(seconds) = u64::try_from(ctx.args.get_int_arg_or("-mocktime", 0)?) else {
         let reason = "a mock time is a number of seconds since 1970 and cannot be negative";
+        return Err(refuse("-mocktime", &shown(ctx)?, reason));
+    };
+    if seconds > LAST {
+        let reason =
+            "the clock of the node ends 9223372036 seconds after 1970, as Bitcoin Core's does";
         return Err(refuse("-mocktime", &shown(ctx)?, reason));
     }
     if seconds == 0 {
         return Ok(Vec::new());
     }
-    Ok(vec![conf("mock_time", seconds.to_string())])
+    let rest = if ctx.chain == ChainType::Regtest {
+        Verdict::StartCall(StartCall::SetMockTime(seconds))
+    } else {
+        let text = "the node's mempool and its peers keep the real time, because the node takes a time for them on regtest alone";
+        warning("-mocktime", &shown(ctx)?, text)
+    };
+    Ok(vec![conf("mock_time", seconds.to_string()), rest])
 }
 
 /// `-maxtipage` (section 3.5): `max_tip_age`, the same number of seconds. With a negative one no tip is recent for Core

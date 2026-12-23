@@ -1,7 +1,8 @@
 //! The link to the node: a blocking JSON-RPC client on the node's unix socket, or on TCP with the
-//! node's Bearer token (`spec/01-transport.md` section 6.3, TR-100 to TR-106), and the probe that
-//! says when the node serves (`spec/07-launcher.md` LA-067). Nothing here is a port of Core, which
-//! has no such link; the facts about the node are cited as `rbitcoin:<path>:<line>` at the pin.
+//! node's Bearer token (`spec/01-transport.md` section 6.3, TR-100 to TR-106), and the probe, which
+//! says when the node serves (`spec/07-launcher.md` LA-067) and makes the calls that belong to the node's
+//! start ([`StartCalls`], LA-057). Nothing here is a port of Core, which has no such link; the facts about
+//! the node are cited as `rbitcoin:<path>:<line>` at the pin.
 //!
 //! One call is one HTTP request, `POST /` with the body
 //! `{"jsonrpc":"2.0","id":<n>,"method":"<name>","params":[...]}` (TR-082), on a connection taken
@@ -32,6 +33,7 @@
 //! its worker. Memory: a call holds its request body once and its reply once; the pool holds at
 //! most [`LinkLimits::pool_max`] idle connections.
 
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -42,7 +44,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rbw_coreutil::trim_bytes;
+use rbw_coreutil::{SafeChars, sanitize_string, trim_bytes};
 use rbw_http::{RECV_BUFFER_SIZE, ReceivedReply, ReplyError, ReplyParser, ReplyProgress};
 use rbw_ipc::{EdgeConfig, Message, NodeLink as NodeLinkConfig};
 use rbw_json::{Top, VType, Value, scan_members, scan_top};
@@ -68,6 +70,9 @@ const TOKEN_FILE_MAX: u64 = 4096;
 /// How often a connect that failed for another reason than "refused" or "no socket" is tried again
 /// before the node counts as not reachable (TR-103, TR-104).
 const CONNECT_RETRIES: usize = 2;
+
+/// The most characters of an error message of the node's that a line of ours repeats.
+const NODE_MESSAGE_MAX: usize = 1000;
 
 /// The numbers of the node link. The product's are [`LinkLimits::default`]; a test build sets
 /// smaller ones through [`crate::Hooks::link_limits`]. `spec/01-transport.md` names the first four
@@ -197,6 +202,37 @@ enum Trip {
     TooLarge,
 }
 
+/// What the edge asks of the node when it starts to serve, because the node's conf file has no key for it
+/// (`spec/07-launcher.md` LA-057). Each is asked once, and not again when the node serves again after a pause: a
+/// client may have set another time by then, or taken a peer away.
+pub(crate) struct StartCalls {
+    /// The time for the node's clocks, until it has it.
+    mock_time: Option<u64>,
+    /// The peers that the node was not told of yet.
+    add_nodes: VecDeque<String>,
+}
+
+impl StartCalls {
+    /// Those of the configuration.
+    pub(crate) fn new(config: &EdgeConfig) -> Self {
+        Self {
+            mock_time: config.mock_time,
+            add_nodes: config.add_nodes.iter().cloned().collect(),
+        }
+    }
+}
+
+/// The message of an error of the node's, for a line of ours: what it says, without the characters that a terminal
+/// would act on.
+fn node_message(error: &ErrorObject) -> String {
+    let error = Value::read(&error.json).unwrap_or(Value::NULL);
+    let message = error.find_value("message").get_str().unwrap_or_default();
+    // The safe characters are ASCII, so it can be cut anywhere.
+    let mut message = sanitize_string(message, SafeChars::Default);
+    message.truncate(NODE_MESSAGE_MAX);
+    message
+}
+
 /// A place in the budget of TR-101, given back when dropped or released.
 struct Permit<'a> {
     link: &'a Inner,
@@ -276,6 +312,14 @@ fn request_body(id: &str, method: &str, params: &[u8]) -> Vec<u8> {
     body.extend_from_slice(params);
     body.push(b'}');
     body
+}
+
+/// The parameters of a call of the edge's own.
+fn array(params: impl IntoIterator<Item = Value>) -> Value {
+    let mut array = Value::array();
+    // Cannot fail: `array` is an array.
+    let _ = array.push_all(params);
+    array
 }
 
 /// What the node's reply holds for the call with this `id` (TR-082, TR-084): the bytes of its
@@ -628,12 +672,17 @@ impl Inner {
         self.ctx.log.warning(format!("rbw-edge: {what}"));
     }
 
-    /// Asks the node for its chain state on the link itself: outside the budget, as a call that
-    /// may be sent again.
-    fn chain_info(&self, probe: bool) -> Option<Vec<u8>> {
+    /// A call of the edge's own: outside the budget, and sent again when its reply does not come, which none of these
+    /// minds.
+    fn own_call(
+        &self,
+        method: &'static str,
+        params: &Value,
+        probe: bool,
+    ) -> Result<Outcome, LinkFault> {
         let call = NodeCall {
-            method: "getblockchaininfo",
-            params: b"[]",
+            method,
+            params: &params.write(),
             long_poll: false,
             read_only: true,
         };
@@ -641,7 +690,12 @@ impl Inner {
             link: self,
             held: false,
         };
-        match self.exchange(&call, &mut no_permit, probe) {
+        self.exchange(&call, &mut no_permit, probe)
+    }
+
+    /// Asks the node for its chain state.
+    fn chain_info(&self, probe: bool) -> Option<Vec<u8>> {
+        match self.own_call("getblockchaininfo", &Value::array(), probe) {
             Ok(Outcome::Result(result)) => Some(result),
             _ => None,
         }
@@ -672,10 +726,58 @@ impl Inner {
         false
     }
 
+    /// Gives the node the time of the start, if there is one, before anybody hears that it serves, so that no
+    /// transaction comes into its mempool with another. Its conf key for the time sets the clock of its chain alone;
+    /// this call also sets those of its mempool and of its peers
+    /// (`rbitcoin:crates/rbitcoin-rpc/src/methods/mine.rs:557-573`).
+    ///
+    /// `false` when the node gave no answer: it is then asked again, as by the probe. An error of the node's is the
+    /// text that ends the start.
+    fn set_clock(&self, calls: &mut StartCalls) -> Result<bool, String> {
+        let Some(seconds) = calls.mock_time else {
+            return Ok(true);
+        };
+        match self.own_call("setmocktime", &array([Value::uint(seconds)]), true) {
+            Ok(Outcome::Result(_)) => {
+                calls.mock_time = None;
+                Ok(true)
+            }
+            Ok(Outcome::Error(error)) => Err(format!(
+                "rbitcoin-node does not take the time of -mocktime={seconds}: {}",
+                node_message(&error)
+            )),
+            Err(_) => Ok(false),
+        }
+    }
+
+    /// Tells the node of the peers that are left, one after the other; it keeps a connection to each from then on. It
+    /// looks a name up before it answers (`rbitcoin:crates/rbitcoin-net/src/peers.rs:4192-4210`, `:4411-4425`), so
+    /// nobody waits for this. A peer that it does not take is a warning, and the next one follows. When the node stops
+    /// serving meanwhile, the rest waits until it serves again.
+    fn name_peers(&self, calls: &mut StartCalls) {
+        while !self.interrupted()
+            && let Some(node) = calls.add_nodes.pop_front()
+        {
+            let params = array([Value::str(node.as_str()), Value::str("add")]);
+            let problem = match self.own_call("addnode", &params, true) {
+                Ok(Outcome::Result(_)) => continue,
+                Ok(Outcome::Error(error)) => node_message(&error),
+                Err(LinkFault::NotServing) => {
+                    calls.add_nodes.push_front(node);
+                    return;
+                }
+                Err(_) => "it gave no answer".to_owned(),
+            };
+            self.ctx.log.warning(format!(
+                "rbw-edge: the node did not take -addnode={node}: {problem}"
+            ));
+        }
+    }
+
     /// The probe's thread: while the node does not serve it is asked every
     /// [`LinkLimits::probe_interval`]; when it starts to answer the launcher is told
-    /// (`rbw_ipc::Message::NodeServing`), once for each time it starts.
-    fn probe_loop(&self) {
+    /// (`rbw_ipc::Message::NodeServing`), once for each time it starts. `calls` go to the node the first time.
+    fn probe_loop(&self, mut calls: StartCalls) {
         loop {
             {
                 let serving = lock(&self.serving);
@@ -688,12 +790,27 @@ impl Inner {
             if self.interrupted() {
                 return;
             }
-            if self.probe() {
-                self.set_serving(true);
-                // A launcher that is gone needs no word; the main thread sees the channel end.
-                let _ = self.control.send(&Message::NodeServing);
-            } else if !self.pause(self.limits.probe_interval) {
-                return;
+            let ready = if self.probe() {
+                self.set_clock(&mut calls)
+            } else {
+                Ok(false)
+            };
+            match ready {
+                Ok(true) => {
+                    self.set_serving(true);
+                    // A launcher that is gone needs no word; the main thread sees the channel end.
+                    let _ = self.control.send(&Message::NodeServing);
+                    self.name_peers(&mut calls);
+                }
+                Ok(false) => {
+                    if !self.pause(self.limits.probe_interval) {
+                        return;
+                    }
+                }
+                Err(text) => {
+                    let _ = self.control.send(&Message::InitError { text });
+                    return;
+                }
             }
         }
     }
@@ -735,12 +852,13 @@ impl Link {
         }
     }
 
-    /// Starts the probe. Until it reports the node, every call is answered `NotServing`.
-    pub(crate) fn start_probe(&self) -> io::Result<()> {
+    /// Starts the probe, which makes `calls` when the node serves. Until it reports the node, every call is answered
+    /// `NotServing`.
+    pub(crate) fn start_probe(&self, calls: StartCalls) -> io::Result<()> {
         let inner = Arc::clone(&self.inner);
         thread::Builder::new()
             .name("nodeprobe".to_owned())
-            .spawn(move || inner.probe_loop())
+            .spawn(move || inner.probe_loop(calls))
             .map(drop)
     }
 }

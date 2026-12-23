@@ -74,7 +74,7 @@ mod wallets;
 
 pub use cookie::{CookieFile, WrittenCookie, interpret_perm_string, perms_to_symbolic_string};
 pub use disposition::{
-    Finding, NodeConf, Overrides, Verdict, evaluate, evaluate_option, evaluate_with,
+    Finding, NodeConf, Overrides, StartCall, Verdict, evaluate, evaluate_option, evaluate_with,
     node_network_name, pending_mappings,
 };
 pub use edge::ManagedChildren;

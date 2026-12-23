@@ -5,7 +5,7 @@
 //! `debug.log` (accepted-no-effect, decision D9), a node conf line (the mappings that are plain data) or
 //! the owner that emulates it. A mapping that is a function ([`Conversion::Function`]; the module
 //! `mappings`) is asked at every start, set or not, and gives Core's own error for a bad value (LA-043),
-//! a refusal, or its conf lines.
+//! a refusal, or its conf lines and what is to be asked of the node once it serves (LA-057).
 //!
 //! No text built here holds the value of a `SENSITIVE` option (LA-027).
 
@@ -41,6 +41,16 @@ impl fmt::Debug for NodeConf {
     }
 }
 
+/// What the edge asks of the node when that starts to serve: what an option says and the node's conf file has no key
+/// for, or none that says all of it (LA-057).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StartCall {
+    /// `setmocktime`: the time for the clocks of the node.
+    SetMockTime(u64),
+    /// `addnode` with `add`: a peer that the node is to keep a connection to beside its others.
+    AddNode(String),
+}
+
 /// What one option, set to something other than Core's default, leads to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -60,6 +70,8 @@ pub enum Verdict {
     Note(Vec<u8>),
     /// A line of the node's conf file.
     NodeConf(NodeConf),
+    /// A call to the node once it serves.
+    StartCall(StartCall),
     /// The owner process produces Core's behaviour; a later step hands it the value.
     Emulated(Owner),
 }

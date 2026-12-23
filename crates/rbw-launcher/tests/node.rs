@@ -2153,12 +2153,12 @@ fn the_privacy_and_network_options_are_mapped_or_refused_never_ignored() {
             "-proxy=127.0.0.1:9050 is not supported with rbitcoin-node: with -cjdnsreachable=1 the node connects to CJDNS addresses directly and not through a proxy; -proxy=0=cjdns after it says the same to Bitcoin Core",
         ),
         (
-            &["-addnode=1.2.3.4"],
-            "-addnode=1.2.3.4 is not supported with rbitcoin-node: the node has no additive peer list; its connect list is exclusive",
+            &["-addnode=1.2.3.4:0"],
+            "-addnode=1.2.3.4:0 is not supported with rbitcoin-node: the node needs a port other than 0",
         ),
         (
             &["-dns=0"],
-            "-dns=0 is not supported with rbitcoin-node: the node looks up the host names that -connect and the addnode RPC give it, and has no switch for that",
+            "-dns=0 is not supported with rbitcoin-node: the node looks up the host names that -connect, -addnode and the addnode RPC give it, and has no switch for that",
         ),
         (
             &["-i2psam=sam.example:7656"],

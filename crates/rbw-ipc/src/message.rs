@@ -23,11 +23,13 @@ use crate::wire::{self, Fields, Obj, display_value, path_value};
 /// The version of this protocol: the frame, the set of messages and their fields. A change to any of
 /// them raises it. [`Message::Hello`] is the exception: its encoding never changes, so that two builds
 /// can always tell each other apart.
-/// The protocol version. 13 since a logging category can be on at [`LogLevel::Info`] ([`EdgeConfig::log`]); 12 was
-/// when the launcher began to bind the RPC listeners and hand them to the edge (`listener`, and [`EdgeConfig::binds`]
-/// as the addresses bound); 11 when it began to open the paths of `backupwallet`, `exportwatchonlywallet` and
-/// `restorewallet` for the wallet process. A peer that speaks 12 is refused as every other mismatch is.
-pub const PROTOCOL_VERSION: u32 = 13;
+/// The protocol version. 14 since the edge is told what to ask of the node when it starts to serve
+/// ([`EdgeConfig::mock_time`], [`EdgeConfig::add_nodes`]); 13 since a logging category can be on at
+/// [`LogLevel::Info`] ([`EdgeConfig::log`]); 12 was when the launcher began to bind the RPC listeners and hand them to
+/// the edge (`listener`, and [`EdgeConfig::binds`] as the addresses bound); 11 when it began to open the paths of
+/// `backupwallet`, `exportwatchonlywallet` and `restorewallet` for the wallet process. A peer that speaks 13 is
+/// refused as every other mismatch is.
+pub const PROTOCOL_VERSION: u32 = 14;
 
 /// Which program a process is (`docs/m0-plan.md` section 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -349,6 +351,12 @@ pub struct EdgeConfig {
     /// `-logips`: whether the edge's `ThreadRPCServer method=...` line names the peer
     /// (`core:src/rpc/request.cpp:242-247`).
     pub log_ips: bool,
+    /// The time that the edge sets the node's clocks to, before it reports [`Message::NodeServing`] for the first time:
+    /// `-mocktime` on regtest (`spec/07-launcher.md` LA-057). `None` leaves the clocks alone.
+    pub mock_time: Option<u64>,
+    /// The peers that the edge names to the node, in this order, after its first [`Message::NodeServing`]: those of
+    /// `-addnode`, in the form that the node's `addnode` takes (LA-057).
+    pub add_nodes: Vec<String>,
 }
 
 /// Everything `rbw-util` is told at start. It reads no option, file or environment variable.
@@ -1094,6 +1102,13 @@ fn edge_config_fields(obj: Obj, config: &EdgeConfig) -> Obj {
         .list("log", &config.log, log_category_value)
         .put("log_path", path_value(&config.log_path))
         .flag("log_ips", config.log_ips)
+        .put(
+            "mock_time",
+            config.mock_time.map_or(Value::NULL, Value::uint),
+        )
+        .list("add_nodes", &config.add_nodes, |node| {
+            Value::str(node.as_str())
+        })
 }
 
 fn read_secret(value: &Value, field: &'static str) -> Result<Secret, DecodeError> {
@@ -1154,6 +1169,8 @@ fn read_edge_config(f: &mut Fields<'_>) -> Result<EdgeConfig, DecodeError> {
     let log = f.list("log", read_log_category)?;
     let log_path = f.path("log_path")?;
     let log_ips = f.flag("log_ips")?;
+    let mock_time = f.opt("mock_time", wire::uint)?;
+    let add_nodes = f.list("add_nodes", wire::text)?;
 
     Ok(EdgeConfig {
         chain,
@@ -1172,5 +1189,7 @@ fn read_edge_config(f: &mut Fields<'_>) -> Result<EdgeConfig, DecodeError> {
         log,
         log_path,
         log_ips,
+        mock_time,
+        add_nodes,
     })
 }

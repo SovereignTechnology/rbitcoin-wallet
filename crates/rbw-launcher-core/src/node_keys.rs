@@ -301,10 +301,11 @@ mod tests {
         assert_eq!(table.written_type("no_such_key"), None);
     }
 
-    /// Two mappings have no node key. `-peerblockfilters`: a node with the filter index serves the filters
+    /// Three mappings have no node key. `-addnode`: the node is asked for the peer when it serves (LA-057).
+    /// `-peerblockfilters`: a node with the filter index serves the filters
     /// (`rbitcoin:crates/rbitcoin-node/src/run.rs:1252-1277`). `-dustrelayfee`: the node has no such rate.
     #[test]
-    fn every_mapping_names_a_key_of_the_node_but_two() {
+    fn every_mapping_names_a_key_of_the_node_but_three() {
         let keyless: Vec<&str> = option_table()
             .iter()
             .filter(|row| {
@@ -313,12 +314,12 @@ mod tests {
             })
             .map(|row| row.name)
             .collect();
-        assert_eq!(keyless, ["-peerblockfilters", "-dustrelayfee"]);
+        assert_eq!(keyless, ["-addnode", "-peerblockfilters", "-dustrelayfee"]);
         let functions = option_table()
             .iter()
             .filter_map(|row| row.mapping)
             .filter(|mapping| mapping.conversion == Conversion::Function);
-        assert_eq!(functions.count(), 40);
+        assert_eq!(functions.count(), 41);
     }
 
     #[test]

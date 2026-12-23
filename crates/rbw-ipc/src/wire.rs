@@ -165,13 +165,7 @@ impl<'a> Fields<'a> {
 
     /// A number member that fits `T`.
     pub(crate) fn uint<T: JsonInt>(&mut self, key: &'static str) -> Result<T, DecodeError> {
-        let value = self.take(key)?;
-        if !value.is_num() {
-            return Err(DecodeError::field(key, Problem::WrongType));
-        }
-        value
-            .get_int::<T>()
-            .map_err(|_| DecodeError::field(key, Problem::BadValue))
+        uint(self.take(key)?, key)
     }
 
     /// A boolean member.
@@ -240,6 +234,16 @@ pub(crate) fn text(value: &Value, field: &'static str) -> Result<String, DecodeE
     value
         .get_str()
         .map(str::to_owned)
+        .map_err(|_| DecodeError::field(field, Problem::BadValue))
+}
+
+/// `value` as a number that fits `T`.
+pub(crate) fn uint<T: JsonInt>(value: &Value, field: &'static str) -> Result<T, DecodeError> {
+    if !value.is_num() {
+        return Err(DecodeError::field(field, Problem::WrongType));
+    }
+    value
+        .get_int::<T>()
         .map_err(|_| DecodeError::field(field, Problem::BadValue))
 }
 

@@ -32,8 +32,7 @@
 //!   `-bind=…=onion` is a plain listener, and a `-whitebind` has the permissions it names and no other.
 //!
 //! It fabricates nothing (LA-142): no hook writes a file of the node's, a log line that is not the node's
-//! or Core's words for one of its lines, or an answer the node did not give. The row for `-addnode` is listed in
-//! the table as pending: it is refused here too.
+//! or Core's words for one of its lines, or an answer the node did not give.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -442,6 +441,7 @@ mod tests {
                     Verdict::Refused(_) => "refused".to_owned(),
                     Verdict::Invalid(..) => "invalid".to_owned(),
                     Verdict::CoreWarning(..) => "Core's warning".to_owned(),
+                    Verdict::StartCall(_) => "a call".to_owned(),
                     Verdict::Emulated(_) => "emulated".to_owned(),
                 })
                 .collect()
@@ -611,12 +611,12 @@ mod tests {
                 &["blocks_only=1"],
             ),
             ("-blocksonly", &["-blocksonly=0"], &[], &[]),
-            // The pending row: as the product.
+            // The node is asked for it, in both.
             (
                 "-addnode",
                 &["-addnode=a.example"],
-                &["refused"],
-                &["refused"],
+                &["a call"],
+                &["a call"],
             ),
             ("-par", &[], &[], &[]),
         ];

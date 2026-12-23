@@ -14,7 +14,7 @@ use rbw_coreutil::hex_str;
 use rbw_ipc::{AuthEntry, Chain, Limits, LogCategory, LogLevel, NodeLink, Secret, Subnet};
 use rbw_launcher_core::{
     Binder, EdgeSetup, Entropy, Level, RpcListeners, RpcOptionsError, check_parameter_interaction,
-    edge_config, register_launcher_options, register_options, rpc_options,
+    edge_config, evaluate, register_launcher_options, register_options, rpc_options,
 };
 
 const CLIENT: &str = "rbitcoin-wallet";
@@ -152,6 +152,8 @@ fn the_defaults_are_cores() {
     assert_eq!(config.log_path, PathBuf::from("/regtest/debug.log"));
     assert!(!config.log_ips);
     assert_eq!(config.node_health, None);
+    assert_eq!(config.mock_time, None);
+    assert!(config.add_nodes.is_empty());
     // The cookie in the chain's data directory (core:src/rpc/request.cpp:91-101).
     let cookie = setup.cookie_file.as_ref().unwrap();
     assert_eq!(cookie.path, PathBuf::from("/regtest/.cookie"));
@@ -208,6 +210,34 @@ fn the_node_link_is_the_managed_nodes_socket_and_health_address() {
         }
     );
     assert_eq!(setup.config.node_health, Some(addr("127.0.0.1:40111")));
+}
+
+/// `EdgeSetup::with_start_calls`: what the edge asks of the node when that starts to serve (LA-057), from the options
+/// of the node.
+#[test]
+fn what_the_node_is_asked_for_when_it_serves_comes_from_its_options() {
+    let given = |argv: &[&str]| -> (Option<u64>, Vec<String>) {
+        let args = args(argv);
+        let setup = rpc_options(
+            &args,
+            ChainType::Regtest,
+            CLIENT,
+            &ENTROPY,
+            &mut Pretend::default(),
+        );
+        let found = evaluate(&args, ChainType::Regtest).unwrap();
+        let config = setup.unwrap().with_start_calls(&found).config;
+        (config.mock_time, config.add_nodes)
+    };
+    assert_eq!(given(&[]), (None, Vec::new()));
+    let argv = [
+        "-addnode=node.example",
+        "-mocktime=1700000000",
+        "-addnode=1.2.3.4:9000",
+        "-connect=1.2.3.5",
+    ];
+    let peers = ["node.example", "1.2.3.4:9000"].map(str::to_owned);
+    assert_eq!(given(&argv), (Some(1_700_000_000), peers.to_vec()));
 }
 
 /// `-server=0`: no address, nothing bound, no credential, no cookie (`core:src/init.cpp:1633-1637`);

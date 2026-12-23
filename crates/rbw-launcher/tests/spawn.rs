@@ -1701,9 +1701,9 @@ fn options_are_refused_warned_about_or_accepted_as_the_table_says() {
         .map(|entry| entry.unwrap().file_name())
         .collect();
     assert_eq!(made, [".lock"]);
-    sandbox.write_conf("[regtest]\naddnode=some.node\n");
+    sandbox.write_conf("[regtest]\naddnode=some.node:0\n");
     sandbox.run(&[]).failed_with(
-        "Error: -addnode=some.node is not supported with rbitcoin-node: the node has no additive peer list; its connect list is exclusive\n",
+        "Error: -addnode=some.node:0 is not supported with rbitcoin-node: the node needs a port other than 0\n",
     );
     sandbox.write_conf("");
     // LA-043: where Core checks a value, the check and its text are Core's

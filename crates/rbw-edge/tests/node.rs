@@ -13,7 +13,7 @@ mod common;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -468,6 +468,146 @@ fn the_node_is_reported_when_it_serves() {
         edge.log_text()
     );
     edge.checked_log();
+}
+
+/// The methods the fake received since the last look, without the probe's.
+fn asked(fake: &FakeNode) -> Vec<String> {
+    fake.take_requests()
+        .into_iter()
+        .filter_map(|request| Some((request.method?, request.params.unwrap_or_default())))
+        .filter(|(method, _)| method != "getblockchaininfo")
+        .map(|(method, params)| format!("{method} {}", String::from_utf8(params).unwrap()))
+        .collect()
+}
+
+/// `spec/07-launcher.md` LA-057: what the options of the start leave to the edge. The node has its time before it is
+/// reported, and before a client's call reaches it; the peers follow in their order, and one that the node does not
+/// take is a warning. None of it is said again when the node answers again after a pause.
+#[test]
+fn the_node_is_given_its_time_and_its_peers_once() {
+    let node = Node::regtest();
+    node.fake.on("setmocktime", Answer::result("null"));
+    node.fake.on_call("addnode", |call| {
+        if call.params == br#"["no.such.name:18444","add"]"# {
+            // An escape character, which a terminal would act on.
+            Answer::error(-8, "no address for \u{1b}[31mno.such.name")
+        } else {
+            Answer::result("null")
+        }
+    });
+    let mut config = node.config();
+    config.mock_time = Some(1_700_000_000);
+    config.add_nodes = [
+        "192.0.2.1:18444",
+        "no.such.name:18444",
+        "[2001:db8::1]:8333",
+    ]
+    .map(str::to_owned)
+    .into();
+    let (mut edge, addr) = Edge::start_one(Binary::TestHandlers, config);
+    edge.wait_node_serving();
+    wait_until("three calls of addnode", || {
+        node_params(&node.fake, "addnode").len() == 3
+    });
+    assert_eq!(
+        asked(&node.fake),
+        [
+            "setmocktime [1700000000]",
+            r#"addnode ["192.0.2.1:18444","add"]"#,
+            r#"addnode ["no.such.name:18444","add"]"#,
+            r#"addnode ["[2001:db8::1]:8333","add"]"#,
+        ]
+    );
+    edge.wait_log(
+        "all warning rbw-edge: the node did not take -addnode=no.such.name:18444: no address for 31mno.such.name",
+    );
+    assert_eq!(edge.count_log("did not take"), 1);
+
+    // The node goes away and comes back: the time may be another by now, and a client may have taken a peer away.
+    node.fake.inject(Fault::CloseAfterReply, 1);
+    assert_eq!(rpc(addr, v1("getblockcount", "[]")).status, 200);
+    node.fake.close_listener();
+    assert_eq!(rpc(addr, v1("getblockcount", "[]")).status, 500);
+    node.fake.reopen_listener().unwrap();
+    edge.wait_node_serving();
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(asked(&node.fake), ["getblockcount []"]);
+    edge.shutdown();
+}
+
+/// LA-057: while the node gives no answer to the call that sets its time it is asked again, and until it has the time
+/// it is not reported and no client's call reaches it.
+#[test]
+fn the_nodes_time_is_asked_for_until_it_answers() {
+    let node = Node::regtest();
+    let answers = Arc::new(AtomicBool::new(false));
+    let answer = Arc::clone(&answers);
+    node.fake.on_call("setmocktime", move |_| {
+        if answer.load(Ordering::SeqCst) {
+            Answer::result("null")
+        } else {
+            Answer::Fault(Fault::CloseBeforeReply)
+        }
+    });
+    let mut config = node.config();
+    config.mock_time = Some(1_700_000_000);
+    let (mut edge, addr) = Edge::start_one(Binary::TestHandlers, config);
+    // A call that only reads is sent again once, so this is more than one look of the probe's.
+    wait_until("the calls without an answer", || {
+        node_params(&node.fake, "setmocktime").len() >= 6
+    });
+    assert_reply(
+        &rpc(addr, v1("getblockcount", "[]")),
+        500,
+        &error_v1(-28, "Waiting for the node"),
+    );
+    answers.store(true, Ordering::SeqCst);
+    edge.wait_node_serving();
+    assert_eq!(rpc(addr, v1("getblockcount", "[]")).status, 200);
+    let mut asked = asked(&node.fake);
+    assert_eq!(asked.pop().as_deref(), Some("getblockcount []"));
+    assert!(
+        asked.iter().all(|call| call == "setmocktime [1700000000]"),
+        "{asked:?}"
+    );
+    edge.shutdown();
+}
+
+/// LA-057: a node that does not take the time ends the start. The launcher hears why, in place of `node_serving`, and
+/// the node is asked for nothing after that.
+#[test]
+fn a_time_that_the_node_does_not_take_ends_the_start() {
+    let node = Node::regtest();
+    let long = "x".repeat(2000);
+    node.fake.on(
+        "setmocktime",
+        Answer::error(-8, &format!("Mocktime must be\u{7} in the range {long}")),
+    );
+    let mut config = node.config();
+    config.mock_time = Some(1);
+    config.add_nodes = vec!["192.0.2.1:18444".to_owned()];
+    let (mut edge, addr) = Edge::start_one(Binary::TestHandlers, config);
+    let Ok(Message::InitError { text }) = edge.recv() else {
+        panic!("no init_error\n{}", edge.log_text());
+    };
+    let start =
+        "rbitcoin-node does not take the time of -mocktime=1: Mocktime must be in the range xxx";
+    assert!(text.starts_with(start), "{text}");
+    assert!(text.len() < 1200, "{}", text.len());
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(asked(&node.fake), ["setmocktime [1]"]);
+    assert_reply(
+        &rpc(addr, v1("getblockcount", "[]")),
+        500,
+        &error_v1(-28, "Waiting for the node"),
+    );
+    edge.send(&Message::Shutdown);
+    assert!(edge.wait_exit().success(), "{}", edge.log_text());
+    assert!(
+        matches!(edge.recv(), Err(RecvError::Closed)),
+        "{}",
+        edge.log_text()
+    );
 }
 
 /// LA-067: a node that answers for another chain is never reported as serving, and nothing is

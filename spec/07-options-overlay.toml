@@ -394,10 +394,14 @@ note = "1 or basic -> block_filter_index=1 (rbitcoin:crates/rbitcoin-node/src/co
 
 ["-addnode"]
 owner = "node"
-disposition = "refused"
+disposition = "mapped"
 requirement = "LA-042"
-reason = "the node has no additive peer list; its connect list is exclusive"
-note = "additive peers have no node key; --connect is exclusive (rbitcoin:crates/rbitcoin-node/src/run.rs:1884-1890, :3692-3695). Conformance: connect"
+mapping = "addnode"
+conversion = "fn"
+function = "each is named to the node with its addnode RPC as soon as that answers (LA-057); an empty value is left out, as in Core"
+refused_when = "a value the node cannot use"
+warning = "the node cannot connect to a peer of this network"
+note = "no node key: --connect is for the only peers (rbitcoin:crates/rbitcoin-node/src/run.rs:1884-1890). addnode <peer> add, with the text of the option (LA-057)"
 
 ["-asmap"]
 owner = "node"
@@ -466,7 +470,7 @@ owner = "node"
 disposition = "refused"
 requirement = "LA-042"
 default = true
-reason = "the node looks up the host names that -connect and the addnode RPC give it, and has no switch for that"
+reason = "the node looks up the host names that -connect, -addnode and the addnode RPC give it, and has no switch for that"
 note = "the node looks up the names of -connect and of addnode, unless it has a proxy"
 
 ["-dnsseed"]
@@ -962,8 +966,9 @@ default = 0
 mapping = "mocktime"
 conversion = "fn"
 node_key = "mock_time"
-function = "Core refuses a negative value; the wallet clock too"
-note = "mock_time (rbitcoin:crates/rbitcoin-node/src/config.rs:2089); the wallet clock too"
+function = "on regtest also the clocks of the node's mempool and peers, with its setmocktime RPC (LA-057); a negative time and one after the node's last are refused; the wallet clock too"
+warning = "the node's mempool and its peers keep the real time on the other chains"
+note = "mock_time (rbitcoin:crates/rbitcoin-node/src/config.rs:2089), the clock of the chain; setmocktime for the rest (LA-057); the wallet clock too"
 
 ["-maxsigcachesize"]
 owner = "node"

@@ -710,6 +710,16 @@ status = "answered"
 tests = ["conformance/oracles/node.py::cluster_size"]
 finding = "kvB, as Core's: with 1 a chain of transactions ends at 960 virtual bytes and with 2 at 1920, the next one being too many; `getmempoolinfo.limitclustersize` says 1000 and 2000."
 
+[probe.node-named-peer]
+status = "answered"
+tests = ["conformance/oracles/node.py::named_peer"]
+finding = "It takes an address and a name, the same one twice, and a name that nobody has. Nothing and blanks are -8. A node that knows nobody else gets its blocks from such a peer, which it lists as `manual`; `remove` ends the connection, and it does not come back. After a new start the node knows none of them."
+
+[probe.node-mock-time]
+status = "answered"
+tests = ["conformance/oracles/node.py::mock_time"]
+finding = "The key `mock_time` sets the time of a block that the node makes, and not the time at which a transaction comes into its pool. `setmocktime` sets both."
+
 [probe.node-permission-names]
 status = "answered"
 tests = ["conformance/oracles/node.py::permission_names"]
