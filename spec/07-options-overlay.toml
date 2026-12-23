@@ -447,9 +447,9 @@ disposition = "mapped"
 requirement = "LA-043"
 default = true
 mapping = "discover"
-conversion = "not"
+conversion = "fn"
 node_key = "no_discover"
-note = "0 -> no_discover=1"
+note = "0 -> no_discover=1, but not beside an -externalip while the node listens: the node's key would keep that address unannounced too"
 
 ["-dns"]
 owner = "node"

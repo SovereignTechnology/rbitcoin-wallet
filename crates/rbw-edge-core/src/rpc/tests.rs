@@ -1904,7 +1904,7 @@ fn the_local_methods() {
     for row in dump.values() {
         let name = row.at(0).get_str().unwrap();
         assert!(
-            rbw_rpc_model::method(name).is_some_and(|m| served(m, false, false)),
+            rbw_rpc_model::method(name).is_some_and(|m| m.owner != Owner::Wallet),
             "{name}"
         );
     }

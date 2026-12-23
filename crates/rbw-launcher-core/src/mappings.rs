@@ -62,6 +62,7 @@ fn function(id: &str) -> Option<MapFn> {
         "asmap" => asmap,
         "bind" => bind,
         "connect" => connect,
+        "discover" => discover,
         "externalip" => externalip,
         "listen" => listen,
         "listenonion" => listenonion,
@@ -979,6 +980,47 @@ fn connect(ctx: &Ctx<'_>) -> Out {
         out.push(conf("connect", value));
     }
     Ok(out)
+}
+
+/// `-discover` (section 3.3). The node looks for no address of its own: its `no_discover` means that it
+/// announces none, one of `external_ip` neither (`rbitcoin:crates/rbitcoin-net/src/peers.rs:2299`,
+/// `:2972-3001`). Core's `-discover=0`, which `-externalip` sets, leaves an address the user has named alone
+/// (`core:src/net.cpp:285`). So the key is not written beside one. Core announces nothing while it does not
+/// listen (`core:src/net_processing.cpp:5747`), and there the key stays.
+fn discover(ctx: &Ctx<'_>) -> Out {
+    let args = ctx.args;
+    if args.get_bool_arg_or("-discover", true)? {
+        return Ok(Vec::new());
+    }
+    let named = args.get_args("-externalip")?;
+    if named.is_empty() || !args.get_bool_arg_or("-listen", true)? {
+        return Ok(vec![conf("no_discover", "1")]);
+    }
+    // Without the key the node also announces the CJDNS address it listens on
+    // (`rbitcoin:crates/rbitcoin-node/src/run.rs:3997-4015`), which Core does not (`core:src/net.cpp:3532`).
+    // What is wrong with a -bind is that option's to say.
+    if args.get_bool_arg_or("-cjdnsreachable", false)?
+        && let Ok(net) = net(ctx)
+    {
+        let is_named = |ip: IpAddr| {
+            named.iter().any(|raw| {
+                let host = split_host_port_parts(utf8(raw).unwrap_or_default()).host;
+                ip_literal(&host) == Some(ip)
+            })
+        };
+        let binds = net.binds.iter().map(|bind| bind.addr.ip());
+        let whitebinds = net.whitebinds.iter().map(|bind| bind.addr.ip());
+        let unnamed = |ip: IpAddr| match ip {
+            IpAddr::V6(v6) => v6.octets().starts_with(&[0xfc]) && !is_named(ip),
+            IpAddr::V4(_) => false,
+        };
+        if binds.chain(whitebinds).any(unnamed) {
+            let shown = named.first().map(Vec::as_slice).unwrap_or_default();
+            let reason = "the node would announce the CJDNS address it listens on too: name that address with -externalip as well, or leave -cjdnsreachable out";
+            return Err(refuse("-externalip", shown, reason));
+        }
+    }
+    Ok(Vec::new())
 }
 
 /// `-externalip` (section 3.3): each value is `external_ip`, an IP address or an onion address with its

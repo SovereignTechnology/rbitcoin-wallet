@@ -747,10 +747,12 @@ HTTP statuses Core uses: 200, 204, 400, 401, 403, 404, 405, 413, 500, 503 (`core
     (`core:src/rpc/server.cpp:147`). `rpc_help.py` depends on it: where its configuration says the wallet is
     compiled, it requires the rows that are not strings to equal the client's conversion table without
     `echojson` (`core:test/functional/rpc_help.py:69-84`; `core:src/rpc/client.cpp:60-404`), and that table
-    lists methods of every owner, `node-absent` ones such as `dumptxoutset` among them.
+    lists methods of every owner, `node-absent` ones such as `dumptxoutset` among them. So the map is not cut to
+    the listener's methods as the listing is: it leaves out the wallet's methods where there is no wallet, as Core's
+    does, and nothing else. A row says how an argument is converted, not that the method is answered.
 
   `help` goes through TR-042 like any method: `help foo bar` is the count error and `help 0` the type error
-  (`core:test/functional/rpc_help.py:126-131`). The method set is the listener's profile set (section 6.2): a
+  (`core:test/functional/rpc_help.py:126-131`). The method set of the texts is the listener's profile set (6.2): a
   method that answers -32601 there is neither listed nor known by name, as in a Core build without it. The
   category titles `rpc_help.py` expects are those of its configuration: `Wallet` if the wallet is compiled,
   `Signer` if the external signer is, `Zmq` if ZMQ is (`:136-150`).

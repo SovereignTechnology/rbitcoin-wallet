@@ -636,6 +636,57 @@ fn connect_is_exclusive_and_connecting_to_nobody_is_refused() {
     }
 }
 
+/// The node's `no_discover` would keep an `external_ip` unannounced, which Core's `-discover=0` does not
+/// (`core:src/net.cpp:285`, `core:test/functional/p2p_addr_selfannouncement.py`).
+#[test]
+fn discovery_that_is_off_leaves_a_named_address_alone() {
+    const OFF: &[&str] = &["no_discover=1"];
+    check(
+        "-discover",
+        &[
+            (&[], NONE),
+            (&["-discover=1"], NONE),
+            (&["-discover=0"], OFF),
+            (&["-externalip=1.2.3.4"], NONE),
+            (&["-externalip=1.2.3.4", "-discover=0"], NONE),
+            (&["-externalip=1.2.3.4", "-discover=1"], NONE),
+            (&["-noexternalip", "-discover=0"], OFF),
+            // Nothing is announced without a listener, and -proxy and -connect turn that off.
+            (&["-externalip=1.2.3.4", "-listen=0"], OFF),
+            (&["-externalip=1.2.3.4", "-proxy=127.0.0.1"], OFF),
+            (&["-externalip=1.2.3.4", "-connect=1.2.3.5"], OFF),
+            (
+                &["-externalip=1.2.3.4", "-proxy=127.0.0.1", "-listen=1"],
+                NONE,
+            ),
+        ],
+    );
+    // The node also announces the CJDNS address it listens on, which Core does only when the discovery is on.
+    const TOO: &str = "Refused: -externalip=1.2.3.4: the node would announce the CJDNS address it listens on too: name that address with -externalip as well, or leave -cjdnsreachable out";
+    let cjdns = ["-cjdnsreachable", "-bind=[fc00::1]:8333"];
+    let with = |more: &[&'static str]| of(&[&cjdns[..], more].concat(), "-discover");
+    assert_eq!(with(&["-externalip=1.2.3.4"]), [TOO]);
+    assert_eq!(with(&["-externalip=1.2.3.4", "-discover=1"]), NONE);
+    assert_eq!(
+        with(&["-externalip=1.2.3.4", "-externalip=[fc00::1]:8333"]),
+        NONE
+    );
+    assert_eq!(with(&[]), NONE);
+    assert_eq!(with(&["-discover=0"]), OFF);
+    assert_eq!(
+        of(&["-externalip=1.2.3.4", cjdns[1]], "-discover"),
+        NONE,
+        "without -cjdnsreachable it is an address like any other"
+    );
+    assert_eq!(
+        of(
+            &["-externalip=1.2.3.4", cjdns[0], "-bind=127.0.0.1"],
+            "-discover"
+        ),
+        NONE
+    );
+}
+
 #[test]
 fn externalip_gets_cores_listening_port() {
     // spec/07 section 3.3; core:src/init.cpp:1861-1867; core:src/net.cpp:139-163.
@@ -1440,7 +1491,12 @@ fn the_soft_sets_reach_the_nodes_conf() {
         ],
         &["no_discover=1", "listen=0"],
     );
-    has(&["-externalip=1.2.3.4"], &["no_discover=1"], &[]);
+    // Core turns the discovery off here too, and announces the address nevertheless.
+    has(
+        &["-externalip=1.2.3.4"],
+        &["external_ip=1.2.3.4:8333"],
+        &["no_discover=1"],
+    );
     has(
         &["-whitelistforcerelay"],
         &["net_permission_force_relay=1"],

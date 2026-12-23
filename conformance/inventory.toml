@@ -855,6 +855,7 @@ same = false
 status = "skip"
 reason = "not-yet"
 gate = "G-b"
+note = "waits for the node: a start resets Core's `mempoolminfee` (core:test/functional/mempool_limit.py:135-136); the node's is one incremental fee above `minrelaytxfee` as long as the mempool it has loaded is nearly full (`rbitcoin:crates/rbitcoin-mempool/src/accept.rs:1140-1153`, `:148-166`)"
 
 [[test]]
 name = "mempool_package_limits.py"
@@ -1302,7 +1303,7 @@ variants = ["--v2transport"]
 status = "skip"
 reason = "not-yet"
 gate = "G-b"
-note = "the node speaks BIP324 v2 only; as upstream does, only the runner's `--v2transport` entry is run, not its `--v1transport` twin; its result varies: it passed in one of four labs at the node pin v0.10.3"
+note = "the node speaks BIP324 v2 only; as upstream does, only the runner's `--v2transport` entry is run, not its `--v1transport` twin; its result varies: it passed in 3 of 7 runs at the node pin v0.10.3"
 
 [[test]]
 name = "p2p_message_capture.py"
@@ -1794,7 +1795,7 @@ status = "skip"
 reason = "not-yet"
 gate = "G-c"
 nodepin_needs = "error text `Block not available (not fully downloaded)`; 32.1 says `Block not available`"
-note = "in gate G-c only if green (docs/m0-plan.md D12): the node serves `getrawtransaction` without `-txindex`, which the script may assert against"
+note = "in gate G-c only if green (docs/m0-plan.md D12), and it cannot be on this node: node 2 starts with `-fastprune -prune=1`, which is refused, and `getrawtransaction_tests` prunes it with `pruneblockchain(250)` (core:test/functional/rpc_rawtransaction.py:76, :247), which the node does not have (spec/02-rpc-matrix.toml, node-absent). The rest of the script has not been reached; the node also serves `getrawtransaction` without `-txindex`, which it may assert against. `createrawtransaction_tests` runs as a differential of its own"
 
 [[test]]
 name = "rpc_scanblocks.py"
