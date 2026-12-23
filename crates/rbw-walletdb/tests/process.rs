@@ -9,6 +9,8 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use rbw_walletdb::dir::DatabaseOptions;
 use rbw_walletdb::error::{DatabaseError, DatabaseStatus, Rail};
@@ -18,6 +20,7 @@ use rbw_walletdb::rails::{
     LockTest, OpenWallet, Rails, lock_self_test, make_database, sidecar_path,
 };
 use rbw_walletdb::sqlite::Settings;
+use rustix::fs::{FlockOperation, flock};
 
 const ROLE: &str = "RBW_WALLETDB_TEST_ROLE";
 const PATH: &str = "RBW_WALLETDB_TEST_PATH";
@@ -57,7 +60,18 @@ fn sidecar(wallet: &Path) -> PathBuf {
     sidecar_path(&state_dir(wallet), wallet).unwrap()
 }
 
+/// The process that has the wallet open, as the sidecar says.
+fn opened_by(wallet: &Path) -> Option<u32> {
+    let state = std::fs::read_to_string(sidecar(wallet)).unwrap();
+    let marker = state.lines().find_map(|line| line.strip_prefix("open "))?;
+    Some(marker.split(' ').next().unwrap().parse().unwrap())
+}
+
 fn open_with(dir: &Path, force_journal: bool) -> Result<OpenWallet, DatabaseError> {
+    open_logged(dir, force_journal, Log::none())
+}
+
+fn open_logged(dir: &Path, force_journal: bool, log: Log) -> Result<OpenWallet, DatabaseError> {
     let rails = Rails {
         wallet_name: "w".to_owned(),
         copies_dir: dir.parent().unwrap().join("rbw-wallet-copies"),
@@ -69,7 +83,7 @@ fn open_with(dir: &Path, force_journal: bool) -> Result<OpenWallet, DatabaseErro
     let settings = Settings {
         network: MessageStart::REGTEST,
         client_name: "Bitcoin Core".to_owned(),
-        log: Log::new(|_| {}),
+        log,
     };
     make_database(dir, &DatabaseOptions::default(), &rails, settings, None)
 }
@@ -124,6 +138,14 @@ fn second_process() {
             wait();
             drop(wallet);
         }
+        "try to hold" => match open(&path) {
+            Ok(wallet) => {
+                say("ready");
+                wait();
+                drop(wallet);
+            }
+            Err(error) => say(error.text.trim_end()),
+        },
         "write" => {
             let wallet = open(&path).unwrap();
             let mut batch = wallet.database().batch().unwrap();
@@ -237,6 +259,88 @@ fn a_wallet_of_another_process() {
             .iter()
             .any(|(k, v)| k == b"second" && v == b"process")
     );
+}
+
+/// Two processes open a wallet at once: one has it, and the sidecar names that one. The other hears that the wallet is locked,
+/// and neither its own marker nor what it found there is left in the place of the first one's (WF-172).
+#[test]
+fn two_opens_at_once() {
+    let dir = TempDir::new("two");
+    let wallet = dir.wallet();
+    make(&wallet);
+    // After a crash the open speaks of the journal when it has read the sidecar and not yet written it. The other process
+    // opens the wallet there.
+    Second::start("crash", &wallet).kill();
+    let other = Arc::new(Mutex::new(None));
+    let log = {
+        let (other, wallet) = (Arc::clone(&other), wallet.clone());
+        Log::new(move |line| {
+            if line.text.contains("is there from a process of ours") {
+                *other.lock().unwrap() = Some(Second::start("try to hold", &wallet));
+            }
+        })
+    };
+    let ours = open_logged(&wallet, false, log);
+    let other = other.lock().unwrap().take().unwrap();
+    let (owner, refused) = match &ours {
+        Ok(_) => (std::process::id(), other.said.as_str()),
+        Err(error) => {
+            assert_eq!(other.said, "ready");
+            (other.child.id(), error.text.trim_end())
+        }
+    };
+    assert_eq!(refused, LOCKED.trim_end());
+    assert_eq!(opened_by(&wallet), Some(owner));
+    if let Ok(ours) = ours {
+        ours.close().unwrap();
+        assert_eq!(opened_by(&wallet), None);
+    }
+}
+
+/// An open elsewhere that has begun is waited for by what gives the lock of SQLite away and then goes by the sidecar: a close,
+/// and the reopening of WF-178. An open does not wait for it: that program has the wallet, or is about to.
+#[test]
+fn turns() {
+    let dir = TempDir::new("turns");
+    let wallet = dir.wallet();
+    make(&wallet);
+    // What another process does for as long as it opens the wallet.
+    let home = std::fs::File::open(sidecar(&wallet).parent().unwrap()).unwrap();
+    let begin = || flock(&home, FlockOperation::LockExclusive).unwrap();
+    let end = || flock(&home, FlockOperation::Unlock).unwrap();
+
+    begin();
+    let before = std::fs::read(sidecar(&wallet)).unwrap();
+    let error = open(&wallet).unwrap_err();
+    assert_eq!((error.text.as_str(), error.rail), (LOCKED, None));
+    assert_eq!(std::fs::read(sidecar(&wallet)).unwrap(), before);
+    end();
+
+    let mut open_wallet = Some(open(&wallet).unwrap());
+    let marked = std::fs::read(sidecar(&wallet)).unwrap();
+    for close in [false, true] {
+        begin();
+        let ours = open_wallet.take().unwrap();
+        let at_work = std::thread::spawn(move || {
+            if close {
+                ours.close().map(|()| None)
+            } else {
+                ours.close_and_reopen().map(|()| Some(ours))
+            }
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!at_work.is_finished(), "close: {close}");
+        assert_eq!(std::fs::read(sidecar(&wallet)).unwrap(), marked);
+        assert_eq!(
+            Second::start("lock test", &wallet.join("wallet.dat")).said,
+            "enforced",
+            "the wallet is still locked while it waits"
+        );
+        end();
+        open_wallet = at_work.join().unwrap().unwrap();
+    }
+    assert!(open_wallet.is_none());
+    assert_eq!(opened_by(&wallet), None);
 }
 
 /// The lock stays while this process looks at the file in every way it can.

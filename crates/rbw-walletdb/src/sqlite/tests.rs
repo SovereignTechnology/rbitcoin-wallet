@@ -1137,6 +1137,37 @@ fn backups_into_a_handed_file() {
     loaded.verify().expect("verify");
 }
 
+/// A destination without the room for a backup, as on a full disk, keeps the one it holds.
+#[test]
+fn a_backup_that_finds_no_room() {
+    let (dir, lines) = (TempDir::new("no-room"), Lines::default());
+    let db = create(&dir, &lines);
+    let scratch_dir = TempDir::new("no-room-scratch");
+    let scratch = scratch_dir.path().join("scratch");
+    // A file in memory that may not grow stands in for the disk.
+    let flags = rustix::fs::MemfdFlags::CLOEXEC | rustix::fs::MemfdFlags::ALLOW_SEALING;
+    let file = File::from(rustix::fs::memfd_create("backup", flags).expect("a file"));
+    let before = [
+        &b"SQLite format 3\0"[..],
+        b"and the rest of an earlier backup",
+    ]
+    .concat();
+    file.write_all_at(&before, 0).expect("write");
+    rustix::fs::fcntl_add_seals(&file, rustix::fs::SealFlags::GROW).expect("seal");
+    let handed = HandedFile::new(std::os::fd::OwnedFd::from(file.try_clone().expect("clone")));
+
+    assert!(!db.backup_into(handed, &scratch));
+    assert_eq!(file.metadata().expect("stat").len(), before.len() as u64);
+    let mut after = vec![0; before.len()];
+    file.read_exact_at(&mut after, 0).expect("read");
+    assert_eq!(after, before);
+    assert_eq!(
+        lines.take(),
+        ["Unable to continue sqlite backup: disk I/O error"]
+    );
+    assert!(!scratch.exists());
+}
+
 /// A copy is read and not written, has no journal, and is shown by the name of its wallet.
 #[test]
 fn copies_are_for_reading() {
