@@ -1886,9 +1886,22 @@ fn every_mapping_reaches_the_node_under_a_key_it_knows() {
     launcher.stop().stopped_cleanly();
 }
 
+/// The processes whose parent is process `parent`. (Not every kernel has `/proc/<pid>/task/<tid>/children`.)
+fn children_of(parent: i32) -> Vec<i32> {
+    let line = format!("PPid:\t{parent}");
+    fs::read_dir("/proc")
+        .unwrap()
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
+        .filter(|pid: &i32| {
+            fs::read_to_string(format!("/proc/{pid}/status"))
+                .is_ok_and(|status| status.lines().any(|found| found == line))
+        })
+        .collect()
+}
+
 /// The limit on open files that process `pid` has: what it may use now, and what it may raise that to.
-fn open_file_limit(pid: &str) -> (String, String) {
-    let limits = read(Path::new(&format!("/proc/{pid}/limits")));
+fn open_file_limit(pid: i32) -> (String, String) {
+    let limits = fs::read_to_string(format!("/proc/{pid}/limits")).unwrap();
     let line = limits
         .lines()
         .find_map(|line| line.strip_prefix("Max open files"))
@@ -1915,15 +1928,14 @@ fn the_children_get_the_files_the_options_need_and_the_node_the_peers_that_are_l
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let mut launcher =
             sandbox.spawn_raw(Path::new("/bin/sh"), &args, &[], &sandbox.net(), true);
-        launcher.wait_up();
-        let launcher_pid = launcher.child.id().to_string();
-        // The kernel lists a child with the thread that started it.
-        let children: String = fs::read_dir(format!("/proc/{launcher_pid}/task"))
-            .unwrap()
-            .filter_map(|thread| fs::read_to_string(thread.ok()?.path().join("children")).ok())
-            .collect();
-        assert!(!children.trim().is_empty(), "{asked}: no child");
-        for pid in children.split_whitespace().chain([launcher_pid.as_str()]) {
+        let node = launcher.wait_up();
+        let launcher_pid = i32::try_from(launcher.child.id()).unwrap();
+        let children = children_of(launcher_pid);
+        assert!(
+            children.contains(&node),
+            "{asked}: the node is {node}, the children are {children:?}"
+        );
+        for pid in children.iter().copied().chain([launcher_pid]) {
             assert_eq!(
                 open_file_limit(pid),
                 (soft.to_owned(), "300".to_owned()),
