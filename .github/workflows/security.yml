@@ -61,6 +61,15 @@ jobs:
           set -euo pipefail
           deny="$(bash tools/fetch-cargo-deny.sh)"
           "${deny}" --locked check
+      # The cross-check against rust-bitcoin has a lockfile of its own, which follows the root's pins through
+      # our crates. A pin moved in the root alone would otherwise show up only in the full gate.
+      - name: the cross-check's own lockfile fits the root's pins
+        run: |
+          dir=conformance/differential/rust-bitcoin
+          cargo metadata --locked --format-version 1 --manifest-path "${dir}/Cargo.toml" > /dev/null || {
+            echo "::error::stale lockfile, refresh it: cargo update --workspace --manifest-path ${dir}/Cargo.toml"
+            exit 1
+          }
 
   gitleaks:
     name: gitleaks

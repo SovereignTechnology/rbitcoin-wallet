@@ -23,6 +23,18 @@ updates:
       cargo-minor:
         patterns: ['*']
         update-types: ['minor']
+    ignore:
+      # conformance/differential/rust-bitcoin has a lockfile of its own and uses these through our crates.
+      # Dependabot would move the root's lockfile alone, so they move by hand, both lockfiles at once.
+      # Security updates still come: `update-types` limits version updates only.
+      - dependency-name: 'bitcoin_hashes'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
+      - dependency-name: 'libc'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
+      - dependency-name: 'secp256k1'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
+      - dependency-name: 'zeroize'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
     cooldown:
       default-days: 7
       semver-major-days: 14
