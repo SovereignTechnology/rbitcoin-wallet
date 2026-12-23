@@ -102,7 +102,7 @@ fn config(whitelist: &[(&str, &[&str])], whitelist_default: bool) -> EdgeConfig 
 
 impl Fixture {
     fn with(whitelist: &[(&str, &[&str])], whitelist_default: bool, serving: bool) -> Self {
-        Self::build(whitelist, whitelist_default, serving, None)
+        Self::build(whitelist, whitelist_default, serving, None, false)
     }
 
     /// An edge with a process that answers `rbw-util`'s methods by `handler`.
@@ -112,7 +112,13 @@ impl Fixture {
     {
         let (edge_end, util_end) = UnixStream::pair().unwrap();
         thread::spawn(move || rbw_worker::serve(&util_end, NonZeroUsize::MIN, &handler));
-        Self::build(&[], false, true, Some(Client::new(edge_end).unwrap()))
+        let util = Client::new(edge_end).unwrap();
+        Self::build(&[], false, true, Some(util), false)
+    }
+
+    /// An edge that has the wallet's methods, and no wallet loaded.
+    fn with_wallets() -> Self {
+        Self::build(&[], false, true, None, true)
     }
 
     fn build(
@@ -120,6 +126,7 @@ impl Fixture {
         whitelist_default: bool,
         serving: bool,
         util: Option<Client>,
+        wallets: bool,
     ) -> Self {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let flags = Arc::new(Mutex::new(Vec::new()));
@@ -130,12 +137,13 @@ impl Fixture {
             fault: Arc::clone(&fault),
         };
         let (edge_end, launcher_end) = UnixStream::pair().unwrap();
+        let control = Control::new(edge_end);
         let rpc = Rpc::new(
             &config(whitelist, whitelist_default),
             Box::new(link),
             util,
-            None,
-            Control::new(edge_end),
+            wallets.then(|| Arc::new(Wallets::new(control.clone()))),
+            control,
             None,
         );
         rpc.warmup_finished();
@@ -1220,7 +1228,13 @@ fn the_methods_of_rbw_util_are_served_with_it() {
 fn a_call_for_an_rbw_util_that_is_gone_is_an_error() {
     let (edge_end, util_end) = UnixStream::pair().unwrap();
     drop(util_end);
-    let f = Fixture::build(&[], false, true, Some(Client::new(edge_end).unwrap()));
+    let f = Fixture::build(
+        &[],
+        false,
+        true,
+        Some(Client::new(edge_end).unwrap()),
+        false,
+    );
     for _ in 0..2 {
         assert_eq!(
             f.post(r#"{"method":"validateaddress","params":["x"],"id":1}"#),
@@ -1899,15 +1913,26 @@ fn the_local_methods() {
             .unwrap(),
         "help: unknown command: getbalance"
     );
-    let dump = result(r#"{"method":"help","params":["dump_all_command_conversions"],"id":1}"#);
-    assert!(dump.len() > 50, "{}", dump.len());
-    for row in dump.values() {
-        let name = row.at(0).get_str().unwrap();
-        assert!(
-            rbw_rpc_model::method(name).is_some_and(|m| served(m, false, false)),
-            "{name}"
-        );
+    // The dump has every method, those that nobody answers here too, but no wallet's without wallets.
+    let dumped = |f: &Fixture| -> Vec<String> {
+        let (_, reply) =
+            f.post(r#"{"method":"help","params":["dump_all_command_conversions"],"id":1}"#);
+        let rows = Value::read(reply).unwrap();
+        let name = |row: &Value| row.at(0).get_str().unwrap().to_owned();
+        rows.find_value("result")
+            .values()
+            .iter()
+            .map(name)
+            .collect()
+    };
+    let (without, with) = (dumped(&f), dumped(&Fixture::with_wallets()));
+    let has = |rows: &[String], method: &str| rows.iter().any(|name| name == method);
+    for name in &without {
+        let method = rbw_rpc_model::method(name);
+        assert!(method.is_some_and(|m| m.owner != Owner::Wallet), "{name}");
     }
+    assert!(has(&without, "dumptxoutset") && has(&with, "dumptxoutset"));
+    assert!(has(&with, "getbalance"));
 
     assert_eq!(
         result(r#"{"method":"getzmqnotifications","id":1}"#).len(),
@@ -1989,7 +2014,13 @@ fn an_interruption_reaches_rbw_util() {
     let serving = thread::spawn(move || {
         rbw_worker::serve(&util_end, NonZeroUsize::MIN, &Told(sender)).unwrap();
     });
-    let f = Fixture::build(&[], false, true, Some(Client::new(edge_end).unwrap()));
+    let f = Fixture::build(
+        &[],
+        false,
+        true,
+        Some(Client::new(edge_end).unwrap()),
+        false,
+    );
     assert!(told.try_recv().is_err());
     f.rpc.interrupt(&f.log);
     told.recv().unwrap();

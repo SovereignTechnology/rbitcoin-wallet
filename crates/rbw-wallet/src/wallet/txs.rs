@@ -66,17 +66,25 @@ impl fmt::Debug for Watched {
     }
 }
 
-/// `RefreshMempoolStatus` (`core:src/wallet/wallet.cpp:152-159`).
+/// `RefreshMempoolStatus` (`core:src/wallet/wallet.cpp:152-159`). What a block has settled stays (CS-059).
 pub(super) fn refresh_mempool_status(
     tx: &mut WalletTx,
     chain: &dyn Chain,
 ) -> Result<(), ChainError> {
+    if settled(tx) {
+        return Ok(());
+    }
     if chain.is_in_mempool(&tx.txid())? {
         tx.state = TxState::InMempool;
     } else if tx.in_mempool() {
         tx.state = TxState::Inactive { abandoned: false };
     }
     Ok(())
+}
+
+/// A block that the wallet has processed holds the transaction, or one that conflicts with it.
+fn settled(tx: &WalletTx) -> bool {
+    tx.is_confirmed() || tx.is_block_conflicted()
 }
 
 /// A transaction that Core looks up in `mapWallet` and expects to find.
@@ -756,13 +764,25 @@ impl State {
         Ok(true)
     }
 
-    /// `transactionAddedToMempool` (`core:src/wallet/wallet.cpp:1458-1499`).
+    /// `transactionAddedToMempool` (`core:src/wallet/wallet.cpp:1458-1499`), but nothing when a block has settled that the
+    /// transaction is in no mempool: it holds it, or one of the wallet that spends the same coin (CS-059). Core's
+    /// mempool has no such transaction. The node's can have one: it is cleaned of what the blocks have only once the node
+    /// has caught up, and with `blocks_only` never (`rbitcoin:crates/rbitcoin-net/src/tx_relay.rs:6413-6425`).
     pub(super) fn tx_added_to_mempool(
         &mut self,
         st: &Storage,
         tx: &Transaction,
     ) -> Result<(), WalletError> {
         let txid = tx.txid();
+        let spent_by = |spend: &Txid| self.txs.get(spend).is_some_and(WalletTx::is_confirmed);
+        if self.txs.get(&txid).is_some_and(settled)
+            || tx
+                .inputs
+                .iter()
+                .any(|input| self.spends(&input.prevout).iter().any(spent_by))
+        {
+            return Ok(());
+        }
         self.sync_transaction(st, tx, &txid, SyncTxState::InMempool, false)?;
         if let Some(wtx) = self.txs.get_mut(&txid) {
             refresh_mempool_status(wtx, st.chain.as_ref())?;
