@@ -57,6 +57,7 @@ use crate::log::{
     here,
 };
 use crate::notify::run_all;
+use crate::open_files::{OpenFiles, check_open_files, raise_open_file_limit};
 use crate::options::{register_launcher_options, register_options};
 use crate::order::{CoreStep, check_host_port_options, core_findings};
 use crate::output::{Console, Secrets, mask_error, mask_log_line, masked_log_args};
@@ -408,6 +409,15 @@ impl<H: Hooks> Launcher<'_, H> {
         }
     }
 
+    /// What the options mean on this node, a conformance build's own rows included.
+    fn evaluate(&mut self, chain: ChainType) -> Result<Vec<Finding>, Exit> {
+        let hooks = self.hooks;
+        let found = evaluate_with(&self.args, chain, &|option, product| {
+            hooks.conformance_verdicts(option, &self.args, product)
+        });
+        self.check(here!(), found)
+    }
+
     /// Gives Core's own warnings about the options at the places `steps` of its start, up to its first error there.
     fn core_checks(&mut self, findings: &[Finding], steps: RangeInclusive<CoreStep>) -> Step {
         for verdict in core_findings(findings, &steps) {
@@ -756,11 +766,7 @@ impl<H: Hooks> Launcher<'_, H> {
         // What the options mean on this node (LA-041, LA-043). A conformance build answers for its own rows (section
         // 8). Core's own errors and warnings among it are given where Core's start gives them; what this node cannot
         // do comes after all of those.
-        let hooks = self.hooks;
-        let found = evaluate_with(&self.args, chain, &|option, product| {
-            hooks.conformance_verdicts(option, &self.args, product)
-        });
-        let findings = self.check(here!(), found)?;
+        let mut findings = self.evaluate(chain)?;
 
         // core:src/init.cpp:998. OURS: a -blocksdir that is there is refused first, before the next line would make
         // folders in it, which may be another server's.
@@ -802,6 +808,20 @@ impl<H: Hooks> Launcher<'_, H> {
         // core:src/init.cpp:1079-1083, whatever -server says.
         if let Err(text) = crate::edge_config::check_parameter_interaction(&self.args) {
             return self.init_error(here!(), &text);
+        }
+        // core:src/init.cpp:1090-1136 (LA-050). The children inherit the limit.
+        match self.check(here!(), check_open_files(&self.args, raise_open_file_limit))? {
+            OpenFiles::Enough => {}
+            OpenFiles::TooFew(text) => return self.init_error(here!(), &text),
+            OpenFiles::Reduced { asked, left } => {
+                let text = format!(
+                    "Reducing -maxconnections from {asked} to {left}, because of system limitations."
+                );
+                self.init_warning(here!(), text.as_bytes());
+                // What is left is what the node is told.
+                self.args.force_set_arg("-maxconnections", left.to_string());
+                findings = self.evaluate(chain)?;
+            }
         }
 
         // core:src/init.cpp:1139-1140.

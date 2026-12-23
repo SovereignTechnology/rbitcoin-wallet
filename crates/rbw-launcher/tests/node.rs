@@ -1886,6 +1886,64 @@ fn every_mapping_reaches_the_node_under_a_key_it_knows() {
     launcher.stop().stopped_cleanly();
 }
 
+/// The limit on open files that process `pid` has: what it may use now, and what it may raise that to.
+fn open_file_limit(pid: &str) -> (String, String) {
+    let limits = read(Path::new(&format!("/proc/{pid}/limits")));
+    let line = limits
+        .lines()
+        .find_map(|line| line.strip_prefix("Max open files"))
+        .unwrap();
+    let mut words = line.split_whitespace().map(str::to_owned);
+    (words.next().unwrap(), words.next().unwrap())
+}
+
+#[test]
+fn the_children_get_the_files_the_options_need_and_the_node_the_peers_that_are_left() {
+    // LA-050. Without the RPC server a start needs 160 files and one for each peer.
+    let sandbox = Sandbox::new("open-files");
+    for (asked, soft, inbound) in [
+        ("-maxconnections=120", "280", "max_inbound=109"),
+        ("-maxconnections=500", "300", "max_inbound=129"),
+    ] {
+        let mut args = vec![
+            "-c".to_owned(),
+            "ulimit -S -n 100 && ulimit -H -n 300 && exec \"$@\"".to_owned(),
+            "sh".to_owned(),
+            LAUNCHER.to_owned(),
+        ];
+        args.extend(sandbox.arguments(&[asked]));
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let mut launcher =
+            sandbox.spawn_raw(Path::new("/bin/sh"), &args, &[], &sandbox.net(), true);
+        launcher.wait_up();
+        let launcher_pid = launcher.child.id().to_string();
+        // The kernel lists a child with the thread that started it.
+        let children: String = fs::read_dir(format!("/proc/{launcher_pid}/task"))
+            .unwrap()
+            .filter_map(|thread| fs::read_to_string(thread.ok()?.path().join("children")).ok())
+            .collect();
+        assert!(!children.trim().is_empty(), "{asked}: no child");
+        for pid in children.split_whitespace().chain([launcher_pid.as_str()]) {
+            assert_eq!(
+                open_file_limit(pid),
+                (soft.to_owned(), "300".to_owned()),
+                "{asked}: process {pid} of {children:?}"
+            );
+        }
+        assert!(
+            mapped_lines(&sandbox.net()).contains(&inbound.to_owned()),
+            "{asked}"
+        );
+        let run = launcher.stop();
+        let warning = if soft == "300" {
+            "Warning: Reducing -maxconnections from 500 to 140, because of system limitations.\n"
+        } else {
+            ""
+        };
+        assert_eq!((run.status, run.stderr.as_str()), (Some(0), warning));
+    }
+}
+
 #[test]
 fn the_privacy_and_network_options_are_mapped_or_refused_never_ignored() {
     // LA-041, LA-042: what the node cannot do stops the start, and says what is missing.

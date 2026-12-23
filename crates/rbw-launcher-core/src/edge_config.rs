@@ -57,7 +57,7 @@ pub const HTTP_SERVER_ERROR: &str = "Unable to start HTTP server. See debug log 
 const DEFAULT_HTTP_THREADS: i32 = 16;
 const DEFAULT_HTTP_WORKQUEUE: i32 = 64;
 const DEFAULT_HTTP_SERVER_TIMEOUT: i64 = 30;
-const DEFAULT_MAX_HTTP_CONNECTIONS: i32 = 16;
+pub(crate) const DEFAULT_MAX_HTTP_CONNECTIONS: i32 = 16;
 
 /// One line for `debug.log`, with its level.
 pub type LogLine = (Level, Vec<u8>);

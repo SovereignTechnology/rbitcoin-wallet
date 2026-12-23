@@ -53,6 +53,7 @@ mod netaddr;
 mod node_conf;
 mod node_keys;
 mod notify;
+mod open_files;
 mod options;
 // Generated: one option per block and one help text per line keep a regeneration's diff readable, and
 // rustfmt would rewrap it.
@@ -93,6 +94,7 @@ pub use node_conf::{
     remove_socket_dir, render, socket_path_fits, tcp_listeners, write_private,
 };
 pub use node_keys::{KeyType, NodeKeyTable, parse_version_line};
+pub use open_files::{OpenFiles, check_open_files};
 pub use options::{
     Conversion, CoreDefault, Disposition, LAUNCHER_OPTIONS, Mapping, OptionRow, Owner, find_option,
     is_sensitive_name, option_table, option_table_inputs, register_launcher_options,

@@ -61,6 +61,24 @@ with open(f"{out}.{os.getpid()}.part", "w") as handle:
 os.rename(f"{out}.{os.getpid()}.part", f"{out}.{os.getpid()}.note")
 '''
 PATIENCE = 120
+# The limit on open files where an answer depends on it: what a process may have open, and to what it may raise that.
+FILES = (1024, 1024)
+OPEN_FILES = [
+    ((1024, 1024), []), ((100, 1024), []), ((100, 1024), ["-maxconnections=846"]),
+    ((1024, 1024), ["-maxconnections=847"]), ((1024, 1024), ["-maxconnections=2000"]),
+    ((100, 1024), ["-maxconnections=3000"]), ((378, 378), []), ((377, 377), []), ((178, 178), []), ((177, 177), []),
+    ((178, 178), ["-maxconnections=0"]), ((160, 160), ["-server=0"]), ((159, 159), ["-server=0"]),
+    ((1024, 1024), ["-maxconnections=2000", "-bind=127.0.0.1", "-bind=127.0.0.2", "-whitebind=127.0.0.1:1"]),
+    ((1024, 1024), ["-maxconnections=2000", "-rpcbind=127.0.0.1"]),
+    ((1024, 1024), ["-maxconnections=2000", "-rpcbind=127.0.0.1", "-rpcbind=127.0.0.2", "-rpcbind=127.0.0.3"]),
+    ((1024, 1024), ["-maxconnections=2000", "-server=0", "-rpcmaxconnections=100"]),
+    ((1024, 1024), ["-maxconnections=846", "-privatebroadcast=1"]),
+    ((1024, 1024), ["-maxconnections=846", "-privatebroadcast=1", "-rpcmaxconnections=17"]),
+    ((1024, 1024), ["-maxconnections=2000", "-rpcmaxconnections=17"]), ((1024, 1024), ["-rpcmaxconnections=17"]),
+    ((1024, 1024), ["-maxconnections=2000", "-rpcmaxconnections=1"]), ((1024, 1024), ["-rpcmaxconnections=1000"]),
+    ((1024, 1024), ["-rpcmaxconnections=18446744073709551616"]),
+    ((1024, 1024), ["-rpcmaxconnections=18446744073709551616", "-server=0"]),
+]
 # Bad values in the order Core's start comes to them on regtest, one row for each of its checks that ours makes too. The
 # test `of_two_bad_values_the_one_core_meets_first_is_named` of crates/rbw-launcher has the same rows with their texts.
 BAD_VALUES = [
@@ -108,10 +126,13 @@ class LauncherTest(ProbesTest):
         text = re.sub(r"\bv\d+\.\d+\.\d+\b", "v<version>", text.replace(OUR_NAME, "Bitcoin Core"))
         return self.clean(text)
 
-    def run_program(self, node, *arguments, folder=None):
-        """Runs the program to its end."""
-        done = subprocess.run([*node.binaries.node_argv(), *arguments], capture_output=True, text=True,
-                              stdin=subprocess.DEVNULL, timeout=PATIENCE)
+    def run_program(self, node, *arguments, folder=None, files=None):
+        """Runs the program to its end. `files`: how many it may have open, and to what it may raise that."""
+        command = [*node.binaries.node_argv(), *arguments]
+        if files is not None:
+            limited = 'ulimit -S -n "$1" && ulimit -H -n "$2" && shift 2 && exec "$@"'
+            command = ["/bin/sh", "-c", limited, "sh", *map(str, files), *command]
+        done = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=PATIENCE)
         lines = done.stdout.splitlines()
         return {"status": done.returncode, "stderr": self.text(node, done.stderr, folder),
                 "stdout": self.text(node, lines[0], folder) if lines else ""}
@@ -256,8 +277,7 @@ class LauncherTest(ProbesTest):
         return problems
 
     def error_order(self, node):
-        """Which of two bad values a start names. Each row stands before the next, so the rows' order is Core's. A
-        warning about the machine's limit on open files, which Core alone gives (spec/07 section 3.9), is left out."""
+        """Which of two bad values a start names. Each row stands before the next, so the rows' order is Core's."""
         out = {}
         for options in [*BAD_VALUES, *map(list.__add__, BAD_VALUES, BAD_VALUES[1:]), *BAD_TOGETHER]:
             folder = self.folder(node)
@@ -265,9 +285,18 @@ class LauncherTest(ProbesTest):
                 free.bind(("127.0.0.1", 0))
                 port = free.getsockname()[1]
             usual = ["-printtoconsole=0", f"-rpcport={port}"]
-            ended = self.run_program(node, *self.chosen(folder, [*usual, *options]), folder=folder)
-            said = [line for line in ended["stderr"].splitlines(True) if "because of system limitations" not in line]
-            out[" ".join(options)] = [ended["status"], "".join(said)]
+            ended = self.run_program(node, *self.chosen(folder, [*usual, *options]), folder=folder, files=FILES)
+            out[" ".join(options)] = [ended["status"], ended["stderr"]]
+        return out
+
+    def open_files(self, node):
+        """What a start says of the files it may open. The category Core does not know ends it at the next check."""
+        out = {}
+        for files, options in OPEN_FILES:
+            folder = self.folder(node)
+            arguments = self.chosen(folder, ["-printtoconsole=0", *options, "-debug=abc"])
+            ended = self.run_program(node, *arguments, folder=folder, files=files)
+            out[" ".join([f"{files[0]} of {files[1]}:", *options])] = [ended["status"], ended["stderr"]]
         return out
 
     def unknown_keys(self, node):
@@ -537,6 +566,7 @@ class LauncherTest(ProbesTest):
         self.begin()
         self.probe("core-parse-errors", self.parse_errors, judge=self.judge_parse_errors)
         self.probe("core-error-order", self.error_order)
+        self.probe("core-open-files", self.open_files)
         self.probe("unknown-conf-keys", self.unknown_keys)
         self.probe("core-daemonwait", self.daemon, judge=self.judge_daemon)
         self.probe("core-settings-before-lock", self.second_start, judge=self.judge_second_start)

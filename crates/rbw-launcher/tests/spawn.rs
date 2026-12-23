@@ -152,6 +152,28 @@ impl Sandbox {
         self.run_raw(&all)
     }
 
+    /// [`Self::run`] on a machine that allows `files` open files and no more.
+    fn run_with_files(&self, files: &str, args: &[&str]) -> Run {
+        let start = start_only_binary();
+        let datadir = format!("-datadir={}", self.data());
+        let mut all = vec![
+            "-c",
+            "ulimit -S -n \"$1\" && ulimit -H -n \"$1\" && shift && exec \"$@\"",
+            "sh",
+            files,
+            start.to_str().unwrap(),
+            datadir.as_str(),
+            "-regtest",
+        ];
+        all.extend_from_slice(args);
+        let output = self.command(Path::new("/bin/sh"), &all).output().unwrap();
+        Run {
+            status: output.status.code(),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        }
+    }
+
     /// Runs quietly: the log goes to `debug.log` only, as under Core's test framework
     /// (`core:test/functional/test_framework/util.py:551`).
     fn run_quiet(&self, args: &[&str]) -> Run {
@@ -1504,6 +1526,49 @@ const BAD_VALUES: [(&[&str], &str); 38] = [
     ),
 ];
 
+/// LA-050: the start raises the limit on open files to what the options need, and where it cannot it says what Core says.
+/// What the node and the edge are given is in `tests/node.rs`.
+#[test]
+fn a_machine_with_too_few_open_files_is_answered_as_in_core() {
+    let sandbox = Sandbox::new("open-files");
+    let run = |files: &str, options: &[&str]| {
+        let run = sandbox.run_with_files(files, &[&["-printtoconsole=0"], options].concat());
+        (run.status, run.stderr, run.stdout)
+    };
+    let says = |status: i32, text: &str| (Some(status), text.to_owned(), String::new());
+
+    assert_eq!(run("378", &[]), says(0, ""));
+    let fewer = "Reducing -maxconnections from 500 to 122, because of system limitations.";
+    assert_eq!(
+        run("300", &["-maxconnections=500"]),
+        says(0, &format!("Warning: {fewer}\n"))
+    );
+    assert_logged(&sandbox.log(), &format!("[warning] {fewer}\n"));
+    assert_eq!(
+        run("100", &[]),
+        says(
+            1,
+            "Error: Not enough file descriptors available. 100 available, 178 required.\n"
+        )
+    );
+    // After the check of -rpcmaxconnections and before that of -debug.
+    let clients = ["-rpcmaxconnections=17", "-debug=abc"];
+    assert_eq!(
+        run("300", &clients),
+        says(
+            1,
+            "Error: Not enough file descriptors available. Try reducing -rpcmaxconnections or using the default value of 16\n"
+        )
+    );
+    assert_eq!(
+        run("300", &["-debug=abc"]),
+        says(
+            1,
+            "Warning: Reducing -maxconnections from 200 to 122, because of system limitations.\nError: Unsupported logging category -debug=abc.\n"
+        )
+    );
+}
+
 /// LA-041, LA-043: of two bad values the one is named that Core's start comes to first, wherever the two stand on the
 /// command line and in the option table.
 #[test]
@@ -1566,9 +1631,9 @@ fn of_two_bad_values_the_one_core_meets_first_is_named() {
     }
 
     // A warning of Core's is given if Core comes to it before it stops.
-    let cut = "Warning: Reducing -maxconnections from 3000 to 2000.\n";
+    let cut = "Warning: Reducing -maxconnections from 3000 to 2000.\nWarning: Reducing -maxconnections from 2000 to 846, because of system limitations.\n";
     let stops = |options: &[&str], text: &str| {
-        let run = sandbox.run(options);
+        let run = sandbox.run_with_files("1024", options);
         assert_eq!(
             (run.status, run.stderr.as_str()),
             (Some(1), text),

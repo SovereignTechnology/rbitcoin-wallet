@@ -608,7 +608,12 @@ finding = "The text comes in single quotes: `Unknown new rules activated (versio
 [probe.core-error-order]
 status = "answered"
 keys = ["launcher.core-error-order"]
-finding = "Core names the bad value its start comes to first, wherever it stands on the command line: 38 values, each beside the next one in the order of its source, give 38 times the first one's text. The ports of all options are checked before anything else about an address. A warning is printed if it comes before the error. Ours says the same in every case. With `-maxconnections=3000` Core also warns when the machine allows it fewer open files; ours does not look at that limit."
+finding = "Core names the bad value its start comes to first, wherever it stands on the command line: 38 values, each beside the next one in the order of its source, give 38 times the first one's text. The ports of all options are checked before anything else about an address. A warning is printed if it comes before the error. Ours says the same in every case. All of it with 1024 open files allowed."
+
+[probe.core-open-files]
+status = "answered"
+keys = ["launcher.core-open-files"]
+finding = "25 starts with 100 to 1024 open files allowed. A usual start needs 178 and one for each peer, 160 with `-server=0`; a limit that may be raised is raised. With fewer than the 178 the start ends; with fewer than the sum the peers are cut to what is left, down to none, or, when more than 16 RPC clients were asked for, the start ends and names those. `-privatebroadcast=1` adds 64 to the sum but takes no peer away. Ours says the same in every case."
 
 [probe.core-parse-errors]
 status = "answered"
