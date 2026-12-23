@@ -91,6 +91,52 @@ fn two_spends_in_two_chains() {
     assert_eq!(confirmations(&process, &two.txid()), "-1");
 }
 
+/// CS-059: the node can list a transaction that one of its blocks has, and one that conflicts with it.
+#[test]
+fn a_confirmed_payment_that_the_mempool_still_lists() {
+    let fixture = Fixture::new();
+    let process = fixture.wallet();
+    let coinbase = coin(&fixture, &process);
+    let (_, script) = new_address(&process, "");
+    let mined = spend(&coinbase, 49 * COIN, &script);
+    let lost = spend(&coinbase, 48 * COIN, &foreign(3));
+    let unknown = spend(&coinbase, 47 * COIN, &foreign(4));
+    fixture.chain.add_to_mempool(&lost);
+    fixture.chain.deliver();
+    assert_eq!(state(&process, &lost.txid()), TxState::InMempool);
+    fixture
+        .chain
+        .mine(&foreign(1), std::slice::from_ref(&mined));
+    fixture.mine(1);
+    let as_the_block_says = || {
+        assert_eq!(confirmations(&process, &mined.txid()), "2");
+        assert_eq!(confirmations(&process, &lost.txid()), "-2");
+        assert_eq!(text(&process, "getbalance", "[]"), "49.00000000");
+        let wallet = process.wallet().unwrap();
+        assert!(wallet.lock_and(|_, state| state.wallet_tx(&unknown.txid()).is_none()));
+    };
+    as_the_block_says();
+    for listed in [&mined, &lost, &unknown] {
+        fixture.chain.add_to_mempool(listed);
+    }
+    fixture.chain.deliver();
+    as_the_block_says();
+    // A wallet that is loaded goes through the whole mempool.
+    done(&process, "unloadwallet", r#"["w"]"#);
+    done(&process, "loadwallet", r#"["w"]"#);
+    as_the_block_says();
+    // One that leaves the mempool, too.
+    fixture
+        .chain
+        .remove_from_mempool(&mined.txid(), RemovalReason::Expiry);
+    fixture.chain.deliver();
+    as_the_block_says();
+    // Without the block it is as good as any other.
+    fixture.chain.disconnect(2, true);
+    fixture.chain.deliver();
+    assert_eq!(state(&process, &mined.txid()), TxState::InMempool);
+}
+
 #[test]
 fn a_reorganization_and_back() {
     let fixture = Fixture::new();

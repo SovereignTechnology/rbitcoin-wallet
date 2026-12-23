@@ -855,6 +855,7 @@ same = false
 status = "skip"
 reason = "not-yet"
 gate = "G-b"
+note = "waits for the node (spec/11 U27): a start resets Core's `mempoolminfee` (core:test/functional/mempool_limit.py:135-136); the node's is one incremental fee above `minrelaytxfee` as long as the mempool it has loaded is nearly full (`rbitcoin:crates/rbitcoin-mempool/src/accept.rs:1140-1153`, `:148-166`)"
 
 [[test]]
 name = "mempool_package_limits.py"
@@ -1024,8 +1025,7 @@ name = "p2p_addr_selfannouncement.py"
 upstream = "run"
 trees = ["v32_1", "nodepin"]
 same = true
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-b"
 
 [[test]]
@@ -1302,7 +1302,7 @@ variants = ["--v2transport"]
 status = "skip"
 reason = "not-yet"
 gate = "G-b"
-note = "the node speaks BIP324 v2 only; as upstream does, only the runner's `--v2transport` entry is run, not its `--v1transport` twin; its result varies: it passed in one of four labs at the node pin v0.10.3"
+note = "the node speaks BIP324 v2 only; as upstream does, only the runner's `--v2transport` entry is run, not its `--v1transport` twin; its result varies: it passed in 4 of 9 runs at the node pin v0.10.3"
 
 [[test]]
 name = "p2p_message_capture.py"
@@ -1692,8 +1692,7 @@ upstream = "rpc-dialect"
 trees = ["v32_1", "nodepin"]
 same = true
 profile = "zmq-rpc"
-status = "skip"
-reason = "not-yet"
+status = "run"
 gate = "G-a"
 note = "the front's own `help`; profile `zmq-rpc`: the listing has Core's Zmq and Signer categories"
 
@@ -1794,7 +1793,7 @@ status = "skip"
 reason = "not-yet"
 gate = "G-c"
 nodepin_needs = "error text `Block not available (not fully downloaded)`; 32.1 says `Block not available`"
-note = "in gate G-c only if green (docs/m0-plan.md D12): the node serves `getrawtransaction` without `-txindex`, which the script may assert against"
+note = "in gate G-c only if green (docs/m0-plan.md D12), and it cannot be on this node: node 2 starts with `-fastprune -prune=1` (core:test/functional/rpc_rawtransaction.py:74), which is refused; `getrawtransaction_verbosity_tests` prunes it with `pruneblockchain(250)` (:247), which the node does not have (spec/02-rpc-matrix.toml, node-absent); and `getrawtransaction_tests` asserts that a node without `-txindex` does not find a confirmed transaction (:127-129, :158-159), which this node always finds. `createrawtransaction_tests` (:252-345) is ported: `core_createrawtransaction` in crates/rbw-util/tests/rpc.rs"
 
 [[test]]
 name = "rpc_scanblocks.py"
