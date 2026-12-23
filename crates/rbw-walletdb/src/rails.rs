@@ -362,7 +362,14 @@ const SIDECAR_TEMPORARY: &str = "state.tmp";
 
 /// The turn of one open, close or restore ([`Sidecar::turn`]), which ends when this is dropped.
 struct Turn {
-    _home: OwnedFd,
+    home: OwnedFd,
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        // A close alone would not end it while a child that is being started still has a copy of the descriptor.
+        let _ = rustix::fs::flock(&self.home, FlockOperation::Unlock);
+    }
 }
 
 /// The directory of a sidecar. Its name is the hash of the canonical path of `wallet.dat`.
@@ -457,7 +464,7 @@ impl Sidecar {
         // A lock of a directory that is gone is no turn: the next one that asks would have one too.
         let is_there = FileId::at(&self.home)? == Some(FileId::of(&home.metadata()?));
         let is_ours = lock != Err(Errno::WOULDBLOCK) && is_there;
-        Ok(is_ours.then(|| Turn { _home: home.into() }))
+        Ok(is_ours.then(|| Turn { home: home.into() }))
     }
 
     /// The turn of one that has the wallet open.
@@ -532,7 +539,10 @@ fn private_dir(dir: &Path) -> io::Result<()> {
         .recursive(true)
         .mode(0o700)
         .create(dir)?;
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    // Only when it is another one: a full ZFS dataset refuses every `chmod`, and `Restored::remove` must get its turn there.
+    if fs::metadata(dir)?.mode() & 0o7777 != 0o700 {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    }
     match dir.parent() {
         Some(parent) if new => sync_dir(parent),
         _ => Ok(()),

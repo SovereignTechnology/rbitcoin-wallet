@@ -1375,7 +1375,7 @@ fn a_turn_ends_for_a_child_too() {
     let sidecar = wallet.sidecar();
     let turn = || sidecar.turn(Duration::ZERO).expect("turn");
     let first = turn().expect("free");
-    let of_the_child = first._home.try_clone().expect("a copy");
+    let of_the_child = first.home.try_clone().expect("a copy");
     assert!(turn().is_none());
     drop(first);
     let second = turn();

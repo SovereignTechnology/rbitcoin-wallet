@@ -22,7 +22,7 @@ use super::{
 use crate::dir::{DATA_FILE, exists, filesystem_error, filesystem_error_of_two, is_not_found};
 use crate::error::{DatabaseError, DatabaseStatus, Rail};
 use crate::files::{FileId, Handed, PlainError, is_locked, read_handed, read_plain};
-use crate::path::path_text;
+use crate::path::{os_text, path_text};
 use crate::sqlite::{Database, JOURNAL_FILE, Settings};
 
 /// `catch (const std::exception& e)` (`core:src/wallet/wallet.cpp:517-521`). Core leaves the status unset.
@@ -139,7 +139,8 @@ pub struct Restored {
 ///
 /// Other than Core's, the file is its owner's alone whatever the backup's mode is, a copy that is not whole is removed, and a
 /// journal without a wallet is refused: SQLite would play it back on the file that was restored. While another program is at
-/// the wallet, the restore is refused as an open is.
+/// the wallet, the restore is refused as an open is. It is refused too when the copies that are there of the wallet (WF-170)
+/// cannot be listed.
 pub fn restore_file<'a>(
     backup: impl Into<Backup<'a>>,
     dir: &Path,
@@ -168,7 +169,7 @@ pub fn restore_file<'a>(
         sidecar_was_there: false,
         copies_dir: rails.copies_dir.clone(),
         wallet_name: rails.wallet_name.clone(),
-        copies: copies(&rails.copies_dir, &rails.wallet_name).unwrap_or_default(),
+        copies: Vec::new(),
     };
     match restored.fill(backup, rails, settings) {
         Ok(()) => Ok(restored),
@@ -217,6 +218,15 @@ impl Restored {
         rails: &Rails,
         settings: &Settings,
     ) -> Result<(), DatabaseError> {
+        // `remove` deletes every copy that is not in this list, so there is no restore without one.
+        self.copies = copies(&self.copies_dir, &self.wallet_name).map_err(|e| {
+            let dir = path_text(&self.copies_dir);
+            let text = format!(
+                "The copies of the wallet in {dir} cannot be listed: {}",
+                os_text(&e)
+            );
+            rail(Rail::Copy, text)
+        })?;
         let sidecar = Sidecar::new(&self.dir, &real_file(&self.dir)?, rails);
         self.sidecar_was_there = fs::symlink_metadata(&sidecar.home).is_ok();
         let file = self.dir.join(DATA_FILE);
