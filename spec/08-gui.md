@@ -28,7 +28,7 @@ These are the drafter's choices where the plan is silent. Each needs the owner's
 | D11 | In managed mode the launcher turns on the node's health listener on loopback with `metrics`, and reports its address over the control channel. | During catch-up the node's RPC is not bound and only the health listener answers (`rbitcoin:docs/operator/operations.md:547-560`). |
 | D12 | The peer table polls at most once per second with one call in flight, not Qt's 250 ms. | The node serves 16 RPC calls in flight for every client (`rbitcoin:docs/operator/operations.md:125`); a GUI must not compete with LND or the wallet. |
 | D13 | Address validation and message verification are done in the GUI. | Addresses are secret-grade and must not reach a node method (SE-001); rbitcoin has no `verifymessage` (absent from `rbitcoin:docs/rpc.md:162-206`). |
-| D14 | The console history filter is Core's eight methods plus `importdescriptors`. | Its descriptors may carry private keys; Core's list does not include it (`core:src/qt/rpcconsole.cpp:75-83`). |
+| D14 | The console history filter is Core's eight methods plus `importdescriptors` and `descriptorprocesspsbt`. | Their descriptors may carry private keys; Core's list includes neither (`core:src/qt/rpcconsole.cpp:75-83`). |
 | D15 | Mempool "Memory usage" is relabelled "Size (virtual bytes)" on rbitcoin. | rbitcoin's `usage` is the virtual size, not memory (`rbitcoin:crates/rbitcoin-rpc/src/methods/mempool.rs:56`). |
 | D16 | "Debug log file" opens the launcher's `debug.log`; a second button opens the managed node's `node.log`. | The node's log is its own file (`07` D17). |
 | D17 | Where a screen exists in Bitcoin-Qt, the GUI's English source strings are Qt's strings verbatim. | Core's translation catalogues (§8, S10) can then be imported instead of retranslated. |
@@ -76,8 +76,15 @@ Attached mode (D2) is the same picture without the launcher and the health route
   NOT send a Core method a parameter Core does not define. *Verified by:* `probe: gui-rpc-trace` (every request of
   a G1 session logged by a test edge; names checked against Core's `help` plus §7, parameters against Core's
   argument tables).
-- **GU-104** The GUI MUST connect only to loopback or a unix socket, and offers no remote node management.
-  *Verified by:* `probe: gui-file-access` (no non-loopback `connect`).
+- **GU-104** The GUI MUST connect only to loopback or a unix socket, and offers no remote node management. A host is an
+  address or `localhost`, which is `127.0.0.1` and then `::1`; no other name is looked up, for a name server that is
+  asked for it learns of the node. *Verified by:* `probe: gui-file-access` (no non-loopback `connect`), unit tests of
+  `rbw-gui-link`.
+- **GU-109** In attached mode the GUI MUST find the endpoint and its credential as `bitcoin-cli -datadir=<datadir>` does
+  (`core:src/bitcoin-cli.cpp:1155-1216`): from the node's `bitcoin.conf`, read by the rules of `07` §2, with
+  `rpcconnect`, `rpcport`, `rpccookiefile`, `rpcuser` and `rpcpassword`, and Core's defaults. `-rbwgui-rpcconnect` comes
+  before the file. Files that the configuration includes count, as they do for the node; `bitcoin-cli` leaves them out.
+  *Verified by:* unit tests of `rbw-gui-link`, `against-core: g0-g1-session`.
 - **GU-105** In managed mode the GUI MUST start exactly one launcher per network datadir, pass it the control
   channel as an inherited descriptor and nothing secret on argv or in the environment, and MUST NOT signal any other
   process. *Verified by:* `simulator: managed-start` (process tree and `/proc/<pid>/cmdline` and `environ` key names
@@ -503,9 +510,9 @@ rbitcoin's `getpeerinfo` (`rbitcoin:crates/rbitcoin-rpc/src/methods/net.rs:75-14
   `simulator: console-parser` (Core's `src/qt/test/rpcnestedtests.cpp` cases ported).
 - **GU-503** The console MUST apply the history filter of Core (`createwallet`, `createwalletdescriptor`,
   `migratewallet`, `signmessagewithprivkey`, `signrawtransactionwithkey`, `walletpassphrase`,
-  `walletpassphrasechange`, `encryptwallet`; `core:src/qt/rpcconsole.cpp:75-83`) plus `importdescriptors` (D14),
-  including inside nested calls: the arguments become `(…)` in history and in the echoed line. *Verified by:*
-  `simulator: console-history-filter`.
+  `walletpassphrasechange`, `encryptwallet`; `core:src/qt/rpcconsole.cpp:75-83`) plus `importdescriptors` and
+  `descriptorprocesspsbt` (D14), including inside nested calls: the arguments become `(…)` in history and in the echoed
+  line. *Verified by:* `simulator: console-history-filter`.
 - **GU-504** The console MUST keep Qt's 50-entry history, 16 MiB input limit, font size range 4-40 with its keys,
   Ctrl+L clear, the welcome text with the scam warning, the wallet selector with `/wallet/<name>` routing, "stop"
   allowed while another command runs, and autocompletion from `help` (`core:src/qt/rpcconsole.cpp:56-59`,
@@ -575,10 +582,14 @@ samples more than 500 s apart (`core:src/qt/modaloverlay.cpp:86-136`), and the s
   the overlay adds "%1: %2% (about %3 left)" from `/progress` `stage`, `percent` and `eta_secs`, and the status bar
   shows Qt's "Processing blocks on disk…" for `opening` and "Indexing blocks on disk…" for `indexing`. Once RPC
   answers, the overlay uses `getblockchaininfo` as Qt's would. *Verified by:* `simulator: overlay-catch-up`.
-- **GU-509** The out-of-sync warnings of Overview and the overlay follow `/readyz` (ready or not), not
-  `getblockchaininfo.initialblockdownload`, which on rbitcoin means relay-inhibited (`rbitcoin:docs/rpc.md:167`).
-  Against Core they follow `initialblockdownload`. *Verified by:* `simulator: overlay-catch-up`,
-  `against-core: g0-g1-session`.
+- **GU-509** The out-of-sync warnings of Overview, the overlay and the status bar MUST follow Qt's rule, which is the
+  age of the last block: from 90 minutes on the node is behind (`core:src/qt/bitcoingui.cpp:79`, `:1214-1259`). On
+  rbitcoin it is behind too while `/readyz` gives a reason that is about the chain: every one but `electrum listener
+  down` and `scripthash index N blocks behind tip`; `busy` leaves what was known. `/readyz` alone MUST NOT decide: it
+  calls the node ready until its last block is a day old (`rbitcoin:docs/operator/operations.md:578-593`).
+  `getblockchaininfo.initialblockdownload` is not used: Qt does not use it for this, and on rbitcoin it means
+  relay-inhibited (`rbitcoin:docs/rpc.md:167`). *Verified by:* `simulator: overlay-catch-up`,
+  `against-core: g0-g1-session`, unit tests of `rbw-gui-core`.
 
 ## 6. Fee control
 
@@ -727,6 +738,11 @@ No fact about iced is stated here; each item is a question a G0 spike answers in
   launcher opens it for the confined wallet process (`06` SE-053). *Verified by:* `simulator: provenance-confirmations`.
 - **GU-912** The GUI is in the GUI workspace with its own lockfile and dependency budget and the audits of SE-060 to
   SE-062. *Verified by:* CI (`cargo deny`, `cargo vet`).
+- **GU-914** Outside the console, a text that is not the GUI's own (a user agent, an address, a warning, an error, a
+  reason of the health routes) MUST be shown without control characters, characters that change the direction of the
+  text and characters without a width; each is shown as U+FFFD. Core cleans a peer's user agent before anyone sees it
+  (`core:src/net_processing.cpp:3893`), and the GUI does not rely on a node for that. *Verified by:* unit tests of
+  `rbw-gui-core`.
 
 ## 10. Unverified
 

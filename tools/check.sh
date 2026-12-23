@@ -3,6 +3,7 @@
 #
 #   kata-run --net --cwd <checkout> -- bash tools/check.sh ci                  the full gate, once before a push
 #   kata-run --net --cwd <checkout> -- bash tools/check.sh quick <crate>...    fmt, then clippy and tests of the named crates
+#   kata-run --net --cwd <checkout> -- bash tools/check.sh gui                 the gate of the GUI's workspace
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # How the bundled SQLite is built (spec/05 WF-028).
@@ -75,8 +76,22 @@ quick)
     done
     [[ "${failed}" == 0 ]]
     ;;
+# The GUI's workspace has a lockfile, a dependency budget and a job of its own (spec/06 SE-060 to SE-062).
+gui)
+    step "fmt"
+    cargo fmt --all --manifest-path gui/Cargo.toml -- --check
+    step "clippy"
+    cargo clippy --locked --manifest-path gui/Cargo.toml --workspace --all-targets -- -D warnings
+    step "test"
+    cargo test --locked --manifest-path gui/Cargo.toml --workspace --no-fail-fast
+    step "deny"
+    deny="$(bash tools/fetch-cargo-deny.sh)"
+    "${deny}" --locked --manifest-path gui/Cargo.toml check
+    step "dependency budgets"
+    bash tools/check-deps.sh gui
+    ;;
 *)
-    echo "usage: tools/check.sh ci | quick <crate>..." >&2
+    echo "usage: tools/check.sh ci | quick <crate>... | gui" >&2
     exit 2
     ;;
 esac
