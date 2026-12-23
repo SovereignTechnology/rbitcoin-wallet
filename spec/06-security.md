@@ -43,6 +43,7 @@ tests assert on may be written to the test datadir's `debug.log`. Conformance mo
 | G. Another local user | files and sockets | file modes, a datadir lock, Core's cookie permissions (`01`, `07`) |
 | H. A compromised dependency | whatever its process holds | §8: two workspaces, a dependency budget, audits, the process split |
 | I. Someone with the disk | wallet files at rest | wallet encryption exactly as Core's (`05`); unencrypted wallets are plaintext, as Core's are |
+| J. What answers at the Tor control port or the SOCKS proxy that the options name | a few lines that the launcher reads before it starts the node | SE-075: limits on their size and on the time, and nothing of them used but the path of a cookie file, which is checked |
 
 ## 3. The process split and its limits
 
@@ -65,7 +66,8 @@ rbw-launcher  parent of all. Reads configuration, resolves wallet names to paths
               addresses and hands the listening sockets to rbw-edge (01 TR-001; it keeps its own copies and
               never accepts on them), starts and stops children (the node in managed mode, a wallet process
               per wallet), and is the only process that executes a program (the node, our own processes,
-              notify hooks, the external signer).
+              notify hooks, the external signer). Connects to the node's health listener, and once, before
+              the node starts, to the Tor control port and the SOCKS proxies that the options name (SE-075).
 ```
 
 - **SE-010** `rbw-edge` MUST NOT open any wallet file, and no wallet data (descriptor, address, key, label,
@@ -646,6 +648,17 @@ would otherwise fail.
   Verified by: the edge's unit and spawn tests, for the two bounds that are numbers (`BATCH_REPLY_MAX` and
   `NODE_REPLY_MAX`, each reached with a small test value) and for the budget and the timeouts; the rest is read
   from the code, not measured.
+
+- **SE-075** The launcher itself connects to the node's health listener, on loopback (`07` LA-064), and beyond that
+  only to what the options name: the Tor control port of `-torcontrol`, with an explicit `-listenonion=1` (`07`
+  LA-053), and the SOCKS proxies of `-proxy` and `-onion` (`07` LA-054). It asks each of these once, before the node
+  starts, whether it lets the node in. The one secret that it sends is the password of `-torpassword`, and only to a
+  control port that says it takes one. What answers is another program, perhaps on another machine, so the launcher
+  MUST read at most 16 KiB of its answers, and MUST give each of them no more than 2 seconds for everything, connecting
+  included. It uses nothing of an answer but whether the node is let in, and the path of Tor's cookie file. That path
+  MUST be absolute and printable and name a regular file of 32 bytes. This is looked at before the file is opened,
+  because opening something else can wait for ever; the launcher does not read the cookie. Verified by: the tests of
+  `rbw-launcher-core`.
 
 ## 10. Wallet-file safety
 

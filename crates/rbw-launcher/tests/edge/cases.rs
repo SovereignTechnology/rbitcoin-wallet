@@ -1006,8 +1006,8 @@ fn logging_lists_a_category_at_level_info_as_active_and_it_writes_no_debug_line(
     }
 }
 
-/// A client that has its reply finds the edge's lines about the call in `debug.log` (LA-214), as with Core: its tests read
-/// the file once, at once (`core:test/functional/test_framework/test_node.py:612-642`, `timeout=0`).
+/// A client that has its reply finds the edge's lines about the call in `debug.log` (LA-214), as with Core: its tests
+/// read the file once, at once (`core:test/functional/test_framework/test_node.py:612-642`, `timeout=0`).
 #[test]
 fn the_edges_lines_are_in_the_log_before_the_reply() {
     let sandbox = Sandbox::new("lines");
@@ -1183,8 +1183,8 @@ fn plain_and_hashed_credentials_authenticate_and_never_leak() {
 }
 
 /// LA-062, SE-019: the environment every child of the launcher really starts with is `CHILD_ENVIRONMENT` and nothing
-/// else, whatever the launcher's own holds: no credential, no cookie, nothing of the operator's. A confined child is not
-/// dumpable, so its `/proc/<pid>/environ` cannot be read from outside; each is started through the example
+/// else, whatever the launcher's own holds: no credential, no cookie, nothing of the operator's. A confined child is
+/// not dumpable, so its `/proc/<pid>/environ` cannot be read from outside; each is started through the example
 /// [`ENV_PROBE_EXAMPLE`], which notes the names of its variables, and whether each value is the constant's, from inside
 /// the process before it becomes the child. No value is read back. The canary planted in the launcher's environment and
 /// in a credential is in no child's environment or command line.
@@ -2523,8 +2523,8 @@ fn wallet_error(code: i32, message: &str) -> String {
     format!(r#"{{"code":{code},"message":"{message}"}}"#)
 }
 
-/// `createwallet`, `getnewaddress`, `listwallets`, `listwalletdir`, `unloadwallet`, `loadwallet` and the shutdown: what the
-/// process is told, what `settings.json` says after each, and that a name is free once the answer is there.
+/// `createwallet`, `getnewaddress`, `listwallets`, `listwalletdir`, `unloadwallet`, `loadwallet` and the shutdown: what
+/// the process is told, what `settings.json` says after each, and that a name is free once the answer is there.
 #[test]
 fn wallets_are_created_unloaded_loaded_and_closed_at_the_end() {
     let sandbox = Sandbox::new("wallets");
@@ -2616,8 +2616,8 @@ fn wallets_are_created_unloaded_loaded_and_closed_at_the_end() {
     assert!(!log.contains("exited unexpectedly"), "{log}");
 }
 
-/// `restorewallet`: the process is told where Core puts the file and what Core finds wrong with the name later (LA-202), and
-/// `settings.json` is as the call wants it.
+/// `restorewallet`: the process is told where Core puts the file and what Core finds wrong with the name later
+/// (LA-202), and `settings.json` is as the call wants it.
 #[test]
 fn a_wallet_is_restored_where_its_name_says() {
     let sandbox = Sandbox::new("wallet-restore");
@@ -2756,8 +2756,8 @@ fn the_launcher_opens_the_files_that_wallet_calls_name() {
         read(&restored.join("w2/restored-from")),
         "played backup of w1"
     );
-    // A restore that fails leaves no folder, as Core's (`core:src/wallet/wallet.cpp:525-532`): the process made it before
-    // it was confined, and the launcher removes it.
+    // A restore that fails leaves no folder, as Core's (`core:src/wallet/wallet.cpp:525-532`): the process made it
+    // before it was confined, and the launcher removes it.
     assert_eq!(
         launcher.root_call(
             "restorewallet",
@@ -2781,10 +2781,10 @@ fn the_launcher_opens_the_files_that_wallet_calls_name() {
     assert!(!log.contains("exited unexpectedly"), "{log}");
 }
 
-/// A `createwallet` or `restorewallet` that opens no wallet leaves none of the directories made for it. Core makes them only
-/// once its checks have passed (`core:src/wallet/sqlite.cpp:262`, `core:src/wallet/wallet.cpp:480-509`), and a restore
-/// that fails after that removes the folder it made (`:523-532`). The process makes them before it is confined and
-/// cannot remove them after, so the launcher does, before the client has the answer (LA-205). What was there before
+/// A `createwallet` or `restorewallet` that opens no wallet leaves none of the directories made for it. Core makes them
+/// only once its checks have passed (`core:src/wallet/sqlite.cpp:262`, `core:src/wallet/wallet.cpp:480-509`), and a
+/// restore that fails after that removes the folder it made (`:523-532`). The process makes them before it is confined
+/// and cannot remove them after, so the launcher does, before the client has the answer (LA-205). What was there before
 /// stays, and so does a folder that holds a wallet.
 #[test]
 fn a_call_that_opens_no_wallet_leaves_no_folder_made_for_it() {
@@ -2876,7 +2876,8 @@ fn a_call_that_opens_no_wallet_leaves_no_folder_made_for_it() {
     assert!(walletdir.join("made/half-made/wallet.dat").is_file());
 }
 
-/// The wallets of the startup (`core:src/wallet/load.cpp`): in order, with the warnings of Core, before the warmup ends.
+/// The wallets of the startup (`core:src/wallet/load.cpp`): in order, with the warnings of Core, before the warmup
+/// ends.
 #[test]
 fn the_wallets_of_the_startup_are_opened_in_order_before_the_warmup_ends() {
     let sandbox = Sandbox::new("wallet-start");
@@ -3000,8 +3001,8 @@ fn a_wallet_process_that_dies_takes_its_wallet_along_and_no_other() {
     launcher.stop().stopped_cleanly();
 }
 
-/// `-walletnotify` (`core:src/wallet/wallet.cpp:1172-1199`, LA-121, LA-123): the process says what, the launcher knows the
-/// wallet's name and makes the command.
+/// `-walletnotify` (`core:src/wallet/wallet.cpp:1172-1199`, LA-121, LA-123): the process says what, the launcher knows
+/// the wallet's name and makes the command.
 #[test]
 fn walletnotify_runs_on_what_a_wallet_process_says() {
     let sandbox = Sandbox::new("walletnotify");
@@ -3036,8 +3037,8 @@ fn walletnotify_runs_on_what_a_wallet_process_says() {
     assert!(!dir.join("owned").exists());
 }
 
-/// A `createwallet` that is not answered when the launcher stops: the edge asks for its end, and the launcher still brings
-/// `settings.json` up to date.
+/// A `createwallet` that is not answered when the launcher stops: the edge asks for its end, and the launcher still
+/// brings `settings.json` up to date.
 #[test]
 fn a_call_that_opens_a_wallet_while_the_launcher_stops_is_finished() {
     let sandbox = Sandbox::new("wallet-slow");
@@ -3065,8 +3066,8 @@ fn a_call_that_opens_a_wallet_while_the_launcher_stops_is_finished() {
     assert_eq!(launcher.wallet_setting().as_deref(), Some(r#"["slow"]"#));
 }
 
-/// `-signer` (LA-121, LA-125): the launcher runs it for `rbw-util` and for the wallet processes, makes its command line, and
-/// keeps what it says to itself.
+/// `-signer` (LA-121, LA-125): the launcher runs it for `rbw-util` and for the wallet processes, makes its command
+/// line, and keeps what it says to itself.
 #[test]
 fn the_signer_is_run_for_those_who_ask() {
     let sandbox = Sandbox::new("signer");
@@ -3147,8 +3148,8 @@ fn the_signer_is_run_for_those_who_ask() {
     launcher.stop().stopped_cleanly();
 }
 
-/// A signer that never answers: the launcher gives it half a minute when it stops. Then the processes that wait for it end, and the
-/// callers are told.
+/// A signer that never answers: the launcher gives it half a minute when it stops. Then the processes that wait for it
+/// end, and the callers are told.
 #[test]
 fn a_signer_that_never_ends_does_not_hold_up_the_stop() {
     let sandbox = Sandbox::new("signer-hangs");
@@ -3440,12 +3441,8 @@ fn the_frameworks_default_start_is_served_but_for_connect_0_in_the_product() {
             !v2,
             "{log}"
         );
-        assert!(
-            log.contains(
-                "[warning] -dnsseed=0: the node's no_seeds also turns its fixed seeds off\n"
-            ),
-            "{log}"
-        );
+        // `fixedseeds=0` is in the file too, and the node has one switch for both.
+        assert!(!log.contains("-dnsseed=0:"), "{log}");
         assert!(!log.contains("-natpmp=0 has no effect"), "{log}");
         running.push(launcher);
     }

@@ -12,7 +12,9 @@
 //! 3. The node's data directory `<net datadir>/rbitcoin/` (decision D5, LA-065) and the place of its
 //!    socket (LA-063).
 //! 4. A rehearsal of the node's binds: every TCP address it is told to listen on is bound, all at once,
-//!    and let go (LA-072); then `rbw-node.conf` is written (LA-061).
+//!    and let go (LA-072); a question to Tor's control port and to each SOCKS proxy, if the options name one
+//!    (LA-053, LA-054); then `rbw-node.conf` is written (LA-061), and the node's address book put aside or back
+//!    (LA-052).
 //! 5. `node.log` (decision D17, LA-066), then the node itself, through the shim of the module `exec`
 //!    (LA-062, LA-070).
 //! 6. The wait for `run/health.addr` and for the first answer of `/healthz` (LA-064, LA-067). With that
@@ -30,7 +32,8 @@
 //! There are none. Everything here runs on the launcher's main thread, which also is the thread whose
 //! end the node's parent-death signal follows. The signal handlers set flags; the loops below look at
 //! the flags and at the node every [`POLL`], and the only blocking calls are short and bounded: one
-//! health request (two seconds at most) and the version check (ten).
+//! health request (two seconds at most), the version check (ten), and the questions to Tor and to the proxies (two
+//! each).
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
@@ -48,6 +51,7 @@ use rustix::event::{PollFd, PollFlags};
 use rustix::fs::inotify;
 use rustix::net::sockopt;
 
+use crate::address_book;
 use crate::exec::{self, ProbeError};
 use crate::files::sys_error_string;
 use crate::health::{file_id, is_alive, progress, read_listener_addr};
@@ -58,6 +62,7 @@ use crate::node_conf::{
     write_private,
 };
 use crate::node_keys::{NodeKeyTable, parse_version_line};
+use crate::services::{proxies_that_refuse, settle_tor};
 use crate::signals::Signals;
 use crate::start::{Children, StartContext};
 
@@ -383,8 +388,8 @@ fn release(held: &mut Vec<Held>, address: SocketAddr) -> Vec<(SocketAddr, usize)
 /// * Core keeps `[::]` and the IPv4 addresses apart, with `IPV6_V6ONLY` (`core:src/net.cpp:3415-3423`). Where the
 ///   kernel gives a `[::]` socket IPv4 as well, the node cannot bind an IPv4 address on the same port beside it. The
 ///   line of the IPv4 address is then dropped, because the `[::]` listener takes its connections; so it is with Core's
-///   own bind on `[::]` and `0.0.0.0`. The `[::]` line takes the place of the first one dropped: the node goes by the
-///   port of its first listener, and what the options gave the others was decided for that one
+///   own bind on `[::]` and `0.0.0.0`. A `[::]` line that came later takes the place of the first one dropped: the node
+///   goes by the port of its first listener, and what the options gave the others was decided for that one
 ///   (`Inbound::first` in `mappings.rs`). If one of the two is Tor's (`=onion`) or a `-whitebind`, the node would give
 ///   the peers of one what is for those of the other, and the start fails instead. A `[::]` that somebody asked for
 ///   takes more there than it says, which is a warning.
@@ -708,6 +713,10 @@ impl ManagedNode {
         for (level, note) in rehearse_binds(table, &mut lines, context.client_name)? {
             context.log(level, note.as_bytes());
         }
+        let without_tor = settle_tor(&mut lines);
+        for warning in without_tor.into_iter().chain(proxies_that_refuse(&lines)) {
+            context.init_warning(warning.as_bytes());
+        }
         let content = render(table, &lines)?;
         let content = add_hook_lines(table, content, context.hooks.node_conf_extra())?;
         let conf = net.join(NODE_CONF_NAME);
@@ -715,6 +724,10 @@ impl ManagedNode {
             let reason = sys_error_string(&error);
             cat(&[b"Unable to write ", bytes(&conf), b": ", reason.as_bytes()])
         })?;
+        let pinned = lines.iter().any(|line| line.key == "connect");
+        if let Some(line) = address_book::arrange(datadir, pinned)? {
+            context.log(Level::Info, &line);
+        }
         let socket = socket_override.map_or(default_socket, Path::to_path_buf);
         Ok((conf, socket))
     }

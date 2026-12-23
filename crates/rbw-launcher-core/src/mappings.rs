@@ -11,9 +11,9 @@
 //!
 //! Options that act together share one reading: `-bind`, `-listen`, `-port` and `-whitebind` are the
 //! node's listeners ([`net`]), and with `-maxconnections`, `-i2psam`, `-listenonion` and `-discover` they say who can
-//! reach the node ([`Inbound`]); `-proxy` and `-onion` are its two SOCKS proxies ([`proxies`]). Each node
-//! key is written by one function only, so that no line is written twice; `listen` is `-bind`'s and `-listen`'s
-//! together, one line each.
+//! reach the node ([`Inbound`]); `-proxy` and `-onion` are its two SOCKS proxies ([`proxies`]), and with `-connect`,
+//! `-onlynet`, `-i2psam` and `-cjdnsreachable` they say whom it can connect to ([`Reach`]). Each node key is written by
+//! one function only, so that no line is written twice; `listen` is `-bind`'s and `-listen`'s together, one line each.
 //!
 //! An address is taken as Core takes one that it may not look up: `SplitHostPort` and then an IP literal
 //! (`Lookup` with `fAllowLookup = false`, `core:src/netbase.cpp:191-214`). Literals are the ones Rust's
@@ -68,6 +68,7 @@ fn function(id: &str) -> Option<MapFn> {
         "bind" => bind,
         "connect" => connect,
         "discover" => discover,
+        "dnsseed" => dnsseed,
         "externalip" => externalip,
         "listen" => listen,
         "listenonion" => listenonion,
@@ -80,6 +81,7 @@ fn function(id: &str) -> Option<MapFn> {
         "port" => port,
         "proxy" => proxy,
         "peertimeout" => peertimeout,
+        "seednode" => seednode,
         "torcontrol" => torcontrol,
         "whitebind" => whitebind,
         "whitelist" => whitelist,
@@ -1321,29 +1323,259 @@ fn whitelist(ctx: &Ctx<'_>) -> Out {
     Ok(out)
 }
 
-/// `-connect` (section 3.3, decision D21): each value is a `connect` line, exclusive on the node as in
-/// Core (`rbitcoin:crates/rbitcoin-node/src/run.rs:1884-1890`). `-noconnect` and `-connect=0`, Core's
-/// "connect to nobody" (`core:src/init.cpp:2330-2338`), are refused: the node has no such switch and would
-/// dial the peers of its peers file. The node takes `host[:port]` without white space or `/`
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:2274-2299`).
+/// A peer to connect to, as `-connect` or `-seednode` names it.
+struct Peer {
+    /// Its network, as [`network_of`] has it.
+    net: &'static str,
+    /// What the node is given: an address with its port, or the name as it was given.
+    value: String,
+}
+
+/// The network of an address, as the node sorts it (`rbitcoin:crates/rbitcoin-net/src/netaddr.rs:449-457`, `:506-542`)
+/// and by the name that `-onlynet` has for it; `name` for what can only be the name of a host.
+fn network_of(host: &str) -> &'static str {
+    let ends = |suffix: &str| {
+        let at = host.len().checked_sub(suffix.len()).filter(|at| *at > 0);
+        at.and_then(|at| host.get(at..))
+            .is_some_and(|end| end.eq_ignore_ascii_case(suffix))
+    };
+    match ip_literal(host) {
+        Some(ip) if is_cjdns(ip) => "cjdns",
+        Some(IpAddr::V4(_)) => "ipv4",
+        Some(IpAddr::V6(_)) => "ipv6",
+        None if ends(".onion") => "onion",
+        None if ends(".b32.i2p") => "i2p",
+        None => "name",
+    }
+}
+
+/// [`network_of`] for a value of `-connect`.
+fn network_of_peer(raw: &[u8]) -> &'static str {
+    network_of(&split_host_port_parts(utf8(raw).unwrap_or_default()).host)
+}
+
+/// Whether `host` is an onion or I2P address of the form that the node can read: 56 or 52 characters of base32 before
+/// the suffix (`rbitcoin:crates/rbitcoin-net/src/netaddr.rs:565-596`, `:631-645`). The checksum in an onion address is
+/// the node's to check.
+fn is_overlay_address(host: &str, net: &str) -> bool {
+    let (length, suffix) = match net {
+        "onion" => (56, ".onion"),
+        _ => (52, ".b32.i2p"),
+    };
+    let name = host.as_bytes().get(..length).unwrap_or_default();
+    let base32 = |byte: &u8| byte.is_ascii_alphabetic() || matches!(byte, b'2'..=b'7');
+    host.len() == length + suffix.len() && name.iter().all(base32)
+}
+
+/// Reads one value of `option`, `-connect` or `-seednode`, for the node.
+///
+/// Core gives an address without a port the chain's default port, and one of I2P port 0 (`core:src/net.cpp:3509-3517`).
+/// The node takes an address without a port for the name of a host, which it then has looked up
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:2274-2299`), so the port is always written. An onion or I2P address
+/// that is none ends the node's start with a line in its own log, and is refused here.
+fn peer(option: &str, raw: &[u8], chain: ChainType) -> Result<Peer, Stop> {
+    let bad = |reason: &str| Err(refuse(option, raw, reason));
+    const NOTHING: &str = "it is neither an address nor a host name";
+    let Some(text) = utf8(raw) else {
+        return bad(NOTHING);
+    };
+    let parts = split_host_port_parts(text);
+    let host = &parts.host;
+    let net = network_of(host);
+    let port = parts.port.unwrap_or(match net {
+        "i2p" => 0,
+        _ => default_port(chain),
+    });
+    if port == 0 && net != "i2p" {
+        return bad("the node needs a port other than 0");
+    }
+    let value = match (net, ip_literal(host)) {
+        (_, Some(ip)) if !is_valid_ip(ip) => {
+            return bad("the address is not one a connection can be made to");
+        }
+        (_, Some(ip)) => SocketAddr::new(ip, port).to_string(),
+        ("onion" | "i2p", _) if !is_overlay_address(host, net) => {
+            return bad("it is not a complete onion or I2P address");
+        }
+        ("onion" | "i2p", _) => format!("{host}:{port}"),
+        _ if !could_be_host_name(host) => return bad(NOTHING),
+        _ => text.to_owned(),
+    };
+    Ok(Peer { net, value })
+}
+
+/// Which networks the node can connect to while it catches up with the chain. It does that at every start, and for as
+/// long as it finds nobody to connect to (`rbitcoin:crates/rbitcoin-ibd/src/ibd/dial.rs:297-312`,
+/// `rbitcoin:crates/rbitcoin-ibd/src/ibd/mod.rs:715-733`, `rbitcoin:crates/rbitcoin-net/src/seeds.rs:534-549`).
+struct Reach {
+    /// Whether the node has a proxy for every network.
+    proxy: bool,
+    /// Whether it has one for onion addresses.
+    onion: bool,
+    i2p: bool,
+    cjdns: bool,
+    /// The networks `-onlynet` names, in lower case; none for all of them.
+    nets: Vec<String>,
+}
+
+impl Reach {
+    /// `None` where one of the options that decide it is wrong, which is that one's to say.
+    fn read(args: &ArgsManager) -> Result<Option<Self>, ArgsError> {
+        let read = || -> Result<Self, Stop> {
+            let found = proxies(args)?;
+            let lower = |net: &Vec<u8>| String::from_utf8_lossy(net).to_ascii_lowercase();
+            Ok(Self {
+                proxy: found.clearnet(&args.get_arg_or("-proxy", "")?)?.is_some(),
+                onion: found.onion.is_some(),
+                i2p: i2p_router(args)?.is_some(),
+                cjdns: args.get_bool_arg_or("-cjdnsreachable", false)?,
+                nets: args.get_args("-onlynet")?.iter().map(lower).collect(),
+            })
+        };
+        match read() {
+            Ok(reach) => Ok(Some(reach)),
+            Err(Stop::Verdict(_)) => Ok(None),
+            Err(Stop::Args(error)) => Err(error),
+        }
+    }
+
+    /// Why the node can never connect to an address of the network `net`, if it cannot
+    /// (`rbitcoin:crates/rbitcoin-net/src/socks.rs:286-307`).
+    fn no_way(&self, net: &str) -> Option<&'static str> {
+        match net {
+            "onion" if !self.onion => {
+                Some("the node reaches onion addresses only through -proxy or -onion")
+            }
+            "i2p" if !self.i2p => Some("the node reaches I2P addresses only with -i2psam"),
+            _ => None,
+        }
+    }
+
+    /// Why the node does not connect to an address of the network `net` while it catches up with the chain, if it does
+    /// not.
+    fn problem(&self, net: &str) -> Option<&'static str> {
+        let left = |net: &str| self.nets.is_empty() || self.nets.iter().any(|named| named == net);
+        let catching_up = match net {
+            "cjdns" if !self.cjdns => Some(CJDNS_UNREACHABLE),
+            "name" if self.proxy => Some(
+                "behind -proxy the node connects to a peer by its name only once it has caught up with the chain, and for that it needs another peer; give the peer's address",
+            ),
+            "name" if left("ipv4") || left("ipv6") => None,
+            net if left(net) => None,
+            _ => Some(
+                "-onlynet leaves out the network of this peer, and the node, unlike Bitcoin Core, then does not connect to it to catch up with the chain",
+            ),
+        };
+        self.no_way(net).or(catching_up)
+    }
+}
+
+const CJDNS_UNREACHABLE: &str = "the node takes an address of fc00::/8 for one of CJDNS, and connects to it only with -cjdnsreachable=1";
+
+/// Whether the node is to connect to any onion address: to one that `-connect` names, or without `-connect` to any,
+/// where `-onlynet` leaves them. A `-connect` that names nobody is one of the conformance build's (CM-010).
+fn dials_onion(args: &ArgsManager) -> Result<bool, ArgsError> {
+    let nets = args.get_args("-onlynet")?;
+    let left = nets.is_empty() || nets.iter().any(|net| net.eq_ignore_ascii_case(b"onion"));
+    let named = args.get_args("-connect")?;
+    let mut named = named.iter().filter(|peer| *peer != b"0").peekable();
+    let wanted = named.peek().is_none() || named.any(|peer| network_of_peer(peer) == "onion");
+    Ok(left && wanted)
+}
+
+/// `-connect` (section 3.3, decision D21): each value is a `connect` line, exclusive on the node as in Core
+/// (`rbitcoin:crates/rbitcoin-node/src/run.rs:1884-1890`), once the node's address book is out of its way (LA-052).
+/// `-noconnect` and `-connect=0`, Core's "connect to nobody" (`core:src/init.cpp:2330-2338`), are refused: the node has
+/// no such switch and would dial the peers of its peers file. A `0` beside other values names nobody.
+///
+/// The node first catches up with the chain, and there it cannot connect to every peer that Core can ([`Reach`]). With
+/// none that it can connect to, it would wait for ever, so that is refused; one such beside others is a warning.
 fn connect(ctx: &Ctx<'_>) -> Out {
     let values = ctx.args.get_args("-connect")?;
-    let nobody = values.len() == 1 && values.first().is_some_and(|value| value == b"0");
+    let nobody = !values.is_empty() && values.iter().all(|value| value == b"0");
     if ctx.args.is_arg_negated("-connect") || nobody {
         let reason = "the node cannot be told to connect to nobody: it has no such switch and would still dial the peers of its peers file";
         return Err(refuse("-connect", b"0", reason));
     }
+    let reach = Reach::read(ctx.args)?;
     let mut out = Vec::new();
-    for value in values {
-        let usable = !value.is_empty()
-            && !value
-                .iter()
-                .any(|byte| byte.is_ascii_whitespace() || *byte == b'/');
-        if !usable {
-            let reason = "the node takes host[:port] here";
-            return Err(refuse("-connect", &value, reason));
+    let mut unreachable = Vec::new();
+    for raw in values.iter().filter(|value| *value != b"0") {
+        let peer = peer("-connect", raw, ctx.chain)?;
+        out.push(conf("connect", peer.value));
+        let problem = reach.as_ref().and_then(|reach| reach.problem(peer.net));
+        if problem == Some(CJDNS_UNREACHABLE) {
+            // The node does not start with one (`rbitcoin:crates/rbitcoin-node/src/config.rs:1160-1170`).
+            return Err(refuse("-connect", raw, CJDNS_UNREACHABLE));
         }
-        out.push(conf("connect", value));
+        unreachable.extend(problem.map(|problem| (raw, problem)));
+    }
+    if unreachable.len() == out.len()
+        && let Some((raw, problem)) = unreachable.first()
+    {
+        return Err(refuse("-connect", raw, problem));
+    }
+    let warnings = unreachable.into_iter();
+    out.extend(warnings.map(|(raw, problem)| warning("-connect", raw, problem)));
+    Ok(out)
+}
+
+/// `-seednode` (section 3.3): each value is `seed_node`, an address with its port
+/// (`rbitcoin:crates/rbitcoin-node/src/run.rs:4017-4030`). Core looks a name up; the node would pass over it with a
+/// line in its own log, so it is refused. With `-connect` Core ignores the option, and says so where that names
+/// somebody (`core:src/init.cpp:2328-2341`).
+fn seednode(ctx: &Ctx<'_>) -> Out {
+    let args = ctx.args;
+    let values = args.get_args("-seednode")?;
+    let pinned = args.get_args("-connect")?;
+    if args.is_arg_negated("-connect") || !pinned.is_empty() {
+        let somebody = pinned.len() > 1 || pinned.iter().any(|peer| peer != b"0");
+        let line = b"-seednode is ignored when -connect is used".to_vec();
+        let said = somebody && !values.is_empty();
+        return Ok(said.then_some(Verdict::Note(line)).into_iter().collect());
+    }
+    let reach = Reach::read(args)?;
+    let mut out = Vec::new();
+    for raw in &values {
+        let peer = peer("-seednode", raw, ctx.chain)?;
+        if peer.net == "name" {
+            let reason = "the node takes an IP address, an onion address or an I2P address here, not a host name";
+            return Err(refuse("-seednode", raw, reason));
+        }
+        out.push(conf("seed_node", peer.value));
+        let problem = reach.as_ref().and_then(|reach| reach.no_way(peer.net));
+        out.extend(problem.map(|problem| warning("-seednode", raw, problem)));
+    }
+    Ok(out)
+}
+
+/// `-dnsseed` (section 3.3): off, it is `no_seeds=1`, the node's one switch for its DNS seeds and its fixed ones
+/// (`rbitcoin:crates/rbitcoin-node/src/run.rs:2078-2116`), and the warning says that the fixed ones, which Core has
+/// `-fixedseeds` for, are off too.
+///
+/// It is off by itself where `-onlynet` leaves neither IPv4 nor IPv6 (`core:src/init.cpp:865-874`). There Core finds
+/// its first peers among the fixed seeds, and so does the node, which asks no DNS seed then. The line would leave it
+/// nobody to connect to, so it is written there for `-fixedseeds=0` alone. With `-connect` neither is used.
+fn dnsseed(ctx: &Ctx<'_>) -> Out {
+    let args = ctx.args;
+    let pinned = args.is_arg_negated("-connect") || !args.get_args("-connect")?.is_empty();
+    if args.get_bool_arg_or("-dnsseed", true)? {
+        let ignored = pinned && args.is_arg_set("-dnsseed") && args.is_arg_set("-proxy");
+        // core:src/init.cpp:2343-2345
+        let line = b"-dnsseed is ignored when -connect is used and -proxy is specified".to_vec();
+        return Ok(ignored.then_some(Verdict::Note(line)).into_iter().collect());
+    }
+    let nets = args.get_args("-onlynet")?;
+    let clearnet =
+        |net: &Vec<u8>| net.eq_ignore_ascii_case(b"ipv4") || net.eq_ignore_ascii_case(b"ipv6");
+    let fixed = args.get_bool_arg_or("-fixedseeds", true)?;
+    if !(pinned || nets.is_empty() || nets.iter().any(clearnet)) && fixed {
+        return Ok(Vec::new());
+    }
+    let mut out = vec![conf("no_seeds", "1")];
+    if fixed && !pinned {
+        let text = "the node's fixed seeds are off too, because it has one switch for both";
+        out.push(warning("-dnsseed", b"0", text));
     }
     Ok(out)
 }
@@ -1378,13 +1610,10 @@ fn dials_clearnet_through_proxy(args: &ArgsManager) -> Result<bool, ArgsError> {
     // without the proxy (`rbitcoin:crates/rbitcoin-net/src/socks.rs:150-159`).
     let named = args.get_args("-connect")?;
     if !named.is_empty() {
-        return Ok(named.iter().any(|peer| {
-            let host = split_host_port_parts(utf8(peer).unwrap_or_default()).host;
-            let elsewhere = host.ends_with(".onion")
-                || host.ends_with(".i2p")
-                || ip_literal(&host).is_some_and(is_cjdns);
-            peer != b"0" && !elsewhere
-        }));
+        let clearnet = |peer: &Vec<u8>| {
+            peer != b"0" && matches!(network_of_peer(peer), "ipv4" | "ipv6" | "name")
+        };
+        return Ok(named.iter().any(clearnet));
     }
     let nets = args.get_args("-onlynet")?;
     let clearnet =
@@ -1561,23 +1790,42 @@ fn listenonion(ctx: &Ctx<'_>) -> Out {
         let text = "the node also tells the address of its onion service to the IPv4 and IPv6 peers it reaches through -proxy, which can then link those connections to it; with -onlynet=onion it tells onion peers only";
         out.push(warning("-listenonion", b"1", text));
     }
+    let asked_for = match proxies(args) {
+        Ok(found) => found.onion.is_some() || found.onion_forbidden,
+        // What is wrong with them is theirs to say.
+        Err(Stop::Verdict(_)) => true,
+        Err(error) => return Err(error),
+    };
+    let pinned = !args.get_args("-connect")?.is_empty();
+    if !asked_for && !pinned && dials_onion(args)? {
+        // Core asks Tor for its SOCKS port and uses that (`core:src/torcontrol.cpp:448-481`, `:540-544`).
+        let text = "onion peers can connect to this node, but it connects to none, because it does not ask Tor for a proxy; with -onion=127.0.0.1:9050, or where Tor's SOCKS port is, it does";
+        out.push(warning("-listenonion", b"1", text));
+    }
     Ok(out)
 }
 
-/// `-torcontrol` (section 3.3): `tor_control`, when the option is set or the onion service is asked for;
-/// Core's default address is `127.0.0.1:9051` (`core:src/torcontrol.cpp:46`, `core:src/torcontrol.h:25`).
-/// Core's port check: `core:src/init.cpp:1308`. The node parses a socket address
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1574-1580`).
+/// `-torcontrol` (section 3.3): `tor_control`, when the onion service is asked for, as Core talks to Tor for that alone
+/// (`core:src/init.cpp:2281-2288`); its default address is `127.0.0.1:9051` (`core:src/torcontrol.cpp:46`,
+/// `core:src/torcontrol.h:25`). Core's port check comes first in any case: `core:src/init.cpp:1308`. The node parses a
+/// socket address (`rbitcoin:crates/rbitcoin-node/src/config.rs:1574-1580`). Before the node starts, the launcher sees
+/// whether Tor lets it in ([`crate::services`]; LA-053).
 fn torcontrol(ctx: &Ctx<'_>) -> Out {
     let args = ctx.args;
     ports(args, "-torcontrol")?;
     let given = args
         .get_arg("-torcontrol")?
         .filter(|_| !args.is_arg_negated("-torcontrol"));
+    if !onion_service(args)? {
+        // Core's default -listenonion=1 is not applied here (decision D12).
+        let text = "it is used for the onion service, which this node makes with -listenonion=1";
+        let unused = given.filter(|_| !args.is_arg_set("-listenonion"));
+        let line = unused.map(|value| warning("-torcontrol", &value, text));
+        return Ok(line.into_iter().collect());
+    }
     let addr = match given {
         Some(value) => endpoint("-torcontrol", &String::from_utf8_lossy(&value), 9051, None)?,
-        None if onion_service(args)? => SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 9051),
-        None => return Ok(Vec::new()),
+        None => SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 9051),
     };
     Ok(vec![conf("tor_control", addr.to_string())])
 }
@@ -1644,12 +1892,17 @@ struct Proxies {
     onion: Option<SocketAddr>,
     /// `-onion=0` or `-noonion`.
     onion_forbidden: bool,
+    /// Whether CJDNS addresses are dialled at all: `-cjdnsreachable`.
+    cjdns_dialled: bool,
 }
 
 /// Reads `-proxy` and `-onion` with Core's checks: the port of each value (`core:src/init.cpp:1304-1305`),
 /// then Core's own loop over `-proxy` (`:1762-1803`) and its reading of `-onion` (`:1823-1843`).
 fn proxies(args: &ArgsManager) -> Result<Proxies, Stop> {
-    let mut found = Proxies::default();
+    let mut found = Proxies {
+        cjdns_dialled: args.get_bool_arg_or("-cjdnsreachable", false)?,
+        ..Proxies::default()
+    };
     ports(args, "-onion")?;
     ports(args, "-proxy")?;
     for raw in args.get_args("-proxy")? {
@@ -1731,35 +1984,67 @@ fn proxies(args: &ArgsManager) -> Result<Proxies, Stop> {
 
 impl Proxies {
     /// The node's one proxy for every network (`rbitcoin:crates/rbitcoin-node/src/config.rs:108-111`):
-    /// Core's proxies for IPv4, IPv6, names and CJDNS, which must be the same one. `raw` is `-proxy`'s
-    /// value for the refusal.
+    /// Core's proxies for IPv4, IPv6 and names, which must be the same one. The node connects to CJDNS addresses
+    /// directly, whatever its proxy (`rbitcoin:crates/rbitcoin-net/src/socks.rs:305-307`), so where it does, Core's
+    /// proxy for them must be off. `raw` is `-proxy`'s value for the refusal.
     fn clearnet(&self, raw: &[u8]) -> Result<Option<SocketAddr>, Stop> {
-        if self.ipv4 == self.ipv6 && self.ipv6 == self.name && self.name == self.cjdns {
-            return Ok(self.ipv4);
+        if self.ipv4 != self.ipv6 || self.ipv6 != self.name {
+            let reason = "the node has one proxy for every network and one for onion addresses; a proxy for one other network cannot be mapped";
+            return Err(refuse("-proxy", raw, reason));
         }
-        let reason = "the node has one proxy for every network and one for onion addresses; a proxy for one other network cannot be mapped";
-        Err(refuse("-proxy", raw, reason))
+        if self.cjdns_dialled && self.cjdns.is_some() {
+            let reason = "with -cjdnsreachable=1 the node connects to CJDNS addresses directly and not through a proxy; -proxy=0=cjdns after it says the same to Bitcoin Core";
+            return Err(refuse("-proxy", raw, reason));
+        }
+        Ok(self.ipv4)
     }
 }
 
+/// How the node sends the transactions that come from this machine once it has a proxy: over connections of their own,
+/// and not to the peers it is connected to (`rbitcoin:crates/rbitcoin-node/src/run.rs:1110-1118`,
+/// `rbitcoin:crates/rbitcoin-net/src/peer.rs:2481-2486`), each time to two of the peers it knows whose network has a
+/// proxy (`rbitcoin:crates/rbitcoin-net/src/ephemeral.rs:23-60`). Without such a peer it sends them to nobody.
+const SENT_BY_PROXY: &str = "the node sends the transactions of its own wallets and RPCs over new connections through this proxy, to two peers that it knows of, and not to the peers it is connected to. It does so again every few minutes, until one of those sends the transaction back";
+
 /// `-proxy` (section 3.3): `proxy`, for an IP literal with Core's default port 9050
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1568-1570`). `=onion` is `-onion`'s line.
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1568-1570`). `=onion` is `-onion`'s line. A warning says how the node
+/// then sends its own transactions ([`SENT_BY_PROXY`]). With I2P and CJDNS peers alone, which it does not reach through
+/// a proxy, it would send them to nobody, and that is refused.
 fn proxy(ctx: &Ctx<'_>) -> Out {
-    let clearnet = proxies(ctx.args)?.clearnet(&shown(ctx)?)?;
-    Ok(clearnet
-        .map(|addr| conf("proxy", addr.to_string()))
-        .into_iter()
-        .collect())
+    let args = ctx.args;
+    let given = shown(ctx)?;
+    let Some(addr) = proxies(args)?.clearnet(&given)? else {
+        return Ok(Vec::new());
+    };
+    let apart = |net: &str| matches!(net, "i2p" | "cjdns");
+    let nets = args.get_args("-onlynet")?;
+    let only_nets = !nets.is_empty()
+        && nets
+            .iter()
+            .all(|net| apart(&String::from_utf8_lossy(net).to_ascii_lowercase()));
+    let named = args.get_args("-connect")?;
+    let only_named = !named.is_empty() && named.iter().all(|peer| apart(network_of_peer(peer)));
+    if only_nets || only_named {
+        let reason = "with a proxy the node sends the transactions of its own wallets through that alone, and with I2P or CJDNS peers only there is nobody it reaches that way; leave -proxy out, or let the node connect to onion peers too";
+        return Err(refuse("-proxy", addr.to_string().as_bytes(), reason));
+    }
+    let addr = addr.to_string();
+    let sent = warning("-proxy", addr.as_bytes(), SENT_BY_PROXY);
+    Ok(vec![conf("proxy", addr), sent])
 }
 
 /// `-onion` (section 3.3): `onion`, from `-onion` or from `-proxy=...=onion`, when it is not the node's
 /// one proxy anyway (`rbitcoin:crates/rbitcoin-node/src/config.rs:1571-1573`). Onion connections that are
 /// to stay off a proxy that is set (`-noonion` with `-proxy`) are refused.
+///
+/// Without `-proxy` the node would send its own transactions to onion peers alone ([`SENT_BY_PROXY`]), so the line is
+/// left out where it is to connect to none ([`dials_onion`]), and a warning says what follows in each case.
 fn onion(ctx: &Ctx<'_>) -> Out {
-    let found = proxies(ctx.args)?;
-    let proxy_value = ctx.args.get_arg_or("-proxy", "")?;
+    let args = ctx.args;
+    let found = proxies(args)?;
+    let proxy_value = args.get_arg_or("-proxy", "")?;
     let clearnet = found.clearnet(&proxy_value)?;
-    match (clearnet, found.onion) {
+    let onion = match (clearnet, found.onion) {
         (Some(_), None) => {
             let reason = "the node sends its onion connections through its proxy and cannot keep them off it";
             let (name, value) = if found.onion_forbidden {
@@ -1767,13 +2052,28 @@ fn onion(ctx: &Ctx<'_>) -> Out {
             } else {
                 ("-proxy", &proxy_value[..])
             };
-            Err(refuse(name, value, reason))
+            return Err(refuse(name, value, reason));
         }
-        (clearnet, Some(onion)) if clearnet != Some(onion) => {
-            Ok(vec![conf("onion", onion.to_string())])
-        }
-        _ => Ok(Vec::new()),
+        (clearnet, onion) => onion.filter(|onion| clearnet != Some(*onion)),
+    };
+    let Some(onion) = onion else {
+        return Ok(Vec::new());
+    };
+    let line = conf("onion", onion.to_string());
+    if clearnet.is_some() {
+        return Ok(vec![line]);
     }
+    let (name, value) = if shown(ctx)?.is_empty() {
+        ("-proxy", format!("{onion}=onion"))
+    } else {
+        ("-onion", onion.to_string())
+    };
+    if !dials_onion(args)? {
+        let text = "the node is not told of this proxy, because -connect or -onlynet leaves it no onion peer to connect to, and with the proxy it would send the transactions of its own wallets to onion peers alone. An onion address that the addnode RPC names is not reached";
+        return Ok(vec![warning(name, value.as_bytes(), text)]);
+    }
+    let text = format!("{SENT_BY_PROXY}. So only onion peers get them from this node");
+    Ok(vec![line, warning(name, value.as_bytes(), &text)])
 }
 
 /// The address of the I2P router that `-i2psam` names, an IP literal with Core's default port 7656; `None` without one.
@@ -1830,7 +2130,8 @@ fn i2pacceptincoming(ctx: &Ctx<'_>) -> Out {
 /// Core's checks: the network names (`core:src/init.cpp:1604-1613`), CJDNS (`:1615-1622`), an explicit
 /// `-dnsseed=1` (`:1744-1749`), Tor (`:1826-1831`, `:1846-1858`) and I2P (`:2355-2360`). Where Core waits
 /// for the Tor control port to give it a proxy, the node needs one named
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1137-1145`).
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1137-1145`). So `onion` is left out where the node is not told of the
+/// proxy that is ([`onion`]): there `-connect` names the peers, and none of them is an onion one.
 fn onlynet(ctx: &Ctx<'_>) -> Out {
     let args = ctx.args;
     let mut nets = Vec::new();
@@ -1862,6 +2163,7 @@ fn onlynet(ctx: &Ctx<'_>) -> Out {
         ]));
     }
     let mut without_proxy = false;
+    let mut without_onion = false;
     if has("onion") {
         let found = proxies(args)?;
         let start = "Outbound connections restricted to Tor (-onlynet=onion) but the proxy for reaching the Tor network is ";
@@ -1881,6 +2183,8 @@ fn onlynet(ctx: &Ctx<'_>) -> Out {
             ));
         }
         without_proxy = found.onion.is_none();
+        let clearnet = found.clearnet(b"");
+        without_onion = matches!(clearnet, Ok(None)) && !dials_onion(args)?;
     }
     if has("i2p") && args.get_arg_or("-i2psam", "")?.is_empty() {
         return Err(invalid(CoreStep::I2pSam, &[
@@ -1896,7 +2200,10 @@ fn onlynet(ctx: &Ctx<'_>) -> Out {
         let reason = "the node needs -proxy or -onion to reach Tor; it does not learn a proxy from the Tor control port";
         return Err(refuse("-onlynet", b"onion", reason));
     }
-    Ok(nets.into_iter().map(|net| conf("only_net", net)).collect())
+    let kept = nets
+        .into_iter()
+        .filter(|net| !(without_onion && net == "onion"));
+    Ok(kept.map(|net| conf("only_net", net)).collect())
 }
 
 // ------------------------------------------------------------------- testing and relay (sections 3.5, 3.6)

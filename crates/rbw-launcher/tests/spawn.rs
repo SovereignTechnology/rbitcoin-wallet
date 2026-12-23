@@ -1527,8 +1527,8 @@ const BAD_VALUES: [(&[&str], &str); 38] = [
     ),
 ];
 
-/// LA-050: the start raises the limit on open files to what the options need, and where it cannot it says what Core says.
-/// What the node and the edge are given is in `tests/node.rs`.
+/// LA-050: the start raises the limit on open files to what the options need, and where it cannot it says what Core
+/// says. What the node and the edge are given is in `tests/node.rs`.
 #[test]
 fn a_machine_with_too_few_open_files_is_answered_as_in_core() {
     let sandbox = Sandbox::new("open-files");
@@ -1744,7 +1744,7 @@ fn options_are_refused_warned_about_or_accepted_as_the_table_says() {
     );
     assert_logged(
         &log,
-        "[warning] -dnsseed=0: the node's no_seeds also turns its fixed seeds off\n",
+        "[warning] -dnsseed=0: the node's fixed seeds are off too, because it has one switch for both\n",
     );
     // Nothing is said about a GUI-only option, about a mapped one, or about `-txindex=1`, which is what
     // the node does anyway (spec/07 section 3.2).

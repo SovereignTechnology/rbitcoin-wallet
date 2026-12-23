@@ -244,7 +244,8 @@ pub fn write_private(path: &Path, content: &[u8]) -> io::Result<()> {
 
 /// Makes sure the node's data directory exists and is the launcher's alone (LA-063, LA-065): created
 /// with mode 0700 if it is missing, refused if it exists with any access for group or others. Nothing in
-/// it is touched. The error is the text of the init error.
+/// it is touched here; the one file of the node's that the launcher moves is its address book (LA-052). The
+/// error is the text of the init error.
 pub fn ensure_node_datadir(dir: &Path) -> Result<(), Vec<u8>> {
     let failed = |what: &str, error: &io::Error| {
         let reason = crate::files::sys_error_string(error);
@@ -480,9 +481,9 @@ mod tests {
                 b"-discover=0",
                 b"-dnsseed=0",
                 b"-proxyrandomize=0",
-                b"-seednode=a.example:8333",
-                b"-seednode=b.example",
-                b"-torpassword=correct horse",
+                b"-seednode=1.2.3.4:8333",
+                b"-seednode=1.2.3.5",
+                b"-torpassword=with a blank",
                 b"-checkblocks=3",
                 b"-maxtipage=100",
                 b"-bytespersigop=50",
@@ -509,9 +510,9 @@ mod tests {
                 "listen=0.0.0.0:18444",
                 "listen=127.0.0.1:18445=onion",
                 "proxy_randomize=0",
-                "seed_node=a.example:8333",
-                "seed_node=b.example",
-                "tor_control_password=correct horse",
+                "seed_node=1.2.3.4:8333",
+                "seed_node=1.2.3.5:18444",
+                "tor_control_password=with a blank",
                 "check_blocks=3",
                 "max_tip_age=100",
                 "bytes_per_sigop=50",
@@ -527,15 +528,17 @@ mod tests {
         let refused = |argv: &[&[u8]]| rendered(argv, ChainType::Regtest).unwrap_err();
         // LA-061: CR, LF and NUL. A command line value can hold LF, one of a configuration file CR.
         for value in [&b"a\nstartup_notify=x"[..], b"a\rb", b"a\0b"] {
-            let arg = [b"-seednode=", value].concat();
+            let arg = [b"-torpassword=", value].concat();
             assert_eq!(
                 refused(&[&arg]),
-                format!("{START}-seednode for the key seed_node holds a line break or a NUL byte")
+                format!(
+                    "{START}-torpassword for the key tor_control_password holds a line break or a NUL byte"
+                )
             );
         }
         assert_eq!(
-            refused(&[b"-seednode=\xff\xfe"]),
-            format!("{START}-seednode for the key seed_node is not valid UTF-8")
+            refused(&[b"-torpassword=\xff\xfe"]),
+            format!("{START}-torpassword for the key tor_control_password is not valid UTF-8")
         );
         // The node trims what it reads (rbitcoin:crates/rbitcoin-node/src/config.rs:1422).
         for value in [&b" x"[..], b"x\t", b"\xc2\xa0x"] {
@@ -548,15 +551,14 @@ mod tests {
             );
         }
         // LA-027: the text never holds the value, and neither does the line's debug form.
-        let secret = b"-torpassword=hunter2hunter2\nx";
-        let text = refused(&[secret]);
-        assert!(!text.contains("hunter2"), "{text}");
+        let text = refused(&[b"-torpassword=CANARY-of-two-lines\nx"]);
+        assert!(!text.contains("CANARY"), "{text}");
         let lines = conf_lines(
             &endpoints(Path::new("/d")),
             ChainType::Regtest,
-            &findings(&[b"-torpassword=hunter2hunter2"], ChainType::Regtest),
+            &findings(&[b"-torpassword=CANARY-of-one-line"], ChainType::Regtest),
         );
-        assert!(!format!("{lines:?}").contains("hunter2"), "{lines:?}");
+        assert!(!format!("{lines:?}").contains("CANARY"), "{lines:?}");
         // A data directory whose path cannot be a conf value.
         let lines = conf_lines(&endpoints(Path::new("/d/a\nb")), ChainType::Regtest, &[]);
         assert_eq!(

@@ -300,7 +300,7 @@ fn every_refused_row_refuses_only_a_non_default_value() {
 }
 
 /// Every mapping that is a function has its function (step S22 of `docs/m0-plan.md`): none is left that
-/// would be refused as not built. The 35 are listed, in the table's order.
+/// would be refused as not built. The 37 are listed, in the table's order.
 #[test]
 fn every_mapping_that_is_a_function_has_one() {
     assert_eq!(pending_mappings().count(), 0);
@@ -324,6 +324,7 @@ fn every_mapping_that_is_a_function_has_one() {
             "-bind",
             "-connect",
             "-discover",
+            "-dnsseed",
             "-externalip",
             "-listen",
             "-listenonion",
@@ -335,6 +336,7 @@ fn every_mapping_that_is_a_function_has_one() {
             "-peerblockfilters",
             "-port",
             "-proxy",
+            "-seednode",
             "-peertimeout",
             "-torcontrol",
             "-whitebind",
@@ -397,12 +399,12 @@ fn accepted_no_effect_rows_warn_only_for_a_non_default_value() {
     }
     assert_eq!(option_table().iter().filter(|row| row.silent).count(), 7);
     assert_eq!(verdicts(&["-lang=es", "-splash"], "-lang"), []);
-    // `-fixedseeds=0` alone has no node key: its warning says what it follows. With `-dnsseed=0` it
+    // `-fixedseeds=0` alone has no node key: its warning says what turns them off. With `-dnsseed=0` it
     // has its effect (the overlay's `node_follows`; spec/07 section 3.3).
     assert_eq!(
         verdicts(&["-fixedseeds=0"], "-fixedseeds"),
         [Verdict::Warning(
-            b"-fixedseeds=0 has no effect with rbitcoin-node: the node has no key for its fixed seeds alone; they are off exactly when -dnsseed=0 turns its seeds off (no_seeds)"
+            b"-fixedseeds=0 has no effect with rbitcoin-node: the node has one switch for its fixed seeds and its DNS seeds; -dnsseed=0 turns both off"
                 .to_vec()
         )]
     );
@@ -487,22 +489,10 @@ fn trivial_mappings_give_node_conf_lines() {
         conf(&["-persistmempool"], "-persistmempool"),
         [] as [&str; 0]
     );
-    assert_eq!(
-        conf(&["-dnsseed=0"], "-dnsseed"),
-        [
-            "no_seeds=1",
-            "warning: -dnsseed=0: the node's no_seeds also turns its fixed seeds off"
-        ]
-    );
-    assert_eq!(conf(&["-dnsseed=1"], "-dnsseed"), [] as [&str; 0]);
     // Core reads integers with atoi: what follows the digits is dropped.
     assert_eq!(
         conf(&["-mempoolexpiry=10h"], "-mempoolexpiry"),
         ["mempool_expiry=10"]
-    );
-    assert_eq!(
-        conf(&["-seednode=a:1", "-seednode=b"], "-seednode"),
-        ["seed_node=a:1", "seed_node=b"]
     );
     assert_eq!(conf(&["-regtest"], "-regtest"), ["network=regtest"]);
     assert_eq!(conf(&["-chain=test"], "-chain"), ["network=testnet"]);
@@ -512,7 +502,7 @@ fn trivial_mappings_give_node_conf_lines() {
         .iter()
         .filter_map(|row| row.mapping)
         .filter(|mapping| mapping.conversion != Conversion::Function);
-    assert_eq!(data.count(), 17);
+    assert_eq!(data.count(), 15);
 }
 
 /// An emulated option that is set is handed to its owner by a later step; nothing is said about one that

@@ -18,8 +18,8 @@
 //! * `node_conf_extra`: the version the node reports raised to Core's (decision D7), and the node's log at
 //!   trace level, [`NODE_CONF_EXTRA`].
 //! * `refuse_chain`: mainnet is refused (LA-143), and so is every chain when the profile file is bad.
-//! * `signer_any_transaction`: a wallet takes what the external signer returns for the PSBT it sent, whatever transaction it is
-//!   of, as Core does.
+//! * `signer_any_transaction`: a wallet takes what the external signer returns for the PSBT it sent, whatever
+//!   transaction it is of, as Core does.
 //! * `banner`: one `debug.log` line, [`BANNER`].
 //! * `copies_node_log` and `node_log_needles`: each line of the node's own log is copied into `debug.log`, followed
 //!   by the lines rbitcoin's map gives for it ([`node_log`]).
@@ -87,12 +87,13 @@ pub const NODE_ENVIRONMENT: [(&str, &str); 2] = [
 
 /// The node's conf lines of this build. `rpc_client_version`: the version the node reports, raised to Core 32.1's
 /// (decision D7; `rbitcoin:crates/rbitcoin-node/src/config.rs:2076-2079`,
-/// `rbitcoin:crates/rbitcoin-rpc/src/methods/net.rs:396-407`; `conformance/data/rbitcoin-9de2ab150/conf-keys.txt`
-/// line 85); the product leaves the node's 190000. `log_level` (CM-024; `rbitcoin:crates/rbitcoin-node/src/config.rs:2048-2052`,
-/// conf-keys.txt line 47): Core's framework starts every node with `-debug` and `-loglevel=trace`
-/// (`core:test/functional/test_framework/test_node.py:146`, `:169-170`), which rbitcoin's adapter hands the node as
-/// `--log-level trace` (`rbitcoin:scripts/core-functional/bitcoind:643-646`, `:807-808`), and several lines that
-/// [`node_log`] maps are the node's trace lines. The product's `-debug` is its own processes' (decision D17).
+/// `rbitcoin:crates/rbitcoin-rpc/src/methods/net.rs:396-407`; `conformance/data/rbitcoin-9de2ab150/conf-keys.txt` line
+/// 85); the product leaves the node's 190000. `log_level` (CM-024;
+/// `rbitcoin:crates/rbitcoin-node/src/config.rs:2048-2052`, conf-keys.txt line 47): Core's framework starts every node
+/// with `-debug` and `-loglevel=trace` (`core:test/functional/test_framework/test_node.py:146`, `:169-170`), which
+/// rbitcoin's adapter hands the node as `--log-level trace` (`rbitcoin:scripts/core-functional/bitcoind:643-646`,
+/// `:807-808`), and several lines that [`node_log`] maps are the node's trace lines. The product's `-debug` is its own
+/// processes' (decision D17).
 pub const NODE_CONF_EXTRA: [(&str, &str); 2] =
     [("log_level", "trace"), ("rpc_client_version", "320100")];
 
@@ -129,7 +130,8 @@ fn node_conf(key: &'static str, value: Vec<u8>) -> Verdict {
 /// (`core:src/init.cpp:807-812`), that line is written already. Any other `-connect` is the product's.
 fn connect(args: &ArgsManager) -> Option<Vec<Verdict>> {
     let values = args.get_args("-connect").ok()?;
-    if !args.is_arg_negated("-connect") && values != [b"0".to_vec()] {
+    let nobody = !values.is_empty() && values.iter().all(|value| value == b"0");
+    if !args.is_arg_negated("-connect") && !nobody {
         return None;
     }
     let seeds = args.get_bool_arg_or("-dnsseed", true).ok()?;
@@ -467,7 +469,7 @@ mod tests {
     fn the_answered_options_are_the_rows_of_the_table() {
         let idle = "warning: -whitebind=bloomfilter,forcerelay@127.0.0.1:11001: the permissions mempool and bloomfilter have no effect: the node ends the connection to any peer that asks for its mempool or sends it a bloom filter (BIP 35, BIP 37)";
         let v2 = "warning: -whitebind=192.0.2.1:11001: this listener takes v2 connections only (BIP 324), so a program that knows only v1 cannot use it; on a loopback or private address, at a port that no -bind has, it takes both";
-        let cases: [Case<'_>; 26] = [
+        let cases: [Case<'_>; 27] = [
             // p2p_getaddr_caching's binds, beside the framework's own -bind=127.0.0.1 (CM-026).
             (
                 "-bind",
@@ -558,6 +560,12 @@ mod tests {
             ("-connect", &[], &[], &[]),
             ("-connect", &["-connect=0"], &["refused"], &["no_seeds=1"]),
             ("-connect", &["-noconnect"], &["refused"], &["no_seeds=1"]),
+            (
+                "-connect",
+                &["-connect=0", "-connect=0"],
+                &["refused"],
+                &["no_seeds=1"],
+            ),
             // `-dnsseed=0` writes the line already.
             ("-connect", &["-connect=0", "-dnsseed=0"], &["refused"], &[]),
             (

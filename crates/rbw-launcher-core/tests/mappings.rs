@@ -954,6 +954,20 @@ fn a_whitelist_rule_for_this_machine_does_not_hold_beside_forwarded_peers() {
 
 // ------------------------------------------------------------------------------------ section 3.3: peers
 
+/// An onion address and one of I2P, by their form.
+const ONION: &str = "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion";
+const I2P: &str = "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst.b32.i2p";
+const PROXY: &str = "-proxy=127.0.0.1:9050";
+const TOR: &str = "-onion=127.0.0.1:9050";
+const SAM: &str = "-i2psam=127.0.0.1:7656";
+
+/// Why the node cannot connect to a peer, or not while it catches up with the chain.
+const NO_TOR: &str = "the node reaches onion addresses only through -proxy or -onion";
+const NO_I2P: &str = "the node reaches I2P addresses only with -i2psam";
+const NO_NAMES: &str = "behind -proxy the node connects to a peer by its name only once it has caught up with the chain, and for that it needs another peer; give the peer's address";
+const LEFT_OUT: &str = "-onlynet leaves out the network of this peer, and the node, unlike Bitcoin Core, then does not connect to it to catch up with the chain";
+const NO_CJDNS: &str = "the node takes an address of fc00::/8 for one of CJDNS, and connects to it only with -cjdnsreachable=1";
+
 #[test]
 fn connect_is_exclusive_and_connecting_to_nobody_is_refused() {
     // spec/07 section 3.3, decision D21; core:src/init.cpp:2330-2338.
@@ -967,18 +981,262 @@ fn connect_is_exclusive_and_connecting_to_nobody_is_refused() {
                 &["connect=1.2.3.4:8333", "connect=node.example"],
             ),
             (&["-connect=0"], &[NOBODY]),
+            (&["-connect=0", "-connect=0"], &[NOBODY]),
             (&["-noconnect"], &[NOBODY]),
+            // Beside another value a 0 is one more name for Core, and nobody has it.
             (
-                &["-connect=a b"],
-                &["Refused: -connect=a b: the node takes host[:port] here"],
+                &["-connect=0", "-connect=1.2.3.4"],
+                &["connect=1.2.3.4:8333"],
             ),
         ],
     );
     // The soft-sets that come with it reach the node too (core:src/init.cpp:807-814).
     let lines = all(&["-connect=1.2.3.4"]);
-    for line in ["connect=1.2.3.4", "no_seeds=1", "no_discover=1", "listen=0"] {
+    for line in [
+        "connect=1.2.3.4:8333",
+        "no_seeds=1",
+        "no_discover=1",
+        "listen=0",
+    ] {
         assert!(lines.contains(&line.to_owned()), "{line}: {lines:?}");
     }
+}
+
+/// The node takes an address without a port for the name of a host
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:2274-2299`), so it is given the port that Core would take.
+#[test]
+fn a_peer_is_given_to_the_node_with_its_port() {
+    let onion = format!("-connect={ONION}");
+    let i2p = format!("-connect={I2P}");
+    let cases: [(&[&str], String); 10] = [
+        (&["-connect=1.2.3.4"], "1.2.3.4:8333".to_owned()),
+        (&["-connect=1.2.3.4:9000"], "1.2.3.4:9000".to_owned()),
+        (
+            &["-regtest", "-connect=1.2.3.4"],
+            "1.2.3.4:18444".to_owned(),
+        ),
+        (&["-connect=2600::1"], "[2600::1]:8333".to_owned()),
+        (&["-connect=[2600::1]:9000"], "[2600::1]:9000".to_owned()),
+        // The same address for Core.
+        (&["-connect=::ffff:1.2.3.4"], "1.2.3.4:8333".to_owned()),
+        (
+            &["-connect=node.example:9000"],
+            "node.example:9000".to_owned(),
+        ),
+        (&[&onion, TOR], format!("{ONION}:8333")),
+        // An I2P address has no ports (core:src/net.cpp:3509-3517).
+        (&[&i2p, SAM], format!("{I2P}:0")),
+        (
+            &["-connect=fc00::1", "-cjdnsreachable"],
+            "[fc00::1]:8333".to_owned(),
+        ),
+    ];
+    for (argv, peer) in cases {
+        assert_eq!(of(argv, "-connect"), [format!("connect={peer}")]);
+        // -seednode is read the same way, but for the name of a host.
+        let argv: Vec<String> = argv
+            .iter()
+            .map(|arg| arg.replace("-connect=", "-seednode="))
+            .collect();
+        let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+        let expected = if peer.starts_with("node.") {
+            "Refused: -seednode=node.example:9000: the node takes an IP address, an onion address or an I2P address here, not a host name".to_owned()
+        } else {
+            format!("seed_node={peer}")
+        };
+        assert_eq!(of(&argv, "-seednode"), [expected]);
+    }
+    for (value, reason) in [
+        ("", "it is neither an address nor a host name"),
+        ("a b", "it is neither an address nor a host name"),
+        ("node..example", "it is neither an address nor a host name"),
+        ("1.2.3.4/32", "it is neither an address nor a host name"),
+        ("1.2.3.4:0", "the node needs a port other than 0"),
+        ("node.example:0", "the node needs a port other than 0"),
+        (
+            "0.0.0.0",
+            "the address is not one a connection can be made to",
+        ),
+        (
+            "2001:db8::1",
+            "the address is not one a connection can be made to",
+        ),
+        // A start with it would end in the node, which reads the address.
+        ("node.onion", "it is not a complete onion or I2P address"),
+        ("node.B32.I2P", "it is not a complete onion or I2P address"),
+    ] {
+        for option in ["-connect", "-seednode"] {
+            let given = format!("{option}={value}");
+            assert_eq!(
+                of(&[&given, TOR, SAM], option),
+                [format!("Refused: {given}: {reason}")]
+            );
+        }
+    }
+}
+
+/// Until it has caught up with the chain the node does not connect to every peer that `-connect` names
+/// (`rbitcoin:crates/rbitcoin-ibd/src/ibd/dial.rs:297-302`), and with none left it goes on trying without end.
+#[test]
+fn a_peer_that_the_node_cannot_catch_up_from_is_refused_or_warned_of() {
+    let onion = format!("{ONION}:8333");
+    let i2p = format!("{I2P}:0");
+    let cases: [(&[&str], &str, &str); 9] = [
+        (&[], &onion, NO_TOR),
+        (&["-onion=0"], &onion, NO_TOR),
+        (&[TOR], &i2p, NO_I2P),
+        (&[PROXY], "node.example", NO_NAMES),
+        (&["-onlynet=ipv6"], "1.2.3.5:8333", LEFT_OUT),
+        (&["-onlynet=ipv4"], "[2600::1]:8333", LEFT_OUT),
+        (&[TOR, "-onlynet=ipv4"], &onion, LEFT_OUT),
+        (&[SAM, "-onlynet=IPv4"], &i2p, LEFT_OUT),
+        (
+            &[TOR, "-onlynet=onion", "-onlynet=ipv4", SAM],
+            &i2p,
+            LEFT_OUT,
+        ),
+    ];
+    for (options, peer, reason) in cases {
+        let named = format!("-connect={peer}");
+        let argv = [options, &[named.as_str()]].concat();
+        assert_eq!(
+            of(&argv, "-connect"),
+            [format!("Refused: {named}: {reason}")],
+            "{argv:?}"
+        );
+        // Beside one that it can connect to, it is a warning: later the node connects to it, or tries to.
+        let other = if options.contains(&"-onlynet=ipv6") {
+            "[2600::2]:8333"
+        } else {
+            "1.2.3.4:8333"
+        };
+        let reachable = format!("-connect={other}");
+        let argv = [options, &[named.as_str(), &reachable]].concat();
+        assert_eq!(
+            of(&argv, "-connect"),
+            [
+                format!("connect={peer}"),
+                format!("connect={other}"),
+                format!("[warning] {named}: {reason}"),
+            ],
+            "{argv:?}"
+        );
+    }
+    // The node does not start with a CJDNS peer that it cannot connect to, whoever else is named.
+    for argv in [
+        &["-connect=fc00::1"][..],
+        &["-connect=1.2.3.4", "-connect=fc00::1"],
+        &["-connect=fc00::1", "-cjdnsreachable=0"],
+    ] {
+        let refused = format!("Refused: -connect=fc00::1: {NO_CJDNS}");
+        assert_eq!(of(argv, "-connect"), [refused], "{argv:?}");
+    }
+    // A name is looked up where -onlynet leaves IPv4 or IPv6, and nothing is wrong with these.
+    for argv in [
+        &["-connect=node.example"][..],
+        &["-connect=node.example", "-onlynet=ipv6"],
+        &["-connect=node.example", TOR, "-onlynet=ipv4"],
+    ] {
+        assert_eq!(of(argv, "-connect"), ["connect=node.example"], "{argv:?}");
+    }
+    assert_eq!(
+        of(
+            &["-connect=node.example", TOR, "-onlynet=onion"],
+            "-connect"
+        ),
+        [format!("Refused: -connect=node.example: {LEFT_OUT}")]
+    );
+    // What is wrong with a proxy is the proxy's to say, and it comes first.
+    let lines = all(&["-connect=node.example", "-proxy=127.0.0.1:9050=ipv4"]);
+    assert!(
+        lines.contains(&"connect=node.example".to_owned()),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn a_seed_node_is_only_for_a_start_without_connect() {
+    // spec/07 section 3.3; core:src/init.cpp:2328-2341.
+    const IGNORED: &str = "[note] -seednode is ignored when -connect is used";
+    let onion = format!("-seednode={ONION}");
+    let i2p = format!("-seednode={I2P}:0");
+    check(
+        "-seednode",
+        &[
+            (&[], NONE),
+            (
+                &["-seednode=1.2.3.4", "-seednode=1.2.3.5:9000"],
+                &["seed_node=1.2.3.4:8333", "seed_node=1.2.3.5:9000"],
+            ),
+            // The node connects to one whatever -onlynet says, as Core does.
+            (
+                &["-seednode=1.2.3.4", "-onlynet=ipv6"],
+                &["seed_node=1.2.3.4:8333"],
+            ),
+            (&["-seednode=1.2.3.4", "-connect=1.2.3.5"], &[IGNORED]),
+            // Core says it only where -connect names somebody.
+            (&["-seednode=1.2.3.4", "-connect=0"], NONE),
+            (&["-seednode=1.2.3.4", "-noconnect"], NONE),
+            (&["-connect=1.2.3.5"], NONE),
+        ],
+    );
+    assert_eq!(
+        of(&[&onion], "-seednode"),
+        [
+            format!("seed_node={ONION}:8333"),
+            format!("[warning] {onion}: {NO_TOR}")
+        ]
+    );
+    assert_eq!(
+        of(&[&i2p, TOR], "-seednode"),
+        [
+            format!("seed_node={I2P}:0"),
+            format!("[warning] {i2p}: {NO_I2P}")
+        ]
+    );
+    assert_eq!(of(&[&onion, PROXY], "-seednode").len(), 1);
+}
+
+/// The node has one switch for its DNS seeds and its fixed ones
+/// (`rbitcoin:crates/rbitcoin-node/src/run.rs:2078-2116`).
+#[test]
+fn the_seeds_are_turned_off_where_core_would_use_none() {
+    const BOTH: &[&str] = &[
+        "no_seeds=1",
+        "[warning] -dnsseed=0: the node's fixed seeds are off too, because it has one switch for both",
+    ];
+    const NO_SEEDS: &[&str] = &["no_seeds=1"];
+    check(
+        "-dnsseed",
+        &[
+            (&[], NONE),
+            (&["-dnsseed=1"], NONE),
+            (&["-dnsseed=0"], BOTH),
+            (&["-nodnsseed"], BOTH),
+            (&["-dnsseed=0", "-fixedseeds=0"], NO_SEEDS),
+            // With -connect Core uses neither (core:src/init.cpp:807-812).
+            (&["-connect=1.2.3.4"], NO_SEEDS),
+            (&["-connect=1.2.3.4", "-dnsseed=0"], NO_SEEDS),
+            (&["-connect=1.2.3.4", "-dnsseed=1"], NONE),
+            // core:src/init.cpp:2343-2345
+            (
+                &["-connect=1.2.3.4", "-dnsseed=1", PROXY],
+                &["[note] -dnsseed is ignored when -connect is used and -proxy is specified"],
+            ),
+            (&["-dnsseed=1", PROXY], NONE),
+            // Without IPv4 and IPv6 Core turns its DNS seeds off (core:src/init.cpp:865-874), and has its fixed ones.
+            // There the node asks no DNS seed either, and has nobody but the fixed ones to start from.
+            (&["-onlynet=onion", TOR], NONE),
+            (&["-onlynet=onion", TOR, "-dnsseed=0"], NONE),
+            (&["-onlynet=onion", TOR, "-fixedseeds=0"], NO_SEEDS),
+            (&["-onlynet=onion", TOR, "-connect=1.2.3.4"], NO_SEEDS),
+            (&["-onlynet=onion", "-onlynet=IPv4", TOR], NONE),
+            (
+                &["-onlynet=onion", "-onlynet=IPv4", TOR, "-dnsseed=0"],
+                BOTH,
+            ),
+        ],
+    );
 }
 
 /// The node's `no_discover` would keep an `external_ip` unannounced, which Core's `-discover=0` does not
@@ -1316,13 +1574,22 @@ fn an_address_that_core_is_bound_to_is_announced() {
 #[test]
 fn the_onion_service_is_mapped_only_when_asked_for() {
     // spec/07 section 3.3 (-listenonion, -torcontrol), decision D12; core:src/init.cpp:1052-1055, :1308.
+    const NO_PEERS: &str = "[warning] -listenonion=1: onion peers can connect to this node, but it connects to none, because it does not ask Tor for a proxy; with -onion=127.0.0.1:9050, or where Tor's SOCKS port is, it does";
     check(
         "-listenonion",
         &[
             (&[], NONE),
             (&["-listenonion=0"], NONE),
-            (&["-listenonion=1"], &["listen_onion=1"]),
-            (&["-listenonion"], &["listen_onion=1"]),
+            (&["-listenonion=1"], &["listen_onion=1", NO_PEERS]),
+            (&["-listenonion"], &["listen_onion=1", NO_PEERS]),
+            // Told of a proxy, or that there is to be none, or of no onion peers.
+            (&["-listenonion=1", TOR], &["listen_onion=1"]),
+            (&["-listenonion=1", "-noonion"], &["listen_onion=1"]),
+            (&["-listenonion=1", "-onlynet=ipv4"], &["listen_onion=1"]),
+            (
+                &["-listenonion=1", "-listen=1", "-connect=1.2.3.4"],
+                &["listen_onion=1"],
+            ),
             (
                 &["-listen=0", "-listenonion=1"],
                 &["Error: Cannot set -listen=0 together with -listenonion=1"],
@@ -1350,12 +1617,16 @@ fn the_onion_service_is_mapped_only_when_asked_for() {
                 &["-listenonion=1", "-torcontrol=10.0.0.5"],
                 &["tor_control=10.0.0.5:9051"],
             ),
+            // Core talks to Tor for the onion service alone (core:src/init.cpp:2281-2288).
             (
-                &["-torcontrol=10.0.0.5:9151"],
-                &["tor_control=10.0.0.5:9151"],
+                &["-torcontrol=tor.example:9151"],
+                &[
+                    "[warning] -torcontrol=tor.example:9151: it is used for the onion service, which this node makes with -listenonion=1",
+                ],
             ),
+            (&["-torcontrol=10.0.0.5:9151", "-listenonion=0"], NONE),
             (
-                &["-torcontrol=tor.example:9051"],
+                &["-listenonion=1", "-torcontrol=tor.example:9051"],
                 &[
                     "Refused: -torcontrol=tor.example:9051: the node takes an IP address here, not a host name",
                 ],
@@ -1465,44 +1736,75 @@ fn maxconnections_and_peertimeout_follow_cores_bounds() {
 
 // ---------------------------------------------------------------------------------- section 3.3: proxies
 
+/// How the node sends its own transactions once it has a proxy (`rbitcoin:crates/rbitcoin-node/src/run.rs:2111-2116`).
+const SENT: &str = "the node sends the transactions of its own wallets and RPCs over new connections through this proxy, to two peers that it knows of, and not to the peers it is connected to. It does so again every few minutes, until one of those sends the transaction back";
+const NOT_TOLD: &str = "the node is not told of this proxy, because -connect or -onlynet leaves it no onion peer to connect to, and with the proxy it would send the transactions of its own wallets to onion peers alone. An onion address that the addnode RPC names is not reached";
+
+/// The proxy for everything, with its warning.
+fn for_all(proxy: &str) -> Vec<String> {
+    vec![
+        format!("proxy={proxy}"),
+        format!("[warning] -proxy={proxy}: {SENT}"),
+    ]
+}
+
+/// The proxy for onion addresses where there is no other, as `shown` gave it.
+fn for_onion_alone(shown: &str, proxy: &str) -> Vec<String> {
+    vec![
+        format!("onion={proxy}"),
+        format!("[warning] {shown}: {SENT}. So only onion peers get them from this node"),
+    ]
+}
+
 #[test]
 fn proxy_and_onion_are_the_nodes_two_proxies() {
     // spec/07 section 3.3; core:src/init.cpp:1755-1859.
-    let cases: &[(&[&str], &[&str], &[&str])] = &[
-        (NONE, NONE, NONE),
-        (&["-noproxy"], NONE, NONE),
-        (&["-proxy=127.0.0.1"], &["proxy=127.0.0.1:9050"], NONE),
-        (&["-proxy=[::1]:9150"], &["proxy=[::1]:9150"], NONE),
+    let none = Vec::<String>::new;
+    let cases: [(&[&str], Vec<String>, Vec<String>); 12] = [
+        (NONE, none(), none()),
+        (&["-noproxy"], none(), none()),
+        (&["-proxy=127.0.0.1"], for_all("127.0.0.1:9050"), none()),
+        (&["-proxy=[::1]:9150"], for_all("[::1]:9150"), none()),
         // A later -proxy=0 takes the proxy away again.
-        (&["-proxy=127.0.0.1", "-proxy=0"], NONE, NONE),
+        (&["-proxy=127.0.0.1", "-proxy=0"], none(), none()),
         (
-            &["-proxy=127.0.0.1:9150", "-onion=127.0.0.1:9050"],
-            &["proxy=127.0.0.1:9150"],
-            &["onion=127.0.0.1:9050"],
+            &["-proxy=127.0.0.1:9150", TOR],
+            for_all("127.0.0.1:9150"),
+            vec!["onion=127.0.0.1:9050".to_owned()],
         ),
         // core:test/functional/feature_proxy.py:476-481
         (
             &["-proxy=127.1.1.1:1111", "-proxy=127.2.2.2:2222=OnIoN"],
-            &["proxy=127.1.1.1:1111"],
-            &["onion=127.2.2.2:2222"],
+            for_all("127.1.1.1:1111"),
+            vec!["onion=127.2.2.2:2222".to_owned()],
         ),
-        (&["-onion=127.0.0.1"], NONE, &["onion=127.0.0.1:9050"]),
+        // core:test/functional/feature_proxy.py:483-490. The node connects to no CJDNS address without -cjdnsreachable.
+        (
+            &["-proxy=127.1.1.1:1111", "-proxy=0=cjdns"],
+            for_all("127.1.1.1:1111"),
+            none(),
+        ),
+        (
+            &["-onion=127.0.0.1"],
+            none(),
+            for_onion_alone(TOR, "127.0.0.1:9050"),
+        ),
         (
             &["-proxy=127.0.0.1:9050=onion"],
-            NONE,
-            &["onion=127.0.0.1:9050"],
+            none(),
+            for_onion_alone("-proxy=127.0.0.1:9050=onion", "127.0.0.1:9050"),
         ),
         // -onion wins over -proxy=...=onion (core:src/init.cpp:1823-1843).
         (
             &["-proxy=127.0.0.2:9050=onion", "-onion=127.0.0.3:9050"],
-            NONE,
-            &["onion=127.0.0.3:9050"],
+            none(),
+            for_onion_alone("-onion=127.0.0.3:9050", "127.0.0.3:9050"),
         ),
-        (&["-noonion"], NONE, NONE),
+        (&["-noonion"], none(), none()),
     ];
     for (argv, proxy, onion) in cases {
-        assert_eq!(of(argv, "-proxy"), *proxy, "{argv:?}");
-        assert_eq!(of(argv, "-onion"), *onion, "{argv:?}");
+        assert_eq!(of(argv, "-proxy"), proxy, "{argv:?}");
+        assert_eq!(of(argv, "-onion"), onion, "{argv:?}");
     }
     let long_unix = format!("-proxy=unix:{}", "x".repeat(1000));
     assert_eq!(
@@ -1517,11 +1819,6 @@ fn proxy_and_onion_are_the_nodes_two_proxies() {
     assert_eq!(
         stops(&["-proxy=127.0.0.1:9050=ipv4"]),
         one("-proxy=127.0.0.1:9050=ipv4")
-    );
-    // core:test/functional/feature_proxy.py:483-490
-    assert_eq!(
-        stops(&["-proxy=127.1.1.1:1111", "-proxy=0=cjdns"]),
-        one("-proxy=0=cjdns")
     );
     // core:test/functional/feature_proxy.py:384-402, :452-459
     check_stops(&[
@@ -1580,10 +1877,96 @@ fn proxy_and_onion_are_the_nodes_two_proxies() {
     ]);
 }
 
+/// With a proxy the node sends its own transactions to peers that it reaches through one, and to nobody else
+/// (`rbitcoin:crates/rbitcoin-net/src/ephemeral.rs:23-60`): with none such, a payment would go nowhere.
+#[test]
+fn a_proxy_with_which_no_payment_would_go_out_is_refused_or_left_out() {
+    let i2p = format!("-connect={I2P}");
+    let onion = format!("-connect={ONION}");
+    const NOBODY: &str = "Refused: -proxy=127.0.0.1:9050: with a proxy the node sends the transactions of its own wallets through that alone, and with I2P or CJDNS peers only there is nobody it reaches that way; leave -proxy out, or let the node connect to onion peers too";
+    for refused in [
+        &[PROXY, SAM, "-onlynet=I2P"][..],
+        &[PROXY, SAM, &i2p],
+        &[PROXY, "-proxy=0=cjdns", "-cjdnsreachable", "-onlynet=cjdns"],
+        &[
+            PROXY,
+            "-proxy=0=cjdns",
+            "-cjdnsreachable",
+            "-connect=fc00::1",
+        ],
+    ] {
+        assert_eq!(of(refused, "-proxy"), [NOBODY], "{refused:?}");
+    }
+    for taken in [
+        &[PROXY, SAM, "-onlynet=i2p", "-onlynet=onion"][..],
+        &[PROXY, SAM, &i2p, &onion],
+        &[PROXY, SAM, &i2p, "-connect=1.2.3.4"],
+    ] {
+        assert_eq!(of(taken, "-proxy"), for_all("127.0.0.1:9050"), "{taken:?}");
+    }
+
+    // A proxy for onion addresses alone, and no onion peer: the node is not told of it, and sends its transactions as
+    // Core does.
+    let not_told = |shown: &str| [format!("[warning] {shown}: {NOT_TOLD}")];
+    for left_out in [
+        &[TOR, "-onlynet=ipv4", "-onlynet=ipv6"][..],
+        &[TOR, "-connect=1.2.3.4"],
+        &[TOR, "-onlynet=onion", "-onlynet=ipv4", "-connect=1.2.3.4"],
+    ] {
+        assert_eq!(of(left_out, "-onion"), not_told(TOR), "{left_out:?}");
+    }
+    let by_proxy = "-proxy=127.0.0.1:9050=onion";
+    assert_eq!(
+        of(&[by_proxy, "-connect=1.2.3.4"], "-onion"),
+        not_told(by_proxy)
+    );
+    // The node ends its start when only_net names onion and it has no proxy for it
+    // (rbitcoin:crates/rbitcoin-node/src/config.rs:1137-1145).
+    assert_eq!(
+        of(
+            &[TOR, "-onlynet=onion", "-onlynet=ipv4", "-connect=1.2.3.4"],
+            "-onlynet"
+        ),
+        ["only_net=ipv4"]
+    );
+    for told in [
+        &[TOR, "-onlynet=onion"][..],
+        &[TOR, "-onlynet=ipv4", "-onlynet=Onion"],
+        &[TOR, &onion, "-connect=1.2.3.4"],
+    ] {
+        assert_eq!(
+            of(told, "-onion"),
+            for_onion_alone(TOR, "127.0.0.1:9050"),
+            "{told:?}"
+        );
+    }
+    // With a proxy for everything there are other peers that get them.
+    assert_eq!(
+        of(
+            &["-proxy=127.0.0.1:9150", TOR, "-connect=1.2.3.4"],
+            "-onion"
+        ),
+        ["onion=127.0.0.1:9050"]
+    );
+}
+
+/// The node connects to CJDNS addresses directly, whatever its proxy
+/// (`rbitcoin:crates/rbitcoin-net/src/socks.rs:305-307`); Core goes through `-proxy` unless it is told not to.
+#[test]
+fn a_proxy_for_cjdns_is_refused_where_the_node_connects_to_cjdns() {
+    const DIRECT: &str = "Refused: -proxy=127.0.0.1:9050: with -cjdnsreachable=1 the node connects to CJDNS addresses directly and not through a proxy; -proxy=0=cjdns after it says the same to Bitcoin Core";
+    assert_eq!(of(&[PROXY, "-cjdnsreachable"], "-proxy"), [DIRECT]);
+    for taken in [
+        &[PROXY, "-cjdnsreachable", "-proxy=0=cjdns"][..],
+        &[PROXY, "-cjdnsreachable=0"],
+    ] {
+        assert_eq!(of(taken, "-proxy"), for_all("127.0.0.1:9050"), "{taken:?}");
+    }
+}
+
 #[test]
 fn i2p_needs_its_sam_proxy_and_a_listener() {
     // spec/07 section 3.3; core:src/init.cpp:1303, :2348-2363; core:test/functional/feature_proxy.py:404-412.
-    const SAM: &str = "-i2psam=127.0.0.1:7656";
     check(
         "-i2psam",
         &[
@@ -1630,7 +2013,7 @@ fn i2p_needs_its_sam_proxy_and_a_listener() {
 fn onlynet_names_networks_the_node_can_reach() {
     // spec/07 section 3.3; core:src/init.cpp:1604-1622, :1744-1749, :1826-1858, :2355-2360;
     // core:test/functional/feature_proxy.py:413-448.
-    const TOR: &str = "Error: Outbound connections restricted to Tor (-onlynet=onion) but the proxy for reaching the Tor network is ";
+    const NO_PROXY: &str = "Error: Outbound connections restricted to Tor (-onlynet=onion) but the proxy for reaching the Tor network is ";
     check(
         "-onlynet",
         &[
@@ -1692,13 +2075,13 @@ fn onlynet_names_networks_the_node_can_reach() {
     for forbidden in ["-onion=0", "-noonion"] {
         assert_eq!(
             of(&["-onlynet=onion", forbidden], "-onlynet"),
-            [format!("{TOR}explicitly forbidden: -onion=0")]
+            [format!("{NO_PROXY}explicitly forbidden: -onion=0")]
         );
     }
     assert_eq!(
         of(&["-onlynet=onion", "-listenonion=0"], "-onlynet"),
         [format!(
-            "{TOR}not provided: none of -proxy, -onion or -listenonion is given"
+            "{NO_PROXY}not provided: none of -proxy, -onion or -listenonion is given"
         )]
     );
 }
@@ -2142,10 +2525,11 @@ fn the_soft_sets_reach_the_nodes_conf() {
         &["net_permission_force_relay=1"],
         &["net_permission_relay=1"],
     );
+    // Core turns its DNS seeds off here, and starts from the fixed ones, which the node has the same switch for.
     has(
         &["-onlynet=onion", "-onion=127.0.0.1:9050"],
-        &["only_net=onion", "no_seeds=1"],
-        &[],
+        &["only_net=onion"],
+        &["no_seeds=1"],
     );
     has(
         &["-listen=0"],
@@ -2222,8 +2606,6 @@ fn the_frameworks_default_start_is_refused_only_for_connect_0() {
                 format!("listen=127.0.0.1:{}", 11000 + n),
                 "no_discover=1".to_owned(),
                 "no_seeds=1".to_owned(),
-                "[warning] -dnsseed=0: the node's no_seeds also turns its fixed seeds off"
-                    .to_owned(),
                 "max_inbound=65".to_owned(),
                 "max_outbound=8".to_owned(),
                 "[warning] -v2transport=0 has no effect with rbitcoin-node".to_owned(),

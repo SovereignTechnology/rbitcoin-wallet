@@ -8,7 +8,7 @@
 "conformance/data/core-32.1/options.json" = "71d1fb545d1be60175b80ce10ea0b9ea0f6d85ae9921eecdcb978212ede38178"
 "conformance/data/core-32.1/texts/bitcoind-help-debug.txt" = "1194b20a27d4aa3e583c4083ef7e88a51e736c5b267a11ca6401c908caabcb49"
 "conformance/data/core-32.1/texts/bitcoind-help.txt" = "b042e5d43423a45a76d15161fd6dbac7d0de2295a25c7fbb57784b2828f87269"
-"spec/07-options-overlay.toml" = "dfa4f056dde212b356f903232b1bd37bd843762bd31fd70f8baeb8f1fb4d91d0"
+"spec/07-options-overlay.toml" = "d93e1567ecf871a24549b3ddc7419ea8430c53dc7963ac8e85dcb626143b30ea"
 
 [options."-help"]
 registration = "-help"
@@ -707,8 +707,10 @@ requirement = "LA-042"
 mapping = "connect"
 conversion = "fn"
 node_key = "connect"
-refused_when = "-noconnect and connect=0: the node still dials from its peers file"
-note = "each -> connect, exclusive as in Core. -noconnect / connect=0 refused: the node still dials from its peers file. Conformance: no_seeds=1"
+refused_when = "-noconnect and connect=0: the node still dials from its peers file; a value the node cannot use; peers of which it can connect to none while it catches up with the chain"
+function = "an address goes with its port; a 0 beside other values is left out; the node's address book is put aside (LA-052)"
+warning = "the node cannot connect to this peer, or not while it catches up with the chain"
+note = "each -> connect, for the only peers as in Core (LA-052). -noconnect / connect=0 refused: the node still dials from its peers file. Conformance: no_seeds=1"
 
 [options."-discover"]
 registration = "-discover"
@@ -739,8 +741,8 @@ owner = "node"
 disposition = "refused"
 requirement = "LA-042"
 default = true
-reason = "the node resolves the names it is given and has no switch for it"
-note = "the node resolves connect names"
+reason = "the node looks up the host names that -connect and the addnode RPC give it, and has no switch for that"
+note = "the node looks up the names of -connect and of addnode, unless it has a proxy"
 
 [options."-dnsseed"]
 registration = "-dnsseed"
@@ -754,9 +756,10 @@ disposition = "mapped"
 requirement = "LA-043"
 default = true
 mapping = "dnsseed"
-conversion = "not"
+conversion = "fn"
 node_key = "no_seeds"
-warning = "the node's no_seeds also turns its fixed seeds off"
+function = "0 is not written where -onlynet leaves neither IPv4 nor IPv6, unless -fixedseeds=0 or -connect is given"
+warning = "the node's fixed seeds are off too, because it has one switch for both"
 note = "0 -> no_seeds=1 (rbitcoin:crates/rbitcoin-node/src/config.rs:2134), which also turns fixed seeds off; warned"
 
 [options."-externalip"]
@@ -786,7 +789,7 @@ owner = "node"
 disposition = "accepted-no-effect"
 requirement = "LA-040"
 default = true
-reason = "the node has no key for its fixed seeds alone; they are off exactly when -dnsseed=0 turns its seeds off (no_seeds)"
+reason = "the node has one switch for its fixed seeds and its DNS seeds; -dnsseed=0 turns both off"
 node_follows = "-dnsseed"
 note = "0 alone has no node key; with -dnsseed=0 it is covered by no_seeds"
 
@@ -834,8 +837,8 @@ mapping = "listenonion"
 conversion = "fn"
 node_key = "listen_onion"
 function = "only an explicit 1 is mapped (D12)"
-warning = "with -proxy the node tells its onion address to clearnet peers too"
-note = "an explicit 1 -> listen_onion=1 plus tor_control. Core's default is not applied (D12). Warned when IPv4 or IPv6 peers are dialled through -proxy: the node tells them its onion address"
+warning = "with -proxy the node tells its onion address to clearnet peers too; without -proxy and -onion it connects to no onion peer"
+note = "an explicit 1 -> listen_onion=1 plus tor_control. Core's default is not applied (D12). Warned when IPv4 or IPv6 peers are dialled through -proxy: the node tells them its onion address; and without a proxy: it does not ask Tor for one. Left out, with a warning on stderr, when Tor does not let the node in (LA-053)"
 
 [options."-maxconnections"]
 registration = "-maxconnections=<n>"
@@ -919,7 +922,9 @@ mapping = "onion"
 conversion = "fn"
 node_key = "onion"
 refused_when = "unix: paths; -noonion while -proxy is set"
-note = "an IP literal -> onion (rbitcoin:crates/rbitcoin-node/src/config.rs:1571). unix: refused. -noonion while -proxy is set refused"
+function = "left out where -connect or -onlynet leaves the node no onion peer to connect to"
+warning = "without -proxy the node sends the transactions of its own wallets to onion peers alone"
+note = "an IP literal -> onion (rbitcoin:crates/rbitcoin-node/src/config.rs:1571). unix: refused. -noonion while -proxy is set refused. The proxy must take a user name and a password (LA-054)"
 
 [options."-i2psam"]
 registration = "-i2psam=<ip:port>"
@@ -967,7 +972,7 @@ requirement = "LA-042"
 mapping = "onlynet"
 conversion = "fn"
 node_key = "only_net"
-function = "Core's unknown-network error comes first"
+function = "Core's unknown-network error comes first; onion is left out where the node is given no proxy for it (-onion)"
 note = "each -> only_net; the node accepts ipv4 ipv6 onion i2p cjdns (rbitcoin:crates/rbitcoin-net/src/netaddr.rs:31-41). Core: unknown name Unknown network specified in -onlynet: '%s' (core:src/init.cpp:1610). The node also filters address learning (rbitcoin:docs/operator/operations.md:214-216)"
 
 [options."-v2transport"]
@@ -1055,8 +1060,9 @@ requirement = "LA-042"
 mapping = "proxy"
 conversion = "fn"
 node_key = "proxy"
-refused_when = "=<network> suffixes other than =onion, unix: paths and host names"
-note = "an IP literal -> proxy (rbitcoin:crates/rbitcoin-node/src/config.rs:1568), port default 9050. =onion -> onion. Other =<network> suffixes, unix: and host names refused (the node parses a socket address, rbitcoin:crates/rbitcoin-node/src/config.rs:2180-2186)"
+refused_when = "IPv4, IPv6 and names with different proxies; a proxy for CJDNS with -cjdnsreachable=1; I2P and CJDNS peers alone; unix: paths and host names"
+warning = "the node sends the transactions of its own wallets over new connections to two peers that it knows of, not to those it is connected to"
+note = "an IP literal -> proxy (rbitcoin:crates/rbitcoin-node/src/config.rs:1568), port default 9050. =onion -> onion. =ipv4 or =ipv6 alone, unix: and host names refused (the node parses a socket address, rbitcoin:crates/rbitcoin-node/src/config.rs:2180-2186). The proxy must take a user name and a password (LA-054)"
 
 [options."-proxyrandomize"]
 registration = "-proxyrandomize"
@@ -1085,9 +1091,12 @@ owner = "node"
 disposition = "mapped"
 requirement = "LA-043"
 mapping = "seednode"
-conversion = "str"
+conversion = "fn"
 node_key = "seed_node"
-note = "seed_node"
+refused_when = "a host name, which the node does not look up here; a value the node cannot use"
+function = "an address goes with its port; ignored with -connect, as in Core"
+warning = "the node cannot connect to a seed node of this network"
+note = "each -> seed_node, an address with its port (rbitcoin:crates/rbitcoin-node/src/run.rs:4017-4030)"
 
 [options."-networkactive"]
 registration = "-networkactive"
@@ -1145,8 +1154,9 @@ requirement = "LA-042"
 mapping = "torcontrol"
 conversion = "fn"
 node_key = "tor_control"
-function = "Core checks host and port; set also by -listenonion=1"
-note = "tor_control when set or when -listenonion=1"
+function = "Core checks host and port; written with an explicit -listenonion=1 alone, whether it is given or not"
+warning = "it is used for the onion service, which this node makes with -listenonion=1"
+note = "tor_control with an explicit -listenonion=1. The launcher asks Tor first (LA-053)"
 
 [options."-torpassword"]
 registration = "-torpassword=<pass>"
@@ -1161,7 +1171,7 @@ requirement = "LA-027"
 mapping = "torpassword"
 conversion = "str"
 node_key = "tor_control_password"
-note = "tor_control_password, only in the generated conf (the node warns when it is on argv, rbitcoin:crates/rbitcoin-node/src/cli.rs:172-179)"
+note = "tor_control_password, only in the generated conf (the node warns when it is on argv, rbitcoin:crates/rbitcoin-node/src/cli.rs:172-179). none where Tor asks for no sign-in (LA-053)"
 
 [options."-natpmp"]
 registration = "-natpmp"
@@ -1795,8 +1805,8 @@ owner = "node"
 disposition = "refused"
 requirement = "LA-042"
 default = false
-reason = "the node has no private broadcast"
-note = "a privacy feature the node lacks"
+reason = "the node has no switch for it: it sends the transactions of its own wallets over connections of their own whenever it has a proxy, and never without one"
+note = "what the node does whenever it has a proxy, and has no key for"
 
 [options."-whitelistforcerelay"]
 registration = "-whitelistforcerelay"
