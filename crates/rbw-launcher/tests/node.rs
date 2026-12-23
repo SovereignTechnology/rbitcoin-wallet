@@ -58,6 +58,14 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
         .any(|window| window == needle)
 }
 
+/// A password for one test, made up when the test runs, so that this repository holds none.
+fn throwaway_password() -> String {
+    let mut bytes = [0_u8; 16];
+    let mut random = File::open("/dev/urandom").unwrap();
+    random.read_exact(&mut bytes).unwrap();
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// An example of this package, beside the test binaries.
 fn example(name: &str) -> PathBuf {
     let test = std::env::current_exe().unwrap();
@@ -782,13 +790,14 @@ fn the_node_conf_is_written_privately_and_atomically_and_is_all_the_node_gets() 
     }
     let stale_inode = fs::metadata(&conf).unwrap().ino();
 
+    let password = throwaway_password();
     let mut launcher = sandbox.start(&[
         "-maxmempool=5",
         "-mempoolexpiry=10",
         "-persistmempool=0",
         "-seednode=a.example:8333",
         "-seednode=b.example",
-        "-torpassword=hunter2hunter2",
+        &format!("-torpassword={password}"),
         "-maxtipage=100",
         "-whitelistrelay=0",
     ]);
@@ -801,7 +810,7 @@ fn the_node_conf_is_written_privately_and_atomically_and_is_all_the_node_gets() 
     assert_eq!(
         read(&conf),
         format!(
-            "{CONF_HEADER}datadir={}\nnetwork=regtest\nrpc=1\nhealth_listen=127.0.0.1:0\nmempool_size_mb=5\nmempool_expiry=10\npersist_mempool=0\nno_discover=1\nlisten=0\nseed_node=a.example:8333\nseed_node=b.example\ntor_control_password=hunter2hunter2\nmax_tip_age=100\nnet_permission_relay=0\n",
+            "{CONF_HEADER}datadir={}\nnetwork=regtest\nrpc=1\nhealth_listen=127.0.0.1:0\nmempool_size_mb=5\nmempool_expiry=10\npersist_mempool=0\nno_discover=1\nlisten=0\nseed_node=a.example:8333\nseed_node=b.example\ntor_control_password={password}\nmax_tip_age=100\nnet_permission_relay=0\n",
             node_dir.display()
         )
     );
@@ -832,7 +841,7 @@ fn the_node_conf_is_written_privately_and_atomically_and_is_all_the_node_gets() 
         "rbitcoin/fake-node.started",
     ] {
         let text = read(&net.join(file));
-        assert!(!text.contains("hunter2"), "{file}: {text}");
+        assert!(!text.contains(&password), "{file}: {text}");
     }
     assert!(read(&net.join("debug.log")).contains("Command-line arg: torpassword=****"));
 }
@@ -854,12 +863,13 @@ fn a_value_the_conf_file_cannot_hold_and_a_refused_option_never_start_the_node()
     let log = read(&net.join("debug.log"));
     assert!(log.ends_with("Shutdown done\n"), "{log}");
     // The value is not shown, in the error or in the log's copy of it.
+    let password = throwaway_password();
     sandbox
-        .run(&["-torpassword=hunter2hunter2 "])
+        .run(&[&format!("-torpassword={password} ")])
         .failed_with(
             "Error: Cannot write the configuration of rbitcoin-node 0.10.3: the value of -torpassword for the key tor_control_password starts or ends with white space\n",
         );
-    assert!(!read(&net.join("debug.log")).contains("hunter2"));
+    assert!(!read(&net.join("debug.log")).contains(&password));
 
     // LA-041: a refused option ends the start before the node's version is even asked for.
     let fresh = Sandbox::new("refused-option");
