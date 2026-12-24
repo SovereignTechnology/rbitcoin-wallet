@@ -481,10 +481,9 @@ tests = ["conformance/oracles/node.py::socket_path_limit", "crates/rbw-launcher/
 finding = "A path of 107 bytes serves; from 108 on the node ends with status 1 and `configuration error: rpc start: rpc unix bind <path>: path must be shorter than SUN_LEN`. The launcher never gives it such a path: it moves the socket to a fresh directory of mode 0700 with a short name, and says so in the log."
 
 [probe.no-conformance-in-release]
-status = "partly"
+status = "answered"
 tests = ["tools/check-conformance-separation.py::check_binaries", "tools/check-conformance-separation.py::check_sources"]
-finding = "The gate looks for the markers in the product's binaries and its sources, and finds none."
-open = "the check is made on debug builds; one of the release binaries themselves is owed"
+finding = "The gate looks for the markers in the product's binaries and its sources, a lab in the binaries of a release build, and they find none."
 
 [probe.core-daemonwait]
 status = "answered"

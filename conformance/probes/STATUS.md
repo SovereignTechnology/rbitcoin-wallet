@@ -6,7 +6,7 @@ Every `probe:<name>` cited in `spec/`, and whether the probe run in `core-32.1/r
 our own programs a test of theirs, settles it.
 A requirement whose only verification is a probe marked *not run* is not yet verified.
 
-Cited: 164. Answered: 148. Partly: 8. Not run: 8.
+Cited: 164. Answered: 149. Partly: 7. Not run: 8.
 
 | Probe | Cited in | Status | Finding |
 |---|---|---|---|
@@ -99,7 +99,7 @@ Cited: 164. Answered: 148. Partly: 8. Not run: 8.
 | `locked-topup` | 03a | answered | While the wallet is locked a payment to a key near the end advances next_index and extends the range: the public derivations do not need the key. `getnewaddress` works too, and `keypoolrefill` is refused with -13. |
 | `max-conf-target` | 03b | answered | `Invalid conf_target, must be between 1 and 1008` (-8), from `estimatesmartfee`, `sendtoaddress` and `fundrawtransaction` alike, on a fresh node. |
 | `mixed-owner-batch` | 01 | answered | The items are worked on one after the other: a label that one sets is seen by the next and not by the one before. The entries are in the order of the items, an error in its place, and a version 2 notification has none. |
-| `no-conformance-in-release` | 07 | partly | The gate looks for the markers in the product's binaries and its sources, and finds none. **Still open:** the check is made on debug builds; one of the release binaries themselves is owed. |
+| `no-conformance-in-release` | 07 | answered | The gate looks for the markers in the product's binaries and its sources, a lab in the binaries of a release build, and they find none. |
 | `no-exec-outside-launcher` | 06, 07 | answered | Held by two rules in place of a trace: one source file of ours starts programs, the launcher's, and the kernel refuses `execve` and `execveat` to a wallet process, the edge, `rbw-chain` and `rbw-util`. |
 | `no-forward` | 03a, 09 | answered | With the wallet's own descriptors, keys and coins put through every call of WK-709 and WK-710, the node's API log holds none of those calls. |
 | `no-secret-on-argv` | 06, 07 | partly | Neither `-rpcpassword` nor the salt or hash of an `-rpcauth` is in the command line of the edge or the node, in a log, or in the node's conf; the edge has no argument at all. `-torpassword` is in the node's conf file, of mode 0600, and nowhere else. **Still open:** the credentials of sidecar mode, which is not built. |

@@ -1829,7 +1829,7 @@ environment value: list environment variable names only.
 | `control-channel-stdin` | start our launcher; for each child of ours `ls -l /proc/<pid>/fd`: 0 is a socket, 1 is `/dev/null` or closed, 2 is a pipe, and nothing else is there that the launcher had open | LA-209, `06` SE-016 |
 | `no-exec-outside-launcher` | which source file starts programs; `execve` and `execveat` under each confined process's filter | LA-120 |
 | `broker-fuzz` | fuzz the broker socket's message decoder | LA-121 |
-| `no-conformance-in-release` | `strings` and symbols of the release binary contain none of §8's markers; it accepts no conformance switch. Since step S14 the gate checks this on debug builds (`tools/check-conformance-separation.py`, with the dependency budgets of `tools/check-deps.sh`); a check of the release binaries themselves is still owed | LA-140 |
+| `no-conformance-in-release` | `strings` and symbols of the release binary contain none of §8's markers; it accepts no conformance switch. The gate checks this on debug builds (`tools/check-conformance-separation.py`, with the dependency budgets of `tools/check-deps.sh`), and every lab on the release builds that it makes (`conformance/harness/lab_gate.sh`) | LA-140 |
 
 ## Unverified
 
