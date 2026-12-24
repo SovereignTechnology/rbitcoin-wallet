@@ -10,19 +10,20 @@ use std::fs::{self, DirBuilder, File, Metadata};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use rustix::io::Errno;
 use zeroize::Zeroizing;
 
 use super::{
-    Rails, SIDECAR_FILE, SIDECAR_TEMPORARY, copies, create_private, missing, rail, real_file,
-    sidecar_home, sync_dir,
+    Rails, SIDECAR_FILE, SIDECAR_TEMPORARY, Sidecar, TURN_WAIT, copies, create_private, missing,
+    rail, real_file, sync_dir,
 };
 use crate::dir::{DATA_FILE, exists, filesystem_error, filesystem_error_of_two, is_not_found};
 use crate::error::{DatabaseError, DatabaseStatus, Rail};
-use crate::files::{FileId, Handed, PlainError, read_handed, read_plain};
-use crate::path::path_text;
-use crate::sqlite::JOURNAL_FILE;
+use crate::files::{FileId, Handed, PlainError, is_locked, read_handed, read_plain};
+use crate::path::{os_text, path_text};
+use crate::sqlite::{Database, JOURNAL_FILE, Settings};
 
 /// `catch (const std::exception& e)` (`core:src/wallet/wallet.cpp:517-521`). Core leaves the status unset.
 fn unexpected(text: &str) -> DatabaseError {
@@ -123,9 +124,9 @@ pub struct Restored {
     made: bool,
     /// The file that was copied.
     file: Option<FileId>,
-    /// The directory of the sidecar.
-    sidecar: Option<PathBuf>,
-    /// Whether that directory was there before. A confined wallet process is given it, made, and cannot remove it
+    /// The sidecar, once the restore had its turn. Without one nothing was made but the directory of the wallet.
+    sidecar: Option<Sidecar>,
+    /// Whether the sidecar's directory was there before. A confined wallet process is given it, made, and cannot remove it
     /// (`spec/06-security.md` §7); one the restore made goes with the rest.
     sidecar_was_there: bool,
     copies_dir: PathBuf,
@@ -137,11 +138,14 @@ pub struct Restored {
 /// Puts the backup in place as the wallet of the directory `dir` (`core:src/wallet/wallet.cpp:480-513`).
 ///
 /// Other than Core's, the file is its owner's alone whatever the backup's mode is, a copy that is not whole is removed, and a
-/// journal without a wallet is refused: SQLite would play it back on the file that was restored.
+/// journal without a wallet is refused: SQLite would play it back on the file that was restored. While another program is at
+/// the wallet, the restore is refused as an open is. It is refused too when the copies that are there of the wallet (WF-170)
+/// cannot be listed.
 pub fn restore_file<'a>(
     backup: impl Into<Backup<'a>>,
     dir: &Path,
     rails: &Rails,
+    settings: &Settings,
 ) -> Result<Restored, DatabaseError> {
     let backup = backup.into();
     let made = !check_backup(&backup, dir)?;
@@ -165,9 +169,9 @@ pub fn restore_file<'a>(
         sidecar_was_there: false,
         copies_dir: rails.copies_dir.clone(),
         wallet_name: rails.wallet_name.clone(),
-        copies: copies(&rails.copies_dir, &rails.wallet_name).unwrap_or_default(),
+        copies: Vec::new(),
     };
-    match restored.fill(backup, rails) {
+    match restored.fill(backup, rails, settings) {
         Ok(()) => Ok(restored),
         Err(error) => {
             // Core's `fs::remove` throws here. What is said is why there is no wallet.
@@ -208,22 +212,45 @@ fn make_dir(dir: &Path) -> Result<(), DatabaseError> {
 }
 
 impl Restored {
-    fn fill(&mut self, backup: Backup<'_>, rails: &Rails) -> Result<(), DatabaseError> {
-        // A sidecar of a wallet that was here before says nothing of this one: its records are audited, whatever they are.
-        let home = sidecar_home(&rails.state_dir, &real_file(&self.dir)?);
-        self.sidecar_was_there = fs::symlink_metadata(&home).is_ok();
-        self.sidecar = Some(home);
-        self.forget().map_err(|e| {
-            rail(
-                Rail::Sidecar,
-                filesystem_error("remove", &e, &rails.state_dir),
-            )
+    fn fill(
+        &mut self,
+        backup: Backup<'_>,
+        rails: &Rails,
+        settings: &Settings,
+    ) -> Result<(), DatabaseError> {
+        // `remove` deletes every copy that is not in this list, so there is no restore without one.
+        self.copies = copies(&self.copies_dir, &self.wallet_name).map_err(|e| {
+            let dir = path_text(&self.copies_dir);
+            let text = format!(
+                "The copies of the wallet in {dir} cannot be listed: {}",
+                os_text(&e)
+            );
+            rail(Rail::Copy, text)
         })?;
+        let sidecar = Sidecar::new(&self.dir, &real_file(&self.dir)?, rails);
+        self.sidecar_was_there = fs::symlink_metadata(&sidecar.home).is_ok();
         let file = self.dir.join(DATA_FILE);
         let path = backup.path;
         let copied = backup.read(|from, _| {
+            // Until the copy is whole nobody else opens it, or makes a wallet in it (WF-172).
+            let _turn = match sidecar.turn(Duration::ZERO) {
+                Ok(Some(turn)) => turn,
+                Ok(None) => {
+                    // The other is at work in the directory, whoever made it.
+                    self.made = false;
+                    return Ok(Err(Database::cannot_lock(settings)));
+                }
+                Err(error) => return Ok(Err(error)),
+            };
+            self.sidecar = Some(sidecar);
             let mut out = create_private(&file)?;
             self.file = Some(FileId::of(&out.metadata()?));
+            // A sidecar of a wallet that was here before says nothing of this one: its records are audited, whatever they
+            // are. Until the file is made, it can be the one of a wallet that came to be here just now.
+            if let Err(e) = self.forget() {
+                let text = filesystem_error("remove", &e, &rails.state_dir);
+                return Ok(Err(rail(Rail::Sidecar, text)));
+            }
             let mut buffer = Zeroizing::new(vec![0; 1 << 16]);
             loop {
                 let len = from.read(&mut buffer)?;
@@ -233,12 +260,13 @@ impl Restored {
                 out.write_all(buffer.get(..len).unwrap_or_default())?;
             }
             out.sync_all()?;
-            sync_dir(&self.dir)
+            sync_dir(&self.dir)?;
+            Ok(Ok(()))
         });
         // `fs::copy_file`, as libstdc++ has it. A source that is no regular file is `EINVAL` in the 32.1 release, as
         // `conformance/oracles/isolation.py` saw it restore from a directory (lab of 2026-12-07).
         let error = match copied {
-            Ok(()) => return Ok(()),
+            Ok(done) => return done,
             Err(PlainError::NotRegular) => Errno::INVAL.into(),
             Err(PlainError::OpenHere) => Errno::BUSY.into(),
             Err(PlainError::Io(error)) => error,
@@ -250,44 +278,65 @@ impl Restored {
         )))
     }
 
-    /// There is no sidecar of the path. Its directory stays, empty, if it was there: it may be one of the two a confined
-    /// wallet process is given (`spec/06-security.md` §7), which it can write in and cannot remove.
+    /// There is no sidecar of the path. Its directory stays, with the turn that is had on it.
     fn forget(&self) -> io::Result<()> {
-        let Some(home) = &self.sidecar else {
+        let Some(sidecar) = &self.sidecar else {
             return Ok(());
         };
         for file in [SIDECAR_FILE, SIDECAR_TEMPORARY] {
-            gone(fs::remove_file(home.join(file)))?;
+            gone(fs::remove_file(sidecar.home.join(file)))?;
         }
-        if self.sidecar_was_there {
-            Ok(())
-        } else {
-            gone(fs::remove_dir(home))
-        }
+        Ok(())
     }
 
     /// The wallet could not be loaded, and no connection has it (`core:src/wallet/wallet.cpp:523-533`): what was made goes, and so do
     /// the sidecar and the copy that the load made. All of it is tried; the error is the first one.
+    ///
+    /// All of it stays when a connection has the wallet after all, or when another program is at it for longer than a close
+    /// would wait (WF-172).
     pub fn remove(self) -> io::Result<()> {
+        let in_use = || io::Error::new(io::ErrorKind::ResourceBusy, "the wallet is in use");
+        let _turn = match &self.sidecar {
+            Some(sidecar) => {
+                let turn = sidecar.turn(TURN_WAIT).map_err(io::Error::other)?;
+                Some(turn.ok_or_else(in_use)?)
+            }
+            None => None,
+        };
+        let file = self.dir.join(DATA_FILE);
+        if matches!(is_locked(&file), Ok(true) | Err(PlainError::OpenHere)) {
+            return Err(in_use());
+        }
         let mut outcome = Ok(());
         let mut then = |done: io::Result<()>| {
             if outcome.is_ok() {
                 outcome = done;
             }
         };
-        let file = self.dir.join(DATA_FILE);
         if self.file.is_some() && FileId::at(&file).ok().flatten() == self.file {
             then(gone(fs::remove_file(&file)));
             then(gone(fs::remove_file(self.dir.join(JOURNAL_FILE))));
-        }
-        then(self.forget());
-        for copy in copies(&self.copies_dir, &self.wallet_name).unwrap_or_default() {
-            if !self.copies.contains(&copy) {
-                then(gone(fs::remove_file(&copy)));
+            then(self.forget());
+            match copies(&self.copies_dir, &self.wallet_name) {
+                Ok(found) => {
+                    for copy in found.iter().filter(|copy| !self.copies.contains(copy)) {
+                        then(gone(fs::remove_file(copy)));
+                    }
+                }
+                Err(error) => then(Err(error)),
             }
         }
         if self.made {
             then(gone(fs::remove_dir(&self.dir)));
+        }
+        if let Some(sidecar) = &self.sidecar
+            && !self.sidecar_was_there
+        {
+            then(match fs::remove_dir(&sidecar.home) {
+                // There is a sidecar of the wallet that stays.
+                Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(()),
+                removed => gone(removed),
+            });
         }
         outcome
     }

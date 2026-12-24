@@ -2,7 +2,8 @@
 //!
 //! 1. The filesystem rule (WF-174).
 //! 2. The header of `wallet.dat`, read without SQLite (WF-020, WF-024).
-//! 3. Whether another process has it locked, the journal rule (WF-171), and that there is no `wallet.dat-wal`.
+//! 3. Whether another process has it locked or is at it (WF-172), the journal rule (WF-171), and that there is no
+//!    `wallet.dat-wal`.
 //! 4. A copy, and the audit of the copy when the records are not the ones we left (WF-170).
 //! 5. The open marker (WF-172).
 //! 6. Core's open and verification ([`crate::sqlite`]), and what the file holds (WF-173).
@@ -13,16 +14,18 @@
 use std::convert::Infallible;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
+use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rbw_coreutil::{format_iso8601_date_time, hex_str, try_parse_hex};
 use rbw_keys::hash::sha256;
 use rusqlite::{Connection, OpenFlags};
-use rustix::fs::{Mode, OFlags};
+use rustix::fs::{FlockOperation, Mode, OFlags};
+use rustix::io::Errno;
 use zeroize::Zeroizing;
 
 use crate::dir::{DATA_FILE, DatabaseOptions, SQLITE_MAGIC, examine};
@@ -49,6 +52,9 @@ const WAL_FILE: &str = "wallet.dat-wal";
 pub const COPIES_DIR: &str = "rbw-wallet-copies";
 /// A sidecar is smaller than this (WF-172).
 const SIDECAR_LIMIT: u64 = 4096;
+/// How long a close waits for its turn (WF-172), and [`Restored::remove`]. The wallet of a close is locked until then, so
+/// an open elsewhere has the turn only until it has seen that.
+const TURN_WAIT: Duration = Duration::from_secs(10);
 
 /// What the rails are told about a wallet.
 #[derive(Debug, Clone)]
@@ -354,6 +360,18 @@ struct Sidecar {
 const SIDECAR_FILE: &str = "state";
 const SIDECAR_TEMPORARY: &str = "state.tmp";
 
+/// The turn of one open, close or restore ([`Sidecar::turn`]), which ends when this is dropped.
+struct Turn {
+    home: OwnedFd,
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        // A close alone would not end it while a child that is being started still has a copy of the descriptor.
+        let _ = rustix::fs::flock(&self.home, FlockOperation::Unlock);
+    }
+}
+
 /// The directory of a sidecar. Its name is the hash of the canonical path of `wallet.dat`.
 fn sidecar_home(state_dir: &Path, real: &Path) -> PathBuf {
     state_dir.join(hex_str(&path_hash(real)))
@@ -403,6 +421,58 @@ impl Sidecar {
         )
     }
 
+    fn make_home(&self) -> io::Result<()> {
+        if let Some(all) = self.home.parent() {
+            private_dir(all)?;
+        }
+        private_dir(&self.home)
+    }
+
+    /// The turn to open the wallet, to close it or to restore it, with all that is read and written of the sidecar for it
+    /// (WF-172). `None` when another process, or another thread, has it for longer than `wait`.
+    ///
+    /// SQLite's lock does not do for the sidecar, which is written before that lock is taken and after it is gone: of two
+    /// opens at once the one that lost would put back what it had found, and the marker of the other would be gone. A
+    /// restore has no such lock: a new wallet could be made in the file that it copies to.
+    ///
+    /// It is an `flock` of the sidecar's directory, which ends with the process. On a filesystem that has none every turn is
+    /// given: the wallet itself is SQLite's to guard.
+    fn turn(&self, wait: Duration) -> Result<Option<Turn>, DatabaseError> {
+        let end = Instant::now() + wait;
+        loop {
+            let turn = self.try_turn();
+            let again = match &turn {
+                Ok(turn) => turn.is_none(),
+                // `Restored::remove` took the directory away while it was made or opened.
+                Err(error) => matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::AlreadyExists
+                ),
+            };
+            if !again || Instant::now() >= end {
+                return turn.map_err(|e| self.failed(&e));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn try_turn(&self) -> io::Result<Option<Turn>> {
+        self.make_home()?;
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let home = File::from(rustix::fs::open(&self.home, flags, Mode::empty())?);
+        let lock = rustix::fs::flock(&home, FlockOperation::NonBlockingLockExclusive);
+        // A lock of a directory that is gone is no turn: the next one that asks would have one too.
+        let is_there = FileId::at(&self.home)? == Some(FileId::of(&home.metadata()?));
+        let is_ours = lock != Err(Errno::WOULDBLOCK) && is_there;
+        Ok(is_ours.then(|| Turn { home: home.into() }))
+    }
+
+    /// The turn of one that has the wallet open.
+    fn wait_for_turn(&self) -> Result<Turn, DatabaseError> {
+        self.turn(TURN_WAIT)?
+            .ok_or_else(|| self.failed(&Errno::TIMEDOUT.into()))
+    }
+
     /// Writes it through a temporary file, and waits until it is on the disk.
     fn write(&self, state: &State) -> Result<(), DatabaseError> {
         let text = state.text();
@@ -413,10 +483,7 @@ impl Sidecar {
             ));
         }
         let write = || -> io::Result<()> {
-            if let Some(all) = self.home.parent() {
-                private_dir(all)?;
-            }
-            private_dir(&self.home)?;
+            self.make_home()?;
             let temporary = self.home.join(SIDECAR_TEMPORARY);
             match fs::remove_file(&temporary) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
@@ -472,7 +539,10 @@ fn private_dir(dir: &Path) -> io::Result<()> {
         .recursive(true)
         .mode(0o700)
         .create(dir)?;
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    // Only when it is another one: a full ZFS dataset refuses every `chmod`, and `Restored::remove` must get its turn there.
+    if fs::metadata(dir)?.mode() & 0o7777 != 0o700 {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    }
     match dir.parent() {
         Some(parent) if new => sync_dir(parent),
         _ => Ok(()),
@@ -801,8 +871,9 @@ impl OpenWallet {
         self.state.records = None;
     }
 
-    /// After an `encryptwallet` (WF-178): [`Database::close_and_reopen`].
+    /// After an `encryptwallet` (WF-178): [`Database::close_and_reopen`]. No other process opens the wallet in between.
     pub fn close_and_reopen(&self) -> Result<(), DatabaseError> {
+        let _turn = self.sidecar.wait_for_turn()?;
         self.database.close_and_reopen()
     }
 
@@ -835,6 +906,8 @@ impl OpenWallet {
             }
             state.records = Some(hash_of(&database)?);
         }
+        // Until the marker is gone: another process can have the wallet from the moment the connection is closed.
+        let _turn = sidecar.wait_for_turn()?;
         database.close()?;
         if !missing(&journal) {
             if let (false, Some(before)) = (trusted, recovered) {
@@ -866,12 +939,17 @@ pub fn make_database(
     check_filesystem(path, rails.allow_network_fs)?;
     let file = path.join(DATA_FILE);
     // A file that is not one of ours and is not empty goes the way of an existing one, and fails there.
-    let existing = there || fs::symlink_metadata(&file).is_ok_and(|m| m.len() > 0 || !m.is_file());
+    let existing = there || is_taken(&file);
     if existing {
         open_existing(path, options, rails, settings, audit)
     } else {
         create(path, options, rails, settings)
     }
+}
+
+/// Whether there is something at `file` that no new wallet is made in: anything but an empty file.
+fn is_taken(file: &Path) -> bool {
+    fs::symlink_metadata(file).is_ok_and(|m| m.len() > 0 || !m.is_file())
 }
 
 /// The canonical path of `wallet.dat`, whose directory is there.
@@ -894,7 +972,10 @@ fn open_existing(
     let sidecar = Sidecar::new(path, &real, rails);
     // A wallet that another process has open and has written to has a journal, and it is the lock that the user is to
     // hear about (`core:test/functional/feature_filelock.py`). It also keeps us from a copy of a file that is being
-    // written to, and from the marker of its owner.
+    // written to, and from the marker of its owner. One that is still at the open has no lock yet, but the turn.
+    let Some(_turn) = sidecar.turn(Duration::ZERO)? else {
+        return Err(Database::cannot_lock(&settings));
+    };
     if matches!(is_locked(&file), Ok(true)) {
         return Err(Database::cannot_lock(&settings));
     }
@@ -993,6 +1074,19 @@ fn create(
     try_create_directories(path)?;
     let real = real_file(path)?;
     let sidecar = Sidecar::new(path, &real, rails);
+    let Some(_turn) = sidecar.turn(Duration::ZERO)? else {
+        return Err(Database::cannot_lock(&settings));
+    };
+    // The look for a wallet was before the turn: a restore can have put one there since.
+    if is_taken(&real) {
+        return Err(DatabaseError::core(
+            DatabaseStatus::FailedAlreadyExists,
+            format!(
+                "Failed to create database path '{}'. Database already exists.",
+                path_text(path)
+            ),
+        ));
+    }
     let before = sidecar.read();
     let marker = Marker::of_this_process(&real)?;
     if check_journal(path, None, &marker, rails, &settings)? == Journal::Recover {

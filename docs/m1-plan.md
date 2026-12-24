@@ -261,7 +261,8 @@ written with `Database::backup`. Nothing of it can ask the node or stop what the
 2. `restorewallet` says what is wrong with the name, or that the wallet is loading, before it copies (WF-007). Core copies
    first and takes the copy away. The order of the texts is the same.
 3. The restored file is its owner's alone (0600), where Core's has the mode of the backup. A copy that is not whole is
-   removed. A `wallet.dat-journal` without a `wallet.dat` is refused (WF-171), whatever `-rbwforcejournal` says.
+   removed. A `wallet.dat-journal` without a `wallet.dat` is refused (WF-171), whatever `-rbwforcejournal` says. So is a
+   restore when the copies that are kept of that wallet cannot be listed (WF-007).
 4. An exception in Core's `RestoreWallet` leaves the status unset; its code here is -4. An error while something is removed
    is logged, and the caller gets the reason there is no wallet. Core throws it.
 5. The name of a loaded wallet whose file is gone is -35 before anything is made. A name that is not UTF-8 is refused, as for

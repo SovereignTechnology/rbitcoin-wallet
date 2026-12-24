@@ -81,6 +81,11 @@ impl Wallet {
         }))
     }
 
+    /// What `restorewallet` does before the load.
+    fn restore(&self, backup: &Path) -> Result<Restored, DatabaseError> {
+        restore_file(backup, &self.dir(), &self.rails, &settings(&self.lines))
+    }
+
     /// The open is refused by this rule, and the directory and the sidecar are as they were before.
     #[track_caller]
     fn refused(&self, rule: Rail) -> DatabaseError {
@@ -950,7 +955,7 @@ fn a_backup_is_put_in_place() {
     fs::set_permissions(&backup, fs::Permissions::from_mode(0o644)).expect("chmod");
     let bytes = fs::read(&backup).expect("read");
     assert!(!check_restore(&backup, &wallet.dir()).expect("fine"));
-    let restored = restore_file(&backup, &wallet.dir(), &wallet.rails).expect("restored");
+    let restored = wallet.restore(&backup).expect("restored");
     assert_eq!(fs::read(wallet.file()).expect("read"), bytes);
     assert_eq!((mode(&wallet.file()), mode(&wallet.dir())), (0o600, 0o700));
     let open = wallet.audited().expect("open");
@@ -961,7 +966,7 @@ fn a_backup_is_put_in_place() {
     assert!(wallet.file().exists());
 
     // There is a wallet now (`core:test/functional/wallet_backup.py:112-119`).
-    let error = restore_file(&backup, &wallet.dir(), &wallet.rails).expect_err("taken");
+    let error = wallet.restore(&backup).expect_err("taken");
     assert_eq!(
         (error.status, error.text),
         (
@@ -979,7 +984,7 @@ fn a_backup_is_put_in_place() {
     let extra = wallet.dir().join("not_a_wallet.txt");
     fs::write(&extra, b"").expect("write");
     assert!(check_restore(&backup, &wallet.dir()).expect("fine"));
-    let restored = restore_file(&backup, &wallet.dir(), &wallet.rails).expect("restored");
+    let restored = wallet.restore(&backup).expect("restored");
     assert!(wallet.sidecar().read().is_none());
     let open = wallet.audited().expect("open");
     assert_eq!(wallet.copies().len(), 2);
@@ -994,7 +999,7 @@ fn a_backup_is_put_in_place() {
 fn what_is_restored_is_taken_away() {
     let (backup, wallet) = to_restore();
     let none = wallet.snapshot();
-    let restored = restore_file(&backup, &wallet.dir(), &wallet.rails).expect("restored");
+    let restored = wallet.restore(&backup).expect("restored");
     let open = wallet.audited().expect("open");
     open.close().expect("close");
     restored.remove().expect("removed");
@@ -1003,7 +1008,7 @@ fn what_is_restored_is_taken_away() {
     assert!(wallet.copies().is_empty());
 
     // Also what an open left that did not come to its end.
-    let restored = restore_file(&backup, &wallet.dir(), &wallet.rails).expect("restored");
+    let restored = wallet.restore(&backup).expect("restored");
     let open = wallet.audited().expect("open");
     wallet.write(&open);
     drop(open);
@@ -1018,19 +1023,76 @@ fn what_is_restored_is_taken_away() {
     private_dir(&wallet.rails.copies_dir).expect("mkdir");
     let before = wallet.rails.copies_dir.join("w-20260101T000000Z.sqlite");
     fs::write(&before, b"").expect("write");
-    let restored = restore_file(&backup, &wallet.dir(), &wallet.rails).expect("restored");
+    let restored = wallet.restore(&backup).expect("restored");
     wallet.audited().expect("open").close().expect("close");
     restored.remove().expect("removed");
     assert_eq!(wallet.copies(), [before]);
     assert_eq!(wallet.snapshot(), [(extra, Some(b"else".to_vec()))]);
 
     // A file that is not the one that was made is not removed.
-    let restored = restore_file(&backup, &wallet.dir(), &wallet.rails).expect("restored");
+    let restored = wallet.restore(&backup).expect("restored");
     let other = wallet.dir().join("other");
     fs::write(&other, b"another's").expect("write");
     fs::rename(&other, wallet.file()).expect("rename");
     restored.remove().expect("removed");
     assert_eq!(fs::read(wallet.file()).expect("read"), b"another's");
+}
+
+/// Which copies were there before the restore cannot be told: it is refused. Should the wallet not load, all of them would be
+/// taken for copies that its load made, and be deleted.
+#[test]
+fn a_restore_that_cannot_list_the_copies() {
+    let (backup, wallet) = to_restore();
+    let dir = &wallet.rails.copies_dir;
+    private_dir(dir).expect("mkdir");
+    let before = dir.join("w-20260101T000000Z.sqlite");
+    fs::write(&before, b"").expect("write");
+    // A file is in the place of the directory, for as long as the restore takes.
+    let aside = wallet.home.path().join("aside");
+    fs::rename(dir, &aside).expect("rename");
+    fs::write(dir, b"").expect("write");
+    let restored = wallet.restore(&backup);
+    // Core's error for a directory that cannot be made comes before ours.
+    let under_a_file = backup.join("w");
+    let settings = settings(&wallet.lines);
+    let error = restore_file(&backup, &under_a_file, &wallet.rails, &settings).expect_err("a file");
+    assert!(
+        error
+            .text
+            .contains("cannot create directories: Not a directory"),
+        "{error}"
+    );
+    fs::remove_file(dir).expect("remove");
+    fs::rename(&aside, dir).expect("rename");
+
+    let restored = restored.map(|restored| restored.remove().expect("removed"));
+    assert_eq!(wallet.copies(), [before.as_path()]);
+    let error = restored.expect_err("refused");
+    assert_eq!(error.rail, Some(Rail::Copy));
+    assert_eq!(
+        error.text,
+        format!(
+            "The copies of the wallet in {} cannot be listed: Not a directory",
+            path_text(dir)
+        )
+    );
+    assert!(!wallet.dir().exists());
+    let restored = wallet.restore(&backup).expect("restored");
+    restored.remove().expect("removed");
+    assert_eq!(wallet.copies(), [before.as_path()]);
+}
+
+/// The copy that a failed load kept holds the keys of the backup. When it cannot be looked for, the caller hears of it.
+#[test]
+fn a_clean_up_that_cannot_list_the_copies() {
+    let (backup, wallet) = to_restore();
+    let restored = wallet.restore(&backup).expect("restored");
+    // A file is in the place of the directory.
+    fs::write(&wallet.rails.copies_dir, b"").expect("write");
+    let error = restored.remove().expect_err("the copies are not listed");
+    assert_eq!(error.kind(), io::ErrorKind::NotADirectory);
+    // The rest of the restore is gone all the same.
+    assert!(!wallet.dir().exists());
 }
 
 /// A hostile file is refused before SQLite has it.
@@ -1042,7 +1104,7 @@ fn a_hostile_backup_is_not_opened() {
         conn.execute_batch("CREATE VIEW v AS SELECT 1")
             .expect("sql");
     }
-    let restored = restore_file(&backup, &wallet.dir(), &wallet.rails).expect("restored");
+    let restored = wallet.restore(&backup).expect("restored");
     wallet.refused(Rail::Hostile);
     restored.remove().expect("removed");
     assert!(!wallet.dir().exists());
@@ -1054,7 +1116,7 @@ fn a_hostile_backup_is_not_opened() {
     fs::create_dir(wallet.dir()).expect("mkdir");
     let journal = wallet.dir().join(JOURNAL_FILE);
     fs::write(&journal, b"old").expect("write");
-    let error = restore_file(&backup, &wallet.dir(), &wallet.rails).expect_err("a journal");
+    let error = wallet.restore(&backup).expect_err("a journal");
     assert_eq!(error.rail, Some(Rail::Journal));
     assert_eq!(wallet.snapshot(), [(journal, Some(b"old".to_vec()))]);
 }
@@ -1066,7 +1128,8 @@ fn what_cannot_be_restored() {
     let dir = wallet.dir();
     let home = wallet.home.path();
     let failed = |backup: &Path, dir: &Path| {
-        let error = restore_file(backup, dir, &wallet.rails).expect_err("refused");
+        let settings = settings(&wallet.lines);
+        let error = restore_file(backup, dir, &wallet.rails, &settings).expect_err("refused");
         (error.status, error.text)
     };
     let unexpected = |text: String| {
@@ -1136,6 +1199,204 @@ fn what_cannot_be_restored() {
     );
     assert!(!none.exists());
     assert!(fs::symlink_metadata(wallet.file()).is_ok());
+}
+
+/// Another program makes the wallet or opens it (WF-172): the restore hears that it is locked, and all of the other's
+/// stays, with the marker it has written.
+#[test]
+fn a_restore_in_the_turn_of_another() {
+    let (backup, wallet) = to_restore();
+    fs::create_dir(wallet.dir()).expect("mkdir");
+    let sidecar = wallet.sidecar();
+    let turn = sidecar.turn(Duration::ZERO).expect("turn").expect("free");
+    let state = State {
+        version: "0.0.1".to_owned(),
+        records: None,
+        open: Some(Marker::of_this_process(&wallet.file()).expect("this process")),
+    };
+    sidecar.write(&state).expect("write");
+    let before = wallet.snapshot();
+    let locked = Database::cannot_lock(&settings(&wallet.lines));
+    assert_eq!(wallet.restore(&backup).expect_err("refused"), locked);
+    assert_eq!(wallet.snapshot(), before);
+    drop(turn);
+    wallet.restore(&backup).expect("restored");
+    assert_eq!(sidecar.read(), None);
+
+    // A directory the restore has made is the other's too by then.
+    let (backup, wallet) = to_restore();
+    let turn = wallet.sidecar().turn(Duration::ZERO).expect("turn");
+    assert!(turn.is_some());
+    assert_eq!(wallet.restore(&backup).expect_err("refused"), locked);
+    assert!(wallet.dir().exists());
+    assert!(wallet.snapshot().is_empty());
+}
+
+/// The turn of a restore lasts until its copy is whole: nobody who has one finds a part of it.
+#[test]
+fn the_turn_of_a_restore() {
+    const LEN: u64 = 32 << 20;
+    let wallet = Wallet::none();
+    let backup = wallet.home.path().join("backup.bak");
+    let long = File::create(&backup).expect("create");
+    long.set_len(LEN).expect("a length");
+    let (file, sidecar) = (wallet.file(), wallet.sidecar());
+    drop(sidecar.turn(Duration::ZERO).expect("turn"));
+    let found = std::thread::spawn(move || {
+        let end = Instant::now() + TURN_WAIT;
+        while !file.exists() && Instant::now() < end {
+            std::thread::yield_now();
+        }
+        let _turn = sidecar.turn(6 * TURN_WAIT).expect("turn").expect("in time");
+        fs::metadata(&file).expect("stat").len()
+    });
+    wallet.restore(&backup).expect("restored");
+    assert_eq!(found.join().expect("found"), LEN);
+}
+
+/// A file came to be there after the restore had looked for one: what the sidecar says is of that one.
+#[test]
+fn a_restore_that_comes_second() {
+    let wallet = Wallet::new();
+    let backup = wallet.home.path().join("backup.bak");
+    fs::rename(wallet.file(), &backup).expect("rename");
+    // A look does not see a link that leads nowhere, and no file is made in its place.
+    symlink("nowhere", wallet.file()).expect("symlink");
+    let before = wallet.snapshot();
+    let error = wallet.restore(&backup).expect_err("refused");
+    assert!(
+        error.text.contains("cannot copy file: File exists"),
+        "{error}"
+    );
+    assert_eq!(wallet.snapshot(), before);
+}
+
+/// A restore put its copy there after the look for a wallet and before the turn to make one: no wallet is made in it.
+#[test]
+fn a_creation_that_comes_second() {
+    let wallet = Wallet::new();
+    let before = wallet.snapshot();
+    let options = DatabaseOptions::default();
+    let error = create(
+        &wallet.dir(),
+        &options,
+        &wallet.rails,
+        settings(&wallet.lines),
+    )
+    .expect_err("taken");
+    assert_eq!(
+        error,
+        DatabaseError::core(
+            DatabaseStatus::FailedAlreadyExists,
+            format!(
+                "Failed to create database path '{}'. Database already exists.",
+                path_text(&wallet.dir())
+            )
+        )
+    );
+    assert_eq!(wallet.snapshot(), before);
+}
+
+/// The load of what was restored is refused when another connection has it by then: it is that one's, and stays.
+#[test]
+fn a_restored_wallet_that_is_open() {
+    let (backup, wallet) = to_restore();
+    let restored = wallet.restore(&backup).expect("restored");
+    let open = wallet.audited().expect("open");
+    wallet.write(&open);
+    let (state, copies) = (wallet.state(), wallet.copies());
+    let error = restored.remove().expect_err("open");
+    assert_eq!(error.kind(), io::ErrorKind::ResourceBusy);
+    assert_eq!((wallet.state(), wallet.copies()), (state, copies));
+    assert!(!missing(&wallet.dir().join(JOURNAL_FILE)));
+    open.close().expect("close");
+    wallet.audited().expect("open").close().expect("close");
+}
+
+/// Another program has the turn when what was restored is to go: it is waited for, since it may only be about to hear
+/// that it came second.
+#[test]
+fn the_turn_to_take_a_restore_away() {
+    let (backup, wallet) = to_restore();
+    let restored = wallet.restore(&backup).expect("restored");
+    let turn = wallet.sidecar().turn(Duration::ZERO).expect("turn");
+    assert!(turn.is_some());
+    let before = wallet.snapshot();
+    let at_work = std::thread::spawn(move || restored.remove());
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(wallet.snapshot(), before);
+    assert!(!at_work.is_finished());
+    drop(turn);
+    at_work.join().expect("at work").expect("removed");
+    assert!(!wallet.dir().exists());
+    assert!(!wallet.sidecar().home.exists());
+}
+
+/// A restore that is taken away removes the directory of the sidecar while others wait for their turn: a lock of a
+/// directory that is gone is no turn.
+#[test]
+fn a_turn_waited_for_while_the_directory_goes() {
+    let wallet = Wallet::none();
+    let sidecar = wallet.sidecar();
+    let first = sidecar.turn(Duration::ZERO).expect("turn");
+    let waiting = {
+        let sidecar = sidecar.clone();
+        std::thread::spawn(move || sidecar.turn(TURN_WAIT).expect("turn").expect("in time"))
+    };
+    std::thread::sleep(Duration::from_millis(300));
+    fs::remove_dir(&sidecar.home).expect("remove");
+    drop(first);
+    let second = waiting.join().expect("waited");
+    let is_free = || sidecar.turn(Duration::ZERO).expect("turn").is_some();
+    assert!(!is_free());
+    drop(second);
+    assert!(is_free());
+}
+
+/// A turn changes nothing of directories that are as they should be. A full ZFS dataset refuses a `chmod` to the mode that is
+/// there too, and a restore that found no room needs its turn to take away what it has copied.
+#[test]
+fn a_turn_changes_nothing_of_the_directories() {
+    let wallet = Wallet::new();
+    let sidecar = wallet.sidecar();
+    let dirs = [&wallet.rails.state_dir, &sidecar.home];
+    let changed = || {
+        dirs.map(|dir| {
+            let metadata = fs::metadata(dir).expect("stat");
+            (metadata.ctime(), metadata.ctime_nsec())
+        })
+    };
+    let before = changed();
+    // Longer than a tick of the clock that these times are taken from.
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(sidecar.turn(Duration::ZERO).expect("turn").is_some());
+    assert_eq!(changed(), before);
+
+    // Those that others can enter are closed to them.
+    for dir in dirs {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    assert!(sidecar.turn(Duration::ZERO).expect("turn").is_some());
+    assert_eq!(dirs.map(|dir| mode(dir)), [0o700; 2]);
+}
+
+/// A child that is being started has a copy of every descriptor until it runs its program. The turn ends for the copy too, and
+/// the end of the copy is not the end of the turn that comes next.
+#[test]
+fn a_turn_ends_for_a_child_too() {
+    let wallet = Wallet::none();
+    let sidecar = wallet.sidecar();
+    let turn = || sidecar.turn(Duration::ZERO).expect("turn");
+    let first = turn().expect("free");
+    let of_the_child = first.home.try_clone().expect("a copy");
+    assert!(turn().is_none());
+    drop(first);
+    let second = turn();
+    assert!(second.is_some(), "the first one has ended");
+    drop(of_the_child);
+    assert!(turn().is_none(), "the second one has not");
+    drop(second);
+    assert!(turn().is_some());
 }
 
 #[test]

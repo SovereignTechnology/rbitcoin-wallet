@@ -1,6 +1,8 @@
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
 use rbw_keys::hash::{hash256, sha256};
+use rustix::fs::{MemfdFlags, memfd_create};
 
 use super::*;
 use crate::error::Rail;
@@ -302,6 +304,20 @@ fn a_creation_that_fails_removes_its_own_files() {
         .map(|e| e.expect("entry").file_name())
         .collect();
     assert_eq!(left, ["mine"]);
+}
+
+/// A dump file that is said to be longer than memory can be is refused.
+#[test]
+fn a_dump_file_too_large_to_hold() {
+    let dir = TempDir::new("large");
+    let file = File::from(memfd_create("dump", MemfdFlags::CLOEXEC).expect("a file"));
+    file.set_len(i64::MAX as u64).expect("a length");
+    let path = format!("/proc/self/fd/{}", file.as_raw_fd());
+    assert_eq!(
+        create(&dir, &path, "x").expect_err("too large").text(),
+        format!("Dump file {path} is too large to be read into memory.")
+    );
+    assert!(!dir.path().join("x").exists());
 }
 
 /// A dump file that is an open wallet is not opened; a directory or a pipe reads as nothing.
