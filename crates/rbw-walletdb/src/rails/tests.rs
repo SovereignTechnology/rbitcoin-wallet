@@ -827,6 +827,18 @@ fn reopening_and_distrust() {
     assert_eq!(wallet.state().records, None);
 }
 
+/// A reopening while there is no turn, as none is had on a link.
+fn reopen_without_a_turn(wallet: &Wallet, open: &OpenWallet) -> DatabaseError {
+    let home = wallet.sidecar().home;
+    let aside = home.with_extension("aside");
+    fs::rename(&home, &aside).expect("rename");
+    symlink(&aside, &home).expect("symlink");
+    let error = open.close_and_reopen().expect_err("no turn");
+    fs::remove_file(&home).expect("remove");
+    fs::rename(&aside, &home).expect("rename");
+    error
+}
+
 /// WF-178 without a turn: the wallet is closed all the same, since its journal can hold plain keys, and is not opened again.
 #[test]
 fn reopening_without_a_turn() {
@@ -835,15 +847,29 @@ fn reopening_without_a_turn() {
     wallet.write(&open);
     let journal = wallet.dir().join(JOURNAL_FILE);
     assert!(!missing(&journal));
-    // No turn is had on a link.
-    let home = wallet.sidecar().home;
-    let aside = home.with_extension("aside");
-    fs::rename(&home, &aside).expect("rename");
-    symlink(&aside, &home).expect("symlink");
-    let error = open.close_and_reopen().expect_err("no turn");
+    let error = reopen_without_a_turn(&wallet, &open);
     assert_eq!(error.rail, Some(Rail::Sidecar), "{error}");
     assert!(missing(&journal));
     assert!(!open.database().is_open());
+}
+
+/// A wallet that was not opened again can be another program's by now: a close leaves its sidecar alone.
+#[test]
+fn a_close_of_a_wallet_that_is_no_longer_open() {
+    for trusted in [true, false] {
+        let wallet = Wallet::new();
+        let mut open = wallet.audited().expect("open");
+        if !trusted {
+            open.distrust();
+        }
+        reopen_without_a_turn(&wallet, &open);
+        let other = wallet.audited().expect("open");
+        let state = wallet.state();
+        assert!(state.open.is_some());
+        open.close().expect_err("not open");
+        assert_eq!(wallet.state(), state, "trusted: {trusted}");
+        other.close().expect("close");
+    }
 }
 
 #[test]
@@ -1374,6 +1400,15 @@ fn an_import_that_another_program_has() {
     fs::rename(&another, wallet.file()).expect("rename");
     let before = wallet.snapshot();
     made.remove().expect("nothing to remove");
+    assert_eq!(wallet.snapshot(), before);
+
+    // Which file was made is not known.
+    let sidecar = wallet.sidecar();
+    let unknown = Made {
+        sidecar,
+        file: None,
+    };
+    unknown.remove().expect_err("not known");
     assert_eq!(wallet.snapshot(), before);
 }
 

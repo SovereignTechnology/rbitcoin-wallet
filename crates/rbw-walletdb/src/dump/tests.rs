@@ -306,6 +306,33 @@ fn a_creation_that_fails_removes_its_own_files() {
     assert_eq!(left, ["mine"]);
 }
 
+/// The wallet of an import that failed stays when another program has it by then, and the log says so. A directory that
+/// stays because the user has files in it is no news.
+#[test]
+fn what_a_failed_import_leaves_behind() {
+    let dir = TempDir::new("behind");
+    let path = wallet(&dir);
+    let file = path.join("wallet.dat");
+    let lines = Lines::default();
+    let open_wallet = open(&dir, &path);
+    let made = open_wallet.made();
+    take_away(&made, &lines.log());
+    assert!(file.exists());
+    assert_eq!(
+        lines.take(),
+        [format!(
+            "What a failed import made in {} cannot be removed: the wallet is in use",
+            text(&path)
+        )]
+    );
+    open_wallet.close().expect("close");
+    fs::write(path.join("mine"), b"x").expect("write");
+    take_away(&made, &lines.log());
+    assert!(!file.exists());
+    assert!(path.join("mine").exists());
+    assert_eq!(lines.take(), [""; 0]);
+}
+
 /// A dump file that is said to be longer than memory can be is refused.
 #[test]
 fn a_dump_file_too_large_to_hold() {

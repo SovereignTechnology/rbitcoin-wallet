@@ -19,8 +19,9 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::dir::DatabaseOptions;
 use crate::files::{PlainError, read_plain};
+use crate::log::Log;
 use crate::path::path_text;
-use crate::rails::{Rails, make_database};
+use crate::rails::{Made, Rails, make_database};
 use crate::sqlite::{Batch, BatchError, Database, ScanError, Settings};
 
 /// `DUMP_MAGIC` (`core:src/wallet/dump.cpp:21`).
@@ -311,6 +312,7 @@ pub fn create_from_dump(
         require_create: true,
         ..DatabaseOptions::default()
     };
+    let log = settings.log.clone();
     let mut wallet =
         make_database(wallet_path, &options, rails, settings, None).map_err(|e| error(e.text))?;
     wallet.distrust();
@@ -321,9 +323,14 @@ pub fn create_from_dump(
         result = closed;
     }
     if result.is_err() {
-        let _ = made.remove();
+        take_away(&made, &log);
     }
     result
+}
+
+/// The wallet of an import that failed goes.
+fn take_away(made: &Made, _log: &Log) {
+    let _ = made.remove();
 }
 
 fn fill(database: &Database, text: &mut Text<'_>, mut hasher: HashWriter) -> Result<(), DumpError> {
