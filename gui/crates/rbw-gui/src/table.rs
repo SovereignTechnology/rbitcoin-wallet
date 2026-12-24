@@ -20,13 +20,10 @@ use iced::{
 };
 use rbw_gui_core::select::Pick;
 
+use crate::bar::{BAR, Bar, Press};
 use crate::look::{area, fill, icon, line_height, middle, outline};
 use crate::words::{Elide, Line, Style, Words};
 
-/// How thick a scroll bar is.
-const BAR: f32 = 12.0;
-/// The shortest a scroll bar's handle gets.
-const HANDLE: f32 = 24.0;
 /// The narrowest a column gets.
 const NARROWEST: f32 = 24.0;
 /// The space between a column's edge and its text.
@@ -218,29 +215,14 @@ impl Frame {
         })
     }
 
-    /// The length and the offset of a scroll bar's handle: how much of all is in view, and where in it.
-    fn handle(length: f32, view: f32, all: f32, at: f32) -> (f32, f32) {
-        let handle = (length * view / all.max(view)).clamp(HANDLE.min(length), length);
-        let last = all - view;
-        (
-            handle,
-            if last > 0.0 {
-                (length - handle) * (at / last).clamp(0.0, 1.0)
-            } else {
-                0.0
-            },
-        )
+    fn rows_bar(&self, top: usize) -> Option<Bar> {
+        let whole = self.whole() as f32;
+        Bar::new(self.body.height, whole, self.rows as f32, top as f32)
     }
 
-    fn rows_handle(&self, top: usize) -> Option<(f32, f32)> {
-        let (whole, rows) = (self.whole() as f32, self.rows as f32);
-        (self.rows > self.whole()).then(|| Frame::handle(self.body.height, whole, rows, top as f32))
-    }
-
-    fn columns_handle(&self, left: f32) -> Option<(f32, f32)> {
-        let total = self.total();
-        (total > self.body.width)
-            .then(|| Frame::handle(self.body.width, self.body.width, total, left))
+    fn columns_bar(&self, left: f32) -> Option<Bar> {
+        let width = self.body.width;
+        Bar::new(width, width, self.total(), left)
     }
 
     fn hit(&self, at: Point, top: usize, left: f32) -> Hit {
@@ -774,19 +756,13 @@ where
             }
         });
 
-        let (track, handle) = (
-            palette.background.weakest.color,
-            palette.background.strong.color,
-        );
-        if let Some((length, from)) = frame.rows_handle(state.top) {
-            let (x, y) = (frame.body.width, frame.head);
-            fill(renderer, at(x, y, BAR, frame.body.height), track);
-            fill(renderer, at(x + 2.0, y + from, BAR - 4.0, length), handle);
+        if let Some(bar) = frame.rows_bar(state.top) {
+            let track = at(frame.body.width, frame.head, BAR, frame.body.height);
+            bar.draw(renderer, theme, track);
         }
-        if let Some((length, from)) = frame.columns_handle(state.left) {
+        if let Some(bar) = frame.columns_bar(state.left) {
             let y = frame.head + frame.body.height;
-            fill(renderer, at(0.0, y, frame.body.width, BAR), track);
-            fill(renderer, at(from, y + 2.0, length, BAR - 4.0), handle);
+            bar.draw(renderer, theme, at(0.0, y, frame.body.width, BAR));
         }
         outline(renderer, bounds, line);
     }
@@ -849,36 +825,34 @@ impl<Message> Table<'_, Message> {
             }
             (mouse::Button::Left, Hit::Below) => shell.publish(act(Act::Clear)),
             (mouse::Button::Left, Hit::RowsBar) => {
-                if let Some((length, start)) = state.frame.rows_handle(state.top) {
-                    let y = at.y - state.frame.head;
-                    if (start..start + length).contains(&y) {
-                        state.drag = Some(Drag::Rows(y - start));
-                    } else {
-                        let page = state.frame.whole().max(1);
-                        let top = if y < start {
-                            state.top.saturating_sub(page)
-                        } else {
-                            state.top.saturating_add(page)
-                        };
-                        if state.scroll_to(top) {
-                            shell.invalidate_layout();
-                        }
+                let page = state.frame.whole().max(1);
+                let bar = state.frame.rows_bar(state.top);
+                let top = match bar.map(|bar| bar.press(at.y - state.frame.head)) {
+                    Some(Press::Take(taken)) => {
+                        state.drag = Some(Drag::Rows(taken));
+                        return;
                     }
+                    Some(Press::Back) => state.top.saturating_sub(page),
+                    Some(Press::On) => state.top.saturating_add(page),
+                    None => return,
+                };
+                if state.scroll_to(top) {
+                    shell.invalidate_layout();
                 }
             }
             (mouse::Button::Left, Hit::ColumnsBar) => {
-                if let Some((length, start)) = state.frame.columns_handle(state.left) {
-                    if (start..start + length).contains(&at.x) {
-                        state.drag = Some(Drag::Columns(at.x - start));
-                    } else {
-                        let page = state.frame.body.width;
-                        state.slide_to(if at.x < start {
-                            state.left - page
-                        } else {
-                            state.left + page
-                        });
+                let page = state.frame.body.width;
+                let bar = state.frame.columns_bar(state.left);
+                let left = match bar.map(|bar| bar.press(at.x)) {
+                    Some(Press::Take(taken)) => {
+                        state.drag = Some(Drag::Columns(taken));
+                        return;
                     }
-                }
+                    Some(Press::Back) => state.left - page,
+                    Some(Press::On) => state.left + page,
+                    None => return,
+                };
+                state.slide_to(left);
             }
             _ => {}
         }
@@ -899,22 +873,20 @@ impl<Message> Table<'_, Message> {
                 )));
             }
             Drag::Rows(taken) => {
-                let Some((length, _)) = state.frame.rows_handle(state.top) else {
+                let Some(bar) = state.frame.rows_bar(state.top) else {
                     return;
                 };
-                let room = (state.frame.body.height - length).max(1.0);
-                let part = ((at.y - state.frame.head - taken) / room).clamp(0.0, 1.0);
-                if state.scroll_to((part * state.frame.last_top() as f32).round() as usize) {
+                let top = bar.drag(taken, at.y - state.frame.head);
+                if state.scroll_to(top.round() as usize) {
                     shell.invalidate_layout();
                     shell.request_redraw();
                 }
             }
             Drag::Columns(taken) => {
-                let Some((length, _)) = state.frame.columns_handle(state.left) else {
+                let Some(bar) = state.frame.columns_bar(state.left) else {
                     return;
                 };
-                let room = (state.frame.body.width - length).max(1.0);
-                if state.slide_to((at.x - taken) / room * state.frame.last_left()) {
+                if state.slide_to(bar.drag(taken, at.x)) {
                     shell.request_redraw();
                 }
             }
@@ -1368,18 +1340,10 @@ mod tests {
     }
 
     #[test]
-    fn a_handle_shows_how_much_is_in_view_and_where() {
-        assert_eq!(Frame::handle(200.0, 10.0, 20.0, 0.0), (100.0, 0.0));
-        assert_eq!(Frame::handle(200.0, 10.0, 20.0, 10.0), (100.0, 100.0));
-        assert_eq!(Frame::handle(200.0, 10.0, 20.0, 5.0), (100.0, 50.0));
-        // It never gets too short to take, nor longer than its bar.
-        assert_eq!(
-            Frame::handle(200.0, 10.0, 100_000.0, 99_990.0),
-            (24.0, 176.0)
-        );
-        assert_eq!(Frame::handle(10.0, 1.0, 100_000.0, 0.0), (10.0, 0.0));
-        assert_eq!(frame(10, &[100.0]).rows_handle(0), None);
-        assert_eq!(frame(100, &[100.0]).columns_handle(0.0), None);
-        assert!(frame(100, &[400.0]).columns_handle(0.0).is_some());
+    fn there_is_a_bar_where_not_all_is_in_view() {
+        assert_eq!(frame(10, &[100.0]).rows_bar(0), None);
+        assert!(frame(11, &[100.0]).rows_bar(0).is_some());
+        assert_eq!(frame(100, &[100.0]).columns_bar(0.0), None);
+        assert!(frame(100, &[400.0]).columns_bar(0.0).is_some());
     }
 }

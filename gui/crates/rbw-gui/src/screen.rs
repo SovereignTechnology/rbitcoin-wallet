@@ -9,6 +9,7 @@ use iced::advanced::renderer::{Headless, Style};
 use iced::advanced::widget::operation::{Focusable, Operation};
 use iced::advanced::{Clipboard, InputMethod, clipboard, mouse, widget};
 use iced::event::Status;
+use iced::keyboard::key::Named;
 use iced::{Color, Element, Event, Font, Pixels, Point, Rectangle, Size, Theme, keyboard, window};
 use iced_test::runtime::user_interface::{Cache, UserInterface};
 
@@ -227,10 +228,16 @@ impl<State, Message> Screen<State, Message> {
     /// A key is typed.
     pub(crate) fn key(&mut self, key: impl Into<keyboard::Key>) -> Status {
         let key = key.into();
+        // Some of the keys with a name have a text too, as winit gives it.
         let text = match &key {
-            keyboard::Key::Character(sign) if !self.held.command() && !self.held.alt() => {
-                Some(sign.clone())
-            }
+            _ if self.held.command() || self.held.alt() => None,
+            keyboard::Key::Character(sign) => Some(sign.to_string()),
+            keyboard::Key::Named(Named::Space) => Some(" ".to_owned()),
+            keyboard::Key::Named(Named::Enter) => Some("\r".to_owned()),
+            keyboard::Key::Named(Named::Tab) => Some("\t".to_owned()),
+            keyboard::Key::Named(Named::Backspace) => Some("\u{8}".to_owned()),
+            keyboard::Key::Named(Named::Escape) => Some("\u{1b}".to_owned()),
+            keyboard::Key::Named(Named::Delete) => Some("\u{7f}".to_owned()),
             _ => None,
         };
         let physical_key =
@@ -241,7 +248,7 @@ impl<State, Message> Screen<State, Message> {
             physical_key,
             location: keyboard::Location::Standard,
             modifiers: self.held,
-            text,
+            text: text.map(Into::into),
             repeat: false,
         }));
         self.event(Event::Keyboard(keyboard::Event::KeyReleased {

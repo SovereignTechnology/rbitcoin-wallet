@@ -299,11 +299,33 @@ impl Edit {
 }
 
 /// The word around a byte of a text, without the space after it. At the end of the text it is the last one.
+///
+/// Where words end is up to the signs around them, and a text can be long. So only what is near is looked at, and a
+/// word that goes on beyond that, as a transaction in hexadecimal does, ends with its letters and digits.
 #[must_use]
 pub fn word(text: &str, at: usize) -> Range<usize> {
-    let parts = text.split_word_bound_indices();
-    let part = parts.take_while(|(from, _)| *from <= at).last();
-    part.map_or(0..0, |(from, part)| from..from + part.len())
+    const NEAR: usize = 1024;
+    let from = text.floor_char_boundary(at.saturating_sub(NEAR));
+    let to = text.ceil_char_boundary(at.saturating_add(NEAR));
+    let near = text.get(from..to).unwrap_or_default();
+    let parts = near.split_word_bound_indices();
+    let part = parts.take_while(|(part, _)| from + part <= at).last();
+    let Some((start, part)) = part else {
+        return 0..0;
+    };
+    let (mut start, mut end) = (from + start, from + start + part.len());
+    let goes_on = |sign: &u8| sign.is_ascii_alphanumeric();
+    if part.bytes().all(|sign| goes_on(&sign)) {
+        let (before, after) = text.as_bytes().split_at(start);
+        if start == from {
+            start -= before.iter().rev().take_while(|sign| goes_on(sign)).count();
+        }
+        if end == to {
+            let after = after.iter().skip(part.len());
+            end += after.take_while(|sign| goes_on(sign)).count();
+        }
+    }
+    start..end
 }
 
 #[cfg(test)]
@@ -489,6 +511,26 @@ mod tests {
         empty.perform(Action::Word(0));
         empty.perform(Action::All);
         assert_eq!(shown(&empty), "|");
+    }
+
+    #[test]
+    fn a_word_of_any_length_is_one() {
+        let hex = "0123456789abcdef".repeat(1000);
+        let text = format!("decode {hex} é{hex}é, \"{hex}\"");
+        let first = 7..7 + hex.len();
+        for at in [7, 8, 1030, 9000, 7 + hex.len() - 1] {
+            assert_eq!(word(&text, at), first, "{at}");
+        }
+        assert_eq!(word(&text, 6), 6..7);
+        // Beside a letter that is none of these it ends where it is lost out of sight, or with the letter.
+        let second = first.end + 1;
+        assert_eq!(word(&text, second).start, second);
+        assert_eq!(word(&text, second + 9000).start, second + 2);
+        let last = text.len() - 1 - hex.len()..text.len() - 1;
+        assert_eq!(word(&text, last.start + 5000), last);
+        assert_eq!(word(&text, last.end), last.end..text.len());
+        assert_eq!(word("a", 0), 0..1);
+        assert_eq!(word("", 5), 0..0);
     }
 
     #[test]

@@ -6,6 +6,8 @@
 
 mod command;
 
+use std::ops::Range;
+
 use crate::edit::{Action, Edit};
 use crate::format::LocalTime;
 use crate::rpc::methods;
@@ -34,11 +36,9 @@ pub enum Kind {
     Error,
 }
 
-/// How a part of a [`Line`] looks.
+/// How a part of a [`Line`] looks that does not look as its kind has it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
-    /// As the line's kind has it.
-    Plain,
     /// A key or a command in the welcome text.
     Key,
     /// The warning in it.
@@ -54,8 +54,10 @@ pub struct Line {
     pub time: LocalTime,
     /// Whose.
     pub kind: Kind,
-    /// What, in parts.
-    pub text: Vec<(Style, String)>,
+    /// What.
+    pub text: String,
+    /// The parts of it with a look of their own, in their order.
+    pub styles: Vec<(Range<usize>, Style)>,
 }
 
 /// A line to run.
@@ -203,34 +205,35 @@ impl Console {
     pub fn clear(&mut self, tr: &Tr, now: LocalTime) {
         self.set_input("");
         self.lines.clear();
-        let mut style = Style::Plain;
-        let mut text: Vec<(Style, String)> = Vec::new();
+        let (mut text, mut styles) = (String::new(), Vec::new());
+        let mut warning = 0;
         for piece in pieces(tr.text(&texts::WELCOME)) {
-            let (style, part) = match piece {
-                Piece::Text(part) => (style, part),
-                Piece::Arg(1, _) => (style, self.client.as_str()),
-                Piece::Arg(2, _) => (Style::Key, CLEAR_KEYS),
-                Piece::Arg(3, _) => (Style::Key, tr.text(&texts::BIGGER_KEYS)),
-                Piece::Arg(4, _) => (Style::Key, tr.text(&texts::SMALLER_KEYS)),
-                Piece::Arg(5, _) => (Style::Key, "help"),
-                Piece::Arg(6, _) => (Style::Key, "help-console"),
+            let from = text.len();
+            let (part, is_key) = match piece {
+                Piece::Text(part) => (part, false),
+                Piece::Arg(1, _) => (self.client.as_str(), false),
+                Piece::Arg(2, _) => (CLEAR_KEYS, true),
+                Piece::Arg(3, _) => (tr.text(&texts::BIGGER_KEYS), true),
+                Piece::Arg(4, _) => (tr.text(&texts::SMALLER_KEYS), true),
+                Piece::Arg(5, _) => ("help", true),
+                Piece::Arg(6, _) => ("help-console", true),
                 // Around the warning stand the marks that make it red.
                 Piece::Arg(7, _) => {
-                    style = Style::Warning;
+                    warning = from;
                     continue;
                 }
                 Piece::Arg(8, _) => {
-                    style = Style::Plain;
+                    styles.push((warning..from, Style::Warning));
                     continue;
                 }
-                Piece::Arg(_, marker) => (style, marker),
+                Piece::Arg(_, marker) => (marker, false),
             };
-            match text.last_mut() {
-                Some((last, before)) if *last == style => before.push_str(part),
-                _ => text.push((style, part.to_owned())),
+            text.push_str(part);
+            if is_key {
+                styles.push((from..text.len(), Style::Key));
             }
         }
-        self.push(now, Kind::Reply, text);
+        self.push(now, Kind::Reply, text, styles);
     }
 
     fn set_input(&mut self, line: &str) {
@@ -344,7 +347,7 @@ impl Console {
     /// The command that [`Console::submit`] gave out is done.
     pub fn answered(&mut self, tr: &Tr, now: LocalTime, answer: Answer) {
         // The line that says it runs is the last one, unless the window was cleared meanwhile.
-        let executing = |line: &mut Line| matches!(line.text.as_slice(), [(Style::Plain, text)] if text == tr.text(&texts::EXECUTING));
+        let executing = |line: &mut Line| line.text == tr.text(&texts::EXECUTING);
         if self.executing {
             self.lines.pop_if(executing);
         }
@@ -366,16 +369,23 @@ impl Console {
     }
 
     fn say(&mut self, time: LocalTime, kind: Kind, text: String) {
-        self.push(time, kind, vec![(Style::Plain, text)]);
+        self.push(time, kind, text, Vec::new());
     }
 
-    fn push(&mut self, time: LocalTime, kind: Kind, text: Vec<(Style, String)>) {
+    fn push(
+        &mut self,
+        time: LocalTime,
+        kind: Kind,
+        text: String,
+        styles: Vec<(Range<usize>, Style)>,
+    ) {
         self.count += 1;
         self.lines.push(Line {
             number: self.count,
             time,
             kind,
             text,
+            styles,
         });
     }
 }
@@ -422,14 +432,7 @@ mod tests {
     /// Everything after the welcome text.
     fn shown(console: &Console) -> Vec<(Kind, String)> {
         let lines = console.lines().iter().skip(1);
-        lines
-            .map(|line| {
-                (
-                    line.kind,
-                    line.text.iter().map(|(_, part)| part.as_str()).collect(),
-                )
-            })
-            .collect()
+        lines.map(|line| (line.kind, line.text.clone())).collect()
     }
 
     #[test]
@@ -438,23 +441,19 @@ mod tests {
         let [welcome] = console.lines() else {
             panic!("{:?}", console.lines())
         };
-        let keys: Vec<&str> = welcome
-            .text
-            .iter()
-            .filter(|(style, _)| *style == Style::Key)
-            .map(|(_, text)| text.as_str())
+        let start = "Welcome to the rbitcoin-wallet RPC console.\nUse up and";
+        assert!(welcome.text.starts_with(start), "{}", welcome.text);
+        let parts = welcome.styles.iter();
+        let parts: Vec<_> = parts
+            .map(|(at, style)| (*style, &welcome.text[at.clone()]))
             .collect();
-        assert_eq!(keys, ["Ctrl+L", "Ctrl++", "Ctrl+-", "help", "help-console"]);
-        let (first, last) = (welcome.text.first(), welcome.text.last());
-        assert!(first.is_some_and(|(style, text)| {
-            *style == Style::Plain
-                && text.starts_with("Welcome to the rbitcoin-wallet RPC console.\nUse up and")
-        }));
-        assert!(last.is_some_and(|(style, text)| {
-            *style == Style::Warning
-                && text.starts_with("WARNING: Scammers")
-                && text.ends_with("of a command.")
-        }));
+        let [keys @ .., (Style::Warning, warning)] = parts.as_slice() else {
+            panic!("{parts:?}")
+        };
+        let named = ["Ctrl+L", "Ctrl++", "Ctrl+-", "help", "help-console"];
+        assert_eq!(keys, named.map(|key| (Style::Key, key)));
+        assert!(warning.starts_with("WARNING: Scammers"), "{warning}");
+        assert!(warning.ends_with("of a command."), "{warning}");
     }
 
     #[test]
