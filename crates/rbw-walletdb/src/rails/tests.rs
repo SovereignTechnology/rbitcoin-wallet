@@ -827,6 +827,25 @@ fn reopening_and_distrust() {
     assert_eq!(wallet.state().records, None);
 }
 
+/// WF-178 without a turn: the wallet is closed all the same, since its journal can hold plain keys, and is not opened again.
+#[test]
+fn reopening_without_a_turn() {
+    let wallet = Wallet::new();
+    let open = wallet.audited().expect("open");
+    wallet.write(&open);
+    let journal = wallet.dir().join(JOURNAL_FILE);
+    assert!(!missing(&journal));
+    // No turn is had on a link.
+    let home = wallet.sidecar().home;
+    let aside = home.with_extension("aside");
+    fs::rename(&home, &aside).expect("rename");
+    symlink(&aside, &home).expect("symlink");
+    let error = open.close_and_reopen().expect_err("no turn");
+    assert_eq!(error.rail, Some(Rail::Sidecar), "{error}");
+    assert!(missing(&journal));
+    assert!(!open.database().is_open());
+}
+
 #[test]
 fn network_filesystems() {
     for (f_type, refused) in [
@@ -1332,6 +1351,53 @@ fn the_turn_to_take_a_restore_away() {
     assert!(!wallet.sidecar().home.exists());
 }
 
+/// The wallet of an import that failed goes, but not when another connection has it by then, or when another file is in its
+/// place.
+#[test]
+fn an_import_that_another_program_has() {
+    let wallet = Wallet::new();
+    let open = wallet.audited().expect("open");
+    let made = open.made();
+    open.close().expect("close");
+
+    let other = wallet.audited().expect("open");
+    wallet.write(&other);
+    let state = wallet.state();
+    let error = made.remove().expect_err("open");
+    assert_eq!(error.kind(), io::ErrorKind::ResourceBusy);
+    assert_eq!(wallet.state(), state);
+    assert!(!missing(&wallet.dir().join(JOURNAL_FILE)));
+    other.close().expect("close");
+
+    let another = wallet.home.path().join("another");
+    fs::copy(wallet.file(), &another).expect("copy");
+    fs::rename(&another, wallet.file()).expect("rename");
+    let before = wallet.snapshot();
+    made.remove().expect("nothing to remove");
+    assert_eq!(wallet.snapshot(), before);
+}
+
+/// Another program has the turn when what an import made is to go: it is waited for.
+#[test]
+fn the_turn_to_take_an_import_away() {
+    let wallet = Wallet::new();
+    let open = wallet.audited().expect("open");
+    let made = open.made();
+    open.close().expect("close");
+    let sidecar = wallet.sidecar();
+    let turn = sidecar.turn(Duration::ZERO).expect("turn");
+    assert!(turn.is_some());
+    let before = wallet.snapshot();
+    let at_work = std::thread::spawn(move || made.remove());
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(wallet.snapshot(), before);
+    assert!(!at_work.is_finished());
+    drop(turn);
+    at_work.join().expect("at work").expect("removed");
+    assert!(!wallet.dir().exists());
+    assert!(!sidecar.path().exists());
+}
+
 /// A restore that is taken away removes the directory of the sidecar while others wait for their turn: a lock of a
 /// directory that is gone is no turn.
 #[test]
@@ -1378,6 +1444,22 @@ fn a_turn_changes_nothing_of_the_directories() {
     }
     assert!(sidecar.turn(Duration::ZERO).expect("turn").is_some());
     assert_eq!(dirs.map(|dir| mode(dir)), [0o700; 2]);
+}
+
+/// Only a filesystem that has no such lock gives a turn without one.
+#[test]
+fn what_an_flock_answers() {
+    for (lock, given) in [
+        (Ok(()), Some(true)),
+        (Err(Errno::OPNOTSUPP), Some(true)),
+        (Err(Errno::NOSYS), Some(true)),
+        (Err(Errno::WOULDBLOCK), Some(false)),
+        (Err(Errno::NOLCK), None),
+        (Err(Errno::NOMEM), None),
+        (Err(Errno::PERM), None),
+    ] {
+        assert_eq!(gives_turn(lock).ok(), given, "{lock:?}");
+    }
 }
 
 /// A child that is being started has a copy of every descriptor until it runs its program. The turn ends for the copy too, and
