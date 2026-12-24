@@ -876,7 +876,7 @@ class ProbesTest(WalletFilesTest):
 
     def checksum_texts(self, node):
         """The texts for a checksum that is wrong, twice there, too short, or of a string that can have none."""
-        key = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+        key = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"  # gitleaks:allow (BIP341 generator public key)
         good = descsum_create(f"pk({key})")
         body = good.split("#")[0]
         cases = {"a character that has none": f"pk({key}\u00e9)", "a tab": f"pk({key}\t)",
