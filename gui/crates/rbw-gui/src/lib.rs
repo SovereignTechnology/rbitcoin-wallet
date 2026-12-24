@@ -4,7 +4,11 @@
 //! needs a screen: the widgets, the windows made of them, and the program.
 
 mod bar;
+pub mod button;
+pub mod caption;
 pub mod field;
+pub mod graph;
+pub mod icons;
 pub mod keys;
 mod list;
 mod look;
@@ -13,4 +17,5 @@ pub mod reader;
 #[cfg(test)]
 mod screen;
 pub mod table;
+pub mod tabs;
 pub mod words;
