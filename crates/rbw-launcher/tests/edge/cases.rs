@@ -137,35 +137,9 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
         .any(|window| window == needle)
 }
 
-/// A TCP port nothing listens on, for a listener the launcher is to test-bind a moment later. It is
-/// taken from below the range the kernel hands out by itself, so that no other test's listener on a
-/// port of the kernel's choosing (every fake node has one) can get it in between, and each call gives
-/// another one. Where that range cannot be read or leaves no room, it is the kernel's pick, let go of
-/// again.
+/// A TCP port nothing listens on, for a listener the launcher is to test-bind a moment later.
 fn free_port() -> u16 {
-    static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
-    let range = fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range").unwrap_or_default();
-    let lowest_ephemeral: u16 = range
-        .split_whitespace()
-        .next()
-        .and_then(|low| low.parse().ok())
-        .unwrap_or(0);
-    const FIRST: u16 = 12_000;
-    if let Some(room) = lowest_ephemeral
-        .checked_sub(FIRST)
-        .filter(|room| *room > 2_000)
-    {
-        let start = u16::try_from(std::process::id() % u32::from(room)).unwrap_or(0);
-        for _ in 0..room {
-            let step = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let port = FIRST + (start.wrapping_add(step) % room);
-            if TcpListener::bind(("0.0.0.0", port)).is_ok() {
-                return port;
-            }
-        }
-    }
-    let listener = TcpListener::bind("0.0.0.0:0").unwrap();
-    listener.local_addr().unwrap().port()
+    rbw_testkit::free_port().unwrap()
 }
 
 /// Whether `pid` is still the process whose command line holds `marker`.
@@ -2891,11 +2865,9 @@ fn a_call_that_opens_no_wallet_leaves_no_folder_made_for_it() {
         let body = r#"{"method":"createwallet","params":["slow-refused"],"id":1}"#;
         post(port, Some((&user, &password)), body)
     });
-    launcher.wait_for("the process", |run| {
-        (run.wallets_alive() == 1).then_some(())
+    launcher.wait_for("the call to be with its process", |run| {
+        run.log().contains("played: waits").then_some(())
     });
-    // The call is with the process a moment later.
-    std::thread::sleep(Duration::from_millis(300));
     launcher.stop().stopped_cleanly();
     let (_, body) = client.join().unwrap();
     assert!(body.contains("The played wallet is refused."), "{body}");
@@ -3078,11 +3050,9 @@ fn a_call_that_opens_a_wallet_while_the_launcher_stops_is_finished() {
             r#"{"method":"createwallet","params":["slow",false,false,"",false,true,true],"id":1}"#;
         post(port, Some((&user, &password)), body)
     });
-    launcher.wait_for("the process", |run| {
-        (run.wallets_alive() == 1).then_some(())
+    launcher.wait_for("the call to be with its process", |run| {
+        run.log().contains("played: waits").then_some(())
     });
-    // The call is with the process a moment later.
-    std::thread::sleep(Duration::from_millis(300));
     launcher.stop().stopped_cleanly();
     let (status, body) = client.join().unwrap();
     assert_eq!(

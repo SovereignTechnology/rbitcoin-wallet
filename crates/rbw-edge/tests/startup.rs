@@ -7,7 +7,7 @@
 
 mod common;
 
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::os::fd::AsFd;
 use std::time::{Duration, Instant};
 
@@ -17,6 +17,7 @@ use common::{
 };
 use rbw_edge_core::BUILD_IDENTITY;
 use rbw_ipc::{Hello, Message, PROTOCOL_VERSION, RecvError, Role};
+use rbw_testkit::free_port;
 
 fn index_of(log: &[String], what: &str) -> usize {
     log.iter()
@@ -139,7 +140,10 @@ fn a_missing_or_wrong_listener_ends_the_edge() {
 /// (`spec/07-launcher.md` LA-010 closes it next); with the copy closed nothing listens there.
 #[test]
 fn nobody_else_binds_the_port_of_the_edge() {
-    let (edge, addr) = Edge::start_one(Binary::Product, config());
+    let mut config = config();
+    // Not one that the kernel gives to another test's listener as soon as this one is closed.
+    config.binds = vec![(Ipv4Addr::LOCALHOST, free_port().unwrap()).into()];
+    let (edge, addr) = Edge::start_one(Binary::Product, config);
     let competing = TcpListener::bind(addr);
     assert!(competing.is_err(), "another socket bound {addr}");
     assert_reply(&Http::connect(addr).request(get("/none")), 404, b"");
@@ -148,8 +152,15 @@ fn nobody_else_binds_the_port_of_the_edge() {
     edge.shutdown();
     assert!(TcpListener::bind(addr).is_err(), "{addr} free while held");
     drop(held);
-    let after = TcpStream::connect(addr);
-    assert!(after.is_err(), "{addr} still listened on: {after:?}");
+    // A process that another test starts just now has a copy of every descriptor until it runs its program.
+    let deadline = Instant::now() + PATIENCE;
+    while let Ok(after) = TcpStream::connect(addr) {
+        assert!(
+            Instant::now() < deadline,
+            "{addr} still listened on: {after:?}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// `-server=0`: the launcher names no address and the edge serves nothing until it is stopped.
