@@ -1086,9 +1086,16 @@ impl Database {
         Ok(())
     }
 
-    /// WF-178, after `encryptwallet`: closes the connection, so that SQLite removes the journal and the pages with
-    /// plain keys that are still in it, and opens the file again. When the journal stays, the wallet stays closed.
+    /// WF-178, after `encryptwallet`: [`Database::close_with_journal`], and opens the file again. When the journal stays,
+    /// the wallet stays closed.
     pub fn close_and_reopen(&self) -> Result<(), DatabaseError> {
+        self.close_with_journal()?;
+        self.reopen()
+    }
+
+    /// Closes the connection, so that SQLite removes the journal and the pages with plain keys that are still in it. An
+    /// error when the journal stays.
+    pub(crate) fn close_with_journal(&self) -> Result<(), DatabaseError> {
         if self.writing.get() {
             return Err(close_error(rusqlite::ffi::SQLITE_BUSY));
         }
@@ -1104,7 +1111,7 @@ impl Database {
                 ),
             ));
         }
-        self.reopen()
+        Ok(())
     }
 
     /// `MakeBatch` (`core:src/wallet/sqlite.cpp:402-416`).

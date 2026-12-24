@@ -372,9 +372,14 @@ impl Drop for Turn {
     }
 }
 
-/// Whether an `flock` that answered `lock` gives the turn.
+/// Whether an `flock` that answered `lock` gives the turn. A filesystem that has no such lock gives every one: the wallet
+/// itself is SQLite's to guard.
 fn gives_turn(lock: rustix::io::Result<()>) -> io::Result<bool> {
-    Ok(lock != Err(Errno::WOULDBLOCK))
+    match lock {
+        Ok(()) | Err(Errno::OPNOTSUPP | Errno::NOSYS) => Ok(true),
+        Err(Errno::WOULDBLOCK) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// The directory of a sidecar. Its name is the hash of the canonical path of `wallet.dat`.
@@ -440,8 +445,7 @@ impl Sidecar {
     /// opens at once the one that lost would put back what it had found, and the marker of the other would be gone. A
     /// restore has no such lock: a new wallet could be made in the file that it copies to.
     ///
-    /// It is an `flock` of the sidecar's directory, which ends with the process. On a filesystem that has none every turn is
-    /// given: the wallet itself is SQLite's to guard.
+    /// It is an `flock` of the sidecar's directory, which ends with the process ([`gives_turn`]).
     fn turn(&self, wait: Duration) -> Result<Option<Turn>, DatabaseError> {
         let end = Instant::now() + wait;
         loop {
@@ -476,6 +480,18 @@ impl Sidecar {
     fn wait_for_turn(&self) -> Result<Turn, DatabaseError> {
         self.turn(TURN_WAIT)?
             .ok_or_else(|| self.failed(&Errno::TIMEDOUT.into()))
+    }
+
+    /// The turn of one that takes away the wallet it made. Nobody has one when a connection has the wallet after all, or when
+    /// another program is at it for longer than a close would wait.
+    fn turn_to_remove(&self) -> io::Result<Turn> {
+        let in_use = || io::Error::new(io::ErrorKind::ResourceBusy, "the wallet is in use");
+        let turn = self.turn(TURN_WAIT).map_err(io::Error::other)?;
+        let turn = turn.ok_or_else(in_use)?;
+        match is_locked(&self.dir.join(DATA_FILE)) {
+            Ok(true) | Err(PlainError::OpenHere) => Err(in_use()),
+            _ => Ok(turn),
+        }
     }
 
     /// Writes it through a temporary file, and waits until it is on the disk.
@@ -877,15 +893,20 @@ impl OpenWallet {
     }
 
     /// After an `encryptwallet` (WF-178): [`Database::close_and_reopen`]. No other process opens the wallet in between.
+    ///
+    /// Without a turn the wallet is closed all the same, because its journal can hold plain keys. It stays closed then.
     pub fn close_and_reopen(&self) -> Result<(), DatabaseError> {
-        let _turn = self.sidecar.wait_for_turn()?;
-        self.database.close_and_reopen()
+        let turn = self.sidecar.wait_for_turn();
+        self.database.close_with_journal()?;
+        let _turn = turn?;
+        self.database.reopen()
     }
 
     /// The wallet that was made here, to be taken away again when it is not wanted.
     pub(crate) fn made(&self) -> Made {
         Made {
             sidecar: self.sidecar.clone(),
+            file: FileId::at(&self.sidecar.dir.join(DATA_FILE)).ok().flatten(),
         }
     }
 
@@ -931,17 +952,21 @@ impl OpenWallet {
 /// A wallet that we made ([`OpenWallet::made`]).
 pub(crate) struct Made {
     sidecar: Sidecar,
+    file: Option<FileId>,
 }
 
 impl Made {
     /// Removes its files and, as Core's `remove` does, its directory when that is empty. The database must be closed.
+    ///
+    /// All of it stays when another program has the wallet by then, or when another file is in its place (WF-172).
     pub(crate) fn remove(&self) -> io::Result<()> {
+        let _turn = self.sidecar.turn_to_remove()?;
         let dir = &self.sidecar.dir;
-        let files = [
-            dir.join(DATA_FILE),
-            dir.join(JOURNAL_FILE),
-            self.sidecar.path(),
-        ];
+        let file = dir.join(DATA_FILE);
+        if self.file.is_none() || FileId::at(&file)? != self.file {
+            return Ok(());
+        }
+        let files = [file, dir.join(JOURNAL_FILE), self.sidecar.path()];
         let removed = files.map(|file| restore::gone(fs::remove_file(file)));
         removed.into_iter().collect::<io::Result<()>>()?;
         fs::remove_dir(dir)

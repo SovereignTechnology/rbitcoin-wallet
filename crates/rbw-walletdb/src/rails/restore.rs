@@ -16,12 +16,12 @@ use rustix::io::Errno;
 use zeroize::Zeroizing;
 
 use super::{
-    Rails, SIDECAR_FILE, SIDECAR_TEMPORARY, Sidecar, TURN_WAIT, copies, create_private, missing,
-    rail, real_file, sync_dir,
+    Rails, SIDECAR_FILE, SIDECAR_TEMPORARY, Sidecar, copies, create_private, missing, rail,
+    real_file, sync_dir,
 };
 use crate::dir::{DATA_FILE, exists, filesystem_error, filesystem_error_of_two, is_not_found};
 use crate::error::{DatabaseError, DatabaseStatus, Rail};
-use crate::files::{FileId, Handed, PlainError, is_locked, read_handed, read_plain};
+use crate::files::{FileId, Handed, PlainError, read_handed, read_plain};
 use crate::path::{os_text, path_text};
 use crate::sqlite::{Database, JOURNAL_FILE, Settings};
 
@@ -295,18 +295,10 @@ impl Restored {
     /// All of it stays when a connection has the wallet after all, or when another program is at it for longer than a close
     /// would wait (WF-172).
     pub fn remove(self) -> io::Result<()> {
-        let in_use = || io::Error::new(io::ErrorKind::ResourceBusy, "the wallet is in use");
-        let _turn = match &self.sidecar {
-            Some(sidecar) => {
-                let turn = sidecar.turn(TURN_WAIT).map_err(io::Error::other)?;
-                Some(turn.ok_or_else(in_use)?)
-            }
-            None => None,
-        };
+        // Without a sidecar there is nothing to remove but the directory, and that only when it is empty.
+        let sidecar = self.sidecar.as_ref();
+        let _turn = sidecar.map(Sidecar::turn_to_remove).transpose()?;
         let file = self.dir.join(DATA_FILE);
-        if matches!(is_locked(&file), Ok(true) | Err(PlainError::OpenHere)) {
-            return Err(in_use());
-        }
         let mut outcome = Ok(());
         let mut then = |done: io::Result<()>| {
             if outcome.is_ok() {
