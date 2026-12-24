@@ -456,9 +456,10 @@ fn a_pruned_node_and_one_that_is_not_ready() {
     assert_eq!(node.prune_height(), Ok(None));
     assert_eq!(node.have_block_on_disk(0), Ok(true));
     assert_eq!(node.is_ready_to_broadcast(), Ok(true));
+    // The first block that is left. Core's prune height is the last one that is gone.
     stage.played.lock().pruned = Some(4);
     assert_eq!(node.have_pruned(), Ok(true));
-    assert_eq!(node.prune_height(), Ok(Some(4)));
+    assert_eq!(node.prune_height(), Ok(Some(3)));
     assert_eq!(node.have_block_on_disk(3), Ok(false));
     assert_eq!(node.have_block_on_disk(4), Ok(true));
     assert_eq!(node.has_blocks(&stage.at(6), 3, None), Ok(false));
@@ -471,7 +472,7 @@ fn a_pruned_node_and_one_that_is_not_ready() {
     assert_eq!(node.is_ready_to_broadcast(), Ok(false));
     assert_eq!(
         node.height(),
-        Err(ChainError("the node is not serving".to_owned()))
+        Err(ChainError::Away("the node is not serving".to_owned()))
     );
     assert!(node.is_in_mempool(&Txid([1; 32])).is_err());
 }
@@ -490,9 +491,16 @@ fn progress_and_the_end() {
     let error = FollowError::Wallet(rbw_wallet::WalletError::Fatal("the test"));
     assert_eq!(
         node.failed(&error),
-        ChainError("Internal error: the test".to_owned())
+        ChainError::Away("Internal error: the test".to_owned())
     );
-    node.failed(&FollowError::Moving);
+    assert!(matches!(
+        node.failed(&FollowError::Moving),
+        ChainError::Away(_)
+    ));
+    // Asking again does not help.
+    for lasting in [FollowError::Unsettled, FollowError::Overtaken(5)] {
+        assert_eq!(node.failed(&lasting), ChainError::Lost(lasting.to_string()));
+    }
     assert_eq!(
         *stage.own.said.lock().unwrap(),
         ["Rescanning…", "fatal: the test"]

@@ -31,7 +31,7 @@ use rbw_walletdb::sqlite::Database;
 use rbw_walletdb::wallet_batch::WalletBatch;
 use rbw_walletdb::wallet_tx::BlockHash;
 
-use crate::chain::{Chain, Host};
+use crate::chain::{Chain, Host, TIMESTAMP_WINDOW};
 use crate::error::WalletError;
 use crate::transaction::{TxState, WalletTx};
 
@@ -146,6 +146,13 @@ impl Shared {
     /// `MaybeUpdateBirthTime` (`core:src/wallet/wallet.cpp:1841-1847`).
     pub fn maybe_update_birth_time(&self, time: i64) {
         self.birth_time.fetch_min(time, Ordering::SeqCst);
+    }
+
+    /// Whether a block is from before the wallet's birth, so that the wallet does not look into it
+    /// (`core:src/wallet/wallet.cpp:1582-1584`). `chain_time_max` is the greatest time among the block and its
+    /// ancestors.
+    pub fn passes_over(&self, chain_time_max: i64) -> bool {
+        chain_time_max < self.birth_time().saturating_sub(TIMESTAMP_WINDOW * 2)
     }
 
     /// `GetBroadcastTransactions`.

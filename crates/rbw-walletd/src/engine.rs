@@ -225,7 +225,7 @@ impl<C: WalletChain + Send + Sync + 'static> Engine<C> {
     fn sync(&self) -> Result<Vec<u8>, RpcError> {
         self.node
             .follow(/* complete */ true)
-            .map_err(|error| RpcError::new(RpcErrorCode::InWarmup, error.to_string()))?;
+            .map_err(|error| RpcError::new(rpc::chain_error_code(&error), error.to_string()))?;
         Ok(NULL.to_vec())
     }
 
@@ -246,7 +246,7 @@ impl<C: WalletChain + Send + Sync + 'static> Engine<C> {
         };
         self.node
             .sent(&txids)
-            .map_err(|error| RpcError::new(RpcErrorCode::InWarmup, error.to_string()))?;
+            .map_err(|error| RpcError::new(rpc::chain_error_code(&error), error.to_string()))?;
         Ok(NULL.to_vec())
     }
 

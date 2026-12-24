@@ -8,6 +8,8 @@ use crate::played::{PlayedNode, elsewhere, out, spend};
 /// What the wallet was told.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Event {
+    /// So many up to this height, which nobody read.
+    PassedOver(u64, i32),
     Connected(i32),
     Disconnected(i32),
     Added(&'static str),
@@ -15,7 +17,7 @@ enum Event {
     Tip,
 }
 
-use Event::{Added, Connected, Disconnected, Removed, Tip};
+use Event::{Added, Connected, Disconnected, PassedOver, Removed, Tip};
 
 #[derive(Default)]
 struct Inner {
@@ -26,6 +28,8 @@ struct Inner {
     /// The wallet's coins, and its transactions that are in no block.
     watched: Watched,
     fail_at: Option<i32>,
+    /// Blocks whose greatest time is less are passed over; without it none is.
+    born: Option<i64>,
     blocks: Vec<BlockHash>,
     max_times: Vec<i64>,
 }
@@ -69,6 +73,22 @@ impl Ear {
 impl Listener for Ear {
     fn last_block(&self) -> Option<(BlockHash, i32)> {
         self.lock().last
+    }
+
+    fn passes_over(&self, chain_time_max: i64) -> bool {
+        self.lock().born.is_some_and(|born| chain_time_max < born)
+    }
+
+    fn passed_over(&self, old: &OldBlocks) -> bool {
+        if !self.passes_over(old.chain_time_max) {
+            return false;
+        }
+        let mut inner = self.lock();
+        let (_, height) = inner.last.unwrap();
+        assert_eq!(old.height, height + i32::try_from(old.count).unwrap());
+        inner.last = Some((old.last, old.height));
+        inner.events.push(PassedOver(old.count, old.height));
+        true
     }
 
     fn block_connected(&self, block: &BlockInfo<'_>) -> Result<(), WalletError> {
@@ -242,6 +262,196 @@ fn a_wallet_far_behind_is_told_every_block_once() {
     for question in ["hash_at", "header", "max_time"] {
         assert_eq!(stage.node.asked(question), 0, "{question}");
     }
+}
+
+impl Stage {
+    /// So many blocks more.
+    fn mine(&self, blocks: usize) {
+        for _ in 0..blocks {
+            self.node.mine(&[]);
+        }
+    }
+
+    /// The wallet is born with the block at this height: those below it are old.
+    fn born_at(&self, height: usize) {
+        let time = self.node.max_time(&self.node.at(height)).unwrap().unwrap();
+        self.ear.lock().born = Some(time);
+    }
+}
+
+/// CS-033: a wallet that is made while the node is far behind has nothing to read before its birth.
+#[test]
+fn blocks_from_before_the_birth_are_not_read() {
+    let stage = Stage::new(3);
+    stage.mine(1520);
+    stage.born_at(1504);
+    let events = stage.follow();
+    // The most that is asked for at once, with the wallet's own block and without the last six, and then as many as are
+    // old.
+    assert_eq!(
+        events[..4],
+        [PassedOver(993, 996), Tip, PassedOver(507, 1503), Tip]
+    );
+    let connected: Vec<Event> = events[4..].iter().filter(|e| **e != Tip).cloned().collect();
+    assert_eq!(connected, (1504..=1523).map(Connected).collect::<Vec<_>>());
+    assert_eq!(stage.node.asked("raw_block"), 20);
+    // Once for each run: the work of the block where the wallet comes to stand.
+    assert_eq!(stage.node.asked("header"), 2);
+    assert_eq!(stage.follow(), []);
+}
+
+/// At the tip old blocks are read too, as what is in them can still be on the mempool's list. Not in the initial
+/// download.
+#[test]
+fn old_blocks_at_the_tip() {
+    let stage = Stage::new(3);
+    stage.ear.lock().born = Some(i64::MAX);
+    stage.mine(3);
+    assert_eq!(
+        stage.follow(),
+        [Connected(4), Connected(5), Connected(6), Tip]
+    );
+    stage.mine(20);
+    let mut expected = vec![PassedOver(14, 20), Tip];
+    expected.extend((21..=26).map(Connected));
+    expected.push(Tip);
+    assert_eq!(stage.follow(), expected);
+    assert_eq!(stage.node.asked("raw_block"), 3 + 6);
+
+    stage.node.lock().initial_download = true;
+    stage.mine(3);
+    assert_eq!(stage.follow(), [PassedOver(3, 29), Tip]);
+    stage.mine(20);
+    assert_eq!(stage.follow(), [PassedOver(20, 49), Tip]);
+    assert_eq!(stage.node.asked("raw_block"), 3 + 6);
+}
+
+/// One answer names 999 blocks after the wallet's own. Where it ends shortly before the tip, the last blocks up to the
+/// tip are read all the same.
+#[test]
+fn old_blocks_when_an_answer_ends_shortly_before_the_tip() {
+    for over in [0, 1, 5, 6, 7] {
+        let stage = Stage::new(3);
+        stage.ear.lock().born = Some(i64::MAX);
+        stage.mine(999 + over);
+        let events = stage.follow();
+        let connected: Vec<Event> = events
+            .into_iter()
+            .filter(|e| matches!(e, Connected(_)))
+            .collect();
+        let tip = i32::try_from(3 + 999 + over).unwrap();
+        let last: Vec<Event> = (tip - 5..=tip).map(Connected).collect();
+        assert_eq!(connected, last, "{over} blocks more than one answer has");
+    }
+}
+
+/// An older key comes into the wallet after the follower asked how old the blocks are: they are read.
+#[test]
+fn a_birth_that_moves_back_meanwhile() {
+    let stage = Stage::new(3);
+    stage.mine(10);
+    stage.born_at(8);
+    let ear = Arc::clone(&stage.ear);
+    stage
+        .node
+        .once("header", 1, move |_| ear.lock().born = None);
+    let events: Vec<Event> = stage.follow().into_iter().filter(|e| *e != Tip).collect();
+    assert_eq!(events, (4..=13).map(Connected).collect::<Vec<_>>());
+}
+
+/// CS-028 holds for the last of the blocks that nobody reads, where the wallet comes to stand.
+#[test]
+fn old_blocks_without_work() {
+    let stage = Stage::new(3);
+    stage.mine(10);
+    stage.born_at(12);
+    // The played node's blocks have the work of regtest alone.
+    let follower = Follower::new(Arc::clone(&stage.node), Some(0x1d00_ffff));
+    let listener: Arc<dyn Listener> = Arc::<Ear>::clone(&stage.ear);
+    follower.attach(&listener);
+    assert_eq!(follower.follow(false), Err(FollowError::Malformed(NO_WORK)));
+    assert_eq!(stage.ear.events(), []);
+}
+
+/// CS-031: the node drops a block that the wallet has to read. The wallet stays where it is, and says so each time.
+#[test]
+fn a_wallet_that_pruning_overtook() {
+    let stage = Stage::new(3);
+    stage.mine(20);
+    stage.node.lock().pruned = Some(5);
+    let overtaken = Err(FollowError::Overtaken(4));
+    assert_eq!(stage.follower.follow(false), overtaken);
+    assert_eq!(stage.follower.follow(false), overtaken);
+    assert_eq!(stage.ear.events(), []);
+    // The first block that is left is the next one.
+    stage.node.lock().pruned = Some(4);
+    let events: Vec<Event> = stage.follow().into_iter().filter(|e| *e != Tip).collect();
+    assert_eq!(events, (4..=23).map(Connected).collect::<Vec<_>>());
+}
+
+/// What the node has pruned is no loss when it is from before the wallet's birth, at the tip either.
+#[test]
+fn an_old_block_that_is_pruned() {
+    let stage = Stage::new(3);
+    stage.mine(3);
+    stage.born_at(6);
+    stage.node.lock().pruned = Some(6);
+    assert_eq!(
+        stage.follow(),
+        [
+            PassedOver(1, 4),
+            Tip,
+            PassedOver(1, 5),
+            Tip,
+            Connected(6),
+            Tip
+        ]
+    );
+}
+
+/// The wallet's last block left the chain, and the node has pruned what took its place: the wallet hears of the first,
+/// and is overtaken only where it has to read.
+#[test]
+fn a_reorganization_below_what_is_pruned() {
+    let empty: [&[Transaction]; 20] = [&[]; 20];
+    let stage = Stage::new(5);
+    stage.node.reorganize(5, &empty);
+    stage.node.lock().pruned = Some(10);
+    assert_eq!(stage.follower.follow(false), Err(FollowError::Overtaken(5)));
+    assert_eq!(stage.ear.events(), [Disconnected(5), Tip]);
+
+    let stage = Stage::new(5);
+    stage.node.reorganize(5, &empty);
+    stage.node.lock().pruned = Some(10);
+    stage.born_at(12);
+    let events = stage.follow();
+    assert_eq!(events[..4], [Disconnected(5), Tip, PassedOver(7, 11), Tip]);
+    assert_eq!(events[4..].iter().filter(|e| **e != Tip).count(), 13);
+}
+
+/// `rbw-chain` cannot name the way, and between the questions for the wallet's block and for the next one by their
+/// heights the chain changes below both. The next one is pruned and old, but it is no child of the wallet's block: the
+/// wallet hears of the reorganization first.
+#[test]
+fn an_old_block_that_is_pruned_and_on_another_chain() {
+    let stage = Stage::new(5);
+    stage.ear.lock().born = Some(i64::MAX);
+    stage.mine(8);
+    stage.node.lock().pruned = Some(15);
+    let empty: [&[Transaction]; 20] = [&[]; 20];
+    stage
+        .node
+        .hook(move |node, name| match (name, node.asked(name)) {
+            // The best block leaves the chain, and with it the answer about its ancestors.
+            ("ancestors", 1) => node.reorganize(9, &empty[..6]),
+            ("hash_at", 2) => node.reorganize(5, &empty),
+            _ => {}
+        });
+    let events: Vec<Event> = stage.follow().into_iter().filter(|e| *e != Tip).collect();
+    assert!(stage.node.asked("hash_at") > 2);
+    let mut expected = vec![Disconnected(5), PassedOver(14, 18)];
+    expected.extend((19..=24).map(Connected));
+    assert_eq!(events, expected);
 }
 
 /// A reorganization after the way was asked for and before the blocks are read: the wallet is told the blocks the node had
