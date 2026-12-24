@@ -898,6 +898,9 @@ def finish():
     for name, got in (("help.json", HELP.get("help")), ("openrpc.json", OPENRPC)):
         if not got:
             R["errors"].setdefault(name, "not recorded")
+    for name, entry in (HELP.get("help") or {}).items():
+        if not isinstance(entry, str):
+            R["errors"].setdefault(f"help.json:{name}", "no help text recorded")
     log("errors: " + (", ".join(sorted(R["errors"])) or "none"))
     emit()
     return 1 if R["errors"] else 0

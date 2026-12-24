@@ -238,6 +238,19 @@ class ProbeRun(unittest.TestCase):
         status, results = self.finish()
         self.assertEqual((status, results["errors"]), (1, {"cookie": "OSError: gone"}))
 
+    def test_an_individual_help_request_that_failed(self):
+        def call(_method, params=None):
+            if params is None:
+                return "== Control ==\nuptime\ngetrpcinfo"
+            if params == ["getrpcinfo"]:
+                raise self.probe.RpcError(500, {"code": -1})
+            return "text"
+
+        with mock.patch.object(self.probe, "call", call):
+            self.probe.probe("help_counts", self.probe.p_help)
+        status, results = self.finish()
+        self.assertEqual((status, results["errors"]), (1, {"help.json:getrpcinfo": "no help text recorded"}))
+
     def test_a_document_that_was_not_recorded(self):
         self.probe.HELP.clear()
         self.probe.OPENRPC = None
