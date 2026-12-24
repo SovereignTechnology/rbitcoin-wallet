@@ -7,15 +7,18 @@ mod bar;
 pub mod button;
 pub mod caption;
 pub mod field;
+pub mod form;
 pub mod graph;
 pub mod icons;
 pub mod keys;
 mod list;
 mod look;
 pub mod menu;
+pub mod modal;
 pub mod reader;
 #[cfg(test)]
 mod screen;
+pub mod split;
 pub mod table;
 pub mod tabs;
 pub mod words;
