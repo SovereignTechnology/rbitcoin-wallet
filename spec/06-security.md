@@ -688,7 +688,8 @@ time, the default posture toward a wallet we did not create is suspicion:
   reads a real wallet, a real cookie or a real datadir. Probe output is structure only: names, lengths, counts,
   booleans; descriptor strings are masked before they are recorded.
 - **SE-091** Tests and probes never run on a workstation; they run in Kata VMs. A private repository's jobs run on
-  home runners only.
+  home runners only. One exception, as long as this repository is public: GitHub runs the quick check of four small
+  crates (`.github/workflows/security.yml`) in a throwaway VM of its own, with a read-only token and no secret.
 - **SE-092** A suspected vulnerability in rbitcoin found during this work is reported privately according to
   rbitcoin's `SECURITY.md`, on the owner's go, never as a public issue.
 
