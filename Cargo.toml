@@ -113,7 +113,7 @@ regex = { version = "=1.13.1", default-features = false, features = ["std", "uni
 # Not older than 0.41 (libsqlite3-sys 0.39, SQLite 3.54): RUSTSEC-2026-0459, where a crafted `-wal` file beside a
 # database makes SQLite before 3.54.0 return uninitialized memory. The rails refuse such a file before SQLite opens the
 # wallet (spec/05 WF-024, WF-171), so the bump closes the hole a second time.
-rusqlite = { version = "=0.41.1", default-features = false, features = ["bundled", "backup"] }
+rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled", "backup"] }
 # libsecp256k1 with a safe interface (rbw-keys): the C library Core signs and verifies with, built by `cc` from the
 # source inside `secp256k1-sys`, offline. `std` is the per-thread context, `recovery` the compact signatures of
 # message signing. No random numbers, no hashes of its own: `std` names `rand` through a weak feature, which puts
