@@ -314,18 +314,14 @@ pub fn create_from_dump(
     let mut wallet =
         make_database(wallet_path, &options, rails, settings, None).map_err(|e| error(e.text))?;
     wallet.distrust();
-    let files = wallet.files();
+    let made = wallet.made();
     let mut result = fill(wallet.database(), &mut text, hasher);
     let closed = wallet.close().map_err(|e| error(e.text));
     if result.is_ok() {
         result = closed;
     }
     if result.is_err() {
-        for file in files {
-            let _ = fs::remove_file(file);
-        }
-        // Core's `remove` takes the directory too when it is empty.
-        let _ = fs::remove_dir(wallet_path);
+        let _ = made.remove();
     }
     result
 }

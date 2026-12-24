@@ -372,6 +372,11 @@ impl Drop for Turn {
     }
 }
 
+/// Whether an `flock` that answered `lock` gives the turn.
+fn gives_turn(lock: rustix::io::Result<()>) -> io::Result<bool> {
+    Ok(lock != Err(Errno::WOULDBLOCK))
+}
+
 /// The directory of a sidecar. Its name is the hash of the canonical path of `wallet.dat`.
 fn sidecar_home(state_dir: &Path, real: &Path) -> PathBuf {
     state_dir.join(hex_str(&path_hash(real)))
@@ -461,10 +466,10 @@ impl Sidecar {
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let home = File::from(rustix::fs::open(&self.home, flags, Mode::empty())?);
         let lock = rustix::fs::flock(&home, FlockOperation::NonBlockingLockExclusive);
+        let is_given = gives_turn(lock)?;
         // A lock of a directory that is gone is no turn: the next one that asks would have one too.
         let is_there = FileId::at(&self.home)? == Some(FileId::of(&home.metadata()?));
-        let is_ours = lock != Err(Errno::WOULDBLOCK) && is_there;
-        Ok(is_ours.then(|| Turn { home: home.into() }))
+        Ok((is_given && is_there).then(|| Turn { home: home.into() }))
     }
 
     /// The turn of one that has the wallet open.
@@ -877,11 +882,11 @@ impl OpenWallet {
         self.database.close_and_reopen()
     }
 
-    /// The files of a wallet that was made and is not wanted. The database must be closed.
-    pub(crate) fn files(&self) -> Vec<PathBuf> {
-        let mut files = self.database.files();
-        files.push(self.sidecar.path());
-        files
+    /// The wallet that was made here, to be taken away again when it is not wanted.
+    pub(crate) fn made(&self) -> Made {
+        Made {
+            sidecar: self.sidecar.clone(),
+        }
     }
 
     /// Closes the wallet: the hash of its records, the connection, the journal that must be gone, and the sidecar without
@@ -920,6 +925,26 @@ impl OpenWallet {
         }
         state.open = None;
         sidecar.write(&state)
+    }
+}
+
+/// A wallet that we made ([`OpenWallet::made`]).
+pub(crate) struct Made {
+    sidecar: Sidecar,
+}
+
+impl Made {
+    /// Removes its files and, as Core's `remove` does, its directory when that is empty. The database must be closed.
+    pub(crate) fn remove(&self) -> io::Result<()> {
+        let dir = &self.sidecar.dir;
+        let files = [
+            dir.join(DATA_FILE),
+            dir.join(JOURNAL_FILE),
+            self.sidecar.path(),
+        ];
+        let removed = files.map(|file| restore::gone(fs::remove_file(file)));
+        removed.into_iter().collect::<io::Result<()>>()?;
+        fs::remove_dir(dir)
     }
 }
 
