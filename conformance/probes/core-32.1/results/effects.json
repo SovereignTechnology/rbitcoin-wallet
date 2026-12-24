@@ -1,0 +1,586 @@
+{
+ "pin": {
+  "sha256": "61545c17c3120fb7412f896d248b11993af04ec8817aad3649c55b2afb044963",
+  "url": "https://bitcoincore.org/bin/bitcoin-core-32.1/bitcoin-32.1-x86_64-linux-gnu.tar.gz",
+  "version": "32.1"
+ },
+ "probes": {
+  "effect-addnode": {
+   "a name": {
+    "connections": [
+     "manual"
+    ],
+    "starts": true
+   },
+   "an address": {
+    "connections": [
+     "manual"
+    ],
+    "starts": true
+   }
+  },
+  "effect-bind": {
+   "IPv6 alone": {
+    "127.0.0.1:port": null,
+    "[::1]:port": {
+     "comes from": "an IP address",
+     "permissions": []
+    },
+    "starts": true
+   },
+   "a grant for IPv4": {
+    "127.0.0.1:port": {
+     "comes from": "an IP address",
+     "permissions": [
+      "download",
+      "noban"
+     ]
+    },
+    "[::1]:port": {
+     "comes from": "an IP address",
+     "permissions": []
+    },
+    "starts": true
+   },
+   "both, IPv4 first": {
+    "127.0.0.1:port": {
+     "comes from": "an IP address",
+     "permissions": []
+    },
+    "[::1]:port": {
+     "comes from": "an IP address",
+     "permissions": []
+    },
+    "starts": true
+   },
+   "both, IPv6 first": {
+    "127.0.0.1:port": {
+     "comes from": "an IP address",
+     "permissions": []
+    },
+    "[::1]:port": {
+     "comes from": "an IP address",
+     "permissions": []
+    },
+    "starts": true
+   },
+   "no place for a peer": {
+    "127.0.0.1:next": null,
+    "127.0.0.1:port": null,
+    "starts": true
+   }
+  },
+  "effect-blocksdir": {
+   "given late": {
+    "with it": {
+     "starts": false,
+     "status": 1,
+     "stderr": "Error loading block database.\nPlease restart with -reindex or -reindex-chainstate to recover."
+    },
+    "without it": {
+     "an old block": true,
+     "blocks": [
+      0,
+      20
+     ],
+     "starts": true,
+     "status": 0
+    },
+    "without it again": {
+     "an old block": true,
+     "blocks": [
+      20,
+      40
+     ],
+     "starts": true,
+     "status": 0
+    }
+   },
+   "left out and given again": {
+    "with it": {
+     "an old block": true,
+     "blocks": [
+      0,
+      20
+     ],
+     "starts": true,
+     "status": 0
+    },
+    "with it after that": {
+     "an old block": true,
+     "blocks": [
+      40,
+      60
+     ],
+     "starts": true,
+     "status": 0
+    },
+    "with it again": {
+     "an old block": true,
+     "blocks": [
+      20,
+      40
+     ],
+     "starts": true,
+     "status": 0
+    },
+    "without it": {
+     "starts": false,
+     "status": 1,
+     "stderr": "Error loading block database.\nPlease restart with -reindex or -reindex-chainstate to recover."
+    }
+   }
+  },
+  "effect-blocksonly": {
+   "with a peer": {
+    "a template": true,
+    "in its mempool after the block": 0,
+    "it says that it wants transactions": false,
+    "starts": true,
+    "the block arrives": true,
+    "the connection lasts": true,
+    "the peer gets its payment": true,
+    "the peer's transactions in its mempool": 0
+   }
+  },
+  "effect-connect": {
+   "a name": {
+    "calls": [
+     "the peer, port 18444"
+    ],
+    "starts": true,
+    "still runs": true
+   },
+   "an address": {
+    "calls": [
+     "the peer, port 18444"
+    ],
+    "starts": true,
+    "still runs": true
+   },
+   "beside -onlynet": {
+    "calls": [
+     "the peer, port 18444"
+    ],
+    "starts": true,
+    "still runs": true
+   },
+   "cjdns, not reachable": {
+    "starts": true,
+    "still runs": true
+   },
+   "i2p, no port": {
+    "calls": [
+     "the peer"
+    ],
+    "starts": true,
+    "still runs": true
+   },
+   "no names, a name": {
+    "connections": [],
+    "starts": true
+   },
+   "no names, an address": {
+    "connections": [
+     "manual"
+    ],
+    "starts": true
+   },
+   "no port": {
+    "calls": [
+     "the peer, port 18444"
+    ],
+    "starts": true,
+    "still runs": true
+   },
+   "onion, no port": {
+    "calls": [
+     "the peer, port 18444"
+    ],
+    "starts": true,
+    "still runs": true
+   }
+  },
+  "effect-i2p": {
+   "a bind elsewhere": {
+    "a peer from I2P": {
+     "comes from": "i2p",
+     "permissions": []
+    },
+    "asks the router for peers": true,
+    "starts": true,
+    "still runs": true
+   },
+   "a whitebind": {
+    "a peer from I2P": {
+     "comes from": "i2p",
+     "permissions": []
+    },
+    "asks the router for peers": true,
+    "starts": true,
+    "still runs": true
+   },
+   "a whitebind and a bind": {
+    "a peer from I2P": {
+     "comes from": "i2p",
+     "permissions": []
+    },
+    "asks the router for peers": true,
+    "starts": true,
+    "still runs": true
+   },
+   "an onion bind alone": {
+    "a peer from I2P": {
+     "comes from": "i2p",
+     "permissions": []
+    },
+    "asks the router for peers": true,
+    "starts": true,
+    "still runs": true
+   },
+   "no place for a peer": {
+    "a peer from I2P": null,
+    "asks the router for peers": true,
+    "starts": true,
+    "still runs": true
+   },
+   "usual": {
+    "a peer from I2P": {
+     "comes from": "i2p",
+     "permissions": []
+    },
+    "asks the router for peers": true,
+    "starts": true,
+    "still runs": true
+   }
+  },
+  "effect-killed": {
+   "with some blocks": {
+    "all of it ends": true,
+    "starts": true,
+    "the next start": {
+     "has its chain": false,
+     "starts": true
+    }
+   }
+  },
+  "effect-mocktime": {
+   "at a start": {
+    "a block": true,
+    "a peer's connection": true,
+    "a transaction in the mempool": true,
+    "starts": true
+   }
+  },
+  "effect-onlynet": {
+   "i2p": {
+    "calls": [
+     "i2p"
+    ],
+    "starts": true,
+    "still runs": true
+   },
+   "onion": {
+    "calls": [
+     "onion"
+    ],
+    "starts": true,
+    "still runs": true
+   },
+   "onion, with -onion": {
+    "calls": [
+     "onion"
+    ],
+    "starts": true,
+    "still runs": true
+   },
+   "onion, without DNS seeds": {
+    "calls": [
+     "onion"
+    ],
+    "starts": true,
+    "still runs": true
+   },
+   "onion, without fixed seeds": {
+    "calls": [],
+    "starts": true,
+    "still runs": true
+   }
+  },
+  "effect-payment": {
+   "a proxy": {
+    "others called for it": [],
+    "reaches the tip": true,
+    "starts": true,
+    "the peer gets the payment": true
+   },
+   "a proxy and a name": {
+    "others called for it": [],
+    "reaches the tip": true,
+    "starts": true,
+    "the peer gets the payment": true
+   },
+   "a proxy for onion alone": {
+    "others called for it": [],
+    "reaches the tip": true,
+    "starts": true,
+    "the peer gets the payment": true
+   },
+   "a proxy, -privatebroadcast=0": {
+    "others called for it": [],
+    "reaches the tip": true,
+    "starts": true,
+    "the peer gets the payment": true
+   },
+   "no proxy": {
+    "others called for it": [],
+    "reaches the tip": true,
+    "starts": true,
+    "the peer gets the payment": true
+   }
+  },
+  "effect-persistmempool": {
+   "over some starts": {
+    "after a run that keeps none, its own payment": 0,
+    "after it, the payment from before": 1,
+    "in a run that keeps none": 0
+   }
+  },
+  "effect-proxy": {
+   "cjdns": {
+    "calls": [
+     "the peer, port 18444"
+    ],
+    "starts": true,
+    "still runs": true
+   },
+   "cjdns, taken out": {
+    "calls": [],
+    "starts": true,
+    "still runs": true
+   },
+   "no password": {
+    "calls": [
+     "the peer, port 18444"
+    ],
+    "starts": true,
+    "still runs": true
+   },
+   "no password, none offered": {
+    "calls": [
+     "the peer, port 18444"
+    ],
+    "starts": true,
+    "still runs": true
+   }
+  },
+  "effect-prune": {
+   "left out and given again": {
+    "before it": {
+     "an old block": true,
+     "blocks": [
+      0,
+      200
+     ],
+     "starts": true,
+     "status": 0
+    },
+    "with it": {
+     "an old block": true,
+     "blocks": [
+      200,
+      400
+     ],
+     "starts": true,
+     "status": 0
+    },
+    "with it again": {
+     "an old block": true,
+     "blocks": [
+      600,
+      800
+     ],
+     "starts": true,
+     "status": 0
+    },
+    "without it": {
+     "an old block": true,
+     "blocks": [
+      400,
+      600
+     ],
+     "starts": true,
+     "status": 0
+    }
+   }
+  },
+  "effect-rights": {
+   "a whitebind": {
+    "127.0.0.1:third": {
+     "comes from": "an IP address",
+     "permissions": [
+      "download",
+      "mempool",
+      "noban",
+      "relay"
+     ]
+    },
+    "127.0.0.1:third, v1": {
+     "comes from": "an IP address",
+     "permissions": [
+      "download",
+      "mempool",
+      "noban",
+      "relay"
+     ]
+    },
+    "starts": true
+   },
+   "a whitelist": {
+    "127.0.0.1:next": {
+     "comes from": "onion",
+     "permissions": []
+    },
+    "127.0.0.1:port": {
+     "comes from": "an IP address",
+     "permissions": [
+      "download",
+      "mempool",
+      "noban",
+      "relay"
+     ]
+    },
+    "starts": true
+   },
+   "a whitelist, with I2P": {
+    "127.0.0.1:port": {
+     "comes from": "an IP address",
+     "permissions": [
+      "download",
+      "mempool",
+      "noban",
+      "relay"
+     ]
+    },
+    "starts": true
+   }
+  },
+  "effect-seednode": {
+   "a name": {
+    "calls": [
+     "the seed node"
+    ],
+    "starts": true,
+    "still runs": true
+   },
+   "an address": {
+    "calls": [
+     "the peer, port 18444"
+    ],
+    "starts": true,
+    "still runs": true
+   },
+   "onion, no port": {
+    "calls": [
+     "the peer, port 18444"
+    ],
+    "starts": true,
+    "still runs": true
+   }
+  },
+  "effect-start": {
+   "-asmap, no map": {
+    "starts": false,
+    "status": 1,
+    "stderr": "Error: Could not parse asmap file \"<datadir>/no-map\""
+   },
+   "-dns=0": {
+    "starts": true,
+    "still runs": true
+   },
+   "-limitclustersize": {
+    "starts": false,
+    "status": 1,
+    "stderr": "Error: -maxmempool must be at least 320 MB"
+   },
+   "-maxtipage": {
+    "starts": true,
+    "still runs": true
+   },
+   "-onlynet=onion without a proxy": {
+    "starts": false,
+    "status": 1,
+    "stderr": "Error: Outbound connections restricted to Tor (-onlynet=onion) but the proxy for reaching the Tor network is not provided: none of -proxy, -onion or -listenonion is given"
+   },
+   "-rpcport, a taken one": {
+    "starts": false,
+    "status": 1,
+    "stderr": "Error: Unable to start HTTP server. See debug log for details."
+   },
+   "-signetchallenge": {
+    "starts": true,
+    "still runs": true
+   },
+   "-signetseednode": {
+    "starts": true,
+    "still runs": true
+   }
+  },
+  "effect-tor": {
+   "a bind": {
+    "a peer from Tor": {
+     "comes from": "an IP address",
+     "permissions": []
+    },
+    "a service": true,
+    "starts": true,
+    "still runs": true
+   },
+   "a bind elsewhere": {
+    "a peer from Tor": {
+     "comes from": "an IP address",
+     "permissions": []
+    },
+    "a service": true,
+    "starts": true,
+    "still runs": true
+   },
+   "a whitebind": {
+    "a peer from Tor": {
+     "comes from": "onion",
+     "permissions": []
+    },
+    "a service": true,
+    "starts": true,
+    "still runs": true
+   },
+   "no lock": {
+    "a peer from Tor": {
+     "comes from": "onion",
+     "permissions": []
+    },
+    "a service": true,
+    "starts": true,
+    "still runs": true
+   },
+   "nobody there": {
+    "a service": false,
+    "starts": true,
+    "still runs": true
+   },
+   "nobody there, no service": {
+    "starts": true,
+    "still runs": true
+   },
+   "usual": {
+    "a peer from Tor": {
+     "comes from": "onion",
+     "permissions": []
+    },
+    "a service": true,
+    "starts": true,
+    "still runs": true
+   }
+  }
+ }
+}

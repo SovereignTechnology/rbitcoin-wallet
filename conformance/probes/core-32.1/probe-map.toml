@@ -6,7 +6,8 @@
 #         "partly"   = some of it; `open` says what is still missing.
 # A cited probe with no entry here has not been run. conformance/tools/check_probes.py writes the table.
 # `keys` that begin with `wallet.` are the probes of conformance/oracles/probes.py, in results/wallet.json; those with
-# `http.` and `launcher.` the ones of transport.py and launcher.py there, in results/http.json and launcher.json.
+# `http.`, `launcher.` and `effects.` the ones of transport.py, launcher.py and effects.py there, in results/http.json,
+# launcher.json and effects.json.
 # `tests` are for a question about our own programs, which a test of theirs answers: `<file>::<function>`.
 #
 # results/help.json and results/openrpc.json are NOT from that run any more. The run passed them through its
@@ -729,3 +730,88 @@ finding = "All of Core's names, alone and in a list, and an empty one. `in` alon
 status = "answered"
 tests = ["conformance/oracles/node.py::no_seeds"]
 finding = "Nobody, on signet and watched for 90 seconds. A second node with a `connect` line is seen to call that address, so the watch sees a call."
+
+[probe.effect-onlynet]
+status = "answered"
+keys = ["effects.effect-onlynet"]
+finding = "Signet, and an empty address book. With `-onlynet=onion`, over `-proxy` or `-onion`, Core calls the onion addresses that are built in and nothing else, with `-dnsseed=0` too; with `-fixedseeds=0` it calls nobody. With `-onlynet=i2p` it asks the router for the built-in I2P ones. Ours the same."
+
+[probe.effect-connect]
+status = "answered"
+keys = ["effects.effect-connect"]
+finding = "An address, an onion address and a name are asked of the proxy as they are given, at the port 18444 when there is none, and an I2P address of the router. Nobody else is called, although the folder knows three others. `-onlynet=onion` beside it changes nothing, and with a cjdns address that cannot be reached the program starts. With `-dns=0` an address is called and a name is not. Ours the same for the addresses. It refuses a name behind a proxy, the start beside `-onlynet` (`11` U43), the cjdns address and `-dns=0` (their rows in `07`)."
+
+[probe.effect-seednode]
+status = "answered"
+keys = ["effects.effect-seednode"]
+finding = "An address and an onion address are called at the port 18444 when none is given, and a name is asked of the proxy. Ours the same for the two addresses; it refuses a name (the row of `-seednode`)."
+
+[probe.effect-addnode]
+status = "answered"
+keys = ["effects.effect-addnode"]
+finding = "A connection of the type `manual`, to an address and to `localhost` alike. Ours the same, by the node's call (LA-057)."
+
+[probe.effect-proxy]
+status = "answered"
+keys = ["effects.effect-proxy"]
+finding = "Core uses a proxy that wants no password, with and without `-proxyrandomize=0`. It calls a cjdns peer through `-proxy`, and with `-proxy=0=cjdns` not through it. Ours starts and warns, and reaches nobody through such a proxy (LA-054, `11` U44); it refuses both starts with the cjdns peer (the row of `-proxy`)."
+
+[probe.effect-payment]
+status = "answered"
+keys = ["effects.effect-payment"]
+finding = "The connected peer gets a payment of the program's own, without a proxy, beside `-proxy`, beside `-onion` and with `-privatebroadcast=0`, and nobody else is called for it. Ours the same; it refuses a name behind the proxy (`11` U43)."
+
+[probe.effect-blocksonly]
+status = "answered"
+keys = ["effects.effect-blocksonly"]
+finding = "Core tells its peer that it wants no transactions and gets none, the peer gets its own payment, the next block empties its mempool, and it gives a block template. Ours, which only the conformance build lets start this way (CM-031): the node says that it wants transactions and ends the connection when one comes, its own payment does not leave and is still in the mempool after the block, and `getblocktemplate` is an error (`11` U30)."
+
+[probe.effect-persistmempool]
+status = "answered"
+keys = ["effects.effect-persistmempool"]
+finding = "A run with `-persistmempool=0` starts with an empty mempool and leaves the saved one as it is: the payment from before is back in the run after it, and its own is not. Ours starts empty as well, but then the payment from before is gone and its own is there. There is a warning (`11` U31)."
+
+[probe.effect-mocktime]
+status = "answered"
+keys = ["effects.effect-mocktime"]
+finding = "The next block, a transaction's entry into the mempool and a peer's connection all have the time that was given. Ours the same, by the node's call (LA-057)."
+
+[probe.effect-blocksdir]
+status = "answered"
+keys = ["effects.effect-blocksdir"]
+finding = "A folder that was used with `-blocksdir` does not start without it, and one that was used without does not start with it: status 1, `Error loading block database.` and `Please restart with -reindex or -reindex-chainstate to recover.` With what it was used with it goes on, all blocks there. Ours the same with other words, which say what to move where (LA-055)."
+
+[probe.effect-prune]
+status = "answered"
+keys = ["effects.effect-prune"]
+finding = "On a chain of 800 blocks `-prune=550` drops nothing: Core starts with it, without it and with it again, and gives an old block each time. Ours takes it too, but the node drops the signatures of all blocks but the last 288 at any size, so that an old one is `Block not available (pruned data)`; and it refuses the start without the option (LA-055 and the row of `-prune`)."
+
+[probe.effect-i2p]
+status = "answered"
+keys = ["effects.effect-i2p"]
+finding = "A peer that comes in over the router is one of the network `i2p` and without rights, whatever `-bind` and `-whitebind` say. With `-maxconnections=8` there is no place for it, and Core asks the router for peers all the same. Ours the same, but lists such a peer as one from an IP address (`11` U35), and asks the router for none where there is no place."
+
+[probe.effect-tor]
+status = "answered"
+keys = ["effects.effect-tor"]
+finding = "Without a `-bind` Tor is told to lead the peers of the onion service to a listener of their own, and they are peers of the network `onion` without rights, beside a `-whitebind` too. With a `-bind` they come to that one and count as peers from an IP address. Tor's control port may want a cookie or nothing. Where nobody answers there the program goes on without the service. Ours the same, but lists all of them as peers from an IP address (`11` U35)."
+
+[probe.effect-bind]
+status = "answered"
+keys = ["effects.effect-bind"]
+finding = "`-bind=0.0.0.0` and `-bind=[::]` go together in either order, and `[::]` alone takes no IPv4. A `-whitebind` for 0.0.0.0 at the port of a `[::]` gives its rights to IPv4 peers alone. With `-maxconnections=8` nobody gets in. Ours the same, but for `[::]` alone, where the node takes IPv4 too, with a warning (LA-072, `11` U38), and the grant beside it, which ends the start."
+
+[probe.effect-rights]
+status = "answered"
+keys = ["effects.effect-rights"]
+finding = "Whoever comes to a `-whitebind` has its rights, by the transport v2 and v1. Those of a `-whitelist` go to peers from its addresses, beside `-i2psam` too, and not to those that come to the onion listener. Ours the same, but for v1, which the conformance build takes away there (CM-032); beside `-i2psam` a grant for this machine does nothing, with a warning (the row of `-whitelist`)."
+
+[probe.effect-start]
+status = "answered"
+keys = ["effects.effect-start"]
+finding = "Four errors, status 1: a file for `-asmap` that is no map, `-limitclustersize=8000` without the mempool it needs, `-onlynet=onion` without a proxy, and an `-rpcport` that is taken. With `-signetchallenge`, `-signetseednode`, `-dns=0` and `-maxtipage=-1` Core starts. Ours has the same four texts, and refuses the last two (their rows in `07`)."
+
+[probe.effect-killed]
+status = "answered"
+keys = ["effects.effect-killed"]
+finding = "Killed 20 blocks after its first start, Core has none of them at the next one: they were not written yet. Of ours nothing stays behind. The node is told that its launcher is gone and stops as always, and the next start has the 20 blocks (LA-070)."

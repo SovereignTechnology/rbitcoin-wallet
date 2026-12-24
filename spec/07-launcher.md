@@ -397,7 +397,9 @@ The plan's fourth value, "warned", is **accepted-no-effect** here.
   `-signetseednode`. An address is taken as Core takes one that it may not look up, as an IP literal
   (`core:src/netbase.cpp:191-214`); where Core would look a name up, the row says what is done. The tables'
   "Mapping and notes" cells give each function's rule. *Verified by:* `differential`,
-  `test/functional/feature_config_args.py`, `test/functional/feature_proxy.py`.
+  `test/functional/feature_config_args.py`, `test/functional/feature_proxy.py`; and for what the lines then do at the
+  node `probe:effect-onlynet`, `probe:effect-seednode`, `probe:effect-payment`, `probe:effect-blocksonly`,
+  `probe:effect-persistmempool`, `probe:effect-rights`, `probe:effect-start`.
 - **LA-047** Parameter interaction (LA-026) MUST be made where Core makes it, right after the version line is
   logged (`core:src/bitcoind.cpp:187-189`): every soft-set of §2.1 in Core's order, each that takes effect logged
   at info with Core's text, `parameter interaction: <cause> -> setting <option>=<value>`
@@ -453,7 +455,7 @@ The plan's fourth value, "warned", is **accepted-no-effect** here.
   one is on an address of CJDNS, the node announces that address, also where Core does not (`-externalip` row).
   On the node's `master`, commit `6dff665d6`, the peers of I2P come over the node's own connections to the router, and
   an onion service has a listener of its own (`11` U34): with a release of that the first case goes.
-  *Verified by:* the tests of `rbw-launcher-core`, `differential`.
+  *Verified by:* `probe:effect-i2p`, `probe:effect-tor`, the tests of `rbw-launcher-core`, `differential`.
 - **LA-052** With `-connect` the node MUST connect to the peers that it names and to nobody else, as Core does
   (`core:src/init.cpp:2328-2338`, `core:src/net.cpp:2615-2644`). The node does, once it has caught up with the chain.
   Until then it also dials the addresses in its address book, the file `peers` of its data directory
@@ -470,7 +472,8 @@ The plan's fourth value, "warned", is **accepted-no-effect** here.
   start with a book that the options rule out. A line in `debug.log` says what was done.
   Two things stay different. An address that a peer of `-connect` sends unasked while the node catches up is dialled
   too (`11` U41). And in such a run `getnodeaddresses` and `getaddrmaninfo` know only those few addresses, where Core
-  still has its whole book. *Verified by:* the tests of `rbw-launcher-core`, the launcher's spawn tests.
+  still has its whole book. *Verified by:* `probe:effect-connect`, the tests of `rbw-launcher-core`, the launcher's
+  spawn tests.
 - **LA-053** With an explicit `-listenonion=1` the launcher MUST see, before it starts the node, whether Tor lets the
   node in. The node ends its start when Tor does not, and it looks for Tor's cookie at one fixed place unless it is
   told another (§4.1). Core asks Tor where the cookie is, starts without Tor, and tries again as long as it runs
@@ -486,7 +489,7 @@ The plan's fourth value, "warned", is **accepted-no-effect** here.
   asks Tor only when it starts, so once this is put right a new start is needed.` Core writes such things to its log
   alone, but there it goes on trying (`11` U28). A cookie that is not this Tor's the launcher cannot tell: then the node
   ends its start with a line of its own, which is relayed (LA-066). What the launcher may ask, and how long it waits:
-  `06` SE-075. *Verified by:* the tests of `rbw-launcher-core`, the launcher's spawn tests.
+  `06` SE-075. *Verified by:* `probe:effect-tor`, the tests of `rbw-launcher-core`, the launcher's spawn tests.
 - **LA-054** The node gives every SOCKS proxy a user name and a password that it makes up, and goes no further with one
   that does not take them (`rbitcoin:crates/rbitcoin-net/src/socks.rs:183-209`, `:335-348`). Core also offers to go
   without, and offers nothing else with `-proxyrandomize=0` (`core:src/netbase.cpp:402-411`, `:445-446`, `:817-827`;
@@ -496,8 +499,8 @@ The plan's fourth value, "warned", is **accepted-no-effect** here.
   nobody through this one. Tor's SOCKS port takes them.` The start goes on. A proxy that gives no answer in time is
   passed over without a word: it may be there later, and the node asks it anew for every connection. The limits are
   those of LA-053. The proxy of Core's test framework hands its test a greeting without a request as an error
-  (`core:test/functional/test_framework/socks5.py:228-231`); no script that is run here has one. *Verified by:* the
-  tests of `rbw-launcher-core`, the launcher's spawn tests.
+  (`core:test/functional/test_framework/socks5.py:228-231`); no script that is run here has one. *Verified by:*
+  `probe:effect-proxy`, the tests of `rbw-launcher-core`, the launcher's spawn tests.
 - **LA-055** What `-blocksdir` and `-prune` do to the node's files lasts. Once a part of them is in the second
   directory, the node notes that in `store/seqsigwit.reloc` and starts only with `datadir_cold`; once it has run with
   `prune_seqsigwit` it notes that in `store/seqsigwit.prune` and starts only with that
@@ -517,8 +520,8 @@ The plan's fourth value, "warned", is **accepted-no-effect** here.
   to what its data directory names (`rbitcoin:crates/rbitcoin-store/src/tx_table/mod.rs:1094-1102`), and the node that
   they belong to never starts again. Without one it removes them, or ends with `store meta missing`
   (`rbitcoin:crates/rbitcoin-store/src/store.rs:669-681`). The launcher itself changes nothing. *Verified by:*
-  `probe:node-second-directory`, `probe:node-prune-toggle`, the tests of `rbw-launcher-core`, the launcher's spawn
-  tests.
+  `probe:node-second-directory`, `probe:node-prune-toggle`, `probe:effect-blocksdir`, `probe:effect-prune`, the tests
+  of `rbw-launcher-core`, the launcher's spawn tests.
 - **LA-056** Core looks at the free space when it starts, every five minutes while it runs, and before it writes blocks
   or its chain state (`core:src/init.cpp:1538-1548`, `:2034-2060`; `core:src/flatfile.cpp:70`;
   `core:src/validation.cpp:2775`), and ends in good order when there is too little. The node never looks (`11` U47). So
@@ -553,8 +556,9 @@ The plan's fourth value, "warned", is **accepted-no-effect** here.
   Each call is made once in a run, and not again when the node answers again after a pause: a client may have set
   another time by then, or taken a peer away. The node's RPC opens before it catches up with the chain (§4.1; its key
   `sh_index`, with which that is otherwise, is never written), so what these options say holds from then on, and not
-  yet while the node opens its store. *Verified by:* `probe:node-named-peer`, `probe:node-mock-time`, the tests of
-  `rbw-launcher-core` and of `rbw-edge`, the launcher's spawn tests.
+  yet while the node opens its store. *Verified by:* `probe:node-named-peer`, `probe:node-mock-time`,
+  `probe:effect-addnode`, `probe:effect-mocktime`, the tests of `rbw-launcher-core` and of `rbw-edge`, the launcher's
+  spawn tests.
 
 Defaults: constants and their locations are in Appendix A. "chain" means a per-chain value.
 
@@ -1051,15 +1055,15 @@ Paths below are under `rbitcoin:crates/rbitcoin-node/src/` unless given in full.
   it has one thread. Check (4) depends on `/proc`, and on the launcher being dumpable: the executable of a
   process that is not dumpable cannot be read through `/proc` by its own children. Step S16 of
   `docs/m0-plan.md` (`06` §7) MUST keep the launcher dumpable or replace that check. *Verified by:*
-  `probe:pdeathsig`, the launcher's spawn tests (a launcher killed with SIGKILL; a shim started by another
-  program).
+  `probe:pdeathsig`, `probe:effect-killed`, the launcher's spawn tests (a launcher killed with SIGKILL; a shim started
+  by another program).
 - **LA-071** The launcher MUST NOT set the node's `alert_notify` or `startup_notify` (D8). As built at step S10
   of `docs/m0-plan.md`: neither key has a type in the launcher's table (LA-060), a key without one cannot be
   written (LA-061), and `conformance/tools/gen_node_keys.py --check` fails if either is ever listed there.
   *Verified by:* `probe:no-secret-on-argv` (conf content check).
 - **LA-072** Before starting the node, the launcher SHOULD test-bind every TCP address the node will listen on,
-  so a busy port fails the start instead of ending the run after catch-up. *Verified by:* `differential`, the
-  launcher's spawn tests.
+  so a busy port fails the start instead of ending the run after catch-up. *Verified by:* `probe:effect-bind`,
+  `differential`, the launcher's spawn tests.
   As built (S22), after the conf lines are checked and before the file is written: every line that is a TCP
   listener with a port other than 0 (the P2P `listen` lines, `=onion` included, `net_permission_bind`,
   `rpc_listen`; `health_listen` has port 0) is bound, all held at once and then let go, with sockets made as the
@@ -1787,6 +1791,8 @@ environment value: list environment variable names only.
 | `core-help-options` | `bitcoind -help-debug`; extract `^  -[a-z0-9-]+`; diff against §3's generated list (hidden options are compared with the `AddArg` calls instead) | LA-040, LA-045 |
 | `core-error-order` | `bitcoind` with one bad value for each check of its start, then with each beside the next in the order of the source (`BAD_VALUES` in `conformance/oracles/launcher.py`) | LA-041, the order of Core's errors |
 | `core-open-files` | `bitcoind` with a limit on open files from 100 to 1024 and the options that need some (`OPEN_FILES` in `conformance/oracles/launcher.py`) | LA-050, what a start says when there are too few |
+| `effect-onlynet`, `effect-connect`, `effect-seednode`, `effect-addnode`, `effect-proxy`, `effect-payment`, `effect-blocksonly`, `effect-persistmempool`, `effect-mocktime`, `effect-blocksdir`, `effect-prune`, `effect-i2p`, `effect-tor`, `effect-bind`, `effect-rights`, `effect-start` | the cases of that name in `conformance/oracles/effects.py`, on Core and on ours | whether the lines that §3 gives the node do there what the options do in Core: LA-046, LA-051 to LA-055, LA-057, LA-072 |
+| `effect-killed` | the program killed with SIGKILL after 20 blocks, on Core and on ours, then a start | LA-070 with the real node: whether something stays, and what the next start finds |
 | `core-parse-errors` | `bitcoind -foo`; `bitcoind foo`; `bitcoind -datadir=$D/missing`; `bitcoind -datadir=$D/missing foo`; `bitcoind -help -datadir=$D/missing`; `bitcoind -datadir=$D -help foo`; `bitcoind -help -datadir=$E` on an empty `$E`, then `ls -A $E`; conf files holding `-x=1`, `rpcpassword=a#b`, `noprune`, `conf=x`, `reindex=1`, `bogus=1`, `[bogus]` | LA-001, LA-002, LA-021, LA-022 texts, exit codes, the order of the failures, and what `-help` leaves in a fresh datadir |
 | `core-daemonwait` | `bitcoind -daemonwait`, then `bitcoin-cli stop`; again with `-pid=$D/none/x.pid` (fails inside init, after the fork) | LA-003 stdout, stderr, exit status |
 | `core-settings-before-lock` | start node A on `$D`; `sha256sum $D/regtest/settings.json`; start node B on `$D`; hash again | whether Core rewrites `settings.json` before the lock fails (D10) |
@@ -1835,12 +1841,13 @@ Nothing below is used as a normative fact; each is a reason a requirement names 
    sentence).
 3. Closed: the node takes a socket path of 107 bytes, LA-063's limit, and ends with status 1 at 108
    (`probe:node-socket-path-limit`).
-4. That `PR_SET_PDEATHSIG` fires when the launcher dies, given the thread that forked the node may exit first
-   (`probe:pdeathsig`). The launcher forks the node from its only thread, and its spawn tests see a stand-in
-   for the node get SIGTERM when the launcher is killed with SIGKILL; a real node is still unproven.
+4. Closed: `PR_SET_PDEATHSIG` fires when the launcher dies. It forks the node from its only thread. Its spawn tests see
+   a stand-in for the node get SIGTERM when the launcher is killed with SIGKILL (`probe:pdeathsig`), and a real node
+   then stops in good order (`probe:effect-killed`).
 5. The `QSettings` file location for Bitcoin-Qt on Linux; Core's documentation defers to Qt
    (`core:doc/files.md:101-103`).
-6. Whether the release `bitcoind` 32.1 binaries are built with ZMQ, the external signer and `HAVE_SYSTEM`.
+6. Closed: the release `bitcoind` 32.1 is built with ZMQ, the external signer and `HAVE_SYSTEM`, as its help shows
+   (`conformance/data/core-32.1/texts/bitcoind-help-debug.txt`).
    Without ZMQ the `-zmqpub*` options are still accepted as hidden no-ops (`core:src/init.cpp:640-662`);
    without the other two, `-signer` and the `-*notify` options are not registered at all
    (`core:src/init.cpp:502-504`, `:515-517`, `:547-550`; `core:src/wallet/init.cpp:66-68`, `:74-76`). LA-040's
@@ -1848,9 +1855,11 @@ Nothing below is used as a normative fact; each is a reason a requirement names 
 7. Closed: the node behaviour listed in the node probes above. `conformance/oracles/node.py` asks the pinned node each
    of them and fails when an answer changes.
 8. That `apply_kv` is the only place the node accepts conf keys (the count of 117 is from its match arms only).
-9. Core's exact text for `-onlynet=onion` without a proxy, and for an `-rpcport` that cannot be bound.
-10. Core's default P2P ports per chain; this document takes them from rbitcoin's "Core-matching" values
-    (`rbitcoin:crates/rbitcoin-primitives/src/lib.rs:284-293`), not from `core:src/kernel/chainparams.cpp`.
+9. Closed: Core's texts for `-onlynet=onion` without a proxy, and for an `-rpcport` that is taken; ours are the same
+   (`probe:effect-start`).
+10. Closed: Core's default P2P ports are those that this document takes from rbitcoin's "Core-matching" values
+    (`rbitcoin:crates/rbitcoin-primitives/src/lib.rs:273-282`; `core:src/kernel/chainparams.cpp:153`, `:278`, `:385`,
+    `:535`, `:624`).
 11. That `mempool_size_mb = n` gives about the same capacity as Core's `-maxmempool=n`.
 12. That the StartOS model (`rbitcoin-startos/startos/fileModels/rbitcoin.conf.ts`) targets node 0.9.2; taken
     from the brief. All its keys exist in master's key set.
@@ -1860,12 +1869,13 @@ Nothing below is used as a normative fact; each is a reason a requirement names 
 15. Closed: the node's exit status after a stop by SIGTERM is 0, and by SIGINT, SIGHUP, SIGUSR1 and SIGUSR2 too
     (`probe:node-sigterm-exit-code`).
 16. Whether Core applies any timeout to a signer call; none was found in `core:src/common/run_command.cpp`.
-17. Whether the node raises a warning string for the cases Core's `-alertnotify` covers (unknown version
-    bits), which LA-124 needs.
+17. Closed: the node warns of unknown version bits in Core's words, `Unknown new rules activated (versionbit <n>)`
+    (`rbitcoin:crates/rbitcoin-net/src/versionbits_warn.rs:42-44`), which LA-124 needs.
 18. Closed: `CLIENT_NAME` is `rbitcoin-wallet` (owner's decision, 2026-11-26).
-19. Which of the fields LA-083 would check the node reports (`getnetworkinfo.networks[].proxy` and `reachable`,
-    `localrelay`, `getblockchaininfo.pruned`, `getindexinfo`), and that Core's `localrelay` is false under
-    `-blocksonly`.
+19. Closed: the node reports every field that LA-083 would check
+    (`rbitcoin:crates/rbitcoin-rpc/src/methods/net.rs:409-435`, `:453`;
+    `rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:104`, `:1627`), and Core's `localrelay` is false under
+    `-blocksonly` (`core:src/rpc/net.cpp:753`, `core:src/net_processing.cpp:1975`).
 20. What Core's C++ library does where `InitConfig` leans on it, none of which is in Core's own source: the
     text of a `std::filesystem` exception that `InitConfig` lets through as an error
     (`core:src/common/init.cpp:116-118`), which `rbw-args` words as libstdc++ is known to
@@ -1881,5 +1891,6 @@ Nothing below is used as a normative fact; each is a reason a requirement names 
 22. What a real node does with a SIGTERM that arrives before its handler is installed, and whether its store
     takes that as it takes any other kill. LA-069 (a) counts the node's end by that signal as a completed
     stop; the launcher's tests show it with a stand-in that has no handler at all.
-23. Everything of §4.2 "as built" against a real `rbitcoin-node`: the launcher's spawn tests run against the
-    fake node of `rbw-testkit`, which follows the node's source by reading (`docs/m0-plan.md` §8).
+23. Closed: §4.2 "as built" holds with a real `rbitcoin-node`, which is what Core's scripts and the questions of
+    `conformance/oracles/` run with in every lab. The launcher's spawn tests run with the fake node of `rbw-testkit`,
+    which follows the node's source by reading (`docs/m0-plan.md` §8).
