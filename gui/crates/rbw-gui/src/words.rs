@@ -18,6 +18,9 @@ use crate::look::{area, fill};
 /// The longest text that is looked at, in characters. Nobody reads more on one line, and a text that somebody else
 /// wrote can have any length.
 const LONGEST: usize = 1024;
+/// How many signs of a long text are measured at once, how many bytes they may have, and how often that is done for one
+/// line. A sign can have any number of accents, and letters can be without width.
+const PART: (usize, usize, usize) = (32, 1024, 64);
 
 /// Where a text that is too long is cut.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -54,11 +57,25 @@ impl Style {
     }
 }
 
+/// A word, or a space.
+#[derive(Clone, Debug)]
+struct Piece<P> {
+    /// Its first byte in the text.
+    from: usize,
+    /// Where it begins.
+    x: f32,
+    word: Option<Word<P>>,
+}
+
+/// A word and its shape.
+type Word<P> = (Rc<str>, Rc<P>);
+
 /// A text on one line.
 #[derive(Clone, Debug)]
 pub struct Line<P> {
-    /// The words, and where each begins.
-    words: Vec<(f32, Rc<P>)>,
+    pieces: Vec<Piece<P>>,
+    /// How many bytes the text has.
+    bytes: usize,
     size: Size,
 }
 
@@ -74,8 +91,51 @@ impl<P: Paragraph<Font = Font>> Line<P> {
     where
         R: text::Renderer<Font = Font, Paragraph = P>,
     {
-        for (x, word) in &self.words {
-            renderer.fill_paragraph(word, at + Vector::new(*x, 0.0), color, clip);
+        for Piece { x, word, .. } in &self.pieces {
+            if let Some((_, word)) = word {
+                renderer.fill_paragraph(word, at + Vector::new(*x, 0.0), color, clip);
+            }
+        }
+    }
+
+    /// Where the sign at this byte of the text begins.
+    #[must_use]
+    pub fn place(&self, at: usize) -> f32 {
+        if at >= self.bytes {
+            return self.size.width;
+        }
+        let after = self.pieces.partition_point(|piece| piece.from <= at);
+        let piece = after.checked_sub(1).and_then(|last| self.pieces.get(last));
+        let Some(Piece { from, x, word }) = piece else {
+            return 0.0;
+        };
+        let Some((text, word)) = word.as_ref().filter(|_| at > *from) else {
+            return *x;
+        };
+        // The toolkit counts the signs so.
+        let before = text.get(..at - from).unwrap_or(text);
+        let place = word.grapheme_position(0, before.graphemes(false).count());
+        x + place.map_or(0.0, |place| place.x)
+    }
+
+    /// The byte of the text where the sign begins, or ends, whose edge is nearest to this place.
+    #[must_use]
+    pub fn nearest(&self, place: f32) -> usize {
+        let after = self.pieces.partition_point(|piece| piece.x <= place);
+        let piece = after.checked_sub(1).and_then(|last| self.pieces.get(last));
+        let Some(Piece { from, x, word }) = piece else {
+            return 0;
+        };
+        let next = self.pieces.get(after);
+        let next = next.map_or((self.bytes, self.size.width), |next| (next.from, next.x));
+        if let Some((text, word)) = word {
+            let hit = word.hit_test(Point::new(place - x, self.size.height / 2.0));
+            return hit.map_or(next.0, |hit| from + hit.cursor().min(text.len()));
+        }
+        if place - x < (next.1 - x) / 2.0 {
+            *from
+        } else {
+            next.0
         }
     }
 }
@@ -115,7 +175,7 @@ pub struct Words<P> {
     style: Option<Style>,
     /// The width of a space and the height of a line.
     space: Size,
-    words: HashMap<String, Rc<P>>,
+    words: HashMap<Rc<str>, Rc<P>>,
 }
 
 impl<P> Default for Words<P> {
@@ -145,30 +205,92 @@ impl<P: Paragraph<Font = Font>> Words<P> {
     /// Lays out a text on one line. A line break and other signs that are no letters count as a space.
     pub fn line(&mut self, content: &str) -> Line<P> {
         let mut line = Line {
-            words: Vec::new(),
+            pieces: Vec::new(),
+            bytes: content.len(),
             size: Size::new(0.0, self.space.height),
         };
         let space = self.space.width;
-        let mut add = |line: &mut Line<P>, word: &str| {
-            if let Some(word) = self.word(word) {
-                let width = word.min_width();
-                line.words.push((line.size.width, word));
-                line.size.width += width;
-            }
+        let mut add = |from: usize, word: Option<Word<P>>| {
+            let width = word.as_ref().map_or(space, |(_, word)| word.min_width());
+            let x = line.size.width;
+            line.pieces.push(Piece { from, x, word });
+            line.size.width += width;
         };
         if turns(content) {
-            let content = content.replace(char::is_control, " ");
-            add(&mut line, &content);
+            // Each of the signs that are no letters by as many spaces as it has bytes, so that the places stay right.
+            let blank = |sign: char| " ".repeat(sign.len_utf8());
+            let blank = |sign: char| {
+                if sign.is_control() {
+                    blank(sign)
+                } else {
+                    sign.into()
+                }
+            };
+            let content: String = content.chars().map(blank).collect();
+            if let Some(word) = self.word(&content) {
+                add(0, Some(word));
+            }
             return line;
         }
-        let words = content.split(|sign: char| sign == ' ' || sign.is_control());
-        for (index, word) in words.enumerate() {
-            if index > 0 {
-                line.size.width += space;
+        let mut from = 0;
+        for part in content.split_inclusive(|sign: char| sign == ' ' || sign.is_control()) {
+            let word = part.trim_end_matches(|sign: char| sign == ' ' || sign.is_control());
+            if let Some(word) = self.word(word) {
+                add(from, Some(word));
             }
-            add(&mut line, word);
+            if word.len() < part.len() {
+                add(from + word.len(), None);
+            }
+            from += part.len();
         }
         line
+    }
+
+    /// How many bytes at the beginning of a text fit into this width.
+    pub fn reach(&mut self, content: &str, width: f32) -> usize {
+        let (mut end, mut room) = (0, width);
+        for _ in 0..PART.2 {
+            let part = head(content.get(end..).unwrap_or_default());
+            if part.is_empty() {
+                break;
+            }
+            let line = self.line(part);
+            if line.size.width > room {
+                let mut at = line.nearest(room);
+                while at > 0 && line.place(at) > room {
+                    let before = part.get(..at).unwrap_or_default();
+                    at -= before.graphemes(true).next_back().map_or(at, str::len);
+                }
+                return end + at;
+            }
+            room -= line.size.width;
+            end += part.len();
+        }
+        end
+    }
+
+    /// The byte from which on the end of a text fits into this width.
+    pub fn reach_back(&mut self, content: &str, width: f32) -> usize {
+        let (mut from, mut room) = (content.len(), width);
+        for _ in 0..PART.2 {
+            let part = tail(content.get(..from).unwrap_or_default());
+            if part.is_empty() {
+                break;
+            }
+            from -= part.len();
+            let line = self.line(part);
+            let over = line.size.width - room;
+            if over > 0.0 {
+                let mut at = line.nearest(over);
+                while at < part.len() && line.place(at) < over {
+                    let after = part.get(at..).unwrap_or_default();
+                    at += after.graphemes(true).next().map_or(part.len(), str::len);
+                }
+                return from + at.min(part.len());
+            }
+            room -= line.size.width;
+        }
+        from
     }
 
     /// Lays out a label with Qt's `&` before the letter that Alt chooses it by.
@@ -185,14 +307,14 @@ impl<P: Paragraph<Font = Font>> Words<P> {
         }
     }
 
-    fn word(&mut self, word: &str) -> Option<Rc<P>> {
+    fn word(&mut self, word: &str) -> Option<Word<P>> {
         let style = self.style.filter(|_| !word.is_empty())?;
-        if let Some(known) = self.words.get(word) {
-            return Some(Rc::clone(known));
+        if let Some((word, shape)) = self.words.get_key_value(word) {
+            return Some((Rc::clone(word), Rc::clone(shape)));
         }
-        let shaped = Rc::new(style.shape(word));
-        self.words.insert(word.to_owned(), Rc::clone(&shaped));
-        Some(shaped)
+        let (word, shape) = (Rc::from(word), Rc::new(style.shape(word)));
+        self.words.insert(Rc::clone(&word), Rc::clone(&shape));
+        Some((word, shape))
     }
 
     /// The text on one line, cut to a width.
@@ -210,6 +332,25 @@ impl<P: Paragraph<Font = Font>> Words<P> {
     pub fn sweep(&mut self) {
         self.words.retain(|_, word| Rc::strong_count(word) > 1);
     }
+}
+
+/// The first signs of a text, so many as are measured at once.
+fn head(text: &str) -> &str {
+    let text = text
+        .get(..text.floor_char_boundary(PART.1))
+        .unwrap_or_default();
+    let end = text.grapheme_indices(true).nth(PART.0);
+    text.get(..end.map_or(text.len(), |(end, _)| end))
+        .unwrap_or_default()
+}
+
+/// The last ones.
+fn tail(text: &str) -> &str {
+    let from = text.ceil_char_boundary(text.len().saturating_sub(PART.1));
+    let text = text.get(from..).unwrap_or_default();
+    let from = text.grapheme_indices(true).nth_back(PART.0 - 1);
+    text.get(from.map_or(0, |(from, _)| from)..)
+        .unwrap_or_default()
 }
 
 /// Whether something in the text is written from the right to the left, or changes the direction. Where a word stands
@@ -400,17 +541,21 @@ mod tests {
     fn no_space_reaches_the_painter_and_a_word_is_shaped_once() {
         let mut words = words();
         let line = words.line("one two  one ");
-        assert_eq!(line.words.len(), 3);
         assert_eq!(words.words.len(), 2);
-        let [first, second, third] = line.words.as_slice() else {
+        let shown = line.pieces.iter();
+        let shown: Vec<_> = shown
+            .filter_map(|piece| Some((piece.x, piece.word.as_ref()?)))
+            .collect();
+        let [first, second, third] = shown.as_slice() else {
             panic!("three words");
         };
-        assert!(Rc::ptr_eq(&first.1, &third.1));
+        assert!(Rc::ptr_eq(&first.1.1, &third.1.1));
         assert_eq!(first.0, 0.0);
         let space = words.space.width;
         assert!(space > 1.0, "{space}");
-        assert_eq!(second.0, first.1.min_width() + space);
-        assert_eq!(third.0, second.0 + second.1.min_width() + 2.0 * space);
+        assert_eq!(second.0, first.1.1.min_width() + space);
+        assert_eq!(third.0, second.0 + second.1.1.min_width() + 2.0 * space);
+        drop(shown);
         // What no line has any more is forgotten.
         let other = words.line("two three");
         drop(line);
@@ -440,10 +585,79 @@ mod tests {
     fn a_text_from_the_right_to_the_left_stays_whole() {
         let mut words = words();
         for content in ["שלום עולם", "with العربية in it", "a \u{202E}b c"] {
-            assert_eq!(words.line(content).words.len(), 1, "{content:?}");
+            assert_eq!(words.line(content).pieces.len(), 1, "{content:?}");
         }
-        assert_eq!(words.line("привет мир").words.len(), 2);
-        assert_eq!(words.line("你好 世界").words.len(), 2);
+        // Two words and the space between them.
+        assert_eq!(words.line("привет мир").pieces.len(), 3);
+        assert_eq!(words.line("你好 世界").pieces.len(), 3);
+    }
+
+    #[test]
+    fn a_sign_and_its_place_belong_together() {
+        let mut words = words();
+        for content in [
+            "getblockhash 1  é\t2",
+            " one",
+            "one ",
+            "ffi office",
+            "e\u{301}t 你好",
+            " ",
+        ] {
+            let line = words.line(content);
+            let mut signs: Vec<usize> = content.grapheme_indices(true).map(|(at, _)| at).collect();
+            signs.push(content.len());
+            let places: Vec<f32> = signs.iter().map(|at| line.place(*at)).collect();
+            assert_eq!(places.first(), Some(&0.0), "{content:?}");
+            assert_eq!(places.last(), Some(&line.size().width), "{content:?}");
+            assert!(places.is_sorted_by(|a, b| a < b), "{content:?} {places:?}");
+            for (at, place) in signs.iter().zip(&places) {
+                assert_eq!(line.nearest(place - 0.4), *at, "{content:?} {at}");
+                assert_eq!(line.nearest(place + 0.4), *at, "{content:?} {at}");
+            }
+            assert_eq!(line.nearest(-9.0), 0);
+            assert_eq!(line.nearest(9999.0), content.len());
+        }
+        let line = words.line("");
+        assert_eq!((line.place(0), line.nearest(5.0)), (0.0, 0));
+    }
+
+    #[test]
+    fn as_much_of_a_text_fits_as_its_width_says() {
+        let mut words = words();
+        let long = "getblock 00ff iiii mmmm\n".repeat(40);
+        let whole = words.line(&long);
+        let bytes = long.len();
+        for width in [0.0, 0.5, 7.0, 100.0, 333.3, 1000.0, 2500.0] {
+            let end = words.reach(&long, width);
+            assert!(whole.place(end) <= width + 0.01, "{width}: {end}");
+            assert!(whole.place(end + 1) > width - 0.01, "{width}: {end}");
+            let from = words.reach_back(&long, width);
+            let taken = |from: usize| whole.size().width - whole.place(from);
+            assert!(taken(from) <= width + 0.01, "{width}: {from}");
+            assert!(
+                from == 0 || taken(from - 1) > width - 0.01,
+                "{width}: {from}"
+            );
+        }
+        assert_eq!(words.reach(&long, 1e6), bytes);
+        assert_eq!(words.reach_back(&long, 1e6), 0);
+        assert_eq!((words.reach("", 9.0), words.reach_back("", 9.0)), (0, 0));
+    }
+
+    #[test]
+    fn of_a_text_without_end_only_what_is_in_view_is_looked_at() {
+        let mut words = words();
+        let long = "0123456789abcdef".repeat(1 << 20);
+        let end = words.reach(&long, 800.0);
+        assert!((50..500).contains(&end), "{end}");
+        let from = words.reach_back(&long, 800.0);
+        assert!((50..500).contains(&(long.len() - from)), "{from}");
+        // Each sign takes a letter's room, or none at all: there is an end to both.
+        let accents = format!("e{}", "\u{301}".repeat(1 << 20));
+        assert!(words.reach(&accents, 800.0) <= PART.1 * PART.2);
+        let nothing = "\u{200B}".repeat(1 << 20);
+        assert!(words.reach(&nothing, 800.0) <= 3 * PART.0 * PART.2);
+        assert!(nothing.len() - words.reach_back(&nothing, 800.0) <= 3 * PART.0 * PART.2);
     }
 
     #[test]

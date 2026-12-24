@@ -1,8 +1,10 @@
 //! Every text of the program, one module for each context.
 //!
 //! `tests/texts.rs` holds each of them against Core's English catalogue, and those of [`own`] against the opposite:
-//! what Bitcoin-Qt has a text for is said with it.
+//! what Bitcoin-Qt has a text for is said with it. The few that Qt itself has are in neither ([`QT`]).
 
+#[expect(unused_imports, reason = "for the documentation")]
+use crate::text::QT;
 use crate::text::{Msg, OWN};
 
 /// `NAME = "text";`, with `(n)` after a text that counts and `["comment"]` after one that has Qt's comment.
@@ -252,6 +254,16 @@ texts! {
         LAST_BLOCK_AGO = "Last received block was generated %1 ago.";
         NOT_YET_VISIBLE = "Transactions after this will not yet be visible.";
         PROXY = "Proxy is <b>enabled</b>: %1";
+    }
+    /// The menu of a line to type in, Qt's own `src/widgets/widgets/qlineedit.cpp`.
+    line_edit, "QLineEdit" => {
+        UNDO = "&Undo";
+        REDO = "&Redo";
+        CUT = "Cu&t";
+        COPY = "&Copy";
+        PASTE = "&Paste";
+        DELETE = "Delete";
+        SELECT_ALL = "Select All";
     }
     /// What Bitcoin-Qt has no text for, because a node of Core's never needs it.
     own, super::OWN => {

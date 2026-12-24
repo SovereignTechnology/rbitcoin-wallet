@@ -704,6 +704,7 @@ impl Window {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::edit::Action;
     use crate::select::Pick;
 
     const EN: Tr = Tr::english();
@@ -888,7 +889,9 @@ mod tests {
     fn a_running_command_takes_one_of_the_two_places() {
         let mut window = window(false);
         settle(&mut window, at(0), &core);
-        window.console.set_input("scantxoutset".to_owned());
+        window
+            .console
+            .edit(Action::Insert("scantxoutset".to_owned()));
         assert!(matches!(
             window.submit(&EN, LOCAL, None),
             Submit::Run(command) if command.path == "/"
@@ -899,7 +902,7 @@ mod tests {
         window.answered(&EN, LOCAL, Answer::Reply("null".to_owned()));
         assert_eq!(window.due(at(60_000)).len(), 1);
         // The one that ends the program is none that runs.
-        window.console.set_input("stop".to_owned());
+        window.console.edit(Action::Insert("stop".to_owned()));
         assert_eq!(window.submit(&EN, LOCAL, None), Submit::Stop);
         assert!(!window.executing);
     }

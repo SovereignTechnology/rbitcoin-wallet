@@ -13,3 +13,4 @@ workspace = true
 [dependencies]
 rbw-coreutil.workspace = true
 rbw-json.workspace = true
+unicode-segmentation.workspace = true

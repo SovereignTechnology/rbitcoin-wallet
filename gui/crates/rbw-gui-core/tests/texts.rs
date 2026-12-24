@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rbw_gui_core::text::{Msg, OWN, Piece, pieces};
+use rbw_gui_core::text::{Msg, OWN, Piece, QT, pieces};
 use rbw_gui_core::texts;
 
 const CATALOGUE: &str = include_str!("data/core-32.1-qt-texts.tsv");
@@ -47,7 +47,8 @@ fn a_text_that_qt_has_is_qts() {
     let catalogue = catalogue();
     assert!(catalogue.len() > 1000, "{}", catalogue.len());
     let mut wrong = Vec::new();
-    for msg in texts::all().filter(|msg| msg.context != OWN) {
+    let of_qt = |msg: &Msg| msg.context == OWN || QT.contains(&msg.context);
+    for msg in texts::all().filter(|msg| !of_qt(msg)) {
         let key = (msg.context.to_owned(), msg.source.to_owned());
         let of = (msg.comment.to_owned(), msg.counts);
         match catalogue.get(&key) {

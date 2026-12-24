@@ -1963,6 +1963,7 @@ version = "0.0.1"
 dependencies = [
  "rbw-coreutil",
  "rbw-json",
+ "unicode-segmentation",
 ]
 
 [[package]]

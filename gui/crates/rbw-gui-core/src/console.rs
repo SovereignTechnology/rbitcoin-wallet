@@ -6,6 +6,7 @@
 
 mod command;
 
+use crate::edit::{Action, Edit};
 use crate::format::LocalTime;
 use crate::rpc::methods;
 use crate::text::{Piece, Tr, pieces};
@@ -47,6 +48,8 @@ pub enum Style {
 /// One entry of the console.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
+    /// Its number. No other line of this console has it, before or after.
+    pub number: u64,
     /// When.
     pub time: LocalTime,
     /// Whose.
@@ -99,17 +102,29 @@ pub fn endpoint(wallet: Option<&str>) -> String {
     path
 }
 
+/// The words that complete the command line, while they are shown.
+#[derive(Clone, Debug)]
+struct List {
+    /// What was typed: they begin with it.
+    typed: String,
+    /// The one that is marked, which stands in the command line.
+    marked: Option<usize>,
+}
+
 /// The console's state.
 #[derive(Clone, Debug)]
 pub struct Console {
     /// The command line.
-    input: String,
+    input: Edit,
     /// The name this program goes by.
     client: String,
     lines: Vec<Line>,
+    /// How many there ever were.
+    count: u64,
     font_size: u16,
     /// The words that complete a line, sorted.
     words: Vec<String>,
+    list: Option<List>,
     /// Lines that ran, filtered. They are never written anywhere (GU-212).
     history: Vec<String>,
     /// Where in the history Up and Down are; its length when they are not in it.
@@ -126,11 +141,13 @@ impl Console {
     #[must_use]
     pub fn new(tr: &Tr, now: LocalTime, client: &str, font_size: u16) -> Console {
         let mut console = Console {
-            input: String::new(),
+            input: Edit::new(MAX_INPUT),
             client: client.to_owned(),
             lines: Vec::new(),
+            count: 0,
             font_size: font_size.clamp(*FONT_RANGE.start(), *FONT_RANGE.end()),
             words: Vec::new(),
+            list: None,
             history: Vec::new(),
             at: 0,
             before: String::new(),
@@ -149,14 +166,21 @@ impl Console {
 
     /// The command line.
     #[must_use]
-    pub fn input(&self) -> &str {
+    pub fn input(&self) -> &Edit {
         &self.input
     }
 
-    /// The user changed the command line.
-    pub fn set_input(&mut self, mut line: String) {
-        line.truncate(line.floor_char_boundary(MAX_INPUT));
-        self.input = line;
+    /// The user did something in the command line. After what is typed come the words that complete it.
+    pub fn edit(&mut self, action: Action) {
+        let types = matches!(action, Action::Insert(_) | Action::Delete(_));
+        if self.input.perform(action) {
+            let typed = self.input.text();
+            let completes = |word: &String| !typed.is_empty() && word.starts_with(typed);
+            self.list = (types && self.words.iter().any(completes)).then(|| List {
+                typed: typed.to_owned(),
+                marked: None,
+            });
+        }
     }
 
     /// The font's size in points.
@@ -177,7 +201,7 @@ impl Console {
 
     /// Empties the window and the command line; the welcome text comes back.
     pub fn clear(&mut self, tr: &Tr, now: LocalTime) {
-        self.input.clear();
+        self.set_input("");
         self.lines.clear();
         let mut style = Style::Plain;
         let mut text: Vec<(Style, String)> = Vec::new();
@@ -206,11 +230,12 @@ impl Console {
                 _ => text.push((style, part.to_owned())),
             }
         }
-        self.lines.push(Line {
-            time: now,
-            kind: Kind::Reply,
-            text,
-        });
+        self.push(now, Kind::Reply, text);
+    }
+
+    fn set_input(&mut self, line: &str) {
+        self.input.set(line);
+        self.list = None;
     }
 
     /// Takes the names of the methods from the endpoint's answer to `help`.
@@ -223,21 +248,61 @@ impl Console {
         self.words.dedup();
     }
 
-    /// The words that begin with what is typed, sorted.
+    /// The words that begin with what was typed, sorted, while they are to be shown.
     #[must_use]
     pub fn completions(&self) -> &[String] {
-        if self.input.is_empty() {
+        let Some(List { typed, .. }) = &self.list else {
             return &[];
-        }
-        let from = self.words.partition_point(|word| *word < self.input);
+        };
+        let from = self.words.partition_point(|word| word < typed);
         let words = self.words.get(from..).unwrap_or_default();
-        let count = words.partition_point(|word| word.starts_with(&self.input));
+        let count = words.partition_point(|word| word.starts_with(typed));
         words.get(..count).unwrap_or_default()
+    }
+
+    /// The one of them that is marked.
+    #[must_use]
+    pub fn completion(&self) -> Option<usize> {
+        self.list.as_ref()?.marked
+    }
+
+    /// One of them was clicked.
+    pub fn complete(&mut self, which: usize) {
+        if let Some(word) = self.completions().get(which).cloned() {
+            self.set_input(&word);
+        }
+    }
+
+    /// Escape was pressed, or the keyboard is somewhere else now: they are not shown any more.
+    pub fn hide_completions(&mut self) {
+        self.list = None;
+    }
+
+    /// Up (-1) and Down (1): through the words that complete the line while they are shown (`QCompleter`), else through
+    /// the lines from before. After the last word, and before the first, comes what was typed. A larger step does not
+    /// go beyond them.
+    pub fn step(&mut self, by: isize) {
+        let count = self.completions().len();
+        let Some(last) = count.checked_sub(1) else {
+            return self.browse(by);
+        };
+        let marked = match self.completion() {
+            _ if by == 0 => return,
+            None => Some(if by < 0 { last } else { 0 }),
+            Some(at) if by.unsigned_abs() > 1 => Some(at.saturating_add_signed(by).min(last)),
+            Some(at) => at.checked_add_signed(by).filter(|at| *at < count),
+        };
+        let word = marked.and_then(|at| self.completions().get(at)).cloned();
+        if let Some(list) = &mut self.list {
+            list.marked = marked;
+            self.input.set(word.unwrap_or_else(|| list.typed.clone()));
+        }
     }
 
     /// Enter was pressed, with this wallet chosen (`core:src/qt/rpcconsole.cpp:998-1069`).
     pub fn submit(&mut self, tr: &Tr, now: LocalTime, wallet: Option<&str>) -> Submit {
-        let line = self.input.trim().to_owned();
+        self.list = None;
+        let line = self.input.text().trim().to_owned();
         if line.is_empty() {
             return Submit::Nothing;
         }
@@ -251,17 +316,17 @@ impl Console {
         if self.executing {
             return Submit::Nothing;
         }
-        self.input.clear();
+        self.set_input("");
         if self.wallet.as_deref() != wallet {
             let which = match wallet {
                 Some(name) => tr.with(&texts::WITH_WALLET, &[name]),
                 None => tr.text(&texts::WITHOUT_WALLET).to_owned(),
             };
-            self.push(now, Kind::Request, which);
+            self.say(now, Kind::Request, which);
             self.wallet = wallet.map(str::to_owned);
         }
-        self.push(now, Kind::Request, shown.clone());
-        self.push(now, Kind::Reply, tr.text(&texts::EXECUTING).to_owned());
+        self.say(now, Kind::Request, shown.clone());
+        self.say(now, Kind::Reply, tr.text(&texts::EXECUTING).to_owned());
         self.executing = true;
 
         self.history.retain(|earlier| *earlier != shown);
@@ -285,30 +350,40 @@ impl Console {
         }
         self.executing = false;
         match answer {
-            Answer::Reply(text) => self.push(now, Kind::Reply, text),
-            Answer::Error(text) => self.push(now, Kind::Error, text),
+            Answer::Reply(text) => self.say(now, Kind::Reply, text),
+            Answer::Error(text) => self.say(now, Kind::Error, text),
         }
     }
 
-    /// Up (-1) and Down (1) (`core:src/qt/rpcconsole.cpp:1071-1090`).
-    pub fn browse(&mut self, by: isize) {
+    /// Through the lines from before (`core:src/qt/rpcconsole.cpp:1071-1090`).
+    fn browse(&mut self, by: isize) {
         if self.at == self.history.len() {
-            self.before.clone_from(&self.input);
+            self.before = self.input.text().to_owned();
         }
         self.at = self.at.saturating_add_signed(by).min(self.history.len());
         let line = self.history.get(self.at).unwrap_or(&self.before);
-        self.input.clone_from(line);
+        self.input.set(line);
     }
 
-    fn push(&mut self, time: LocalTime, kind: Kind, text: String) {
-        let text = vec![(Style::Plain, text)];
-        self.lines.push(Line { time, kind, text });
+    fn say(&mut self, time: LocalTime, kind: Kind, text: String) {
+        self.push(time, kind, vec![(Style::Plain, text)]);
+    }
+
+    fn push(&mut self, time: LocalTime, kind: Kind, text: Vec<(Style, String)>) {
+        self.count += 1;
+        self.lines.push(Line {
+            number: self.count,
+            time,
+            kind,
+            text,
+        });
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::edit::Motion;
 
     const EN: Tr = Tr::english();
     const NOW: LocalTime = LocalTime {
@@ -325,9 +400,16 @@ mod tests {
         Console::new(&EN, NOW, "rbitcoin-wallet", 10)
     }
 
+    /// Types a line in place of the one that is there.
+    fn type_in(console: &mut Console, line: &str) {
+        console.edit(Action::All);
+        console.edit(Action::Delete(Motion::Left));
+        console.edit(Action::Insert(line.to_owned()));
+    }
+
     /// Types a line and presses Enter.
     fn enter(console: &mut Console, line: &str, wallet: Option<&str>) -> Submit {
-        console.set_input(line.to_owned());
+        type_in(console, line);
         console.submit(&EN, NOW, wallet)
     }
 
@@ -386,7 +468,7 @@ mod tests {
                 path: "/wallet/a%20b%2F%C3%BC".to_owned(),
             })
         );
-        assert_eq!(console.input(), "");
+        assert_eq!(console.input().text(), "");
         let wallet = "Executing command using \"a b/ü\" wallet".to_owned();
         let command = "walletpassphrase(…)".to_owned();
         assert_eq!(
@@ -399,7 +481,7 @@ mod tests {
         );
         // Nothing starts beside it, and the line stays; but the program can always be stopped.
         assert_eq!(enter(&mut console, "uptime", None), Submit::Nothing);
-        assert_eq!(console.input(), "uptime");
+        assert_eq!(console.input().text(), "uptime");
         assert_eq!(enter(&mut console, " stop ", None), Submit::Stop);
         console.answered(&EN, NOW, Answer::Error("no (code -1)".to_owned()));
         assert_eq!(
@@ -433,13 +515,13 @@ mod tests {
                 enter(&mut console, line, None),
                 Submit::Refused(why.to_owned())
             );
-            assert_eq!(console.input(), line);
+            assert_eq!(console.input().text(), line);
         }
         assert_eq!(enter(&mut console, "  ", None), Submit::Nothing);
         assert_eq!(shown(&console), []);
-        console.input.clear();
-        console.browse(-1);
-        assert_eq!(console.input(), "");
+        type_in(&mut console, "");
+        console.step(-1);
+        assert_eq!(console.input().text(), "");
     }
 
     #[test]
@@ -460,11 +542,11 @@ mod tests {
         }
         // An earlier line comes to the end of the list and is not in it twice.
         run(&mut console, "getblockhash 20");
-        console.set_input("typed".to_owned());
+        type_in(&mut console, "typed");
         let mut seen = Vec::new();
         for _ in 0..60 {
-            console.browse(-1);
-            seen.push(console.input().to_owned());
+            console.step(-1);
+            seen.push(console.input().text().to_owned());
         }
         assert_eq!(seen[0], "getblockhash 20");
         assert_eq!(seen[1], "getblockhash 59");
@@ -477,9 +559,9 @@ mod tests {
             1
         );
         for _ in 0..60 {
-            console.browse(1);
+            console.step(1);
         }
-        assert_eq!(console.input(), "typed");
+        assert_eq!(console.input().text(), "typed");
     }
 
     #[test]
@@ -502,12 +584,86 @@ mod tests {
             ("", vec![]),
             ("z", vec![]),
         ] {
-            console.set_input(input.to_owned());
+            type_in(&mut console, input);
             assert_eq!(console.completions(), words, "{input}");
         }
         console.learn("uptime\nhelp\n");
-        console.set_input("up".to_owned());
+        type_in(&mut console, "up");
         assert_eq!(console.completions(), ["uptime"]);
+    }
+
+    #[test]
+    fn up_and_down_go_through_the_words_while_they_are_shown() {
+        let mut console = console();
+        console.learn("getblock\ngetblockhash\ngetblockstats\nuptime\n");
+        run(&mut console, "uptime");
+        type_in(&mut console, "getb");
+        // Past the last one stands what was typed, and before the first one too.
+        for (by, line, marked) in [
+            (1, "getblock", Some(0)),
+            (1, "getblockhash", Some(1)),
+            (1, "getblockstats", Some(2)),
+            (1, "getb", None),
+            (-1, "getblockstats", Some(2)),
+            (-7, "getblock", Some(0)),
+            (7, "getblockstats", Some(2)),
+            (7, "getblockstats", Some(2)),
+            (0, "getblockstats", Some(2)),
+            (-1, "getblockhash", Some(1)),
+        ] {
+            console.step(by);
+            assert_eq!(console.input().text(), line, "{by}");
+            assert_eq!(console.completion(), marked, "{by}");
+            assert_eq!(console.completions().len(), 3);
+        }
+        // The marked word is what runs, and the list is gone.
+        assert!(matches!(
+            console.submit(&EN, NOW, None),
+            Submit::Run(Command { line, .. }) if line == "getblockhash"
+        ));
+        assert!(console.completions().is_empty());
+        console.answered(&EN, NOW, Answer::Reply("done".to_owned()));
+
+        // A click takes a word, and does not run it.
+        type_in(&mut console, "getb");
+        console.complete(2);
+        assert_eq!(console.input().text(), "getblockstats");
+        assert!(console.completions().is_empty());
+        console.complete(0);
+        assert_eq!(console.input().text(), "getblockstats");
+        // Without the list the lines from before come. They bring none, and neither does an undo.
+        console.step(-1);
+        console.step(-1);
+        assert_eq!(console.input().text(), "uptime");
+        assert!(console.completions().is_empty());
+        type_in(&mut console, "up");
+        assert_eq!(console.completions(), ["uptime"]);
+        console.hide_completions();
+        assert!(console.completions().is_empty());
+        console.edit(Action::Insert("t".to_owned()));
+        assert_eq!(console.completions(), ["uptime"]);
+        console.edit(Action::Undo);
+        assert!(console.completions().is_empty());
+        console.edit(Action::Move(Motion::Home, false));
+        assert!(console.completions().is_empty());
+    }
+
+    #[test]
+    fn no_two_lines_have_the_same_number() {
+        let mut console = console();
+        let mut seen = std::collections::BTreeSet::new();
+        for clears in [false, true, false] {
+            enter(&mut console, "uptime", None);
+            seen.extend(console.lines().iter().map(|line| line.number));
+            let before = seen.len();
+            if clears {
+                console.clear(&EN, NOW);
+            }
+            // "Executing…" is not there any more, and neither is its number.
+            console.answered(&EN, NOW, Answer::Reply("Executing…".to_owned()));
+            seen.extend(console.lines().iter().map(|line| line.number));
+            assert_eq!(seen.len(), before + 1 + usize::from(clears));
+        }
     }
 
     #[test]
@@ -526,10 +682,10 @@ mod tests {
     #[test]
     fn a_line_has_an_end() {
         let mut console = console();
-        console.set_input("é".repeat(MAX_INPUT));
-        assert_eq!(console.input().len(), MAX_INPUT);
-        console.set_input(format!("a{}", "é".repeat(MAX_INPUT)));
-        assert_eq!(console.input().len(), MAX_INPUT - 1);
+        type_in(&mut console, &"é".repeat(MAX_INPUT));
+        assert_eq!(console.input().text().len(), MAX_INPUT);
+        type_in(&mut console, &format!("a{}", "é".repeat(MAX_INPUT)));
+        assert_eq!(console.input().text().len(), MAX_INPUT - 1);
     }
 
     #[test]

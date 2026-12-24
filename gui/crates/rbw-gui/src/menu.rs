@@ -238,7 +238,7 @@ impl<'a, Message> Menus<'a, Message> {
 
 /// What is kept between two drawings.
 #[derive(Default)]
-struct State {
+pub(crate) struct State {
     words: RefCell<Words<Paragraph>>,
     /// The line that is marked in each menu that is open, from the first to the last one opened. For the bar the first
     /// is a title. Empty: none is open.
@@ -255,7 +255,14 @@ struct State {
 }
 
 impl State {
-    fn is_open(&self) -> bool {
+    /// Opens the menu of a click there, or none.
+    pub(crate) fn pop_up(&mut self, at: Option<Point>) {
+        self.popup = at;
+        self.from = at;
+        self.way = at.iter().map(|_| None).collect();
+    }
+
+    pub(crate) fn is_open(&self) -> bool {
         !self.way.is_empty()
     }
 
@@ -431,12 +438,19 @@ enum Spot {
     Elsewhere,
 }
 
-impl<Message> Menus<'_, Message> {
+/// The menus of a bar, or the one of a click.
+struct Tree<'a, Message> {
+    /// The titles.
+    bar: &'a [Entry<Message>],
+    popup: Option<(Point, &'a [Entry<Message>])>,
+}
+
+impl<'a, Message> Tree<'a, Message> {
     /// The entries of the menu at the end of this way.
-    fn at(&self, way: &[Option<usize>]) -> &[Entry<Message>] {
-        let mut entries = match &self.popup {
-            Some(popup) => popup.entries.as_slice(),
-            None => self.bar.as_slice(),
+    fn at(&self, way: &[Option<usize>]) -> &'a [Entry<Message>] {
+        let mut entries = match self.popup {
+            Some((_, entries)) => entries,
+            None => self.bar,
         };
         for marked in way {
             entries = match marked.and_then(|marked| entries.get(marked)) {
@@ -459,13 +473,13 @@ impl<Message> Menus<'_, Message> {
     }
 
     /// The menus that are open, from the first to the last one opened.
-    fn panels(&self, state: &State, style: Style, window: Size) -> Vec<Panel<'_, Message>> {
+    fn panels(&self, state: &State, style: Style, window: Size) -> Vec<Panel<'a, Message>> {
         let words = &mut *state.words.borrow_mut();
         words.look(style);
         let line = height(style);
         // Where the first one begins, and where it ends when there is no room for it: at the click, or below its title.
-        let (corner, end) = match &self.popup {
-            Some(popup) => (popup.at, popup.at),
+        let (corner, end) = match self.popup {
+            Some((at, _)) => (at, at),
             None => {
                 let title = state.way.first().copied().flatten();
                 let title = title.and_then(|title| self.titles(words, line).get(title).copied());
@@ -473,7 +487,7 @@ impl<Message> Menus<'_, Message> {
                 (Point::new(x, line), Point::new(window.width, window.height))
             }
         };
-        let mut panels: Vec<Panel<'_, Message>> = Vec::new();
+        let mut panels: Vec<Panel<'a, Message>> = Vec::new();
         for (depth, marked) in state.way.iter().enumerate().skip(self.titled()) {
             let entries = self.at(state.way.get(..depth).unwrap_or_default());
             let before = panels
@@ -519,7 +533,7 @@ impl<Message> Menus<'_, Message> {
     }
 }
 
-impl<Message: Clone> Menus<'_, Message> {
+impl<Message: Clone> Tree<'_, Message> {
     /// Opens the menu of a title, with its first line marked or none.
     fn open(&self, state: &mut State, title: usize, marked: bool) {
         state.way = vec![Some(title)];
@@ -530,36 +544,29 @@ impl<Message: Clone> Menus<'_, Message> {
         }
     }
 
-    fn close(&self, state: &mut State, shell: &mut Shell<'_, Message>) {
-        state.way.clear();
-        if let Some(popup) = &self.popup {
-            shell.publish(popup.closed.clone());
-        }
-    }
-
-    /// Does what the marked line of the last menu is for.
-    fn choose(&self, state: &mut State, shell: &mut Shell<'_, Message>) {
-        let Some((marked, way)) = state.way.split_last() else {
-            return;
-        };
-        match marked.and_then(|marked| self.at(way).get(marked)) {
-            Some(Entry::Menu(_, entries)) if !entries.is_empty() => {
+    /// Takes the marked line of the last menu: opens the menu it stands for, or closes all and says what it is for.
+    fn choose(&self, state: &mut State) -> Option<Message> {
+        let (marked, way) = state.way.split_last()?;
+        match self.at(way).get((*marked)?)? {
+            Entry::Menu(_, entries) if !entries.is_empty() => {
                 state.way.push(next(entries, None, true));
+                None
             }
-            Some(Entry::Action(action)) => {
-                if let Some(message) = &action.message {
-                    self.close(state, shell);
-                    shell.publish(message.clone());
-                }
+            Entry::Action(Action {
+                message: Some(message),
+                ..
+            }) => {
+                state.way.clear();
+                Some(message.clone())
             }
-            _ => {}
+            _ => None,
         }
     }
 
     /// Goes to the next title, or to the one before. If a menu was open, its own is open then.
     fn turn(&self, state: &mut State, forward: bool) {
         let title = state.way.first().copied().flatten();
-        if let Some(title) = next(&self.bar, title, forward) {
+        if let Some(title) = next(self.bar, title, forward) {
             if state.way.len() > 1 {
                 self.open(state, title, true);
             } else {
@@ -569,28 +576,17 @@ impl<Message: Clone> Menus<'_, Message> {
     }
 
     /// A key while a menu is open, or while the bar has the keyboard.
-    fn steer(
-        &self,
-        state: &mut State,
-        key: &Key,
-        physical_key: Physical,
-        shell: &mut Shell<'_, Message>,
-    ) {
-        let Some((marked, way)) = state.way.split_last() else {
-            return;
-        };
+    fn steer(&self, state: &mut State, key: &Key, physical_key: Physical) -> Option<Message> {
+        let (marked, way) = state.way.split_last()?;
         let (marked, depth, entries) = (*marked, way.len(), self.at(way));
         let bar = self.popup.is_none();
         let on_title = bar && depth == 0;
         match key {
             Key::Named(Named::Escape) => {
                 state.way.pop();
-                if !state.is_open() {
-                    self.close(state, shell);
-                }
             }
-            Key::Named(Named::Enter | Named::Space) => self.choose(state, shell),
-            Key::Named(Named::ArrowDown | Named::ArrowUp) if on_title => self.choose(state, shell),
+            Key::Named(Named::Enter | Named::Space) => return self.choose(state),
+            Key::Named(Named::ArrowDown | Named::ArrowUp) if on_title => return self.choose(state),
             Key::Named(Named::ArrowDown) => state.mark(next(entries, marked, true)),
             Key::Named(Named::ArrowUp) => state.mark(next(entries, marked, false)),
             Key::Named(Named::Home) => state.mark(next(entries, None, true)),
@@ -598,7 +594,7 @@ impl<Message: Clone> Menus<'_, Message> {
             Key::Named(Named::ArrowRight) => {
                 let inner = marked.and_then(|marked| entries.get(marked));
                 if !on_title && matches!(inner, Some(Entry::Menu(..))) {
-                    self.choose(state, shell);
+                    return self.choose(state);
                 } else if bar {
                     self.turn(state, true);
                 }
@@ -619,20 +615,16 @@ impl<Message: Clone> Menus<'_, Message> {
                     state.mark(Some(*line));
                     // Of several with the same letter it goes from one to the next.
                     if named.len() == 1 {
-                        self.choose(state, shell);
+                        return self.choose(state);
                     }
                 }
             }
         }
+        None
     }
 
-    /// The keyboard. Says whether it was for the menus.
-    fn typed(
-        &self,
-        state: &mut State,
-        event: &keyboard::Event,
-        shell: &mut Shell<'_, Message>,
-    ) -> bool {
+    /// The keyboard. Says whether it was for the menus, and what was chosen.
+    fn typed(&self, state: &mut State, event: &keyboard::Event) -> (bool, Option<Message>) {
         let open = state.is_open();
         match event {
             keyboard::Event::KeyPressed {
@@ -640,10 +632,8 @@ impl<Message: Clone> Menus<'_, Message> {
                 ..
             } => {
                 state.alt = !open;
-                if open {
-                    self.close(state, shell);
-                }
-                open
+                state.way.clear();
+                (open, None)
             }
             // Alt alone goes to the bar.
             keyboard::Event::KeyReleased {
@@ -652,11 +642,11 @@ impl<Message: Clone> Menus<'_, Message> {
             } => {
                 if std::mem::take(&mut state.alt)
                     && !open
-                    && let Some(title) = next(&self.bar, None, true)
+                    && let Some(title) = next(self.bar, None, true)
                 {
                     state.way = vec![Some(title)];
                 }
-                state.is_open()
+                (state.is_open(), None)
             }
             keyboard::Event::KeyPressed {
                 key,
@@ -666,51 +656,42 @@ impl<Message: Clone> Menus<'_, Message> {
             } => {
                 state.alt = false;
                 if open {
-                    self.steer(state, key, *physical_key, shell);
-                    return true;
+                    return (true, self.steer(state, key, *physical_key));
                 }
                 if *modifiers == Modifiers::ALT {
                     let mut titles = self.bar.iter();
                     let title = titles.position(|title| title.has_letter(key, *physical_key));
                     if let Some(title) = title {
                         self.open(state, title, true);
-                        return true;
+                        return (true, None);
                     }
                 }
-                let message = shortcut(&self.bar, event);
-                if let Some(message) = message {
-                    shell.publish(message.clone());
-                }
-                message.is_some()
+                let message = shortcut(self.bar, event).cloned();
+                (message.is_some(), message)
             }
-            keyboard::Event::KeyReleased { .. } => open,
+            keyboard::Event::KeyReleased { .. } => (open, None),
             // Everybody has to know which keys are held.
-            keyboard::Event::ModifiersChanged(_) => false,
+            keyboard::Event::ModifiersChanged(_) => (false, None),
         }
     }
 
-    /// The mouse, which is at a place where there is this. Says whether it was for the menus.
+    /// The mouse, which is at a place where there is this. Says whether it was for the menus, and what was chosen.
     fn pointed(
         &self,
         state: &mut State,
         event: mouse::Event,
         at: Option<Point>,
         spot: &Spot,
-        shell: &mut Shell<'_, Message>,
-    ) -> bool {
+    ) -> (bool, Option<Message>) {
         let open = state.is_open();
         let bar = self.popup.is_none();
         let title = state.way.first().copied().flatten().filter(|_| bar);
         match event {
             mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft => {
-                let over = match spot {
+                state.over = match spot {
                     Spot::Title(title) => Some(*title),
                     _ => None,
                 };
-                if state.over != over {
-                    state.over = over;
-                    shell.request_redraw();
-                }
                 let is_away = |from: Point| at.is_none_or(|at| at.distance(from) > AWAY);
                 if state.from.is_some_and(is_away) {
                     state.from = None;
@@ -732,28 +713,26 @@ impl<Message: Clone> Menus<'_, Message> {
                     }
                     _ => {}
                 }
-                open
+                (open, None)
             }
             mouse::Event::ButtonPressed(button) => {
                 state.alt = false;
                 match *spot {
                     Spot::Title(at) if bar && (open || button == mouse::Button::Left) => {
                         if state.way.len() > 1 && title == Some(at) {
-                            self.close(state, shell);
+                            state.way.clear();
                         } else {
                             self.open(state, at, false);
                         }
-                        true
+                        (true, None)
                     }
                     Spot::Line(..) | Spot::Menu => {
                         state.from = None;
-                        true
+                        (true, None)
                     }
                     Spot::Title(_) | Spot::Elsewhere => {
-                        if open {
-                            self.close(state, shell);
-                        }
-                        open
+                        state.way.clear();
+                        (open, None)
                     }
                 }
             }
@@ -764,16 +743,53 @@ impl<Message: Clone> Menus<'_, Message> {
                     && state.way.len() == depth + 1
                 {
                     state.mark(Some(line));
-                    self.choose(state, shell);
+                    return (true, self.choose(state));
                 }
                 // Who drags out of a menu wants nothing from it.
-                if open && state.from.is_none() && matches!(spot, Spot::Elsewhere) {
-                    self.close(state, shell);
+                if state.from.is_none() && matches!(spot, Spot::Elsewhere) {
+                    state.way.clear();
                 }
-                open
+                (open, None)
             }
-            mouse::Event::ButtonReleased(_) | mouse::Event::WheelScrolled { .. } => open,
-            mouse::Event::CursorEntered => false,
+            mouse::Event::ButtonReleased(_) | mouse::Event::WheelScrolled { .. } => (open, None),
+            mouse::Event::CursorEntered => (false, None),
+        }
+    }
+
+    /// Something happened in the window. Says whether it was for the menus, and what was chosen.
+    fn heard(
+        &self,
+        state: &mut State,
+        event: &Event,
+        cursor: mouse::Cursor,
+        style: Style,
+        window: Size,
+    ) -> (bool, Option<Message>) {
+        match event {
+            Event::Keyboard(event) => self.typed(state, event),
+            Event::Mouse(event) => {
+                let at = cursor.position();
+                let spot = at.map_or(Spot::Elsewhere, |at| self.spot(state, at, style, window));
+                self.pointed(state, *event, at, &spot)
+            }
+            // Who goes to another window leaves the menus.
+            Event::Window(window::Event::Unfocused) => {
+                state.alt = false;
+                state.way.clear();
+                (false, None)
+            }
+            Event::Window(_) => (false, None),
+            Event::Touch(_) | Event::InputMethod(_) => (state.is_open(), None),
+        }
+    }
+}
+
+impl<Message> Menus<'_, Message> {
+    fn tree(&self) -> Tree<'_, Message> {
+        let popup = self.popup.as_ref();
+        Tree {
+            bar: &self.bar,
+            popup: popup.map(|popup| (popup.at, popup.entries.as_slice())),
         }
     }
 }
@@ -796,9 +812,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Menus<'_, Message> {
         let popup = self.popup.as_ref().map(|popup| popup.at);
         // The program shows another menu, or none any more.
         if state.popup != popup {
-            state.popup = popup;
-            state.from = popup;
-            state.way = popup.iter().map(|_| None).collect();
+            state.pop_up(popup);
         }
         tree.diff_children(std::slice::from_ref(&self.content));
     }
@@ -838,7 +852,11 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Menus<'_, Message> {
         let state = tree.state.downcast_mut::<State>();
         let (words, style) = (state.words.get_mut(), style(renderer));
         words.look(style);
-        for (title, place) in self.bar.iter().zip(self.titles(words, height(style))) {
+        for (title, place) in self
+            .bar
+            .iter()
+            .zip(self.tree().titles(words, height(style)))
+        {
             operation.text(None, place, &mnemonic(title.text()).0);
         }
         for (tree, layout) in tree.children.iter_mut().zip(layout.children()) {
@@ -861,29 +879,20 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Menus<'_, Message> {
         viewport: &Rectangle,
     ) {
         let state = tree.state.downcast_mut::<State>();
-        let way = state.way.clone();
-        let is_ours = match event {
-            Event::Keyboard(event) => self.typed(state, event, shell),
-            Event::Mouse(event) => {
-                let (at, window) = (cursor.position(), layout.bounds().size());
-                let spot = at.map_or(Spot::Elsewhere, |at| {
-                    self.spot(state, at, style(renderer), window)
-                });
-                self.pointed(state, *event, at, &spot, shell)
-            }
-            // Who goes to another window leaves the menus.
-            Event::Window(window::Event::Unfocused) => {
-                state.alt = false;
-                if state.is_open() {
-                    self.close(state, shell);
-                }
-                false
-            }
-            Event::Window(_) => false,
-            Event::Touch(_) | Event::InputMethod(_) => state.is_open(),
-        };
-        if state.way != way {
+        let (way, over) = (state.way.clone(), state.over);
+        let window = layout.bounds().size();
+        let (is_ours, chosen) = self
+            .tree()
+            .heard(state, event, cursor, style(renderer), window);
+        if way != state.way || over != state.over {
             shell.request_redraw();
+        }
+        let closed = !way.is_empty() && !state.is_open();
+        if let Some(popup) = self.popup.as_ref().filter(|_| closed) {
+            shell.publish(popup.closed.clone());
+        }
+        if let Some(message) = chosen {
+            shell.publish(message);
         }
         if is_ours {
             shell.capture_event();
@@ -941,7 +950,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Menus<'_, Message> {
             fill(renderer, below, palette.background.strong.color);
             let marked = state.way.first().copied().flatten();
             let marked = marked.filter(|_| self.popup.is_none());
-            let titles = self.bar.iter().zip(self.titles(words, line));
+            let titles = self.bar.iter().zip(self.tree().titles(words, line));
             for (index, (title, place)) in titles.enumerate() {
                 let color = if marked == Some(index) {
                     fill(renderer, place, palette.primary.base.color);
@@ -974,8 +983,8 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Menus<'_, Message> {
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
         let state = tree.state.downcast_ref::<State>();
         if state.is_open() {
-            let open = Open { menus: self, state };
-            return Some(overlay::Element::new(Box::new(open)));
+            let tree = self.tree();
+            return Some(overlay::Element::new(Box::new(Open { tree, state })));
         }
         let (tree, layout) = (tree.children.first_mut()?, layout.children().next()?);
         let content = self.content.as_widget_mut();
@@ -993,24 +1002,21 @@ fn cursor_for(state: &State, cursor: mouse::Cursor) -> mouse::Cursor {
 }
 
 /// The menus that are open, above all else in the window. What happens there is [`Menus`]' to decide.
-struct Open<'a, 'b, Message> {
-    menus: &'a Menus<'b, Message>,
+struct Open<'a, Message> {
+    tree: Tree<'a, Message>,
     state: &'a State,
 }
 
-impl<Message> overlay::Overlay<Message, Theme, Renderer> for Open<'_, '_, Message> {
-    fn layout(&mut self, _renderer: &Renderer, window: Size) -> layout::Node {
-        layout::Node::new(window)
-    }
-
+impl<Act> Tree<'_, Act> {
     fn operate(
-        &mut self,
+        &self,
+        state: &State,
         layout: Layout<'_>,
         renderer: &Renderer,
         operation: &mut dyn widget::Operation,
     ) {
         let window = layout.bounds().size();
-        let panels = self.menus.panels(self.state, style(renderer), window);
+        let panels = self.panels(state, style(renderer), window);
         for (_, entry, place) in panels.iter().flat_map(Panel::lines) {
             if !matches!(entry, Entry::Separator) {
                 operation.text(None, place, &mnemonic(entry.text()).0);
@@ -1019,23 +1025,16 @@ impl<Message> overlay::Overlay<Message, Theme, Renderer> for Open<'_, '_, Messag
                 operation.text(None, place, keys);
             }
         }
-        let words = &mut self.state.words.borrow_mut();
+        let words = &mut state.words.borrow_mut();
         if let Some((tip, place)) = panels.last().and_then(|menu| menu.tip(words, window)) {
             operation.text(None, place, tip);
         }
     }
 
-    fn draw(
-        &self,
-        renderer: &mut Renderer,
-        theme: &Theme,
-        _style: &renderer::Style,
-        layout: Layout<'_>,
-        _cursor: mouse::Cursor,
-    ) {
+    fn draw(&self, state: &State, renderer: &mut Renderer, theme: &Theme, layout: Layout<'_>) {
         let (all, style) = (layout.bounds(), style(renderer));
-        let panels = self.menus.panels(self.state, style, all.size());
-        let words = &mut *self.state.words.borrow_mut();
+        let panels = self.panels(state, style, all.size());
+        let words = &mut *state.words.borrow_mut();
         // Each in a layer of its own: within one all texts are above all areas.
         for panel in &panels {
             renderer.with_layer(all, |renderer| {
@@ -1053,6 +1052,130 @@ impl<Message> overlay::Overlay<Message, Theme, Renderer> for Open<'_, '_, Messag
                 tip.draw(renderer, at, palette.weakest.text, place);
             });
         }
+    }
+}
+
+impl<Message> overlay::Overlay<Message, Theme, Renderer> for Open<'_, Message> {
+    fn layout(&mut self, _renderer: &Renderer, window: Size) -> layout::Node {
+        layout::Node::new(window)
+    }
+
+    fn operate(
+        &mut self,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn widget::Operation,
+    ) {
+        self.tree.operate(self.state, layout, renderer, operation);
+    }
+
+    fn draw(
+        &self,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        _style: &renderer::Style,
+        layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+    ) {
+        self.tree.draw(self.state, renderer, theme, layout);
+    }
+}
+
+/// What a widget does when a line of its own menu was chosen.
+type OnChoose<'a, Act, Message> =
+    Box<dyn FnMut(Act, &mut dyn Clipboard, &mut Shell<'_, Message>) + 'a>;
+
+/// The menu that a widget has by itself, such as a line to type in.
+pub(crate) struct Own<'a, Act, Message> {
+    state: &'a mut State,
+    entries: Vec<Entry<Act>>,
+    on_choose: OnChoose<'a, Act, Message>,
+}
+
+impl<'a, Act: Clone + 'a, Message: 'a> Own<'a, Act, Message> {
+    /// The menu while it is open.
+    pub(crate) fn overlay(
+        state: &'a mut State,
+        entries: Vec<Entry<Act>>,
+        on_choose: impl FnMut(Act, &mut dyn Clipboard, &mut Shell<'_, Message>) + 'a,
+    ) -> overlay::Element<'a, Message, Theme, Renderer> {
+        overlay::Element::new(Box::new(Own {
+            state,
+            entries,
+            on_choose: Box::new(on_choose),
+        }))
+    }
+}
+
+impl<Act, Message> Own<'_, Act, Message> {
+    fn tree(&self) -> Tree<'_, Act> {
+        let at = self.state.popup.unwrap_or_default();
+        Tree {
+            bar: &[],
+            popup: Some((at, &self.entries)),
+        }
+    }
+}
+
+impl<Act: Clone, Message> overlay::Overlay<Message, Theme, Renderer> for Own<'_, Act, Message> {
+    fn layout(&mut self, _renderer: &Renderer, window: Size) -> layout::Node {
+        layout::Node::new(window)
+    }
+
+    fn operate(
+        &mut self,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn widget::Operation,
+    ) {
+        self.tree().operate(self.state, layout, renderer, operation);
+    }
+
+    fn update(
+        &mut self,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+    ) {
+        let window = layout.bounds().size();
+        let tree = Tree {
+            bar: &[],
+            popup: Some((self.state.popup.unwrap_or_default(), &self.entries)),
+        };
+        let way = self.state.way.clone();
+        let (is_ours, chosen) = tree.heard(self.state, event, cursor, style(renderer), window);
+        if way != self.state.way {
+            shell.request_redraw();
+        }
+        if is_ours {
+            shell.capture_event();
+        }
+        if let Some(act) = chosen {
+            (self.on_choose)(act, clipboard, shell);
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        _layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        _renderer: &Renderer,
+    ) -> mouse::Interaction {
+        mouse::Interaction::Idle
+    }
+
+    fn draw(
+        &self,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        _style: &renderer::Style,
+        layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+    ) {
+        self.tree().draw(self.state, renderer, theme, layout);
     }
 }
 

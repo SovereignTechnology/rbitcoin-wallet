@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use iced::advanced::renderer::{Headless, Style};
 use iced::advanced::widget::operation::{Focusable, Operation};
-use iced::advanced::{Clipboard, clipboard, mouse, widget};
+use iced::advanced::{Clipboard, InputMethod, clipboard, mouse, widget};
 use iced::event::Status;
 use iced::{Color, Element, Event, Font, Pixels, Point, Rectangle, Size, Theme, keyboard, window};
 use iced_test::runtime::user_interface::{Cache, UserInterface};
@@ -45,6 +45,8 @@ pub(crate) struct Screen<State, Message> {
     pub(crate) board: Board,
     /// What the pointer looks like.
     pub(crate) pointer: mouse::Interaction,
+    /// Where the window of an input method belongs, while there is a use for one.
+    pub(crate) ime: Option<Rectangle>,
     view: fn(&State) -> Element<'_, Message>,
     update: fn(&mut State, Message),
     renderer: iced::Renderer,
@@ -70,6 +72,7 @@ impl<State, Message> Screen<State, Message> {
             state,
             board: Board::default(),
             pointer: mouse::Interaction::default(),
+            ime: None,
             view,
             update,
             renderer: iced::futures::executor::block_on(renderer).expect("the software renderer"),
@@ -86,6 +89,7 @@ impl<State, Message> Screen<State, Message> {
     /// One turn: the widgets are made anew and hear an event, then the program hears what they say about it.
     fn turn(&mut self, event: Event) -> Status {
         let mut messages = Vec::new();
+        let is_frame = matches!(event, Event::Window(window::Event::RedrawRequested(_)));
         let cache = std::mem::take(&mut self.cache);
         let view = (self.view)(&self.state);
         let mut ui = UserInterface::build(view, self.size, cache, &mut self.renderer);
@@ -97,10 +101,18 @@ impl<State, Message> Screen<State, Message> {
             &mut messages,
         );
         if let iced_test::runtime::user_interface::State::Updated {
-            mouse_interaction, ..
+            mouse_interaction,
+            input_method,
+            ..
         } = state
         {
             self.pointer = mouse_interaction;
+            if is_frame {
+                self.ime = match input_method {
+                    InputMethod::Enabled { cursor, .. } => Some(cursor),
+                    InputMethod::Disabled => None,
+                };
+            }
         }
         let text_color = Color::BLACK;
         ui.draw(
