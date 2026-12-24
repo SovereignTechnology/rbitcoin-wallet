@@ -922,7 +922,7 @@ fn a_closed_database() {
 
 /// WF-178: the journal has the pages from before, until the file is closed.
 #[test]
-fn close_and_reopen_takes_the_journal_away() {
+fn a_close_takes_the_journal_away() {
     let (dir, lines) = (TempDir::new("journal"), Lines::default());
     let db = create(&dir, &lines);
     let mut batch = db.batch().expect("batch");
@@ -933,11 +933,12 @@ fn close_and_reopen_takes_the_journal_away() {
     assert!(bytes.windows(64).any(|w| w == [0xa5; 64]), "the old page");
     assert_eq!(bytes[..28], [0; 28], "the header is zeroed");
     batch.txn_begin().expect("begin");
-    assert!(db.close_and_reopen().is_err(), "in a transaction");
+    assert!(db.close_with_journal().is_err(), "in a transaction");
     batch.txn_abort().expect("abort");
     drop(batch);
-    db.close_and_reopen().expect("reopen");
+    db.close_with_journal().expect("close");
     assert!(!journal.exists());
+    db.reopen().expect("reopen");
     let batch = db.batch().expect("batch");
     assert_eq!(all(&batch)[&b"key"[..]], [0x5a; 64]);
     drop(batch);
@@ -945,7 +946,7 @@ fn close_and_reopen_takes_the_journal_away() {
     // Something that stays in its place: the wallet stays closed.
     db.close().expect("close");
     fs::write(&journal, b"").expect("write");
-    let error = db.close_and_reopen().expect_err("journal");
+    let error = db.close_with_journal().expect_err("journal");
     assert_eq!(error.rail, Some(Rail::Journal));
     assert!(!db.is_open());
 }

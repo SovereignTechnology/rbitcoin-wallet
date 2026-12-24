@@ -37,7 +37,7 @@ use crate::log::{Log, LogLine};
 use crate::path::{os_text, path_text};
 use crate::sqlite::{
     Database, JOURNAL_FILE, OpenMode, ScanError, Settings, check_application_id,
-    check_schema_version, try_create_directories,
+    check_schema_version, not_open, try_create_directories,
 };
 use crate::wallet_batch::WalletBatch;
 
@@ -892,9 +892,11 @@ impl OpenWallet {
         self.state.records = None;
     }
 
-    /// After an `encryptwallet` (WF-178): [`Database::close_and_reopen`]. No other process opens the wallet in between.
+    /// After an `encryptwallet`: closes the wallet, so that its journal goes, and opens it again (WF-178). No other process
+    /// opens it in between.
     ///
-    /// Without a turn the wallet is closed all the same, because its journal can hold plain keys. It stays closed then.
+    /// Without a turn it is closed all the same, because the journal can hold plain keys. It stays closed then, as it does
+    /// when the journal is still there.
     pub fn close_and_reopen(&self) -> Result<(), DatabaseError> {
         let turn = self.sidecar.wait_for_turn();
         self.database.close_with_journal()?;
@@ -916,6 +918,9 @@ impl OpenWallet {
     /// SQLite removes a journal only when it has used it itself. One that a crash left with nothing to play back is
     /// taken over by a write of the header. A wallet that was opened for reading is not written to: the journal stays, and
     /// with it the sidecar as it was, so that the next open finds what this one found.
+    ///
+    /// The sidecar of a wallet that [`OpenWallet::close_and_reopen`] left closed is not touched: another program can have
+    /// opened it since.
     pub fn close(self) -> Result<(), DatabaseError> {
         let Self {
             database,
@@ -925,6 +930,9 @@ impl OpenWallet {
             recovered,
             ..
         } = self;
+        if !database.is_open() {
+            return Err(not_open());
+        }
         let journal = sidecar.dir.join(JOURNAL_FILE);
         if trusted {
             if recovered.is_some() && !missing(&journal) {
@@ -956,20 +964,32 @@ pub(crate) struct Made {
 }
 
 impl Made {
+    pub(crate) fn dir(&self) -> &Path {
+        &self.sidecar.dir
+    }
+
     /// Removes its files and, as Core's `remove` does, its directory when that is empty. The database must be closed.
     ///
-    /// All of it stays when another program has the wallet by then, or when another file is in its place (WF-172).
+    /// It is an error when another program has the wallet by then, and all of it stays. Another file in the place of
+    /// `wallet.dat` stays too, with its journal (WF-172).
     pub(crate) fn remove(&self) -> io::Result<()> {
         let _turn = self.sidecar.turn_to_remove()?;
-        let dir = &self.sidecar.dir;
+        let Some(made) = self.file else {
+            return Err(io::Error::other("which file it made is not known"));
+        };
+        let dir = self.dir();
         let file = dir.join(DATA_FILE);
-        if self.file.is_none() || FileId::at(&file)? != self.file {
+        if FileId::at(&file)? != Some(made) {
             return Ok(());
         }
         let files = [file, dir.join(JOURNAL_FILE), self.sidecar.path()];
         let removed = files.map(|file| restore::gone(fs::remove_file(file)));
         removed.into_iter().collect::<io::Result<()>>()?;
-        fs::remove_dir(dir)
+        match fs::remove_dir(dir) {
+            // The directory was there before, with files of the user's.
+            Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(()),
+            removed => restore::gone(removed),
+        }
     }
 }
 

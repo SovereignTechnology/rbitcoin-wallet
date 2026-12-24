@@ -328,9 +328,14 @@ pub fn create_from_dump(
     result
 }
 
-/// The wallet of an import that failed goes.
-fn take_away(made: &Made, _log: &Log) {
-    let _ = made.remove();
+/// The wallet of an import that failed goes. When it has to stay, the log says so: it can hold the keys of the dump.
+fn take_away(made: &Made, log: &Log) {
+    if let Err(e) = made.remove() {
+        log.warning(format!(
+            "What a failed import made in {} cannot be removed: {e}",
+            path_text(made.dir())
+        ));
+    }
 }
 
 fn fill(database: &Database, text: &mut Text<'_>, mut hasher: HashWriter) -> Result<(), DumpError> {
