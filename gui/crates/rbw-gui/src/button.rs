@@ -19,8 +19,24 @@ pub struct Button<'a, Message> {
     content: Element<'a, Message>,
     letter: Option<char>,
     keys: Vec<Keys>,
-    message: Option<Message>,
+    press: Option<Press<'a, Message>>,
     flat: bool,
+}
+
+/// What a press of a button says.
+enum Press<'a, Message> {
+    Always(Message),
+    /// It depends on where the button is in the window.
+    Place(Box<dyn Fn(Rectangle) -> Message + 'a>),
+}
+
+impl<Message: Clone> Press<'_, Message> {
+    fn message(&self, bounds: Rectangle) -> Message {
+        match self {
+            Press::Always(message) => message.clone(),
+            Press::Place(message) => message(bounds),
+        }
+    }
 }
 
 impl<'a, Message: 'a> Button<'a, Message> {
@@ -43,7 +59,7 @@ impl<'a, Message: 'a> Button<'a, Message> {
             content: content.into(),
             letter: None,
             keys: Vec::new(),
-            message: None,
+            press: None,
             flat: false,
         }
     }
@@ -51,7 +67,17 @@ impl<'a, Message: 'a> Button<'a, Message> {
     /// What it does. Without anything to do it cannot be pressed, and looks so.
     #[must_use]
     pub fn on_press(mut self, message: impl Into<Option<Message>>) -> Button<'a, Message> {
-        self.message = message.into();
+        self.press = message.into().map(Press::Always);
+        self
+    }
+
+    /// What it does, for something that opens beside it: it says where in the window the button is.
+    #[must_use]
+    pub fn on_press_at(
+        mut self,
+        message: impl Fn(Rectangle) -> Message + 'a,
+    ) -> Button<'a, Message> {
+        self.press = Some(Press::Place(Box::new(message)));
         self
     }
 
@@ -137,7 +163,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Button<'_, Message> {
     }
 
     fn diff(&self, tree: &mut widget::Tree) {
-        if self.message.is_none() {
+        if self.press.is_none() {
             *tree.state.downcast_mut::<State>() = State::default();
         }
         tree.diff_children(std::slice::from_ref(&self.content));
@@ -171,7 +197,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Button<'_, Message> {
         renderer: &Renderer,
         operation: &mut dyn widget::Operation,
     ) {
-        if self.message.is_some() {
+        if self.press.is_some() {
             let state = tree.state.downcast_mut::<State>();
             operation.focusable(None, layout.bounds(), state);
         }
@@ -193,7 +219,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Button<'_, Message> {
         _viewport: &Rectangle,
     ) {
         let state = tree.state.downcast_mut::<State>();
-        let Some(message) = &self.message else {
+        let Some(press) = &self.press else {
             return;
         };
         let over = cursor.is_over(layout.bounds());
@@ -215,13 +241,13 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Button<'_, Message> {
                 shell.request_redraw();
                 shell.capture_event();
                 if over {
-                    shell.publish(message.clone());
+                    shell.publish(press.message(layout.bounds()));
                 }
             }
             Event::Keyboard(event) if !shell.is_event_captured() => {
                 if self.is_pressed_by(state, event) {
                     shell.capture_event();
-                    shell.publish(message.clone());
+                    shell.publish(press.message(layout.bounds()));
                 }
             }
             Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft)
@@ -277,7 +303,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Button<'_, Message> {
             outline(renderer, bounds, palette.background.strong.color);
         }
         let color = ground.map_or(style.text_color, |ground| ground.text);
-        let text_color = if self.message.is_some() {
+        let text_color = if self.press.is_some() {
             color
         } else {
             color.scale_alpha(0.45)
@@ -327,7 +353,11 @@ mod tests {
         fn view(&self) -> Element<'_, &'static str> {
             column![
                 Button::new("&Reset").on_press("reset"),
-                Button::new("Clear").flat().keys("Ctrl+L").on_press("clear"),
+                Button::new("Clear")
+                    .flat()
+                    .keys("Ctrl+L")
+                    // It is below the first one.
+                    .on_press_at(|at| if at.y > 0.0 { "clear" } else { "elsewhere" }),
                 Button::new("&Never").keys("Ctrl+N"),
                 Space::new().height(100),
             ]

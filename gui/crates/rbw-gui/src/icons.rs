@@ -20,6 +20,8 @@ pub enum Picture {
     Turning(u8),
     /// The line of the console.
     Prompt,
+    /// Something goes away.
+    Cross,
 }
 
 /// A small picture, in the color of the text beside it.
@@ -136,6 +138,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Icon {
                 let sign = <Renderer as Text>::SCROLL_RIGHT_ICON;
                 icon(renderer, sign, self.size * 0.7, bounds, color);
             }
+            Picture::Cross => cross(renderer, bounds.shrink(self.size * 0.2), color),
         }
     }
 }
@@ -178,6 +181,7 @@ mod tests {
             Picture::Turning(0),
             Picture::Turning(3),
             Picture::Prompt,
+            Picture::Cross,
         ] {
             screen.state = picture;
             let painted = screen.paint();

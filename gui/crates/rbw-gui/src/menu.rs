@@ -202,6 +202,7 @@ struct Popup<Message> {
 pub struct Menus<'a, Message> {
     /// The titles.
     bar: Vec<Entry<Message>>,
+    keys: Vec<(Keys, Message)>,
     popup: Option<Popup<Message>>,
     content: Element<'a, Message>,
 }
@@ -214,9 +215,18 @@ impl<'a, Message> Menus<'a, Message> {
     ) -> Menus<'a, Message> {
         Menus {
             bar,
+            keys: Vec::new(),
             popup: None,
             content: content.into(),
         }
+    }
+
+    /// Keys that do something no entry stands for, as Qt writes them.
+    #[must_use]
+    pub fn shortcut(mut self, keys: &str, message: Message) -> Menus<'a, Message> {
+        let keys = Keys::read(keys);
+        self.keys.extend(keys.map(|keys| (keys, message)));
+        self
     }
 
     /// Shows another menu at this place, until the program hears that it was `closed`.
@@ -898,6 +908,13 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Menus<'_, Message> {
             shell.capture_event();
             return;
         }
+        if let Event::Keyboard(event) = event
+            && let Some((_, message)) = self.keys.iter().find(|(keys, _)| keys.pressed(event))
+        {
+            shell.publish(message.clone());
+            shell.capture_event();
+            return;
+        }
         let cursor = cursor_for(state, cursor);
         for (tree, layout) in tree.children.iter_mut().zip(layout.children()) {
             let content = self.content.as_widget_mut();
@@ -1246,7 +1263,8 @@ mod tests {
                 ),
             ];
             let line = text_input("nothing", &self.typed).on_input(Say::Typed);
-            let menus = Menus::new(bar, container(line).padding(100));
+            let menus = Menus::new(bar, container(line).padding(100))
+                .shortcut("Ctrl+Shift+C", Say::Show("console"));
             let Some(at) = self.popup else {
                 return menus.into();
             };
@@ -1471,6 +1489,10 @@ mod tests {
         screen.letter('q');
         screen.letter('m');
         assert_eq!(said(&mut screen), [Say::Quit, Say::Minimize]);
+        // Some have no entry at all.
+        screen.hold(Modifiers::CTRL | Modifiers::SHIFT);
+        screen.letter('C');
+        assert_eq!(said(&mut screen), [Say::Show("console")]);
         screen.hold(Modifiers::empty());
         screen.letter('q');
         assert_eq!(said(&mut screen), []);
@@ -1479,7 +1501,10 @@ mod tests {
         screen.click_on("File");
         assert!(screen.find("Ctrl+Q").is_some());
         screen.letter('b');
+        screen.hold(Modifiers::CTRL | Modifiers::SHIFT);
+        screen.letter('C');
         assert_eq!(screen.state.typed, "q");
+        assert_eq!(said(&mut screen), []);
     }
 
     #[test]

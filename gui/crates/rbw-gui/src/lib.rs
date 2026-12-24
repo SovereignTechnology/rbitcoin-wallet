@@ -18,6 +18,7 @@ pub mod modal;
 pub mod reader;
 #[cfg(test)]
 mod screen;
+pub mod slider;
 pub mod split;
 pub mod table;
 pub mod tabs;
