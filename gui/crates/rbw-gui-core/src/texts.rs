@@ -254,6 +254,38 @@ texts! {
         LAST_BLOCK_AGO = "Last received block was generated %1 ago.";
         NOT_YET_VISIBLE = "Transactions after this will not yet be visible.";
         PROXY = "Proxy is <b>enabled</b>: %1";
+        FILE = "&File";
+        OPEN_URI = "Open &URI…";
+        EXIT = "E&xit";
+        EXIT_KEYS = "Ctrl+Q";
+        EXIT_TIP = "Quit application";
+        SETTINGS = "&Settings";
+        OPTIONS = "&Options…";
+        WINDOW = "&Window";
+        MINIMIZE = "&Minimize";
+        MINIMIZE_KEYS = "Ctrl+M";
+        HELP = "&Help";
+        COMMAND_LINE = "&Command-line options";
+        COMMAND_LINE_TIP = "Show the %1 help message to get a list with possible Bitcoin command-line options";
+        ABOUT = "&About %1";
+        ABOUT_TIP = "Show information about %1";
+        ERROR = "Error";
+    }
+    /// The dialogs of the `&Help` menu, `core:src/qt/utilitydialog.cpp`.
+    help, "HelpMessageDialog" => {
+        ABOUT = "About %1";
+        VERSION = "version";
+        COMMAND_LINE = "Command-line options";
+    }
+    /// What the program says when it is broken, `core:src/qt/bitcoin.cpp`.
+    application, "BitcoinApplication" => {
+        RUNAWAY = "Runaway exception";
+        FATAL = "A fatal error occurred. %1 can no longer continue safely and will quit.";
+    }
+    /// The buttons of a dialog, Qt's own `src/gui/kernel/qplatformtheme.cpp`.
+    button, "QPlatformTheme" => {
+        OK = "OK";
+        CLOSE = "Close";
     }
     /// The menu of a line to type in, Qt's own `src/widgets/widgets/qlineedit.cpp`.
     line_edit, "QLineEdit" => {
@@ -308,5 +340,15 @@ texts! {
         ESPLORA_REQUESTS = "Esplora requests";
         REQUESTS = "%1 (%2 s)";
         BLOCKS_SERVED = "Blocks given to peers";
+        ABOUT_TOOLKIT = "About the &toolkit";
+        ABOUT_TOOLKIT_TIP = "Show what the program is made of";
+        NOTICE = "This is experimental software. It is not part of Bitcoin Core or rbitcoin, and their developers neither make nor endorse it: do not use it with real funds.";
+        LICENCE = "Distributed under the MIT software license or the Apache License 2.0, see the accompanying files LICENSE-MIT and LICENSE-APACHE.";
+        NODE_NAME = "The node calls itself %1.";
+        NO_WALLETS = "This version has no wallet windows yet.";
+        NO_OPTIONS = "This version has no options to change yet.";
+        NO_THREAD = "The system gives the program no more threads";
+        NO_LOG = "%1 is not a file of this machine";
+        NO_OPENER = "xdg-open does not start (%1)";
     }
 }

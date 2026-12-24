@@ -218,6 +218,7 @@ pub struct Window {
     waiting: BTreeSet<Ask>,
     /// The console's command runs.
     executing: bool,
+    client: String,
 }
 
 impl Window {
@@ -255,6 +256,7 @@ impl Window {
             asked: BTreeMap::new(),
             waiting: BTreeSet::new(),
             executing: false,
+            client: about.client,
         }
     }
 
@@ -616,6 +618,37 @@ impl Window {
         }
     }
 
+    /// The title of the main window, which is this one while there are no wallets
+    /// (`core:src/qt/bitcoingui.cpp:1546-1561`).
+    #[must_use]
+    pub fn main_title(&self) -> String {
+        match self.info.chain.as_ref().map(|chain| chain.chain.as_str()) {
+            None | Some("main") => self.client.clone(),
+            Some(chain) => format!("{} - [{chain}]", self.client),
+        }
+    }
+
+    /// What the endpoint's node warns of (`core:src/qt/rpcconsole.cpp:1370-1374`). Qt draws a line between two of them.
+    #[must_use]
+    pub fn warnings(&self) -> String {
+        let network = self.info.network.as_ref();
+        network
+            .map(|network| network.warnings.join("\n"))
+            .unwrap_or_default()
+    }
+
+    /// The user agent that the endpoint's node gives itself.
+    #[must_use]
+    pub fn user_agent(&self) -> Option<&str> {
+        self.info.network.as_ref()?.user_agent.as_deref()
+    }
+
+    /// Whether the endpoint's node is the stock node, whose peers say some things in another way.
+    #[must_use]
+    pub fn is_stock(&self) -> bool {
+        self.info.stock
+    }
+
     /// The Information tab, with what only this node says under it (GU-507).
     #[must_use]
     pub fn information(&self, tr: &Tr, local: &dyn Fn(i64) -> LocalTime) -> Vec<Group> {
@@ -765,7 +798,7 @@ mod tests {
             }
             "getnetworkinfo" => {
                 r#"{"subversion":"/Satoshi:32.1.0/","connections":8,"connections_in":0,"connections_out":8,
-                    "networkactive":true}"#
+                    "networkactive":true,"warnings":["This is one.","This is another."]}"#
             }
             "help" => return Reply::Call(Ok(Value::str(HELP))),
             "getpeerinfo" => {
@@ -801,6 +834,11 @@ mod tests {
     #[test]
     fn at_the_start_it_asks_what_the_open_tab_shows() {
         let mut window = window(false);
+        assert_eq!(window.main_title(), "rbitcoin-wallet");
+        assert_eq!(
+            (window.warnings(), window.user_agent()),
+            (String::new(), None)
+        );
         // Whether anybody answers comes first, and alone.
         let due = window.due(at(0));
         let chain = Request::Call(Call::new("getblockchaininfo", []));
@@ -820,6 +858,10 @@ mod tests {
             ]
         );
         assert_eq!(window.title(&EN), "Node window - [signet]");
+        assert_eq!(window.main_title(), "rbitcoin-wallet - [signet]");
+        assert_eq!(window.warnings(), "This is one.\nThis is another.");
+        assert_eq!(window.user_agent(), Some("/Satoshi:32.1.0/"));
+        assert!(!window.is_stock());
         assert_eq!(window.log_file(), Some("/srv/node/debug.log"));
         assert_eq!(
             window.totals(&EN),

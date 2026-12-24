@@ -12,7 +12,7 @@
 pub const OWN: &str = "rbw-gui";
 
 /// The contexts of the texts that Qt itself has. Their translations are in Qt's catalogue, not in Core's.
-pub const QT: [&str; 1] = ["QLineEdit"];
+pub const QT: [&str; 2] = ["QLineEdit", "QPlatformTheme"];
 
 /// One text: what Qt calls a message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

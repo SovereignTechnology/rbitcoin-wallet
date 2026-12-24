@@ -446,8 +446,12 @@ impl Peers {
 
     /// The title of a column was clicked: the same one turns the order round, another starts with its smallest.
     pub fn sort_by(&mut self, column: Column) {
-        self.descending = column == self.column && !self.descending;
-        self.column = column;
+        self.set_order(column, column == self.column && !self.descending);
+    }
+
+    /// The order that was kept from the last time.
+    pub fn set_order(&mut self, column: Column, descending: bool) {
+        (self.column, self.descending) = (column, descending);
         self.sort();
     }
 
@@ -631,8 +635,12 @@ impl Bans {
 
     /// The title of a column was clicked.
     pub fn sort_by(&mut self, column: BanColumn) {
-        self.descending = column == self.column && !self.descending;
-        self.column = column;
+        self.set_order(column, column == self.column && !self.descending);
+    }
+
+    /// The order that was kept from the last time.
+    pub fn set_order(&mut self, column: BanColumn, descending: bool) {
+        (self.column, self.descending) = (column, descending);
         self.sort();
     }
 
