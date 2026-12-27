@@ -10,7 +10,7 @@ use rbw_walletdb::flags::WalletFlags;
 use super::{
     Fixture, call_on, combo, done, js, json, key, len, new_address, refused, st, string, text,
 };
-use crate::wallet::{COMMIT_FAILS, REWRITE_FAILS};
+use crate::wallet::{COMMIT_FAILS, REWRITES_LEFT};
 
 #[test]
 fn create_unload_load() {
@@ -355,26 +355,55 @@ fn passphrases() {
     process.stop();
 }
 
+/// One that stands in no file.
+fn passphrase() -> String {
+    format!("of process {}", std::process::id())
+}
+
 /// `spec/05` WF-179: a disk without room for a second copy of the file is noticed before anything is changed.
 #[test]
 fn no_encryption_on_a_full_disk() {
     let fixture = Fixture::new();
+    let passphrase = passphrase();
+    let encrypt = format!("[{passphrase:?}]");
     let process = fixture.wallet();
     let (address, _) = new_address(&process, "");
     let before = done(&process, "listdescriptors", "[true]");
-    REWRITE_FAILS.set(true);
+    REWRITES_LEFT.set(Some(0));
     assert_eq!(
-        refused(&process, "encryptwallet", r#"["pass"]"#),
+        refused(&process, "encryptwallet", &encrypt),
         "-16: Error: Failed to encrypt the wallet."
     );
-    REWRITE_FAILS.set(false);
+    REWRITES_LEFT.set(None);
     assert!(!process.is_broken());
     let after = done(&process, "listdescriptors", "[true]");
     assert_eq!(before.write(), after.write());
     assert_ne!(new_address(&process, "").0, address);
     // With room it can be tried again.
-    done(&process, "encryptwallet", r#"["pass"]"#);
+    done(&process, "encryptwallet", &encrypt);
     assert!(refused(&process, "listdescriptors", "[true]").starts_with("-13:"));
+    process.stop();
+}
+
+/// `spec/05` WF-179: the disk is full only when everything is written. The wallet goes on, encrypted and with its new keys.
+#[test]
+fn encryption_without_the_last_rewrite() {
+    let fixture = Fixture::new();
+    let passphrase = passphrase();
+    let process = fixture.wallet();
+    REWRITES_LEFT.set(Some(1));
+    done(&process, "encryptwallet", &format!("[{passphrase:?}]"));
+    assert_eq!(REWRITES_LEFT.replace(None), Some(0));
+    assert!(!process.is_broken());
+    assert!(refused(&process, "listdescriptors", "[true]").starts_with("-13:"));
+    let (address, _) = new_address(&process, "");
+    done(&process, "unloadwallet", r#"["w"]"#);
+    done(&process, "loadwallet", r#"["w"]"#);
+    let info = done(&process, "getaddressinfo", &format!("[{address:?}]"));
+    assert_eq!(js(&info, "ismine"), "true");
+    let file = fs::read(fixture.dir.path().join("w/wallet.dat")).unwrap();
+    let plain = b"walletdescriptorkey";
+    assert!(!file.windows(plain.len()).any(|part| part == plain));
     process.stop();
 }
 
@@ -382,6 +411,8 @@ fn no_encryption_on_a_full_disk() {
 #[test]
 fn encryption_without_new_keys() {
     let fixture = Fixture::new();
+    let passphrase = passphrase();
+    let encrypt = format!("[{passphrase:?}]");
     let process = fixture.wallet();
     let (address, _) = new_address(&process, "");
     done(&process, "unloadwallet", r#"["w"]"#);
@@ -401,7 +432,7 @@ fn encryption_without_new_keys() {
     let waiting = process.wallet().unwrap();
     COMMIT_FAILS.set(true);
     assert_eq!(
-        refused(&process, "encryptwallet", r#"["pass"]"#),
+        refused(&process, "encryptwallet", &encrypt),
         "-1: Internal error: The wallet is encrypted now, but new keys could not be made for it. It still has the keys from before"
     );
     COMMIT_FAILS.set(false);
@@ -429,7 +460,11 @@ fn encryption_without_new_keys() {
     let process = fixture.process();
     done(&process, "loadwallet", r#"["w"]"#);
     assert!(refused(&process, "keypoolrefill", "[]").starts_with("-13:"));
-    done(&process, "walletpassphrase", r#"["pass",10]"#);
+    done(
+        &process,
+        "walletpassphrase",
+        &format!("[{passphrase:?},10]"),
+    );
     let private = done(&process, "listdescriptors", "[true]");
     let descriptors = super::at(&private, "descriptors");
     assert_eq!(len(descriptors), 8);

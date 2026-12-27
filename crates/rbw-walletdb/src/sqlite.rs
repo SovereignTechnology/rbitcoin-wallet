@@ -1071,6 +1071,12 @@ impl Database {
         if self.writing.get() {
             return Err(close_error(rusqlite::ffi::SQLITE_BUSY));
         }
+        self.close_for_good()?;
+        self.reopen()
+    }
+
+    /// The first half of it, for a wallet that is not to be opened again: it is an error when the journal stays.
+    pub fn close_for_good(&self) -> Result<(), DatabaseError> {
         self.close()?;
         if let Kind::File(place) = &self.kind
             && !matches!(fs::symlink_metadata(place.journal()), Err(e) if e.kind() == io::ErrorKind::NotFound)
@@ -1083,7 +1089,7 @@ impl Database {
                 ),
             ));
         }
-        self.reopen()
+        Ok(())
     }
 
     /// `MakeBatch` (`core:src/wallet/sqlite.cpp:402-416`).

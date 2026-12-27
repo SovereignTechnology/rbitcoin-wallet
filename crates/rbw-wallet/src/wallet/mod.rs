@@ -169,8 +169,8 @@ impl Shared {
 thread_local! {
     /// [`Storage::run_within_txn`] cannot commit in this thread, as when the disk is full.
     pub(crate) static COMMIT_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// Neither can [`Storage::rewrite`].
-    pub(crate) static REWRITE_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// How many times [`Storage::rewrite`] still works in this thread, when that is limited.
+    pub(crate) static REWRITES_LEFT: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
 }
 
 /// The wallet file: through the rails, or in memory.
@@ -229,8 +229,11 @@ impl Storage {
     /// `Rewrite`: the file without anything that was deleted. Whether that was possible.
     pub fn rewrite(&self) -> bool {
         #[cfg(test)]
-        if REWRITE_FAILS.get() {
-            return false;
+        if let Some(left) = REWRITES_LEFT.get() {
+            let Some(left) = left.checked_sub(1) else {
+                return false;
+            };
+            REWRITES_LEFT.set(Some(left));
         }
         self.database().rewrite()
     }

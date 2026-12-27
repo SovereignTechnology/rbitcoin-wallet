@@ -948,6 +948,11 @@ fn close_and_reopen_takes_the_journal_away() {
     let error = db.close_and_reopen().expect_err("journal");
     assert_eq!(error.rail, Some(Rail::Journal));
     assert!(!db.is_open());
+    let error = db.close_for_good().expect_err("journal");
+    assert_eq!(error.rail, Some(Rail::Journal));
+    fs::remove_file(&journal).expect("remove");
+    db.close_for_good().expect("nothing is left");
+    assert!(!db.is_open());
 }
 
 /// WF-179: after a `VACUUM` a deleted record is gone without another one, which a full disk can prevent. Without the first

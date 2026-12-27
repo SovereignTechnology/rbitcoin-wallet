@@ -215,20 +215,28 @@ impl Wallet {
         let has_new_keys = matches!(state.unlock(st, passphrase), Ok(true))
             && state.setup_wallet_generation(st).is_ok();
         st.lock_keys();
+        // When this one fails, the wallet is encrypted all the same, and `debug.log` has a warning (`spec/05` WF-031).
         let _ = st.rewrite();
-        let rest = if has_new_keys {
-            match &st.store {
-                Store::File(open) if open.close_and_reopen().is_err() => Err(WalletError::Fatal(
-                    "The wallet file could not be opened again after it was encrypted",
-                )),
-                _ => Ok(true),
-            }
+        // Without new keys it stays closed: a call that waits for the lock would write what belongs to descriptors that the file
+        // does not have.
+        let closed = if !has_new_keys {
+            st.database().close_for_good()
+        } else if let Store::File(open) = &st.store {
+            open.close_and_reopen()
         } else {
-            // It stays closed: a call that waits for the lock would write what belongs to descriptors that the file does not have.
-            let _ = st.database().close();
-            Err(WalletError::Fatal(
+            Ok(())
+        };
+        if let Err(error) = &closed {
+            self.wallet_log(&error.text);
+        }
+        let rest = match (has_new_keys, closed) {
+            (true, Ok(())) => Ok(true),
+            (true, Err(_)) => Err(WalletError::Fatal(
+                "The wallet file could not be opened again after it was encrypted",
+            )),
+            (false, _) => Err(WalletError::Fatal(
                 "The wallet is encrypted now, but new keys could not be made for it. It still has the keys from before",
-            ))
+            )),
         };
         self.delete_copies();
         rest
