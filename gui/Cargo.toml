@@ -33,8 +33,9 @@ rbw-gui-link = { path = "crates/rbw-gui-link" }
 iced = { version = "0.14.0", default-features = false, features = [
     "advanced", "canvas", "crisp", "thread-pool", "tiny-skia", "wayland", "x11",
 ] }
-# The same without a screen, for tests, and what it paints into, for the measurements.
+# The same without a screen, its painter, and what that paints into: for tests and measurements.
 iced_test = "0.14.0"
+iced_tiny_skia = { version = "0.14.1", default-features = false }
 tiny-skia = { version = "0.11.4", default-features = false }
 # The time a thread ran, for the measurements: what else the machine does is not in it.
 rustix = { version = "1.1.7", default-features = false, features = ["std", "time"] }

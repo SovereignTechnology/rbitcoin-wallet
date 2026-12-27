@@ -10,6 +10,7 @@ use iced::{Element, Event, Length, Padding, Rectangle, Renderer, Size, Theme, Ve
 use rbw_gui_core::text::mnemonic;
 
 use crate::caption::Caption;
+use crate::focus::Keyboard;
 use crate::keys::{Keys, is_letter};
 use crate::look::{fill, outline};
 
@@ -106,25 +107,11 @@ impl<'a, Message: 'a> Button<'a, Message> {
 
 #[derive(Default)]
 struct State {
-    focused: bool,
+    keyboard: Keyboard,
     /// The button of the mouse went down on it.
     pressed: bool,
     /// The pointer is over it.
     over: bool,
-}
-
-impl widget::operation::Focusable for State {
-    fn is_focused(&self) -> bool {
-        self.focused
-    }
-
-    fn focus(&mut self) {
-        self.focused = true;
-    }
-
-    fn unfocus(&mut self) {
-        self.focused = false;
-    }
 }
 
 impl<Message: Clone> Button<'_, Message> {
@@ -140,7 +127,7 @@ impl<Message: Clone> Button<'_, Message> {
         else {
             return false;
         };
-        let is_alone = modifiers.is_empty() && state.focused && !repeat;
+        let is_alone = modifiers.is_empty() && state.keyboard.is_here() && !repeat;
         let is_letter =
             |letter| *modifiers == Modifiers::ALT && is_letter(key, *physical_key, letter);
         (is_alone && matches!(key, Key::Named(Named::Space | Named::Enter)))
@@ -199,7 +186,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Button<'_, Message> {
     ) {
         if self.press.is_some() {
             let state = tree.state.downcast_mut::<State>();
-            operation.focusable(None, layout.bounds(), state);
+            state.keyboard.offer(layout.bounds(), operation);
         }
         if let (Some(tree), Some(layout)) = (tree.children.first_mut(), layout.children().next()) {
             let content = self.content.as_widget_mut();
@@ -226,12 +213,10 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Button<'_, Message> {
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(button)) => {
                 let is_ours = over && *button == mouse::Button::Left;
-                let focused = is_ours && !self.flat;
-                if is_ours || state.focused != focused {
+                if state.keyboard.click(is_ours && !self.flat) || is_ours {
                     shell.request_redraw();
                 }
                 state.pressed = is_ours;
-                state.focused = focused;
                 if is_ours {
                     shell.capture_event();
                 }
@@ -297,7 +282,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Button<'_, Message> {
         if let Some(ground) = ground {
             fill(renderer, bounds, ground.color);
         }
-        if state.focused {
+        if state.keyboard.is_shown() {
             outline(renderer, bounds, palette.primary.base.color);
         } else if !self.flat {
             outline(renderer, bounds, palette.background.strong.color);
@@ -395,6 +380,12 @@ mod tests {
         screen.press();
         let pressed = screen.paint();
         assert!(away != over && over != pressed && away != pressed);
+        // The keyboard is with it after a click, but only the Tab key shows a frame.
+        screen.release();
+        screen.point(Point::new(150.0, 150.0));
+        assert!(screen.paint() == away);
+        screen.operate(&mut Focus(0));
+        assert!(screen.paint() != away);
     }
 
     #[test]

@@ -309,8 +309,15 @@ pub fn word(text: &str, at: usize) -> Range<usize> {
     let to = text.ceil_char_boundary(at.saturating_add(NEAR));
     let near = text.get(from..to).unwrap_or_default();
     let parts = near.split_word_bound_indices();
-    let part = parts.take_while(|(part, _)| from + part <= at).last();
-    let Some((start, part)) = part else {
+    let (mut before, mut here) = (None, None);
+    for part in parts.take_while(|(part, _)| from + part <= at) {
+        before = here.replace(part);
+    }
+    // Right behind a word it is that word, as in Qt, and not the space after it.
+    let is_space = |(_, part): &(usize, &str)| part.trim_start().is_empty();
+    let is_behind = here.is_some_and(|here| from + here.0 == at && is_space(&here));
+    let part = before.filter(|before| is_behind && !is_space(before));
+    let Some((start, part)) = part.or(here) else {
         return 0..0;
     };
     let (mut start, mut end) = (from + start, from + start + part.len());
@@ -497,7 +504,8 @@ mod tests {
             (Action::Point(15, false), "sendtoaddress |é1 2"),
             (Action::Point(99, false), "sendtoaddress é1 2|"),
             (Action::Word(3), "[sendtoaddress| é1 2"),
-            (Action::Word(13), "sendtoaddress[ |é1 2"),
+            // Right behind it too.
+            (Action::Word(13), "[sendtoaddress| é1 2"),
             (Action::Word(14), "sendtoaddress [é1| 2"),
             (Action::Word(99), "sendtoaddress é1 [2|"),
             (Action::All, "[sendtoaddress é1 2|"),
@@ -518,10 +526,10 @@ mod tests {
         let hex = "0123456789abcdef".repeat(1000);
         let text = format!("decode {hex} é{hex}é, \"{hex}\"");
         let first = 7..7 + hex.len();
-        for at in [7, 8, 1030, 9000, 7 + hex.len() - 1] {
+        for at in [7, 8, 1030, 9000, 7 + hex.len() - 1, 7 + hex.len()] {
             assert_eq!(word(&text, at), first, "{at}");
         }
-        assert_eq!(word(&text, 6), 6..7);
+        assert_eq!((word(&text, 6), word("a  b", 2)), (0..6, 1..3));
         // Beside a letter that is none of these it ends where it is lost out of sight, or with the letter.
         let second = first.end + 1;
         assert_eq!(word(&text, second).start, second);

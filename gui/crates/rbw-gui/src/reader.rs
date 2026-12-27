@@ -1419,7 +1419,7 @@ mod tests {
         assert_eq!(screen.last(), "the answer");
         // Who has gone back stays there, also in a window of another size and with other letters.
         screen.point(Point::new(200.0, 150.0));
-        screen.wheel(5.0);
+        screen.wheel(-5.0);
         let first = screen.first();
         assert!(first.starts_with("row "), "{first}");
         screen.resize(Size::new(300.0, 200.0));

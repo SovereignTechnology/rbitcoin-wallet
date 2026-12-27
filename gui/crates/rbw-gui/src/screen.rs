@@ -5,6 +5,7 @@
 
 use std::time::{Duration, Instant};
 
+use iced::advanced::graphics::{Viewport, damage};
 use iced::advanced::renderer::{Headless, Style};
 use iced::advanced::widget::operation::{Focusable, Operation};
 use iced::advanced::{Clipboard, InputMethod, clipboard, mouse, widget};
@@ -12,6 +13,10 @@ use iced::event::Status;
 use iced::keyboard::key::Named;
 use iced::{Color, Element, Event, Font, Pixels, Point, Rectangle, Size, Theme, keyboard, window};
 use iced_test::runtime::user_interface::{Cache, UserInterface};
+use iced_tiny_skia::Layer;
+use tiny_skia::{Mask, Pixmap};
+
+use crate::whole::Whole;
 
 /// The clipboard and the selection of X11 and Wayland.
 #[derive(Debug, Default)]
@@ -38,6 +43,55 @@ impl Clipboard for Board {
     }
 }
 
+/// The glass of a screen: here only what has changed is painted, over what was there, as the toolkit does it for a
+/// window (`iced_tiny_skia-0.14.1/src/window/compositor.rs`).
+struct Glass {
+    pixels: Pixmap,
+    mask: Mask,
+    /// What is on it.
+    shown: Vec<Layer>,
+}
+
+impl Glass {
+    /// Shows what was drawn, and returns the colors.
+    fn show(this: &mut Option<Glass>, renderer: &mut iced::Renderer, size: Size<u32>) -> Colors {
+        let window = Rectangle::with_size(Size::new(size.width as f32, size.height as f32));
+        let same = this.take().filter(|glass| {
+            (glass.pixels.width(), glass.pixels.height()) == (size.width, size.height)
+        });
+        let (mut glass, changed) = if let Some(glass) = same {
+            let bounds = |layer: &Layer| vec![layer.bounds];
+            let changed = damage::diff(&glass.shown, renderer.layers(), bounds, Layer::damage);
+            (glass, changed)
+        } else {
+            let glass = Glass {
+                pixels: Pixmap::new(size.width, size.height).expect("a size"),
+                mask: Mask::new(size.width, size.height).expect("a size"),
+                shown: Vec::new(),
+            };
+            (glass, vec![window])
+        };
+        if !changed.is_empty() {
+            glass.shown = renderer.layers().to_vec();
+            renderer.draw(
+                &mut glass.pixels.as_mut(),
+                &mut glass.mask,
+                &Viewport::with_physical_size(size, 1.0),
+                &damage::group(changed, window),
+                Color::WHITE,
+            );
+        }
+        let colors = glass.pixels.data().as_chunks().0.iter();
+        let colors = colors.map(|[blue, green, red, full]| [*red, *green, *blue, *full]);
+        let colors = colors.collect();
+        *this = Some(glass);
+        colors
+    }
+}
+
+/// A color for each pixel, line by line.
+type Colors = Vec<[u8; 4]>;
+
 /// A window that shows what `view` makes of the state, and hands each message to `update`.
 pub(crate) struct Screen<State, Message> {
     /// The program's state.
@@ -49,14 +103,29 @@ pub(crate) struct Screen<State, Message> {
     /// Where the window of an input method belongs, while there is a use for one.
     pub(crate) ime: Option<Rectangle>,
     view: fn(&State) -> Element<'_, Message>,
+    /// It is the program's own window, and no part of one.
+    is_program: bool,
     update: fn(&mut State, Message),
     renderer: iced::Renderer,
+    glass: Option<Glass>,
     cache: Cache,
     size: Size,
     cursor: mouse::Cursor,
     held: keyboard::Modifiers,
     /// The time, which stands still until a test lets it go by.
     now: Instant,
+}
+
+/// What is in the window. The program's own one is a [`Whole`] already.
+fn content<'a, State, Message: 'a>(
+    view: fn(&'a State) -> Element<'a, Message>,
+    state: &'a State,
+    is_program: bool,
+) -> Element<'a, Message> {
+    match is_program {
+        true => view(state),
+        false => Whole::new(view(state)).into(),
+    }
 }
 
 impl<State, Message> Screen<State, Message> {
@@ -75,8 +144,10 @@ impl<State, Message> Screen<State, Message> {
             pointer: mouse::Interaction::default(),
             ime: None,
             view,
+            is_program: false,
             update,
             renderer: iced::futures::executor::block_on(renderer).expect("the software renderer"),
+            glass: None,
             cache: Cache::default(),
             size,
             cursor: mouse::Cursor::Unavailable,
@@ -92,7 +163,7 @@ impl<State, Message> Screen<State, Message> {
         let mut messages = Vec::new();
         let is_frame = matches!(event, Event::Window(window::Event::RedrawRequested(_)));
         let cache = std::mem::take(&mut self.cache);
-        let view = (self.view)(&self.state);
+        let view = content(self.view, &self.state, self.is_program);
         let mut ui = UserInterface::build(view, self.size, cache, &mut self.renderer);
         let (state, heard) = ui.update(
             &[event],
@@ -139,12 +210,25 @@ impl<State, Message> Screen<State, Message> {
         self.frame();
     }
 
-    /// The window as it is painted: a color for each pixel, line by line.
-    pub(crate) fn paint(&mut self) -> Vec<[u8; 4]> {
+    /// The window as it is painted. That may not depend on what was there before.
+    pub(crate) fn paint(&mut self) -> Colors {
         self.frame();
         let size = Size::new(self.size.width as u32, self.size.height as u32);
         let painted = self.renderer.screenshot(size, 1.0, Color::WHITE);
-        painted.as_chunks().0.to_vec()
+        let painted = painted.as_chunks().0.to_vec();
+        let shown = Glass::show(&mut self.glass, &mut self.renderer, size);
+        let pixels = shown.iter().zip(&painted).enumerate();
+        let wrong = pixels.filter(|(_, (shown, painted))| shown != painted);
+        let wrong: Vec<_> = wrong
+            .map(|(at, _)| (at % size.width as usize, at / size.width as usize))
+            .collect();
+        assert!(
+            wrong.is_empty(),
+            "{} pixels are from before, the first ones at {:?}",
+            wrong.len(),
+            &wrong[..wrong.len().min(5)]
+        );
+        painted
     }
 
     /// Something happens in the window, which is then drawn anew. Says whether a widget took it for itself.
@@ -266,10 +350,15 @@ impl<State, Message> Screen<State, Message> {
         self.key(keyboard::Key::Character(sign.to_string().into()))
     }
 
-    /// Asks the widgets something, or tells them something.
+    /// Tells the widgets something, after which the window is drawn anew.
     pub(crate) fn operate(&mut self, operation: &mut dyn Operation) {
+        self.ask(operation);
+        self.frame();
+    }
+
+    fn ask(&mut self, operation: &mut dyn Operation) {
         let cache = std::mem::take(&mut self.cache);
-        let view = (self.view)(&self.state);
+        let view = content(self.view, &self.state, self.is_program);
         let mut ui = UserInterface::build(view, self.size, cache, &mut self.renderer);
         ui.operate(&self.renderer, operation);
         self.cache = ui.into_cache();
@@ -278,7 +367,7 @@ impl<State, Message> Screen<State, Message> {
     /// Everything written in the window, and where.
     pub(crate) fn texts(&mut self) -> Vec<(String, Rectangle)> {
         let mut read = Read::default();
-        self.operate(&mut read);
+        self.ask(&mut read);
         read.texts
     }
 

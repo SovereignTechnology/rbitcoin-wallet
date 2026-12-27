@@ -41,9 +41,9 @@ So the 16 ms are met at the size the window opens with. In a window of 1920x1080
 2880x1800 it takes 40 ms: there the rows move at 25 frames a second. Nothing hangs on that.
 
 These are the times the drawing thread ran, on a laptop (Core i5-1135G7) that was busy with other work. A frame is made
-anew and laid out, and then the whole window is painted. iced itself paints only what changed, and nothing where nothing
-did. The last step is missing, the copy to the window. To measure again, in `gui/`:
-`cargo run --release -p rbw-gui --example table_frames`.
+anew and laid out, and then the whole window is painted, as the program does it whenever something in it has changed
+("What stayed on the screen" below). Where nothing has, nothing is painted. The last step is missing, the copy to the
+window. To measure again, in `gui/`: `cargo run --release -p rbw-gui --example table_frames`.
 
 ### What it took
 
@@ -58,3 +58,24 @@ The first version took 55 ms in the smallest window. Two things made the differe
 
 The painter keeps the overflow checks of all our release builds. Without them it is 4 % faster in the largest window and
 no faster in the others.
+
+### What stayed on the screen
+
+iced's painter compares a frame with the last one and repaints only the places that differ. It does not find all of
+them, which the unit tests could not see: they painted every frame as a whole. In a real window (X11, 850x550) 14 of 35
+steps left something behind. After each step a picture was taken, the window was made to paint itself anew, and a second
+picture was held against the first.
+
+- *Pixels beside the box of a text.* A changed text is repainted within the box that its lines take. The lowest row of
+  a "g" and the edges of some other letters lie outside of it, and stayed.
+- *Half of a text that is drawn around a place*, such as the arrow of a sorted column: the box is taken to begin at that
+  place, so what is left of it or above it stayed, and two arrows were seen at once.
+- *The words themselves.* As long as both exist, two texts with the same font, size and width are equal to the painter,
+  whatever they say (`iced_graphics-0.14.0/src/text/paragraph.rs:415`). The old text of a number that goes up is gone by
+  then, and the new one is painted. In a table that is sorted anew both exist, and a "25" can stay where "31" belongs.
+
+So the program has the whole window painted as soon as anything in it has changed (`gui/crates/rbw-gui/src/whole.rs`).
+The last layer of each frame is empty, and its bounds are a checksum of all that was drawn before it: other bounds make
+the painter paint all. Only what is tiny is left to it, above all the cursor, which blinks. After that none of the 35
+steps left anything. The window of the unit tests now paints as iced does, holds every picture against one painted as a
+whole, and does so on a random walk of 180 steps through the program too.

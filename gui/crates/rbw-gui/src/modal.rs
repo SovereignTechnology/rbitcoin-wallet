@@ -2,12 +2,15 @@
 //!
 //! A window of its own would do the same, but nothing under Wayland keeps one above the window that it belongs to.
 
+use std::any::Any;
+
 use iced::advanced::widget::operation::{Focusable, Operation};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer, widget};
 use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key, Modifiers};
 use iced::{Color, Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, Vector};
 
+use crate::focus::Keyboard;
 use crate::look::fill;
 
 /// What lies over the content while a dialog is there.
@@ -95,6 +98,8 @@ impl Operation for Count {
 struct Give {
     to: usize,
     at: usize,
+    /// The Tab key was pressed. In a window that has just opened nothing shows who has the keyboard, as in Qt.
+    is_shown: bool,
 }
 
 impl Operation for Give {
@@ -109,6 +114,12 @@ impl Operation for Give {
             state.unfocus();
         }
         self.at += 1;
+    }
+
+    fn custom(&mut self, _: Option<&widget::Id>, _: Rectangle, state: &mut dyn Any) {
+        if !self.is_shown {
+            Keyboard::hide(state);
+        }
     }
 }
 
@@ -200,7 +211,12 @@ impl<Message> Widget<Message, Theme, Renderer> for Modal<'_, Message> {
         let opens = is_open && !state.is_open;
         state.is_open = is_open;
         if opens {
-            self.operate(tree, layout, renderer, &mut Give { to: 0, at: 0 });
+            let mut give = Give {
+                to: 0,
+                at: 0,
+                is_shown: false,
+            };
+            self.operate(tree, layout, renderer, &mut give);
             shell.request_redraw();
         }
 
@@ -233,7 +249,12 @@ impl<Message> Widget<Message, Theme, Renderer> for Modal<'_, Message> {
                 let mut count = Count::default();
                 self.operate(tree, layout, renderer, &mut count);
                 let to = next(&count, modifiers.shift());
-                self.operate(tree, layout, renderer, &mut Give { to, at: 0 });
+                let mut give = Give {
+                    to,
+                    at: 0,
+                    is_shown: true,
+                };
+                self.operate(tree, layout, renderer, &mut give);
                 shell.capture_event();
                 shell.request_redraw();
                 None
@@ -400,8 +421,13 @@ mod tests {
         assert!(screen.find("one").is_none() && screen.find("yes").is_some());
         screen.click(below);
         assert_eq!(screen.state.said, []);
-        // The dialog's first button has the keyboard, and Tab stays within the dialog.
+        // The dialog's first button has the keyboard, which nothing shows, and Tab stays within the dialog.
         assert_eq!(pressed(&mut screen), Some(Say::Yes));
+        let before = screen.paint();
+        for _ in 0..2 {
+            screen.key(Named::Tab);
+        }
+        assert_ne!(screen.paint(), before);
         screen.key(Named::Tab);
         assert_eq!(pressed(&mut screen), Some(Say::No));
         screen.key(Named::Tab);

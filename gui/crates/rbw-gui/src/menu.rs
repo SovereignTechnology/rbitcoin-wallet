@@ -452,10 +452,26 @@ enum Spot {
 struct Tree<'a, Message> {
     /// The titles.
     bar: &'a [Entry<Message>],
+    /// What no entry stands for.
+    keys: &'a [(Keys, Message)],
     popup: Option<(Point, &'a [Entry<Message>])>,
 }
 
 impl<'a, Message> Tree<'a, Message> {
+    /// Whether a menu is shown. With a title alone on its way the bar has the keyboard, and nothing else is changed.
+    fn is_shown(&self, state: &State) -> bool {
+        state.way.len() > usize::from(self.popup.is_none())
+    }
+
+    /// Where the pointer is for the widgets below: nowhere while a menu is shown.
+    fn cursor_below(&self, state: &State, cursor: mouse::Cursor) -> mouse::Cursor {
+        if self.is_shown(state) {
+            mouse::Cursor::Unavailable
+        } else {
+            cursor
+        }
+    }
+
     /// The entries of the menu at the end of this way.
     fn at(&self, way: &[Option<usize>]) -> &'a [Entry<Message>] {
         let mut entries = match self.popup {
@@ -586,14 +602,35 @@ impl<Message: Clone> Tree<'_, Message> {
     }
 
     /// A key while a menu is open, or while the bar has the keyboard.
-    fn steer(&self, state: &mut State, key: &Key, physical_key: Physical) -> Option<Message> {
+    fn steer(
+        &self,
+        state: &mut State,
+        key: &Key,
+        physical_key: Physical,
+        held: Modifiers,
+    ) -> Option<Message> {
         let (marked, way) = state.way.split_last()?;
         let (marked, depth, entries) = (*marked, way.len(), self.at(way));
         let bar = self.popup.is_none();
         let on_title = bar && depth == 0;
+        // Tab goes down in a menu and to the right in the bar, and with Shift back.
+        let tab = Key::Named(match (on_title, held.shift()) {
+            (false, false) => Named::ArrowDown,
+            (false, true) => Named::ArrowUp,
+            (true, false) => Named::ArrowRight,
+            (true, true) => Named::ArrowLeft,
+        });
+        let key = if *key == Key::Named(Named::Tab) {
+            &tab
+        } else {
+            key
+        };
         match key {
             Key::Named(Named::Escape) => {
                 state.way.pop();
+            }
+            Key::Named(Named::Enter | Named::Space) if marked.is_none() => {
+                state.mark(next(entries, None, true));
             }
             Key::Named(Named::Enter | Named::Space) => return self.choose(state),
             Key::Named(Named::ArrowDown | Named::ArrowUp) if on_title => return self.choose(state),
@@ -614,6 +651,8 @@ impl<Message: Clone> Tree<'_, Message> {
                 state.way.pop();
             }
             Key::Named(Named::ArrowLeft) if bar => self.turn(state, false),
+            // With these a letter stands for something else.
+            _ if held.intersects(Modifiers::CTRL | Modifiers::LOGO) => {}
             _ => {
                 let lines = entries.iter().enumerate();
                 let named = lines.filter(|(_, entry)| entry.has_letter(key, physical_key));
@@ -631,6 +670,13 @@ impl<Message: Clone> Tree<'_, Message> {
             }
         }
         None
+    }
+
+    /// What the keys that were just pressed stand for, with an entry or without one.
+    fn shortcut(&self, event: &keyboard::Event) -> Option<Message> {
+        let mut others = self.keys.iter();
+        let other = || others.find_map(|(keys, message)| keys.pressed(event).then_some(message));
+        shortcut(self.bar, event).or_else(other).cloned()
     }
 
     /// The keyboard. Says whether it was for the menus, and what was chosen.
@@ -665,8 +711,16 @@ impl<Message: Clone> Tree<'_, Message> {
                 ..
             } => {
                 state.alt = false;
+                // As in Qt these keys do nothing while a menu is shown, and work while the bar has the keyboard.
+                if !self.is_shown(state)
+                    && let Some(message) = self.shortcut(event)
+                {
+                    state.way.clear();
+                    return (true, Some(message));
+                }
                 if open {
-                    return (true, self.steer(state, key, *physical_key));
+                    let chosen = self.steer(state, key, *physical_key, *modifiers);
+                    return (true, chosen);
                 }
                 if *modifiers == Modifiers::ALT {
                     let mut titles = self.bar.iter();
@@ -676,8 +730,7 @@ impl<Message: Clone> Tree<'_, Message> {
                         return (true, None);
                     }
                 }
-                let message = shortcut(self.bar, event).cloned();
-                (message.is_some(), message)
+                (false, None)
             }
             keyboard::Event::KeyReleased { .. } => (open, None),
             // Everybody has to know which keys are held.
@@ -693,7 +746,7 @@ impl<Message: Clone> Tree<'_, Message> {
         at: Option<Point>,
         spot: &Spot,
     ) -> (bool, Option<Message>) {
-        let open = state.is_open();
+        let (open, shown) = (state.is_open(), self.is_shown(state));
         let bar = self.popup.is_none();
         let title = state.way.first().copied().flatten().filter(|_| bar);
         match event {
@@ -723,7 +776,7 @@ impl<Message: Clone> Tree<'_, Message> {
                     }
                     _ => {}
                 }
-                (open, None)
+                (shown, None)
             }
             mouse::Event::ButtonPressed(button) => {
                 state.alt = false;
@@ -742,7 +795,7 @@ impl<Message: Clone> Tree<'_, Message> {
                     }
                     Spot::Title(_) | Spot::Elsewhere => {
                         state.way.clear();
-                        (open, None)
+                        (shown, None)
                     }
                 }
             }
@@ -759,9 +812,9 @@ impl<Message: Clone> Tree<'_, Message> {
                 if state.from.is_none() && matches!(spot, Spot::Elsewhere) {
                     state.way.clear();
                 }
-                (open, None)
+                (shown, None)
             }
-            mouse::Event::ButtonReleased(_) | mouse::Event::WheelScrolled { .. } => (open, None),
+            mouse::Event::ButtonReleased(_) | mouse::Event::WheelScrolled { .. } => (shown, None),
             mouse::Event::CursorEntered => (false, None),
         }
     }
@@ -799,6 +852,7 @@ impl<Message> Menus<'_, Message> {
         let popup = self.popup.as_ref();
         Tree {
             bar: &self.bar,
+            keys: &self.keys,
             popup: popup.map(|popup| (popup.at, popup.entries.as_slice())),
         }
     }
@@ -908,14 +962,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Menus<'_, Message> {
             shell.capture_event();
             return;
         }
-        if let Event::Keyboard(event) = event
-            && let Some((_, message)) = self.keys.iter().find(|(keys, _)| keys.pressed(event))
-        {
-            shell.publish(message.clone());
-            shell.capture_event();
-            return;
-        }
-        let cursor = cursor_for(state, cursor);
+        let cursor = self.tree().cursor_below(state, cursor);
         for (tree, layout) in tree.children.iter_mut().zip(layout.children()) {
             let content = self.content.as_widget_mut();
             content.update(
@@ -932,7 +979,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Menus<'_, Message> {
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        if tree.state.downcast_ref::<State>().is_open() {
+        if self.tree().is_shown(tree.state.downcast_ref()) {
             return mouse::Interaction::Idle;
         }
         let mut content = tree.children.iter().zip(layout.children());
@@ -983,7 +1030,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Menus<'_, Message> {
                 label.draw(renderer, at, color, bar);
             }
         }
-        let cursor = cursor_for(state, cursor);
+        let cursor = self.tree().cursor_below(state, cursor);
         for (tree, layout) in tree.children.iter().zip(layout.children()) {
             let content = self.content.as_widget();
             content.draw(tree, renderer, theme, look, layout, cursor, viewport);
@@ -999,22 +1046,13 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Menus<'_, Message> {
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
         let state = tree.state.downcast_ref::<State>();
-        if state.is_open() {
+        if self.tree().is_shown(state) {
             let tree = self.tree();
             return Some(overlay::Element::new(Box::new(Open { tree, state })));
         }
         let (tree, layout) = (tree.children.first_mut()?, layout.children().next()?);
         let content = self.content.as_widget_mut();
         content.overlay(tree, layout, renderer, viewport, translation)
-    }
-}
-
-/// Where the pointer is for the widgets below the menus: nowhere while one is open.
-fn cursor_for(state: &State, cursor: mouse::Cursor) -> mouse::Cursor {
-    if state.is_open() {
-        mouse::Cursor::Unavailable
-    } else {
-        cursor
     }
 }
 
@@ -1129,6 +1167,7 @@ impl<Act, Message> Own<'_, Act, Message> {
         let at = self.state.popup.unwrap_or_default();
         Tree {
             bar: &[],
+            keys: &[],
             popup: Some((at, &self.entries)),
         }
     }
@@ -1160,6 +1199,7 @@ impl<Act: Clone, Message> overlay::Overlay<Message, Theme, Renderer> for Own<'_,
         let window = layout.bounds().size();
         let tree = Tree {
             bar: &[],
+            keys: &[],
             popup: Some((self.state.popup.unwrap_or_default(), &self.entries)),
         };
         let way = self.state.way.clone();
@@ -1328,7 +1368,8 @@ mod tests {
         screen.point(file);
         screen.press();
         let exit = screen.find("Exit").unwrap().center();
-        screen.drag(&[file, exit]);
+        screen.point(exit);
+        screen.release();
         assert_eq!(said(&mut screen), [Say::Quit]);
         // Beside the menu it chooses nothing.
         screen.drag(&[file, exit, Point::new(390.0, 290.0)]);
@@ -1354,7 +1395,7 @@ mod tests {
     #[test]
     fn a_click_beside_a_menu_only_closes_it() {
         let mut screen = screen();
-        let line = Point::new(200.0, 150.0);
+        let line = Point::new(200.0, 135.0);
         screen.click_on("File");
         assert_eq!(screen.click(line), iced::event::Status::Captured);
         assert_eq!(screen.find("Exit"), None);
@@ -1442,6 +1483,36 @@ mod tests {
         screen.key(Named::Escape);
         screen.letter('z');
         assert_eq!(screen.state.typed, "z");
+        // Tab is the arrow down in a menu and the one to the right in the bar, and with Shift the other ones.
+        alt(&mut screen, 'w');
+        screen.key(Named::Tab);
+        screen.key(Named::Enter);
+        assert_eq!(said(&mut screen), [Say::Show("information")]);
+        alt(&mut screen, 'w');
+        screen.key(Named::Tab);
+        screen.hold(Modifiers::SHIFT);
+        screen.key(Named::Tab);
+        screen.hold(Modifiers::empty());
+        screen.key(Named::Enter);
+        assert_eq!(said(&mut screen), [Say::Minimize]);
+        screen.key(Named::Alt);
+        screen.key(Named::Tab);
+        screen.key(Named::Enter);
+        assert!(screen.find("Information").is_some());
+        screen.key(Named::Escape);
+        screen.hold(Modifiers::SHIFT);
+        screen.key(Named::Tab);
+        screen.hold(Modifiers::empty());
+        screen.key(Named::Enter);
+        assert!(screen.find("Exit").is_some());
+        screen.key(Named::Escape);
+        screen.key(Named::Escape);
+        // Enter in a menu that the pointer opened first marks a line.
+        screen.click_on("Window");
+        screen.key(Named::Enter);
+        assert_eq!(said(&mut screen), []);
+        screen.key(Named::Enter);
+        assert_eq!(said(&mut screen), [Say::Minimize]);
         // Alt with something else is not Alt alone.
         screen.hold(Modifiers::ALT);
         screen.event(Event::Keyboard(keyboard::Event::ModifiersChanged(
@@ -1497,14 +1568,56 @@ mod tests {
         screen.letter('q');
         assert_eq!(said(&mut screen), []);
         assert_eq!(screen.state.typed, "q");
-        // An open menu shows them, and hears its letters alone.
+        // An open menu shows them, and hears its letters alone, and those only without Ctrl.
         screen.click_on("File");
         assert!(screen.find("Ctrl+Q").is_some());
         screen.letter('b');
         screen.hold(Modifiers::CTRL | Modifiers::SHIFT);
         screen.letter('C');
+        screen.hold(Modifiers::CTRL);
+        screen.letter('q');
+        screen.letter('x');
         assert_eq!(screen.state.typed, "q");
         assert_eq!(said(&mut screen), []);
+    }
+
+    /// Escape closes a menu and leaves the keyboard with the bar. Nothing else is held up by that, as in Qt.
+    #[test]
+    fn the_bar_with_the_keyboard_is_in_nobodys_way() {
+        let mut screen = screen();
+        let at_the_bar = |screen: &mut Screen<Program, Say>| {
+            screen.click_on("File");
+            screen.key(Named::Escape);
+            assert_eq!(screen.find("Exit"), None);
+        };
+        // The keys beside an entry, and those without one. After them the bar has the keyboard no more.
+        for (held, letter, says) in [
+            (Modifiers::CTRL, 'q', Say::Quit),
+            (
+                Modifiers::CTRL | Modifiers::SHIFT,
+                'C',
+                Say::Show("console"),
+            ),
+        ] {
+            at_the_bar(&mut screen);
+            screen.hold(held);
+            screen.letter(letter);
+            screen.hold(Modifiers::empty());
+            assert_eq!(said(&mut screen), [says]);
+            screen.key(Named::Enter);
+            assert_eq!(screen.find("Exit"), None);
+        }
+        // One click is enough for the line, which hears the keyboard then.
+        at_the_bar(&mut screen);
+        screen.click(Point::new(200.0, 150.0));
+        screen.letter('a');
+        assert_eq!(screen.state.typed, "a");
+        // While a menu is open the first click only closes it.
+        screen.click(Point::new(390.0, 290.0));
+        screen.click_on("File");
+        screen.click(Point::new(200.0, 150.0));
+        screen.letter('b');
+        assert_eq!(screen.state.typed, "a");
     }
 
     #[test]
@@ -1551,7 +1664,8 @@ mod tests {
         let mut screen = screen();
         screen.resize(Size::new(200.0, 300.0));
         screen.click_on("File");
-        screen.click_on("Open Wallet");
+        let open = screen.find("Open Wallet").unwrap();
+        screen.point(open.center());
         let savings = screen.find("savings").unwrap();
         assert!(
             savings.x >= 0.0 && savings.x + savings.width <= 200.0,
@@ -1624,7 +1738,10 @@ mod tests {
     #[test]
     fn the_marked_line_is_painted_and_what_cannot_be_chosen_is_paler() {
         let mut screen = screen();
-        let at = |place: Rectangle| (place.y as usize + 3) * WINDOW.width as usize + 4;
+        // Beside the text of the line.
+        let at = |place: Rectangle| {
+            (place.y as usize + 3) * WINDOW.width as usize + place.x as usize + 4
+        };
         screen.click_on("Window");
         let (info, peers) = (
             screen.find("Information").unwrap(),

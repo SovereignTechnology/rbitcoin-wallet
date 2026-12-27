@@ -8,6 +8,7 @@ use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key};
 use iced::{Element, Event, Length, Point, Rectangle, Renderer, Size, Theme};
 
+use crate::focus::Keyboard;
 use crate::look::{area, fill, outline};
 
 /// How wide what is moved is.
@@ -82,27 +83,13 @@ impl<'a, Message> Slider<'a, Message> {
 
 #[derive(Default)]
 struct State {
-    focused: bool,
+    keyboard: Keyboard,
     /// The button of the mouse went down on it and is still held.
     held: bool,
     /// Where it stands: several steps can come before the program hears of the first one.
     value: u16,
     /// The part of a step that the wheel has turned already.
     turned: f32,
-}
-
-impl widget::operation::Focusable for State {
-    fn is_focused(&self) -> bool {
-        self.focused
-    }
-
-    fn focus(&mut self) {
-        self.focused = true;
-    }
-
-    fn unfocus(&mut self) {
-        self.focused = false;
-    }
 }
 
 impl<Message> Widget<Message, Theme, Renderer> for Slider<'_, Message> {
@@ -142,7 +129,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Slider<'_, Message> {
         operation: &mut dyn widget::Operation,
     ) {
         let state = tree.state.downcast_mut::<State>();
-        operation.focusable(None, layout.bounds(), state);
+        state.keyboard.offer(layout.bounds(), operation);
     }
 
     fn update(
@@ -163,10 +150,10 @@ impl<Message> Widget<Message, Theme, Renderer> for Slider<'_, Message> {
             Event::Mouse(mouse::Event::ButtonPressed(button)) => {
                 let at = cursor.position_over(bounds);
                 let at = at.filter(|_| *button == mouse::Button::Left);
-                if state.focused != at.is_some() {
+                state.held = at.is_some();
+                if state.keyboard.click(state.held) || state.held {
                     shell.request_redraw();
                 }
-                (state.focused, state.held) = (at.is_some(), at.is_some());
                 at.map(pointed)
             }
             Event::Mouse(mouse::Event::CursorMoved { .. }) if state.held => {
@@ -174,6 +161,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Slider<'_, Message> {
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.held => {
                 state.held = false;
+                shell.request_redraw();
                 shell.capture_event();
                 None
             }
@@ -190,7 +178,10 @@ impl<Message> Widget<Message, Theme, Renderer> for Slider<'_, Message> {
                 key: Key::Named(key),
                 modifiers,
                 ..
-            }) if state.focused && modifiers.is_empty() && !shell.is_event_captured() => {
+            }) if state.keyboard.is_here()
+                && modifiers.is_empty()
+                && !shell.is_event_captured() =>
+            {
                 let page = i32::from(self.page);
                 match key {
                     Named::ArrowRight | Named::ArrowUp => Some(self.step(state.value, 1)),
@@ -253,7 +244,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Slider<'_, Message> {
             palette.background.weaker
         };
         fill(renderer, handle, ground.color);
-        let edge = if state.focused {
+        let edge = if state.keyboard.is_shown() {
             palette.primary.base.color
         } else {
             palette.background.strong.color
@@ -362,6 +353,8 @@ mod tests {
         assert!(low.paint() != high.paint());
         // What the program sets counts, and not where it was.
         low.state = 150;
+        assert!(low.paint() == high.paint());
+        high.click(place(150));
         assert!(low.paint() == high.paint());
         high.operate(&mut Focus(0));
         assert!(low.paint() != high.paint());

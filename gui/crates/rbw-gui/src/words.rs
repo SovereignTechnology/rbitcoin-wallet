@@ -473,7 +473,8 @@ mod tests {
         let cut = |content: &str, width| fit(content, width, Elide::Right, str::to_owned, measure);
         assert_eq!(cut("iiiiiiiimmmmmmmm", 12.0), "iiiiiiii…");
         assert_eq!(cut("mmmmmmmmiiiiiiii", 12.0), "mm…");
-        assert_eq!(cut("mmmmmmmmiiiiiiii", 43.0), "mmmmmmmmiiiiiii…");
+        assert_eq!(cut("mmmmmmmmiiiiiiii", 39.0), "mmmmmmmmiii…");
+        assert_eq!(cut("mmmmmmmmiiiiiiii", 40.0), "mmmmmmmmiiiiiiii");
     }
 
     #[test]

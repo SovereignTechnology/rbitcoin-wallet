@@ -1947,6 +1947,7 @@ version = "0.0.1"
 dependencies = [
  "iced",
  "iced_test",
+ "iced_tiny_skia",
  "jiff",
  "rbw-args",
  "rbw-gui-core",

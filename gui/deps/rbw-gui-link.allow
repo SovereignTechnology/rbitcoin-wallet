@@ -7,3 +7,6 @@ rbw-gui-core
 rbw-gui-link
 rbw-http
 rbw-json
+
+# The marks that a reader sees as one letter, for the text line (`rbw-gui-core`).
+unicode-segmentation

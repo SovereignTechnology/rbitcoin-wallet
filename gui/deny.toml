@@ -12,7 +12,12 @@ no-default-features = false
 yanked = "deny"
 unsound = "all"
 unmaintained = "all"
-ignore = []
+ignore = [
+    # No fault is known, but nobody would mend one. It is safe Rust and reads the fonts that are installed on the
+    # machine, never anything from the node. iced 0.14, the newest release, has no other reader (through `fontdb`, and
+    # on Wayland `ab_glyph`). To go with the next release of iced.
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained, and iced 0.14 cannot do without it" },
+]
 
 [licenses]
 confidence-threshold = 0.8

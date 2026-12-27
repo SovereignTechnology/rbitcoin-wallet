@@ -1026,13 +1026,15 @@ mod tests {
         assert_eq!(screen.state.edit.cursor(), 0);
         screen.click(at(290.0));
         assert_eq!(screen.state.edit.cursor(), 15);
-        // From behind the text to its beginning. What is marked is what the middle button pastes.
+        // From behind the text to its beginning. What is marked is what the middle button pastes. The click before it
+        // is elsewhere, as two at one place mark a word.
+        screen.click(at(6.0));
         screen.drag(&[at(290.0), at(150.0), at(6.0)]);
         assert_eq!(screen.state.edit.marked_text(), "getblockhash 42");
         assert_eq!(screen.board.selected.as_deref(), Some("getblockhash 42"));
         assert_eq!(screen.board.copied, None);
         // With Shift from the cursor on, which a click put behind the text.
-        screen.click(at(290.0));
+        screen.click(at(280.0));
         screen.hold(Modifiers::SHIFT);
         screen.click(at(6.0));
         screen.hold(Modifiers::empty());
@@ -1235,8 +1237,9 @@ mod tests {
         assert_eq!(screen.state.heard, ["ArrowDown"]);
         screen.state.marked = Some(9);
         assert_eq!(words(&mut screen).last().map(String::as_str), Some("get09"));
+        // One that is in view already moves nothing.
         screen.state.marked = Some(4);
-        assert_eq!(words(&mut screen).last().map(String::as_str), Some("get10"));
+        assert_eq!(words(&mut screen).last().map(String::as_str), Some("get09"));
         screen.click_on("get05");
         assert_eq!(screen.state.heard, ["ArrowDown", "pick 5"]);
         screen.wheel(100.0);

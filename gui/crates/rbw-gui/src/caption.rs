@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use iced::advanced::text::Renderer as _;
 use iced::advanced::{Layout, Widget, layout, mouse, renderer, widget};
-use iced::{Element, Font, Length, Pixels, Rectangle, Renderer, Size, Theme};
+use iced::{Element, Font, Length, Pixels, Rectangle, Renderer, Size, Theme, font};
 use rbw_gui_core::text::mnemonic;
 
 use crate::look::{Paragraph, line_height, middle};
@@ -15,6 +15,7 @@ use crate::words::{Elide, Label, Line, Style, Words};
 pub struct Caption<'a> {
     label: Cow<'a, str>,
     font: Option<Font>,
+    bold: bool,
     size: Option<Pixels>,
     width: Length,
 }
@@ -26,6 +27,7 @@ impl<'a> Caption<'a> {
         Caption {
             label: label.into(),
             font: None,
+            bold: false,
             size: None,
             width: Length::Shrink,
         }
@@ -35,6 +37,13 @@ impl<'a> Caption<'a> {
     #[must_use]
     pub fn font(mut self, font: Font) -> Caption<'a> {
         self.font = Some(font);
+        self
+    }
+
+    /// Bold, as a heading is.
+    #[must_use]
+    pub fn bold(mut self) -> Caption<'a> {
+        self.bold = true;
         self
     }
 
@@ -85,8 +94,12 @@ impl<Message> Widget<Message, Theme, Renderer> for Caption<'_> {
         limits: &layout::Limits,
     ) -> layout::Node {
         let state = tree.state.downcast_mut::<State>();
+        let mut font = self.font.unwrap_or_else(|| renderer.default_font());
+        if self.bold {
+            font.weight = font::Weight::Bold;
+        }
         let style = Style {
-            font: self.font.unwrap_or_else(|| renderer.default_font()),
+            font,
             size: self.size.unwrap_or_else(|| renderer.default_size()),
         };
         state.words.look(style);

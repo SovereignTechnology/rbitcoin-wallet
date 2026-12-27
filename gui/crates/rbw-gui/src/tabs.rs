@@ -7,6 +7,7 @@ use iced::keyboard::{self, Key, Modifiers};
 use iced::{Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, Vector, window};
 use rbw_gui_core::text::mnemonic;
 
+use crate::focus::Keyboard;
 use crate::keys::is_letter;
 use crate::look::{Paragraph, area, fill, line_height, middle, outline};
 use crate::words::{Label, Style, Words};
@@ -80,7 +81,7 @@ impl<'a, Message> Tabs<'a, Message> {
 struct Strip {
     words: Words<Paragraph>,
     labels: Vec<Label<Paragraph>>,
-    focused: bool,
+    keyboard: Keyboard,
     over: Option<usize>,
 }
 
@@ -99,20 +100,6 @@ impl Strip {
         let mut spans = self.spans();
         let title = spans.find(|(_, from, width)| x >= *from && x < from + width);
         title.map(|(at, ..)| at)
-    }
-}
-
-impl widget::operation::Focusable for Strip {
-    fn is_focused(&self) -> bool {
-        self.focused
-    }
-
-    fn focus(&mut self) {
-        self.focused = true;
-    }
-
-    fn unfocus(&mut self) {
-        self.focused = false;
     }
 }
 
@@ -158,7 +145,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Tabs<'_, Message> {
     ) {
         let strip = tree.state.downcast_mut::<Strip>();
         let bounds = layout.bounds();
-        operation.focusable(None, bounds, strip);
+        strip.keyboard.offer(bounds, operation);
         for ((_, x, width), title) in strip.spans().zip(&self.titles) {
             let bounds = area(bounds.x + x, bounds.y, width, bounds.height);
             operation.text(None, bounds, &mnemonic(title).0);
@@ -183,8 +170,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Tabs<'_, Message> {
             .and_then(|at| strip.at(at.x - bounds.x));
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(button)) => {
-                if strip.focused != over.is_some() {
-                    strip.focused = over.is_some();
+                if strip.keyboard.click(over.is_some()) {
                     shell.request_redraw();
                 }
                 if let (Some(at), mouse::Button::Left) = (over, button) {
@@ -193,7 +179,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Tabs<'_, Message> {
                 }
             }
             Event::Keyboard(event) if !shell.is_event_captured() => {
-                if let Some(at) = self.picked(strip.focused, event) {
+                if let Some(at) = self.picked(strip.keyboard.is_here(), event) {
                     shell.publish((self.on_pick)(at));
                     shell.capture_event();
                 }
@@ -251,7 +237,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Tabs<'_, Message> {
                 for x in [whole.x, whole.x + width] {
                     fill(renderer, area(x, whole.y, 1.0, bounds.height), line);
                 }
-                if strip.focused {
+                if strip.keyboard.is_shown() {
                     let inner = area(
                         whole.x + 5.0,
                         whole.y + 5.0,
@@ -533,7 +519,13 @@ mod tests {
         let at = screen.find("Peers").unwrap().center();
         screen.point(at);
         let over = screen.paint();
+        assert!(first != second && second != over);
+        // A click gives it the keyboard without a frame. That comes with the Tab key.
+        screen.click(at);
+        let chosen = screen.paint();
+        screen.operate(&mut Focus(9));
+        assert!(chosen != over && screen.paint() == chosen);
         screen.operate(&mut Focus(0));
-        assert!(first != second && second != over && over != screen.paint());
+        assert!(screen.paint() != chosen);
     }
 }
