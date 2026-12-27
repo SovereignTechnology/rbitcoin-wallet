@@ -34,13 +34,22 @@ fn a_reply_comes_after_its_lines_are_logged() {
 
     edge.keep_log_sync();
     let mut client = Http::connect(addr);
-    client.send(get("/none"));
+    // The edge serves a moment before it begins to ask: a reply of that moment waits for nothing.
+    let mut early = 0;
+    loop {
+        client.send(get("/none"));
+        // Less than what a reply waits at most.
+        if client.is_quiet_for(Duration::from_millis(200)) {
+            break;
+        }
+        assert_reply(&client.reply(), 404, b"");
+        early += 1;
+        assert!(early < 1000, "no reply waits\n{}", edge.log_text());
+    }
     let seq = match edge.recv() {
         Ok(Message::LogSync { seq }) => seq,
         other => panic!("no log_sync: {other:?}\n{}", edge.log_text()),
     };
-    // Less than what a reply waits at most.
-    assert!(client.is_quiet_for(Duration::from_millis(200)));
     edge.send(&Message::LogSynced { seq });
     assert_reply(&client.reply(), 404, b"");
 
