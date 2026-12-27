@@ -200,8 +200,9 @@ class ProbesTest(WalletFilesTest):
                 # An entry that only one side has differs, also when its value is null.
                 one, other = ({k: v for k, v in side.items() if k == key} for side in (ours, core))
                 if key not in ignore and differing_paths(one, other):
-                    problems.append(f"{key}: ours {json.dumps(ours.get(key), sort_keys=True, default=str)[:400]}, "
-                                    f"Core {json.dumps(core.get(key), sort_keys=True, default=str)[:400]}")
+                    says = [json.dumps(side[key], sort_keys=True, default=str)[:400] if key in side else "no such entry"
+                            for side in (ours, core)]
+                    problems.append(f"{key}: ours {says[0]}, Core {says[1]}")
         self.check(f"probe {name}", problems)
         self.usual()
 
