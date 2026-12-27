@@ -725,6 +725,21 @@ status = "answered"
 tests = ["conformance/oracles/node.py::permission_names"]
 finding = "All of Core's names, alone and in a list, and an empty one. `in` alone is refused, as Core refuses it; `out` is refused for a listener; another word is `Invalid P2P permission`."
 
+[probe.node-conf-keys]
+status = "answered"
+tests = ["conformance/oracles/node.py::conf_keys"]
+finding = "It starts and serves with all 35 settings that only it has, each number at its least and again at its most, and the servers for Electrum and Esplora answer. A number beyond its limits, a word that is none for `log_level` and a key it does not know end the start with status 2. A file at the path of `esplora_listen` is deleted for the socket, without a word."
+
+[probe.node-torn-index]
+status = "answered"
+tests = ["conformance/oracles/node.py::torn_index"]
+finding = "With `store/scripthash.dirty` it does not start with `sh_index`: status 1, and the text names `RBITCOIN_SH_FORCE_REBUILD=1` in its environment. With that the index is made anew and the mark goes. Without `sh_index` it starts."
+
+[probe.node-pruned-index]
+status = "answered"
+tests = ["conformance/oracles/node.py::pruned_index"]
+finding = "`sp_tweaks` and `prune_seqsigwit` go together only when both were on from the first start. On a chain that was synchronized without either, both at once are refused, and so is the index once the chain is pruned: status 1 each time."
+
 [probe.node-noseeds-peersfile]
 status = "answered"
 tests = ["conformance/oracles/node.py::no_seeds"]

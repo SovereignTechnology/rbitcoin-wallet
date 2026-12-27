@@ -19,7 +19,7 @@
 //!   shutdown that SIGTERM asks for. An interface that is gone, however it went, leaves no node behind.
 //!
 //! What the interface may change is `settings.json`, and in it what Bitcoin-Qt writes there ([`KEYS`]), in Bitcoin-Qt's
-//! shapes. A value that the next start would refuse is refused here (LA-183).
+//! shapes, and the node's own settings (LA-184). A value that the next start would refuse is refused here (LA-183).
 
 use std::fs::{self, File};
 use std::io;
@@ -32,6 +32,7 @@ use rbw_args::{
 };
 use rbw_ipc::gui::{Found, GuiChoice, GuiHearer, GuiNotice, GuiPlace, GuiRequest, SayError, say};
 use rbw_ipc::{BUILD_IDENTITY, CHILD_FRAME_LIMIT, Hello, RecvError, Role, Secret};
+use rbw_node_keys::{Kind, NodeKey};
 use rustix::event::{PollFd, PollFlags};
 use rustix::net::{AddressFamily, SocketType, sockopt};
 use rustix::stdio::dup2_stdin;
@@ -40,7 +41,8 @@ use crate::disk_space;
 use crate::disposition::{Verdict, evaluate_option};
 use crate::files::sys_error_string;
 use crate::log::Level;
-use crate::options::{find_option, register_options};
+use crate::node_options;
+use crate::options::{find_option, is_sensitive_name, register_options};
 use crate::start::StartContext;
 
 /// The option, and the one way in which it is given.
@@ -85,6 +87,12 @@ const KEPT: [&str; 3] = ["prune", "proxy", "onion"];
 
 /// The end of the name under which Bitcoin-Qt keeps an option's last value.
 const PREV: &str = "-prev";
+
+/// Every setting that the interface shows, by its name in `settings.json`: Bitcoin-Qt's, and those of the node.
+fn names() -> impl Iterator<Item = &'static str> {
+    let of_the_node = rbw_node_keys::KEYS.iter().map(NodeKey::setting);
+    KEYS.iter().map(|(name, _)| *name).chain(of_the_node)
+}
 
 /// Whether the command line says that the standard input is the channel. It is asked before the command line is
 /// parsed, for the two ways of writing it that name nothing else, and up to where Core stops looking for options
@@ -328,12 +336,16 @@ pub(crate) fn opening(args: &ArgsManager, place: GuiPlace) -> Result<[GuiNotice;
 fn overridden(args: &ArgsManager) -> Result<GuiNotice, ArgsError> {
     let given = &args.settings().command_line_options;
     let mut options = Vec::new();
-    for (name, _) in KEYS {
+    for name in names() {
         if given
             .get(name.as_bytes())
             .is_some_and(|list| !list.is_empty())
         {
-            let value = args.get_arg_or(&format!("-{name}"), "")?;
+            let value = if is_sensitive_name(name.as_bytes()) {
+                b"****".to_vec()
+            } else {
+                args.get_arg_or(&format!("-{name}"), "")?
+            };
             options.push((name.to_owned(), lossy(&value)));
         }
     }
@@ -343,12 +355,12 @@ fn overridden(args: &ArgsManager) -> Result<GuiNotice, ArgsError> {
 /// `getPersistentSetting` of every key that is set (`core:src/node/interfaces.cpp:174`).
 fn settings(args: &ArgsManager) -> GuiNotice {
     let kept = KEPT.map(|name| format!("{name}{PREV}"));
-    let names = KEYS.iter().map(|(name, _)| *name);
-    let values = names
-        .chain(kept.iter().map(String::as_str))
+    let values = names()
+        .map(str::to_owned)
+        .chain(kept)
         .filter_map(|name| {
-            let value = shown(args.get_persistent_setting(name));
-            (!value.is_null()).then(|| (name.to_owned(), value))
+            let value = shown(args.get_persistent_setting(&name));
+            (!value.is_null()).then_some((name, value))
         })
         .collect();
     GuiNotice::Settings { values }
@@ -366,8 +378,11 @@ fn shown(value: SettingsValue) -> SettingsValue {
 }
 
 /// Whether the interface may give `name` this value: the key is one that Bitcoin-Qt writes, the value has Bitcoin-Qt's
-/// shape, and the next start will not refuse it (LA-180, LA-181, LA-183).
-fn check(name: &str, value: &SettingsValue, chain: ChainType) -> Result<(), Vec<u8>> {
+/// shape, and the next start will not refuse it (LA-180, LA-181, LA-183). `base` is the data directory of the chain.
+fn check(name: &str, value: &SettingsValue, chain: ChainType, base: &Path) -> Result<(), Vec<u8>> {
+    if let Some(one) = rbw_node_keys::find_setting(name) {
+        return check_node_setting(one, value, base);
+    }
     let base = name
         .strip_suffix(PREV)
         .filter(|base| KEPT.contains(base))
@@ -407,6 +422,24 @@ fn check(name: &str, value: &SettingsValue, chain: ChainType) -> Result<(), Vec<
     Ok(())
 }
 
+/// The same for one of the node's own settings (LA-184): one that is on or off is a boolean, every other a text, or
+/// `false` for what the node does without it. `null` would leave it to a line of `bitcoin.conf`.
+fn check_node_setting(one: &NodeKey, value: &SettingsValue, base: &Path) -> Result<(), Vec<u8>> {
+    if value.is_null() || value.is_false() {
+        return Ok(());
+    }
+    let wrong = || format!("Invalid value for the setting {}", one.setting()).into_bytes();
+    if matches!(one.kind, Kind::Switch(_)) {
+        return if value.is_bool() {
+            Ok(())
+        } else {
+            Err(wrong())
+        };
+    }
+    let text = value.get_str().map_err(|_| wrong())?;
+    node_options::check_setting(one, text, base)
+}
+
 /// The error of a change that did not reach the disk, whose reasons are in the log.
 const NOT_WRITTEN: &[u8] = b"Settings file could not be written";
 
@@ -418,7 +451,9 @@ fn set(
     name: &str,
     value: SettingsValue,
 ) -> Result<(), Vec<u8>> {
-    check(name, &value, chain)?;
+    let base = args.get_data_dir_net();
+    let base = base.map_err(|error| error.as_bytes().to_vec())?;
+    check(name, &value, chain, &base)?;
     writable(args)?;
     let mut before = SettingsValue::NULL;
     let written = args.update_rw_setting(name, client_name, |stored| {
@@ -680,7 +715,7 @@ mod tests {
     }
 
     fn refusal(name: &str, value: &SettingsValue) -> Option<String> {
-        check(name, value, ChainType::Regtest)
+        check(name, value, ChainType::Regtest, Path::new("/nowhere"))
             .err()
             .map(|text| lossy(&text))
     }
@@ -763,6 +798,52 @@ mod tests {
             assert_eq!(refusal(name, &text(value)), None, "{name}={value}");
         }
         assert_eq!(refusal("natpmp", &SettingsValue::bool(true)), None);
+    }
+
+    /// LA-184: the node's own settings, each in its shape and within its limits.
+    #[test]
+    fn a_setting_of_the_nodes_own_is_one_too() {
+        let text = SettingsValue::str;
+        let says = |why: &str| Some(why.to_owned());
+        for one in rbw_node_keys::KEYS {
+            let name = one.setting();
+            assert_eq!(refusal(name, &SettingsValue::NULL), None, "{name}");
+            let is_switch = matches!(one.kind, Kind::Switch(_));
+            let (good, bad) = match one.kind {
+                Kind::Switch(_) => (SettingsValue::bool(false), text("0")),
+                Kind::Number { .. } => (text("4"), SettingsValue::read("4").unwrap()),
+                Kind::Listener { .. } => (text("127.0.0.1:1234"), SettingsValue::bool(true)),
+                Kind::Path => (text("/nowhere/else"), SettingsValue::array()),
+                Kind::Choice(_) => (text("debug"), SettingsValue::object()),
+            };
+            assert_eq!(refusal(name, &good), None, "{name}");
+            assert_eq!(refusal(name, &SettingsValue::bool(false)), None, "{name}");
+            let wrong = format!("Invalid value for the setting {name}");
+            assert_eq!(refusal(name, &bad), Some(wrong), "{name}");
+            if !is_switch {
+                let empty = says(&format!("The value of {name} is empty"));
+                assert_eq!(refusal(name, &text("")), empty);
+            }
+        }
+        assert_eq!(
+            refusal("rbwnode-electrum_idle_timeout", &text("86401")),
+            says("The value of rbwnode-electrum_idle_timeout is more than 86400")
+        );
+        // The node would delete this file for its socket.
+        let file = std::env::temp_dir().join(format!("rbw-in-the-way-{}", std::process::id()));
+        fs::write(&file, b"precious").unwrap();
+        let file = file.to_str().unwrap();
+        assert_eq!(
+            refusal("rbwnode-esplora_listen", &text(file)),
+            says(
+                "The value of rbwnode-esplora_listen is there already and is no socket, and the node would delete it"
+            )
+        );
+        assert_eq!(
+            refusal("rbwnode-api_log", &text(file)),
+            says("The value of rbwnode-api_log is there already and is no log of the node's calls")
+        );
+        fs::remove_file(file).unwrap();
     }
 
     /// `SetPruneTargetGB` (`core:src/qt/optionsmodel.cpp:350-374`): only a change is written, with what was there kept.

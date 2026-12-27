@@ -72,8 +72,9 @@ pub trait Hooks {
     }
 
     /// Lines added to the node's conf file after the launcher's own and the mapped options', as
-    /// `(key, value)`: none in the product (LA-061). A key must be one of the node release's table,
-    /// none that the launcher writes itself and neither of the node's notify keys (LA-071).
+    /// `(key, value)`: none in the product (LA-061). A key must be one of the node release's table, none that a Core
+    /// option gives and neither of the node's notify keys (LA-071). The user's own `-rbwnode-` option for it (LA-058)
+    /// has the last word.
     fn node_conf_extra(&self) -> &'static [(&'static str, &'static str)] {
         &[]
     }

@@ -42,7 +42,13 @@ CLI_RS = "crates/rbitcoin-node/src/cli.rs"
 # What `--version` prints (rbitcoin:crates/rbitcoin-node/src/cli.rs:97-98).
 VERSION_PRINT = 'concat!("rbitcoin-node ", env!("CARGO_PKG_VERSION"))'
 # The types a key of the overlay may have (`KeyType` in node_keys.rs).
-TYPES = ("bool", "int", "text", "secret", "path", "socketaddr", "endpoint", "listen", "permissionbind", "network")
+TYPES = (
+    "bool", "int", "text", "secret", "path", "socketaddr", "socketaddrorpath", "endpoint", "listen", "permissionbind",
+    "network",
+)
+# The table of every key in the specification, with who sets it in its last column (spec/08-gui.md section 4.2).
+SPEC = ROOT / "spec" / "08-gui.md"
+SPEC_ROW = re.compile(r"^\| (`[^|]*`) \|.*\|([^|]*)\|$")
 KEY = re.compile(r"[a-z0-9_]+")
 LITERAL = re.compile(r'"([^"\\]*)"')
 
@@ -175,7 +181,29 @@ def check_repository():
     for key in ("alert_notify", "startup_notify"):
         if key in seen:
             errors.append(f"{rel}: {key} must never be written (spec/07-launcher.md LA-071)")
+    errors += check_spec(keys, seen)
     return errors, len(keys), len(seen)
+
+
+def check_spec(keys, written):
+    """The table of spec/08-gui.md has every key, and its last column says who sets it: a Core option or -rbwnode-."""
+    rel = SPEC.relative_to(ROOT)
+    text = SPEC.read_text(encoding="utf-8")
+    table = text.partition("### 4.2 Key table")[2].partition("\n### ")[0]
+    errors, shown = [], {}
+    for row in filter(None, map(SPEC_ROW.match, table.splitlines())):
+        for key in re.findall(r"`([a-z0-9_]+)`", row[1]):
+            shown[key] = row[2].strip().partition(":")[0]
+    errors += [f"{rel}: the key {key} is not in the table of section 4.2" for key in keys if key not in shown]
+    errors += [f"{rel}: {key} is no conf key of rbitcoin-node" for key in shown if key not in keys]
+    own = {line.split()[0] for line in OVERLAY.read_text(encoding="utf-8").splitlines() if " -rbwnode-" in line}
+    for key, how in shown.items():
+        if (how in ("shown", "adv")) != (key in own):
+            option = "an option" if key in own else "no option"
+            errors.append(f"{rel}: {key} is marked {how!r}, and -rbwnode-{key} is {option}")
+        if how == "Core" and key not in written and key != "no_listen":
+            errors.append(f"{rel}: {key} is marked 'Core', and the launcher never writes it")
+    return errors
 
 
 def main():

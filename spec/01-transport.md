@@ -974,7 +974,7 @@ start on a steady clock (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:385-38
   (`core:CMakeLists.txt:30-32`; `core:src/clientversion.h:26-29`; `core:src/node/protocol_version.h:12`).
   Consequences, stated so nobody is surprised:
   - A client that requires a higher `version` (Liana's bitcoind backend, for example) needs the operator to raise
-    the node's own `--rpc-client-version` (managed mode: `-rbwnode-rpc_client_version=<n>`), the mechanism the
+    the node's own `--rpc-client-version` (managed mode has no option for it yet, `08` §4.2), the mechanism the
     node documents for this (`rbitcoin:docs/rpc.md:46-50`, `:65`). Each such client is listed with its number in
     the user documentation.
   - btcd-based clients compare `subversion` as a string after trimming `/Satoshi:` and `/`

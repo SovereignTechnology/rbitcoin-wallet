@@ -1415,7 +1415,7 @@ backend = "launcher"
 rpc = []
 qt_uses = "Node::updateRwSetting"
 stock_node = "works"
-linux_note = "off maps to no_listen=1 (rbitcoin:docs/operator/operations.md:70); max_inbound stays as set on the Node tab"
+linux_note = "off maps to no_listen=1 (rbitcoin:docs/operator/operations.md:70); max_inbound follows -maxconnections"
 milestone = "G0"
 
 [[feature]]
@@ -1562,7 +1562,7 @@ backend = "os"
 rpc = []
 qt_uses = "none"
 stock_node = "works"
-linux_note = "opens the launcher's bitcoin.conf; a second entry opens the rbitcoin conf the Node tab writes"
+linux_note = "opens the launcher's bitcoin.conf; a second entry opens the conf file that the launcher writes for rbitcoin"
 milestone = "G0"
 
 [[feature]]

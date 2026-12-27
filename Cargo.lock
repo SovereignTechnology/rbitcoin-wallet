@@ -383,6 +383,7 @@ dependencies = [
  "rbw-http",
  "rbw-ipc",
  "rbw-json",
+ "rbw-node-keys",
  "rbw-signerlink",
  "rbw-walletdir",
  "rustix",
@@ -397,6 +398,10 @@ dependencies = [
  "rbw-keys",
  "rbw-script",
 ]
+
+[[package]]
+name = "rbw-node-keys"
+version = "0.0.1"
 
 [[package]]
 name = "rbw-nodelink"

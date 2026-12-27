@@ -6,7 +6,7 @@ Every `probe:<name>` cited in `spec/`, and whether the probe run in `core-32.1/r
 our own programs a test of theirs, settles it.
 A requirement whose only verification is a probe marked *not run* is not yet verified.
 
-Cited: 164. Answered: 149. Partly: 7. Not run: 8.
+Cited: 166. Answered: 152. Partly: 7. Not run: 7.
 
 | Probe | Cited in | Status | Finding |
 |---|---|---|---|
@@ -109,7 +109,7 @@ Cited: 164. Answered: 149. Partly: 7. Not run: 8.
 | `node-api-log-clean` | 01, 04, 09 | answered | The node's API log of a run of the product, some 5,000 calls of 19 methods, holds no descriptor, no extended key, no private key and no address of the wallets. Scripts and public keys are only in the calls that publish a transaction or make a block for a script. |
 | `node-budget` | 01 | answered | With the budget set to two, six calls at once never have more than two at the node, and all are answered. Long polls are outside the budget. |
 | `node-cluster-size-units` | 07 | answered | kvB, as Core's: with 1 a chain of transactions ends at 960 virtual bytes and with 2 at 1920, the next one being too many; `getmempoolinfo.limitclustersize` says 1000 and 2000. |
-| `node-conf-keys` | 08 | not run |  |
+| `node-conf-keys` | 07, 08 | answered | It starts and serves with all 35 settings that only it has, each number at its least and again at its most, and the servers for Electrum and Esplora answer. A number beyond its limits, a word that is none for `log_level` and a key it does not know end the start with status 2. A file at the path of `esplora_listen` is deleted for the socket, without a word. |
 | `node-default-milestone` | 07 | answered | By both programs' help it is Core's own block on mainnet and testnet3. On testnet4, signet, testnet5 and regtest the node has none and checks the scripts of every block. |
 | `node-down-28` | 01 | answered | Before the node serves, and again after it is gone, a forwarded call is -28 `Waiting for the node`, and so is making, loading or restoring a wallet, which leaves no folder. What the edge answers itself goes on. |
 | `node-dualstack-listen` | 07 | answered | They do not: the `[::]` listener takes IPv4 as well, and the node ends with status 1 and `Error: Unable to bind to 0.0.0.0:<port> on this computer.` The launcher therefore leaves the second line out there (LA-072). |
@@ -127,11 +127,13 @@ Cited: 164. Answered: 149. Partly: 7. Not run: 8.
 | `node-permission-names` | 07 | answered | All of Core's names, alone and in a list, and an empty one. `in` alone is refused, as Core refuses it; `out` is refused for a listener; another word is `Invalid P2P permission`. |
 | `node-persist-mempool-0` | 07 | answered | With `persist_mempool=0` the pool is empty after a restart; with 1 the five transactions are there again. |
 | `node-prune-toggle` | 07 | answered | It can be turned on for a store that was made without it. Turning it off again is refused, status 1 and `datadir is pruned-seqsigwit; restart with --prune-seqsigwit enabled`, and with it the store goes on as before. |
+| `node-pruned-index` | 07 | answered | `sp_tweaks` and `prune_seqsigwit` go together only when both were on from the first start. On a chain that was synchronized without either, both at once are refused, and so is the index once the chain is pruned: status 1 each time. |
 | `node-rpc-late-bind` | 07 | answered | `run/health.addr` first, then the socket, then an answer on it. `/readyz` of a node without peers whose chain ends long ago stays 503 `not ready: initial block download`, so it does not say whether calls are answered. |
 | `node-second-directory` | 07, 11 | answered | With `datadir_cold` the witnesses, the inputs, the statistics and the block filters are made in the second directory. From then on it starts only with that key and with the files where the key says, and it moves none itself. To do without, the files are moved back and `store/seqsigwit.reloc` is removed. It does not notice the second directory of another node: one with 10 blocks took that of a node with 30, cut it down to its own chain, and the other node never started again (`Class A ends below a committed create`). A new node ends there with `store meta missing` and leaves the files as they are. Without `txstat.*` it runs, without `input.*` it does not. |
 | `node-sigterm-exit-code` | 07 | answered | 0 for SIGTERM, SIGINT, SIGHUP, SIGUSR1 and SIGUSR2. Right after its health listener is there the exit is 0 or by the signal itself. |
 | `node-socket-path-limit` | 07 | answered | A path of 107 bytes serves; from 108 on the node ends with status 1 and `configuration error: rpc start: rpc unix bind <path>: path must be shorter than SUN_LEN`. The launcher never gives it such a path: it moves the socket to a fresh directory of mode 0700 with a short name, and says so in the log. |
 | `node-stop-during-catchup` | 07 | answered | It stops within the second with status 0, and the next start goes on to the same tip. |
+| `node-torn-index` | 07 | answered | With `store/scripthash.dirty` it does not start with `sh_index`: status 1, and the text names `RBITCOIN_SH_FORCE_REBUILD=1` in its environment. With that the index is made anew and the mark goes. Without `sh_index` it starts. |
 | `node-txospender-confirmed` | 07 | answered | A spend in the pool has its `spendingtxid`; one in a block has none, with `mempool_only` false either. `-txospenderindex` cannot be emulated from it and stays refused. |
 | `node-version-line` | 07 | answered | `rbitcoin-node 0.10.3` and nothing else, exit status 0. |
 | `null-trailing-positional-count` | 01 | answered | getnewaddress [null, null] is accepted; `params: null` and a missing params member are accepted for a method with no required argument. A null counts as an argument where it stands: one more than the method has is -1 with its help text, for `getblockhash [0, null]` as for `getnewaddress [null, null, null]`; a null for a required one is -3 `Wrong type passed`. |
