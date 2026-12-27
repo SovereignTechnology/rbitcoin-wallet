@@ -4,12 +4,13 @@ use std::fs;
 use std::sync::atomic::Ordering;
 
 use rbw_descriptor::OutputType;
-use rbw_keys::{key_io, params};
+use rbw_keys::{Key, key_io, params};
 use rbw_walletdb::flags::WalletFlags;
 
 use super::{
     Fixture, call_on, combo, done, js, json, key, len, new_address, refused, st, string, text,
 };
+use crate::process::Process;
 use crate::wallet::{COMMIT_FAILS, REWRITES_LEFT};
 
 #[test]
@@ -360,6 +361,23 @@ fn passphrase() -> String {
     format!("of process {}", std::process::id())
 }
 
+/// The private key that all descriptors of an unlocked wallet have in common.
+fn private_key(process: &Process) -> Key {
+    let keys = done(process, "gethdkeys", r#"[{"private":true}]"#);
+    let key = key_io::decode_ext_key(st(&keys, "0.xprv"), &params::REGTEST);
+    key.unwrap().key
+}
+
+/// How often these bytes are in the wallet's file.
+fn count_in_file(fixture: &Fixture, bytes: &[u8]) -> usize {
+    let file = fs::read(fixture.dir.path().join("w/wallet.dat")).unwrap();
+    let parts = file.windows(bytes.len());
+    parts.filter(|part| *part == bytes).count()
+}
+
+/// The name of the record of a private key that is not encrypted.
+const PLAIN: &[u8] = b"walletdescriptorkey";
+
 /// `spec/05` WF-179: a disk without room for a second copy of the file is noticed before anything is changed.
 #[test]
 fn no_encryption_on_a_full_disk() {
@@ -391,6 +409,8 @@ fn encryption_without_the_last_rewrite() {
     let fixture = Fixture::new();
     let passphrase = passphrase();
     let process = fixture.wallet();
+    let key = private_key(&process);
+    assert!(count_in_file(&fixture, key.expose_secret()) >= 1);
     REWRITES_LEFT.set(Some(1));
     done(&process, "encryptwallet", &format!("[{passphrase:?}]"));
     assert_eq!(REWRITES_LEFT.replace(None), Some(0));
@@ -401,9 +421,8 @@ fn encryption_without_the_last_rewrite() {
     done(&process, "loadwallet", r#"["w"]"#);
     let info = done(&process, "getaddressinfo", &format!("[{address:?}]"));
     assert_eq!(js(&info, "ismine"), "true");
-    let file = fs::read(fixture.dir.path().join("w/wallet.dat")).unwrap();
-    let plain = b"walletdescriptorkey";
-    assert!(!file.windows(plain.len()).any(|part| part == plain));
+    assert_eq!(count_in_file(&fixture, PLAIN), 0);
+    assert_eq!(count_in_file(&fixture, key.expose_secret()), 0);
     process.stop();
 }
 
@@ -417,16 +436,9 @@ fn encryption_without_new_keys() {
     let (address, _) = new_address(&process, "");
     done(&process, "unloadwallet", r#"["w"]"#);
     done(&process, "loadwallet", r#"["w"]"#);
-    let file = fixture.dir.path().join("w/wallet.dat");
-    let plain_keys = || {
-        let name = b"walletdescriptorkey";
-        let bytes = fs::read(&file).unwrap();
-        bytes
-            .windows(name.len())
-            .filter(|part| part == name)
-            .count()
-    };
-    assert!(plain_keys() >= 8);
+    let key = private_key(&process);
+    assert!(count_in_file(&fixture, PLAIN) >= 8);
+    assert!(count_in_file(&fixture, key.expose_secret()) >= 8);
 
     // Somebody has the wallet, and waits for its lock.
     let waiting = process.wallet().unwrap();
@@ -446,7 +458,8 @@ fn encryption_without_new_keys() {
             .is_err()
     );
     drop(waiting);
-    assert_eq!(plain_keys(), 0);
+    assert_eq!(count_in_file(&fixture, PLAIN), 0);
+    assert_eq!(count_in_file(&fixture, key.expose_secret()), 0);
     assert!(!fixture.dir.path().join("w/wallet.dat-journal").exists());
     let copies = fixture.dir.path().join("rbw-wallet-copies");
     let files = fs::read_dir(copies)
