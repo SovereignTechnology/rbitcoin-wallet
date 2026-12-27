@@ -132,6 +132,13 @@ class Probes(unittest.TestCase):
         self.assertEqual(self.failures((("both", {"fact": None}, {"fact": None}), ("ours", {"fact": None}, {}),
                                         ("Core", {}, {"fact": None}))), ["probe ours", "probe Core"])
 
+    def test_the_log_says_which_side_has_no_entry(self):
+        test = oracle("probes.py").ProbesTest()
+        test.nodes, test.usual, test.check = ("ours", "Core"), lambda: None, mock.Mock()
+        test.log = mock.Mock()
+        test.probe("a call", {"ours": {"fact": None}, "Core": {}}.get)
+        test.check.assert_called_once_with("probe a call", ["fact: ours null, Core no such entry"])
+
 
 class StoredProbes(unittest.TestCase):
     def check(self, stored, seen):
