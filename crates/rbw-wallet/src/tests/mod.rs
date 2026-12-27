@@ -381,12 +381,18 @@ pub(crate) fn handed_file(path: &Path, write: bool) -> Handed {
     Handed::File(HandedFile::new(std::os::fd::OwnedFd::from(file)))
 }
 
-/// The result of a call that has to have one.
+/// The result of a call that has to have one. When it has none, the test names the line that made the call and not its
+/// arguments, which may hold a passphrase.
+#[track_caller]
 pub(crate) fn done(process: &Process, method: &str, params: &str) -> Value {
-    call(process, method, params).unwrap_or_else(|error| panic!("{method} {params}: {error}"))
+    match call(process, method, params) {
+        Ok(result) => result,
+        Err(error) => panic!("{method}: {error}"),
+    }
 }
 
 /// The text of a result.
+#[track_caller]
 pub(crate) fn text(process: &Process, method: &str, params: &str) -> String {
     json(&done(process, method, params))
 }
@@ -396,14 +402,16 @@ pub(crate) fn json(value: &Value) -> String {
 }
 
 /// A string a call gives.
+#[track_caller]
 pub(crate) fn string(process: &Process, method: &str, params: &str) -> String {
     done(process, method, params).get_str().unwrap().to_owned()
 }
 
 /// The error of a call that has to fail, `code: message`.
+#[track_caller]
 pub(crate) fn refused(process: &Process, method: &str, params: &str) -> String {
     match call(process, method, params) {
-        Ok(_) => panic!("{method} {params} has a result"),
+        Ok(_) => panic!("{method} has a result"),
         Err(error) => error.to_string(),
     }
 }
