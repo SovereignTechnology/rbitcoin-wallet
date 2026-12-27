@@ -445,7 +445,8 @@ impl Sidecar {
     /// opens at once the one that lost would put back what it had found, and the marker of the other would be gone. A
     /// restore has no such lock: a new wallet could be made in the file that it copies to.
     ///
-    /// It is an `flock` of the sidecar's directory, which ends with the process ([`gives_turn`]).
+    /// It is an `flock` of the sidecar's directory, which ends with the process ([`gives_turn`]). Linux sends such a lock of a
+    /// directory to no NFS server (`linux:fs/nfs/dir.c:62-69`), so there it is a turn among the programs of one machine.
     fn turn(&self, wait: Duration) -> Result<Option<Turn>, DatabaseError> {
         let end = Instant::now() + wait;
         loop {
@@ -970,8 +971,8 @@ impl Made {
 
     /// Removes its files and, as Core's `remove` does, its directory when that is empty. The database must be closed.
     ///
-    /// It is an error when another program has the wallet by then, and all of it stays. Another file in the place of
-    /// `wallet.dat` stays too, with its journal (WF-172).
+    /// It is an error when another program has the wallet by then, and when another file is in the place of `wallet.dat`. All
+    /// of it stays then, with the journal (WF-172).
     pub(crate) fn remove(&self) -> io::Result<()> {
         let _turn = self.sidecar.turn_to_remove()?;
         let Some(made) = self.file else {
@@ -980,7 +981,7 @@ impl Made {
         let dir = self.dir();
         let file = dir.join(DATA_FILE);
         if FileId::at(&file)? != Some(made) {
-            return Ok(());
+            return Err(restore::not_the_file());
         }
         let files = [file, dir.join(JOURNAL_FILE), self.sidecar.path()];
         let removed = files.map(|file| restore::gone(fs::remove_file(file)));

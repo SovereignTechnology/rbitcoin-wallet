@@ -174,8 +174,13 @@ pub fn restore_file<'a>(
     match restored.fill(backup, rails, settings) {
         Ok(()) => Ok(restored),
         Err(error) => {
-            // Core's `fs::remove` throws here. What is said is why there is no wallet.
-            let _ = restored.remove();
+            // Core's `fs::remove` throws here. What is said is why there is no wallet; the log says what had to stay.
+            if let Err(e) = restored.remove() {
+                settings.log.warning(format!(
+                    "What a failed restore made in {} cannot be removed: {e}",
+                    path_text(dir)
+                ));
+            }
             Err(error)
         }
     }
@@ -293,7 +298,7 @@ impl Restored {
     /// the sidecar and the copy that the load made. All of it is tried; the error is the first one.
     ///
     /// All of it stays when a connection has the wallet after all, or when another program is at it for longer than a close
-    /// would wait (WF-172).
+    /// would wait (WF-172). The files stay when `wallet.dat` is another one. Both are errors.
     pub fn remove(self) -> io::Result<()> {
         // Without a sidecar there is nothing to remove but the directory, and that only when it is empty.
         let sidecar = self.sidecar.as_ref();
@@ -305,18 +310,24 @@ impl Restored {
                 outcome = done;
             }
         };
-        if self.file.is_some() && FileId::at(&file).ok().flatten() == self.file {
-            then(gone(fs::remove_file(&file)));
-            then(gone(fs::remove_file(self.dir.join(JOURNAL_FILE))));
-            then(self.forget());
-            match copies(&self.copies_dir, &self.wallet_name) {
-                Ok(found) => {
-                    for copy in found.iter().filter(|copy| !self.copies.contains(copy)) {
-                        then(gone(fs::remove_file(copy)));
+        match FileId::at(&file) {
+            // No file was made.
+            _ if self.file.is_none() => {}
+            Ok(there) if there == self.file => {
+                then(gone(fs::remove_file(&file)));
+                then(gone(fs::remove_file(self.dir.join(JOURNAL_FILE))));
+                then(self.forget());
+                match copies(&self.copies_dir, &self.wallet_name) {
+                    Ok(found) => {
+                        for copy in found.iter().filter(|copy| !self.copies.contains(copy)) {
+                            then(gone(fs::remove_file(copy)));
+                        }
                     }
+                    Err(error) => then(Err(error)),
                 }
-                Err(error) => then(Err(error)),
             }
+            Ok(_) => then(Err(not_the_file())),
+            Err(error) => then(Err(error)),
         }
         if self.made {
             then(gone(fs::remove_dir(&self.dir)));
@@ -332,6 +343,12 @@ impl Restored {
         }
         outcome
     }
+}
+
+/// The file of a restore or an import is not at its path any more. Whatever is there now is not ours to remove, and ours can
+/// be elsewhere.
+pub(super) fn not_the_file() -> io::Error {
+    io::Error::other("wallet.dat is not the file that was made")
 }
 
 /// What is not there need not be removed.
