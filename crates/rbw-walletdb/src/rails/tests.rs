@@ -1074,13 +1074,36 @@ fn what_is_restored_is_taken_away() {
     assert_eq!(wallet.copies(), [before]);
     assert_eq!(wallet.snapshot(), [(extra, Some(b"else".to_vec()))]);
 
-    // A file that is not the one that was made is not removed.
+    // A file that is not the one that was made is not removed, and the caller hears of it.
     let restored = wallet.restore(&backup).expect("restored");
     let other = wallet.dir().join("other");
     fs::write(&other, b"another's").expect("write");
     fs::rename(&other, wallet.file()).expect("rename");
-    restored.remove().expect("removed");
+    let error = restored.remove().expect_err("another file");
+    assert_eq!(
+        error.to_string(),
+        "wallet.dat is not the file that was made"
+    );
     assert_eq!(fs::read(wallet.file()).expect("read"), b"another's");
+}
+
+/// A restore that ends half-way and cannot take away all that it made says so in the log.
+#[test]
+fn what_a_failed_restore_leaves_behind() {
+    let (backup, wallet) = to_restore();
+    // What is in the sidecar's place can be removed neither by the restore nor by its clean-up.
+    fs::create_dir_all(wallet.sidecar().path()).expect("mkdir");
+    let error = wallet.restore(&backup).expect_err("refused");
+    assert_eq!(error.rail, Some(Rail::Sidecar));
+    assert_eq!(
+        wallet.lines.take(),
+        [format!(
+            "What a failed restore made in {} cannot be removed: Is a directory (os error 21)",
+            path_text(&wallet.dir())
+        )]
+    );
+    // The rest is gone all the same.
+    assert!(!wallet.dir().exists());
 }
 
 /// Which copies were there before the restore cannot be told: it is refused. Should the wallet not load, all of them would be
@@ -1399,7 +1422,11 @@ fn an_import_that_another_program_has() {
     fs::copy(wallet.file(), &another).expect("copy");
     fs::rename(&another, wallet.file()).expect("rename");
     let before = wallet.snapshot();
-    made.remove().expect("nothing to remove");
+    let error = made.remove().expect_err("another file");
+    assert_eq!(
+        error.to_string(),
+        "wallet.dat is not the file that was made"
+    );
     assert_eq!(wallet.snapshot(), before);
 
     // Which file was made is not known.
