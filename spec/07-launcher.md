@@ -1386,8 +1386,8 @@ non-default datadir.
     value.
   - *The end:* the end of the channel, a frame that is no message and a GUI that does not read what it is told are
     each a request for the shutdown of LA-010, as `stop` is. The launcher never waits to write to it.
-  - *What is Bitcoin-Qt's and not `bitcoind`'s:* `-server` is off unless it is given, and `-daemon` and `-daemonwait`
-    do nothing (LA-003). A `settings.json` that cannot be read is a question to the user (`settings_error`): without
+  - *What is Bitcoin-Qt's and not `bitcoind`'s:* `-server` and `-printtoconsole` are off unless they are given
+    (`core:src/qt/bitcoin.cpp:311`), and `-daemon` and `-daemonwait` do nothing (LA-003). A `settings.json` that cannot be read is a question to the user (`settings_error`): without
     its content, or not at all (`core:src/qt/bitcoin.cpp:154-171`). One that cannot be written ends the start, with the
     same message and nothing to answer (`:172-179`).
 

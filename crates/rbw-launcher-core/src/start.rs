@@ -33,8 +33,9 @@
 //!
 //! Where a graphical interface has started the launcher (LA-180; the module `gui`), its control channel is opened between
 //! steps 1 and 2, and the start is Bitcoin-Qt's where that differs from bitcoind's: a `settings.json` that cannot be read
-//! is a question (`core:src/qt/bitcoin.cpp:588`), `-resetguisettings` empties it at step 8 (`:652`), `-server` keeps
-//! its default at step 9, and `-daemon`, which Bitcoin-Qt does not look at, does nothing.
+//! is a question (`core:src/qt/bitcoin.cpp:588`), `-resetguisettings` empties it at step 8 (`:652`), at step 9 `-server`
+//! keeps its default and `-printtoconsole` is off (`:311`), and `-daemon`, which Bitcoin-Qt does not look at, does
+//! nothing.
 //!
 //! Signals (`core:src/init.cpp:931-940`, LA-006) are taken from step 10 on, where Core registers its
 //! handlers: before the pid file exists, so that a SIGTERM never leaves one behind.
@@ -835,10 +836,13 @@ impl<H: Hooks> Launcher<'_, H> {
             datadir_net,
             ref default_datadir,
         } = *place;
-        // Step 9 (core:src/bitcoind.cpp:186): -server defaults to true for bitcoind, and to false for Bitcoin-Qt.
-        if self.gui.is_none() {
-            self.args.soft_set_bool_arg("-server", true);
-        }
+        // Step 9 (core:src/bitcoind.cpp:186, core:src/qt/bitcoin.cpp:311): -server defaults to true for bitcoind, and
+        // to false for Bitcoin-Qt, which does not write its log to the console either.
+        let (option, value) = match self.gui {
+            None => ("-server", true),
+            Some(_) => ("-printtoconsole", false),
+        };
+        self.args.soft_set_bool_arg(option, value);
 
         // Step 10 (core:src/init.cpp:883, core:src/init/common.cpp:150).
         let log_config = self.check(here!(), LogConfig::from_args(&self.args))?;

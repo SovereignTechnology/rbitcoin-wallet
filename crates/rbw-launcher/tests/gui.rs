@@ -91,12 +91,7 @@ impl Sandbox {
         let mut command = Command::new(LAUNCHER);
         command
             .arg(format!("-datadir={}", self.data().display()))
-            .args([
-                "-regtest",
-                "-printtoconsole=0",
-                "-listen=0",
-                "-disablewallet",
-            ])
+            .args(["-regtest", "-listen=0", "-disablewallet"])
             .arg(format!(
                 "-rbwnodebin={}",
                 self.exec.join("bin/rbitcoin-node").display()
@@ -421,6 +416,7 @@ fn a_start_tells_the_interface_everything_and_stop_ends_it() {
         "{log}"
     );
     assert!(log.contains("Shutdown done"), "{log}");
+    assert_eq!(read(&sandbox.tmp.join("out")), "", "the log is in its file");
 }
 
 /// An interface that is gone takes everything with it, in order. The RPC server is on here, for others: the interface
@@ -437,6 +433,7 @@ fn the_end_of_the_channel_is_a_shutdown() {
         &format!("-rpcport={}", port.port()),
         "-rpcwhitelistdefault=1",
         "-rpcwhitelist=__gui__:help",
+        "-printtoconsole",
     ]);
     let (addr, user, password) = opening(&mut gui).endpoint;
     assert_ne!(addr, port);
@@ -457,6 +454,8 @@ fn the_end_of_the_channel_is_a_shutdown() {
         "{log}"
     );
     assert!(log.contains("Shutdown done"), "{log}");
+    let console = read(&sandbox.tmp.join("out"));
+    assert!(console.contains("Shutdown done"), "{console}");
 }
 
 /// So does one that goes while the node is still starting, and one that says what nobody understands.
