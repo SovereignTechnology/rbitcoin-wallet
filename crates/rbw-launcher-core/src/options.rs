@@ -213,7 +213,9 @@ pub fn register_options(args: &mut ArgsManager) -> Result<(), RegisterError> {
 /// * `-rbwallowfs`: the wallet process is not confined to its folders (`spec/06-security.md` §7). The files of
 ///   backupwallet, restorewallet and exportwatchonlywallet do not need it: the launcher opens them for the process
 ///   (SE-053). A development escape hatch; do not use it in production.
-pub const LAUNCHER_OPTIONS: [&str; 10] = [
+/// * `-rbwcontrolfd=0`: the standard input is the control channel of the graphical interface that has started the
+///   launcher (section 10.2, the module `gui`). On the command line alone, and no other value.
+pub const LAUNCHER_OPTIONS: [&str; 11] = [
     "-rbwnodebin",
     "-rbwnoderpcport",
     "-rbwedgebin",
@@ -224,6 +226,7 @@ pub const LAUNCHER_OPTIONS: [&str; 10] = [
     "-rbwforcejournal",
     "-rbwmaxfeerate",
     "-rbwallowfs",
+    "-rbwcontrolfd",
 ];
 
 /// Registers [`LAUNCHER_OPTIONS`], after [`register_options`].

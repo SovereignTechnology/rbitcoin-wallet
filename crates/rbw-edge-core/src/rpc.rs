@@ -54,7 +54,7 @@ use rbw_json::{Member, Span, Top, VType, Value, scan_members, scan_top};
 use rbw_rpc_model::{Method, Owner, RpcError, RpcErrorCode, Slot, plan_named_arguments};
 use rbw_worker::{Call, CallError, Client, Reply, UTIL_METHODS};
 
-use crate::auth::{Credentials, Whitelist};
+use crate::auth::{Credentials, GUI_USER, Whitelist};
 use crate::dispatch::{HandlerError, Handlers, HttpRequest};
 use crate::envelope::{Caller, ErrorObject, JsonRequest, Outcome, Params, Version, error_status};
 use crate::local::{self, ActiveCommands, Local, LocalContext, Warmup};
@@ -497,7 +497,8 @@ impl Rpc {
         result_check: Option<ResultCheck>,
     ) -> Self {
         Self {
-            credentials: Credentials::new(&config.auth, config.cookie.as_ref()),
+            credentials: Credentials::new(&config.auth, config.cookie.as_ref())
+                .with_gui(config.gui.as_ref()),
             whitelist: Whitelist::new(&config.whitelist, config.whitelist_default),
             client_name: config.client_name.clone(),
             log_path: config.log_path.as_os_str().as_encoded_bytes().to_vec(),
@@ -570,7 +571,12 @@ impl Rpc {
             return;
         };
         let peer = req.peer();
-        let Some(user) = self.credentials.rpc_authorized(auth_header) else {
+        let mut gui = false;
+        let user = self.credentials.rpc_authorized(auth_header).or_else(|| {
+            gui = self.credentials.is_gui(auth_header);
+            gui.then(|| GUI_USER.to_vec())
+        });
+        let Some(user) = user else {
             req.log().warning(format!(
                 "ThreadRPCServer incorrect password attempt from {peer}"
             ));
@@ -591,6 +597,7 @@ impl Rpc {
             &Caller {
                 log: req.log(),
                 user: &user,
+                gui,
                 peer: self.log_ips.then_some(peer.as_str()),
                 wallet: wallet.as_deref(),
             },
@@ -658,8 +665,9 @@ impl Rpc {
             );
         };
 
-        let user_has_whitelist = self.whitelist.has_user(caller.user);
-        let answer = if !user_has_whitelist && self.whitelist.default_deny() {
+        // The whitelists are for those who come over HTTP; Core's own interface calls inside the node (TR-029).
+        let user_has_whitelist = !caller.gui && self.whitelist.has_user(caller.user);
+        let answer = if !caller.gui && !user_has_whitelist && self.whitelist.default_deny() {
             Self::forbidden(caller, None)
         } else {
             match top {

@@ -76,6 +76,7 @@ pub fn config() -> EdgeConfig {
         allow: Vec::new(),
         auth: Vec::new(),
         cookie: None,
+        gui: None,
         whitelist: Vec::new(),
         whitelist_default: false,
         limits: Limits {

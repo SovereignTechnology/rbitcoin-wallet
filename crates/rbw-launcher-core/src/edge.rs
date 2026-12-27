@@ -90,15 +90,21 @@
 //! them to the main thread over a channel; it ends at the end of the pipe, which is the child's exit, and is
 //! joined in [`Children::stop`], or as soon as the child is found gone. No lock is held anywhere.
 
+use std::net::{Ipv4Addr, SocketAddr};
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
-use rbw_ipc::{BUILD_IDENTITY, ChainConfig, Hello, Message, RecvError, Role, UtilConfig};
+use rbw_ipc::{
+    BUILD_IDENTITY, ChainConfig, EdgeConfig, Hello, Message, RecvError, Role, UtilConfig,
+};
 
 use crate::cookie::WrittenCookie;
-use crate::edge_config::{EdgeSetup, Entropy, HTTP_SERVER_ERROR, RpcOptionsError, rpc_options};
+use crate::edge_config::{
+    EdgeSetup, Entropy, HTTP_SERVER_ERROR, RpcOptionsError, draw_password, rpc_options,
+};
 use crate::files::sys_error_string;
-use crate::listeners::RpcListeners;
+use crate::gui;
+use crate::listeners::{Binder, RpcListeners};
 use crate::log::Level;
 use crate::managed::ManagedNode;
 use crate::notify::{Commands, alert_command, block_command};
@@ -203,6 +209,21 @@ fn log_started(context: &mut StartContext<'_>, name: &str, child: &OwnChild) {
     context.log(Level::Info, line.as_bytes());
 }
 
+/// What lets the graphical interface that has started the launcher call the RPC endpoint (`spec/01-transport.md`
+/// TR-029): one more listener, the last one, on loopback at a port that the kernel picks, and a password of its own.
+/// Core's own interface calls inside the node, whatever `-server`, `-rpcbind` and the credentials say, and so must ours.
+fn admit_gui(
+    config: &mut EdgeConfig,
+    listeners: &mut RpcListeners,
+    client_name: &str,
+) -> Result<(), Vec<u8>> {
+    let loopback = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    let addr = listeners.bind(loopback, client_name)?;
+    config.binds.push(addr);
+    config.gui = Some(draw_password()?);
+    Ok(())
+}
+
 impl ManagedChildren {
     /// Nothing started yet.
     pub fn new() -> Self {
@@ -222,9 +243,12 @@ impl ManagedChildren {
             &mut listeners,
         );
         match options {
-            Ok(setup) => {
+            Ok(mut setup) => {
                 for (level, line) in &setup.bind_log {
                     context.log(*level, line);
+                }
+                if context.has_gui() {
+                    admit_gui(&mut setup.config, &mut listeners, context.client_name)?;
                 }
                 Ok((setup, listeners))
             }
@@ -670,6 +694,7 @@ impl ManagedChildren {
                 return Ok(());
             }
             let mut others: Vec<_> = self.node.log_wake().into_iter().collect();
+            others.extend(context.gui_wake());
             let mut timeout = ManagedNode::POLL;
             if let Some(broker) = &mut self.signer {
                 turn_signer(broker, self.wallets.as_mut());
@@ -710,8 +735,16 @@ impl Children for ManagedChildren {
             return Err(b"rbitcoin-node is up but its place is not known".to_vec());
         };
         let setup = setup.with_node(link).with_start_calls(context.findings);
+        // The last of the addresses is the interface's ([`admit_gui`]).
+        let endpoint = setup.config.gui.clone().zip(setup.config.binds.last());
+        let endpoint = endpoint.map(|(password, addr)| gui::endpoint(*addr, password));
         match self.bring_up(context, setup) {
-            Ok(true) => self.serve(context),
+            Ok(true) => {
+                if let Some(endpoint) = endpoint {
+                    context.tell_gui(&endpoint);
+                }
+                self.serve(context)
+            }
             Ok(false) => Ok(()),
             // LA-215: the signal that asked for shutdown ended the child that was being started. That shutdown goes on.
             Err(text) => match self.stop_end_text(context) {

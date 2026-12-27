@@ -27,6 +27,9 @@ pub struct Signals {
     /// SIGINT has arrived.
     interrupt: Arc<AtomicBool>,
     reopen: Arc<AtomicBool>,
+    /// The graphical interface has asked for the shutdown, or is gone (LA-180). No signal, but asked and answered in the
+    /// same places.
+    gui: AtomicBool,
 }
 
 impl Signals {
@@ -36,6 +39,7 @@ impl Signals {
             terminate: Arc::new(AtomicBool::new(false)),
             interrupt: Arc::new(AtomicBool::new(false)),
             reopen: Arc::new(AtomicBool::new(false)),
+            gui: AtomicBool::new(false),
         }
     }
 
@@ -50,10 +54,17 @@ impl Signals {
         Ok(signals)
     }
 
-    /// Whether SIGTERM or SIGINT has arrived: shutdown is asked for (LA-006, LA-010). It stays true, so a
-    /// second such signal changes nothing.
+    /// Whether SIGTERM or SIGINT has arrived, or the graphical interface has asked: shutdown is asked for (LA-006,
+    /// LA-010). It stays true, so a second such signal changes nothing.
     pub fn stop_requested(&self) -> bool {
-        self.terminate.load(Ordering::SeqCst) || self.interrupt.load(Ordering::SeqCst)
+        self.terminate.load(Ordering::SeqCst)
+            || self.interrupt.load(Ordering::SeqCst)
+            || self.gui.load(Ordering::SeqCst)
+    }
+
+    /// The graphical interface asks for the shutdown, or has gone.
+    pub(crate) fn stop_for_gui(&self) {
+        self.gui.store(true, Ordering::SeqCst);
     }
 
     /// The name of the signal that ended a child with `status`, if it is SIGINT or SIGTERM and the same signal has
@@ -115,5 +126,13 @@ mod tests {
         assert_eq!(signals.stop_signal_of(ended_by(SIGINT)), None);
         assert_eq!(signals.stop_signal_of(ended_by(SIGTERM)), Some("SIGTERM"));
         assert!(!signals.take_reopen());
+
+        // The graphical interface sends no signal: a child that one ended did not go with this stop.
+        let signals = Signals::unset();
+        signals.stop_for_gui();
+        assert!(signals.stop_requested());
+        for signal in [SIGINT, SIGTERM] {
+            assert_eq!(signals.stop_signal_of(ended_by(signal)), None, "{signal}");
+        }
     }
 }

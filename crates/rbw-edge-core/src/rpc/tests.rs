@@ -74,6 +74,7 @@ fn config(whitelist: &[(&str, &[&str])], whitelist_default: bool) -> EdgeConfig 
         allow: Vec::new(),
         auth: Vec::new(),
         cookie: None,
+        gui: None,
         whitelist: whitelist
             .iter()
             .map(|(user, methods)| WhitelistEntry {
@@ -170,9 +171,15 @@ impl Fixture {
 
     /// Status, body and whether `stop` ran, for `body` posted by `user`.
     fn post_as(&self, user: &str, body: impl AsRef<[u8]>) -> (i32, String, bool) {
+        self.post_from(user, false, body)
+    }
+
+    /// The same for a user who is the graphical interface, or is not.
+    fn post_from(&self, user: &str, gui: bool, body: impl AsRef<[u8]>) -> (i32, String, bool) {
         let caller = Caller {
             log: &self.log,
             user: user.as_bytes(),
+            gui,
             peer: None,
             wallet: None,
         };
@@ -859,6 +866,24 @@ fn the_whitelist_of_cores_test() {
     }
 }
 
+/// TR-029: no whitelist holds for the graphical interface that started the launcher, neither the default nor one that an
+/// operator has for a user of the same name.
+#[test]
+fn no_whitelist_holds_for_the_graphical_interface() {
+    let f = Fixture::with(&[("__gui__", &["getblockcount"])], true, true);
+    let single = r#"{"method":"getblockhash","params":[0]}"#;
+    let batch = r#"[{"method":"getblockhash","params":[0]}]"#;
+    for body in [single, batch] {
+        assert_eq!(f.post_from("__gui__", true, body).0, 200, "{body}");
+    }
+    assert_eq!(f.calls().len(), 2);
+    // The operator's user of that name.
+    for body in [single, batch] {
+        assert_eq!(f.post_from("__gui__", false, body).0, 403, "{body}");
+    }
+    assert!(f.calls().is_empty());
+}
+
 /// TR-027's three places (`core:src/httprpc.cpp:107-119`, `:134-151`) and what comes before each.
 #[test]
 fn where_the_whitelist_is_checked() {
@@ -978,6 +1003,7 @@ fn warmup_comes_before_the_method() {
         let caller = Caller {
             log: &log,
             user: user.as_bytes(),
+            gui: false,
             peer: None,
             wallet: None,
         };
@@ -1121,6 +1147,7 @@ fn a_call_for_rbw_util_is_handed_over_unread() {
     let caller = Caller {
         log: &f.log,
         user: b"some\xffone",
+        gui: false,
         peer: Some("127.0.0.1:5"),
         wallet: Some(b"w/1"),
     };

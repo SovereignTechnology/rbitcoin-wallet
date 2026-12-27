@@ -15,7 +15,7 @@ These are the drafter's choices where the plan is silent. Each needs the owner's
 
 | # | Decision | Why |
 |---|---|---|
-| D1 | The GUI starts `rbw-launcher` in managed mode and gives it one end of a socketpair as the control channel (`07` D14). End of file on that channel starts the launcher's ordinary shutdown (LA-010). | Bitcoin-Qt's node lives and dies with its window (`core:src/qt/bitcoin.cpp:329-377`). A crashed GUI must not leave a headless node behind that the user never started on purpose. |
+| D1 | The GUI starts `rbw-launcher` in managed mode and gives it one end of a socketpair as its standard input, the control channel (`07` D14, LA-180). End of file on that channel starts the launcher's ordinary shutdown (LA-010). | Bitcoin-Qt's node lives and dies with its window (`core:src/qt/bitcoin.cpp:329-377`). A crashed GUI must not leave a headless node behind that the user never started on purpose. |
 | D2 | A second mode, **attached**: the GUI connects to a `bitcoind` that is already running (ours or Bitcoin Core's), reads its cookie like `bitcoin-cli`, and starts nothing. Launcher-backed rows are then read-only with a reason. | The G0 and G1 exit gates run the same build against real Core 32.1 (`10-milestones.md`, CF-100). |
 | D3 | GUI-only command-line options use a `-rbwgui-` prefix (`-rbwgui-attach=<datadir>`, `-rbwgui-rpcconnect=<host:port>`). | Mirrors `07` D3: never shadow a Core name. |
 | D4 | GUI-local settings live in one file per network under `${XDG_CONFIG_HOME:-$HOME/.config}/<product>/`, with Qt's QSettings key names. The GUI never reads or writes `~/.config/Bitcoin`. | A Bitcoin-Qt on the same machine keeps its settings; same key names keep the mapping auditable. |
@@ -676,9 +676,9 @@ No fact about iced is stated here; each item is a question a G0 spike answers in
 
 ## 9. Security requirements
 
-- **GU-901** In managed mode the GUI MUST get its RPC credential from the launcher over the control channel and keep
-  it only in memory; in attached mode it reads the cookie file as `bitcoin-cli` does and keeps only the value. The
-  credential MUST NOT be written to disk, logged, or placed in argv or the environment. *Verified by:*
+- **GU-901** In managed mode the GUI MUST get its RPC credential (`01` TR-029) from the launcher over the control
+  channel and keep it only in memory; in attached mode it reads the cookie file as `bitcoin-cli` does and keeps only
+  the value. The credential MUST NOT be written to disk, logged, or placed in argv or the environment. *Verified by:*
   `probe: gui-secrets` (canary credential searched in the GUI's files, logs, `/proc/<pid>/cmdline` and `environ`).
 - **GU-902** A passphrase MUST exist only in the dialog's buffer and the request in flight, be limited to 1024
   characters (`core:src/qt/guiconstants.h:19`, `core:src/qt/askpassphrasedialog.cpp:30-32`), be zeroized after use,

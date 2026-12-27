@@ -49,6 +49,7 @@ use std::process::{Child, ExitStatus};
 use std::time::{Duration, Instant};
 
 use rbw_args::ArgsManager;
+use rbw_ipc::gui::GuiNotice;
 use rustix::event::{PollFd, PollFlags};
 use rustix::fs::inotify;
 use rustix::net::sockopt;
@@ -83,7 +84,7 @@ const START_TIMEOUT: Duration = Duration::from_secs(60);
 const REPORT_INTERVAL: Duration = Duration::from_secs(10);
 
 /// The node's log in its data directory (decision D17).
-const NODE_LOG_NAME: &str = "node.log";
+pub(crate) const NODE_LOG_NAME: &str = "node.log";
 
 /// How much of the node's log one look copies into `debug.log` at most in conformance mode (CM-020), so that a node
 /// that logs fast does not hold up the loop; the rest follows at the next look.
@@ -686,7 +687,7 @@ impl ManagedNode {
         cat(&[b" Its log is ", bytes(&self.log_path), b"."])
     }
 
-    /// One look at the signals and at the node. SIGHUP is acted on here and nowhere else: the log is
+    /// One look at the signals, at what the graphical interface asks for and at the node. SIGHUP is acted on here and nowhere else: the log is
     /// reopened, and nothing is passed on (LA-006). A request to shut down is looked for before the
     /// node's exit: from then on how the node ends is for [`Self::stop_node`] to judge (LA-069), so that a
     /// signal sent to the launcher and the node at once, as a service manager stops a whole unit, does
@@ -696,6 +697,7 @@ impl ManagedNode {
             context.reopen_log();
         }
         self.copy_log(context);
+        context.hear_gui();
         if context.signals.stop_requested() {
             return Ok(Tick::Stop);
         }
@@ -805,6 +807,7 @@ impl ManagedNode {
             datadir,
             socket_override,
             rpc_port: node_rpc_port(context.args)?,
+            metrics: context.has_gui(),
         };
         let mut lines = conf_lines(&endpoints, context.chain, context.findings);
         // Every value is checked before any of them is used as an address.
@@ -1023,11 +1026,16 @@ impl ManagedNode {
             health,
         });
         (self.alive, self.asked) = (true, Some(Instant::now()));
+        context.tell_gui(&GuiNotice::Node {
+            version: table.version().to_owned(),
+            health,
+        });
         Ok(true)
     }
 
     /// Step 7 of the module's sequence, one look: `Ok(true)` while the node runs and nothing asks for
-    /// shutdown, `Ok(false)` once SIGTERM or SIGINT has arrived (LA-006) or a disk is full (LA-056), `Err` with
+    /// shutdown, `Ok(false)` once SIGTERM or SIGINT has arrived (LA-006), the graphical interface has asked for it or is
+    /// gone (LA-180), or a disk is full (LA-056), `Err` with
     /// the error's text when the node has exited by itself (LA-068). Every ten seconds the node is asked
     /// whether it is alive (LA-067); a change is logged, and nothing else is done about it: the launcher neither
     /// restarts nor kills a node. Call this every [`Self::POLL`], and not again after `Ok(false)`.

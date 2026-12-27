@@ -17,7 +17,10 @@ use rbw_ipc::{AuthEntry, Secret, WhitelistEntry};
 /// Core's `COOKIEAUTH_USER` (`core:src/rpc/request.cpp:86`).
 const COOKIEAUTH_USER: &[u8] = b"__cookie__";
 
-/// The salt of the cookie's entry. Core draws 16 random bytes for the entry it makes of a plain
+/// The user of the graphical interface that started the launcher ([`Credentials::is_gui`], TR-029).
+pub(crate) const GUI_USER: &[u8] = b"__gui__";
+
+/// The salt of the cookie's entry, and of the interface's, whose password is made in the same way. Core draws 16 random bytes for the entry it makes of a plain
 /// password (`core:src/httprpc.cpp:285-288`). The edge has no source of random numbers and needs
 /// none here: the cookie's password is 256 random bits the launcher made, so a salt adds nothing
 /// against guessing or precomputation. A fixed one keeps the stored form, `HMAC(salt, password)`,
@@ -45,6 +48,8 @@ fn password_hmac(salt: &[u8], pass: &[u8]) -> String {
 /// `Debug` prints the number of entries and nothing else; there is no way to get an entry back out.
 pub(crate) struct Credentials {
     entries: Vec<Entry>,
+    /// The graphical interface's, which is none of Core's.
+    gui: Option<Entry>,
 }
 
 impl fmt::Debug for Credentials {
@@ -73,15 +78,30 @@ impl Credentials {
             salt: entry.salt.expose().to_vec(),
             hash: entry.hash.expose().to_vec(),
         }));
-        Self { entries }
+        Self { entries, gui: None }
+    }
+
+    /// These, and the password of the graphical interface that started the launcher (TR-029), if one did. It is kept
+    /// as the cookie's is.
+    pub(crate) fn with_gui(mut self, password: Option<&Secret>) -> Self {
+        self.gui = password.map(|password| Entry {
+            user: GUI_USER.to_vec(),
+            salt: COOKIE_SALT.to_vec(),
+            hash: password_hmac(COOKIE_SALT, password.expose()).into_bytes(),
+        });
+        self
     }
 
     /// Port of `CheckUserAuthorized` (`core:src/httprpc.cpp:62-81`), TR-022: every entry is looked
     /// at until one matches; the user names are compared as (configured, given) and the hashes as
     /// (computed, configured), both with `TimingResistantEqual`. The hash is compared as text, so
     /// one configured in upper case never matches. Nothing else here depends on the secret bytes.
-    fn check_user_authorized(&self, user: &[u8], pass: &[u8]) -> bool {
-        for fields in &self.entries {
+    fn check_user_authorized<'a>(
+        entries: impl IntoIterator<Item = &'a Entry>,
+        user: &[u8],
+        pass: &[u8],
+    ) -> bool {
+        for fields in entries {
             if !timing_resistant_equal(&fields.user, user) {
                 continue;
             }
@@ -99,15 +119,28 @@ impl Credentials {
     /// into user and password. Returns the user name when the pair is authorized, `None` for every
     /// failure. The password may hold colons and both parts may be empty or not UTF-8.
     pub(crate) fn rpc_authorized(&self, auth: &[u8]) -> Option<Vec<u8>> {
+        let (user, pass) = Self::user_and_password(auth)?;
+        Self::check_user_authorized(&self.entries, &user, &pass).then_some(user)
+    }
+
+    /// Whether the header holds the graphical interface's user and password. It is asked after
+    /// [`Self::rpc_authorized`] has refused: a user of the operator's own who has the same name is that user, with the
+    /// whitelist that user has.
+    pub(crate) fn is_gui(&self, auth: &[u8]) -> bool {
+        self.gui.is_some()
+            && Self::user_and_password(auth)
+                .is_some_and(|(user, pass)| Self::check_user_authorized(&self.gui, &user, &pass))
+    }
+
+    /// The user and the password that an `Authorization` header holds.
+    fn user_and_password(auth: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
         let user_pass64 = trim_bytes(auth.strip_prefix(b"Basic ")?);
         // Core's `DecodeBase64` takes bytes; none above 0x7f is in its alphabet, so input that is
         // not UTF-8 fails there as it does here.
         let user_pass = decode_base64(std::str::from_utf8(user_pass64).ok()?)?;
         let colon_pos = user_pass.iter().position(|&c| c == b':')?;
         let (user, pass) = user_pass.split_at(colon_pos);
-        let pass = pass.get(1..).unwrap_or_default();
-        self.check_user_authorized(user, pass)
-            .then(|| user.to_vec())
+        Some((user.to_vec(), pass.get(1..).unwrap_or_default().to_vec()))
     }
 }
 
@@ -264,6 +297,38 @@ mod tests {
         let credentials = Credentials::new(&[entry(user, salt, &hash.to_uppercase())], None);
         let header = basic(format!("{user}:{password}").as_bytes());
         assert_eq!(credentials.rpc_authorized(&header), None);
+    }
+
+    /// TR-029: the interface's password is good for `__gui__` alone, and only where no entry of the operator's fits.
+    #[test]
+    fn the_graphical_interface_has_an_entry_of_its_own() {
+        let password = "0123abcd".repeat(8);
+        let secret = Secret::new(password.as_str());
+        let cookie = Secret::new("5ca1ab1e".repeat(8));
+        let header = |user: &str, pass: &str| basic(format!("{user}:{pass}").as_bytes());
+        let good = header("__gui__", &password);
+
+        let credentials = Credentials::new(&[], Some(&cookie)).with_gui(Some(&secret));
+        assert!(credentials.is_gui(&good));
+        // It is no user of Core's, so nothing that asks for one takes it for one.
+        assert_eq!(credentials.rpc_authorized(&good), None);
+        for bad in [
+            header("__cookie__", &password),
+            header("__gui__", &"5ca1ab1e".repeat(8)),
+            header("__gui__", ""),
+            header("", &password),
+            basic(b"__gui__"),
+            Vec::new(),
+        ] {
+            assert!(!credentials.is_gui(&bad));
+        }
+        assert!(!format!("{credentials:?}").contains("0123abcd"));
+
+        // Without an interface there is nobody to be.
+        let without = Credentials::new(&[], Some(&cookie)).with_gui(None);
+        for header in [&good, &header("__gui__", ""), &basic(b":")] {
+            assert!(!without.is_gui(header));
+        }
     }
 
     /// TR-023: the cookie's password authorizes the user `__cookie__` and nobody else

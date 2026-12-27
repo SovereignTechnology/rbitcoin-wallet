@@ -350,6 +350,23 @@ lifecycle requests (`createwallet`, `loadwallet`, `unloadwallet`, `restorewallet
   to `rbw-walletd` or the node. The wallet process gets the identity envelope (`06-security.md` SE-010); the
   node link uses its own credential (section 6.3).
   Verified by: `probe:node-link-credentials` *(edge)*.
+- **TR-029 The graphical interface's own way in.** A graphical interface that has started the launcher (`07` §10.2)
+  calls the same endpoint as every other client, with the same bytes. Core's interface calls inside the node, so no
+  option of the RPC server holds for it, and none MUST stand between ours and the endpoint:
+  - The launcher MUST bind one more listener for it, on `127.0.0.1` at a port that the kernel picks, also with
+    `-server=0`, which is Bitcoin-Qt's default. It is the last of the edge's addresses. With `-server=0` the edge
+    knows no other credential than the interface's, so that the listener is a way in for nobody else: no cookie is
+    made, and `-rpcauth` and `-rpcuser` are not read.
+  - The edge MUST take the user `__gui__` with a password of 256 random bits that is drawn at each start and told to the
+    edge and to the interface over their control channels alone (`06` SE-019). It is never written to a file. The
+    entries of the operator are looked at first, so that one of that name goes on working as it does in Core.
+  - No whitelist (TR-026) holds for that credential, whatever `-rpcwhitelist` says of a user of that name.
+
+  *Different from Core:* the interface shares the edge's worker threads, its work queue and its sixteen connections with
+  the other clients, so that a client that fills them delays the window as well. In Bitcoin-Qt the console alone uses
+  the RPC tables, and no queue.
+  Verified by: the edge's unit tests (`crates/rbw-edge-core/src/auth.rs`, `crates/rbw-edge-core/src/rpc/tests.rs`);
+  `crates/rbw-launcher/tests/gui.rs`.
 
 **What a holder of credentials can do.** Authentication is Core's, and so is what it grants: everything (`06` §2,
 adversary C). For the edge as built at step S13 of `docs/m0-plan.md`, a user with no whitelist (TR-026) can: call

@@ -92,12 +92,21 @@ impl Entropy {
         };
         fill_random(&mut entropy.cookie)
             .and_then(|()| fill_random(&mut entropy.salt))
-            .map_err(|errno| {
-                let reason = sys_error_string(&std::io::Error::from(errno));
-                format!("Unable to get random bytes for the RPC credentials: {reason}").into_bytes()
-            })?;
+            .map_err(no_random)?;
         Ok(entropy)
     }
+}
+
+/// A password as the cookie's is, 256 random bits in 64 hex digits, for the graphical interface (TR-029).
+pub(crate) fn draw_password() -> Result<Secret, Vec<u8>> {
+    let mut password = [0; 32];
+    fill_random(&mut password).map_err(no_random)?;
+    Ok(Secret::new(hex_str(&password)))
+}
+
+fn no_random(errno: rustix::io::Errno) -> Vec<u8> {
+    let reason = sys_error_string(&std::io::Error::from(errno));
+    format!("Unable to get random bytes for the RPC credentials: {reason}").into_bytes()
 }
 
 /// Fills `buf` from `getrandom(2)`, which waits only until the kernel's generator is first seeded and
@@ -487,8 +496,8 @@ fn authentication(
     Ok(())
 }
 
-/// The edge's chain name for the launcher's chain.
-fn ipc_chain(chain: ChainType) -> Chain {
+/// The chain's name in what the launcher tells other processes.
+pub(crate) fn ipc_chain(chain: ChainType) -> Chain {
     match chain {
         ChainType::Main => Chain::Main,
         ChainType::Testnet => Chain::Test,
@@ -522,6 +531,7 @@ pub fn rpc_options(
             allow: Vec::new(),
             auth: Vec::new(),
             cookie: None,
+            gui: None,
             whitelist: Vec::new(),
             whitelist_default: false,
             limits: limits(args)?,

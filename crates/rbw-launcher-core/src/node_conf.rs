@@ -21,14 +21,16 @@ use crate::disposition::{Finding, Verdict, node_network_name};
 use crate::node_keys::NodeKeyTable;
 
 /// The keys the launcher sets itself, whatever the options say (LA-061, LA-063, LA-064, LA-065):
-/// `rpc_socket` only when the default socket path is too long, `rpc_listen` only with `-rbwnoderpcport`.
-pub const LAUNCHER_KEYS: [&str; 6] = [
+/// `rpc_socket` only when the default socket path is too long, `rpc_listen` only with `-rbwnoderpcport`, `metrics` only
+/// for a graphical interface.
+pub const LAUNCHER_KEYS: [&str; 7] = [
     "datadir",
     "network",
     "rpc",
     "rpc_socket",
     "rpc_listen",
     "health_listen",
+    "metrics",
 ];
 
 /// The name of the generated file in the chain's data directory (LA-061).
@@ -73,6 +75,9 @@ pub struct NodeEndpoints<'a> {
     pub socket_override: Option<&'a Path>,
     /// `-rbwnoderpcport`: the node's TCP RPC on loopback (LA-063).
     pub rpc_port: Option<u16>,
+    /// Whether the health listener has `/metrics` too: the graphical interface shows what is there and in no RPC
+    /// (`spec/08-gui.md` D11).
+    pub metrics: bool,
 }
 
 /// The lines of the file, in order: the launcher's own keys, then one line per node conf line the
@@ -110,6 +115,9 @@ pub fn conf_lines(
     }
     // Loopback, on a port the kernel picks: the node publishes it in `run/health.addr` (LA-064).
     lines.push(own("health_listen", b"127.0.0.1:0", "the launcher"));
+    if endpoints.metrics {
+        lines.push(own("metrics", b"1", "the graphical interface"));
+    }
     for finding in findings {
         if let Verdict::NodeConf(conf) = &finding.verdict
             && conf.key != "network"
@@ -386,6 +394,7 @@ mod tests {
             datadir,
             socket_override: None,
             rpc_port: None,
+            metrics: false,
         }
     }
 
@@ -452,13 +461,14 @@ mod tests {
             datadir: Path::new("/d/rbitcoin"),
             socket_override: Some(Path::new("/run/user/1000/rbw-1-00c0ffee/rpc.sock")),
             rpc_port: Some(18_443),
+            metrics: true,
         };
         let lines = conf_lines(&place, ChainType::Signet, &[]);
         let content = String::from_utf8(render(&table(), &lines).unwrap()).unwrap();
         assert_eq!(
             content,
             format!(
-                "{HEADER}datadir=/d/rbitcoin\nnetwork=signet\nrpc=1\nrpc_socket=/run/user/1000/rbw-1-00c0ffee/rpc.sock\nrpc_listen=127.0.0.1:18443\nhealth_listen=127.0.0.1:0\n"
+                "{HEADER}datadir=/d/rbitcoin\nnetwork=signet\nrpc=1\nrpc_socket=/run/user/1000/rbw-1-00c0ffee/rpc.sock\nrpc_listen=127.0.0.1:18443\nhealth_listen=127.0.0.1:0\nmetrics=1\n"
             )
         );
         // LA-072: what is test-bound is the TCP listener with a port of its own.

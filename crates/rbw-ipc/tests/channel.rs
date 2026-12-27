@@ -33,6 +33,7 @@ fn config(auth_entries: usize) -> Message {
             })
             .collect(),
         cookie: Some(Secret::new(vec![b'c'; 64])),
+        gui: None,
         whitelist: Vec::new(),
         whitelist_default: false,
         limits: Limits {
