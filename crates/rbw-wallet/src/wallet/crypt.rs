@@ -140,6 +140,9 @@ impl Wallet {
     /// with keys that are encrypted in memory and not in the file, this is [`WalletError::Fatal`].
     ///
     /// Afterwards the file is closed and opened again, so that nothing of the plain keys stays in the journal (`spec/05` WF-178).
+    ///
+    /// It is [`WalletError::Fatal`] as well when the encrypted keys are written and the new descriptors cannot be: a process that
+    /// went on would have those in memory and not in the file (`spec/05` WF-179).
     pub fn encrypt(&self, passphrase: &[u8]) -> Result<bool, WalletError> {
         if !self.is_flag_set(WalletFlags::DESCRIPTORS) {
             return Err(WalletError::internal("Not a descriptor wallet"));
@@ -170,6 +173,11 @@ impl Wallet {
             master_key.derive_iterations
         ));
 
+        // The keys leave the file with the second `VACUUM`, below. When there is no room for the first one, nothing has
+        // been changed yet. After it, the file holds each key once, where it is overwritten (`spec/05` WF-179).
+        if st.database().overwrite_deleted().is_err() || !st.rewrite() {
+            return Ok(false);
+        }
         let id = st
             .master_keys
             .borrow()
@@ -203,26 +211,25 @@ impl Wallet {
 
         // The file holds the encrypted keys from here: whatever fails next, the keys end locked, and the copy from
         // before the first write, which holds them unencrypted, goes (`spec/06` SE-084).
-        let rest = (|| {
-            st.lock_keys();
-            if !state.unlock(st, passphrase)? {
-                return Ok(false);
-            }
-            let generation = state.setup_wallet_generation(st);
-            st.lock_keys();
-            generation?;
-
-            let _ = st.database().rewrite();
-            if let Store::File(open) = &st.store
-                && open.close_and_reopen().is_err()
-            {
-                return Err(WalletError::Fatal(
-                    "The wallet file could not be opened again after it was encrypted",
-                ));
-            }
-            Ok(true)
-        })();
         st.lock_keys();
+        let has_new_keys = matches!(state.unlock(st, passphrase), Ok(true))
+            && state.setup_wallet_generation(st).is_ok();
+        st.lock_keys();
+        let _ = st.rewrite();
+        let rest = if has_new_keys {
+            match &st.store {
+                Store::File(open) if open.close_and_reopen().is_err() => Err(WalletError::Fatal(
+                    "The wallet file could not be opened again after it was encrypted",
+                )),
+                _ => Ok(true),
+            }
+        } else {
+            // It stays closed: a call that waits for the lock would write what belongs to descriptors that the file does not have.
+            let _ = st.database().close();
+            Err(WalletError::Fatal(
+                "The wallet is encrypted now, but new keys could not be made for it. It still has the keys from before",
+            ))
+        };
         self.delete_copies();
         rest
     }

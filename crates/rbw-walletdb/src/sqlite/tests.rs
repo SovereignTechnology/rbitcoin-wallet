@@ -950,6 +950,40 @@ fn close_and_reopen_takes_the_journal_away() {
     assert!(!db.is_open());
 }
 
+/// WF-179: after a `VACUUM` a deleted record is gone without another one, which a full disk can prevent. Without the first
+/// one, copies stay that SQLite has left behind when it moved records between pages.
+#[test]
+fn what_is_deleted_is_overwritten() {
+    let secret = b"the key that nobody is to find again";
+    for (overwrites, is_rewritten) in [(false, true), (true, false), (true, true)] {
+        let (dir, lines) = (TempDir::new("deleted"), Lines::default());
+        let db = create(&dir, &lines);
+        let mut batch = db.batch().expect("batch");
+        for i in 0..200_u32 {
+            batch.write(&i.to_le_bytes(), secret, true).expect("write");
+        }
+        if overwrites {
+            db.overwrite_deleted().expect("a setting");
+        }
+        assert!(!is_rewritten || db.rewrite());
+        batch.txn_begin().expect("a transaction");
+        for i in 0..200_u32 {
+            batch.erase(&i.to_le_bytes()).expect("erase");
+            batch
+                .write(&(1_000 + i).to_le_bytes(), &[7; 48], true)
+                .expect("write");
+        }
+        batch.txn_commit().expect("committed");
+        drop(batch);
+        db.close().expect("closed");
+        assert!(!dir.path().join("wallet.dat-journal").exists());
+        let file = fs::read(dir.path().join(DATA_FILE)).expect("the file");
+        let is_there = file.windows(secret.len()).any(|bytes| bytes == secret);
+        assert_eq!(is_there, !(overwrites && is_rewritten));
+        assert!(db.overwrite_deleted().is_err());
+    }
+}
+
 /// `Backup` and WF-006.
 #[test]
 fn backups() {

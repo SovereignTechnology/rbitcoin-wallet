@@ -165,6 +165,14 @@ impl Shared {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// [`Storage::run_within_txn`] cannot commit in this thread, as when the disk is full.
+    pub(crate) static COMMIT_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Neither can [`Storage::rewrite`].
+    pub(crate) static REWRITE_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// The wallet file: through the rails, or in memory.
 #[derive(Debug)]
 pub enum Store {
@@ -218,6 +226,15 @@ impl Storage {
         self.store.database()
     }
 
+    /// `Rewrite`: the file without anything that was deleted. Whether that was possible.
+    pub fn rewrite(&self) -> bool {
+        #[cfg(test)]
+        if REWRITE_FAILS.get() {
+            return false;
+        }
+        self.database().rewrite()
+    }
+
     /// `WalletBatch batch(GetDatabase())`. Core throws when it cannot be made.
     pub fn batch(&self) -> Result<WalletBatch<'_>, WalletError> {
         WalletBatch::new(self.database()).map_err(|error| WalletError::Exception(error.text))
@@ -233,6 +250,8 @@ impl Storage {
             return Ok(false);
         }
         match func(&mut batch) {
+            #[cfg(test)]
+            Ok(true) if COMMIT_FAILS.get() => Ok(false),
             Ok(true) => Ok(batch.txn_commit().is_ok()),
             other => {
                 let _ = batch.txn_abort();

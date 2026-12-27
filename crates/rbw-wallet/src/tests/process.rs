@@ -3,12 +3,14 @@
 use std::fs;
 use std::sync::atomic::Ordering;
 
+use rbw_descriptor::OutputType;
 use rbw_keys::{key_io, params};
 use rbw_walletdb::flags::WalletFlags;
 
 use super::{
     Fixture, call_on, combo, done, js, json, key, len, new_address, refused, st, string, text,
 };
+use crate::wallet::{COMMIT_FAILS, REWRITE_FAILS};
 
 #[test]
 fn create_unload_load() {
@@ -350,6 +352,94 @@ fn passphrases() {
     assert!(refused(&process, "walletpassphrase", r#"["pass",10]"#).starts_with("-14:"));
     done(&process, "walletpassphrase", r#"["other",10]"#);
     done(&process, "keypoolrefill", "[]");
+    process.stop();
+}
+
+/// `spec/05` WF-179: a disk without room for a second copy of the file is noticed before anything is changed.
+#[test]
+fn no_encryption_on_a_full_disk() {
+    let fixture = Fixture::new();
+    let process = fixture.wallet();
+    let (address, _) = new_address(&process, "");
+    let before = done(&process, "listdescriptors", "[true]");
+    REWRITE_FAILS.set(true);
+    assert_eq!(
+        refused(&process, "encryptwallet", r#"["pass"]"#),
+        "-16: Error: Failed to encrypt the wallet."
+    );
+    REWRITE_FAILS.set(false);
+    assert!(!process.is_broken());
+    let after = done(&process, "listdescriptors", "[true]");
+    assert_eq!(before.write(), after.write());
+    assert_ne!(new_address(&process, "").0, address);
+    // With room it can be tried again.
+    done(&process, "encryptwallet", r#"["pass"]"#);
+    assert!(refused(&process, "listdescriptors", "[true]").starts_with("-13:"));
+    process.stop();
+}
+
+/// `spec/05` WF-179: the keys are encrypted in the file, and the new descriptors cannot be written, as on a full disk.
+#[test]
+fn encryption_without_new_keys() {
+    let fixture = Fixture::new();
+    let process = fixture.wallet();
+    let (address, _) = new_address(&process, "");
+    done(&process, "unloadwallet", r#"["w"]"#);
+    done(&process, "loadwallet", r#"["w"]"#);
+    let file = fixture.dir.path().join("w/wallet.dat");
+    let plain_keys = || {
+        let name = b"walletdescriptorkey";
+        let bytes = fs::read(&file).unwrap();
+        bytes
+            .windows(name.len())
+            .filter(|part| part == name)
+            .count()
+    };
+    assert!(plain_keys() >= 8);
+
+    // Somebody has the wallet, and waits for its lock.
+    let waiting = process.wallet().unwrap();
+    COMMIT_FAILS.set(true);
+    assert_eq!(
+        refused(&process, "encryptwallet", r#"["pass"]"#),
+        "-1: Internal error: The wallet is encrypted now, but new keys could not be made for it. It still has the keys from before"
+    );
+    COMMIT_FAILS.set(false);
+    assert!(process.is_broken());
+    assert!(
+        refused(&process, "getnewaddress", "[]").starts_with("-4: The wallet has to be loaded")
+    );
+    assert!(
+        waiting
+            .lock_and(|st, state| state.new_destination(st, OutputType::Bech32, b""))
+            .is_err()
+    );
+    drop(waiting);
+    assert_eq!(plain_keys(), 0);
+    assert!(!fixture.dir.path().join("w/wallet.dat-journal").exists());
+    let copies = fixture.dir.path().join("rbw-wallet-copies");
+    let files = fs::read_dir(copies)
+        .into_iter()
+        .flatten()
+        .flat_map(|folder| fs::read_dir(folder.unwrap().path()).unwrap());
+    assert_eq!(files.count(), 0);
+    drop(process);
+
+    // The next process has the wallet of before, encrypted.
+    let process = fixture.process();
+    done(&process, "loadwallet", r#"["w"]"#);
+    assert!(refused(&process, "keypoolrefill", "[]").starts_with("-13:"));
+    done(&process, "walletpassphrase", r#"["pass",10]"#);
+    let private = done(&process, "listdescriptors", "[true]");
+    let descriptors = super::at(&private, "descriptors");
+    assert_eq!(len(descriptors), 8);
+    for descriptor in descriptors.get_values().unwrap() {
+        assert_eq!(js(descriptor, "active"), "true");
+    }
+    let info = done(&process, "getaddressinfo", &format!("[{address:?}]"));
+    assert_eq!(js(&info, "ismine"), "true");
+    let (next, _) = new_address(&process, "");
+    assert_ne!(next, address);
     process.stop();
 }
 
