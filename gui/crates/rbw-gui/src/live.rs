@@ -19,7 +19,7 @@ use iced::advanced::widget::Id;
 use iced::advanced::widget::operation::focusable::focus;
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::{Point, Rectangle, Size};
+use iced::{Point, Size};
 use rbw_gui_core::rpc::Call;
 use rbw_gui_core::text::Tr;
 use rbw_gui_core::window::Request;
@@ -161,6 +161,7 @@ fn press(window: &mut Window, keys: &str) -> Result<(), String> {
     let key = match name {
         "Enter" => Key::Named(Named::Enter),
         "Escape" => Key::Named(Named::Escape),
+        "Space" => Key::Named(Named::Space),
         "Tab" => Key::Named(Named::Tab),
         "Up" => Key::Named(Named::ArrowUp),
         "Down" => Key::Named(Named::ArrowDown),
@@ -177,18 +178,8 @@ fn press(window: &mut Window, keys: &str) -> Result<(), String> {
 
 /// Where this is written: the first of these texts, or the last one, which is above all others.
 fn find(window: &mut Window, text: &str, is_last: bool) -> Result<Point, String> {
-    let mut places = window
-        .texts()
-        .into_iter()
-        .filter(|(written, _)| written == text);
-    let place = if is_last {
-        places.next_back()
-    } else {
-        places.next()
-    };
-    let (_, place): (String, Rectangle) =
-        place.ok_or_else(|| format!("{text:?} is not in the window"))?;
-    Ok(place.center())
+    let place = window.reach(text, is_last);
+    place.ok_or_else(|| format!("{text:?} is not in the window"))
 }
 
 fn number<T: std::str::FromStr>(text: &str) -> Result<T, String> {

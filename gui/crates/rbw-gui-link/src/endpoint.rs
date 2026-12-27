@@ -321,7 +321,11 @@ mod tests {
         assert_eq!(ask(), local(&format!("The cookie in {shown} was refused")));
         thread.join().expect("the server");
 
-        // Nobody is there any more, and that comes before the missing file.
+        // Nobody is there any more, and that comes before the missing file. A program that another test starts right
+        // now has a copy of the socket for a moment.
+        while TcpStream::connect(address).is_ok() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         folder.remove(".cookie");
         assert_eq!(
             ask(),

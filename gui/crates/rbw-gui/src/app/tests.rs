@@ -52,12 +52,10 @@ fn is_there(window: &mut Window, text: &str) -> bool {
 
 /// A click on what is written above everything else that says the same: a menu's line, a dialog's button.
 fn click_above(window: &mut Window, text: &str) {
-    let places = window.texts().into_iter();
-    let mut places = places.filter(|(written, _)| written == text);
-    let Some((_, at)) = places.next_back() else {
+    let Some(at) = window.reach(text, true) else {
         panic!("no {text:?} in {:?}", window.texts());
     };
-    window.click(at.center());
+    window.click(at);
 }
 
 /// Chooses a line of the menu bar.

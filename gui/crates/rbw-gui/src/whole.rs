@@ -23,7 +23,7 @@ use iced::{
 };
 
 /// An area up to this size, in square pixels, is tiny: the cursor of a text, and a dot of the turning ones.
-const TINY: f32 = 200.0;
+const TINY: f32 = 64.0;
 
 /// All that a window shows.
 #[expect(missing_debug_implementations, reason = "it has other widgets in it")]
