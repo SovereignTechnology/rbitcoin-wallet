@@ -754,8 +754,9 @@ Not confirmed in source; not normative.
    own code (`core:src/qt/notificator.cpp`).
 3. Chain-size figures for the intro's "needed" line on rbitcoin: no figure was found in rbitcoin's docs
    (`rbitcoin:docs/operator/storage.md:37-54` has none).
-4. Whether rbitcoin's `getpeerinfo.network` values are exactly Core's strings (`ipv4`, `ipv6`, `onion`, `i2p`,
-   `cjdns`, `not_publicly_routable`); `rbitcoin:docs/rpc.md:171` names the first five.
+4. (Settled.) rbitcoin's `getpeerinfo.network` has Core's strings `ipv4`, `ipv6`, `onion`, `i2p` and `cjdns`
+   (`rbitcoin:crates/rbitcoin-net/src/netaddr.rs:36-62`). A peer on the same machine is `ipv4` there, where Core says
+   `not_publicly_routable`; on `master`, commit `6dff665d6`, it is Core's string too. The GUI shows either.
 5. Whether Core's `walletcreatefundedpsbt` and `send` with the same fixed inputs, change position and fee rate
    always produce the same fee (D8 relies on it); to be shown by `against-core: send-matrix`.
 6. The exact wording of Core's error when a send needs an estimate and `fallbackfee` is 0 (GU-604 shows whatever
