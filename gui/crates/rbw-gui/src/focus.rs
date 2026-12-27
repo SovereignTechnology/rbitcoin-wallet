@@ -45,6 +45,11 @@ impl Keyboard {
         operation.custom(None, bounds, self);
     }
 
+    /// For [`Operation::custom`]: whether this is a widget with a frame around it.
+    pub(crate) fn is_seen(state: &dyn Any) -> bool {
+        state.downcast_ref() == Some(&Keyboard::Shown)
+    }
+
     /// For [`Operation::custom`]: takes the frame away, if this is a widget with one.
     pub(crate) fn hide(state: &mut dyn Any) {
         if let Some(keyboard @ Keyboard::Shown) = state.downcast_mut() {
@@ -82,8 +87,9 @@ mod tests {
         assert!(!keyboard.click(true) && keyboard.is_shown());
         assert!(keyboard.click(false) && !keyboard.is_focused() && !keyboard.is_shown());
         keyboard.focus();
+        assert!(Keyboard::is_seen(&keyboard) && !Keyboard::is_seen(&0));
         Keyboard::hide(&mut keyboard);
-        assert_eq!(keyboard, Keyboard::Here);
+        assert!(keyboard == Keyboard::Here && !Keyboard::is_seen(&keyboard));
         keyboard.unfocus();
         Keyboard::hide(&mut keyboard);
         assert_eq!(keyboard, Keyboard::Elsewhere);

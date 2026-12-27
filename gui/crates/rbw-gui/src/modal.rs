@@ -74,11 +74,12 @@ struct State {
     is_open: bool,
 }
 
-/// Counts the widgets that take the keyboard, and says which one has it.
+/// Counts the widgets that take the keyboard, and says which one has it, and whether that is shown.
 #[derive(Default)]
 struct Count {
     all: usize,
     focused: Option<usize>,
+    is_shown: bool,
 }
 
 impl Operation for Count {
@@ -91,6 +92,10 @@ impl Operation for Count {
             self.focused = Some(self.all);
         }
         self.all += 1;
+    }
+
+    fn custom(&mut self, _: Option<&widget::Id>, _: Rectangle, state: &mut dyn Any) {
+        self.is_shown |= Keyboard::is_seen(state);
     }
 }
 
@@ -220,6 +225,12 @@ impl<Message> Widget<Message, Theme, Renderer> for Modal<'_, Message> {
             shell.request_redraw();
         }
 
+        let is_click = matches!(event, Event::Mouse(mouse::Event::ButtonPressed(_)));
+        let mut before = Count::default();
+        if self.steps && is_click {
+            self.operate(tree, layout, renderer, &mut before);
+        }
+
         let layers = self.layers.iter_mut().zip(&mut tree.children);
         for (at, ((layer, tree), layout)) in layers.zip(layout.children()).enumerate() {
             let cursor = if at == top {
@@ -236,6 +247,21 @@ impl<Message> Widget<Message, Theme, Renderer> for Modal<'_, Message> {
             layer.update(
                 tree, event, layout, cursor, renderer, clipboard, shell, viewport,
             );
+        }
+
+        // Each widget gives the keyboard away when the click is not on it. When nobody has taken it, it stays, as in
+        // Qt: a click on a text or between two buttons moves it nowhere.
+        if let Some(to) = before.focused {
+            let mut after = Count::default();
+            self.operate(tree, layout, renderer, &mut after);
+            if after.focused.is_none() {
+                let mut give = Give {
+                    to,
+                    at: 0,
+                    is_shown: before.is_shown,
+                };
+                self.operate(tree, layout, renderer, &mut give);
+            }
         }
 
         let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event else {
@@ -409,6 +435,14 @@ mod tests {
         screen.key(Named::Tab);
         screen.hold(Modifiers::default());
         assert_eq!(pressed(&mut screen), Some(Say::Below(2)));
+        // A click on nothing leaves the keyboard where it is, and its frame there. One on a button brings it along.
+        let before = screen.paint();
+        screen.click(Point::new(290.0, 190.0));
+        assert_eq!(pressed(&mut screen), Some(Say::Below(2)));
+        assert_eq!(screen.paint(), before);
+        screen.click_on("three");
+        assert_eq!(screen.state.said.pop(), Some(Say::Below(3)));
+        assert_eq!(pressed(&mut screen), Some(Say::Below(3)));
     }
 
     #[test]
@@ -492,7 +526,11 @@ mod tests {
 
     #[test]
     fn after_the_last_one_comes_the_first() {
-        let count = |all, focused| Count { all, focused };
+        let count = |all, focused| Count {
+            all,
+            focused,
+            is_shown: false,
+        };
         assert_eq!(next(&count(3, None), false), 0);
         assert_eq!(next(&count(3, None), true), 2);
         assert_eq!(next(&count(3, Some(2)), false), 0);

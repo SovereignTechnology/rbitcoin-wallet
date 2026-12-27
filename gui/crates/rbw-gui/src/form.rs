@@ -262,11 +262,16 @@ mod tests {
         screen.state = true;
         let after = screen.find("last").unwrap();
         assert!(after.y > before.y + 10.0, "{before:?} {after:?}");
-        let (name, value) = (
-            screen.find("a longer name").unwrap(),
-            screen.find(LONG).unwrap(),
-        );
-        assert!((name.center().y - value.center().y).abs() <= 1.0);
-        assert!(value.x + value.width <= 260.0);
+        // It is written in several lines, and its name stands beside the middle of them.
+        let name = screen.find("a longer name").unwrap();
+        let texts = screen.texts().into_iter();
+        let lines = texts.filter(|(text, _)| text.contains(' ') && LONG.contains(text.as_str()));
+        let lines: Vec<_> = lines.map(|(_, at)| at).collect();
+        let [first, .., last] = lines[..] else {
+            panic!("{lines:?}");
+        };
+        let middle = f32::midpoint(first.y, last.y + last.height);
+        assert!((name.center().y - middle).abs() <= 1.0);
+        assert!(lines.iter().all(|line| line.x + line.width <= 260.0));
     }
 }

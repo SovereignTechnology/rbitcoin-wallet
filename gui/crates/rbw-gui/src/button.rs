@@ -127,7 +127,9 @@ impl<Message: Clone> Button<'_, Message> {
         else {
             return false;
         };
-        let is_alone = modifiers.is_empty() && state.keyboard.is_here() && !repeat;
+        // Shift changes nothing about it, as in Qt.
+        let is_alone = (*modifiers - Modifiers::SHIFT).is_empty();
+        let is_alone = is_alone && state.keyboard.is_here() && !repeat;
         let is_letter =
             |letter| *modifiers == Modifiers::ALT && is_letter(key, *physical_key, letter);
         (is_alone && matches!(key, Key::Named(Named::Space | Named::Enter)))

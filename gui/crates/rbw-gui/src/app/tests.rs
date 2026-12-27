@@ -47,14 +47,16 @@ fn write(window: &mut Window, text: &str) {
 }
 
 fn is_there(window: &mut Window, text: &str) -> bool {
-    window.find(text).is_some()
+    window.says(text)
 }
 
 /// A click on what is written above everything else that says the same: a menu's line, a dialog's button.
 fn click_above(window: &mut Window, text: &str) {
     let places = window.texts().into_iter();
     let mut places = places.filter(|(written, _)| written == text);
-    let (_, at) = places.next_back().expect("a text");
+    let Some((_, at)) = places.next_back() else {
+        panic!("no {text:?} in {:?}", window.texts());
+    };
     window.click(at.center());
 }
 
@@ -359,7 +361,7 @@ fn a_table_is_sorted_and_its_columns_are_as_wide_as_the_user_wants() {
     window.click_on("Address");
     assert_eq!(app(&window).node.peers.order(), (Column::Address, true));
     let title = window.find("Direction").expect("a title");
-    let edge = Point::new(title.x - 5.0, title.center().y);
+    let edge = Point::new(title.x - 2.0, title.center().y);
     window.drag(&[edge, Point::new(edge.x + 40.0, edge.y)]);
     assert_eq!(app(&window).peers[2], Width::Fixed(240.0));
     // All of it is there at the next start.

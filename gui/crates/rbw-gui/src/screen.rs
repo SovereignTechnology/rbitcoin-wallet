@@ -386,6 +386,25 @@ impl<State, Message> Screen<State, Message> {
         found.map(|(_, at)| at)
     }
 
+    /// Whether this is written there, on one line or on several, one after the other.
+    pub(crate) fn says(&mut self, text: &str) -> bool {
+        let bare = |text: &str| text.split_whitespace().collect::<String>();
+        let wanted = bare(text);
+        let texts = self.texts().into_iter();
+        let texts: Vec<_> = texts.map(|(text, _)| bare(&text)).collect();
+        (0..texts.len()).any(|first| {
+            let mut rest = wanted.as_str();
+            for text in &texts[first..] {
+                match rest.strip_prefix(text.as_str()) {
+                    Some("") => return true,
+                    Some(more) => rest = more,
+                    None => return false,
+                }
+            }
+            false
+        })
+    }
+
     /// A click on this text.
     pub(crate) fn click_on(&mut self, text: &str) {
         let at = self.find(text).unwrap_or_else(|| {

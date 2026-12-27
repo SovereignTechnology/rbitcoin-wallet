@@ -1608,14 +1608,15 @@ mod tests {
             assert_eq!(screen.find("Exit"), None);
         }
         // One click is enough for the line, which hears the keyboard then.
+        let line = Point::new(200.0, 135.0);
         at_the_bar(&mut screen);
-        screen.click(Point::new(200.0, 150.0));
+        screen.click(line);
         screen.letter('a');
         assert_eq!(screen.state.typed, "a");
         // While a menu is open the first click only closes it.
         screen.click(Point::new(390.0, 290.0));
         screen.click_on("File");
-        screen.click(Point::new(200.0, 150.0));
+        screen.click(line);
         screen.letter('b');
         assert_eq!(screen.state.typed, "a");
     }

@@ -48,9 +48,21 @@ pub fn reply(status: u16, body: &str) -> Vec<u8> {
     format!("HTTP/1.1 {status} Text\r\nContent-Length: {length}\r\n\r\n{body}").into_bytes()
 }
 
+/// An address of this machine at which nobody listens: [`serve`] never does at this host.
+pub fn nobody() -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.9:0").expect("a port");
+    listener.local_addr().expect("its address")
+}
+
 /// A server that takes a connection for each answer, one after the other, and then ends with the requests it got.
 pub fn serve(answers: Vec<Vec<u8>>) -> (SocketAddr, JoinHandle<Vec<String>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    serve_at("127.0.0.1", answers)
+}
+
+/// The same at a host of its own, for a test that goes on when the server has ended: at the shared one the server of
+/// another test may get the port then.
+pub fn serve_at(host: &str, answers: Vec<Vec<u8>>) -> (SocketAddr, JoinHandle<Vec<String>>) {
+    let listener = TcpListener::bind((host, 0)).expect("a port");
     let address = listener.local_addr().expect("its address");
     let thread = thread::spawn(move || {
         let answered = answers.iter().map(|answer| {

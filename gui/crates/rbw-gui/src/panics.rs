@@ -43,7 +43,11 @@ fn line(panic: &(dyn Any + Send), place: Option<&Location<'_>>) -> String {
 /// The name of a file of the code from its package on: the folders before it are those of who built the program.
 fn short(file: &str) -> &str {
     let package = file.rfind("/src/").and_then(|src| file.get(..src));
-    let start = package.map_or(0, |package| package.rfind('/').map_or(0, |at| at + 1));
+    let start = package.map_or(0, |package| {
+        package
+            .rfind('/')
+            .map_or(usize::from(package.is_empty()), |at| at + 1)
+    });
     file.get(start..).unwrap_or(file)
 }
 

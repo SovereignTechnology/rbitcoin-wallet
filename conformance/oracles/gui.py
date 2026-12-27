@@ -208,14 +208,18 @@ class Window:
             return None
         left, top, width, tall = labels[-1]
         middle = top + tall / 2
-        beside = [(x, y) for text, x, y, w, h in texts if x >= left + width and y <= middle <= y + h]
-        if not beside:
+        beside = [(x, y, y + h, text) for text, x, y, w, h in texts if x >= left + width]
+        here = [x for x, start, end, _ in beside if start <= middle <= end]
+        if not here:
             return ""
-        column = min(x for x, _ in beside)
-        below = [y for text, x, y, w, h in texts if x == left and y > top + 2]
-        end = min(below, default=SIZE[1])
-        rows = [(y, text) for text, x, y, w, h in texts if abs(x - column) <= 1 and top - 4 <= y < end - 4]
-        return "".join(text for _, text in sorted(rows))
+        # The label is at the middle of a value of several lines, which have no space between them as two values have.
+        lines = sorted((start, end, text) for x, start, end, text in beside if abs(x - min(here)) <= 1)
+        first = last = next(at for at, (start, end, _) in enumerate(lines) if start <= middle <= end)
+        while first > 0 and lines[first][0] - lines[first - 1][1] < 1.5:
+            first -= 1
+        while last + 1 < len(lines) and lines[last + 1][0] - lines[last][1] < 1.5:
+            last += 1
+        return "".join(text for *_, text in lines[first:last + 1])
 
     def row(self, text):
         """The cells of the table's row that has this one."""
@@ -333,7 +337,9 @@ class GuiTest(ProbesTest):
             ("getblock(getblockhash(0) 1)[tx][0]", node.getblock(first, 1)["tx"][0]),
             ("getblockhash 100000", f"{far['text']} (code {far['code']})"),
             ("nosuchmethod", f"{unknown['text']} (code {unknown['code']})"),
-            ('getblockhash "1', "Parse error: unbalanced ' or \""),
+            # This one does not get as far as the console: it is a message over the window
+            # (core:src/qt/rpcconsole.cpp:1006-1016).
+            ('getblockhash "1', "Error: Invalid command line"),
         ]
         window.do("click", "Console")
         for line, answer in lines:
@@ -345,6 +351,9 @@ class GuiTest(ProbesTest):
             if not window.says(answer):
                 shown = [text for text in window.texts() if text][-30:]
                 problems.append(f"{line}: {answer[:200]!r} is not in {shown}")
+        window.do("click", "OK")
+        # The line is still there; this clears it.
+        window.do("press", "Ctrl+L")
         window.do("write", "getblockc")
         words = set(re.findall(r"^(getblockc\w*)", node.help(), re.M))
         shown = {text for text in window.texts() if text.startswith("getblockc") and text != "getblockc"}
