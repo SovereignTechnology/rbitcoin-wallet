@@ -939,13 +939,15 @@ Paths below are under `rbitcoin:crates/rbitcoin-node/src/` unless given in full.
   lines rather than fail, each logged at info. Where the `[::]` socket on a port takes IPv4 too, no IPv4 address can
   be bound at that port beside it, whichever line comes first: the IPv4 line is dropped, `No separate listener on
   <IPv4 address:P>: the one on <[::]:P> takes IPv4 connections too` (Core keeps the two apart with `IPV6_V6ONLY`,
-  `core:src/net.cpp:3415-3423`). And the `[::]` line that `-listen` wrote, not one a `-bind` asked for, is dropped when
-  it cannot be bound, `Not listening on <[::]:P>: <reason>`, as Core does not mind that failure
-  (`core:src/net.cpp:3556-3561`). Such a pair is not joined when one of the two is Tor's (`=onion`) or a `-whitebind`,
-  because the peers of the one would get what is for those of the other: the start ends with `Cannot listen on
-  <IPv4 address:P> beside <[::]:P>: the listener of rbitcoin-node on <[::]:P> takes IPv4 connections too. Give one of
-  the two a port of its own.` And where a `-bind` or a `-whitebind` asks for a `[::]` that takes IPv4 too, and nothing
-  asks for `0.0.0.0` at that port, there is a warning: `The listener on <[::]:P> takes connections to every IPv4 address
+  `core:src/net.cpp:3415-3423`). The `[::]` line then stands where the first one dropped stood, so the port of the
+  node's first listener stays the one that `v1` and `discover_from_peers` were decided for (§4.1). And the `[::]` line
+  that `-listen` wrote, not one a `-bind` asked for, is dropped when it cannot be bound, `Not listening on <[::]:P>:
+  <reason>`, as Core does not mind that failure (`core:src/net.cpp:3556-3561`). Such a pair is not joined when one of
+  the two is Tor's (`=onion`) or a `-whitebind`, because the peers of the one would get what is for those of the other:
+  the start ends with `Cannot listen on <IPv4 address:P> beside <[::]:P>: the listener of rbitcoin-node on <[::]:P>
+  takes IPv4 connections too. Give one of the two a port of its own.` And where a `-bind` or a `-whitebind` asks for a
+  `[::]` that takes IPv4 too, and nothing asks for `0.0.0.0` at that port, there is a warning: `The listener on
+  <[::]:P> takes connections to every IPv4 address
   of this machine too. That of Bitcoin Core takes IPv6 connections only.`, for a `-whitebind` with ` and gives them its
   permissions` after `too` (`11` U38). Any other failure ends the start with Core's text, `Unable to bind to %s on this
   computer. %s is probably already running.` for an address in use, else `Unable to bind to %s on this computer

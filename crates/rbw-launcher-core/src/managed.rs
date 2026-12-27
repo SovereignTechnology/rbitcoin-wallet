@@ -383,9 +383,11 @@ fn release(held: &mut Vec<Held>, address: SocketAddr) -> Vec<(SocketAddr, usize)
 /// * Core keeps `[::]` and the IPv4 addresses apart, with `IPV6_V6ONLY` (`core:src/net.cpp:3415-3423`). Where the
 ///   kernel gives a `[::]` socket IPv4 as well, the node cannot bind an IPv4 address on the same port beside it. The
 ///   line of the IPv4 address is then dropped, because the `[::]` listener takes its connections; so it is with Core's
-///   own bind on `[::]` and `0.0.0.0`. If one of the two is Tor's (`=onion`) or a `-whitebind`, the node would give the
-///   peers of one what is for those of the other, and the start fails instead. A `[::]` that somebody asked for takes
-///   more there than it says, which is a warning.
+///   own bind on `[::]` and `0.0.0.0`. The `[::]` line takes the place of the first one dropped: the node goes by the
+///   port of its first listener, and what the options gave the others was decided for that one
+///   (`Inbound::first` in `mappings.rs`). If one of the two is Tor's (`=onion`) or a `-whitebind`, the node would give
+///   the peers of one what is for those of the other, and the start fails instead. A `[::]` that somebody asked for
+///   takes more there than it says, which is a warning.
 /// * Core does not mind when its own bind on `[::]`, the one no `-bind` asked for, fails
 ///   (`core:src/net.cpp:3556-3561`). That line, which `-listen` wrote, is dropped when it cannot be bound.
 fn rehearse_binds(
@@ -401,6 +403,8 @@ fn rehearse_binds(
     // The IPv4 addresses that `[::]` takes, and the lines to drop.
     let mut taken: Vec<SocketAddr> = Vec::new();
     let mut dropped: Vec<usize> = Vec::new();
+    // The lines of `[::]` that come after one they cover, and the first such one.
+    let mut moved: Vec<(usize, usize)> = Vec::new();
     let mut notes = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         let Some(address) = listener_of(table, line) else {
@@ -432,6 +436,11 @@ fn rehearse_binds(
                         return Err(text.into_bytes());
                     }
                     hold(&mut held, any6, line).map_err(failed(any6))?;
+                    if let Some(first) = ip4.iter().map(|(_, line)| *line).min()
+                        && first < line
+                    {
+                        moved.push((line, first));
+                    }
                     for (ip4, line) in &ip4 {
                         let text = format!(
                             "No separate listener on {ip4}: the one on {any6} takes IPv4 connections too"
@@ -478,6 +487,14 @@ fn rehearse_binds(
         }
     }
     drop(held);
+    for (any6, first) in moved {
+        lines.swap(any6, first);
+        for index in &mut dropped {
+            if *index == first {
+                *index = any6;
+            }
+        }
+    }
     dropped.sort_unstable();
     for index in dropped.into_iter().rev() {
         lines.remove(index);
@@ -1193,6 +1210,24 @@ mod tests {
                 // Nobody can bind `[::]`, and here somebody asked for it.
                 None if asked.contains(&any6.as_str()) => assert!(found.is_err(), "{found:?}"),
                 None => assert_eq!((values(&lines), found), (owned(left), Ok(said))),
+            }
+        }
+        // The port of the first listener stays the first: here the node would else go by the one of `other`.
+        let other = format!("127.0.0.1:{}", free_port());
+        for (asked, left) in [
+            ([&any4, &other, &any6], [&any6, &other]),
+            ([&other, &any4, &any6], [&other, &any6]),
+            ([&any6, &other, &any4], [&any6, &other]),
+        ] {
+            let mut lines = bind(&asked.map(String::as_str));
+            let found = rehearse(&mut lines);
+            match dual {
+                Some(true) => assert_eq!(
+                    (values(&lines), found),
+                    (left.map(String::clone).to_vec(), Ok(vec![covered(&any4)]))
+                ),
+                Some(false) => assert_eq!(found, Ok(Vec::new())),
+                None => assert!(found.is_err(), "{found:?}"),
             }
         }
         let clash = Err(format!(

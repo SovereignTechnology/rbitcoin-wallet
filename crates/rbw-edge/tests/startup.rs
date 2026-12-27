@@ -7,6 +7,7 @@
 
 mod common;
 
+use std::io::ErrorKind;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::os::fd::AsFd;
 use std::time::{Duration, Instant};
@@ -154,12 +155,14 @@ fn nobody_else_binds_the_port_of_the_edge() {
     drop(held);
     // A process that another test starts just now has a copy of every descriptor until it runs its program.
     let deadline = Instant::now() + PATIENCE;
-    while let Ok(after) = TcpStream::connect(addr) {
-        assert!(
-            Instant::now() < deadline,
-            "{addr} still listened on: {after:?}"
-        );
-        std::thread::sleep(Duration::from_millis(5));
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        assert!(!left.is_zero(), "{addr} still listened on");
+        match TcpStream::connect_timeout(&addr, left) {
+            // A full queue of connections that nobody takes is a listener too.
+            Err(error) if error.kind() != ErrorKind::TimedOut => break,
+            _ => std::thread::sleep(Duration::from_millis(5)),
+        }
     }
 }
 
