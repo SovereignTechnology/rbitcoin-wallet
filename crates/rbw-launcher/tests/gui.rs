@@ -17,7 +17,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use rbw_http::{ReplyParser, ReplyProgress};
-use rbw_ipc::gui::{GuiHearer, GuiNotice, GuiPlace, GuiRequest, say};
+use rbw_ipc::gui::{Found, GuiChoice, GuiHearer, GuiNotice, GuiPlace, GuiRequest, say};
 use rbw_ipc::{BUILD_IDENTITY, Chain, Hello, MAX_FRAME_LEN, RecvError, Role, Secret};
 use rbw_json::Value;
 use rbw_testkit::{
@@ -88,9 +88,15 @@ impl Sandbox {
     /// The launcher, not started: this sandbox's data directory and programs, regtest, no wallets and nothing that
     /// listens on a port of its own.
     fn command(&self, more: &[&str]) -> Command {
+        let mut command = self.homeless(more);
+        command.arg(format!("-datadir={}", self.data().display()));
+        command
+    }
+
+    /// The same without `-datadir`.
+    fn homeless(&self, more: &[&str]) -> Command {
         let mut command = Command::new(LAUNCHER);
         command
-            .arg(format!("-datadir={}", self.data().display()))
             .args(["-regtest", "-listen=0", "-disablewallet"])
             .arg(format!(
                 "-rbwnodebin={}",
@@ -120,12 +126,19 @@ impl Sandbox {
     }
 
     fn start_with(&self, more: &[&str], hello: &Hello) -> Interface {
+        self.speak(self.command(more), hello)
+    }
+
+    /// Starts the launcher without a data directory.
+    fn start_homeless(&self, more: &[&str]) -> Interface {
+        self.speak(self.homeless(more), &Hello::new(Role::Gui, BUILD_IDENTITY))
+    }
+
+    fn speak(&self, mut command: Command, hello: &Hello) -> Interface {
         let (ours, theirs) = UnixStream::pair().unwrap();
         say(&ours, &GuiRequest::Hello(hello.clone())).unwrap();
-        let mut args = vec!["-rbwcontrolfd=0"];
-        args.extend(more);
-        let child = self
-            .command(&args)
+        let child = command
+            .arg("-rbwcontrolfd=0")
             .stdin(Stdio::from(OwnedFd::from(theirs)))
             .spawn()
             .unwrap();
@@ -184,6 +197,49 @@ impl Interface {
         let hello = self.hear();
         let own = Hello::new(Role::Launcher, BUILD_IDENTITY);
         assert_eq!(hello, GuiNotice::Hello(own));
+    }
+
+    /// The launcher's hello and its question where the data is.
+    #[track_caller]
+    fn asked(&mut self) -> GuiChoice {
+        self.greeted();
+        match self.hear() {
+            GuiNotice::Choose(choice) => choice,
+            other => panic!("{other:?}\n{}", self.report()),
+        }
+    }
+
+    /// The answer to that: whether the start goes on, or why the directory cannot be made.
+    #[track_caller]
+    fn begin(&mut self, datadir: Option<&Path>, prune: Option<bool>) -> Option<String> {
+        let datadir = datadir.map(Path::to_path_buf);
+        self.ask(&GuiRequest::Begin { datadir, prune });
+        match self.hear() {
+            GuiNotice::Begun { error } => error,
+            other => panic!("{other:?}\n{}", self.report()),
+        }
+    }
+
+    /// Both, where the command line has the data directory.
+    #[track_caller]
+    fn begun(&mut self) {
+        let choice = self.asked();
+        assert_eq!(choice.datadir, None);
+        assert_eq!(self.begin(None, None), None);
+    }
+
+    #[track_caller]
+    fn look(&mut self, id: u32, path: &Path) -> (Found, u64) {
+        let path = path.to_path_buf();
+        self.ask(&GuiRequest::Look { id, path });
+        match self.hear() {
+            GuiNotice::Looked {
+                id: of,
+                found,
+                free,
+            } if of == id => (found, free),
+            other => panic!("{other:?}\n{}", self.report()),
+        }
     }
 
     /// Everything up to the end of the channel.
@@ -324,7 +380,7 @@ struct Opening {
 
 #[track_caller]
 fn opening(interface: &mut Interface) -> Opening {
-    interface.greeted();
+    interface.begun();
     let (place, overridden, settings) = facts(interface);
     let GuiNotice::Node { version, health } = interface.hear() else {
         panic!("no node\n{}", interface.report());
@@ -464,7 +520,7 @@ fn an_interface_that_goes_early_or_speaks_nonsense_ends_the_start() {
     for nonsense in [false, true] {
         let sandbox = Sandbox::new(if nonsense { "nonsense" } else { "early" });
         let mut gui = sandbox.start(&[]);
-        gui.greeted();
+        gui.begun();
         facts(&mut gui);
         if nonsense {
             let mut stream = gui.hearer.as_ref().unwrap().stream();
@@ -591,6 +647,95 @@ fn settings_are_changed_through_the_channel() {
     assert!(!log.contains("190819"), "a value is in the log\n{log}");
 }
 
+/// GU-202: without `-datadir` the interface chooses the data directory, with everything that it needs for that from the
+/// launcher; what cannot be made is said, and the start waits for another one. What it chooses about pruning is in
+/// `settings.json` before the node starts, in Bitcoin-Qt's shape.
+#[test]
+fn the_interface_chooses_where_the_data_is() {
+    let sandbox = Sandbox::new("choose");
+    let home = sandbox.tmp.join("home");
+    let default = home.join(".local/share/rbitcoin-wallet");
+    let mut gui = sandbox.start_homeless(&["-choosedatadir"]);
+    assert_eq!(
+        gui.asked(),
+        GuiChoice {
+            chain: Chain::Regtest,
+            datadir: Some(default.clone()),
+            asked: true,
+            prune: None,
+            sizes: None,
+        }
+    );
+    let file = sandbox.tmp.join("err");
+    let (found, free) = gui.look(1, &default);
+    assert!(found == Found::Nothing && free > 0, "{found:?} {free}");
+    // Other programs write to this disk between two looks.
+    let (found, now) = gui.look(2, &home);
+    assert_eq!(found, Found::Directory);
+    assert!(now.abs_diff(free) < 1 << 30, "{free} {now}");
+    assert_eq!(gui.look(3, &file).0, Found::NoDirectory);
+    for (id, path) in [
+        (4, file.join("in-it")),
+        (5, "no-such/place".into()),
+        (6, "".into()),
+    ] {
+        assert_eq!(gui.look(id, &path), (Found::Unusable, 0), "{path:?}");
+    }
+    let error = gui.begin(Some(&file.join("in-it")), None);
+    assert!(error.is_some_and(|error| !error.is_empty()));
+    assert!(!default.exists(), "a look makes nothing");
+
+    let chosen = sandbox.tmp.join("chosen/one");
+    gui.net = chosen.join("regtest");
+    assert_eq!(gui.begin(Some(&chosen), Some(true)), None);
+    assert!(chosen.join("wallets").is_dir());
+    let (place, overridden, settings) = facts(&mut gui);
+    assert_eq!(place.datadir, chosen);
+    assert_eq!(overridden, [], "the interface is not the command line");
+    assert_eq!(settings, [("prune".to_owned(), text("1907"))]);
+    gui.hearer = None;
+    assert_eq!(gui.ended().0, Some(0));
+    assert!(gui.log().contains("has changed the setting prune\n"));
+    assert!(!default.exists());
+}
+
+/// The default is the default even when it is chosen: its `bitcoin.conf` may name another one, as for bitcoind
+/// (`core:src/qt/intro.cpp:184-189`).
+#[test]
+fn a_datadir_line_in_the_defaults_configuration_counts() {
+    let sandbox = Sandbox::new("conf-datadir");
+    let default = sandbox.tmp.join("home/.local/share/rbitcoin-wallet");
+    fs::create_dir_all(&default).unwrap();
+    let conf = format!("datadir={}\n", sandbox.data().display());
+    fs::write(default.join("bitcoin.conf"), conf).unwrap();
+    let mut gui = sandbox.start_homeless(&["-prune=0"]);
+    let choice = gui.asked();
+    assert_eq!((choice.asked, choice.prune), (false, Some(false)));
+    assert_eq!(gui.begin(Some(&default), None), None);
+    assert!(!default.join("wallets").exists(), "it was there before");
+    assert_eq!(facts(&mut gui).0.datadir, sandbox.data());
+    gui.hearer = None;
+    assert_eq!(gui.ended().0, Some(0));
+}
+
+/// Who does not choose does not start anything (`core:src/qt/intro.cpp:160-163`).
+#[test]
+fn leaving_before_the_choice_leaves_nothing() {
+    let sandbox = Sandbox::new("leave");
+    for says_so in [true, false] {
+        let mut gui = sandbox.start_homeless(&[]);
+        gui.asked();
+        if says_so {
+            gui.ask(&GuiRequest::Stop);
+            assert_eq!(gui.rest(), []);
+        } else {
+            gui.hearer = None;
+        }
+        assert_eq!(gui.ended(), (Some(0), String::new()));
+        assert!(!sandbox.tmp.join("home/.local").exists());
+    }
+}
+
 /// A start that fails says so in the window too, with the text that is on standard error.
 #[test]
 fn a_failed_start_tells_the_interface_why() {
@@ -605,7 +750,11 @@ fn a_failed_start_tells_the_interface_why() {
     ] {
         let sandbox = Sandbox::new(name);
         let mut gui = sandbox.start(&[argument]);
-        gui.greeted();
+        if name == "parse" {
+            gui.greeted();
+        } else {
+            gui.begun();
+        }
         let heard = gui.rest();
         let errors: Vec<&String> = heard
             .iter()
@@ -632,7 +781,7 @@ fn an_unreadable_settings_file_is_the_users_to_reset() {
         let sandbox = Sandbox::new(if reset { "reset" } else { "abort" });
         fs::write(sandbox.settings(), "{ not json").unwrap();
         let mut gui = sandbox.start(&[]);
-        gui.greeted();
+        gui.begun();
         let GuiNotice::SettingsError {
             asks: true,
             text,

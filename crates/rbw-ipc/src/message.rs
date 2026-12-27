@@ -23,14 +23,15 @@ use crate::wire::{self, Fields, Obj, display_value, path_value};
 /// The version of this protocol: the frame, the set of messages and their fields. A change to any of
 /// them raises it. [`Message::Hello`] is the exception: its encoding never changes, so that two builds
 /// can always tell each other apart.
-/// The protocol version. 15 since the launcher speaks with the graphical interface that started it (`gui.rs`) and tells
-/// the edge what that calls with ([`EdgeConfig::gui`]); 14 since the edge is told what to ask of the node when it
+/// The protocol version. 16 since the graphical interface has the last word on where the data is before a start goes on
+/// (`gui.rs`, [`GuiNotice::Choose`](crate::gui::GuiNotice::Choose)); 15 since the launcher speaks with it and tells the
+/// edge what that calls with ([`EdgeConfig::gui`]); 14 since the edge is told what to ask of the node when it
 /// starts to serve ([`EdgeConfig::mock_time`], [`EdgeConfig::add_nodes`]); 13 since a logging category can be on at
 /// [`LogLevel::Info`] ([`EdgeConfig::log`]); 12 was when the launcher began to bind the RPC listeners and hand them to
 /// the edge (`listener`, and [`EdgeConfig::binds`] as the addresses bound); 11 when it began to open the paths of
-/// `backupwallet`, `exportwatchonlywallet` and `restorewallet` for the wallet process. A peer that speaks 14 is
+/// `backupwallet`, `exportwatchonlywallet` and `restorewallet` for the wallet process. A peer that speaks 15 is
 /// refused as every other mismatch is.
-pub const PROTOCOL_VERSION: u32 = 15;
+pub const PROTOCOL_VERSION: u32 = 16;
 
 /// Which program a process is (`docs/m0-plan.md` section 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

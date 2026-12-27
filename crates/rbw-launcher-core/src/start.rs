@@ -32,10 +32,11 @@
 //!     pid file is removed, `Shutdown done`; the locks go with the process.
 //!
 //! Where a graphical interface has started the launcher (LA-180; the module `gui`), its control channel is opened between
-//! steps 1 and 2, and the start is Bitcoin-Qt's where that differs from bitcoind's: a `settings.json` that cannot be read
-//! is a question (`core:src/qt/bitcoin.cpp:588`), `-resetguisettings` empties it at step 8 (`:652`), at step 9 `-server`
-//! keeps its default and `-printtoconsole` is off (`:311`), and `-daemon`, which Bitcoin-Qt does not look at, does
-//! nothing.
+//! steps 1 and 2, and the start is Bitcoin-Qt's where that differs from bitcoind's: between steps 2 and 3 its user may
+//! choose the data directory (`core:src/qt/bitcoin.cpp:580`), a `settings.json` that cannot be read is a question
+//! (`:588`), `-resetguisettings` empties it at step 8 (`:652`) and what the user has chosen about pruning goes into it
+//! (`:658`), at step 9 `-server` keeps its default and `-printtoconsole` is off (`:311`), and `-daemon`, which
+//! Bitcoin-Qt does not look at, does nothing.
 //!
 //! Signals (`core:src/init.cpp:931-940`, LA-006) are taken from step 10 on, where Core registers its
 //! handlers: before the pid file exists, so that a SIGTERM never leaves one behind.
@@ -51,10 +52,11 @@ use rbw_args::{
     help_requested, init_config_dirs, init_settings,
 };
 use rbw_coreutil::{format_paragraph, try_parse_hex};
-use rbw_ipc::gui::{GuiNotice, GuiPlace};
+use rbw_ipc::gui::{GuiChoice, GuiNotice, GuiPlace};
 use rustix::fs::Mode;
 
 use crate::daemon::{Token, background_arg0, enter_background, run_in_background};
+use crate::disk_space;
 use crate::disposition::{Finding, Verdict, defaults_not_applied, evaluate_with};
 use crate::edge_config::ipc_chain;
 use crate::files::{DirLock, LockError, PidFile, lock_directory};
@@ -600,6 +602,8 @@ impl<H: Hooks> Launcher<'_, H> {
             );
         }
 
+        let prune = self.choose_datadir(default_datadir.as_deref())?;
+
         // Step 3 (core:src/bitcoind.cpp:124, core:src/common/init.cpp:20-99).
         let mut chain = ChainType::Main;
         let dirs = init_config_dirs(&mut self.args, |args, selected| {
@@ -675,6 +679,21 @@ impl<H: Hooks> Launcher<'_, H> {
         // Step 8 (core:src/common/init.cpp:101-114): what was read without the lock is read again.
         self.logger.truncate_buffer(before_settings);
         self.settings()?;
+        // core:src/qt/bitcoin.cpp:656-659.
+        if let Some(prune) = prune {
+            let client = self.hooks.client_name();
+            let outcome = gui::set_prune(&mut self.args, chain, client, prune);
+            self.drain_args_log();
+            match outcome {
+                Ok(true) => self.log(
+                    Level::Info,
+                    here!(),
+                    b"The graphical interface has changed the setting prune",
+                ),
+                Ok(false) => {}
+                Err(text) => return self.init_error(here!(), &text),
+            }
+        }
 
         let place = Place {
             argv,
@@ -689,6 +708,38 @@ impl<H: Hooks> Launcher<'_, H> {
         // core:src/bitcoind.cpp:286-290: whether the start failed or not.
         self.interrupt();
         outcome
+    }
+
+    /// Between steps 2 and 3, for the graphical interface alone: its user may choose the data directory, and whether to
+    /// prune, which is what this gives (`core:src/qt/bitcoin.cpp:576-580`, `core:src/qt/intro.cpp:125-190`). The
+    /// configuration is in that directory and not read yet, so this goes by the command line.
+    fn choose_datadir(&mut self, default: Option<&Path>) -> Result<Option<bool>, Exit> {
+        let Some(gui) = &mut self.gui else {
+            return Ok(None);
+        };
+        // What is wrong with an option is said at step 3 or later, where it is without an interface.
+        let args = &self.args;
+        let chain = args.get_chain_type().unwrap_or(ChainType::Main);
+        let is_on = |name| args.get_bool_arg_or(name, false).unwrap_or_default();
+        let given = args.get_arg_or("-datadir", "").unwrap_or_default();
+        let prune = args.get_int_arg("-prune").unwrap_or_default();
+        let choice = GuiChoice {
+            chain: ipc_chain(chain),
+            datadir: default.filter(|_| given.is_empty()).map(gui::absolute),
+            asked: is_on("-choosedatadir") || is_on("-resetguisettings"),
+            prune: prune.map(|prune| prune >= 1),
+            sizes: (chain == ChainType::Main).then(disk_space::main_chain),
+        };
+        let Some((datadir, prune)) = gui.ask_datadir(choice) else {
+            return Err(Exit(0));
+        };
+        // Only another one than the default, so that `-datadir` in the default's bitcoin.conf counts
+        // (core:src/qt/intro.cpp:184-189).
+        if let Some(datadir) = datadir.filter(|datadir| Some(datadir.as_path()) != default) {
+            let datadir = datadir.into_os_string().into_encoded_bytes();
+            self.args.force_set_arg("-datadir", datadir);
+        }
+        Ok(prune)
     }
 
     /// Step 8: `settings.json`, and what the graphical interface has to do with it.

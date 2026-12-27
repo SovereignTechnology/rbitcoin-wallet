@@ -13,28 +13,30 @@
 //!
 //! * every init error and every init warning goes to the interface too, as it stands on standard error;
 //! * what the interface asks for is read in each turn of the launcher's loops ([`StartContext::hear_gui`]), a few
-//!   requests at a time; nothing waits for the interface but the one question of the start, what to do with a
-//!   `settings.json` that cannot be read;
+//!   requests at a time; nothing waits for the interface but the two questions of the start: where the data is, and
+//!   what to do with a `settings.json` that cannot be read;
 //! * the end of the channel, a request that is none and an interface that does not read what it is told all ask for the
 //!   shutdown that SIGTERM asks for. An interface that is gone, however it went, leaves no node behind.
 //!
 //! What the interface may change is `settings.json`, and in it what Bitcoin-Qt writes there ([`KEYS`]), in Bitcoin-Qt's
 //! shapes. A value that the next start would refuse is refused here (LA-183).
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rbw_args::{
     ArgsError, ArgsManager, ChainType, SettingsAction, SettingsFileError, SettingsValue,
+    setting_to_int,
 };
-use rbw_ipc::gui::{GuiHearer, GuiNotice, GuiPlace, GuiRequest, SayError, say};
+use rbw_ipc::gui::{Found, GuiChoice, GuiHearer, GuiNotice, GuiPlace, GuiRequest, SayError, say};
 use rbw_ipc::{BUILD_IDENTITY, CHILD_FRAME_LIMIT, Hello, RecvError, Role, Secret};
 use rustix::event::{PollFd, PollFlags};
 use rustix::net::{AddressFamily, SocketType, sockopt};
 use rustix::stdio::dup2_stdin;
 
+use crate::disk_space;
 use crate::disposition::{Verdict, evaluate_option};
 use crate::files::sys_error_string;
 use crate::log::Level;
@@ -209,6 +211,38 @@ impl GuiChannel {
         Heard::End(why)
     }
 
+    /// Asks where the data is to be, and answers what the interface wants to know about a path until it says so
+    /// (`core:src/qt/intro.cpp:125-190`): the data directory, which is there then, and whether to prune. `None` when
+    /// the user does not want to go on, or the interface has gone.
+    pub(crate) fn ask_datadir(
+        &mut self,
+        choice: GuiChoice,
+    ) -> Option<(Option<PathBuf>, Option<bool>)> {
+        self.say(&GuiNotice::Choose(choice));
+        while self.broken.is_none() {
+            match self.hearer.hear(None) {
+                Ok(GuiRequest::Look { id, path }) => {
+                    let (found, free) = look(&path);
+                    self.say(&GuiNotice::Looked { id, found, free });
+                }
+                Ok(GuiRequest::Begin { datadir, prune }) => {
+                    let made = datadir.as_deref().map_or(Ok(()), make);
+                    let error = made.as_ref().err().map(sys_error_string);
+                    self.say(&GuiNotice::Begun { error });
+                    if made.is_ok() {
+                        return Some((datadir, prune));
+                    }
+                }
+                Ok(GuiRequest::Stop) => return None,
+                Ok(_) => self.broken = Some("it did not answer what it was asked".to_owned()),
+                Err(error) => {
+                    self.end(&error);
+                }
+            }
+        }
+        None
+    }
+
     /// Asks what to do with a `settings.json` that cannot be read, and waits for the answer for as long as the user
     /// takes: whether the start goes on without what the file held (`core:src/qt/bitcoin.cpp:154-171`). An interface
     /// that goes meanwhile has said no.
@@ -234,6 +268,35 @@ impl GuiChannel {
     pub(crate) fn wake(&self) -> PollFd<'_> {
         PollFd::new(self.hearer.stream(), PollFlags::IN)
     }
+}
+
+/// What is at `path`, and what is free there or where it would be (`core:src/qt/freespacechecker.cpp:16-60`).
+fn look(path: &Path) -> (Found, u64) {
+    // The nearest directory above that is there, for one that is not has no file system.
+    let mut near = path;
+    while let (Ok(false), Some(above)) = (near.try_exists(), near.parent()) {
+        near = above;
+    }
+    let Some(free) = disk_space::free(near) else {
+        return (Found::Unusable, 0);
+    };
+    let found = match fs::metadata(path) {
+        Ok(meta) if meta.is_dir() => Found::Directory,
+        Ok(_) => Found::NoDirectory,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Found::Nothing,
+        Err(_) => Found::Unusable,
+    };
+    (found, free)
+}
+
+/// Makes the data directory if it is not there, and the one for wallets in a new one
+/// (`core:src/qt/intro.cpp:168-173`).
+fn make(datadir: &Path) -> io::Result<()> {
+    if fs::metadata(datadir).is_ok_and(|meta| meta.is_dir()) {
+        return Ok(());
+    }
+    fs::create_dir_all(datadir)?;
+    fs::create_dir_all(datadir.join("wallets"))
 }
 
 fn lossy(text: &[u8]) -> String {
@@ -376,6 +439,40 @@ fn set(
     Err(failure)
 }
 
+/// The size that Bitcoin-Qt prunes to when its user names none, 2 GB, in MiB (`core:src/qt/optionsmodel.h:26-35`). The
+/// node knows no size (`spec/07-launcher.md` LA-055), and Bitcoin-Qt reads this file too.
+const PRUNE_TARGET: &str = "1907";
+
+/// What the user has chosen about old block data before the start, in place of what the settings say
+/// (`SetPruneTargetGB`, `core:src/qt/optionsmodel.cpp:350-374`). Whether anything was written.
+pub(crate) fn set_prune(
+    args: &mut ArgsManager,
+    chain: ChainType,
+    client_name: &str,
+    prune: bool,
+) -> Result<bool, Vec<u8>> {
+    let failed = |error: ArgsError| error.as_bytes().to_vec();
+    let before = args.get_persistent_setting("prune");
+    // `PruneEnabled`: 1 is pruning by hand, which the user has not chosen in a window.
+    let before = setting_to_int::<i64>(&before).map_err(failed)?;
+    let before = before.filter(|target| *target > 1);
+    if before.is_some() == prune {
+        return Ok(false);
+    }
+    let value = if prune { PRUNE_TARGET } else { "0" };
+    if !args.settings_enabled().map_err(failed)? {
+        // For this start, as there is no other place for it.
+        args.force_set_arg("-prune", value);
+        return Ok(false);
+    }
+    set(args, chain, client_name, "prune", SettingsValue::str(value))?;
+    if let Some(before) = before {
+        let before = SettingsValue::str(before.to_string());
+        set(args, chain, client_name, "prune-prev", before)?;
+    }
+    Ok(true)
+}
+
 /// `resetSettings` (`core:src/node/interfaces.cpp:196-203`): what `settings.json` holds goes to `settings.json.bak`,
 /// and the file begins anew (LA-185). Without the copy nothing is cleared; Core goes on.
 pub(crate) fn reset(
@@ -516,7 +613,10 @@ impl StartContext<'_> {
                 }
                 (id, outcome)
             }
-            GuiRequest::Hello(_) | GuiRequest::SettingsAnswer { .. } => {
+            GuiRequest::Hello(_)
+            | GuiRequest::Look { .. }
+            | GuiRequest::Begin { .. }
+            | GuiRequest::SettingsAnswer { .. } => {
                 gui.broken = Some("it answers what it was not asked".to_owned());
                 return;
             }
@@ -663,6 +763,50 @@ mod tests {
             assert_eq!(refusal(name, &text(value)), None, "{name}={value}");
         }
         assert_eq!(refusal("natpmp", &SettingsValue::bool(true)), None);
+    }
+
+    /// `SetPruneTargetGB` (`core:src/qt/optionsmodel.cpp:350-374`): only a change is written, with what was there kept.
+    #[test]
+    fn what_was_chosen_about_pruning_is_a_setting_when_it_is_another() {
+        let folder = std::env::temp_dir().join(format!("rbw-prune-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let settings = format!("-settings={}", folder.join("settings.json").display());
+        let choose = |line: &[&str], stored: Option<&str>, prune| {
+            let mut args = ArgsManager::new();
+            args.set_default_data_dir(&folder);
+            register_options(&mut args).unwrap();
+            args.parse_parameters(&argv(&[&["l"], line].concat()))
+                .unwrap();
+            if let Some(stored) = stored {
+                args.settings_mut()
+                    .rw_settings
+                    .insert(b"prune".to_vec(), SettingsValue::str(stored));
+            }
+            let written = set_prune(&mut args, ChainType::Regtest, "l", prune).unwrap();
+            let kept = |name| args.get_persistent_setting(name);
+            let text = |value: SettingsValue| value.get_str().ok().map(str::to_owned);
+            let now = args.get_int_arg("-prune").unwrap();
+            (written, now, text(kept("prune-prev")))
+        };
+        let own = settings.as_str();
+        let some = |text: &str| Some(text.to_owned());
+        assert_eq!(choose(&[own], None, false), (false, None, None));
+        assert_eq!(choose(&[own], None, true), (true, Some(1907), None));
+        assert_eq!(choose(&[own], Some("0"), false), (false, Some(0), None));
+        assert_eq!(
+            choose(&[own], Some("5000"), true),
+            (false, Some(5000), None)
+        );
+        assert_eq!(
+            choose(&[own], Some("5000"), false),
+            (true, Some(0), some("5000"))
+        );
+        // There is no file: it counts for this start.
+        assert_eq!(
+            choose(&["-nosettings"], None, true),
+            (false, Some(1907), None)
+        );
+        fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

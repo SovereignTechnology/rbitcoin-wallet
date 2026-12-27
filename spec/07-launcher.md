@@ -1370,15 +1370,26 @@ non-default datadir.
     gives the option (another value, `bitcoin.conf`, `settings.json`), MUST fail with an init error. Frames are those
     of `06` SE-017, with its limit of 256 KiB for what the launcher reads. The GUI says its `hello` first, the launcher
     answers with its own, and the two MUST be of one build (`06` SE-018).
-  - *What the GUI says:* `setting_set` (a number, a name and a value, where null takes the setting away),
-    `settings_reset` (a number), `settings_answer` (to `settings_error`) and `stop`.
-  - *What the launcher says,* in the order of a start: `place` (chain, data directories, the paths of `bitcoin.conf`,
-    of the two logs and of the node's conf file, the launcher's version), `overridden` (LA-182) and `settings` (what the
-    shared options are without the command line), once the data directory is locked and the settings are read; `node`
-    (the node's version and its health address, LA-064) once it answers `/healthz`; `endpoint` (`01` TR-029) once the
-    edge accepts; `stopping` when the shutdown begins (LA-010); and at any time `message`, an init error or a warning as
-    it stands on standard error (LA-008), and `applied`, the answer to a change by its number, with the reason of a
-    refusal, and with the new `settings` before it when there was a change.
+  - *What the GUI says:* `look` (a number and a path) and `begin` (a data directory and whether to prune, each or null)
+    before the start goes on, then `setting_set` (a number, a name and a value, where null takes the setting away),
+    `settings_reset` (a number) and `settings_answer` (to `settings_error`), and `stop` at any time.
+  - *Where the data is* (`08` GU-202): once the command line is parsed, and before anything is read or written, the
+    launcher MUST say `choose` (the chain that the command line names; the default data directory, or null with a
+    `-datadir`; whether `-choosedatadir` or `-resetguisettings` asks for the choice; what `-prune` says; the sizes of
+    LA-056 in bytes, on the main chain) and wait for `begin`. It answers each `look` with `looked` (what is at the path,
+    as Bitcoin-Qt's `FreespaceChecker` tells it, and the free bytes there), and makes nothing for it. For `begin` it
+    makes the directory if it is not there, with `wallets/` in a new one (`core:src/qt/intro.cpp:168-173`), and answers
+    `begun`, with a reason when that fails, and then waits for another `begin`. A directory that is not the default
+    counts as `-datadir` (`:184-189`). The choice about pruning goes into `settings.json` once that is read, when it
+    says something else than what is set (`core:src/qt/optionsmodel.cpp:350-374`), as `1907`, Bitcoin-Qt's 2 GB, for the
+    node knows no size (LA-055). A `stop` and the end of the channel end the launcher here with status 0.
+  - *What the launcher says,* in the order of a start: `choose` and `begun`; `place` (chain, data directories, the paths
+    of `bitcoin.conf`, of the two logs and of the node's conf file, the launcher's version), `overridden` (LA-182) and
+    `settings` (what the shared options are without the command line), once the data directory is locked and the
+    settings are read; `node` (the node's version and its health address, LA-064) once it answers `/healthz`; `endpoint`
+    (`01` TR-029) once the edge accepts; `stopping` when the shutdown begins (LA-010); and at any time `message`, an
+    init error or a warning as it stands on standard error (LA-008), and `applied`, the answer to a change by its
+    number, with the reason of a refusal, and with the new `settings` before it when there was a change.
   - *What may be changed:* the eleven options of §10.1 and their three `-prev` forms. The launcher MUST check the
     shape of the value (LA-181) and refuse what the next start would refuse (LA-183), with the text that start would
     end with. It MUST write per LA-024, at once, and a change that cannot be written MUST not hold in memory either.

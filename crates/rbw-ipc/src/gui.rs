@@ -37,6 +37,20 @@ use crate::{DecodeError, EncodeError, Problem, RecvError};
 pub enum GuiRequest {
     /// The first message.
     Hello(Hello),
+    /// Say what is at this path and how much room there is ([`GuiNotice::Looked`]). Only before [`Self::Begin`].
+    Look {
+        /// Comes back with the answer.
+        id: u32,
+        /// As the user has written it.
+        path: PathBuf,
+    },
+    /// Go on with the start: the answer to [`GuiNotice::Choose`]. [`GuiNotice::Begun`] answers it.
+    Begin {
+        /// The data directory, which is made if it is not there. None: as the command line has it.
+        datadir: Option<PathBuf>,
+        /// Whether old block data is to be deleted. None: as the command line or the settings have it.
+        prune: Option<bool>,
+    },
     /// Change one setting in `settings.json` (LA-180). [`GuiNotice::Applied`] answers it.
     SettingSet {
         /// Comes back with the answer.
@@ -66,6 +80,22 @@ pub enum GuiRequest {
 pub enum GuiNotice {
     /// The answer to the interface's hello.
     Hello(Hello),
+    /// The command line is read and nothing else yet. The start waits for [`GuiRequest::Begin`].
+    Choose(GuiChoice),
+    /// The answer to [`GuiRequest::Look`].
+    Looked {
+        /// The request's.
+        id: u32,
+        /// What is there.
+        found: Found,
+        /// How many bytes are free for this user on the file system that it is on or would be on.
+        free: u64,
+    },
+    /// The answer to [`GuiRequest::Begin`].
+    Begun {
+        /// Why the directory cannot be made. The start waits for another one.
+        error: Option<String>,
+    },
     /// A text for the user, as it goes to the launcher's standard error: Core's `InitError` or `InitWarning`.
     Message {
         /// An error, after which the launcher ends, or a warning.
@@ -123,6 +153,65 @@ pub enum GuiNotice {
     Stopping,
 }
 
+/// What the graphical interface needs to know to ask its user where the data is to be (`spec/08-gui.md` GU-202).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GuiChoice {
+    /// The chain that the command line names. The configuration can name another one, and is not read yet.
+    pub chain: Chain,
+    /// The default data directory. None when the command line has `-datadir`: then there is nothing to choose.
+    pub datadir: Option<PathBuf>,
+    /// The user wants to be asked: `-choosedatadir` or `-resetguisettings`.
+    pub asked: bool,
+    /// What `-prune` on the command line says.
+    pub prune: Option<bool>,
+    /// What the node's files will take, for a chain of which that is known.
+    pub sizes: Option<GuiSizes>,
+}
+
+/// What the node's files take, in bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GuiSizes {
+    /// All of them.
+    pub whole: u64,
+    /// What is left of them with `-prune`.
+    pub pruned: u64,
+}
+
+/// What is at a path (`core:src/qt/freespacechecker.cpp:16-60`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Found {
+    /// Nothing: a directory can be made there.
+    Nothing,
+    /// A directory.
+    Directory,
+    /// Something else.
+    NoDirectory,
+    /// It cannot be said, or no directory can be made there.
+    Unusable,
+}
+
+impl Found {
+    const ALL: [Self; 4] = [
+        Self::Nothing,
+        Self::Directory,
+        Self::NoDirectory,
+        Self::Unusable,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Nothing => "nothing",
+            Self::Directory => "directory",
+            Self::NoDirectory => "no_directory",
+            Self::Unusable => "unusable",
+        }
+    }
+
+    fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|found| found.name() == name)
+    }
+}
+
 /// The files and directories the graphical interface names or opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GuiPlace {
@@ -178,6 +267,37 @@ fn read_pair<T>(
     Ok(pair)
 }
 
+fn opt_text(text: Option<&String>) -> Value {
+    text.map_or(Value::NULL, |text| Value::str(text.as_str()))
+}
+
+fn opt_flag(flag: Option<bool>) -> Value {
+    flag.map_or(Value::NULL, Value::bool)
+}
+
+fn read_flag(value: &Value, field: &'static str) -> Result<bool, DecodeError> {
+    value
+        .get_bool()
+        .map_err(|_| DecodeError::field(field, Problem::WrongType))
+}
+
+fn sizes_value(sizes: GuiSizes) -> Value {
+    Obj::new()
+        .uint("whole", sizes.whole)
+        .uint("pruned", sizes.pruned)
+        .done()
+}
+
+fn read_sizes(value: &Value, field: &'static str) -> Result<GuiSizes, DecodeError> {
+    let mut f = Fields::new(value, field)?;
+    let sizes = GuiSizes {
+        whole: f.uint("whole")?,
+        pruned: f.uint("pruned")?,
+    };
+    f.finish()?;
+    Ok(sizes)
+}
+
 fn opt_path(path: Option<&PathBuf>) -> Value {
     path.map_or(Value::NULL, |path| path_value(path))
 }
@@ -226,6 +346,14 @@ impl Payload for GuiRequest {
         let obj = Obj::new();
         match self {
             Self::Hello(hello) => hello_fields(obj.text("type", "hello"), hello),
+            Self::Look { id, path } => obj
+                .text("type", "look")
+                .uint("id", *id)
+                .put("path", path_value(path)),
+            Self::Begin { datadir, prune } => obj
+                .text("type", "begin")
+                .put("datadir", opt_path(datadir.as_ref()))
+                .put("prune", opt_flag(*prune)),
             Self::SettingSet { id, name, value } => obj
                 .text("type", "setting_set")
                 .uint("id", *id)
@@ -245,6 +373,14 @@ impl Payload for GuiRequest {
         read_payload(payload, |tag, f| {
             Ok(match tag {
                 "hello" => Self::Hello(read_hello(f)?),
+                "look" => Self::Look {
+                    id: f.uint("id")?,
+                    path: f.path("path")?,
+                },
+                "begin" => Self::Begin {
+                    datadir: f.opt("datadir", read_path)?,
+                    prune: f.opt("prune", read_flag)?,
+                },
                 "setting_set" => {
                     let id = f.uint("id")?;
                     let name = f.text("name")?;
@@ -271,6 +407,21 @@ impl Payload for GuiNotice {
         let obj = Obj::new();
         match self {
             Self::Hello(hello) => hello_fields(obj.text("type", "hello"), hello),
+            Self::Choose(choice) => obj
+                .text("type", "choose")
+                .text("chain", choice.chain.name())
+                .put("datadir", opt_path(choice.datadir.as_ref()))
+                .flag("asked", choice.asked)
+                .put("prune", opt_flag(choice.prune))
+                .put("sizes", choice.sizes.map_or(Value::NULL, sizes_value)),
+            Self::Looked { id, found, free } => obj
+                .text("type", "looked")
+                .uint("id", *id)
+                .text("found", found.name())
+                .uint("free", *free),
+            Self::Begun { error } => obj
+                .text("type", "begun")
+                .put("error", opt_text(error.as_ref())),
             Self::Message { error, text } => obj
                 .text("type", "message")
                 .flag("error", *error)
@@ -305,12 +456,10 @@ impl Payload for GuiNotice {
                 obj.text("type", "settings")
                     .list("values", values, |(name, value)| pair(name, value.clone()))
             }
-            Self::Applied { id, error } => obj.text("type", "applied").uint("id", *id).put(
-                "error",
-                error
-                    .as_ref()
-                    .map_or(Value::NULL, |text| Value::str(text.as_str())),
-            ),
+            Self::Applied { id, error } => obj
+                .text("type", "applied")
+                .uint("id", *id)
+                .put("error", opt_text(error.as_ref())),
             Self::Node { version, health } => obj
                 .text("type", "node")
                 .text("version", version)
@@ -335,6 +484,21 @@ impl Payload for GuiNotice {
         read_payload(payload, |tag, f| {
             Ok(match tag {
                 "hello" => Self::Hello(read_hello(f)?),
+                "choose" => Self::Choose(GuiChoice {
+                    chain: f.parsed("chain", Chain::parse)?,
+                    datadir: f.opt("datadir", read_path)?,
+                    asked: f.flag("asked")?,
+                    prune: f.opt("prune", read_flag)?,
+                    sizes: f.opt("sizes", read_sizes)?,
+                }),
+                "looked" => Self::Looked {
+                    id: f.uint("id")?,
+                    found: f.parsed("found", Found::parse)?,
+                    free: f.uint("free")?,
+                },
+                "begun" => Self::Begun {
+                    error: f.opt("error", wire::text)?,
+                },
                 "message" => Self::Message {
                     error: f.flag("error")?,
                     text: f.text("text")?,

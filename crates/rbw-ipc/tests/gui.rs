@@ -9,7 +9,10 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use rbw_ipc::gui::{GuiHearer, GuiMessage, GuiNotice, GuiPlace, GuiRequest, SayError, say};
+use rbw_ipc::gui::{
+    Found, GuiChoice, GuiHearer, GuiMessage, GuiNotice, GuiPlace, GuiRequest, GuiSizes, SayError,
+    say,
+};
 use rbw_ipc::{
     CHILD_FRAME_LIMIT, Chain, DecodeError, Hello, MAX_FRAME_LEN, Problem, RecvError, Role, Secret,
 };
@@ -19,7 +22,7 @@ const PASSWORD: &str = "CANARY-interface";
 
 fn hello(role: Role) -> Hello {
     Hello {
-        protocol: 15,
+        protocol: 16,
         role,
         build: "b1".to_owned(),
     }
@@ -35,7 +38,28 @@ fn requests() -> Vec<(GuiRequest, &'static str)> {
     vec![
         (
             GuiRequest::Hello(hello(Role::Gui)),
-            r#"{"type":"hello","protocol":15,"role":"gui","build":"b1"}"#,
+            r#"{"type":"hello","protocol":16,"role":"gui","build":"b1"}"#,
+        ),
+        (
+            GuiRequest::Look {
+                id: 9,
+                path: PathBuf::from("/d"),
+            },
+            r#"{"type":"look","id":9,"path":"2f64"}"#,
+        ),
+        (
+            GuiRequest::Begin {
+                datadir: Some(PathBuf::from("/d")),
+                prune: Some(true),
+            },
+            r#"{"type":"begin","datadir":"2f64","prune":true}"#,
+        ),
+        (
+            GuiRequest::Begin {
+                datadir: None,
+                prune: None,
+            },
+            r#"{"type":"begin","datadir":null,"prune":null}"#,
         ),
         (
             set(1, "prune", Value::str("1908")),
@@ -80,7 +104,48 @@ fn notices() -> Vec<(GuiNotice, &'static str)> {
     vec![
         (
             GuiNotice::Hello(hello(Role::Launcher)),
-            r#"{"type":"hello","protocol":15,"role":"launcher","build":"b1"}"#,
+            r#"{"type":"hello","protocol":16,"role":"launcher","build":"b1"}"#,
+        ),
+        (
+            GuiNotice::Choose(GuiChoice {
+                chain: Chain::Main,
+                datadir: Some(path("/d")),
+                asked: true,
+                prune: Some(false),
+                sizes: Some(GuiSizes {
+                    whole: 818_190_123_008,
+                    pruned: 5,
+                }),
+            }),
+            r#"{"type":"choose","chain":"main","datadir":"2f64","asked":true,"prune":false,"sizes":{"whole":818190123008,"pruned":5}}"#,
+        ),
+        (
+            GuiNotice::Choose(GuiChoice {
+                chain: Chain::Regtest,
+                datadir: None,
+                asked: false,
+                prune: None,
+                sizes: None,
+            }),
+            r#"{"type":"choose","chain":"regtest","datadir":null,"asked":false,"prune":null,"sizes":null}"#,
+        ),
+        (
+            GuiNotice::Looked {
+                id: 9,
+                found: Found::NoDirectory,
+                free: u64::MAX,
+            },
+            r#"{"type":"looked","id":9,"found":"no_directory","free":18446744073709551615}"#,
+        ),
+        (
+            GuiNotice::Begun {
+                error: Some("no".to_owned()),
+            },
+            r#"{"type":"begun","error":"no"}"#,
+        ),
+        (
+            GuiNotice::Begun { error: None },
+            r#"{"type":"begun","error":null}"#,
         ),
         (
             GuiNotice::Message {
