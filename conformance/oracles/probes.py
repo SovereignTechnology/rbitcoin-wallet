@@ -197,7 +197,9 @@ class ProbesTest(WalletFilesTest):
         else:
             problems = []
             for key in sorted(set(ours) | set(core)):
-                if key not in ignore and differing_paths(ours.get(key), core.get(key)):
+                # An entry that only one side has differs, also when its value is null.
+                one, other = ({k: v for k, v in side.items() if k == key} for side in (ours, core))
+                if key not in ignore and differing_paths(one, other):
                     problems.append(f"{key}: ours {json.dumps(ours.get(key), sort_keys=True, default=str)[:400]}, "
                                     f"Core {json.dumps(core.get(key), sort_keys=True, default=str)[:400]}")
         self.check(f"probe {name}", problems)

@@ -114,13 +114,23 @@ class DifferingPaths(unittest.TestCase):
 
 
 class Probes(unittest.TestCase):
-    def test_a_boolean_is_not_a_number(self):
+    def failures(self, answers):
+        """The probes that fail, for the answers of both sides by name."""
         test = oracle("probes.py").ProbesTest()
         test.nodes, test.failures, test.log, test.usual = ("ours", "Core"), [], mock.Mock(), lambda: None
-        for name, ours, core in (("equal", [1, True], [Decimal(1), True]), ("a number", 0, False),
-                                 ("nested", {"a": [True]}, {"a": [1]})):
-            test.probe(name, {"ours": {"fact": ours}, "Core": {"fact": core}}.get)
-        self.assertEqual(test.failures, ["probe a number", "probe nested"])
+        for name, ours, core in answers:
+            test.probe(name, {"ours": ours, "Core": core}.get)
+        return test.failures
+
+    def test_a_boolean_is_not_a_number(self):
+        self.assertEqual(self.failures((("equal", {"fact": [1, True]}, {"fact": [Decimal(1), True]}),
+                                        ("a number", {"fact": 0}, {"fact": False}),
+                                        ("nested", {"fact": {"a": [True]}}, {"fact": {"a": [1]}}))),
+                         ["probe a number", "probe nested"])
+
+    def test_an_entry_that_only_one_side_has(self):
+        self.assertEqual(self.failures((("both", {"fact": None}, {"fact": None}), ("ours", {"fact": None}, {}),
+                                        ("Core", {}, {"fact": None}))), ["probe ours", "probe Core"])
 
 
 class StoredProbes(unittest.TestCase):
