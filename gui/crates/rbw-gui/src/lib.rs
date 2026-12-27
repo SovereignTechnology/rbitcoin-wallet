@@ -18,6 +18,8 @@ pub mod graph;
 pub mod icons;
 pub mod keys;
 mod list;
+#[cfg(test)]
+mod live;
 mod look;
 pub mod menu;
 pub mod modal;

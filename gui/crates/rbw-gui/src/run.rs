@@ -98,27 +98,25 @@ fn refuse(tr: Tr, line: &str, text: String) -> ExitCode {
     ExitCode::FAILURE
 }
 
-fn run(tr: Tr, options: Options) -> ExitCode {
-    let connect = options.connect.as_deref();
-    let (chain, endpoint) = match attach(&tr, &options.datadir, options.chain, connect) {
-        Ok(found) => found,
-        Err(why) => return refuse(tr, &why, why.clone()),
-    };
-    if !desktop::has_a_screen() {
-        output::complain("Error: there is no screen (neither WAYLAND_DISPLAY nor DISPLAY is set)");
-        return ExitCode::FAILURE;
-    }
-    let (file, kept) = File::open(PRODUCT, chain);
-    let datadir = options.datadir.join(chain.base_params().data_dir());
-    let start = Start {
-        link: Link {
-            tr: tr.clone(),
-            endpoint,
-            health: None,
-        },
-        file,
-        minimized: options.minimized,
-        setup: Setup {
+/// The program before its window is opened: its state, and what it reaches the node and its own file with.
+#[derive(Clone, Debug)]
+pub(crate) struct Ready {
+    pub(crate) setup: Setup,
+    pub(crate) link: Link,
+    pub(crate) file: File,
+}
+
+impl Ready {
+    /// Finds the node that is to be shown.
+    ///
+    /// # Errors
+    /// Why there is none, for the user.
+    pub(crate) fn new(tr: &Tr, options: Options) -> Result<Ready, String> {
+        let connect = options.connect.as_deref();
+        let (chain, endpoint) = attach(tr, &options.datadir, options.chain, connect)?;
+        let (file, kept) = File::open(PRODUCT, chain);
+        let datadir = options.datadir.join(chain.base_params().data_dir());
+        let setup = Setup {
             tr: tr.clone(),
             now: clock::now(),
             local: clock::local,
@@ -129,7 +127,29 @@ fn run(tr: Tr, options: Options) -> ExitCode {
             datadir: Some(datadir.display().to_string()),
             kept,
             pays: options.pays,
-        },
+        };
+        let link = Link {
+            tr: tr.clone(),
+            endpoint,
+            health: None,
+        };
+        Ok(Ready { setup, link, file })
+    }
+}
+
+fn run(tr: Tr, options: Options) -> ExitCode {
+    let minimized = options.minimized;
+    let ready = match Ready::new(&tr, options) {
+        Ok(ready) => ready,
+        Err(why) => return refuse(tr, &why, why.clone()),
+    };
+    if !desktop::has_a_screen() {
+        output::complain("Error: there is no screen (neither WAYLAND_DISPLAY nor DISPLAY is set)");
+        return ExitCode::FAILURE;
+    }
+    let start = Start {
+        ready,
+        minimized,
         failed: Rc::default(),
     };
     let failed = Rc::clone(&start.failed);
@@ -207,9 +227,7 @@ fn main_window(geometry: Geometry) -> window::Settings {
 /// What the window is opened with.
 #[derive(Clone, Debug)]
 struct Start {
-    setup: Setup,
-    link: Link,
-    file: File,
+    ready: Ready,
     minimized: bool,
     failed: Rc<Cell<bool>>,
 }
@@ -241,7 +259,8 @@ struct Program {
 
 impl Program {
     fn start(start: Start) -> (Program, Task<Say>) {
-        let mut app = App::new(start.setup);
+        let Ready { setup, link, file } = start.ready;
+        let mut app = App::new(setup);
         let geometry = app.geometry();
         let (main, opened) = window::open(main_window(geometry));
         // The toolkit asks for the whole screen before the window is on it, where X11's window managers do not hear it.
@@ -264,9 +283,9 @@ impl Program {
         let program = Program {
             app,
             main,
-            link: start.link,
+            link,
             alarm,
-            file: start.file,
+            file,
             is_active: true,
             broken: OnceCell::new(),
             failed: start.failed,
