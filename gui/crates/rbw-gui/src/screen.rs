@@ -129,6 +129,14 @@ fn content<'a, State, Message: 'a>(
 }
 
 impl<State, Message> Screen<State, Message> {
+    /// This is the program's own window.
+    pub(crate) fn of_the_program(self) -> Self {
+        Screen {
+            is_program: true,
+            ..self
+        }
+    }
+
     /// Opens a window.
     pub(crate) fn new(
         size: Size,

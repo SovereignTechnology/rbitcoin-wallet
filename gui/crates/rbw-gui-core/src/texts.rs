@@ -270,6 +270,7 @@ texts! {
         ABOUT = "&About %1";
         ABOUT_TIP = "Show information about %1";
         ERROR = "Error";
+        ERROR_IS = "Error: %1";
     }
     /// The dialogs of the `&Help` menu, `core:src/qt/utilitydialog.cpp`.
     help, "HelpMessageDialog" => {
@@ -349,6 +350,6 @@ texts! {
         NO_OPTIONS = "This version has no options to change yet.";
         NO_THREAD = "The system gives the program no more threads";
         NO_LOG = "%1 is not a file of this machine";
-        NO_OPENER = "xdg-open does not start (%1)";
+        NO_OPENER = "xdg-open cannot open it (%1)";
     }
 }

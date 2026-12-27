@@ -171,6 +171,8 @@ pub struct About {
     pub client: String,
     /// Its version.
     pub version: String,
+    /// The chain that the node is to be on, by the name the node gives it.
+    pub chain: Option<String>,
     /// The data directory, when the launcher said it.
     pub datadir: Option<String>,
     /// The directory of the blocks, likewise.
@@ -219,6 +221,7 @@ pub struct Window {
     /// The console's command runs.
     executing: bool,
     client: String,
+    chain: Option<String>,
 }
 
 impl Window {
@@ -257,6 +260,7 @@ impl Window {
             waiting: BTreeSet::new(),
             executing: false,
             client: about.client,
+            chain: about.chain,
         }
     }
 
@@ -612,7 +616,7 @@ impl Window {
     /// The title (`core:src/qt/rpcconsole.cpp:1376-1384`): it names every chain but the main one.
     #[must_use]
     pub fn title(&self, tr: &Tr) -> String {
-        match self.info.chain.as_ref().map(|chain| chain.chain.as_str()) {
+        match self.chain() {
             None | Some("main") => tr.text(&texts::TITLE).to_owned(),
             Some(chain) => tr.with(&texts::TITLE_ON, &[chain]),
         }
@@ -622,10 +626,16 @@ impl Window {
     /// (`core:src/qt/bitcoingui.cpp:1546-1561`).
     #[must_use]
     pub fn main_title(&self) -> String {
-        match self.info.chain.as_ref().map(|chain| chain.chain.as_str()) {
+        match self.chain() {
             None | Some("main") => self.client.clone(),
             Some(chain) => format!("{} - [{chain}]", self.client),
         }
+    }
+
+    /// The chain: the one that the node says, and before it says so the one that was asked for.
+    fn chain(&self) -> Option<&str> {
+        let said = self.info.chain.as_ref().map(|chain| &chain.chain);
+        said.or(self.chain.as_ref()).map(String::as_str)
     }
 
     /// What the endpoint's node warns of (`core:src/qt/rpcconsole.cpp:1370-1374`). Qt draws a line between two of them.
@@ -769,6 +779,8 @@ mod tests {
         let about = About {
             client: "rbitcoin-wallet".to_owned(),
             version: "v0.1.0".to_owned(),
+            // The node of these tests says another one, so that it is seen whose word counts.
+            chain: Some("regtest".to_owned()),
             health_routes,
             ..About::default()
         };
@@ -834,7 +846,8 @@ mod tests {
     #[test]
     fn at_the_start_it_asks_what_the_open_tab_shows() {
         let mut window = window(false);
-        assert_eq!(window.main_title(), "rbitcoin-wallet");
+        assert_eq!(window.main_title(), "rbitcoin-wallet - [regtest]");
+        assert_eq!(window.title(&EN), "Node window - [regtest]");
         assert_eq!(
             (window.warnings(), window.user_agent()),
             (String::new(), None)
