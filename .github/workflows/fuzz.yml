@@ -1,0 +1,43 @@
+# Short fuzz smoke: rbw-json scanner/tree agreement over Core univalue vectors,
+# mutations, grammar docs and JSON soup (crates/rbw-json/tests/fuzz_scanner.rs).
+# Nightly + dispatch + PRs touching the target or rbw-json. Actions pinned by SHA;
+# read-only token.
+name: fuzz
+
+on:
+  schedule:
+    - cron: "57 7 * * *"
+  pull_request:
+    paths:
+      - ".github/workflows/fuzz.yml"
+      - "crates/rbw-json/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+  workflow_dispatch:
+
+concurrency:
+  group: fuzz-${{ github.event_name == 'schedule' && 'schedule-' || '' }}${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  fuzz-json:
+    name: cargo test fuzz_scanner
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # toolchain pin from rust-toolchain.toml
+        with:
+          toolchain: "1.98.0"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: cargo test -p rbw-json --test fuzz_scanner
+        run: cargo test --locked -p rbw-json --test fuzz_scanner
