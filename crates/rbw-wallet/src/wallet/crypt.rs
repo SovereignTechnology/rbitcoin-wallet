@@ -10,7 +10,6 @@ use rbw_spkm::crypter::{
 };
 use rbw_spkm::{KeyingMaterial, ScriptPubKeyMan};
 use rbw_walletdb::flags::WalletFlags;
-use rbw_walletdb::rails;
 use rbw_walletdb::records::MasterKey;
 
 use super::{State, Storage, Store, Wallet};
@@ -124,18 +123,6 @@ impl Wallet {
         })
     }
 
-    /// The copies of the file that were made before it was opened have keys that are not encrypted, or under the old
-    /// passphrase (`spec/05` WF-170).
-    fn delete_copies(&self) {
-        let Some(dir) = &self.copies_dir else {
-            return;
-        };
-        if rails::delete_copies(dir, &String::from_utf8_lossy(&self.name)).is_err() {
-            self.log
-                .warning("Copies of the wallet from before it was encrypted could not be deleted");
-        }
-    }
-
     /// `EncryptWallet` (`core:src/wallet/wallet.cpp:850-923`). Core asserts that the wallet is of descriptors. Where Core stops the process,
     /// with keys that are encrypted in memory and not in the file, this is [`WalletError::Fatal`].
     ///
@@ -178,6 +165,9 @@ impl Wallet {
         if st.database().overwrite_deleted().is_err() || !st.rewrite() {
             return Ok(false);
         }
+        if !st.copies_go_with(&master_key) {
+            return Ok(false);
+        }
         let id = st
             .master_keys
             .borrow()
@@ -211,6 +201,7 @@ impl Wallet {
 
         // The file holds the encrypted keys from here: whatever fails next, the keys end locked, and the copy from
         // before the first write, which holds them unencrypted, goes (`spec/06` SE-084).
+        st.delete_copies();
         st.lock_keys();
         let has_new_keys = matches!(state.unlock(st, passphrase), Ok(true))
             && state.setup_wallet_generation(st).is_ok();
@@ -229,7 +220,7 @@ impl Wallet {
         if let Err(error) = &closed {
             self.wallet_log(&error.text);
         }
-        let rest = match (has_new_keys, closed) {
+        match (has_new_keys, closed) {
             (true, Ok(())) => Ok(true),
             (true, Err(_)) => Err(WalletError::Fatal(
                 "The wallet file could not be opened again after it was encrypted",
@@ -237,9 +228,7 @@ impl Wallet {
             (false, _) => Err(WalletError::Fatal(
                 "The wallet is encrypted now, but new keys could not be made for it. It still has the keys from before",
             )),
-        };
-        self.delete_copies();
-        rest
+        }
     }
 
     /// `ChangeWalletPassphrase` (`core:src/wallet/wallet.cpp:647-677`).
@@ -269,6 +258,8 @@ impl Wallet {
                 "Wallet passphrase changed to an nDeriveIterations of {}",
                 master_key.derive_iterations
             ));
+            // Without that a process that dies in the middle leaves the copies. Those of this change go below.
+            let _ = st.copies_go_with(&master_key);
             let written = st.batch()?.write_master_key(id, &master_key).is_ok();
             st.master_keys.borrow_mut().insert(id, master_key);
             if was_locked {
@@ -276,7 +267,7 @@ impl Wallet {
             }
             // Core does not look whether it was written. The old copies stay then.
             if written {
-                self.delete_copies();
+                st.delete_copies();
             }
             return Ok(true);
         }

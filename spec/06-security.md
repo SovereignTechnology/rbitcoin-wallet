@@ -657,7 +657,8 @@ time, the default posture toward a wallet we did not create is suspicion:
   understood; never advance the best-block record past what was scanned; never touch a record of unknown type.
 - **SE-084** The pre-write copy is itself a wallet and is handled as one (`05` WF-170): outside the walletdir tree
   so nothing lists it as a wallet, owner-only, announced to the user, never including the journal, and deleted
-  when the wallet is encrypted or its passphrase changes, so that no unencrypted copy outlives encryption.
+  when the wallet is encrypted or its passphrase changes, so that no unencrypted copy outlives encryption. When the
+  process dies before it has deleted it, the next load does.
   After `encryptwallet` the wallet is closed and reopened, because the journal of an open wallet can still hold
   pre-encryption pages; Core does not do this, and that residue is stated in the user documentation.
 - **SE-081** Never open a loaded `wallet.dat` through a second file descriptor in the same process (closing it

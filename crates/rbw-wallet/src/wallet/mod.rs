@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use rbw_descriptor::OutputType;
 use rbw_keys::transaction::OutPoint;
 use rbw_keys::{AddressParams, Destination, Script, SecretBytes, Transaction, TxOut, Txid};
+use rbw_walletdb::error::DatabaseError;
 use rbw_walletdb::flags::WalletFlags;
 use rbw_walletdb::log::Log;
 use rbw_walletdb::rails::OpenWallet;
@@ -236,6 +237,36 @@ impl Storage {
             REWRITES_LEFT.set(Some(left));
         }
         self.database().rewrite()
+    }
+
+    /// Writes down that the copies of the file from before it was opened go with this master key, which the file is to get now
+    /// (`spec/05` WF-170). Whether that was possible.
+    fn copies_go_with(&self, key: &MasterKey) -> bool {
+        match &self.store {
+            Store::File(open) => open.copies_go_with(key).is_ok(),
+            Store::Memory(_) => true,
+        }
+    }
+
+    /// The file has that master key now: the copies have keys that are not encrypted, or under the old passphrase.
+    fn delete_copies(&self) {
+        if let Store::File(open) = &self.store {
+            self.tell_of_copies(open.delete_copies());
+        }
+    }
+
+    /// The same, after a process that died between the two.
+    fn finish_deletion(&self) {
+        if let Store::File(open) = &self.store {
+            self.tell_of_copies(open.finish_deletion(self.master_keys.borrow().values()));
+        }
+    }
+
+    fn tell_of_copies(&self, deleted: Result<(), DatabaseError>) {
+        if deleted.is_err() {
+            self.log
+                .warning("Copies of the wallet from before it was encrypted could not be deleted");
+        }
     }
 
     /// `WalletBatch batch(GetDatabase())`. Core throws when it cannot be made.

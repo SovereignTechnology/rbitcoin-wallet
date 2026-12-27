@@ -775,6 +775,7 @@ impl State {
                 return Ok(DbErrors::Corrupt);
             }
             st.master_keys.replace(loaded.master_keys);
+            st.finish_deletion();
         }
         Ok(loaded.result)
     }
