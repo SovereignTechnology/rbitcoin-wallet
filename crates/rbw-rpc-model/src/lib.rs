@@ -13,7 +13,8 @@
 //! * count and type checks: [`check_arguments`], or all of it in order with [`Method::prepare`];
 //! * amounts: [`amount_from_value`], [`value_from_amount`], [`parse_fee_rate`];
 //! * `help`: [`help()`], [`help_result`], [`dump_arg_map`];
-//! * errors: [`RpcErrorCode`] and [`RpcError`].
+//! * errors: [`RpcErrorCode`] and [`RpcError`];
+//! * what Core does not have: [`own_methods`], which only [`method()`] finds.
 //!
 //! The source is Bitcoin Core v32.1; doc comments cite it as `core:<path>:<line>`. Pure data and pure
 //! functions: no I/O, no logging, no dependency outside the workspace. The HTTP layer, the JSON-RPC
@@ -54,6 +55,7 @@ mod check;
 mod error;
 mod help;
 mod named;
+mod own;
 mod table;
 // Generated: one method per block and one help text per line, so that the diff of a regeneration can be
 // read. rustfmt would rewrap it.
@@ -70,6 +72,7 @@ pub use help::{
     ArgMapEntry, DUMP_ALL_COMMAND_CONVERSIONS, arg_map, dump_arg_map, help, help_result,
 };
 pub use named::{ArgName, Slot, plan_named_arguments, transform_named_arguments};
+pub use own::own_methods;
 pub use table::{
     Arg, ArgKind, Method, Milestone, Owner, PROVENANCE, Provenance, arg_names, method, methods,
     methods_in_help_order,
