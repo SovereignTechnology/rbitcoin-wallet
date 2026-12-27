@@ -79,6 +79,10 @@ def main():
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["PYTHONPATH"] = str(build / "test" / "functional")
     env["PREVIOUS_RELEASES_DIR"] = str(releases)
+    if args.bindir.resolve() == release_bin.resolve():
+        env["RBW_CORE_BOTH_SIDES"] = "1"
+    else:
+        env.pop("RBW_CORE_BOTH_SIDES", None)
     for name, var in rf.BINARIES.items():
         path = args.bindir.resolve() / name
         if path.is_file():

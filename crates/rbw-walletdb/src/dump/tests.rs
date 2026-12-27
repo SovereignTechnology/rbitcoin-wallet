@@ -1,3 +1,4 @@
+use std::io::Seek;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
 use rbw_keys::hash::{hash256, sha256};
@@ -302,6 +303,18 @@ fn a_creation_that_fails_removes_its_own_files() {
         .map(|e| e.expect("entry").file_name())
         .collect();
     assert_eq!(left, ["mine"]);
+}
+
+/// A dump whose size cannot be held in one `Vec` is an error, not a `with_capacity` abort.
+#[test]
+fn a_dump_too_large_to_reserve_is_an_error() {
+    let dir = TempDir::new("large");
+    let file = dir.path().join("huge.dump");
+    let mut handle = File::create(&file).expect("create");
+    handle.write_all(b"x").expect("write");
+    handle.seek(std::io::SeekFrom::Start(0)).expect("seek");
+    let error = super::read_dump(&mut handle, u64::MAX).expect_err("too large");
+    assert_eq!(error.kind(), std::io::ErrorKind::OutOfMemory);
 }
 
 /// A dump file that is an open wallet is not opened; a directory or a pipe reads as nothing.

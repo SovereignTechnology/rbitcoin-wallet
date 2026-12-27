@@ -22,7 +22,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rbw_coreutil::{format_iso8601_date_time, hex_str, try_parse_hex};
 use rbw_keys::hash::sha256;
 use rusqlite::{Connection, OpenFlags};
-use rustix::fs::{Mode, OFlags};
+use rustix::fs::{FlockOperation, Mode, OFlags};
 use zeroize::Zeroizing;
 
 use crate::dir::{DATA_FILE, DatabaseOptions, SQLITE_MAGIC, examine};
@@ -364,6 +364,13 @@ pub fn sidecar_path(state_dir: &Path, path: &Path) -> Result<PathBuf, DatabaseEr
     Ok(sidecar_home(state_dir, &real_file(path)?).join(SIDECAR_FILE))
 }
 
+/// Held while a sidecar is read, written or restored, and while an open or a close is in progress: the sidecar's
+/// directory is the lock, so no lock file joins the sidecar in it. Two processes opening or closing the same wallet
+/// take turns; the loser sees the winner's marker and SQLite's lock instead of restoring a stale sidecar over it.
+struct SidecarLock {
+    _dir: File,
+}
+
 impl Sidecar {
     fn new(path: &Path, real: &Path, rails: &Rails) -> Self {
         Self {
@@ -374,6 +381,30 @@ impl Sidecar {
 
     fn path(&self) -> PathBuf {
         self.home.join(SIDECAR_FILE)
+    }
+
+    /// Takes the wallet's sidecar lock, waiting for the other process to finish its open or close.
+    fn lock(&self) -> Result<SidecarLock, DatabaseError> {
+        let lock = || -> io::Result<File> {
+            if let Some(all) = self.home.parent() {
+                private_dir(all)?;
+            }
+            private_dir(&self.home)?;
+            let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+            let dir = File::from(rustix::fs::open(&self.home, flags, Mode::empty())?);
+            rustix::fs::flock(&dir, FlockOperation::LockExclusive)?;
+            Ok(dir)
+        };
+        lock().map(|dir| SidecarLock { _dir: dir }).map_err(|e| {
+            rail(
+                Rail::Sidecar,
+                format!(
+                    "{} cannot be locked: {}",
+                    path_text(&self.home),
+                    os_text(&e)
+                ),
+            )
+        })
     }
 
     /// What it says. One that is not there, is too large or is not ours says nothing.
@@ -454,15 +485,20 @@ fn create_private(path: &Path) -> io::Result<File> {
     )?))
 }
 
-/// The name of the copy that [`crate::sqlite::Database::backup_into`] makes before it fills the file of the call. It is
-/// none of [`copies`].
-const BACKUP_SCRATCH: &str = "rbw-backup.tmp";
-
-/// Where [`crate::sqlite::Database::backup_into`] makes its copy: in the wallet's directory of copies (WF-170), one of the
-/// process's own, which is made when it is not there.
+/// Where [`crate::sqlite::Database::backup_into`] makes its copy: a fresh file for its owner alone in the wallet's
+/// directory of copies (WF-170), made when it is not there. Its name carries the process and random bytes, so two
+/// backups at once never share a scratch.
 pub fn backup_scratch(copies_dir: &Path) -> io::Result<PathBuf> {
     private_dir(copies_dir)?;
-    Ok(copies_dir.join(BACKUP_SCRATCH))
+    let mut random = [0_u8; 16];
+    rustix::rand::getrandom(&mut random, rustix::rand::GetRandomFlags::empty())?;
+    let path = copies_dir.join(format!(
+        "rbw-backup-{}-{}.tmp",
+        std::process::id(),
+        hex_str(&random)
+    ));
+    drop(create_private(&path)?);
+    Ok(path)
 }
 
 /// A directory for its owner alone. It is made when it is not there.
@@ -828,6 +864,7 @@ impl OpenWallet {
             recovered,
             ..
         } = self;
+        let _lock = sidecar.lock()?;
         let journal = sidecar.dir.join(JOURNAL_FILE);
         if trusted {
             if recovered.is_some() && !missing(&journal) {
@@ -892,6 +929,7 @@ fn open_existing(
     check_raw_file(&file, &settings)?;
     let real = real_file(path)?;
     let sidecar = Sidecar::new(path, &real, rails);
+    let _lock = sidecar.lock()?;
     // A wallet that another process has open and has written to has a journal, and it is the lock that the user is to
     // hear about (`core:test/functional/feature_filelock.py`). It also keeps us from a copy of a file that is being
     // written to, and from the marker of its owner.
@@ -993,6 +1031,7 @@ fn create(
     try_create_directories(path)?;
     let real = real_file(path)?;
     let sidecar = Sidecar::new(path, &real, rails);
+    let _lock = sidecar.lock()?;
     let before = sidecar.read();
     let marker = Marker::of_this_process(&real)?;
     if check_journal(path, None, &marker, rails, &settings)? == Journal::Recover {

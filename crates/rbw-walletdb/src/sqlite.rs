@@ -32,7 +32,7 @@ use rusqlite::backup::{Backup, StepResult};
 use rusqlite::config::DbConfig;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, Statement};
-use rustix::fs::{Mode, OFlags};
+use rustix::fs::{FallocateFlags, Mode, OFlags};
 
 use crate::dir::DATA_FILE;
 use crate::error::{DatabaseError, DatabaseStatus, Rail};
@@ -306,10 +306,22 @@ pub(crate) fn try_create_directories(dir: &Path) -> Result<(), DatabaseError> {
 }
 
 /// `IsDirWritable` (`core:src/util/fs_helpers.cpp:326-347`).
-/// What `file` holds becomes the bytes of the file at `from`, written through.
+/// What `file` holds becomes the bytes of the file at `from`, written through. The destination keeps its length
+/// until the copy is complete: space for the new bytes is reserved first, so a full disk refuses before the old backup
+/// is touched, and a shorter copy is trimmed only at the end.
 fn replace_with(file: &mut File, from: &Path) -> io::Result<()> {
     let mut from = File::open(from)?;
-    file.set_len(0)?;
+    let len = from.metadata()?.len();
+    if len > 0 {
+        match rustix::fs::fallocate(&*file, FallocateFlags::KEEP_SIZE, 0, len) {
+            Ok(()) => {}
+            // A filesystem without `fallocate`: write through, as before.
+            Err(
+                rustix::io::Errno::OPNOTSUPP | rustix::io::Errno::NOSYS | rustix::io::Errno::INVAL,
+            ) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
     file.seek(SeekFrom::Start(0))?;
     // Keys pass through it when the wallet is not encrypted.
     let mut buffer = zeroize::Zeroizing::new(vec![0; 1 << 16]);
@@ -320,6 +332,7 @@ fn replace_with(file: &mut File, from: &Path) -> io::Result<()> {
         }
         file.write_all(buffer.get(..len).unwrap_or_default())?;
     }
+    file.set_len(len)?;
     file.sync_all()
 }
 
