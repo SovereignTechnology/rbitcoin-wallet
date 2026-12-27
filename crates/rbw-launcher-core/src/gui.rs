@@ -774,6 +774,7 @@ mod tests {
         let choose = |line: &[&str], stored: Option<&str>, prune| {
             let mut args = ArgsManager::new();
             args.set_default_data_dir(&folder);
+            args.select_base_params(ChainType::Regtest);
             register_options(&mut args).unwrap();
             args.parse_parameters(&argv(&[&["l"], line].concat()))
                 .unwrap();

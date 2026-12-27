@@ -110,10 +110,15 @@ pub(crate) fn has_chain(datadir: &Path) -> bool {
     datadir.join(STORE).join(META).exists()
 }
 
+/// Whether the node has run with `prune_seqsigwit` there, and so starts only with that.
+pub(crate) fn has_pruned(datadir: &Path) -> bool {
+    datadir.join(STORE).join(PRUNED_MARK).exists()
+}
+
 /// Whether the node can start on its files as `wanted` says; else the text of the init error.
 pub(crate) fn check(wanted: &Wanted<'_>) -> Result<(), Vec<u8>> {
     let store = wanted.datadir.join(STORE);
-    if !wanted.pruned && store.join(PRUNED_MARK).exists() {
+    if !wanted.pruned && has_pruned(wanted.datadir) {
         return Err(unpruned(wanted));
     }
     let split = store.join(MOVED_MARK).exists();

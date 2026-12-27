@@ -35,8 +35,8 @@
 //! steps 1 and 2, and the start is Bitcoin-Qt's where that differs from bitcoind's: between steps 2 and 3 its user may
 //! choose the data directory (`core:src/qt/bitcoin.cpp:580`), a `settings.json` that cannot be read is a question
 //! (`:588`), `-resetguisettings` empties it at step 8 (`:652`) and what the user has chosen about pruning goes into it
-//! (`:658`), at step 9 `-server` keeps its default and `-printtoconsole` is off (`:311`), and `-daemon`, which
-//! Bitcoin-Qt does not look at, does nothing.
+//! (`:658`), where a data directory that has pruned goes on with it (LA-055). At step 9 `-server` keeps its default and
+//! `-printtoconsole` is off (`:311`), and `-daemon`, which Bitcoin-Qt does not look at, does nothing.
 //!
 //! Signals (`core:src/init.cpp:931-940`, LA-006) are taken from step 10 on, where Core registers its
 //! handlers: before the pid file exists, so that a SIGTERM never leaves one behind.
@@ -55,6 +55,7 @@ use rbw_coreutil::{format_paragraph, try_parse_hex};
 use rbw_ipc::gui::{GuiChoice, GuiNotice, GuiPlace};
 use rustix::fs::Mode;
 
+use crate::block_files;
 use crate::daemon::{Token, background_arg0, enter_background, run_in_background};
 use crate::disk_space;
 use crate::disposition::{Finding, Verdict, defaults_not_applied, evaluate_with};
@@ -679,12 +680,22 @@ impl<H: Hooks> Launcher<'_, H> {
         // Step 8 (core:src/common/init.cpp:101-114): what was read without the lock is read again.
         self.logger.truncate_buffer(before_settings);
         self.settings()?;
-        // core:src/qt/bitcoin.cpp:656-659.
-        if let Some(prune) = prune {
+        // core:src/qt/bitcoin.cpp:656-659. OURS: a data directory that has pruned goes on with it, whatever was chosen
+        // or reset, for the node cannot do without from then on (LA-055), and the user of a window knows no `-prune`.
+        let on_command_line = &self.args.settings().command_line_options;
+        let has_pruned = self.gui.is_some()
+            && !on_command_line.contains_key(&b"prune"[..])
+            && block_files::has_pruned(&datadir_net.join(NODE_DATADIR_NAME));
+        if let Some(prune) = has_pruned.then_some(true).or(prune) {
             let client = self.hooks.client_name();
             let outcome = gui::set_prune(&mut self.args, chain, client, prune);
             self.drain_args_log();
             match outcome {
+                Ok(true) if has_pruned => self.log(
+                    Level::Info,
+                    here!(),
+                    b"This data directory was used with -prune: the setting prune is on again",
+                ),
                 Ok(true) => self.log(
                     Level::Info,
                     here!(),

@@ -516,7 +516,10 @@ The plan's fourth value, "warned", is **accepted-no-effect** here.
   and in the second directory, and end the start with an init error that says what helps, in the words of Core's
   options, when they do not fit them:
   - without `-prune` after a start with it. Core's own text sends the user to `-reindex`
-    (`core:src/node/chainstate.cpp:55-59`), which rebuilds nothing here;
+    (`core:src/node/chainstate.cpp:55-59`), which rebuilds nothing here. Where a GUI has started the launcher and the
+    command line has no `-prune`, the launcher MUST turn the setting `prune` on instead and say so in `debug.log`: a
+    reset (LA-185) or the first window can have turned it off, Bitcoin-Qt offers to rebuild then, and this start would
+    fail each time;
   - without `-blocksdir` after a start with it, unless the files were moved back and the note was removed;
   - with `-blocksdir`, while files that belong in the second directory are in the first, or in both, or in neither.
 

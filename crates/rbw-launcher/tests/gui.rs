@@ -11,6 +11,7 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::os::fd::OwnedFd;
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -691,7 +692,8 @@ fn the_interface_chooses_where_the_data_is() {
     assert!(chosen.join("wallets").is_dir());
     let (place, overridden, settings) = facts(&mut gui);
     assert_eq!(place.datadir, chosen);
-    assert_eq!(overridden, [], "the interface is not the command line");
+    // What the test gives, and nothing for what was chosen: the interface is not the command line.
+    assert_eq!(overridden, [("listen".to_owned(), "0".to_owned())]);
     assert_eq!(settings, [("prune".to_owned(), text("1907"))]);
     gui.hearer = None;
     assert_eq!(gui.ended().0, Some(0));
@@ -830,6 +832,46 @@ fn a_reset_at_the_start_and_a_daemon_line_in_the_configuration() {
     );
     gui.hearer = None;
     assert_eq!(gui.ended().0, Some(0));
+}
+
+/// The node cannot do without `-prune` once it has pruned (LA-055), and a reset clears that too. Somebody who starts
+/// the program with a window would have no way out of the error.
+#[test]
+fn a_directory_that_has_pruned_goes_on() {
+    const LINE: &str = "This data directory was used with -prune: the setting prune is on again";
+    let sandbox = Sandbox::new("has-pruned");
+    let node = sandbox.net().join("rbitcoin");
+    fs::create_dir_all(node.join("store")).unwrap();
+    fs::set_permissions(&node, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(node.join("store/seqsigwit.prune"), "").unwrap();
+    let on = |target: &str| vec![("prune".to_owned(), text(target))];
+    for (before, more, after, says) in [
+        ("{}", &[][..], on("1907"), true),
+        (r#"{"prune":"0"}"#, &[], on("1907"), true),
+        (r#"{"prune":"5000"}"#, &[], on("5000"), false),
+        (
+            r#"{"prune":"5000"}"#,
+            &["-resetguisettings"],
+            on("1907"),
+            true,
+        ),
+        // Who gives the option has said what is to be.
+        ("{}", &["-prune=550"], vec![], false),
+    ] {
+        fs::write(sandbox.settings(), before).unwrap();
+        let _ = fs::remove_file(sandbox.net().join("debug.log"));
+        let mut gui = sandbox.start(more);
+        assert_eq!(opening(&mut gui).settings, after, "{before} {more:?}");
+        assert_eq!(gui.log().contains(LINE), says, "{before} {more:?}");
+        gui.hearer = None;
+        assert_eq!(gui.ended().0, Some(0));
+    }
+    // Without a window it is the error that it was.
+    fs::write(sandbox.settings(), "{}").unwrap();
+    let status = sandbox.command(&[]).status().unwrap();
+    assert_eq!(status.code(), Some(1));
+    let error = read(&sandbox.tmp.join("err"));
+    assert!(error.contains("Give -prune=550."), "{error}");
 }
 
 /// The two must be of one build: each learns the other's, and the launcher ends.
