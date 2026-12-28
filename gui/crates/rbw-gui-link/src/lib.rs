@@ -80,13 +80,12 @@ mod testing;
 
 #[cfg(test)]
 mod tests {
-    use std::net::TcpListener;
 
     use rbw_gui_core::rpc::Call;
     use rbw_json::Value;
 
     use super::*;
-    use crate::testing::{Folder, json, reply, serve};
+    use crate::testing::{Folder, json, nobody, reply, serve};
 
     fn link(folder: &Folder, endpoint: SocketAddr, health: Option<SocketAddr>) -> Link {
         folder.write(".cookie", "name:word");
@@ -122,8 +121,7 @@ mod tests {
     #[test]
     fn a_route_that_nobody_answers_is_none() {
         let folder = Folder::new("routes");
-        let gone = TcpListener::bind("127.0.0.1:0").expect("a port");
-        let gone = gone.local_addr().expect("its address");
+        let gone = nobody();
         let (cut, thread) = serve(vec![
             b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nok".to_vec(),
         ]);

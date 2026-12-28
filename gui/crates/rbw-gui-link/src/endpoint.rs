@@ -218,7 +218,7 @@ mod tests {
     use std::net::TcpListener;
 
     use super::*;
-    use crate::testing::{Folder, reply, serve};
+    use crate::testing::{Folder, nobody, reply, serve, serve_at};
 
     const EN: Tr = Tr::english();
 
@@ -314,14 +314,18 @@ mod tests {
         let folder = Folder::new("cookie");
         let path = folder.path(".cookie");
         let shown = path.display().to_string();
-        let (address, thread) = serve(vec![reply(401, "")]);
+        let (address, thread) = serve_at("127.0.0.2", vec![reply(401, "")]);
         let endpoint = at(address, Credential::Cookie(path));
         let ask = || endpoint.call(&EN, "/", "help", &Value::array(), None);
         folder.write(".cookie", "__cookie__:old");
         assert_eq!(ask(), local(&format!("The cookie in {shown} was refused")));
         thread.join().expect("the server");
 
-        // Nobody is there any more, and that comes before the missing file.
+        // Nobody is there any more, and that comes before the missing file. A program that another test starts right
+        // now has a copy of the socket for a moment.
+        while TcpStream::connect(address).is_ok() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         folder.remove(".cookie");
         assert_eq!(
             ask(),
@@ -385,10 +389,9 @@ mod tests {
 
     #[test]
     fn a_node_that_listens_on_one_of_two_addresses_is_found() {
-        let (address, thread) = serve(vec![reply(200, r#"{"result":1,"error":null,"id":1}"#)]);
-        // Nobody listens there: the port was free a moment ago.
-        let gone = TcpListener::bind("127.0.0.1:0").expect("a port");
-        let gone = gone.local_addr().expect("its address");
+        let answers = vec![reply(200, r#"{"result":1,"error":null,"id":1}"#)];
+        let (address, thread) = serve_at("127.0.0.3", answers);
+        let gone = nobody();
         let endpoint = Endpoint {
             addresses: vec![gone, address],
             credential: Credential::Password(Vec::new()),
