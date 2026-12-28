@@ -259,7 +259,8 @@ impl Wallet {
                 "Wallet passphrase changed to an nDeriveIterations of {}",
                 master_key.derive_iterations
             ));
-            // Without that a process that dies in the middle leaves the copies. Those of this change go below.
+            // Without that a process that dies in the middle leaves the copies. The user is not kept from a new passphrase for
+            // it: the copies go below in any case.
             let _ = st.copies_go_with(&master_key);
             let written = st.batch()?.write_master_key(id, &master_key).is_ok();
             st.master_keys.borrow_mut().insert(id, master_key);

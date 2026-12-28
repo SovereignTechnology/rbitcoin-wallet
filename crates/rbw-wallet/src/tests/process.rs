@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 use rbw_descriptor::OutputType;
+use rbw_keys::hash::sha256;
 use rbw_keys::{Key, key_io, params};
 use rbw_walletdb::flags::WalletFlags;
 
@@ -382,11 +383,22 @@ const PLAIN: &[u8] = b"walletdescriptorkey";
 
 /// A file in the place of a copy that was made before the wallet was opened (`spec/05` WF-170).
 fn copy_of_before(fixture: &Fixture) -> PathBuf {
-    let folder = fixture.dir.path().join("rbw-wallet-copies");
+    let folder = fixture.dir.path().join("rbw-wallet-copies/w");
     fs::create_dir_all(&folder).unwrap();
     let copy = folder.join("w-20260101T000000Z.sqlite");
     fs::write(&copy, b"a copy").unwrap();
     copy
+}
+
+/// The line in the sidecar for the master key that the wallet has.
+fn line_of_key(process: &Process) -> String {
+    let wallet = process.wallet().unwrap();
+    let guard = wallet.lock();
+    let batch = guard.storage.database().batch().unwrap();
+    let record = batch.read(b"\x04mkey\x01\0\0\0").unwrap().unwrap();
+    let hash = sha256(record.expose());
+    let hex: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("copies {hex}")
 }
 
 /// The wallet's sidecar, and its line about the copies.
@@ -407,29 +419,61 @@ fn the_next_load_deletes_what_a_killed_process_left() {
     let copy = copy_of_before(&fixture);
     done(&process, "encryptwallet", &format!("[{passphrase:?}]"));
     assert!(!copy.exists());
-    let (_, encrypted) = sidecar(&fixture);
+    let encrypted = line_of_key(&process);
     let copy = copy_of_before(&fixture);
     let change = format!("[{passphrase:?},\"another {passphrase}\"]");
     done(&process, "walletpassphrasechange", &change);
     assert!(!copy.exists());
-    let (_, changed) = sidecar(&fixture);
-    let changed = changed.unwrap();
-    assert_ne!(encrypted.unwrap(), changed);
+    let changed = line_of_key(&process);
+    assert_ne!(encrypted, changed);
     done(&process, "unloadwallet", r#"["w"]"#);
+    process.stop();
     let (path, line) = sidecar(&fixture);
     assert_eq!(line, None);
 
-    // A key that the file does not have was never written: what is in the copy can be all there is.
-    let other = format!("copies {}", "5a".repeat(32));
-    for (line, stays) in [(changed, false), (other, true)] {
+    // The same file by its path, which is what the wallet is called then. A key that the file does not have was never written:
+    // what is in the copy can be all there is. A deletion that failed is due whatever the key is.
+    let by_path = fixture.dir.path().join("w").display().to_string();
+    let now = "copies now".to_owned();
+    for (name, line, stays) in [
+        ("w", &changed, false),
+        (&by_path, &changed, false),
+        ("w", &encrypted, true),
+        (&by_path, &now, false),
+    ] {
         let copy = copy_of_before(&fixture);
         let text = fs::read_to_string(&path).unwrap();
         fs::write(&path, format!("{text}{line}\n")).unwrap();
-        done(&process, "loadwallet", r#"["w"]"#);
-        assert_eq!(copy.exists(), stays);
+        let mut config = fixture.config();
+        config.wallet = name.as_bytes().to_vec();
+        let process = fixture.process_with(config);
+        done(&process, "loadwallet", &format!("[{name:?}]"));
+        assert_eq!(copy.exists(), stays, "{name} {line}");
         assert_eq!(sidecar(&fixture).1, None);
-        done(&process, "unloadwallet", r#"["w"]"#);
+        done(&process, "unloadwallet", &format!("[{name:?}]"));
+        process.stop();
     }
+}
+
+/// `spec/05` WF-170: the copies cannot be deleted, the next change of the passphrase is not written, and the wallet is loaded
+/// again.
+#[test]
+fn copies_that_stayed_are_due_at_the_next_load() {
+    let fixture = Fixture::new();
+    let passphrase = passphrase();
+    let process = fixture.wallet();
+    let copy = copy_of_before(&fixture);
+    fs::remove_file(&copy).unwrap();
+    fs::create_dir(&copy).unwrap();
+    done(&process, "encryptwallet", &format!("[{passphrase:?}]"));
+    assert!(copy.exists());
+    assert_eq!(sidecar(&fixture).1.unwrap(), "copies now");
+    done(&process, "unloadwallet", r#"["w"]"#);
+    fs::remove_dir(&copy).unwrap();
+    let copy = copy_of_before(&fixture);
+    done(&process, "loadwallet", r#"["w"]"#);
+    assert!(!copy.exists());
+    assert_eq!(sidecar(&fixture).1, None);
     process.stop();
 }
 

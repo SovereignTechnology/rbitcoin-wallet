@@ -277,7 +277,7 @@ impl Fixture {
                 network: MessageStart::REGTEST,
                 client_name: "Bitcoin Core".to_owned(),
                 version: "test".to_owned(),
-                copies_dir: self.dir.path().join("rbw-wallet-copies"),
+                copies_dir: self.dir.path().join("rbw-wallet-copies/w"),
                 state_dir: self.dir.path().join("rbw-wallet-state"),
                 allow_network_fs: true,
                 force_journal: false,
@@ -301,6 +301,7 @@ impl Fixture {
         let mut config = self.config();
         config.wallet = name.as_bytes().to_vec();
         config.file.place = WalletPlace::Folder(self.dir.path().join(name));
+        config.file.copies_dir = self.dir.path().join("rbw-wallet-copies").join(name);
         config
     }
 
