@@ -204,6 +204,7 @@ impl Console {
     /// Empties the window and the command line; the welcome text comes back.
     pub fn clear(&mut self, tr: &Tr, now: LocalTime) {
         self.set_input("");
+        self.forget_draft();
         self.lines.clear();
         let (mut text, mut styles) = (String::new(), Vec::new());
         let mut warning = 0;
@@ -320,6 +321,7 @@ impl Console {
             return Submit::Nothing;
         }
         self.set_input("");
+        self.forget_draft();
         if self.wallet.as_deref() != wallet {
             let which = match wallet {
                 Some(name) => tr.with(&texts::WITH_WALLET, &[name]),
@@ -366,6 +368,13 @@ impl Console {
         self.at = self.at.saturating_add_signed(by).min(self.history.len());
         let line = self.history.get(self.at).unwrap_or(&self.before);
         self.input.set(line);
+    }
+
+    /// The line that was left for one of the history does not come back: it is as it was typed, with a passphrase in it
+    /// perhaps.
+    fn forget_draft(&mut self) {
+        self.before.clear();
+        self.at = self.history.len();
     }
 
     fn say(&mut self, time: LocalTime, kind: Kind, text: String) {
@@ -563,6 +572,34 @@ mod tests {
             console.step(1);
         }
         assert_eq!(console.input().text(), "typed");
+    }
+
+    #[test]
+    fn a_line_that_was_left_does_not_come_back_after_it_was_given_up() {
+        let typed = format!("walletpassphrase {} 60", "w".repeat(9));
+        let mut console = console();
+        run(&mut console, "uptime");
+        console.set_input(&typed);
+        console.step(-1);
+        assert_eq!(console.input().text(), "uptime");
+        console.clear(&EN, NOW);
+        for by in [1, -1, 1] {
+            console.step(by);
+            assert!(!console.input().text().contains("www"), "{by}");
+        }
+        // Nor when the line of the history was run in its place, or the line itself after a look at the history.
+        for runs in [false, true] {
+            console.set_input(&typed);
+            console.step(-1);
+            if runs {
+                console.step(1);
+                assert_eq!(console.input().text(), typed);
+            }
+            let submit = console.submit(&EN, NOW, None);
+            assert!(matches!(submit, Submit::Run(_)));
+            console.answered(&EN, NOW, Answer::Reply(String::new()));
+            assert!(!format!("{console:?}").contains("www"), "{runs}");
+        }
     }
 
     #[test]
