@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use rbw_descriptor::OutputType;
 use rbw_keys::transaction::OutPoint;
 use rbw_keys::{AddressParams, Destination, Script, SecretBytes, Transaction, TxOut, Txid};
+use rbw_walletdb::error::DatabaseError;
 use rbw_walletdb::flags::WalletFlags;
 use rbw_walletdb::log::Log;
 use rbw_walletdb::rails::OpenWallet;
@@ -31,7 +32,7 @@ use rbw_walletdb::sqlite::Database;
 use rbw_walletdb::wallet_batch::WalletBatch;
 use rbw_walletdb::wallet_tx::BlockHash;
 
-use crate::chain::{Chain, Host};
+use crate::chain::{Chain, Host, TIMESTAMP_WINDOW};
 use crate::error::WalletError;
 use crate::transaction::{TxState, WalletTx};
 
@@ -148,6 +149,13 @@ impl Shared {
         self.birth_time.fetch_min(time, Ordering::SeqCst);
     }
 
+    /// Whether a block is from before the wallet's birth, so that the wallet does not look into it
+    /// (`core:src/wallet/wallet.cpp:1582-1584`). `chain_time_max` is the greatest time among the block and its
+    /// ancestors.
+    pub fn passes_over(&self, chain_time_max: i64) -> bool {
+        chain_time_max < self.birth_time().saturating_sub(TIMESTAMP_WINDOW * 2)
+    }
+
     /// `GetBroadcastTransactions`.
     pub fn broadcasts(&self) -> bool {
         self.broadcast.load(Ordering::SeqCst)
@@ -163,6 +171,14 @@ impl Shared {
         self.best_block_time
             .store(self.host.time(), Ordering::SeqCst);
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// [`Storage::run_within_txn`] cannot commit in this thread, as when the disk is full.
+    pub(crate) static COMMIT_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// How many times [`Storage::rewrite`] still works in this thread, when that is limited.
+    pub(crate) static REWRITES_LEFT: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
 }
 
 /// The wallet file: through the rails, or in memory.
@@ -218,6 +234,53 @@ impl Storage {
         self.store.database()
     }
 
+    /// `Rewrite`: the file without anything that was deleted. Whether that was possible.
+    pub fn rewrite(&self) -> bool {
+        #[cfg(test)]
+        if let Some(left) = REWRITES_LEFT.get() {
+            let Some(left) = left.checked_sub(1) else {
+                return false;
+            };
+            REWRITES_LEFT.set(Some(left));
+        }
+        self.database().rewrite()
+    }
+
+    /// Writes down that the copies of the file from before it was opened go with this master key, which the file is to get now
+    /// (`spec/05` WF-170). Whether that was possible.
+    fn copies_go_with(&self, key: &MasterKey) -> bool {
+        match &self.store {
+            Store::File(open) => open.copies_go_with(key).is_ok(),
+            Store::Memory(_) => true,
+        }
+    }
+
+    /// Whether some were to go before and are still there.
+    fn owes_deletion(&self) -> bool {
+        matches!(&self.store, Store::File(open) if open.owes_deletion())
+    }
+
+    /// The file has that master key now: the copies have keys that are not encrypted, or under the old passphrase.
+    fn delete_copies(&self) {
+        if let Store::File(open) = &self.store {
+            self.tell_of_copies(open.delete_copies());
+        }
+    }
+
+    /// The same, after a process that died between the two.
+    fn finish_deletion(&self) {
+        if let Store::File(open) = &self.store {
+            self.tell_of_copies(open.finish_deletion(self.master_keys.borrow().values()));
+        }
+    }
+
+    fn tell_of_copies(&self, deleted: Result<(), DatabaseError>) {
+        if deleted.is_err() {
+            self.log
+                .warning("Copies of the wallet from before it was encrypted could not be deleted");
+        }
+    }
+
     /// `WalletBatch batch(GetDatabase())`. Core throws when it cannot be made.
     pub fn batch(&self) -> Result<WalletBatch<'_>, WalletError> {
         WalletBatch::new(self.database()).map_err(|error| WalletError::Exception(error.text))
@@ -233,6 +296,8 @@ impl Storage {
             return Ok(false);
         }
         match func(&mut batch) {
+            #[cfg(test)]
+            Ok(true) if COMMIT_FAILS.get() => Ok(false),
             Ok(true) => Ok(batch.txn_commit().is_ok()),
             other => {
                 let _ = batch.txn_abort();

@@ -1,6 +1,8 @@
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
 use rbw_keys::hash::{hash256, sha256};
+use rustix::fs::{MemfdFlags, memfd_create};
 
 use super::*;
 use crate::error::Rail;
@@ -302,6 +304,71 @@ fn a_creation_that_fails_removes_its_own_files() {
         .map(|e| e.expect("entry").file_name())
         .collect();
     assert_eq!(left, ["mine"]);
+}
+
+/// The wallet of an import that failed stays when another program has it by then, and the log says so. A directory that
+/// stays because the user has files in it is no news.
+#[test]
+fn what_a_failed_import_leaves_behind() {
+    let dir = TempDir::new("behind");
+    let path = wallet(&dir);
+    let file = path.join("wallet.dat");
+    let lines = Lines::default();
+    let open_wallet = open(&dir, &path);
+    let made = open_wallet.made();
+    take_away(&made, &lines.log());
+    assert!(file.exists());
+    assert_eq!(
+        lines.take(),
+        [format!(
+            "What a failed import made in {} cannot be removed: the wallet is in use",
+            text(&path)
+        )]
+    );
+    open_wallet.close().expect("close");
+    fs::write(path.join("mine"), b"x").expect("write");
+    take_away(&made, &lines.log());
+    assert!(!file.exists());
+    assert!(path.join("mine").exists());
+    assert_eq!(lines.take(), [""; 0]);
+}
+
+/// Another file is in the place of the import's by the time it fails: it stays, and the log says so.
+#[test]
+fn a_failed_import_whose_file_was_replaced() {
+    let dir = TempDir::new("replaced");
+    let path = wallet(&dir);
+    let file = path.join("wallet.dat");
+    let lines = Lines::default();
+    let open_wallet = open(&dir, &path);
+    let made = open_wallet.made();
+    open_wallet.close().expect("close");
+    let other = path.join("other");
+    fs::write(&other, b"another's").expect("write");
+    fs::rename(&other, &file).expect("rename");
+    take_away(&made, &lines.log());
+    assert_eq!(fs::read(&file).expect("read"), b"another's");
+    assert_eq!(
+        lines.take(),
+        [format!(
+            "What a failed import made in {} cannot be removed: wallet.dat is not the file that was made",
+            text(&path)
+        )]
+    );
+}
+
+/// A dump file that is said to be longer than memory can be is refused.
+#[test]
+fn a_dump_file_too_large_to_hold() {
+    let dir = TempDir::new("large");
+    let file = File::from(memfd_create("dump", MemfdFlags::CLOEXEC).expect("a file"));
+    file.set_len(i64::MAX as u64).expect("a length");
+    let path = format!("/proc/self/fd/{}", file.as_raw_fd());
+    assert_eq!(
+        create(&dir, &path, "x").expect_err("too large").text(),
+        format!("Dump file {path} is too large to be read into memory.")
+    );
+    assert!(!dir.path().join("x").exists());
 }
 
 /// A dump file that is an open wallet is not opened; a directory or a pipe reads as nothing.

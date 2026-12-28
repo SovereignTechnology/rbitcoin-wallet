@@ -315,10 +315,12 @@ fn info_of(value: &Value) -> Option<ChainInfo> {
         best: BlockHash::from_hex(text("bestblockhash")?)?,
         initial_download: flag("initialblockdownload")?,
         pruned: flag("pruned")?,
+        // The node says the last height that it dropped
+        // (`rbitcoin:crates/rbitcoin-query/src/lib.rs:1623-1663`), Core the first that is left.
         prune_height: if value.find_value("pruneheight").is_null() {
             None
         } else {
-            Some(height("pruneheight")?)
+            Some(height("pruneheight")?.checked_add(1)?)
         },
         warnings: warnings
             .values()

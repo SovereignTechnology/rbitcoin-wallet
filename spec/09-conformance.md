@@ -40,7 +40,9 @@ on. Core's answers are kept in `results/http.json`. Those about how the program 
 stopped, and how it runs other programs, are asked by `conformance/oracles/launcher.py` (`results/launcher.json`). The
 questions about the node alone have no Core side: `conformance/oracles/node.py` starts the real `rbitcoin-node` by
 itself and holds each answer against the one this specification is written for, so a new pin that answers otherwise
-fails there.
+fails there. The five methods that Core does not have (`08` §7) are held beside it all the same, by
+`conformance/oracles/own_methods.py`: the records they write are ones that Core reads and writes, and what they say of a
+transaction is what Core's own calls say of it on a copy of the wallet.
 
 What an option does on the network and over time is asked by `conformance/oracles/effects.py` (`results/effects.json`):
 whom the program calls and through what, whom it takes in and with which rights, where a payment goes, and what is left
