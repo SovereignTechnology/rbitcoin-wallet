@@ -3,7 +3,8 @@
 //!
 //! Every function waits for its answer, so the program calls it on a thread of its own. Every request has its own
 //! connection, as `bitcoin-cli`'s have: the endpoint takes sixteen (`core:src/httpserver.h:47`), and one that is kept
-//! would be missing to its other clients for as long as the window is open.
+//! would be missing to its other clients for as long as the window is open. Only the calls of one console line share
+//! one, for as long as the line runs.
 
 mod attach;
 mod endpoint;
@@ -57,11 +58,19 @@ impl Link {
     }
 
     /// What the console shows for a command. It waits for as long as the command takes, as Qt does.
+    ///
+    /// A line can give the result of one call to the next. All of them go over one connection, so to one and the same
+    /// program. When it ends, so does the line: another node may have the address by then, and what the first one said
+    /// is not for it.
     #[must_use]
     pub fn run(&self, command: &Command) -> Answer {
-        let path = &command.path;
+        let mut talk = None;
         answer(&command.line, &mut |method, params| {
-            self.endpoint.call(&self.tr, path, method, &params, None)
+            let talk = match &mut talk {
+                Some(talk) => talk,
+                none => none.insert(self.endpoint.talk(&self.tr)?),
+            };
+            talk.call(&command.path, method, &params)
         })
     }
 
@@ -70,8 +79,8 @@ impl Link {
         let health = self.health.filter(|health| endpoint::is_here(*health))?;
         let head = format!("GET {route} HTTP/1.1\r\nHost: {health}\r\nConnection: close\r\n\r\n");
         let until = http::Deadline::after(Some(ROUTE));
-        let stream = http::connect(health, until).ok()?;
-        let reply = http::exchange(stream, head.as_bytes(), ROUTE_MAX, until).ok()?;
+        let mut stream = http::connect(health, until).ok()?;
+        let reply = http::exchange(&mut stream, head.as_bytes(), ROUTE_MAX, until).ok()?;
         Some((reply.status, reply.body))
     }
 }
@@ -86,7 +95,7 @@ mod tests {
     use rbw_json::Value;
 
     use super::*;
-    use crate::testing::{Folder, json, nobody, reply, serve};
+    use crate::testing::{Folder, json, nobody, reply, serve, serve_each};
 
     fn link(folder: &Folder, endpoint: SocketAddr, health: Option<SocketAddr>) -> Link {
         folder.write(".cookie", &format!("name:{}", "w".repeat(9)));
@@ -137,10 +146,10 @@ mod tests {
     #[test]
     fn a_console_line_can_make_several_calls_of_the_chosen_wallet() {
         let folder = Folder::new("console");
-        let (endpoint, calls) = serve(vec![
+        let (endpoint, calls) = serve_each(vec![vec![
             reply(200, r#"{"result":"aa","error":null,"id":1}"#),
             reply(200, r#"{"result":{"height":0},"error":null,"id":1}"#),
-        ]);
+        ]]);
         let command = Command {
             line: "getblock(getblockhash(0) 1)[height]".to_owned(),
             path: "/wallet/a%20b".to_owned(),
@@ -148,6 +157,7 @@ mod tests {
         let link = link(&folder, endpoint, None);
         assert_eq!(link.run(&command), Answer::Reply("0".to_owned()));
         let calls = calls.join().expect("calls");
+        assert_eq!(calls.len(), 2);
         assert!(
             calls
                 .iter()
@@ -160,5 +170,42 @@ mod tests {
                 .expect("an array");
             params
         });
+    }
+
+    #[test]
+    fn a_console_line_stops_when_its_connection_ends_between_two_calls() {
+        let folder = Folder::new("two-nodes");
+        // The second connection would reach another node at the same address.
+        let (endpoint, calls) = serve_each(vec![
+            vec![reply(200, r#"{"result":"aa","error":null,"id":1}"#)],
+            vec![reply(200, r#"{"result":"sent","error":null,"id":1}"#)],
+        ]);
+        let command = Command {
+            line: "sendtoaddress(getnewaddress(), 1)".to_owned(),
+            path: "/wallet/a".to_owned(),
+        };
+        let link = link(&folder, endpoint, None);
+        let Answer::Error(text) = link.run(&command) else {
+            panic!("it went on");
+        };
+        let whys = [
+            "Error: The connection broke",
+            "Error: The reply cannot be read",
+        ];
+        assert!(whys.iter().any(|why| text.starts_with(why)), "{text}");
+        // The next line is another matter, and it is the first that the other node hears.
+        let next = Command {
+            line: "uptime".to_owned(),
+            path: "/".to_owned(),
+        };
+        assert_eq!(link.run(&next), Answer::Reply("sent".to_owned()));
+        let calls = calls.join().expect("calls");
+        let methods = calls
+            .iter()
+            .map(|call| json(call).find_value("method").write());
+        assert_eq!(
+            methods.collect::<Vec<_>>(),
+            [&b"\"getnewaddress\""[..], b"\"uptime\""]
+        );
     }
 }
