@@ -45,7 +45,9 @@ const SENT: &str = "rbw_sent";
 
 /// Whether a method of the wallet's category is built.
 pub(crate) fn built(method: &Method) -> bool {
-    OWN_METHODS.contains(&method.name) || WALLET_METHODS.contains(&method.name)
+    OWN_METHODS.contains(&method.name)
+        || WALLET_METHODS.contains(&method.name)
+        || rbw_rpc_model::own_methods().contains(method)
 }
 
 /// What the launcher answers to a request of the edge's.

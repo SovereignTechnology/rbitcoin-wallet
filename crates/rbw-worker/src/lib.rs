@@ -77,8 +77,8 @@ pub const UTIL_METHODS: &[&str] = &[
 /// ask the node with, in which the descriptor's script stands in its place.
 pub const CONVERTED_METHODS: &[&str] = &["generateblock", "generatetodescriptor"];
 
-/// The wallet methods a wallet process answers, in the order of the method table. The edge answers `listwallets` and
-/// `listwalletdir` besides.
+/// Core's wallet methods that a wallet process answers, in the order of the method table. The edge answers `listwallets`
+/// and `listwalletdir` besides. The process also answers `rbw_rpc_model::own_methods`.
 pub const WALLET_METHODS: &[&str] = &[
     "abandontransaction",
     "abortrescan",

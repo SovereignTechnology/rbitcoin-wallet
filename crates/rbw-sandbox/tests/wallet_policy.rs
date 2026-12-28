@@ -194,6 +194,40 @@ fn child(dir: &Path, outside: &Path) {
             "unshare",
             errno(i64::from(unsafe { libc::unshare(libc::CLONE_NEWUSER) })),
         );
+        // SAFETY: without a stack of its own the child is a copy of this process, as after `fork`, which has one
+        // thread; it ends at once.
+        let copy = unsafe {
+            libc::syscall(
+                libc::SYS_clone,
+                libc::c_long::from(libc::CLONE_NEWUSER | libc::SIGCHLD),
+                0 as libc::c_long,
+                0 as libc::c_long,
+                0 as libc::c_long,
+                0 as libc::c_long,
+            )
+        };
+        if copy == 0 {
+            // SAFETY: it ends the child and runs nothing of this program's.
+            unsafe { libc::_exit(0) };
+        }
+        say("clone a user namespace", errno(copy));
+        // SAFETY: with no arguments and a size of 0 the kernel refuses the call before it reads or makes anything.
+        let clone3 = unsafe {
+            libc::syscall(
+                libc::SYS_clone3,
+                std::ptr::null::<libc::c_void>(),
+                0 as libc::c_ulong,
+            )
+        };
+        let missing = io::Error::last_os_error().raw_os_error() == Some(libc::ENOSYS);
+        println!(
+            "probe clone3: {}",
+            if clone3 == -1 && missing {
+                "missing"
+            } else {
+                "there"
+            }
+        );
         let (reading, _writing) = io::pipe().expect("pipe");
         let fd = reading.as_raw_fd();
         // SAFETY: F_SETOWN on our own pipe takes an integer; without O_ASYNC no signal would follow.
@@ -372,11 +406,13 @@ fn parent() -> i32 {
             "io_uring_setup",
             "keyctl",
             "unshare",
+            "clone a user namespace",
             "fcntl F_SETOWN",
             "ioctl FIOSETOWN",
         ] {
             expect(name, "denied");
         }
+        expect("clone3", "missing");
         expect("fcntl F_SETFD", "ok");
         expect("Seccomp", "2");
         expect("NoNewPrivs", "1");
