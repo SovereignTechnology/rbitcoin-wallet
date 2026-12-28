@@ -248,6 +248,11 @@ impl Storage {
         }
     }
 
+    /// Whether some were to go before and are still there.
+    fn owes_deletion(&self) -> bool {
+        matches!(&self.store, Store::File(open) if open.owes_deletion())
+    }
+
     /// The file has that master key now: the copies have keys that are not encrypted, or under the old passphrase.
     fn delete_copies(&self) {
         if let Store::File(open) = &self.store {

@@ -260,8 +260,18 @@ impl Wallet {
                 master_key.derive_iterations
             ));
             // Without that a process that dies in the middle leaves the copies. The user is not kept from a new passphrase for
-            // it: the copies go below in any case.
-            let _ = st.copies_go_with(&master_key);
+            // it: the copies go below in any case. But when they had to go before and are still there, the sidecar can say
+            // so by the key that would go now, and the next load would believe that this one was never written.
+            if !st.copies_go_with(&master_key) && st.owes_deletion() {
+                if was_locked {
+                    st.lock_keys();
+                }
+                return Err(WalletError::Database(
+                    "The passphrase was not changed: copies of the wallet from before are still to be deleted, and that \
+                     could not be written down"
+                        .to_owned(),
+                ));
+            }
             let written = st.batch()?.write_master_key(id, &master_key).is_ok();
             st.master_keys.borrow_mut().insert(id, master_key);
             if was_locked {

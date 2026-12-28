@@ -951,6 +951,12 @@ impl OpenWallet {
         Ok(())
     }
 
+    /// Whether copies are still there that had to go before. The sidecar says so too, unless it could not be written then: it
+    /// can still have only the master key that they were to go with.
+    pub fn owes_deletion(&self) -> bool {
+        self.state.borrow().copies == Some(Due::Now)
+    }
+
     /// Deletes the copies, once the master key of [`Self::copies_go_with`] is in the wallet. What fails is tried again at the
     /// next open.
     pub fn delete_copies(&self) -> Result<(), DatabaseError> {

@@ -371,7 +371,8 @@ fn private_key(process: &Process) -> Key {
     key.unwrap().key
 }
 
-/// How often these bytes are in the wallet's file.
+/// How often these bytes are in the wallet's file. The wallet must not be loaded: a process that closes a second descriptor
+/// of a file loses its lock on it (`spec/06` SE-081).
 fn count_in_file(fixture: &Fixture, bytes: &[u8]) -> usize {
     let file = fs::read(fixture.dir.path().join("w/wallet.dat")).unwrap();
     let parts = file.windows(bytes.len());
@@ -455,8 +456,7 @@ fn the_next_load_deletes_what_a_killed_process_left() {
     }
 }
 
-/// `spec/05` WF-170: the copies cannot be deleted, the next change of the passphrase is not written, and the wallet is loaded
-/// again.
+/// `spec/05` WF-170: the copies cannot be deleted when the wallet is encrypted, and go when it is loaded again.
 #[test]
 fn copies_that_stayed_are_due_at_the_next_load() {
     let fixture = Fixture::new();
@@ -474,6 +474,42 @@ fn copies_that_stayed_are_due_at_the_next_load() {
     done(&process, "loadwallet", r#"["w"]"#);
     assert!(!copy.exists());
     assert_eq!(sidecar(&fixture).1, None);
+    process.stop();
+}
+
+/// `spec/05` WF-170: the copies are still there, the sidecar has only the line from before the encryption, and it cannot be
+/// written any more. With another key in the wallet the next load would take that line for one of an encryption that never was.
+#[test]
+fn a_deletion_that_is_due_does_not_go_with_the_key() {
+    let fixture = Fixture::new();
+    let passphrase = passphrase();
+    let process = fixture.wallet();
+    let copy = copy_of_before(&fixture);
+    fs::remove_file(&copy).unwrap();
+    fs::create_dir(&copy).unwrap();
+    done(&process, "encryptwallet", &format!("[{passphrase:?}]"));
+    let key = line_of_key(&process);
+    let (path, line) = sidecar(&fixture);
+    assert_eq!(line.unwrap(), "copies now");
+    let text = fs::read_to_string(&path).unwrap();
+    fs::write(&path, text.replace("copies now", &key)).unwrap();
+    let in_the_way = path.with_file_name("state.tmp");
+    fs::create_dir(&in_the_way).unwrap();
+
+    let change = format!("[{passphrase:?},\"another {passphrase}\"]");
+    let refusal = refused(&process, "walletpassphrasechange", &change);
+    assert!(
+        refusal.contains("The passphrase was not changed"),
+        "{refusal}"
+    );
+    assert_eq!(line_of_key(&process), key);
+    assert_eq!(sidecar(&fixture).1.as_ref(), Some(&key));
+    assert!(refused(&process, "listdescriptors", "[true]").starts_with("-13:"));
+
+    fs::remove_dir(&in_the_way).unwrap();
+    done(&process, "walletpassphrasechange", &change);
+    assert_ne!(line_of_key(&process), key);
+    assert_eq!(sidecar(&fixture).1.unwrap(), "copies now");
     process.stop();
 }
 
@@ -509,7 +545,9 @@ fn encryption_without_the_last_rewrite() {
     let passphrase = passphrase();
     let process = fixture.wallet();
     let key = private_key(&process);
+    done(&process, "unloadwallet", r#"["w"]"#);
     assert!(count_in_file(&fixture, key.expose_secret()) >= 1);
+    done(&process, "loadwallet", r#"["w"]"#);
     REWRITES_LEFT.set(Some(1));
     done(&process, "encryptwallet", &format!("[{passphrase:?}]"));
     assert_eq!(REWRITES_LEFT.replace(None), Some(0));
@@ -520,9 +558,9 @@ fn encryption_without_the_last_rewrite() {
     done(&process, "loadwallet", r#"["w"]"#);
     let info = done(&process, "getaddressinfo", &format!("[{address:?}]"));
     assert_eq!(js(&info, "ismine"), "true");
+    process.stop();
     assert_eq!(count_in_file(&fixture, PLAIN), 0);
     assert_eq!(count_in_file(&fixture, key.expose_secret()), 0);
-    process.stop();
 }
 
 /// `spec/05` WF-179: the keys are encrypted in the file, and the new descriptors cannot be written, as on a full disk.
@@ -533,11 +571,11 @@ fn encryption_without_new_keys() {
     let encrypt = format!("[{passphrase:?}]");
     let process = fixture.wallet();
     let (address, _) = new_address(&process, "");
-    done(&process, "unloadwallet", r#"["w"]"#);
-    done(&process, "loadwallet", r#"["w"]"#);
     let key = private_key(&process);
+    done(&process, "unloadwallet", r#"["w"]"#);
     assert!(count_in_file(&fixture, PLAIN) >= 8);
     assert!(count_in_file(&fixture, key.expose_secret()) >= 8);
+    done(&process, "loadwallet", r#"["w"]"#);
 
     let copy = copy_of_before(&fixture);
 
