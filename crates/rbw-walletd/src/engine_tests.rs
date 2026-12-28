@@ -272,6 +272,64 @@ fn the_calls_the_edge_makes_of_its_own() {
     wallet.engine.stop();
 }
 
+/// CS-031: the node drops a block that the wallet has not read. No client asks again on that error for ever, as it does
+/// on Core's warmup, and what needs no chain goes on.
+#[test]
+fn a_wallet_that_pruning_overtook() {
+    let dir = TempDir::new("walletd-overtaken").unwrap();
+    let node = PlayedNode::new(3);
+    let wallet = process(dir.path(), &node, &[]);
+    wallet.call("createwallet", r#"["w"]"#);
+    node.lock().pruned = Some(10);
+    for _ in 0..20 {
+        node.mine(&[]);
+    }
+    for (method, params) in [("getbalance", "[]"), ("getwalletinfo", "[]"), (SYNC, "[]")] {
+        let error = wallet.try_call(method, params).unwrap_err();
+        assert_eq!(error.code, RpcErrorCode::WalletError, "{method}");
+        assert_eq!(
+            String::from_utf8_lossy(&error.message),
+            "the node has pruned block 4, which this wallet has not read yet; \
+             the wallet can only go on with a node that does not prune",
+            "{method}"
+        );
+    }
+    // It stays where it was, and what needs no block still works.
+    let read = wallet.engine.process.wallet().unwrap();
+    assert_eq!(read.lock().state.last_block_height(), 3);
+    drop(read);
+    wallet.call("getnewaddress", "[]");
+    wallet.call("unloadwallet", r#"["w"]"#);
+    wallet.engine.stop();
+}
+
+/// A wallet that is younger than what the node dropped misses nothing. Where a rescan can begin is the first block that
+/// is left.
+#[test]
+fn a_young_wallet_on_a_pruned_node() {
+    let dir = TempDir::new("walletd-young").unwrap();
+    let node = PlayedNode::new(3);
+    let wallet = process(dir.path(), &node, &[("-mocktime", "3000000000")]);
+    wallet.call("createwallet", r#"["w"]"#);
+    node.lock().pruned = Some(15);
+    for _ in 0..20 {
+        node.mine(&[]);
+    }
+    assert_eq!(wallet.balances(), NOTHING);
+    let height = wallet.engine.process.wallet().unwrap();
+    assert_eq!(height.lock().state.last_block_height(), 23);
+    drop(height);
+    let error = wallet.try_call("rescanblockchain", "[14]").unwrap_err();
+    assert_eq!(
+        String::from_utf8_lossy(&error.message),
+        "Can't rescan beyond pruned data. Use RPC call getblockchaininfo to determine your pruned height."
+    );
+    let scanned = wallet.call("rescanblockchain", "[15]");
+    let stop = scanned.find_value("stop_height");
+    assert_eq!(stop.get_int::<i32>().unwrap(), 23);
+    wallet.engine.stop();
+}
+
 /// A wallet of the startup whose node has not served yet is opened once it serves, as Core opens its wallets once its
 /// chain is loaded (`core:src/init.cpp:1885`, `:2003-2005`).
 #[test]

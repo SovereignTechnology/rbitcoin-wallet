@@ -23,7 +23,8 @@
 //!   calls without one go on. The connection and its place in the budget are free during the pause.
 //! * **Refused, or no socket**: [`LinkError::NotServing`] at once. The caller backs off and tries again
 //!   (`spec/04` section 8, "Gone").
-//! * **Any other failed connect**: twice more, 50 ms apart, then [`LinkError::NotServing`].
+//! * **Any other failed connect**: twice more, 50 ms apart, then [`LinkError::NotServing`]; at once when the
+//!   next pause would reach the call's deadline.
 //! * **Not written, or a kept connection that was closed meanwhile**: sent again on a new connection. A
 //!   call that is not read-only never goes on a kept connection, since one that ends with no reply may
 //!   have been closed by a node that ran the call and then died.

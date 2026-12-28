@@ -70,7 +70,10 @@ fn a_handed_destination_is_written() {
         "false"
     );
     // Nothing of SQLite's copy stays beside the wallet's copies.
-    let scratch = fixture.dir.path().join("rbw-wallet-copies/rbw-backup.tmp");
+    let scratch = fixture
+        .dir
+        .path()
+        .join("rbw-wallet-copies/w/rbw-backup.tmp");
     assert!(!scratch.exists());
 
     let other = path(&fixture, "other");
