@@ -49,7 +49,8 @@ impl Wallet {
             }
             WalletPlace::Folder(_) => {}
         }
-        let restored = restore_file(backup, target, &file.rails(&env.name)).map_err(failed)?;
+        let (rails, settings) = (file.rails(&env.name), file.settings(&env));
+        let restored = restore_file(backup, target, &rails, &settings).map_err(failed)?;
         let log = env.log.clone();
         let loaded = Self::load(env, options, file, warnings);
         if loaded.is_err()

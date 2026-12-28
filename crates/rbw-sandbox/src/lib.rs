@@ -2,8 +2,8 @@
 //!
 //! - [`harden`]: no new privileges, not dumpable, no core file;
 //! - [`deny_calls`]: a seccomp filter that answers the listed system calls with `EPERM`, some of them only for certain
-//!   arguments, and kills the process for a call made under another architecture or through the x32 ABI, either of
-//!   which would pass a list of numbers by;
+//!   arguments, and one as if the kernel did not have it, and kills the process for a call made under another
+//!   architecture or through the x32 ABI, either of which would pass a list of numbers by;
 //! - [`scope_process`]: a Landlock domain without path rules, so that the process can no longer trace, or read through
 //!   `/proc`, any process outside it, and where the kernel has the scopes, nor signal one;
 //! - [`restrict_paths`]: Landlock, so that the filesystem can be reached only beneath the paths given;
@@ -110,6 +110,10 @@ pub enum Rule {
     /// `EPERM` when the second argument is one of these commands, compared on its low 32 bits, which are all the
     /// kernel reads of it.
     DenyCommands(&'static [u32]),
+    /// `EPERM` when the first argument has one of these bits, among its low 32 bits, which are all the kernel reads of it.
+    DenyFlags(u32),
+    /// `ENOSYS`, always, as from a kernel that does not have the call.
+    Missing,
 }
 
 /// A system call: its name, its number on this architecture, and what the filter does with it.
@@ -136,13 +140,37 @@ const fn deny(name: &'static str, number: c_long) -> Syscall {
 const FCNTL_SET_OWNER: &[u32] = &[8, 15];
 /// `ioctl`'s commands that do the same for a socket (`asm-generic/sockios.h`): `FIOSETOWN`, `SIOCSPGRP`.
 const IOCTL_SET_OWNER: &[u32] = &[0x8901, 0x8902];
+/// `clone`'s flags that make a namespace (`linux/sched.h`). `CLONE_NEWTIME` is not one of them: in `clone` its bit belongs to
+/// the signal in the lowest byte, and only `unshare` and `clone3` take it.
+const CLONE_NAMESPACES: u32 = (libc::CLONE_NEWNS
+    | libc::CLONE_NEWCGROUP
+    | libc::CLONE_NEWUTS
+    | libc::CLONE_NEWIPC
+    | libc::CLONE_NEWUSER
+    | libc::CLONE_NEWPID
+    | libc::CLONE_NEWNET)
+    .cast_unsigned();
+
+/// `clone` makes threads and no namespace.
+const CLONE: Syscall = Syscall {
+    name: "clone",
+    number: libc::SYS_clone,
+    rule: Rule::DenyFlags(CLONE_NAMESPACES),
+};
+/// `clone3` has its flags behind a pointer, which no filter follows. The C library makes threads with `clone` where there is
+/// no `clone3`.
+const CLONE3: Syscall = Syscall {
+    name: "clone3",
+    number: libc::SYS_clone3,
+    rule: Rule::Missing,
+};
 
 /// What a wallet process gives up (`spec/06-security.md` §7): running a program; making a socket; reaching another
 /// process by tracing it, through its memory, by taking its descriptors, or with a signal, sent or asked for through a
 /// descriptor; io_uring, whose operations no seccomp filter sees; and the kernel's state shared with the user's other
 /// processes or with the kernel itself: keyrings, new namespaces, BPF programs, performance counters and userfaultfd.
-/// `tgkill` stays for the process's own threads, because `abort` signals its own thread with it. Reaching another
-/// process through `/proc` is [`scope_process`]'s.
+/// `clone` stays for making threads, and `tgkill` for the process's own, because `abort` signals its own thread with it.
+/// Reaching another process through `/proc` is [`scope_process`]'s.
 pub const WALLET_DENIED: &[Syscall] = &[
     deny("execve", libc::SYS_execve),
     deny("execveat", libc::SYS_execveat),
@@ -166,6 +194,8 @@ pub const WALLET_DENIED: &[Syscall] = &[
     deny("request_key", libc::SYS_request_key),
     deny("unshare", libc::SYS_unshare),
     deny("setns", libc::SYS_setns),
+    CLONE,
+    CLONE3,
     deny("bpf", libc::SYS_bpf),
     deny("perf_event_open", libc::SYS_perf_event_open),
     deny("userfaultfd", libc::SYS_userfaultfd),
@@ -224,18 +254,19 @@ fn jump(code: u32, k: u32, jt: u8, jf: u8) -> sock_filter {
 }
 
 /// The filter for a process whose id is `own`: another architecture or an x32 call kills the process, a listed call
-/// gets `EPERM` as its rule says, any other call is allowed. `None` for an architecture without a filter here, or a
+/// gets what its rule says, any other call is allowed. `None` for an architecture without a filter here, or a
 /// list longer than a jump can pass.
 ///
 /// The program: the architecture and x32 checks; one comparison per listed call; ALLOW; EPERM; then, for each call
 /// whose rule reads an argument, a block that loads it and ends in its own ALLOW and EPERM, since a filter only jumps
-/// forward.
+/// forward, and for one that is missing its ENOSYS.
 pub fn filter(calls: &[Syscall], own: u32) -> Option<Vec<sock_filter>> {
-    use libc::{BPF_ABS, BPF_JEQ, BPF_JGE, BPF_JMP, BPF_K, BPF_LD, BPF_RET, BPF_W};
+    use libc::{BPF_ABS, BPF_JEQ, BPF_JGE, BPF_JMP, BPF_JSET, BPF_K, BPF_LD, BPF_RET, BPF_W};
     let arch = AUDIT_ARCH?;
     let kill = libc::SECCOMP_RET_KILL_PROCESS;
     let allow = libc::SECCOMP_RET_ALLOW;
     let eperm = libc::SECCOMP_RET_ERRNO | u32::try_from(libc::EPERM).ok()?;
+    let enosys = libc::SECCOMP_RET_ERRNO | u32::try_from(libc::ENOSYS).ok()?;
     let load = |offset| statement(BPF_LD | BPF_W | BPF_ABS, offset);
     let ret = |action| statement(BPF_RET | BPF_K, action);
     let mut program = vec![
@@ -274,6 +305,21 @@ pub fn filter(calls: &[Syscall], own: u32) -> Option<Vec<sock_filter>> {
                     blocks.push(jump(BPF_JMP | BPF_JEQ | BPF_K, *command, past, 0));
                 }
                 blocks.extend([ret(allow), ret(eperm)]);
+                start
+            }
+            Rule::DenyFlags(flags) => {
+                let start = denied_at + 1 + blocks.len();
+                blocks.extend([
+                    load(OFFSET_ARG0),
+                    jump(BPF_JMP | BPF_JSET | BPF_K, flags, 1, 0),
+                    ret(allow),
+                    ret(eperm),
+                ]);
+                start
+            }
+            Rule::Missing => {
+                let start = denied_at + 1 + blocks.len();
+                blocks.push(ret(enosys));
                 start
             }
         };
@@ -644,6 +690,8 @@ pub const EDGE_DENIED: &[Syscall] = &[
     deny("request_key", libc::SYS_request_key),
     deny("unshare", libc::SYS_unshare),
     deny("setns", libc::SYS_setns),
+    CLONE,
+    CLONE3,
     deny("bpf", libc::SYS_bpf),
     deny("perf_event_open", libc::SYS_perf_event_open),
     deny("userfaultfd", libc::SYS_userfaultfd),
@@ -769,6 +817,8 @@ pub const CHAIN_DENIED: &[Syscall] = &[
     deny("request_key", libc::SYS_request_key),
     deny("unshare", libc::SYS_unshare),
     deny("setns", libc::SYS_setns),
+    CLONE,
+    CLONE3,
     deny("bpf", libc::SYS_bpf),
     deny("perf_event_open", libc::SYS_perf_event_open),
     deny("userfaultfd", libc::SYS_userfaultfd),
@@ -827,6 +877,8 @@ pub const UTIL_DENIED: &[Syscall] = &[
     deny("request_key", libc::SYS_request_key),
     deny("unshare", libc::SYS_unshare),
     deny("setns", libc::SYS_setns),
+    CLONE,
+    CLONE3,
     deny("bpf", libc::SYS_bpf),
     deny("perf_event_open", libc::SYS_perf_event_open),
     deny("userfaultfd", libc::SYS_userfaultfd),

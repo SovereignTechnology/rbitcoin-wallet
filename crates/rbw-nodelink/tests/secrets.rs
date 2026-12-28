@@ -101,7 +101,13 @@ fn errors_show_nothing_of_the_call_and_nothing_of_the_reply() {
     }
     node.fake
         .on_call("getrawtransaction", |_| Answer::Fault(Fault::WorkQueueFull));
-    let until = Instant::now() + Duration::from_millis(50);
+    // The next try would come after the deadline, however long the answer to this one takes.
+    let link = node.link_with(Limits {
+        backoff_start: Duration::from_secs(3600),
+        backoff_max: Duration::from_secs(3600),
+        ..limits()
+    });
+    let until = Instant::now() + Duration::from_secs(60);
     let error = link.call(&request, Urgency::barrier(until)).unwrap_err();
     assert_eq!(error, LinkError::Overloaded);
     assert_clean("overloaded", &shown(&error));
