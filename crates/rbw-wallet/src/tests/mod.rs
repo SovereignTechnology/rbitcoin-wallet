@@ -382,9 +382,9 @@ pub(crate) fn handed_file(path: &Path, write: bool) -> Handed {
     Handed::File(HandedFile::new(std::os::fd::OwnedFd::from(file)))
 }
 
-/// The result of a call that has to have one.
+/// The result of a call that has to have one. Its parameters can hold a passphrase, and are not printed.
 pub(crate) fn done(process: &Process, method: &str, params: &str) -> Value {
-    call(process, method, params).unwrap_or_else(|error| panic!("{method} {params}: {error}"))
+    call(process, method, params).unwrap_or_else(|error| panic!("{method}: {error}"))
 }
 
 /// The text of a result.
