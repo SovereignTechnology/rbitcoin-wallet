@@ -493,6 +493,38 @@ mod tests {
         assert_eq!(console.input(), "typed");
     }
 
+    /// The end of the line is no end of the argument: a backslash takes it away, and a bracket is missing.
+    #[test]
+    fn a_hidden_argument_without_an_end_is_neither_shown_nor_kept() {
+        for (before, after) in [
+            (" ", "\\"),
+            (" ", " 60\\"),
+            ("(", " getblockcount("),
+            (" \"", "\\\""),
+        ] {
+            let line = format!("walletpassphrase{before}{}{after}", "w".repeat(9));
+            let mut console = console();
+            match enter(&mut console, &line, None) {
+                Submit::Run(command) => {
+                    assert_eq!(command.line, line);
+                    console.answered(&EN, NOW, Answer::Reply(String::new()));
+                    let echo = (Kind::Request, "walletpassphrase(…)".to_owned());
+                    assert!(shown(&console).contains(&echo), "{after}");
+                    console.browse(-1);
+                    assert_eq!(console.input(), "walletpassphrase(…)", "{after}");
+                }
+                // It stays in the field alone, for the user to end it.
+                other => {
+                    assert!(matches!(other, Submit::Refused(_)), "{after}");
+                    assert!(shown(&console).is_empty(), "{after}");
+                    console.set_input(String::new());
+                    console.browse(-1);
+                }
+            }
+            assert!(!format!("{console:?}").contains("www"), "{after}");
+        }
+    }
+
     #[test]
     fn a_line_that_was_left_does_not_come_back_after_it_was_given_up() {
         let typed = format!("walletpassphrase {} 60", "w".repeat(9));
