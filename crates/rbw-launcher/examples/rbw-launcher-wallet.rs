@@ -158,6 +158,8 @@ impl Engine for Played {
                 self.folder()?;
                 let name = self.name();
                 if name.starts_with("slow") {
+                    // For the test, which stops the launcher now and not before the call is here.
+                    log_line("all", Level::Info, "played: waits");
                     let interrupted = self.interrupted.lock().unwrap();
                     drop(
                         self.changed

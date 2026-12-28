@@ -756,7 +756,11 @@ HTTP statuses Core uses: 200, 204, 400, 401, 403, 404, 405, 413, 500, 503 (`core
   method that answers -32601 there is neither listed nor known by name, as in a Core build without it. The
   category titles `rpc_help.py` expects are those of its configuration: `Wallet` if the wallet is compiled,
   `Signer` if the external signer is, `Zmq` if ZMQ is (`:136-150`).
-  Verified by: `rpc_help.py`.
+
+  The five methods that Core does not have (`08` §7) MUST be in neither the listing nor the argument map, nor in the
+  OpenRPC document of TR-075: these are Core's, and clients compare them. `help <name>` gives the text of one, which
+  says that it is not a method of Bitcoin Core, as it gives that of a hidden method of Core's.
+  Verified by: `rpc_help.py`; `probe:rbw-methods`.
 - **TR-074 getrpcinfo.** The result has exactly `active_commands` (objects with `method` and `duration` in
   microseconds) and `logpath` (`core:src/rpc/server.cpp:203-247`). `active_commands` lists every request the
   edge is executing, forwarded and wallet calls included, the `getrpcinfo` call itself among them
@@ -820,9 +824,10 @@ start on a steady clock (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:385-38
 ### 6.1 Routing
 
 - **TR-080 Closed routing table.** Generated from `02-rpc-overlay.toml` and the pinned dump: each Core 32.1
-  method has one owner (`wallet`, `gapfill`, `local`, `rewrite`, `proxy`, `proxy-observed`, `node-absent`). A name that is
-  not a Core 32.1 method, is `node-absent`, or is outside the listener's profile set answers -32601 `Method not
-  found` from the edge and is never forwarded. (The node's own text for many unsupported Core names is
+  method has one owner (`wallet`, `gapfill`, `local`, `rewrite`, `proxy`, `proxy-observed`, `node-absent`). The five
+  methods of `08` §7 are the wallet's too, and are written by hand (`crates/rbw-rpc-model/src/own.rs`). Any other name
+  that is not a Core 32.1 method, and one that is `node-absent` or outside the listener's profile set, answers -32601
+  `Method not found` from the edge and is never forwarded. (The node's own text for many unsupported Core names is
   `<method> is not supported (see docs/rpc.md)`, `rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:704-830`.)
   As built at steps S12, S13, S18 to S21, S30, S31, S34, S35 and S37 of `docs/m0-plan.md`, the edge's table is the owner
   column and 33 names (`route` in `crates/rbw-edge-core/src/rpc.rs`):
@@ -837,6 +842,7 @@ start on a steady clock (`rbitcoin:crates/rbitcoin-rpc/src/methods/mod.rs:385-38
   | `getdescriptoractivity`, `scanblocks` | `gapfill` | `rbw-util`, which asks `rbw-chain` for blocks, filters, the mempool and the transactions whose outputs are spent (`04` CS-046, CS-085) |
   | `enumeratesigners` | `gapfill` | `rbw-util`, which asks the launcher for the external signer (`03a` §8.3, `07` LA-121) |
   | 59 methods | `wallet` | the wallet's process, for the methods of `rbw_worker::WALLET_METHODS`; the edge and the launcher for `listwallets` and `listwalletdir`; -32601 for the others until they are built (`docs/m1-plan.md`), and for all of them with `-disablewallet` |
+  | the five `rbw_` methods of `08` §7 | none, they are not Core's | the wallet's process; -32601 with `-disablewallet` |
   | 53 and 10 methods | `proxy`, `proxy-observed` | forwarded (TR-082); the answers of the 10 are held for the wallets (TR-086) |
   | `generatetodescriptor` | `proxy-observed` | forwarded with its descriptor converted by `rbw-util` (TR-081) |
   | 21 methods, and any other name | `node-absent` | -32601 |

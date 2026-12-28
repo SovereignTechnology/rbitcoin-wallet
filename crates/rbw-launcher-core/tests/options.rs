@@ -42,10 +42,10 @@ fn findings(argv: &[&str]) -> Vec<Finding> {
     evaluate(&args, args.get_chain_type().unwrap()).unwrap()
 }
 
-/// What an evaluation finds when no option asks for anything: Core's default listeners, which the
-/// launcher writes because the node's own default is another (spec/07 decision D12).
-fn is_default_listener(finding: &Finding) -> bool {
-    matches!(&finding.verdict, Verdict::NodeConf(line) if line.key == "listen")
+/// What an evaluation finds when no option asks for anything: Core's default listeners and its default `-discover=1`,
+/// which the launcher writes because the node's own defaults are others (spec/07 decision D12).
+fn is_default(finding: &Finding) -> bool {
+    matches!(&finding.verdict, Verdict::NodeConf(line) if ["listen", "discover_from_peers"].contains(&line.key))
 }
 
 /// The verdicts about one option.
@@ -268,7 +268,7 @@ fn every_refused_row_refuses_only_a_non_default_value() {
             [Verdict::Refused(expected.into_bytes())],
             "{set}"
         );
-        assert!(findings(&[]).iter().all(is_default_listener), "nothing set");
+        assert!(findings(&[]).iter().all(is_default), "nothing set");
         if let Some(at_default) = at_default {
             assert_eq!(verdicts(&[&at_default], row.name), [], "{at_default}");
         }
@@ -522,7 +522,7 @@ fn emulated_options_name_their_owner() {
     let found = findings(&["-rpcport=1234", "-keypool=5", "-daemon=0"]);
     let owners: Vec<(&str, &str)> = found
         .iter()
-        .filter(|finding| !is_default_listener(finding))
+        .filter(|finding| !is_default(finding))
         .map(|finding| match finding.verdict {
             Verdict::Emulated(owner) => (finding.option.name, owner.as_str()),
             ref other => panic!("{other:?}"),
@@ -562,7 +562,8 @@ fn no_text_holds_a_sensitive_value() {
             Verdict::Refused(text)
             | Verdict::Invalid(_, text)
             | Verdict::CoreWarning(_, text)
-            | Verdict::Warning(text) => {
+            | Verdict::Warning(text)
+            | Verdict::Note(text) => {
                 assert!(!String::from_utf8_lossy(text).contains(CANARY));
             }
             Verdict::NodeConf(line) => {
@@ -574,9 +575,9 @@ fn no_text_holds_a_sensitive_value() {
         assert!(!format!("{finding:?}").contains(CANARY), "{finding:?}");
     }
     assert_eq!(sensitive_lines, 1);
-    // The six that are set, and Core's three default listeners: bind on any address, both families, and its
-    // default onion target (core:src/init.cpp:2215, :2270-2278).
-    assert_eq!(found.len(), 9);
+    // The six that are set, Core's three default listeners: bind on any address, both families, and its default onion
+    // target (core:src/init.cpp:2215, :2270-2278), and its default -discover=1.
+    assert_eq!(found.len(), 10);
     // No SENSITIVE option is refused or warned about, so no such text could name its value at all.
     for row in option_table().iter().filter(|row| row.is_sensitive()) {
         assert!(matches!(

@@ -29,8 +29,8 @@
 //!   network or FUSE filesystem as with `-rbwallownetfs`.
 //! * `conformance_verdicts`: the options of [`ANSWERED`] (LA-144). `-noconnect` and `connect=0` are
 //!   `no_seeds=1`, `-maxmempool=n` is `mempool_size_mb=4n`, `-blocksonly` is `blocks_only=1`, a second
-//!   `-bind=…=onion` is a plain listener, and `-blocksdir` is the launcher's: Core's existence check and
-//!   `blocks/.lock` only (CM-012).
+//!   `-bind=…=onion` is a plain listener, a `-whitebind` has the permissions it names and no other, and `-blocksdir` is
+//!   the launcher's: Core's existence check and `blocks/.lock` only (CM-012).
 //!
 //! It fabricates nothing (LA-142): no hook writes a file of the node's, a log line that is not the node's
 //! or Core's words for one of its lines, or an answer the node did not give. The row for `-addnode` is listed in
@@ -46,7 +46,7 @@ mod node_log;
 use rbw_args::{ArgsManager, ChainType};
 use rbw_launcher_core::{
     Hooks, ManagedChildren, NodeConf, OptionRow, Owner, ProductHooks, Timestamp, Verdict,
-    bind_extra_onions_plain, launcher_main,
+    conformance_listeners, launcher_main,
 };
 
 /// The file beside the binary that names the test profile's `CLIENT_NAME` (decision D8): `Bitcoin Core`
@@ -106,12 +106,13 @@ pub const BAD_PROFILE: &str = "The file rbw-conformance-client-name beside the l
 pub const BANNER: &str = "Conformance mode: this is rbw-launcher-conformance, which differs from the product as conformance/conformance-mode.toml lists";
 
 /// The options whose verdicts this build replaces: one built row of the table each (LA-144).
-pub const ANSWERED: [&str; 5] = [
+pub const ANSWERED: [&str; 6] = [
     "-bind",
     "-blocksdir",
     "-blocksonly",
     "-connect",
     "-maxmempool",
+    "-whitebind",
 ];
 
 fn node_conf(key: &'static str, value: Vec<u8>) -> Verdict {
@@ -277,7 +278,9 @@ impl Hooks for ConformanceHooks {
         product: &[Verdict],
     ) -> Option<Vec<Verdict>> {
         match option.name {
-            "-bind" => bind_extra_onions_plain(option, args, args.get_chain_type().ok()?).ok(),
+            "-bind" | "-whitebind" => {
+                conformance_listeners(option, args, args.get_chain_type().ok()?)?.ok()
+            }
             // CM-012: the launcher's own check and lock (`-blocksdir` is `Owner::Launcher`), not the node's.
             // The product refuses the option; here it is taken as far as the blocks directory goes, which
             // Core's `feature_filelock.py` alone needs (the node keeps no block files).
@@ -441,6 +444,7 @@ mod tests {
                     Verdict::Warning(text) => {
                         format!("warning: {}", String::from_utf8(text).unwrap())
                     }
+                    Verdict::Note(_) => "a note".to_owned(),
                     Verdict::Refused(_) => "refused".to_owned(),
                     Verdict::Invalid(..) => "invalid".to_owned(),
                     Verdict::CoreWarning(..) => "Core's warning".to_owned(),
@@ -458,10 +462,12 @@ mod tests {
         )
     }
 
-    /// The built rows CM-010, CM-013, CM-026 and CM-031 (LA-144), and that everything else is the product's.
+    /// The built rows CM-010, CM-013, CM-026, CM-031 and CM-032 (LA-144), and that everything else is the product's.
     #[test]
     fn the_answered_options_are_the_rows_of_the_table() {
-        let cases: [Case<'_>; 23] = [
+        let idle = "warning: -whitebind=bloomfilter,forcerelay@127.0.0.1:11001: the permissions mempool and bloomfilter have no effect: the node ends the connection to any peer that asks for its mempool or sends it a bloom filter (BIP 35, BIP 37)";
+        let v2 = "warning: -whitebind=192.0.2.1:11001: this listener takes v2 connections only (BIP 324), so a program that knows only v1 cannot use it; on a loopback or private address, at a port that no -bind has, it takes both";
+        let cases: [Case<'_>; 26] = [
             // p2p_getaddr_caching's binds, beside the framework's own -bind=127.0.0.1 (CM-026).
             (
                 "-bind",
@@ -518,6 +524,36 @@ mod tests {
                     "listen=127.0.0.1:11001=onion",
                     "listen=127.0.0.1:11002",
                 ],
+            ),
+            // p2p_permissions compares the names in getpeerinfo with those it gave (CM-032).
+            (
+                "-whitebind",
+                &[
+                    "-regtest",
+                    "-bind=127.0.0.1",
+                    "-whitebind=bloomfilter,forcerelay@127.0.0.1:11001",
+                ],
+                &[
+                    "net_permission_bind=v1,bloomfilter,forcerelay@127.0.0.1:11001",
+                    idle,
+                ],
+                &[
+                    "net_permission_bind=bloomfilter,forcerelay@127.0.0.1:11001",
+                    idle,
+                ],
+            ),
+            (
+                "-whitebind",
+                &["-regtest", "-whitebind=192.0.2.1:11001"],
+                &["net_permission_bind=192.0.2.1:11001", v2],
+                &["net_permission_bind=192.0.2.1:11001"],
+            ),
+            // So the product's node needs a listener beside this one, and this build's has it.
+            (
+                "-bind",
+                &["-regtest", "-whitebind=127.0.0.1:11001"],
+                &["listen=127.0.0.1:0", "a note"],
+                &[],
             ),
             ("-connect", &[], &[], &[]),
             ("-connect", &["-connect=0"], &["refused"], &["no_seeds=1"]),

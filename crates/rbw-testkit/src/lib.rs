@@ -7,6 +7,7 @@
 //! * [`FakeHealth`]: the node's health listener, `/healthz`, `/readyz` and `/progress`, with answers
 //!   the test sets, publishing its address in `run/health.addr` as the node does.
 //! * [`TempDir`]: a directory of the test's own, with a short-path variant for unix sockets.
+//! * [`free_port`]: a TCP port that no other test gets.
 //! * The binary `rbitcoin-node`: the fake as a process, for tests that start a launcher. It is
 //!   [`fake_node_main`] and nothing else; [`NodeScript`] is how a test tells it what to do.
 //!
@@ -94,6 +95,7 @@ mod health;
 mod locate;
 mod net;
 mod node_main;
+mod port;
 mod reply;
 mod script;
 mod tempdir;
@@ -105,6 +107,7 @@ pub use node_main::{
     FAKE_NODE_DEFAULT_VERSION, PINNED_NODE_VERSION, STARTED_FILE_NAME, STOP_FILE_NAME,
     STOPPED_FILE_NAME, fake_node_main,
 };
+pub use port::free_port;
 pub use reply::ReplyStyle;
 pub use script::NodeScript;
 pub use tempdir::TempDir;

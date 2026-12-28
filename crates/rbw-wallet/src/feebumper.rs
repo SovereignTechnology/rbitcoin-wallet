@@ -220,6 +220,22 @@ fn precondition_checks(
     Ok(())
 }
 
+/// `TransactionCanBeBumped` (`core:src/wallet/feebumper.cpp:149-158`). One that is in a block is not looked at any further.
+pub fn transaction_can_be_bumped(
+    st: &Storage,
+    state: &State,
+    txid: &Txid,
+) -> Result<bool, WalletError> {
+    let Some(tx) = state.wallet_tx(txid).filter(|tx| state.depth(tx) == 0) else {
+        return Ok(false);
+    };
+    match precondition_checks(st, state, tx, true) {
+        Ok(()) => Ok(true),
+        Err(BumpError::Refused(..)) => Ok(false),
+        Err(BumpError::Wallet(error)) => Err(error),
+    }
+}
+
 /// `CheckFeeRate` (`core:src/wallet/feebumper.cpp:60-118`).
 fn check_fee_rate(
     st: &Storage,

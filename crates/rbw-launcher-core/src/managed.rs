@@ -46,6 +46,7 @@ use std::time::{Duration, Instant};
 use rbw_args::ArgsManager;
 use rustix::event::{PollFd, PollFlags};
 use rustix::fs::inotify;
+use rustix::net::sockopt;
 
 use crate::exec::{self, ProbeError};
 use crate::files::sys_error_string;
@@ -342,74 +343,159 @@ pub(crate) fn bind_error(
     text.into_bytes()
 }
 
+/// A socket that [`rehearse_binds`] holds, with its address and the index of the line that asks for it.
+struct Held {
+    address: SocketAddr,
+    line: usize,
+    socket: TcpListener,
+}
+
+fn hold(held: &mut Vec<Held>, address: SocketAddr, line: usize) -> std::io::Result<()> {
+    let socket = TcpListener::bind(address)?;
+    held.push(Held {
+        address,
+        line,
+        socket,
+    });
+    Ok(())
+}
+
+/// Lets go of the sockets held here that can be why `address` is in use: the one on `[::]` for an IPv4 address, and the
+/// ones on IPv4 addresses for `[::]`, on the same port. Gives the address and the line of each.
+fn release(held: &mut Vec<Held>, address: SocketAddr) -> Vec<(SocketAddr, usize)> {
+    let is_any = |address: SocketAddr| address.ip() == Ipv6Addr::UNSPECIFIED;
+    let is_pair = |other: &mut Held| {
+        let other = other.address;
+        other.port() == address.port()
+            && ((is_any(address) && other.is_ipv4()) || (address.is_ipv4() && is_any(other)))
+    };
+    let released = held.extract_if(.., is_pair);
+    released.map(|other| (other.address, other.line)).collect()
+}
+
 /// Rehearses the node's binds (LA-072): every TCP address `lines` tell the node to listen on is bound,
 /// all held at once as the node will hold them, and then let go, so that a busy port fails the start now
 /// and not when the node gets to it, which can be after catch-up. The sockets are made as the node makes
 /// its own, with `SO_REUSEADDR` and no `IPV6_V6ONLY` (`rbitcoin:crates/rbitcoin-net/src/listen.rs:26-42`),
-/// so two things show here as they would there, and the lines are corrected for them; each correction
-/// is returned as a line for the log:
+/// so two things show here as they would there, and the lines are corrected for them; what there is to say of it
+/// is returned for the log:
 ///
-/// * Core binds `[::]` and `0.0.0.0` side by side, with `IPV6_V6ONLY` (`core:src/net.cpp:3415-3423`).
-///   Where the kernel gives a `[::]` socket IPv4 as well, the node cannot bind `0.0.0.0` on the same port
-///   beside it. The `0.0.0.0` line is then dropped: the `[::]` listener takes those connections.
+/// * Core keeps `[::]` and the IPv4 addresses apart, with `IPV6_V6ONLY` (`core:src/net.cpp:3415-3423`). Where the
+///   kernel gives a `[::]` socket IPv4 as well, the node cannot bind an IPv4 address on the same port beside it. The
+///   line of the IPv4 address is then dropped, because the `[::]` listener takes its connections; so it is with Core's
+///   own bind on `[::]` and `0.0.0.0`. The `[::]` line takes the place of the first one dropped: the node goes by the
+///   port of its first listener, and what the options gave the others was decided for that one
+///   (`Inbound::first` in `mappings.rs`). If one of the two is Tor's (`=onion`) or a `-whitebind`, the node would give
+///   the peers of one what is for those of the other, and the start fails instead. A `[::]` that somebody asked for
+///   takes more there than it says, which is a warning.
 /// * Core does not mind when its own bind on `[::]`, the one no `-bind` asked for, fails
 ///   (`core:src/net.cpp:3556-3561`). That line, which `-listen` wrote, is dropped when it cannot be bound.
 fn rehearse_binds(
     table: &NodeKeyTable,
     lines: &mut Vec<ConfLine>,
     client_name: &str,
-) -> Result<Vec<String>, Vec<u8>> {
-    let mut held: Vec<(SocketAddr, TcpListener)> = Vec::new();
+) -> Result<Vec<(Level, String)>, Vec<u8>> {
+    let is_plain = |line: usize| {
+        let line = lines.get(line);
+        line.is_some_and(|line| line.key == "listen" && !line.value.ends_with(b"=onion"))
+    };
+    let mut held = Vec::new();
+    // The IPv4 addresses that `[::]` takes, and the lines to drop.
+    let mut taken: Vec<SocketAddr> = Vec::new();
     let mut dropped: Vec<usize> = Vec::new();
+    // The lines of `[::]` that come after one they cover, and the first such one.
+    let mut moved: Vec<(usize, usize)> = Vec::new();
     let mut notes = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         let Some(address) = listener_of(table, line) else {
             continue;
         };
         // One listener of the node: a `-whitebind` on an address that `-bind` names too.
-        if held.iter().any(|(bound, _)| *bound == address) {
+        if held.iter().any(|other: &Held| other.address == address) {
             continue;
         }
-        let error = match TcpListener::bind(address) {
-            Ok(listener) => {
-                held.push((address, listener));
-                continue;
-            }
-            Err(error) => error,
+        let Err(error) = hold(&mut held, address, index) else {
+            continue;
         };
-        let any6 = SocketAddr::from((Ipv6Addr::UNSPECIFIED, address.port()));
-        let ours = held.iter().position(|(bound, _)| *bound == any6);
-        if address.ip() == Ipv4Addr::UNSPECIFIED
-            && error.kind() == std::io::ErrorKind::AddrInUse
-            && let Some(ours) = ours
-        {
-            // Is it the `[::]` listener held here that has the port for IPv4 too? Without it the bind
-            // succeeds if so.
-            drop(held.remove(ours));
-            let alone = TcpListener::bind(address);
-            let free = alone.is_ok();
-            drop(alone);
-            let again =
-                TcpListener::bind(any6).map_err(|error| bind_error(any6, &error, client_name))?;
-            held.push((any6, again));
-            if free {
-                notes.push(format!(
-                    "No separate listener on {address}: the one on {any6} takes IPv4 connections too"
-                ));
-                dropped.push(index);
+        let failed = |address: SocketAddr| {
+            move |error: std::io::Error| bind_error(address, &error, client_name)
+        };
+        if error.kind() == std::io::ErrorKind::AddrInUse {
+            let mut pair = release(&mut held, address);
+            // Without those the bind succeeds if it was they that had the port.
+            if !pair.is_empty() && TcpListener::bind(address).is_ok() {
+                pair.push((address, index));
+                let all_plain = pair.iter().all(|(_, line)| is_plain(*line));
+                let (any6, ip4): (Vec<_>, Vec<_>) =
+                    pair.into_iter().partition(|(address, _)| address.is_ipv6());
+                for (any6, line) in any6 {
+                    if let Some((ip4, _)) = ip4.first().filter(|_| !all_plain) {
+                        let text = format!(
+                            "Cannot listen on {ip4} beside {any6}: the listener of rbitcoin-node on {any6} takes IPv4 connections too. Give one of the two a port of its own."
+                        );
+                        return Err(text.into_bytes());
+                    }
+                    hold(&mut held, any6, line).map_err(failed(any6))?;
+                    if let Some(first) = ip4.iter().map(|(_, line)| *line).min()
+                        && first < line
+                    {
+                        moved.push((line, first));
+                    }
+                    for (ip4, line) in &ip4 {
+                        let text = format!(
+                            "No separate listener on {ip4}: the one on {any6} takes IPv4 connections too"
+                        );
+                        notes.push((Level::Info, text));
+                        taken.push(*ip4);
+                        dropped.push(*line);
+                    }
+                }
                 continue;
             }
-        } else if address == any6 && line.key == "listen" && line.source == "-listen" {
-            notes.push(format!(
-                "Not listening on {address}: {}",
-                sys_error_string(&error)
-            ));
+            for (address, line) in pair {
+                hold(&mut held, address, line).map_err(failed(address))?;
+            }
+        }
+        let is_cores_own = line.key == "listen" && line.source == "-listen";
+        if address.ip() == Ipv6Addr::UNSPECIFIED && is_cores_own {
+            let reason = sys_error_string(&error);
+            notes.push((Level::Info, format!("Not listening on {address}: {reason}")));
             dropped.push(index);
             continue;
         }
         return Err(bind_error(address, &error, client_name));
     }
+    for other in &held {
+        let Some(line) = lines.get(other.line).filter(|_| other.address.is_ipv6()) else {
+            continue;
+        };
+        let any4 = SocketAddr::from((Ipv4Addr::UNSPECIFIED, other.address.port()));
+        if other.address.ip() == Ipv6Addr::UNSPECIFIED
+            && line.source != "-listen"
+            && !taken.contains(&any4)
+            && sockopt::ipv6_v6only(&other.socket) == Ok(false)
+        {
+            let and = match line.key {
+                "net_permission_bind" => " and gives them its permissions",
+                _ => "",
+            };
+            let text = format!(
+                "The listener on {} takes connections to every IPv4 address of this machine too{and}. That of Bitcoin Core takes IPv6 connections only.",
+                other.address
+            );
+            notes.push((Level::Warning, text));
+        }
+    }
     drop(held);
+    for (any6, first) in moved {
+        lines.swap(any6, first);
+        for index in &mut dropped {
+            if *index == first {
+                *index = any6;
+            }
+        }
+    }
+    dropped.sort_unstable();
     for index in dropped.into_iter().rev() {
         lines.remove(index);
     }
@@ -619,8 +705,8 @@ impl ManagedNode {
         let mut lines = conf_lines(&endpoints, context.chain, context.findings);
         // Every value is checked before any of them is used as an address.
         render(table, &lines)?;
-        for note in rehearse_binds(table, &mut lines, context.client_name)? {
-            context.log(Level::Info, note.as_bytes());
+        for (level, note) in rehearse_binds(table, &mut lines, context.client_name)? {
+            context.log(level, note.as_bytes());
         }
         let content = render(table, &lines)?;
         let content = add_hook_lines(table, content, context.hooks.node_conf_extra())?;
@@ -969,10 +1055,33 @@ mod tests {
         }
     }
 
+    /// What the rehearsal says of `lines`: a warning with its word, a note without.
     fn rehearse(lines: &mut Vec<ConfLine>) -> Result<Vec<String>, String> {
         let table = NodeKeyTable::for_version("0.10.3").unwrap();
+        let show = |(level, text): (Level, String)| match level {
+            Level::Warning => format!("warning: {text}"),
+            _ => text,
+        };
         rehearse_binds(&table, lines, "rbitcoin-wallet")
+            .map(|notes| notes.into_iter().map(show).collect())
             .map_err(|error| String::from_utf8(error).unwrap())
+    }
+
+    fn values(lines: &[ConfLine]) -> Vec<String> {
+        let value = |line: &ConfLine| String::from_utf8(line.value.clone()).unwrap();
+        lines.iter().map(value).collect()
+    }
+
+    /// A port that nothing listens on, for IPv4 or IPv6.
+    fn free_port() -> u16 {
+        let socket = TcpListener::bind("0.0.0.0:0").unwrap();
+        socket.local_addr().unwrap().port()
+    }
+
+    /// Whether a socket on `[::]` takes IPv4 connections here: `None` without IPv6.
+    fn any6_takes_ipv4() -> Option<bool> {
+        let socket = TcpListener::bind("[::]:0").ok()?;
+        Some(!sockopt::ipv6_v6only(&socket).unwrap())
     }
 
     #[test]
@@ -1000,9 +1109,10 @@ mod tests {
             line("tor_control", &address.to_string(), "-torcontrol"),
             line("health_listen", "127.0.0.1:0", "the launcher"),
             line("listen", "0", "-listen"),
+            line("listen", "127.0.0.1:0", "-bind"),
         ];
         assert_eq!(rehearse(&mut lines), Ok(Vec::new()));
-        assert_eq!(lines.len(), 4);
+        assert_eq!(lines.len(), 5);
         drop(held);
         // The same address under two keys is one listener of the node.
         let mut lines = vec![
@@ -1022,21 +1132,14 @@ mod tests {
     /// without IPv6, `0.0.0.0` alone; with both kept apart, both.
     #[test]
     fn the_bind_on_any_address_is_cut_to_what_the_node_can_bind() {
-        let port = TcpListener::bind("0.0.0.0:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        let port = free_port();
         let (v6, v4) = (format!("[::]:{port}"), format!("0.0.0.0:{port}"));
         let mut lines = vec![
             line("listen", &v6, "-listen"),
             line("listen", &v4, "-listen"),
         ];
         let notes = rehearse(&mut lines).unwrap();
-        let left: Vec<String> = lines
-            .iter()
-            .map(|line| String::from_utf8(line.value.clone()).unwrap())
-            .collect();
+        let left = values(&lines);
         assert!(
             left == [v6.clone()] || left == [v4.clone()] || left == [v6.clone(), v4.clone()],
             "{left:?} {notes:?}"
@@ -1052,6 +1155,146 @@ mod tests {
         let error = rehearse(&mut lines).unwrap_err();
         assert!(error.starts_with("Unable to bind to "), "{error}");
         drop(held);
+    }
+
+    /// A `[::]` that somebody asked for and IPv4 addresses on its port: the plain ones go, in whichever order they
+    /// came, and one with a purpose of its own stops the start. Where the kernel keeps the two apart, they all stay.
+    #[test]
+    fn an_ipv4_address_beside_any_ipv6_address_is_covered_or_an_error() {
+        let dual = any6_takes_ipv4();
+        let port = free_port();
+        let (any6, any4) = (format!("[::]:{port}"), format!("0.0.0.0:{port}"));
+        let local = format!("127.0.0.1:{port}");
+        let warning = format!(
+            "warning: The listener on {any6} takes connections to every IPv4 address of this machine too. That of Bitcoin Core takes IPv6 connections only."
+        );
+        let covered = |ip4: &str| {
+            format!("No separate listener on {ip4}: the one on {any6} takes IPv4 connections too")
+        };
+        let bind = |values: &[&str]| -> Vec<ConfLine> {
+            let bind = |value: &&str| line("listen", value, "-bind");
+            values.iter().map(bind).collect()
+        };
+        // The listeners asked for, those left where `[::]` takes IPv4 too, and what is said of it.
+        let cases: [(&[&str], &[&str], Vec<String>); 6] = [
+            (&[&any6], &[&any6], vec![warning.clone()]),
+            (&[&any6, &any4], &[&any6], vec![covered(&any4)]),
+            (&[&any4, &any6], &[&any6], vec![covered(&any4)]),
+            (
+                &[&any6, &local],
+                &[&any6],
+                vec![covered(&local), warning.clone()],
+            ),
+            (
+                &["127.0.0.2:PORT", &local, &any6],
+                &[&any6],
+                vec![
+                    covered(&format!("127.0.0.2:{port}")),
+                    covered(&local),
+                    warning.clone(),
+                ],
+            ),
+            (&[&local], &[&local], Vec::new()),
+        ];
+        for (asked, left, said) in cases {
+            let asked: Vec<String> = asked
+                .iter()
+                .map(|value| value.replace("PORT", &port.to_string()))
+                .collect();
+            let asked: Vec<&str> = asked.iter().map(String::as_str).collect();
+            let mut lines = bind(&asked);
+            let found = rehearse(&mut lines);
+            match dual {
+                Some(true) => assert_eq!((values(&lines), found), (owned(left), Ok(said))),
+                Some(false) => assert_eq!((values(&lines), found), (owned(&asked), Ok(Vec::new()))),
+                // Nobody can bind `[::]`, and here somebody asked for it.
+                None if asked.contains(&any6.as_str()) => assert!(found.is_err(), "{found:?}"),
+                None => assert_eq!((values(&lines), found), (owned(left), Ok(said))),
+            }
+        }
+        // The port of the first listener stays the first: here the node would else go by the one of `other`.
+        let other = format!("127.0.0.1:{}", free_port());
+        for (asked, left) in [
+            ([&any4, &other, &any6], [&any6, &other]),
+            ([&other, &any4, &any6], [&other, &any6]),
+            ([&any6, &other, &any4], [&any6, &other]),
+        ] {
+            let mut lines = bind(&asked.map(String::as_str));
+            let found = rehearse(&mut lines);
+            match dual {
+                Some(true) => assert_eq!(
+                    (values(&lines), found),
+                    (left.map(String::clone).to_vec(), Ok(vec![covered(&any4)]))
+                ),
+                Some(false) => assert_eq!(found, Ok(Vec::new())),
+                None => assert!(found.is_err(), "{found:?}"),
+            }
+        }
+        let clash = Err(format!(
+            "Cannot listen on {local} beside {any6}: the listener of rbitcoin-node on {any6} takes IPv4 connections too. Give one of the two a port of its own."
+        ));
+        let onion = format!("{local}=onion");
+        let (white4, white6) = (format!("noban@{local}"), format!("noban@{any6}"));
+        for pair in [
+            [("listen", &any6), ("listen", &onion)],
+            [("listen", &onion), ("listen", &any6)],
+            [("listen", &any6), ("net_permission_bind", &white4)],
+            [("listen", &local), ("net_permission_bind", &white6)],
+            [
+                ("net_permission_bind", &white6),
+                ("net_permission_bind", &white4),
+            ],
+        ] {
+            let mut lines: Vec<ConfLine> = pair
+                .iter()
+                .map(|(key, value)| line(key, value, "-x"))
+                .collect();
+            let found = rehearse(&mut lines);
+            match dual {
+                Some(true) => assert_eq!(found, clash, "{pair:?}"),
+                Some(false) => assert_eq!(found, Ok(Vec::new()), "{pair:?}"),
+                None => assert!(found.is_err(), "{pair:?}: {found:?}"),
+            }
+        }
+        if dual == Some(true) {
+            let mut lines = vec![line("net_permission_bind", &white6, "-whitebind")];
+            let said = format!(
+                "warning: The listener on {any6} takes connections to every IPv4 address of this machine too and gives them its permissions. That of Bitcoin Core takes IPv6 connections only."
+            );
+            assert_eq!(rehearse(&mut lines), Ok(vec![said]));
+        }
+    }
+
+    /// Another program has the IPv4 address: Core's text for it, whatever is held here.
+    #[test]
+    fn an_address_that_another_program_has_is_busy_beside_our_own() {
+        let other = TcpListener::bind("127.0.0.1:0").unwrap();
+        let busy = other.local_addr().unwrap();
+        let any6 = format!("[::]:{}", busy.port());
+        let text = |address: &str| {
+            format!(
+                "Unable to bind to {address} on this computer. rbitcoin-wallet is probably already running."
+            )
+        };
+        // The socket of the other program keeps `[::]` from being bound where it would take IPv4 too: Core's own bind
+        // goes without it, one that somebody asked for is an error.
+        let mut lines = vec![
+            line("listen", &any6, "-listen"),
+            line("listen", &busy.to_string(), "-bind"),
+        ];
+        assert_eq!(rehearse(&mut lines), Err(text(&busy.to_string())));
+        if any6_takes_ipv4() == Some(true) {
+            let beside = format!("127.0.0.2:{}", busy.port());
+            let mut lines = vec![
+                line("listen", &beside, "-bind"),
+                line("listen", &any6, "-bind"),
+            ];
+            assert_eq!(rehearse(&mut lines), Err(text(&any6)));
+        }
+    }
+
+    fn owned(texts: &[&str]) -> Vec<String> {
+        texts.iter().map(|text| (*text).to_owned()).collect()
     }
 
     /// `Hooks::node_conf_extra`: only a key of the node that the launcher does not write itself, never
