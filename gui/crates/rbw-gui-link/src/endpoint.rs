@@ -144,59 +144,32 @@ impl Endpoint {
         params: &Value,
         wait: Option<Duration>,
     ) -> Result<Value, Failure> {
-        let because = |msg: &Msg, args: &[&str]| Failure::Local(tr.with(msg, args));
         let until = Deadline::after(wait);
+        let mut talk = self.open(tr, until)?;
+        talk.send(path, method, params, "Connection: close\r\n", until)
+    }
+
+    /// Several calls to one and the same program, each of which may take as long as it does.
+    ///
+    /// # Errors
+    /// Why there is no connection.
+    pub fn talk<'a>(&'a self, tr: &'a Tr) -> Result<Talk<'a>, Failure> {
+        self.open(tr, Deadline::after(None))
+    }
+
+    fn open<'a>(&'a self, tr: &'a Tr, until: Deadline) -> Result<Talk<'a>, Failure> {
         let (address, stream) = self.connect(tr, until).map_err(Failure::Local)?;
         // Only now: when nobody is there, that is what to say, and Core takes the file away when it stops.
-        let credential = self
-            .credential
-            .read()
-            .map_err(|error| because(&own::NO_COOKIE, &[&self.cookie(), &reason(&error)]))?;
-
-        let body = body(method, params);
-        let mut request = format!(
-            "POST {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\nContent-Type: application/json\r\n\
-             Authorization: Basic {}\r\nContent-Length: {}\r\n\r\n",
-            encode_base64(&credential),
-            body.len()
-        )
-        .into_bytes();
-        request.extend_from_slice(&body);
-        let reply = http::exchange(stream, &request, REPLY_MAX, until);
-        let reply = reply.map_err(|trouble| match trouble {
-            Trouble::TimedOut => because(&own::NO_REPLY_IN_TIME, &[]),
-            Trouble::Broken(error) => because(&own::CONNECTION_BROKE, &[&reason(&error)]),
-            Trouble::NoReply(error) => because(&own::BAD_REPLY, &[&error.to_string()]),
+        let credential = self.credential.read().map_err(|error| {
+            Failure::Local(tr.with(&own::NO_COOKIE, &[&self.cookie(), &reason(&error)]))
         })?;
-
-        match (reply.status, &self.credential) {
-            (401, Credential::Cookie(_)) => {
-                return Err(because(&own::COOKIE_REFUSED, &[&self.cookie()]));
-            }
-            (401, Credential::Password(_)) => return Err(because(&own::PASSWORD_REFUSED, &[])),
-            // The endpoint has too much to do, or ends, and says so.
-            (503, _) => {
-                let body = reply.body.trim_ascii();
-                let says = BUSY.iter().find(|says| says.as_bytes() == body);
-                return Err(match says {
-                    Some(says) => because(&own::SERVER_SAYS, &[says]),
-                    None => because(&own::HTTP_STATUS, &["503"]),
-                });
-            }
-            // An error of a call comes with one of these when it is an old one.
-            (400 | 404 | 500, _) => {}
-            (status @ 400.., _) => {
-                return Err(because(&own::HTTP_STATUS, &[&status.to_string()]));
-            }
-            _ => {}
-        }
-        let reply = Value::read(&reply.body).ok();
-        let reply = reply.filter(|reply| reply.exists("result") || reply.exists("error"));
-        let reply = reply.ok_or_else(|| because(&own::NO_JSON_RPC, &[]))?;
-        match reply.find_value("error") {
-            error if error.is_null() => Ok(reply.find_value("result").clone()),
-            error => Err(Failure::Rpc(error.clone())),
-        }
+        Ok(Talk {
+            endpoint: self,
+            tr,
+            address,
+            stream,
+            credential,
+        })
     }
 
     /// The first address at which the node takes a connection, or what is wrong with the first when there is none.
@@ -238,6 +211,82 @@ impl Endpoint {
         match &self.credential {
             Credential::Cookie(path) => clean(path.as_os_str().as_encoded_bytes()),
             Credential::Password(_) => String::new(),
+        }
+    }
+}
+
+/// One connection to the endpoint, and so one program at its other end for as long as it lasts.
+pub struct Talk<'a> {
+    endpoint: &'a Endpoint,
+    /// The language of the reasons.
+    tr: &'a Tr,
+    address: SocketAddr,
+    stream: TcpStream,
+    credential: Vec<u8>,
+}
+
+impl Talk<'_> {
+    /// Calls a method as [`Endpoint::call`] does. When the connection has ended, no other one is made.
+    ///
+    /// # Errors
+    /// The endpoint's error, or why there was no reply.
+    pub fn call(&mut self, path: &str, method: &str, params: &Value) -> Result<Value, Failure> {
+        self.send(path, method, params, "", Deadline::after(None))
+    }
+
+    fn send(
+        &mut self,
+        path: &str,
+        method: &str,
+        params: &Value,
+        connection: &str,
+        until: Deadline,
+    ) -> Result<Value, Failure> {
+        let because = |msg: &Msg, args: &[&str]| Failure::Local(self.tr.with(msg, args));
+        let body = body(method, params);
+        let mut request = format!(
+            "POST {path} HTTP/1.1\r\nHost: {}\r\n{connection}Content-Type: application/json\r\n\
+             Authorization: Basic {}\r\nContent-Length: {}\r\n\r\n",
+            self.address,
+            encode_base64(&self.credential),
+            body.len()
+        )
+        .into_bytes();
+        request.extend_from_slice(&body);
+        let reply = http::exchange(&mut self.stream, &request, REPLY_MAX, until);
+        let reply = reply.map_err(|trouble| match trouble {
+            Trouble::TimedOut => because(&own::NO_REPLY_IN_TIME, &[]),
+            Trouble::Broken(error) => because(&own::CONNECTION_BROKE, &[&reason(&error)]),
+            Trouble::NoReply(error) => because(&own::BAD_REPLY, &[&error.to_string()]),
+        })?;
+
+        match (reply.status, &self.endpoint.credential) {
+            (401, Credential::Cookie(_)) => {
+                return Err(because(&own::COOKIE_REFUSED, &[&self.endpoint.cookie()]));
+            }
+            (401, Credential::Password(_)) => return Err(because(&own::PASSWORD_REFUSED, &[])),
+            // The endpoint has too much to do, or ends, and says so.
+            (503, _) => {
+                let body = reply.body.trim_ascii();
+                let says = BUSY.iter().find(|says| says.as_bytes() == body);
+                return Err(match says {
+                    Some(says) => because(&own::SERVER_SAYS, &[says]),
+                    None => because(&own::HTTP_STATUS, &["503"]),
+                });
+            }
+            // An error of a call comes with one of these when it is an old one.
+            (400 | 404 | 500, _) => {}
+            (status @ 400.., _) => {
+                return Err(because(&own::HTTP_STATUS, &[&status.to_string()]));
+            }
+            _ => {}
+        }
+        let reply = Value::read(&reply.body).ok();
+        let reply = reply.filter(|reply| reply.exists("result") || reply.exists("error"));
+        let reply = reply.ok_or_else(|| because(&own::NO_JSON_RPC, &[]))?;
+        match reply.find_value("error") {
+            error if error.is_null() => Ok(reply.find_value("result").clone()),
+            error => Err(Failure::Rpc(error.clone())),
         }
     }
 }

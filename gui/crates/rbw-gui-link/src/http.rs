@@ -52,7 +52,7 @@ impl From<io::Error> for Trouble {
     }
 }
 
-/// A connection for one request.
+/// A connection to a server on this machine.
 pub fn connect(address: SocketAddr, until: Deadline) -> io::Result<TcpStream> {
     let wait = until.left()?.map_or(CONNECT, |left| left.min(CONNECT));
     TcpStream::connect_timeout(&address, wait)
@@ -60,7 +60,7 @@ pub fn connect(address: SocketAddr, until: Deadline) -> io::Result<TcpStream> {
 
 /// Sends the request and reads the reply, with a body of at most `limit` bytes.
 pub fn exchange(
-    mut stream: TcpStream,
+    stream: &mut TcpStream,
     request: &[u8],
     limit: u64,
     until: Deadline,
@@ -125,9 +125,10 @@ mod tests {
             length
         });
         let until = Deadline::after(Some(Duration::from_millis(300)));
-        let stream = connect(address, until).expect("a connection");
-        let result = exchange(stream, &vec![b'x'; LENGTH], 1, until);
+        let mut stream = connect(address, until).expect("a connection");
+        let result = exchange(&mut stream, &vec![b'x'; LENGTH], 1, until);
         assert!(matches!(result, Err(Trouble::TimedOut)), "{result:?}");
+        drop(stream);
         assert!(reader.join().expect("the reader") < LENGTH);
     }
 }
