@@ -403,6 +403,12 @@ impl Window {
         } else {
             self.failed.remove(&ask);
         }
+        if ask == Ask::Action {
+            // What the user did is to be seen at once. The node may have done it without an answer that arrived.
+            for ask in [Ask::Peers, Ask::Bans, Ask::Network] {
+                self.asked.remove(&ask);
+            }
+        }
         match reply {
             Reply::Call(Ok(result)) => self.heard_result(ask, &result, now),
             Reply::Call(Err(failure)) => self.heard_failure(ask, failure),
@@ -460,13 +466,7 @@ impl Window {
                     best.time = int(result.find_value("time")).or(best.time);
                 }
             }
-            Ask::Action => {
-                // What the user did is to be seen at once.
-                for ask in [Ask::Peers, Ask::Bans, Ask::Network] {
-                    self.asked.remove(&ask);
-                }
-            }
-            Ask::Ready | Ask::Progress | Ask::Metrics => {}
+            Ask::Action | Ask::Ready | Ask::Progress | Ask::Metrics => {}
         }
     }
 
@@ -930,6 +930,12 @@ mod tests {
         assert!(matches!(window.submit(&EN, LOCAL, None), Submit::Run(_)));
         assert_eq!(window.due(at(180_000)), []);
         window.answered(&EN, LOCAL, Answer::Reply("1".to_owned()));
+        // What came of it is asked for once, the peers and the bans when somebody looks at them.
+        let asked = settle(&mut window, at(180_000), &core);
+        assert!(asked.contains(&Ask::Network) && !asked.contains(&Ask::Peers));
+        window.tab = Tab::Peers;
+        let asked = settle(&mut window, at(180_000), &core);
+        assert_eq!(asked, [Ask::Peers, Ask::Bans]);
         // The one that ends the program is none that runs.
         window.console.set_input("stop".to_owned());
         assert_eq!(window.submit(&EN, LOCAL, None), Submit::Stop);
@@ -1112,7 +1118,7 @@ mod tests {
         // What the endpoint says against it is for the user.
         window.peers.pick(1, Pick::Only);
         window.ban_peers(60);
-        settle(&mut window, at(20), &|request| match request {
+        let asked = settle(&mut window, at(20), &|request| match request {
             Request::Call(call) if call.method == "setban" => {
                 error(-30, "Error: Invalid IP/Subnet")
             }
@@ -1122,6 +1128,11 @@ mod tests {
             window.problem().as_deref(),
             Some("Error: Invalid IP/Subnet")
         );
+        // The node may have done something all the same, as when only its answer was lost.
+        assert_eq!(asked[0], Ask::Action);
+        for ask in [Ask::Peers, Ask::Bans, Ask::Network] {
+            assert!(asked.contains(&ask), "{ask:?} {asked:?}");
+        }
     }
 
     #[test]

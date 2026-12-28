@@ -8,6 +8,7 @@
 mod attach;
 mod endpoint;
 mod http;
+mod owner;
 
 use std::net::SocketAddr;
 use std::time::Duration;

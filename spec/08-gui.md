@@ -502,12 +502,15 @@ rbitcoin's `getpeerinfo` (`rbitcoin:crates/rbitcoin-rpc/src/methods/net.rs:75-14
 
 - **GU-501** Node-window polling MUST keep at most one call of each kind in flight and MUST NOT poll faster than:
   peers 1 s while the Peers tab is visible (Qt: 250 ms, `core:src/qt/peertablemodel.cpp:24`); Information and
-  traffic 2 s; balances 2 s; `/progress` 1 s; `/readyz` 5 s; `/metrics` 5 s. A poll MUST NOT be sent while two node
-  calls are in flight, a command of the console included. The command itself does not wait for polls, so that for the
-  time of their answers there may be three. After each thing that the user does to the node in the window, a command
-  of the console included, the peers, the bans and the network are asked for once without waiting for their time, so
-  that what came of it is seen. *Verified by:* `probe: gui-rpc-trace` (concurrency and rate per method over a
-  10-minute session with every window open), unit tests of `rbw-gui-core`.
+  traffic 2 s; balances 2 s; `/progress` 1 s; `/readyz` 5 s; `/metrics` 5 s. A poll of the RPC endpoint MUST NOT be
+  sent while two node calls are in flight, a command of the console included. The three routes of the health listener
+  are no node calls: they are other connections to another listener, take no place of the RPC endpoint's, and go on
+  while its calls wait, since they are what says why. The command itself does not wait for polls, so that for the time
+  of their answers there may be three calls. After each thing that the user does to the node in the window, whether an
+  answer came or not, and after a command of the console, the peers, the bans and the network are asked for once
+  without waiting for their time, so that what came of it is seen: the peers and the bans as soon as their tab is the
+  one that is shown. *Verified by:* `probe: gui-rpc-trace` (concurrency and rate per method over a 10-minute session
+  with every window open), unit tests of `rbw-gui-core`.
 - **GU-502** The console MUST implement Qt's parser: nested calls in parentheses, comma or space separated arguments,
   quotes and escapes, `[key]` and `[index]` result queries, "Parse error: unbalanced ' or \"", errors as
   "message (code N)", `help-console` (`core:src/qt/rpcconsole.cpp:122-436`). *Verified by:*
@@ -695,11 +698,15 @@ No fact about iced is stated here; each item is a question a G0 spike answers in
 
 - **GU-901** In managed mode the GUI MUST get its RPC credential from the launcher over the control channel and keep
   it only in memory; in attached mode it reads the cookie file as `bitcoin-cli` does and keeps only the value. The
-  credential MUST NOT be written to disk, logged, or placed in argv or the environment. In attached mode whoever listens
-  at the address gets it, and what a call holds, as from `bitcoin-cli`: where others have accounts on the machine, one
-  of them can take the port of a node that has ended. The cookie of that node is of no use any more, a password is. In
-  managed mode the listener belongs to the launcher that the GUI has started, for as long as it runs. *Verified by:*
-  `probe: gui-secrets` (canary credential searched in the GUI's files, logs, `/proc/<pid>/cmdline` and `environ`).
+  credential MUST NOT be written to disk, logged, or placed in argv or the environment. Where others have accounts on
+  the machine, one of them can listen at an address that the node does not use, or not any more. So in attached mode
+  the GUI MUST look up, for every connection and before it sends anything, whose program has taken it, in the kernel's
+  tables (`/proc/net/tcp`, `/proc/net/tcp6`), and send neither the credential nor the call to a user other than its
+  own, root, the owner of the data directory or the owner of the cookie file; `bitcoin-cli` does not look. When the
+  other end is in no table, a rule of the system's leads the connection on, into a container for example, and only
+  root makes those. In managed mode the listener belongs to the launcher that the GUI has started, for as long as it
+  runs. *Verified by:* `probe: gui-secrets` (canary credential searched in the GUI's files, logs,
+  `/proc/<pid>/cmdline` and `environ`), unit tests of `rbw-gui-link`.
 - **GU-902** A passphrase MUST exist only in the dialog's buffer and the request in flight, be limited to 1024
   characters (`core:src/qt/guiconstants.h:19`, `core:src/qt/askpassphrasedialog.cpp:30-32`), be zeroized after use,
   never enter history, logs or crash reports, and Qt's mismatch, caps-lock and null-character messages apply

@@ -99,7 +99,7 @@ pub fn attach(
     };
     let endpoint = Endpoint::of(&host, port, credential);
     endpoint
-        .map(|endpoint| (chain, endpoint))
+        .map(|endpoint| (chain, endpoint.of_the_node_in(datadir)))
         .ok_or_else(|| tr.with(&own::NOT_HERE, &[&host]))
 }
 
@@ -137,8 +137,8 @@ mod tests {
         name: &str,
     ) -> Result<(ChainType, Endpoint), String> {
         let credential = Credential::Cookie(folder.path(name));
-        let endpoint = Endpoint::of(host, port, credential);
-        Ok((chain, endpoint.expect("an address of this machine")))
+        let endpoint = Endpoint::of(host, port, credential).expect("an address of this machine");
+        Ok((chain, endpoint.of_the_node_in(&folder.path(""))))
     }
 
     fn says(text: &str) -> Result<(ChainType, Endpoint), String> {
@@ -208,9 +208,10 @@ mod tests {
         folder.write("bitcoin.conf", &format!("rpcuser=me\nrpcpassword={word}\n"));
         let credential = Credential::Password(format!("me:{word}").into_bytes());
         let endpoint = Endpoint::of("127.0.0.1", 8332, credential).expect("this machine");
+        let here = folder.path("");
         assert_eq!(
-            attach(&EN, &folder.path(""), None, None),
-            Ok((ChainType::Main, endpoint))
+            attach(&EN, &here, None, None),
+            Ok((ChainType::Main, endpoint.of_the_node_in(&here)))
         );
     }
 
@@ -234,6 +235,11 @@ mod tests {
             attach(&EN, &here, None, Some("127.0.0.1:0")),
             says("Invalid port provided in -rpcconnect: 127.0.0.1:0")
         );
+        let word = "w".repeat(9);
+        let [colon, hash] = [
+            format!("server=1\nrpcpassword: {word}, b\n"),
+            format!("rpcpassword={word}#b\n"),
+        ];
         for (text, error) in [
             ("rpcport=x\n", "Invalid port provided in -rpcport: x"),
             (
@@ -250,11 +256,11 @@ mod tests {
                  specified without leading -",
             ),
             (
-                "server=1\nrpcpassword: a, b\n",
+                &colon,
                 "Error reading configuration file: parse error on line 2",
             ),
             (
-                "rpcpassword=a#b\n",
+                &hash,
                 "Error reading configuration file: parse error on line 1, using # in rpcpassword can be ambiguous and \
                  should be avoided",
             ),
