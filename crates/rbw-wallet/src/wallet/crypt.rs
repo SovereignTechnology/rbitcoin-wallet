@@ -10,7 +10,6 @@ use rbw_spkm::crypter::{
 };
 use rbw_spkm::{KeyingMaterial, ScriptPubKeyMan};
 use rbw_walletdb::flags::WalletFlags;
-use rbw_walletdb::rails;
 use rbw_walletdb::records::MasterKey;
 
 use super::{State, Storage, Store, Wallet};
@@ -124,22 +123,13 @@ impl Wallet {
         })
     }
 
-    /// The copies of the file that were made before it was opened have keys that are not encrypted, or under the old
-    /// passphrase (`spec/05` WF-170).
-    fn delete_copies(&self) {
-        let Some(dir) = &self.copies_dir else {
-            return;
-        };
-        if rails::delete_copies(dir, &String::from_utf8_lossy(&self.name)).is_err() {
-            self.log
-                .warning("Copies of the wallet from before it was encrypted could not be deleted");
-        }
-    }
-
     /// `EncryptWallet` (`core:src/wallet/wallet.cpp:850-923`). Core asserts that the wallet is of descriptors. Where Core stops the process,
     /// with keys that are encrypted in memory and not in the file, this is [`WalletError::Fatal`].
     ///
     /// Afterwards the file is closed and opened again, so that nothing of the plain keys stays in the journal (`spec/05` WF-178).
+    ///
+    /// It is [`WalletError::Fatal`] as well when the encrypted keys are written and the new descriptors cannot be: a process that
+    /// went on would have those in memory and not in the file (`spec/05` WF-179).
     pub fn encrypt(&self, passphrase: &[u8]) -> Result<bool, WalletError> {
         if !self.is_flag_set(WalletFlags::DESCRIPTORS) {
             return Err(WalletError::internal("Not a descriptor wallet"));
@@ -170,6 +160,14 @@ impl Wallet {
             master_key.derive_iterations
         ));
 
+        // The keys leave the file with the second `VACUUM`, below. When there is no room for the first one, nothing has
+        // been changed yet. After it, the file holds each key once, where it is overwritten (`spec/05` WF-179).
+        if st.database().overwrite_deleted().is_err() || !st.rewrite() {
+            return Ok(false);
+        }
+        if !st.copies_go_with(&master_key) {
+            return Ok(false);
+        }
         let id = st
             .master_keys
             .borrow()
@@ -203,30 +201,35 @@ impl Wallet {
 
         // The file holds the encrypted keys from here: whatever fails next, the keys end locked, and the copy from
         // before the first write, which holds them unencrypted, goes (`spec/06` SE-084).
-        let rest = (|| {
-            st.lock_keys();
-            if !state.unlock(st, passphrase)? {
-                return Ok(false);
-            }
-            let generation = state.setup_wallet_generation(st);
-            st.lock_keys();
-            generation?;
-
-            let _ = st.database().rewrite();
-            if let Store::File(open) = &st.store
-                && let Err(error) = open.close_and_reopen()
-            {
-                // It can be that the journal is still there, with plain keys.
-                self.log.warning(format!("[{}] {error}", self.log_name()));
-                return Err(WalletError::Fatal(
-                    "The wallet file could not be opened again after it was encrypted",
-                ));
-            }
-            Ok(true)
-        })();
+        st.delete_copies();
         st.lock_keys();
-        self.delete_copies();
-        rest
+        let has_new_keys = matches!(state.unlock(st, passphrase), Ok(true))
+            && state.setup_wallet_generation(st).is_ok();
+        st.lock_keys();
+        // When this one fails, the wallet is encrypted all the same, and `debug.log` has a warning (`spec/05` WF-031).
+        let _ = st.rewrite();
+        // Without new keys it stays closed: a call that waits for the lock would write what belongs to descriptors that the file
+        // does not have.
+        let closed = if !has_new_keys {
+            st.database().close_with_journal()
+        } else if let Store::File(open) = &st.store {
+            open.close_and_reopen()
+        } else {
+            Ok(())
+        };
+        if let Err(error) = &closed {
+            // It can be that the journal is still there, with plain keys.
+            self.log.warning(format!("[{}] {error}", self.log_name()));
+        }
+        match (has_new_keys, closed) {
+            (true, Ok(())) => Ok(true),
+            (true, Err(_)) => Err(WalletError::Fatal(
+                "The wallet file could not be opened again after it was encrypted",
+            )),
+            (false, _) => Err(WalletError::Fatal(
+                "The wallet is encrypted now, but new keys could not be made for it. It still has the keys from before",
+            )),
+        }
     }
 
     /// `ChangeWalletPassphrase` (`core:src/wallet/wallet.cpp:647-677`).
@@ -256,6 +259,19 @@ impl Wallet {
                 "Wallet passphrase changed to an nDeriveIterations of {}",
                 master_key.derive_iterations
             ));
+            // Without that a process that dies in the middle leaves the copies. The user is not kept from a new passphrase for
+            // it: the copies go below in any case. But when they had to go before and are still there, the sidecar can say
+            // so by the key that would go now, and the next load would believe that this one was never written.
+            if !st.copies_go_with(&master_key) && st.owes_deletion() {
+                if was_locked {
+                    st.lock_keys();
+                }
+                return Err(WalletError::Database(
+                    "The passphrase was not changed: copies of the wallet from before are still to be deleted, and that \
+                     could not be written down"
+                        .to_owned(),
+                ));
+            }
             let written = st.batch()?.write_master_key(id, &master_key).is_ok();
             st.master_keys.borrow_mut().insert(id, master_key);
             if was_locked {
@@ -263,7 +279,7 @@ impl Wallet {
             }
             // Core does not look whether it was written. The old copies stay then.
             if written {
-                self.delete_copies();
+                st.delete_copies();
             }
             return Ok(true);
         }

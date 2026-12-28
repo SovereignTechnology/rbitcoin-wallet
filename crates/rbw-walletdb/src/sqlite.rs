@@ -870,7 +870,7 @@ impl Database {
         Ok(())
     }
 
-    /// `Rewrite` (`core:src/wallet/sqlite.cpp:349-354`): `VACUUM`. Only after `encryptwallet` (WF-030).
+    /// `Rewrite` (`core:src/wallet/sqlite.cpp:349-354`): `VACUUM`. Only before and after `encryptwallet` (WF-030).
     ///
     /// Ours: a failure is a warning in `debug.log`, where Core says nothing. After `encryptwallet`, the free space of
     /// the file can then still hold the unencrypted keys (WF-031).
@@ -886,6 +886,24 @@ impl Database {
             }
             None => false,
         }
+    }
+
+    /// From here to the close, what is deleted is overwritten with zeros where it is in the file (WF-179). Only before
+    /// `encryptwallet`.
+    ///
+    /// That is no [`Database::rewrite`]: SQLite does not overwrite what it leaves behind when it moves a record to another page. So
+    /// the file is rewritten first, for the copies of before, and again at the end.
+    pub fn overwrite_deleted(&self) -> Result<(), DatabaseError> {
+        self.with(|conn| {
+            conn.pragma_update(None, "secure_delete", 1)
+                .and_then(|()| {
+                    conn.pragma_query_value(None, "secure_delete", |row| row.get::<_, i64>(0))
+                })
+                .is_ok_and(|now| now == 1)
+        })
+        .ok_or_else(not_open)?
+        .then_some(())
+        .ok_or_else(|| DatabaseError::rail(Rail::Build, "SQLite cannot be configured"))
     }
 
     /// Writes the header as it is, so that a journal somebody left beside the file is SQLite's to remove at the close.
@@ -1088,7 +1106,7 @@ impl Database {
 
     /// WF-178, after `encryptwallet`: closes the connection, so that SQLite removes the journal and the pages with plain
     /// keys that are still in it. An error when the journal stays: the file is not to be opened again then.
-    pub(crate) fn close_with_journal(&self) -> Result<(), DatabaseError> {
+    pub fn close_with_journal(&self) -> Result<(), DatabaseError> {
         if self.writing.get() {
             return Err(close_error(rusqlite::ffi::SQLITE_BUSY));
         }
