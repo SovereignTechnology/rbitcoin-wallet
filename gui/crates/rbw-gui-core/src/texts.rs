@@ -309,7 +309,7 @@ texts! {
         NO_ANSWER = "The node does not answer: %1";
         NO_CONNECTION = "Could not connect to %1 (%2)";
         NO_COOKIE = "The cookie file %1 cannot be read (%2)";
-        A_STRANGER = "A program of another user (number %2) listens at %1: nothing was sent there";
+        A_STRANGER = "The program at %1 belongs to another user (number %2): nothing was sent there";
         WHOSE = "Who listens at %1 cannot be found out (%2)";
         NO_CREDENTIAL = "The node writes no cookie file, and its configuration file has no rpcpassword";
         COOKIE_REFUSED = "The cookie in %1 was refused";

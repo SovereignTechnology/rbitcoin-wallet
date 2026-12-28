@@ -266,20 +266,32 @@ mod tests {
 
     #[test]
     fn the_kernels_tables_are_read() {
-        for host in ["127.0.0.1", "::1", "0.0.0.0", "::"] {
+        const FOUR: &str = "127.0.0.1";
+        const SIX: &str = "::1";
+        for (host, to) in [
+            (FOUR, FOUR),
+            ("0.0.0.0", FOUR),
+            (SIX, SIX),
+            ("::", SIX),
+            ("::", FOUR),
+        ] {
             let Ok(listener) = TcpListener::bind((host, 0)) else {
                 // A machine may have no IPv6.
                 assert!(host.contains(':'), "{host}");
                 continue;
             };
             let port = listener.local_addr().expect("its address").port();
-            let to = if host == "::1" { "::1" } else { "127.0.0.1" };
-            let stream = TcpStream::connect((to, port)).expect("a connection");
+            let Ok(stream) = TcpStream::connect((to, port)) else {
+                // Or one that keeps to itself (`net.ipv6.bindv6only`).
+                assert!(host == "::" && to == FOUR, "{host} {to}");
+                continue;
+            };
             let waiting = Users::of(&stream).expect("the tables");
-            assert!(waiting.ours.is_some(), "{host}");
-            assert_eq!(waiting.theirs, waiting.ours, "{host}");
+            assert!(waiting.ours.is_some(), "{host} {to}");
+            assert_eq!(waiting.theirs, waiting.ours, "{host} {to}");
             let _taken = listener.accept().expect("the connection");
-            assert_eq!(Users::of(&stream).expect("the tables"), waiting, "{host}");
+            let taken = Users::of(&stream).expect("the tables");
+            assert_eq!(taken, waiting, "{host} {to}");
         }
     }
 }
