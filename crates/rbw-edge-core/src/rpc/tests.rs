@@ -866,8 +866,8 @@ fn the_whitelist_of_cores_test() {
     }
 }
 
-/// TR-029: no whitelist holds for the graphical interface that started the launcher, neither the default nor one that an
-/// operator has for a user of the same name.
+/// TR-029: no whitelist holds for the graphical interface that started the launcher, neither the default nor one that
+/// an operator has for a user of the same name.
 #[test]
 fn no_whitelist_holds_for_the_graphical_interface() {
     let f = Fixture::with(&[("__gui__", &["getblockcount"])], true, true);

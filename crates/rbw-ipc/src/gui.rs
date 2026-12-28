@@ -1,9 +1,9 @@
 //! The channel between the launcher and the graphical interface that started it (`spec/07-launcher.md` section 10.2;
 //! `spec/08-gui.md` D1).
 //!
-//! The frame, the strictness and the hello are those of the other channels (the crate's documentation), the messages are
-//! not: here the launcher is the child, and what the two say to each other is about the settings, where things are and
-//! the end. A program that links this crate for [`GuiRequest`] and [`GuiNotice`] speaks no other message with it.
+//! The frame, the strictness and the hello are those of the other channels (the crate's documentation), the messages
+//! are not: here the launcher is the child, and what the two say to each other is about the settings, where things are
+//! and the end. A program that links this crate for [`GuiRequest`] and [`GuiNotice`] speaks no other message with it.
 //!
 //! The interface speaks first. It hands the launcher one end of a socket pair as its standard input, with its hello in
 //! it, and the launcher answers with its own, whatever the first one says: so the interface can tell its user which of

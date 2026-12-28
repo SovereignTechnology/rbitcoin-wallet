@@ -31,12 +31,12 @@
 //! 14. Shutdown (`core:src/init.cpp:309-435`, LA-010): `Shutdown in progress...`, [`Children::stop`], the
 //!     pid file is removed, `Shutdown done`; the locks go with the process.
 //!
-//! Where a graphical interface has started the launcher (LA-180; the module `gui`), its control channel is opened between
-//! steps 1 and 2, and the start is Bitcoin-Qt's where that differs from bitcoind's: between steps 2 and 3 its user may
-//! choose the data directory (`core:src/qt/bitcoin.cpp:580`), a `settings.json` that cannot be read is a question
-//! (`:588`), `-resetguisettings` empties it at step 8 (`:652`) and what the user has chosen about pruning goes into it
-//! (`:658`), where a data directory that has pruned goes on with it (LA-055). At step 9 `-server` keeps its default and
-//! `-printtoconsole` is off (`:311`), and `-daemon`, which Bitcoin-Qt does not look at, does nothing.
+//! Where a graphical interface has started the launcher (LA-180; the module `gui`), its control channel is opened
+//! between steps 1 and 2, and the start is Bitcoin-Qt's where that differs from bitcoind's: between steps 2 and 3 its
+//! user may choose the data directory (`core:src/qt/bitcoin.cpp:580`), a `settings.json` that cannot be read is a
+//! question (`:588`), `-resetguisettings` empties it at step 8 (`:652`) and what the user has chosen about pruning goes
+//! into it (`:658`), where a data directory that has pruned goes on with it (LA-055). At step 9 `-server` keeps its
+//! default and `-printtoconsole` is off (`:311`), and `-daemon`, which Bitcoin-Qt does not look at, does nothing.
 //!
 //! Signals (`core:src/init.cpp:931-940`, LA-006) are taken from step 10 on, where Core registers its
 //! handlers: before the pid file exists, so that a SIGTERM never leaves one behind.

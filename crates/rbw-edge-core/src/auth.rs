@@ -20,11 +20,11 @@ const COOKIEAUTH_USER: &[u8] = b"__cookie__";
 /// The user of the graphical interface that started the launcher ([`Credentials::is_gui`], TR-029).
 pub(crate) const GUI_USER: &[u8] = b"__gui__";
 
-/// The salt of the cookie's entry, and of the interface's, whose password is made in the same way. Core draws 16 random bytes for the entry it makes of a plain
-/// password (`core:src/httprpc.cpp:285-288`). The edge has no source of random numbers and needs
-/// none here: the cookie's password is 256 random bits the launcher made, so a salt adds nothing
-/// against guessing or precomputation. A fixed one keeps the stored form, `HMAC(salt, password)`,
-/// and with it Core's comparison, without keeping the password.
+/// The salt of the cookie's entry, and of the interface's, whose password is made in the same way. Core draws 16 random
+/// bytes for the entry it makes of a plain password (`core:src/httprpc.cpp:285-288`). The edge has no source of random
+/// numbers and needs none here: the cookie's password is 256 random bits the launcher made, so a salt adds nothing
+/// against guessing or precomputation. A fixed one keeps the stored form, `HMAC(salt, password)`, and with it Core's
+/// comparison, without keeping the password.
 const COOKIE_SALT: &[u8] = b"rbw-edge cookie entry";
 
 /// One entry of `g_rpcauth`: `{user, salt, hash}` (`core:src/httprpc.cpp:295`, `:306`).
