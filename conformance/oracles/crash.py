@@ -49,7 +49,7 @@ WALLETD = "rbw-walletd"
 # within microseconds; this bounds a process that is gone.
 STOP_WAIT = 2.0
 # The first bytes of a SQLite rollback journal's header while it holds pages to play back
-# (crate:libsqlite3-sys-0.39.1/sqlite3/sqlite3.c:59716-59718). A journal kept after a commit has a zeroed header.
+# (crate:libsqlite3-sys-0.41.0/sqlite3/sqlite3.c:61039-61041). A journal kept after a commit has a zeroed header.
 JOURNAL_MAGIC = bytes([0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7])
 
 

@@ -81,7 +81,7 @@ fn errstr(code: i32) -> &'static str {
 fn code(error: &rusqlite::Error) -> i32 {
     error
         .sqlite_error()
-        .map_or(rusqlite::ffi::SQLITE_ERROR, |e| e.extended_code)
+        .map_or(rusqlite::ffi::SQLITE_ERROR, |e| e.extended_code.get())
 }
 
 #[cfg(test)]
@@ -245,10 +245,10 @@ impl Handle {
     /// open is gone once SQLite closes it, and the filesystem can give its device and inode to the next new file at
     /// once: in between, another thread would find that new file on the list and refuse it as one that is open. SQLite
     /// ends its own record of the file and closes it under one lock in the same way (`unixClose`,
-    /// crate:libsqlite3-sys-0.39.1/sqlite3/sqlite3.c:43004-43023).
+    /// crate:libsqlite3-sys-0.41.0/sqlite3/sqlite3.c:44267-44287).
     ///
     /// When the close fails the connection is still open: SQLite refuses before it has closed anything
-    /// (crate:libsqlite3-sys-0.39.1/sqlite3/sqlite3.c:189667-189671). It is left so, and the file stays on the list,
+    /// (crate:libsqlite3-sys-0.41.0/sqlite3/sqlite3.c:193929-193933). It is left so, and the file stays on the list,
     /// as it is while a descriptor of it is open.
     fn close(self) -> Result<(), i32> {
         let Self { conn, registration } = self;
