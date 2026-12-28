@@ -527,19 +527,30 @@ fn a_node_that_goes_away_and_comes_back() {
 fn a_connect_that_fails_otherwise() {
     let dir = TempDir::short().unwrap();
     let path = dir.join("a".repeat(150));
-    let link = NodeLink::new(
-        Target::Unix(path),
-        Limits {
-            backoff_start: Duration::from_millis(20),
+    let link = |backoff_start| {
+        let limits = Limits {
+            backoff_start,
             ..limits()
-        },
-    );
+        };
+        NodeLink::new(Target::Unix(path.clone()), limits)
+    };
     let started = Instant::now();
     assert_eq!(
-        link.call(&get("ok"), Urgency::bulk()).unwrap_err(),
+        link(Duration::from_millis(20))
+            .call(&get("ok"), Urgency::bulk())
+            .unwrap_err(),
         LinkError::NotServing
     );
     assert!(started.elapsed() >= Duration::from_millis(40));
+
+    // Not when the next try would come after the deadline.
+    let started = Instant::now();
+    let urgency = Urgency::barrier(started + Duration::from_secs(30));
+    assert_eq!(
+        link(PATIENCE).call(&get("ok"), urgency).unwrap_err(),
+        LinkError::NotServing
+    );
+    assert!(started.elapsed() < Duration::from_secs(30));
 }
 
 #[test]

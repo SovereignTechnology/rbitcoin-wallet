@@ -512,6 +512,8 @@ impl Wallet {
                 Some(LoadMessage::Error(text)) => return Err(load_failed(text)),
                 None => {}
             }
+            // Also in a wallet with a fault that it can be used with: its passphrase can be changed, too.
+            st.finish_deletion();
             let rescan_required = result == DbErrors::NeedRescan;
             if st.is_flag_set(WalletFlags::DISABLE_PRIVATE_KEYS)
                 && state

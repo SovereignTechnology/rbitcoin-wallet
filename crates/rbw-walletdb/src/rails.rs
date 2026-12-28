@@ -11,6 +11,7 @@
 //!
 //! The one program that may skip the audit is one that writes no record and keeps the sidecar's hash as it was: `dump`.
 
+use std::cell::RefCell;
 use std::convert::Infallible;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -35,6 +36,7 @@ use crate::files::{FileId, PlainError, is_locked, open_files, read_plain};
 use crate::load::{DescriptorCheck, LoadOptions, load_wallet};
 use crate::log::{Log, LogLine};
 use crate::path::{os_text, path_text};
+use crate::records::MasterKey;
 use crate::sqlite::{
     Database, JOURNAL_FILE, OpenMode, ScanError, Settings, check_application_id,
     check_schema_version, not_open, try_create_directories,
@@ -61,6 +63,7 @@ const TURN_WAIT: Duration = Duration::from_secs(10);
 pub struct Rails {
     /// The wallet's name, for the name of the copy.
     pub wallet_name: String,
+    /// The directory of the copies of this wallet and of no other one, whatever the name is that it is opened by: it is in
     /// `<network datadir>/rbw-wallet-copies`. Made when it is needed.
     pub copies_dir: PathBuf,
     /// `<network datadir>/rbw-wallet-state`, where the sidecars are. Made when it is needed.
@@ -231,11 +234,22 @@ struct Marker {
     inode: u64,
 }
 
+/// When the copies go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Due {
+    /// Once the wallet has the master key with this hash.
+    With([u8; 32]),
+    /// As soon as they can be deleted: the wallet had its new key when that failed.
+    Now,
+}
+
 /// The contents of the sidecar.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct State {
     version: String,
     records: Option<[u8; 32]>,
+    /// The copies of the wallet are to go (WF-170).
+    copies: Option<Due>,
     open: Option<Marker>,
 }
 
@@ -252,6 +266,11 @@ fn boot_id() -> Option<String> {
     let text = text.trim();
     (text.len() == 36 && text.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
         .then(|| text.to_owned())
+}
+
+/// What names a master key in the sidecar. Its salt is in it, so that no two have the same.
+fn master_key_hash(key: &MasterKey) -> [u8; 32] {
+    sha256(key.encode().expose())
 }
 
 fn path_hash(real: &Path) -> [u8; 32] {
@@ -300,6 +319,11 @@ impl State {
         if let Some(hash) = self.records {
             out.push_str(&format!("records {}\n", hex_str(&hash)));
         }
+        match self.copies {
+            None => {}
+            Some(Due::With(hash)) => out.push_str(&format!("copies {}\n", hex_str(&hash))),
+            Some(Due::Now) => out.push_str("copies now\n"),
+        }
         if let Some(marker) = &self.open {
             out.push_str(&format!(
                 "open {} {} {} {} {} {}\n",
@@ -324,10 +348,17 @@ impl State {
         let mut state = Self {
             version,
             records: None,
+            copies: None,
             open: None,
         };
         if let Some(line) = lines.next_if(|line| line.starts_with("records ")) {
             state.records = Some(hash(line.strip_prefix("records ")?)?);
+        }
+        if let Some(line) = lines.next_if(|line| line.starts_with("copies ")) {
+            state.copies = Some(match line.strip_prefix("copies ")? {
+                "now" => Due::Now,
+                key => Due::With(hash(key)?),
+            });
         }
         if let Some(line) = lines.next_if(|line| line.starts_with("open ")) {
             let mut fields = line.strip_prefix("open ")?.split(' ');
@@ -597,9 +628,9 @@ fn escaped(name: &str) -> String {
     out
 }
 
-/// Whether a file's name is one of the wallet's copies': the escaped name, `-`, the time, and a number when there were
-/// several in a second.
-fn is_copy_of(file: &[u8], wallet_name: &str) -> bool {
+/// The escaped name of the wallet that a file is a copy of, by the file's name: that name, `-`, the time, and a number when
+/// there were several in a second.
+fn copied_wallet(file: &[u8]) -> Option<&[u8]> {
     let time = |rest: &[u8]| {
         let Some((time, number)) = rest.split_at_checked(16) else {
             return false;
@@ -616,14 +647,19 @@ fn is_copy_of(file: &[u8], wallet_name: &str) -> bool {
                 Some(_) => false,
             }
     };
-    file.strip_prefix(escaped(wallet_name).as_bytes())
-        .and_then(|rest| rest.strip_prefix(b"-"))
-        .and_then(|rest| rest.strip_suffix(b".sqlite"))
-        .is_some_and(time)
+    // There is no `-` in an escaped name.
+    let (name, rest) = file.split_at_checked(file.iter().position(|b| *b == b'-')?)?;
+    let is_copy = time(rest.strip_prefix(b"-")?.strip_suffix(b".sqlite")?);
+    is_copy.then_some(name)
 }
 
-/// The copies of a wallet that are still there, oldest first.
+/// The copies that were made of a wallet when it was opened by this name, and are still there, oldest first.
 pub fn copies(copies_dir: &Path, wallet_name: &str) -> io::Result<Vec<PathBuf>> {
+    let escaped = escaped(wallet_name);
+    list_copies(copies_dir, |name| name == escaped.as_bytes())
+}
+
+fn list_copies(copies_dir: &Path, is_wanted: impl Fn(&[u8]) -> bool) -> io::Result<Vec<PathBuf>> {
     let entries = match fs::read_dir(copies_dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -632,7 +668,7 @@ pub fn copies(copies_dir: &Path, wallet_name: &str) -> io::Result<Vec<PathBuf>> 
     let mut found = Vec::new();
     for entry in entries {
         let entry = entry?;
-        if is_copy_of(entry.file_name().as_bytes(), wallet_name) {
+        if copied_wallet(entry.file_name().as_bytes()).is_some_and(&is_wanted) {
             found.push(entry.path());
         }
     }
@@ -640,16 +676,22 @@ pub fn copies(copies_dir: &Path, wallet_name: &str) -> io::Result<Vec<PathBuf>> 
     Ok(found)
 }
 
-/// Deletes the copies of a wallet, once an `encryptwallet` or a `walletpassphrasechange` of it has committed: they hold its
-/// keys under the old passphrase, or none (WF-170). The answer is what was deleted.
-pub fn delete_copies(copies_dir: &Path, wallet_name: &str) -> io::Result<Vec<PathBuf>> {
-    let found = copies(copies_dir, wallet_name)?;
-    for path in &found {
-        fs::remove_file(path)?;
+/// Deletes the copies in the directory of a wallet but for one, whatever it was called when they were made: the same file
+/// has a name in the wallet directory, a path, and more of them where there are links. What a backup left when its process
+/// died goes with them. The answer is what was deleted.
+fn delete_copies(copies_dir: &Path, keep: Option<&Path>) -> io::Result<Vec<PathBuf>> {
+    let mut found = list_copies(copies_dir, |_| true)?;
+    found.retain(|path| Some(path.as_path()) != keep);
+    let scratch = copies_dir.join(BACKUP_SCRATCH);
+    if !missing(&scratch) {
+        found.push(scratch);
     }
+    // One that cannot be deleted does not save the others.
+    let deleted: Vec<io::Result<()>> = found.iter().map(fs::remove_file).collect();
     if !found.is_empty() {
         sync_dir(copies_dir)?;
     }
+    deleted.into_iter().collect::<io::Result<()>>()?;
     Ok(found)
 }
 
@@ -862,7 +904,9 @@ pub struct OpenWallet {
     database: Database,
     sidecar: Sidecar,
     /// What the sidecar says after a close: the hash we found, until records that were audited are written.
-    state: State,
+    state: RefCell<State>,
+    /// Where the wallet's copies are.
+    copies_dir: PathBuf,
     /// The records were audited, or made by us.
     trusted: bool,
     /// There was a journal at the open, and what the sidecar said then.
@@ -890,7 +934,74 @@ impl OpenWallet {
     /// The records are not ours to vouch for: they come from a dump. The next open audits them.
     pub fn distrust(&mut self) {
         self.trusted = false;
-        self.state.records = None;
+        self.state.get_mut().records = None;
+    }
+
+    /// Writes down that the copies go with this master key, before the wallet gets it: they hold the keys under the old
+    /// passphrase, or under none (WF-170). When the process dies between the two, the next open knows
+    /// ([`Self::finish_deletion`]).
+    pub fn copies_go_with(&self, key: &MasterKey) -> Result<(), DatabaseError> {
+        let mut state = self.state.borrow().clone();
+        // What is due from before stays due, also when the wallet does not get this key.
+        if state.copies != Some(Due::Now) {
+            state.copies = Some(Due::With(master_key_hash(key)));
+        }
+        self.sidecar.write(&state)?;
+        self.state.replace(state);
+        Ok(())
+    }
+
+    /// Whether copies are still there that had to go before. The sidecar says so too, unless it could not be written then: it
+    /// can still have only the master key that they were to go with.
+    pub fn owes_deletion(&self) -> bool {
+        self.state.borrow().copies == Some(Due::Now)
+    }
+
+    /// Deletes the copies, once the master key of [`Self::copies_go_with`] is in the wallet. What fails is tried again at the
+    /// next open.
+    pub fn delete_copies(&self) -> Result<(), DatabaseError> {
+        self.delete_copies_but(None)
+    }
+
+    /// Does what an earlier process has left, because it died or could not: the wallet has these master keys now. When the
+    /// one that was written down is not among them, nothing was encrypted, and the copies stay. The one that was made at
+    /// this open stays too: it is of the wallet as it is.
+    pub fn finish_deletion<'a>(
+        &self,
+        keys: impl IntoIterator<Item = &'a MasterKey>,
+    ) -> Result<(), DatabaseError> {
+        let due = self.state.borrow().copies;
+        match due {
+            None => Ok(()),
+            Some(Due::With(hash)) if !keys.into_iter().any(|key| master_key_hash(key) == hash) => {
+                self.copies_are(None);
+                Ok(())
+            }
+            Some(_) => self.delete_copies_but(self.copy()),
+        }
+    }
+
+    /// Writes down what is left to do with them. When that fails, the next write of the sidecar says it, at the close at the
+    /// latest.
+    fn copies_are(&self, due: Option<Due>) {
+        let mut state = self.state.borrow_mut();
+        state.copies = due;
+        let _ = self.sidecar.write(&state);
+    }
+
+    fn delete_copies_but(&self, keep: Option<&Path>) -> Result<(), DatabaseError> {
+        let deleted = delete_copies(&self.copies_dir, keep);
+        self.copies_are(deleted.is_err().then_some(Due::Now));
+        deleted.map(drop).map_err(|error| {
+            rail(
+                Rail::Copy,
+                format!(
+                    "Copies in {} cannot be deleted: {}",
+                    path_text(&self.copies_dir),
+                    os_text(&error)
+                ),
+            )
+        })
     }
 
     /// After an `encryptwallet`: closes the wallet, so that its journal goes, and opens it again (WF-178). No other process
@@ -926,7 +1037,7 @@ impl OpenWallet {
         let Self {
             database,
             sidecar,
-            mut state,
+            state,
             trusted,
             recovered,
             ..
@@ -934,6 +1045,7 @@ impl OpenWallet {
         if !database.is_open() {
             return Err(not_open());
         }
+        let mut state = state.into_inner();
         let journal = sidecar.dir.join(JOURNAL_FILE);
         if trusted {
             if recovered.is_some() && !missing(&journal) {
@@ -1069,6 +1181,7 @@ fn open_existing(
     let state = State {
         version: rails.version.clone(),
         records: left,
+        copies: before.as_ref().and_then(|state| state.copies),
         open: Some(marker),
     };
     sidecar.write(&state)?;
@@ -1128,7 +1241,8 @@ fn open_existing(
     Ok(OpenWallet {
         database,
         sidecar,
-        state,
+        state: RefCell::new(state),
+        copies_dir: rails.copies_dir.clone(),
         trusted: audit.is_some(),
         recovered: (journal == Journal::Recover).then_some(before),
         created: false,
@@ -1173,6 +1287,7 @@ fn create(
     let state = State {
         version: rails.version.clone(),
         records: None,
+        copies: None,
         open: Some(marker),
     };
     sidecar.write(&state)?;
@@ -1194,7 +1309,8 @@ fn create(
         Ok((database, state)) => Ok(OpenWallet {
             database,
             sidecar,
-            state,
+            state: RefCell::new(state),
+            copies_dir: rails.copies_dir.clone(),
             trusted: true,
             recovered: None,
             created: true,
