@@ -30,7 +30,7 @@
 use std::fs::File;
 use std::io;
 use std::mem::size_of;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
@@ -56,9 +56,13 @@ pub fn single_threaded() -> io::Result<bool> {
 
 /// Marks every open descriptor beyond the standard three close-on-exec, so that no program that this process starts gets
 /// one that somebody has left open for it: a terminal, a service manager and a CI runner do. What the process opens
-/// afterwards is not touched. `false` when the kernel cannot do it (Linux before 5.11).
-pub fn keep_descriptors() -> bool {
-    const FIRST: libc::c_uint = 3;
+/// afterwards is not touched.
+///
+/// Where one call for all of them is not to be had (Linux before 5.11, or an outer sandbox that refuses it), they are
+/// marked one by one, as `/proc` lists them. An error means that some may be unmarked, and the process must not start
+/// others then.
+pub fn keep_descriptors() -> io::Result<()> {
+    const FIRST: RawFd = 3;
     // SAFETY: close_range takes integers only. With CLOSE_RANGE_CLOEXEC it closes nothing, so every descriptor stays its
     // owner's.
     let set = unsafe {
@@ -69,7 +73,26 @@ pub fn keep_descriptors() -> bool {
             libc::CLOSE_RANGE_CLOEXEC,
         )
     };
-    set == 0
+    if set == 0 {
+        return Ok(());
+    }
+    for entry in std::fs::read_dir("/proc/self/fd")? {
+        let name = entry?.file_name();
+        let number = name.to_str().and_then(|name| name.parse::<RawFd>().ok());
+        let Some(number) = number.filter(|number| *number >= FIRST) else {
+            continue;
+        };
+        // SAFETY: F_SETFD takes integers only. It closes nothing here, so the descriptor stays its owner's.
+        let marked = unsafe { libc::fcntl(number, libc::F_SETFD, libc::FD_CLOEXEC) };
+        if marked == -1 {
+            let error = io::Error::last_os_error();
+            // Closed since it was listed.
+            if error.raw_os_error() != Some(libc::EBADF) {
+                return Err(error);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// No new privileges, not dumpable, no core file. Not dumpable also keeps processes of the same user from reading the
