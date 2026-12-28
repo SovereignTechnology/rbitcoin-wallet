@@ -214,8 +214,10 @@ impl Wallet {
 
             let _ = st.database().rewrite();
             if let Store::File(open) = &st.store
-                && open.close_and_reopen().is_err()
+                && let Err(error) = open.close_and_reopen()
             {
+                // It can be that the journal is still there, with plain keys.
+                self.log.warning(format!("[{}] {error}", self.log_name()));
                 return Err(WalletError::Fatal(
                     "The wallet file could not be opened again after it was encrypted",
                 ));
