@@ -160,6 +160,7 @@ pub enum Link {
 struct BestHeader {
     /// The height that was said when it was asked for, `None` when it is to be asked for again.
     height: Option<i64>,
+    /// Its hash, as long as nobody was asked for its time.
     hash: Option<String>,
     time: Option<i64>,
 }
@@ -375,7 +376,7 @@ impl Window {
         let method = match ask {
             Ask::Action => return self.actions.pop_front().map(Request::Call),
             Ask::Header => {
-                let hash = self.best_header.as_ref()?.hash.clone()?;
+                let hash = self.best_header.as_mut()?.hash.take()?;
                 let call = Call::new("getblockheader", [Value::str(hash)]);
                 return Some(Request::Call(call));
             }
@@ -403,6 +404,12 @@ impl Window {
             self.failed.insert(ask);
         } else {
             self.failed.remove(&ask);
+        }
+        if ask == Ask::Action {
+            // What the user did is to be seen at once. The node may have done it without an answer that arrived.
+            for ask in [Ask::Peers, Ask::Bans, Ask::Network] {
+                self.asked.remove(&ask);
+            }
         }
         match reply {
             Reply::Call(Ok(result)) => self.heard_result(ask, &result, now),
@@ -455,19 +462,13 @@ impl Window {
                 });
                 self.asked.remove(&Ask::Header);
             }
+            // Perhaps not of the newest one: that one's hash is there then, and is asked for next.
             Ask::Header => {
                 if let Some(best) = &mut self.best_header {
                     best.time = int(result.find_value("time")).or(best.time);
-                    best.hash = None;
                 }
             }
-            Ask::Action => {
-                // What the user did is to be seen at once.
-                for ask in [Ask::Peers, Ask::Bans, Ask::Network] {
-                    self.asked.remove(&ask);
-                }
-            }
-            Ask::Ready | Ask::Progress | Ask::Metrics => {}
+            Ask::Action | Ask::Ready | Ask::Progress | Ask::Metrics => {}
         }
     }
 
@@ -495,9 +496,9 @@ impl Window {
             }
             Ask::Action => self.problem = Some(why),
             Ask::Header => {
-                if let Some(best) = &mut self.best_header {
+                if let Some(best) = self.best_header.as_mut().filter(|best| best.hash.is_none()) {
                     // A reorganisation may have come in between, to a chain of the same height too.
-                    (best.hash, best.height) = (None, None);
+                    best.height = None;
                 }
             }
             // They are asked again.
@@ -573,29 +574,41 @@ impl Window {
         self.problem.take()
     }
 
+    /// Takes what the user clicked. While nobody answers it is refused and not kept: the rows are those from before,
+    /// and their numbers may be other peers' when somebody does.
+    fn act(&mut self, calls: impl IntoIterator<Item = Call>) {
+        let mut calls = calls.into_iter().peekable();
+        match &self.link {
+            Link::Up => self.actions.extend(calls),
+            Link::Starting(why) | Link::Down(Some(why)) if calls.peek().is_some() => {
+                self.problem = Some(why.clone());
+            }
+            Link::Starting(_) | Link::Down(_) => {}
+        }
+    }
+
     /// `&Disconnect`.
     pub fn disconnect_peers(&mut self) {
         let calls = self.peers.disconnect();
-        self.actions.extend(calls);
+        self.act(calls);
     }
 
     /// An entry of `Ban for`.
     pub fn ban_peers(&mut self, seconds: i64) {
         let calls = self.peers.ban(seconds);
-        self.actions.extend(calls);
+        self.act(calls);
     }
 
     /// `&Unban`.
     pub fn unban(&mut self) {
         let call = self.bans.lift();
-        self.actions.extend(call);
+        self.act(call);
     }
 
     /// `Disable network activity` or `Enable network activity`.
     pub fn switch_network(&mut self) {
         let active = Value::bool(!self.network_is_active());
-        self.actions
-            .push_back(Call::new("setnetworkactive", [active]));
+        self.act([Call::new("setnetworkactive", [active])]);
     }
 
     /// Whether the user has the network on.
@@ -969,6 +982,24 @@ mod tests {
     }
 
     #[test]
+    fn what_came_of_a_command_is_asked_for_when_it_is_looked_at() {
+        let mut window = window(false);
+        window.tab = Tab::Peers;
+        settle(&mut window, at(0), &core);
+        window.tab = Tab::Console;
+        window.console.edit(Action::Insert("uptime".to_owned()));
+        assert!(matches!(window.submit(&EN, LOCAL, None), Submit::Run(_)));
+        assert_eq!(settle(&mut window, at(10), &core), []);
+        window.answered(&EN, LOCAL, Answer::Reply("1".to_owned()));
+        assert_eq!(settle(&mut window, at(10), &core), [Ask::Network]);
+        // Nobody saw the peers and the bans until now.
+        window.tab = Tab::Peers;
+        let asked = settle(&mut window, at(20), &core);
+        assert_eq!(asked, [Ask::Peers, Ask::Bans]);
+        assert_eq!(settle(&mut window, at(20), &core), []);
+    }
+
+    #[test]
     fn while_the_node_catches_up_its_routes_stand_in() {
         let node = |request: &Request| match request {
             Request::Call(call) if call.method == "getblockchaininfo" => {
@@ -1083,6 +1114,24 @@ mod tests {
         assert_eq!(window.information(&EN, &local)[2].fields[0].value, "9");
         assert_eq!(window.next(), Some(4_000));
         assert_eq!(settle(&mut window, at(4_000), &gone), [Ask::Chain]);
+        // Nor what is clicked now.
+        type Click = fn(&mut Window);
+        let clicks: [Click; 4] = [
+            Window::disconnect_peers,
+            |window| window.ban_peers(60),
+            Window::unban,
+            Window::switch_network,
+        ];
+        for click in clicks {
+            window.peers.pick(1, Pick::Only);
+            window.bans.pick("203.0.113.6/32");
+            click(&mut window);
+            assert_eq!(window.problem().as_deref(), Some("refused\u{fffd}"));
+        }
+        // With no row chosen there was nothing to refuse.
+        window.peers.clear();
+        window.disconnect_peers();
+        assert_eq!(window.problem(), None);
 
         let back = settle(&mut window, at(6_000), &core);
         assert!(back.contains(&Ask::Help) && back.contains(&Ask::LogFile));
@@ -1126,7 +1175,7 @@ mod tests {
         // What the endpoint says against it is for the user.
         window.peers.pick(1, Pick::Only);
         window.ban_peers(60);
-        settle(&mut window, at(20), &|request| match request {
+        let asked = settle(&mut window, at(20), &|request| match request {
             Request::Call(call) if call.method == "setban" => {
                 error(-30, "Error: Invalid IP/Subnet")
             }
@@ -1136,6 +1185,11 @@ mod tests {
             window.problem().as_deref(),
             Some("Error: Invalid IP/Subnet")
         );
+        // The node may have done something all the same, as when only its answer was lost.
+        assert_eq!(asked[0], Ask::Action);
+        for ask in [Ask::Peers, Ask::Bans, Ask::Network] {
+            assert!(asked.contains(&ask), "{ask:?} {asked:?}");
+        }
     }
 
     #[test]
@@ -1170,6 +1224,49 @@ mod tests {
         let bar = window.bar(&EN, at(24_000)).progress.expect("a bar");
         assert_eq!(bar.0, "Syncing Headers (15.3%)…");
         assert!(settle(&mut window, at(32_000), &node).contains(&Ask::Tips));
+    }
+
+    #[test]
+    fn a_late_answer_does_not_stand_for_a_newer_header() {
+        let heights = std::cell::Cell::new(100);
+        let node = |request: &Request| match request {
+            Request::Call(call) if call.method == "getblockchaininfo" => {
+                let headers = heights.get();
+                Reply::Call(Ok(json(&format!(
+                    r#"{{"chain":"main","blocks":9,"headers":{headers},"time":9,"verificationprogress":0.1}}"#
+                ))))
+            }
+            _ => core(request),
+        };
+        for fails in [false, true] {
+            heights.set(100);
+            let mut window = window(false);
+            settle(&mut window, at(0), &node);
+            heights.set(200);
+            loop {
+                let mut due = window.due(at(20_000));
+                due.retain(|(ask, _)| *ask != Ask::Header);
+                if due.is_empty() {
+                    break;
+                }
+                for (ask, request) in due {
+                    window.heard(ask, node(&request), at(20_000));
+                }
+            }
+            heights.set(300);
+            let asked = settle(&mut window, at(30_000), &node);
+            assert!(asked.contains(&Ask::Tips) && !asked.contains(&Ask::Header));
+            // Now the answer about the one before comes.
+            let late = if fails {
+                error(-5, "Block not found")
+            } else {
+                Reply::Call(Ok(json(r#"{"time":1695000000}"#)))
+            };
+            window.heard(Ask::Header, late, at(31_000));
+            assert!(settle(&mut window, at(31_000), &node).contains(&Ask::Header));
+            let tip = window.tip().expect("a tip");
+            assert_eq!(tip.header_time, Some(1_699_000_000));
+        }
     }
 
     #[test]

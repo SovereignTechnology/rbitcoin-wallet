@@ -4,7 +4,8 @@ use std::fmt;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
-use std::path::PathBuf;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rbw_coreutil::encode_base64;
@@ -15,6 +16,7 @@ use rbw_gui_core::texts::own;
 use rbw_json::Value;
 
 use crate::http::{self, Deadline, Trouble};
+use crate::owner::Users;
 
 /// The largest reply that is read: the one our own endpoint passes on (`spec/01` TR-106).
 const REPLY_MAX: u64 = 256 * 1024 * 1024;
@@ -69,6 +71,13 @@ pub struct Endpoint {
     /// Of this machine alone (GU-104). They are tried in this order.
     addresses: Vec<SocketAddr>,
     credential: Credential,
+    /// Whose data directory it belongs to. With one, nothing is sent to a stranger's program.
+    datadir: Option<PathBuf>,
+}
+
+/// The user a file belongs to.
+fn owner(path: &Path) -> Option<u32> {
+    path.metadata().ok().map(|file| file.uid())
 }
 
 /// Whether only this machine reaches an address.
@@ -90,6 +99,7 @@ impl Endpoint {
         is_here(address).then(|| Endpoint {
             addresses: vec![address],
             credential,
+            datadir: None,
         })
     }
 
@@ -104,9 +114,21 @@ impl Endpoint {
                     (Ipv6Addr::LOCALHOST, port).into(),
                 ],
                 credential,
+                datadir: None,
             });
         }
         Endpoint::at(SocketAddr::new(host.parse().ok()?, port), credential)
+    }
+
+    /// The same endpoint as that of a node that somebody else started, in this data directory. Any user of the machine
+    /// can listen at an address that the node does not use, or not any more. So the credential and the call go only to a
+    /// program of ours, of root's, of the directory's owner or of the one who wrote the cookie.
+    #[must_use]
+    pub fn of_the_node_in(self, datadir: &Path) -> Endpoint {
+        Endpoint {
+            datadir: Some(datadir.to_owned()),
+            ..self
+        }
     }
 
     /// Calls a method on a path of the endpoint, `/` or a wallet's, and waits for the result this long, or for as long
@@ -124,12 +146,7 @@ impl Endpoint {
     ) -> Result<Value, Failure> {
         let because = |msg: &Msg, args: &[&str]| Failure::Local(tr.with(msg, args));
         let until = Deadline::after(wait);
-        let (address, stream) = self.connect(until).map_err(|(address, error)| {
-            because(
-                &own::NO_CONNECTION,
-                &[&address.to_string(), &reason(&error)],
-            )
-        })?;
+        let (address, stream) = self.connect(tr, until).map_err(Failure::Local)?;
         // Only now: when nobody is there, that is what to say, and Core takes the file away when it stops.
         let credential = self
             .credential
@@ -182,25 +199,39 @@ impl Endpoint {
         }
     }
 
-    /// The first address that takes a connection, or what the first said when none does.
-    fn connect(&self, until: Deadline) -> Result<(SocketAddr, TcpStream), (SocketAddr, io::Error)> {
+    /// The first address at which the node takes a connection, or what is wrong with the first when there is none.
+    fn connect(&self, tr: &Tr, until: Deadline) -> Result<(SocketAddr, TcpStream), String> {
         let mut first = None;
         for address in &self.addresses {
-            match http::connect(*address, until) {
+            let because = |msg: &Msg, why: &str| tr.with(msg, &[&address.to_string(), why]);
+            let stream = http::connect(*address, until)
+                .map_err(|error| because(&own::NO_CONNECTION, &reason(&error)));
+            let stream = stream.and_then(|stream| match self.stranger(&stream) {
+                Ok(None) => Ok(stream),
+                Ok(Some(user)) => Err(because(&own::A_STRANGER, &user.to_string())),
+                Err(error) => Err(because(&own::WHOSE, &reason(&error))),
+            });
+            match stream {
                 Ok(stream) => return Ok((*address, stream)),
-                Err(error) => {
-                    first.get_or_insert((*address, error));
+                Err(why) => {
+                    first.get_or_insert(why);
                 }
             }
         }
         // There is always one.
-        let none = || {
-            (
-                SocketAddr::from(([0; 4], 0)),
-                io::ErrorKind::NotFound.into(),
-            )
+        Err(first.unwrap_or_default())
+    }
+
+    /// The user at the other end, when nothing may be sent there.
+    fn stranger(&self, stream: &TcpStream) -> io::Result<Option<u32>> {
+        let Some(datadir) = &self.datadir else {
+            return Ok(None);
         };
-        Err(first.unwrap_or_else(none))
+        let cookie = match &self.credential {
+            Credential::Cookie(path) => owner(path),
+            Credential::Password(_) => None,
+        };
+        Ok(Users::of(stream)?.stranger(&[owner(datadir), cookie]))
     }
 
     fn cookie(&self) -> String {
@@ -420,6 +451,7 @@ mod tests {
         let endpoint = Endpoint {
             addresses: vec![gone, address],
             credential: Credential::Password(Vec::new()),
+            datadir: Some(std::env::temp_dir()),
         };
         let result = endpoint.call(&EN, "/", "uptime", &Value::array(), None);
         assert_eq!(result, Ok(Value::int(1)));
@@ -433,8 +465,9 @@ mod tests {
 
     #[test]
     fn a_password_is_not_printed() {
-        let endpoint = Endpoint::of("::1", 1, Credential::Password(b"CANARY-word".to_vec()));
-        assert!(!format!("{endpoint:?}").contains("CANARY"));
-        assert!(!format!("{endpoint:?}").contains("67, 65"));
+        let endpoint = Endpoint::of("::1", 1, password());
+        assert!(!format!("{endpoint:?}").contains("www"));
+        // As numbers neither.
+        assert!(!format!("{endpoint:?}").contains("119, 119"));
     }
 }

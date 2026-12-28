@@ -204,7 +204,8 @@ pub fn fields(
         .by_label("rbitcoin_peers")
         .filter(|(_, count)| *count > 0.0)
         .map(|(network, count)| {
-            let network = format::Network::read(network).text(tr);
+            let network = clean(network.as_bytes());
+            let network = format::Network::read(&network).text(tr);
             format!("{network}: {count}")
         })
         .collect();
@@ -386,6 +387,12 @@ rbitcoin_word many
         assert_eq!(
             shown(&fields(&EN, Some(&ready), None, None)),
             [("State", "catch-up")]
+        );
+        // A network that is new, with a character that turns the direction round.
+        let metrics = Metrics::read("rbitcoin_peers{network=\"a\u{202e}b\"} 2".as_bytes());
+        assert_eq!(
+            shown(&fields(&EN, None, None, Some(&metrics))),
+            [("Peers by network", "a\u{fffd}b: 2")]
         );
         let metrics = Metrics::read(METRICS.as_bytes());
         let progress = Progress {
