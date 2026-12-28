@@ -930,16 +930,28 @@ mod tests {
         assert!(matches!(window.submit(&EN, LOCAL, None), Submit::Run(_)));
         assert_eq!(window.due(at(180_000)), []);
         window.answered(&EN, LOCAL, Answer::Reply("1".to_owned()));
-        // What came of it is asked for once, the peers and the bans when somebody looks at them.
-        let asked = settle(&mut window, at(180_000), &core);
-        assert!(asked.contains(&Ask::Network) && !asked.contains(&Ask::Peers));
-        window.tab = Tab::Peers;
-        let asked = settle(&mut window, at(180_000), &core);
-        assert_eq!(asked, [Ask::Peers, Ask::Bans]);
         // The one that ends the program is none that runs.
         window.console.set_input("stop".to_owned());
         assert_eq!(window.submit(&EN, LOCAL, None), Submit::Stop);
         assert!(!window.executing);
+    }
+
+    #[test]
+    fn what_came_of_a_command_is_asked_for_when_it_is_looked_at() {
+        let mut window = window(false);
+        window.tab = Tab::Peers;
+        settle(&mut window, at(0), &core);
+        window.tab = Tab::Console;
+        window.console.set_input("uptime".to_owned());
+        assert!(matches!(window.submit(&EN, LOCAL, None), Submit::Run(_)));
+        assert_eq!(settle(&mut window, at(10), &core), []);
+        window.answered(&EN, LOCAL, Answer::Reply("1".to_owned()));
+        assert_eq!(settle(&mut window, at(10), &core), [Ask::Network]);
+        // Nobody saw the peers and the bans until now.
+        window.tab = Tab::Peers;
+        let asked = settle(&mut window, at(20), &core);
+        assert_eq!(asked, [Ask::Peers, Ask::Bans]);
+        assert_eq!(settle(&mut window, at(20), &core), []);
     }
 
     #[test]
