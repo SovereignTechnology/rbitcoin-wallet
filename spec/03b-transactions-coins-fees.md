@@ -105,9 +105,9 @@ with label `""` and purpose `receive` (same lines). Verified by: `test/functiona
 marked conflicted with that block (`MarkConflicted`) before the add (core:src/wallet/wallet.cpp:1235-1298).
 Verified by: `test/functional/wallet_txn_doublespend.py`, `test/functional/wallet_txn_clone.py`.
 
-**WT-122** MUST. A database write failure during this add raises Core's "DB error adding transaction to wallet, write
-failed" (core:src/wallet/wallet.cpp:1235-1298) and does not leave a half-written record. Verified by: `differential`
-(fault injection on rbw only; compare message).
+**WT-122** MUST. A database write failure during this add does not leave a half-written record, and ends the wallet's
+process with the reason (`04` CS-029). Core's text here is "DB error adding transaction to wallet, write failed"
+(core:src/wallet/wallet.cpp:1235-1298). Verified by: `rbw-wallet` `tests/unwritten.rs`.
 
 **WT-123** MUST. `AddToWallet` (core:src/wallet/wallet.cpp:1078-1201): for a new transaction set `nTimeReceived`,
 order position, `nTimeSmart`, spends index, malleated-variant metadata sync and birth time, then write the full

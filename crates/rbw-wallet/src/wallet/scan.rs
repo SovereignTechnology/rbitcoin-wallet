@@ -13,7 +13,7 @@ use rbw_walletdb::wallet_tx::BlockHash;
 use super::{Shared, State, Storage, Wallet};
 use crate::chain::{Chain, TIMESTAMP_WINDOW, outputs_of};
 use crate::error::WalletError;
-use crate::transaction::SyncTxState;
+use crate::transaction::{BlockTime, SyncTxState};
 
 /// How often a scan says how far it is, in milliseconds.
 const INTERVAL: u64 = 60_000;
@@ -465,6 +465,9 @@ pub fn scan_for_wallet_transactions(
         // Before the block is read, which is slow: there may be a reorg meanwhile.
         let found = chain.find_block(&block_hash)?;
         let still_active = found.as_ref().is_some_and(|found| found.in_active_chain);
+        let time = found
+            .as_ref()
+            .map(|found| BlockTime::Rescanned(found.max_time));
         let next = found.and_then(|found| found.next);
 
         if fetch_block {
@@ -487,7 +490,7 @@ pub fn scan_for_wallet_transactions(
                             height: block_height,
                             position,
                         };
-                        state.sync_transaction(st, tx, &tx.txid(), confirmed, true)?;
+                        state.sync_transaction(st, tx, &tx.txid(), confirmed, time)?;
                     }
                     if let Some(locator) = locator.as_ref().filter(|locator| !locator.0.is_empty())
                     {

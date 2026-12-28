@@ -666,6 +666,7 @@ fn blocks_that_nobody_read() {
         prev_hash: Some(BlockHash([7; 32])),
         height,
         transactions: &[],
+        time: chain_time_max,
         chain_time_max,
     };
     // One that was read counts too.

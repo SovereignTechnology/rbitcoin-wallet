@@ -7,6 +7,7 @@ use std::fmt;
 use std::ops::{Deref, DerefMut};
 
 use rbw_keys::{Transaction, Txid};
+use rbw_walletdb::sqlite::BatchError;
 use rbw_walletdb::wallet_batch::WalletBatch;
 pub use rbw_walletdb::wallet_tx::{BlockHash, TxState, WalletTx as StoredTx};
 
@@ -198,9 +199,7 @@ impl WalletTx {
             return Ok(false);
         };
         if new_variant {
-            batch
-                .write_wtx_variant(tx)
-                .map_err(|_| io_failure("Unable to write wtxvariant record"))?;
+            written(|| batch.write_wtx_variant(tx))?;
         }
         if alternative(new_state) == alternative(self.state) {
             if new_state.stored() != self.state.stored() {
@@ -219,9 +218,7 @@ impl WalletTx {
             metadata_changed = true;
         }
         if metadata_changed {
-            batch
-                .write_tx_metadata(&self.stored)
-                .map_err(|_| io_failure("Unable to write tx record"))?;
+            written(|| batch.write_tx_metadata(&self.stored))?;
         }
         Ok(new_variant || metadata_changed)
     }
@@ -288,6 +285,17 @@ impl WalletTx {
     }
 }
 
+/// What the time of a transaction that comes in with its block is made from (`ComputeTimeSmart`,
+/// `core:src/wallet/wallet.cpp:2851-2900`). Core looks it up in its index. Here whoever has the block says it, because
+/// nothing is asked of the node once the wallet began to change (`spec/04` CS-029).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockTime {
+    /// The block is a new one: its own time.
+    New(i64),
+    /// A rescan reads an old block: the greatest time among it and its ancestors.
+    Rescanned(i64),
+}
+
 /// [`WalletTx::update_state`], for one that was just read.
 pub fn update_stored_state(tx: &mut StoredTx, chain: &dyn Chain) -> Result<(), ChainError> {
     let inactive = TxState::Inactive { abandoned: false };
@@ -317,7 +325,22 @@ pub fn update_stored_state(tx: &mut StoredTx, chain: &dyn Chain) -> Result<(), C
     Ok(())
 }
 
-/// `std::ios_base::failure` with this text, as its `what()` has it.
-fn io_failure(text: &str) -> WalletError {
-    WalletError::Exception(format!("{text}: iostream error"))
+#[cfg(test)]
+thread_local! {
+    /// No transaction can be written in this thread, as when the disk is full.
+    pub(crate) static WRITES_FAIL: Cell<bool> = const { Cell::new(false) };
 }
+
+/// Writes something of a transaction that memory has already. When that fails, for example on a full disk, the process
+/// has to end, and the next one reads the file (`spec/04` CS-029).
+pub(crate) fn written(write: impl FnOnce() -> Result<(), BatchError>) -> Result<(), WalletError> {
+    #[cfg(test)]
+    if WRITES_FAIL.get() {
+        return Err(NOT_WRITTEN);
+    }
+    write().map_err(|_| NOT_WRITTEN)
+}
+
+const NOT_WRITTEN: WalletError = WalletError::Fatal(
+    "A transaction could not be written to the wallet file. The wallet is closed and has to be loaded again",
+);

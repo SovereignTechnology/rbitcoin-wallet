@@ -17,6 +17,7 @@ use crate::chain::{
     Ancestry, BlockInfo, Chain, ChainError, Coin, CommonAncestor, FeeRateEstimation, FoundBlock,
     Host, PackageLimits, RbfState, RemovalReason, TxBroadcast,
 };
+use crate::error::WalletError;
 use crate::mini_miner::{Cluster, MempoolTx, MiniMiner};
 use crate::policy::{DUST_RELAY_TX_FEE, virtual_size_of};
 use crate::wallet::Wallet;
@@ -407,11 +408,16 @@ impl PlayedChain {
 
     /// Makes the calls that wait.
     pub(crate) fn deliver(&self) {
+        self.try_deliver().unwrap();
+    }
+
+    /// The same, up to the first that fails.
+    pub(crate) fn try_deliver(&self) -> Result<(), WalletError> {
         loop {
             let (event, wallets) = {
                 let mut inner = self.lock();
                 let Some(event) = inner.events.pop_front() else {
-                    return;
+                    return Ok(());
                 };
                 (event, inner.wallets.clone())
             };
@@ -419,17 +425,15 @@ impl PlayedChain {
                 match &event {
                     Event::Connected(hash) => {
                         let block = self.lock().blocks[hash].clone();
-                        wallet.block_connected(&info(&block)).unwrap();
+                        wallet.block_connected(&info(&block))?;
                     }
                     Event::Disconnected(hash) => {
                         let block = self.lock().blocks[hash].clone();
-                        wallet.block_disconnected(&info(&block)).unwrap();
+                        wallet.block_disconnected(&info(&block))?;
                     }
-                    Event::Added(tx) => wallet.transaction_added_to_mempool(tx).unwrap(),
+                    Event::Added(tx) => wallet.transaction_added_to_mempool(tx)?,
                     Event::Removed(tx, reason) => {
-                        wallet
-                            .transaction_removed_from_mempool(tx, *reason)
-                            .unwrap();
+                        wallet.transaction_removed_from_mempool(tx, *reason)?;
                     }
                     Event::Tip => wallet.updated_block_tip(),
                 }
@@ -462,6 +466,7 @@ fn info(block: &Block) -> BlockInfo<'_> {
         prev_hash: block.prev,
         height: block.height,
         transactions: &block.txs,
+        time: block.time,
         chain_time_max: block.max_time,
     }
 }

@@ -27,6 +27,7 @@ use super::wallet::{check_name, opened};
 use super::{Fail, Outcome, Request, error};
 use crate::chain::{TIMESTAMP_WINDOW, TxBroadcast};
 use crate::error::WalletError;
+use crate::transaction::BlockTime;
 use crate::wallet::scan::{RescanReserver, rescan_from_time};
 use crate::wallet::{State, Storage};
 
@@ -53,11 +54,10 @@ pub(super) fn import_pruned_funds(request: &Request<'_>) -> Outcome {
     let mut guard = wallet.lock();
     let (st, state) = guard.split();
     let block = BlockHash(proof.hash());
-    let height = st
+    let found = st
         .chain
         .find_ancestor_by_hash(&state.last_block_hash(), &block)?
-        .ok_or_else(|| missing("Block not found in chain"))?
-        .height;
+        .ok_or_else(|| missing("Block not found in chain"))?;
     let txid = transaction.txid();
     let (position, _) = matches
         .iter()
@@ -73,10 +73,11 @@ pub(super) fn import_pruned_funds(request: &Request<'_>) -> Outcome {
     }
     let confirmed = TxState::Confirmed {
         block,
-        height,
+        height: found.height,
         position,
     };
-    let _ = state.add_to_wallet(st, &transaction, confirmed, None, false)?;
+    let time = Some(BlockTime::New(found.time));
+    state.add_to_wallet(st, &transaction, confirmed, None, time)?;
     Ok(Value::NULL)
 }
 

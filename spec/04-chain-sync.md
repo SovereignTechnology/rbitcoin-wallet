@@ -279,6 +279,19 @@ With `--prune-seqsigwit` the node keeps full bodies for its last 288 blocks alon
 `pruneheight` and below (`rbitcoin:docs/rpc.md:168`; `rbitcoin:crates/rbitcoin-query/src/lib.rs:1623-1663`). The
 number is the last height that was dropped, where Core's is the first that is left (`04a` CC-105).
 
+- **CS-029** **What memory has, the file has, or the wallet's process ends.** This holds for the transactions that a
+  block, a payment or `abandontransaction` changes:
+  1. Between the first change and the last nothing is asked of the node. Whoever starts the change has what it needs,
+     which is the block with its height, its time and the greatest time among its ancestors.
+  2. A write that fails there, for example on a full disk, ends the process, and so does anything else that stops a
+     block half way. The file stands at that block's parent or at an older one, and the next `loadwallet` reads the
+     chain from there (`07` LA-206). The call that met the failure answers with the reason.
+  3. A payment that could not be written is not sent, by that process or by a later one.
+  This is stricter than Core, which does not look at the result of most of these writes
+  (`core:src/wallet/wallet.cpp:1133-1151`, `:1402-1444`). A node that does not answer is no such failure: once a block
+  is read the wallet takes it whole, and the record of the best block waits for the next one (CS-070).
+  Verified by: `rbw-wallet` `tests/unwritten.rs`.
+
 - **CS-030** If opening a wallet or a rescan needs a block that was dropped, the wallet MUST fail exactly as Core does
   on a pruned node: the same error text at load, the same RPC errors for `rescanblockchain` and `importdescriptors`
   with an old timestamp (`04a` startup-attach and rescan sections quote them). It MUST NOT substitute partial

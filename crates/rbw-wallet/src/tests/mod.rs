@@ -18,6 +18,7 @@ mod signer;
 mod spend_rpc;
 mod spend_tests;
 mod sync;
+mod unwritten;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
