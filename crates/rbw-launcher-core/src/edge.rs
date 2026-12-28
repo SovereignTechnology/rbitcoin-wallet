@@ -94,13 +94,11 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
-use rbw_ipc::{
-    BUILD_IDENTITY, ChainConfig, EdgeConfig, Hello, Message, RecvError, Role, UtilConfig,
-};
+use rbw_ipc::{BUILD_IDENTITY, ChainConfig, Hello, Message, RecvError, Role, UtilConfig};
 
 use crate::cookie::WrittenCookie;
 use crate::edge_config::{
-    EdgeSetup, Entropy, HTTP_SERVER_ERROR, RpcOptionsError, draw_password, rpc_options,
+    EdgeSetup, Entropy, HTTP_SERVER_ERROR, RpcOptionsError, draw_credential, rpc_options,
 };
 use crate::files::sys_error_string;
 use crate::gui;
@@ -214,14 +212,16 @@ fn log_started(context: &mut StartContext<'_>, name: &str, child: &OwnChild) {
 /// Core's own interface calls inside the node, whatever `-server`, `-rpcbind` and the credentials say, and so must
 /// ours.
 fn admit_gui(
-    config: &mut EdgeConfig,
+    setup: &mut EdgeSetup,
     listeners: &mut RpcListeners,
     client_name: &str,
 ) -> Result<(), Vec<u8>> {
     let loopback = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
     let addr = listeners.bind(loopback, client_name)?;
-    config.binds.push(addr);
-    config.gui = Some(draw_password()?);
+    let (password, entry) = draw_credential(gui::USER)?;
+    setup.config.binds.push(addr);
+    setup.config.gui = Some(entry);
+    setup.gui_password = Some(password);
     Ok(())
 }
 
@@ -249,7 +249,7 @@ impl ManagedChildren {
                     context.log(*level, line);
                 }
                 if context.has_gui() {
-                    admit_gui(&mut setup.config, &mut listeners, context.client_name)?;
+                    admit_gui(&mut setup, &mut listeners, context.client_name)?;
                 }
                 Ok((setup, listeners))
             }
@@ -737,7 +737,7 @@ impl Children for ManagedChildren {
         };
         let setup = setup.with_node(link).with_start_calls(context.findings);
         // The last of the addresses is the interface's ([`admit_gui`]).
-        let endpoint = setup.config.gui.clone().zip(setup.config.binds.last());
+        let endpoint = setup.gui_password.clone().zip(setup.config.binds.last());
         let endpoint = endpoint.map(|(password, addr)| gui::endpoint(*addr, password));
         match self.bring_up(context, setup) {
             Ok(true) => {

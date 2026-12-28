@@ -22,8 +22,8 @@ use rbw_ipc::Secret;
 
 use crate::files::sys_error_string;
 
-/// Core's `COOKIEAUTH_USER` and the separator (`core:src/rpc/request.cpp:86`, `:125`).
-const COOKIE_PREFIX: &[u8] = b"__cookie__:";
+/// Core's `COOKIEAUTH_USER` (`core:src/rpc/request.cpp:86`).
+pub(crate) const COOKIEAUTH_USER: &str = "__cookie__";
 
 /// The mode the umask of 077 gives a new file (`core:src/common/system.cpp:86`,
 /// `core:src/rpc/request.cpp:113-115`): what the cookie has without `-rpccookieperms`.
@@ -129,7 +129,7 @@ impl CookieFile {
                     path,
                 ]));
             }
-            let content = [COOKIE_PREFIX, self.password.expose()].concat();
+            let content = [COOKIEAUTH_USER.as_bytes(), b":", self.password.expose()].concat();
             let written = file.write_all(&content).and_then(|()| file.flush());
             // The mode for Core's line, taken from the descriptor and not by the file's name.
             let meta = written.and_then(|()| file.metadata()).map_err(|error| {

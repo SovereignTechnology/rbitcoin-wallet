@@ -24,13 +24,14 @@ use crate::wire::{self, Fields, Obj, display_value, path_value};
 /// them raises it. [`Message::Hello`] is the exception: its encoding never changes, so that two builds
 /// can always tell each other apart.
 /// The protocol version. 16 since the graphical interface has the last word on where the data is before a start goes on
-/// (`gui.rs`, [`GuiNotice::Choose`](crate::gui::GuiNotice::Choose)); 15 since the launcher speaks with it and tells the
-/// edge what that calls with ([`EdgeConfig::gui`]); 14 since the edge is told what to ask of the node when it
-/// starts to serve ([`EdgeConfig::mock_time`], [`EdgeConfig::add_nodes`]); 13 since a logging category can be on at
-/// [`LogLevel::Info`] ([`EdgeConfig::log`]); 12 was when the launcher began to bind the RPC listeners and hand them to
-/// the edge (`listener`, and [`EdgeConfig::binds`] as the addresses bound); 11 when it began to open the paths of
-/// `backupwallet`, `exportwatchonlywallet` and `restorewallet` for the wallet process. A peer that speaks 15 is
-/// refused as every other mismatch is.
+/// (`gui.rs`, [`GuiNotice::Choose`](crate::gui::GuiNotice::Choose)), and since the cookie is one of
+/// [`EdgeConfig::auth`]; 15 since the launcher speaks with it and tells the edge what that calls with
+/// ([`EdgeConfig::gui`]); 14 since the edge is told what to ask of the node when it starts to serve
+/// ([`EdgeConfig::mock_time`], [`EdgeConfig::add_nodes`]); 13 since a logging category can be on at [`LogLevel::Info`]
+/// ([`EdgeConfig::log`]); 12 was when the launcher began to bind the RPC listeners and hand them to the edge
+/// (`listener`, and [`EdgeConfig::binds`] as the addresses bound); 11 when it began to open the paths of
+/// `backupwallet`, `exportwatchonlywallet` and `restorewallet` for the wallet process. A peer that speaks 15 is refused
+/// as every other mismatch is.
 pub const PROTOCOL_VERSION: u32 = 16;
 
 /// Which program a process is (`docs/m0-plan.md` section 2).
@@ -319,19 +320,14 @@ pub struct EdgeConfig {
     pub binds: Vec<SocketAddr>,
     /// The `-rpcallowip` subnets. Loopback peers are allowed without an entry (TR-002).
     pub allow: Vec<Subnet>,
-    /// The credentials: every `-rpcauth` entry, and the `-rpcuser`/`-rpcpassword` pair already salted
-    /// and hashed by the launcher, so that its plain text never leaves the launcher (TR-022, TR-024,
-    /// TR-025).
+    /// The credentials, in Core's order: the cookie's, for the user `__cookie__` (TR-023), or the
+    /// `-rpcuser`/`-rpcpassword` pair (TR-024), and every `-rpcauth` entry (TR-025). The launcher has salted and hashed
+    /// the plain passwords, which never leave it (TR-022).
     pub auth: Vec<AuthEntry>,
-    /// The cookie's password, when a cookie is in use: 64 hex characters (TR-023). The edge salts it
-    /// into one more entry for the user `__cookie__` as Core does (`core:src/httprpc.cpp:284-295`);
-    /// the launcher writes the cookie file, after [`Message::ListenersBound`]
-    /// (`docs/m0-plan.md` D9).
-    pub cookie: Option<Secret>,
-    /// The password of the graphical interface that started the launcher: 64 hex characters, one more entry for the
-    /// user `__gui__`. Core's own interface calls inside the node, where no `-rpcwhitelist` is asked, so none is asked
-    /// of who comes with this password (`spec/01-transport.md` TR-029).
-    pub gui: Option<Secret>,
+    /// The credential of the graphical interface that started the launcher, for the user `__gui__`. Core's own interface
+    /// calls inside the node, where no `-rpcwhitelist` is asked, so none is asked of who comes with it
+    /// (`spec/01-transport.md` TR-029).
+    pub gui: Option<AuthEntry>,
     /// The `-rpcwhitelist` sets, one entry per user: the launcher has intersected repeated options
     /// (TR-026).
     pub whitelist: Vec<WhitelistEntry>,
@@ -1070,18 +1066,8 @@ fn edge_config_fields(obj: Obj, config: &EdgeConfig) -> Obj {
                 .uint("prefix", subnet.prefix)
                 .done()
         })
-        .list("auth", &config.auth, |entry| {
-            Obj::new()
-                .put("user", secret_value(&entry.user))
-                .put("salt", secret_value(&entry.salt))
-                .put("hash", secret_value(&entry.hash))
-                .done()
-        })
-        .put(
-            "cookie",
-            config.cookie.as_ref().map_or(Value::NULL, secret_value),
-        )
-        .put("gui", config.gui.as_ref().map_or(Value::NULL, secret_value))
+        .list("auth", &config.auth, auth_value)
+        .put("gui", config.gui.as_ref().map_or(Value::NULL, auth_value))
         .list("whitelist", &config.whitelist, |entry| {
             Obj::new()
                 .bytes("user", &entry.user)
@@ -1122,8 +1108,23 @@ fn edge_config_fields(obj: Obj, config: &EdgeConfig) -> Obj {
         })
 }
 
-fn read_secret(value: &Value, field: &'static str) -> Result<Secret, DecodeError> {
-    wire::bytes(value, field).map(Secret::new)
+fn auth_value(entry: &AuthEntry) -> Value {
+    Obj::new()
+        .put("user", secret_value(&entry.user))
+        .put("salt", secret_value(&entry.salt))
+        .put("hash", secret_value(&entry.hash))
+        .done()
+}
+
+fn read_auth(value: &Value, field: &'static str) -> Result<AuthEntry, DecodeError> {
+    let mut f = Fields::new(value, field)?;
+    let entry = AuthEntry {
+        user: Secret::new(f.bytes("user")?),
+        salt: Secret::new(f.bytes("salt")?),
+        hash: Secret::new(f.bytes("hash")?),
+    };
+    f.finish()?;
+    Ok(entry)
 }
 
 fn read_edge_config(f: &mut Fields<'_>) -> Result<EdgeConfig, DecodeError> {
@@ -1141,18 +1142,8 @@ fn read_edge_config(f: &mut Fields<'_>) -> Result<EdgeConfig, DecodeError> {
         }
         Ok(Subnet { addr, prefix })
     })?;
-    let auth = f.list("auth", |value, field| {
-        let mut a = Fields::new(value, field)?;
-        let entry = AuthEntry {
-            user: Secret::new(a.bytes("user")?),
-            salt: Secret::new(a.bytes("salt")?),
-            hash: Secret::new(a.bytes("hash")?),
-        };
-        a.finish()?;
-        Ok(entry)
-    })?;
-    let cookie = f.opt("cookie", read_secret)?;
-    let gui = f.opt("gui", read_secret)?;
+    let auth = f.list("auth", read_auth)?;
+    let gui = f.opt("gui", read_auth)?;
     let whitelist = f.list("whitelist", |value, field| {
         let mut w = Fields::new(value, field)?;
         let entry = WhitelistEntry {
@@ -1190,7 +1181,6 @@ fn read_edge_config(f: &mut Fields<'_>) -> Result<EdgeConfig, DecodeError> {
         binds,
         allow,
         auth,
-        cookie,
         gui,
         whitelist,
         whitelist_default,
