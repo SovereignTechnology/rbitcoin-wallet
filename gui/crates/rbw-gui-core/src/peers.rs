@@ -80,7 +80,8 @@ impl Peer {
             ping_wait: real("pingwait"),
             sent: int(at("bytessent")).unwrap_or(0),
             received: int(at("bytesrecv")).unwrap_or(0),
-            // Core cleans it when the peer says it (`cleanSubVer`); a node that does not is no reason to show more.
+            // Core leaves these characters out when the peer says it (`cleanSubVer`), and so does Bitcoin-Qt's table
+            // with it. A node that does not is no reason to show more (GU-914).
             user_agent: sanitize_bytes(
                 at("subver").get_str_bytes().unwrap_or_default(),
                 SafeChars::Default,

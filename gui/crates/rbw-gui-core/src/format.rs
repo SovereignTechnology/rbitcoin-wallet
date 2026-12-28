@@ -53,16 +53,34 @@ impl LocalTime {
     }
 }
 
-/// A text from outside for the screen: without control characters and without those that change the direction or the
-/// width of the text around them, so that a name cannot pass for another one.
+/// Whether nobody sees this sign: a control character, one that only changes the direction or the width of the text
+/// around it, or one that Unicode says is not to be seen (`Default_Ignorable_Code_Point`).
+#[must_use]
+pub fn is_hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c,
+            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+            | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
+            | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}'
+            | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
+}
+
+/// A text from outside for the screen: without [hidden](is_hidden) signs, so that a name cannot pass for another one.
 #[must_use]
 pub fn clean(text: &[u8]) -> String {
-    let changes_others = |c: char| {
-        c.is_control()
-            || matches!(c,
-                '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+    let mut last = ' ';
+    let shown = |c: char| {
+        // Most keyboards write this one after a picture sign to have it in color, and there it hides nothing.
+        let colors =
+            c == '\u{fe0f}' && !(last.is_ascii() || last.is_alphanumeric() || is_hidden(last));
+        last = c;
+        if colors || !is_hidden(c) {
+            c
+        } else {
+            '\u{fffd}'
+        }
     };
-    String::from_utf8_lossy(text).replace(changes_others, "\u{fffd}")
+    String::from_utf8_lossy(text).chars().map(shown).collect()
 }
 
 /// `QString::number(value, 'f', decimals)`. Qt rounds a value that lies exactly between two texts away from zero, Rust
@@ -384,6 +402,22 @@ mod tests {
             "a\u{fffd}b\u{fffd}\u{fffd}c\u{fffd}"
         );
         assert_eq!(clean(&[b'a', 0xff]), "a\u{fffd}");
+        for sign in [
+            '\u{ad}',
+            '\u{180e}',
+            '\u{2028}',
+            '\u{3164}',
+            '\u{fff9}',
+            '\u{e0061}',
+        ] {
+            assert_eq!(clean(format!("a{sign}b").as_bytes()), "a\u{fffd}b");
+        }
+        // A sign in color stays one. A letter has no color, and once is enough.
+        assert_eq!(clean("\u{26a1}\u{fe0f} a".as_bytes()), "\u{26a1}\u{fe0f} a");
+        assert_eq!(
+            clean("a\u{fe0f}\u{26a1}\u{fe0f}\u{fe0f}".as_bytes()),
+            "a\u{fffd}\u{26a1}\u{fe0f}\u{fffd}"
+        );
     }
 
     #[test]

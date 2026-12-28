@@ -43,6 +43,9 @@ const HIDDEN: [&str; 10] = [
     "descriptorprocesspsbt",
 ];
 
+/// What takes the place of the arguments of [`HIDDEN`].
+const NOT_SHOWN: &str = "(…)";
+
 /// The answer to `help-console` (`core:src/qt/rpcconsole.cpp:395-415`), which Qt does not translate.
 const HELP: &str = "
 This console accepts RPC commands using the standard syntax.
@@ -279,7 +282,15 @@ impl Parser<'_, '_> {
             return Ok(());
         };
         if let Some(execute) = &mut self.execute {
-            let params = convert::params(method, args).map_err(Failure::Local)?;
+            // Core's text about an argument repeats it.
+            let is_hidden = self.depth > 0;
+            let params = convert::params(method, args).map_err(|text| {
+                Failure::Local(if is_hidden {
+                    format!("Error parsing JSON: {NOT_SHOWN}")
+                } else {
+                    text
+                })
+            })?;
             self.last = execute(&String::from_utf8_lossy(method), params)?;
         }
         self.ran = true;
@@ -349,10 +360,19 @@ impl Parser<'_, '_> {
             self.close(line.len());
             self.result = text_of(&self.last);
         }
-        let mut filtered = line.to_vec();
-        for hidden in self.hidden.into_iter().rev() {
-            filtered.splice(hidden, "(…)".bytes());
+        // A command that the line leaves open, by a bracket that is missing or a backslash at its end. Core shows its
+        // arguments.
+        if self.depth > 0 {
+            self.hidden.push(self.hidden_from..line.len());
         }
+        let mut filtered = Vec::with_capacity(line.len());
+        let mut from = 0;
+        for hidden in self.hidden {
+            filtered.extend_from_slice(line.get(from..hidden.start).unwrap_or_default());
+            filtered.extend_from_slice(NOT_SHOWN.as_bytes());
+            from = hidden.end;
+        }
+        filtered.extend_from_slice(line.get(from..).unwrap_or_default());
         Parsed {
             complete: match self.state {
                 State::Ran | State::Argument => true,
@@ -517,9 +537,25 @@ mod tests {
             ),
             ("echo walletpassphrase abc", "echo walletpassphrase abc"),
             ("encryptwallet(\"ä)\") ", "encryptwallet(…) "),
+            // Core shows what a line leaves open.
+            ("walletpassphrase abc\\", "walletpassphrase(…)"),
+            ("help(encryptwallet(abc\\", "help(encryptwallet(…)"),
+            ("walletpassphrase(abc getblockcount(", "walletpassphrase(…)"),
         ] {
             assert_eq!(filtered(line).as_deref(), Ok(shown), "{line}");
         }
+    }
+
+    #[test]
+    fn an_error_does_not_repeat_what_the_line_hides() {
+        for line in [
+            "importdescriptors abc",
+            "walletpassphrase 60 abc",
+            "walletpassphrase(getblock(a abc) 60)",
+        ] {
+            fails(line, "Error: Error parsing JSON: (…)");
+        }
+        fails("a(getblock(a abc))", "Error: Error parsing JSON: abc");
     }
 
     #[test]
@@ -662,6 +698,11 @@ mod tests {
             let ran = run(&line);
             if filtered(&line).is_err() {
                 assert!(matches!(ran, Answer::Error(_)), "{line:?} {ran:?}");
+            }
+            // And whatever comes after an argument that is hidden, it is not to be seen.
+            for before in ["encryptwallet Q", "a(encryptwallet(Q"] {
+                let shown = filtered(&format!("{before}{line}")).unwrap_or_default();
+                assert!(!shown.contains('Q'), "{before}{line:?} {shown}");
             }
         }
     }

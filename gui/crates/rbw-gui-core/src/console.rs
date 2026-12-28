@@ -459,11 +459,13 @@ mod tests {
     #[test]
     fn a_command_is_shown_runs_and_is_answered() {
         let mut console = console();
-        let submit = enter(&mut console, "  walletpassphrase secret 60 ", Some("a b/ü"));
+        let word = "w".repeat(9);
+        let line = format!("walletpassphrase {word} 60");
+        let submit = enter(&mut console, &format!("  {line} "), Some("a b/ü"));
         assert_eq!(
             submit,
             Submit::Run(Command {
-                line: "walletpassphrase secret 60".to_owned(),
+                line,
                 path: "/wallet/a%20b%2F%C3%BC".to_owned(),
             })
         );
@@ -491,7 +493,7 @@ mod tests {
                 (Kind::Error, "no (code -1)".to_owned()),
             ]
         );
-        assert!(!format!("{console:?}").contains("secret"));
+        assert!(!format!("{console:?}").contains(&word));
         // The wallet is named again only when it is another one.
         assert!(matches!(
             enter(&mut console, "uptime", None),
