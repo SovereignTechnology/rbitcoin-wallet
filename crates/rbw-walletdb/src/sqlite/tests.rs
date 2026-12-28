@@ -922,7 +922,7 @@ fn a_closed_database() {
 
 /// WF-178: the journal has the pages from before, until the file is closed.
 #[test]
-fn close_and_reopen_takes_the_journal_away() {
+fn a_close_takes_the_journal_away() {
     let (dir, lines) = (TempDir::new("journal"), Lines::default());
     let db = create(&dir, &lines);
     let mut batch = db.batch().expect("batch");
@@ -933,11 +933,12 @@ fn close_and_reopen_takes_the_journal_away() {
     assert!(bytes.windows(64).any(|w| w == [0xa5; 64]), "the old page");
     assert_eq!(bytes[..28], [0; 28], "the header is zeroed");
     batch.txn_begin().expect("begin");
-    assert!(db.close_and_reopen().is_err(), "in a transaction");
+    assert!(db.close_with_journal().is_err(), "in a transaction");
     batch.txn_abort().expect("abort");
     drop(batch);
-    db.close_and_reopen().expect("reopen");
+    db.close_with_journal().expect("close");
     assert!(!journal.exists());
+    db.reopen().expect("reopen");
     let batch = db.batch().expect("batch");
     assert_eq!(all(&batch)[&b"key"[..]], [0x5a; 64]);
     drop(batch);
@@ -945,7 +946,7 @@ fn close_and_reopen_takes_the_journal_away() {
     // Something that stays in its place: the wallet stays closed.
     db.close().expect("close");
     fs::write(&journal, b"").expect("write");
-    let error = db.close_and_reopen().expect_err("journal");
+    let error = db.close_with_journal().expect_err("journal");
     assert_eq!(error.rail, Some(Rail::Journal));
     assert!(!db.is_open());
 }
@@ -1135,6 +1136,63 @@ fn backups_into_a_handed_file() {
         "another wallet"
     );
     loaded.verify().expect("verify");
+}
+
+/// A destination without the room for a backup, as on a full disk, keeps the one it holds.
+#[test]
+fn a_backup_that_finds_no_room() {
+    let (dir, lines) = (TempDir::new("no-room"), Lines::default());
+    let db = create(&dir, &lines);
+    let scratch_dir = TempDir::new("no-room-scratch");
+    let scratch = scratch_dir.path().join("scratch");
+    // A file in memory that may not grow stands in for the disk.
+    let flags = rustix::fs::MemfdFlags::CLOEXEC | rustix::fs::MemfdFlags::ALLOW_SEALING;
+    let file = File::from(rustix::fs::memfd_create("backup", flags).expect("a file"));
+    let before = [
+        &b"SQLite format 3\0"[..],
+        b"and the rest of an earlier backup",
+    ]
+    .concat();
+    file.write_all_at(&before, 0).expect("write");
+    rustix::fs::fcntl_add_seals(&file, rustix::fs::SealFlags::GROW).expect("seal");
+    let handed = HandedFile::new(std::os::fd::OwnedFd::from(file.try_clone().expect("clone")));
+
+    assert!(!db.backup_into(handed, &scratch));
+    assert_eq!(file.metadata().expect("stat").len(), before.len() as u64);
+    let mut after = vec![0; before.len()];
+    file.read_exact_at(&mut after, 0).expect("read");
+    assert_eq!(after, before);
+    assert_eq!(
+        lines.take(),
+        ["Unable to continue sqlite backup: disk I/O error"]
+    );
+    assert!(!scratch.exists());
+}
+
+/// Where there is no `fallocate`, what is free for this user and what the earlier backup gives back is the room there is.
+#[test]
+fn the_room_on_a_disk() {
+    let dir = TempDir::new("room");
+    let real = rustix::fs::statvfs(dir.path()).expect("statvfs");
+    let disk = |size: u64, free: u64| StatVfs {
+        f_bsize: 1 << 20,
+        f_frsize: 4096,
+        f_blocks: size,
+        f_bfree: size,
+        f_bavail: free,
+        ..real
+    };
+    assert!(has_room(&disk(1000, 10), 0, 40_960));
+    assert!(!has_room(&disk(1000, 10), 0, 40_961));
+    assert!(has_room(&disk(1000, 10), 8, 45_056));
+    assert!(!has_room(&disk(1000, 10), 8, 45_057));
+    // A full disk has room for a backup that is not larger than the one before.
+    assert!(has_room(&disk(1000, 0), 8, 4096));
+    assert!(!has_room(&disk(1000, 0), 8, 4097));
+    assert!(!has_room(&disk(1000, 0), 0, 1));
+    // One that does not say how large it is.
+    assert!(has_room(&disk(0, 0), 0, 1 << 40));
+    assert!(has_room(&disk(1000, u64::MAX), u64::MAX, u64::MAX));
 }
 
 /// A copy is read and not written, has no journal, and is shown by the name of its wallet.
