@@ -15,7 +15,8 @@ ours, so it is recorded here as it is:
 
 Runs ONLY in a throwaway VM: it starts the downloaded `bitcoind` on regtest in a scratch datadir, with no
 P2P listener and no outbound connections, asks for help and stops it. No wallet is created.
-`--emit` prints the files, gzip and base64, between marker lines for conformance/tools/extract_summary.py.
+`--emit` prints the files, gzip and base64, between marker lines for conformance/tools/extract_summary.py. The exit
+status is 1 when Core gave no conversion table; the rest comes out still.
 """
 
 import argparse
@@ -123,15 +124,18 @@ def main():
         "rpc-openrpc.json": json.dumps(openrpc, indent=1) + "\n",
         "rpc-help-conversions.json": json.dumps(conversions, indent=1) + "\n",
     }
+    # The table is a list. When `help` does not know the command, it says so in a text and gives no error.
+    recorded = isinstance(conversions, list)
+    table = f"list of {len(conversions)}" if recorded else f"NOT recorded: {conversions}"
     print(f"rpc help: {len(texts)} methods in {len(categories)} categories;"
           f" openrpc: {len(openrpc.get('methods', [])) if isinstance(openrpc, dict) else '?'} methods;"
-          f" conversions: {type(conversions).__name__} of {len(conversions)}")
+          f" conversions: {table}")
     if args.emit:
         blob = base64.encodebytes(gzip.compress(json.dumps(files, sort_keys=True).encode(), mtime=0)).decode()
         print(BEGIN)
         print(blob, end="")
         print(END, flush=True)
-    return 0
+    return 0 if recorded else 1
 
 
 if __name__ == "__main__":

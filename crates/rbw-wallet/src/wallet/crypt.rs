@@ -211,14 +211,15 @@ impl Wallet {
         // Without new keys it stays closed: a call that waits for the lock would write what belongs to descriptors that the file
         // does not have.
         let closed = if !has_new_keys {
-            st.database().close_for_good()
+            st.database().close_with_journal()
         } else if let Store::File(open) = &st.store {
             open.close_and_reopen()
         } else {
             Ok(())
         };
         if let Err(error) = &closed {
-            self.wallet_log(&error.text);
+            // It can be that the journal is still there, with plain keys.
+            self.log.warning(format!("[{}] {error}", self.log_name()));
         }
         match (has_new_keys, closed) {
             (true, Ok(())) => Ok(true),

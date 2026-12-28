@@ -381,8 +381,8 @@ what it keeps is in memory (`04` §2a).
 **As built (2026-12-08).** All four processes confine themselves with `rbw-sandbox`, after their configuration is
 read and before any thread exists or any file is opened. Each:
 - gives up no new privileges, is not dumpable, and has no core file;
-- takes a seccomp filter that answers with `EPERM` (the filter kills the process for a call made under another
-  architecture, or through the x32 ABI, either of which would get past a list of numbers);
+- takes a seccomp filter that answers with `EPERM`, and `clone3` with `ENOSYS` (the filter kills the process for a
+  call made under another architecture, or through the x32 ABI, either of which would get past a list of numbers);
 - enters a Landlock domain without path rules, which takes away running a file and, being in a domain, tracing
   any process outside it, or opening that process's memory, environment, descriptors or executable through
   `/proc`. Where the kernel has Landlock's scopes (ABI 6, Linux 6.12), the domain also stops signals to processes
@@ -408,6 +408,9 @@ SQLite's page cache.
 - the three io_uring calls, since seccomp does not see io_uring's operations;
 - `keyctl`, `add_key`, `request_key`, `unshare`, `setns`, `bpf`, `perf_event_open` and `userfaultfd`, which reach
   state the kernel shares with the user's other processes or with itself;
+- `clone` with a flag that makes a namespace. It stays for threads. `clone3` is answered with `ENOSYS`, as by a
+  kernel that does not have it: its flags are behind a pointer, which no filter follows, and the C library then
+  makes its threads with `clone`;
 - `tgkill` aimed at another process. It stays for the process's own threads, since `abort` signals its own thread
   with it;
 - `fcntl` `F_SETOWN` and `F_SETOWN_EX`, and `ioctl` `FIOSETOWN` and `SIOCSPGRP`, with which a descriptor would
@@ -545,16 +548,20 @@ would otherwise fail.
     is there, the file that could not be made, or the `filesystem error` of a `stat` that failed; for a restore,
     `Backup file does not exist` for a `stat` that found nothing, and Core's `cannot copy file` error for an open
     that failed. A backup is made as before inside the process's own directories, by SQLite's backup API, and its
-    bytes then replace what the handed file holds, which is synced. What SQLite would refuse of the destination is
-    refused first with Core's warning: a file that is not empty and does not begin with SQLite's header
-    (`Unable to continue sqlite backup: file is not a database`), and one another process holds SQLite's lock on
-    (`database is locked`). WF-006 holds for the descriptor: a file this process has open, under any name, or this
-    wallet's journal is refused, and its descriptor is never closed. A restore copies the handed file into the new
-    wallet's folder, where the hostile-file checks (`05` WF-173) run before SQLite opens it; the folder made for a
-    restore that fails is removed by the launcher, as Core removes it (`07` LA-205). A failed export's
-    file goes as in Core (`core:src/wallet/export.cpp:60-62`): the edge says after the call, with `file_close`,
-    that it failed, the launcher removes the file it made if the path is still that file, and the client has its
-    reply once the launcher has answered.
+    bytes then replace what the handed file holds, which is synced. Before that the disk is asked for the room, so
+    that a full disk leaves an earlier backup as it was: with `fallocate` and `FALLOC_FL_KEEP_SIZE`, or, where the
+    filesystem has none (exFAT, NFS 3), by what `fstatvfs` says is free and the blocks the file will give back. A
+    write that does not come to its end after that loses the earlier backup: another program took the room, the disk
+    failed, or the process was killed. What SQLite would refuse of the destination is refused first with Core's
+    warning: a file that is not empty and does not begin with SQLite's header (`Unable to continue sqlite backup:
+    file is not a database`), and one another process holds SQLite's lock on (`database is locked`). WF-006 holds
+    for the descriptor: a file this process has open, under any name, or this wallet's journal is refused, and its
+    descriptor is never closed. A restore copies the handed file into the new wallet's folder, where the
+    hostile-file checks (`05` WF-173) run before SQLite opens it; the folder made for a restore that fails is
+    removed by the launcher, as Core removes it (`07` LA-205). A failed export's file goes as in Core
+    (`core:src/wallet/export.cpp:60-62`): the edge says after the call, with `file_close`, that it failed, the
+    launcher removes the file it made if the path is still that file, and the client has its reply once the
+    launcher has answered.
 
   *Verified by:* the link and codec tests of `rbw-ipc`; `rbw-launcher-core` `handoff.rs` (how each access opens,
   pipes, the wallet's own files, a file the launcher has locked, the removal of a failed export's file); the spawn
@@ -742,8 +749,7 @@ time, the default posture toward a wallet we did not create is suspicion:
     file the user can write, outside its folder too (`rbw-sandbox` `handled_fs`); (e) a rule on a path that is a symbolic
     link covers the link's target, as Core follows a linked wallet folder. The process cannot reach another process
     (trace it, read or write it through `/proc`, take its descriptors, or signal it) wherever a kernel with Landlock
-    and its scopes is in use; the `/proc` part holds only there (§7), and the filter does not read `clone`'s flags,
-    so the process can still make a user namespace with `clone`; `unshare` and `setns` are denied.
+    and its scopes is in use; the `/proc` part holds only there (§7).
 16. The wallet's proofs of its chain come from the node it trusts (`04` §4): every fetched block is checked against
     its header as Core checks a block without its chain (merkle root, no repeated transactions, the coinbase first,
     the witness commitment) and every accepted header must satisfy its own `nBits` and the chain's floor

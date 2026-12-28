@@ -1,6 +1,7 @@
 //! Opening, closing, and passphrases.
 
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
@@ -540,6 +541,26 @@ fn encryption_without_new_keys() {
     let (next, _) = new_address(&process, "");
     assert_ne!(next, address);
     process.stop();
+}
+
+/// When the file is not opened again after the encryption, the log says why: its journal can still be there, with plain keys
+/// (`spec/05` WF-178).
+#[test]
+fn a_file_that_stays_closed_after_the_encryption() {
+    let fixture = Fixture::new();
+    let process = fixture.wallet();
+    // The turn to open it is not had on a link.
+    let mut sidecars = fs::read_dir(fixture.dir.path().join("rbw-wallet-state")).unwrap();
+    let home = sidecars.next().unwrap().unwrap().path();
+    let aside = fixture.dir.path().join("aside");
+    fs::rename(&home, &aside).unwrap();
+    symlink(&aside, &home).unwrap();
+    assert_eq!(
+        refused(&process, "encryptwallet", r#"["pass"]"#),
+        "-1: Internal error: The wallet file could not be opened again after it was encrypted"
+    );
+    let reason = format!("[w] {} cannot be written: ", home.join("state").display());
+    assert_eq!(fixture.lines.count(&reason), 1);
 }
 
 #[test]
