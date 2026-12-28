@@ -1172,6 +1172,8 @@ pub fn launcher_main<H: Hooks>(hooks: &H, children: &mut dyn Children) -> ExitCo
     if crate::exec::is_shim_invocation(&argv) {
         return ExitCode::from(crate::exec::shim_main(&argv, hooks.node_environment()));
     }
+    // SE-012 (d). An old kernel cannot, and Core does not mind either.
+    rbw_sandbox::keep_descriptors();
     let environment = Environment::from_process();
     let token = match background_arg0(&argv).map(enter_background) {
         None => None,

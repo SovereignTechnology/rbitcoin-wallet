@@ -25,6 +25,7 @@ use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -38,6 +39,7 @@ use rbw_testkit::{
     fake_node_binary, install_fake_node,
 };
 use rustix::fs::{FlockOperation, fcntl_lock};
+use rustix::io::{FdFlags, fcntl_setfd};
 use rustix::process::{Pid, Signal, kill_process};
 
 use rbw_launcher_core::CHILD_ENVIRONMENT;
@@ -1216,7 +1218,8 @@ fn plain_and_hashed_credentials_authenticate_and_never_leak() {
 /// in a credential is in no child's environment or command line.
 ///
 /// LA-209, SE-016: noted the same way, a child has its control channel as standard input, nothing for its standard
-/// output, the pipe into the log as standard error, and no other descriptor of the many the launcher has open.
+/// output, the pipe into the log as standard error, and no other descriptor of the many the launcher has open. SE-012: nor
+/// one that somebody has left open for the launcher itself.
 #[test]
 fn every_child_starts_with_the_constant_environment_alone() {
     let mut sandbox = Sandbox::new("child-environment");
@@ -1254,6 +1257,8 @@ fn every_child_starts_with_the_constant_environment_alone() {
     let [edge_dir, chain_dir, util_dir, wallet_dir] = &dirs;
     let option = |option: &str, dir: &Path| format!("{option}={}", dir.join("run").display());
     let carol = format!("-rpcauth=carol:{canary}${}", "ab".repeat(32));
+    let left_open = File::open(&probe).unwrap();
+    fcntl_setfd(&left_open, FdFlags::empty()).unwrap();
     let mut launcher = sandbox.start(&[
         &option("-rbwedgebin", edge_dir),
         &option("-rbwchainbin", chain_dir),
@@ -1264,6 +1269,14 @@ fn every_child_starts_with_the_constant_environment_alone() {
     launcher.wait_ready();
     let answer = launcher.root_call("createwallet", r#"["w"]"#);
     assert!(answer.contains(r#""name":"w""#), "{answer}");
+
+    let number = left_open.as_raw_fd();
+    let of_the_launcher = format!("/proc/{}/fd/{number}", launcher.child.id());
+    assert_eq!(
+        fs::canonicalize(of_the_launcher).unwrap(),
+        fs::canonicalize(&probe).unwrap(),
+        "the launcher has it"
+    );
 
     let log = launcher.log();
     let lines = messages(&log);
