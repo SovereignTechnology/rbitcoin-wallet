@@ -115,11 +115,11 @@ impl<C> fmt::Debug for Node<C> {
 const NOT_SERVING_PAUSE: Duration = Duration::from_millis(100);
 
 fn away(error: &QueryError) -> ChainError {
-    ChainError(error.to_string())
+    ChainError::Away(error.to_string())
 }
 
 fn malformed() -> ChainError {
-    ChainError("the node sent something that is no transaction".to_owned())
+    ChainError::Away("the node sent something that is no transaction".to_owned())
 }
 
 /// An entry as the mini miner has it.
@@ -132,7 +132,7 @@ fn mempool_tx(entry: &link::MempoolEntry) -> MempoolTx {
 }
 
 fn height_of(height: u32) -> Result<i32, ChainError> {
-    i32::try_from(height).map_err(|_| ChainError("the node has no such height".to_owned()))
+    i32::try_from(height).map_err(|_| ChainError::Away("the node has no such height".to_owned()))
 }
 
 impl<C: WalletChain + Send + Sync + 'static> Node<C> {
@@ -197,7 +197,11 @@ impl<C: WalletChain + Send + Sync + 'static> Node<C> {
         if let FollowError::Wallet(rbw_wallet::WalletError::Fatal(text)) = error {
             self.process.fatal(text);
         }
-        ChainError(error.to_string())
+        if error.is_lasting() {
+            ChainError::Lost(error.to_string())
+        } else {
+            ChainError::Away(error.to_string())
+        }
     }
 
     fn header(&self, hash: &BlockHash) -> Result<Option<link::Header>, ChainError> {
@@ -502,7 +506,7 @@ impl<C: WalletChain + Send + Sync + 'static> Chain for Node<C> {
     fn block(&self, hash: &BlockHash) -> Result<Option<Vec<Transaction>>, ChainError> {
         match self.chain.raw_block(&convert::to_link(hash)) {
             Ok(raw) => Ok(Some(convert::transactions(&raw).ok_or_else(|| {
-                ChainError("the node sent something that is no block".to_owned())
+                ChainError::Away("the node sent something that is no block".to_owned())
             })?)),
             Err(
                 QueryError::BlockUnknown | QueryError::BlockPruned | QueryError::BlockUnavailable,
@@ -852,12 +856,15 @@ impl<C: WalletChain + Send + Sync + 'static> Chain for Node<C> {
         Ok(self.options.dust_relay_fee)
     }
 
+    /// Core's too is true once something was dropped, not as soon as pruning is on (`m_have_pruned`).
     fn have_pruned(&self) -> Result<bool, ChainError> {
-        Ok(self.state()?.pruned)
+        Ok(self.state()?.prune_height.is_some())
     }
 
+    /// Core's is the last block that is gone (`core:src/rpc/blockchain.cpp:923-946`), one below the first that is left.
     fn prune_height(&self) -> Result<Option<i32>, ChainError> {
-        self.state()?.prune_height.map(height_of).transpose()
+        let first = self.state()?.prune_height.map(height_of).transpose()?;
+        Ok(first.map(|first| first.saturating_sub(1)))
     }
 
     fn is_ready_to_broadcast(&self) -> Result<bool, ChainError> {

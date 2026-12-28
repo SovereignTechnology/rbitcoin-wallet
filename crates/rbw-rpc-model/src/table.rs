@@ -7,6 +7,7 @@
 use rbw_json::{TypeError, VType, Value};
 
 use crate::named::ArgName;
+use crate::own::own_methods;
 use crate::table_gen::{CORE_INPUTS, HELP_ORDER, METHODS, REPO_INPUTS, RESTORED_RUNS};
 
 /// `RPCArg::Type` (`core:src/rpc/util.h:187-204`): the kinds Core checks arguments by. They are not JSON
@@ -183,8 +184,9 @@ pub enum Milestone {
     Late,
 }
 
-/// One RPC method of Core 32.1: its `CRPCCommand` (`core:src/rpc/server.h:41-83`) and `RPCMethod`
-/// (`core:src/rpc/util.h:444-538`), with the overlay's routing columns.
+/// One RPC method, of Core 32.1 but for five of our own ([`own_methods`]): its `CRPCCommand`
+/// (`core:src/rpc/server.h:41-83`) and `RPCMethod` (`core:src/rpc/util.h:444-538`), with the overlay's routing
+/// columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Method {
     /// `CRPCCommand::name`, the name on the wire.
@@ -193,7 +195,7 @@ pub struct Method {
     pub category: &'static str,
     /// Who answers it.
     pub owner: Owner,
-    /// When it is first required; `None` exactly for [`Owner::NodeAbsent`].
+    /// When it is first required; of Core's methods `None` exactly for [`Owner::NodeAbsent`]. Our own have none.
     pub milestone: Option<Milestone>,
     /// `RPCMethod::m_args`: every argument, hidden ones included, in positional order.
     pub args: &'static [Arg],
@@ -242,13 +244,14 @@ pub fn arg_names(args: &[Arg]) -> Vec<ArgName<'static>> {
 }
 
 /// The method called `name`, as `CRPCTable::execute` finds it (`core:src/rpc/server.cpp:869`): an exact,
-/// case-sensitive match on the bytes.
+/// case-sensitive match on the bytes. One of Core's, or of [`own_methods`].
 pub fn method(name: impl AsRef<[u8]>) -> Option<&'static Method> {
     let name = name.as_ref();
-    METHODS
-        .binary_search_by(|m| m.name.as_bytes().cmp(name))
-        .ok()
-        .and_then(|i| METHODS.get(i))
+    let find = |methods: &'static [Method]| {
+        let at = methods.binary_search_by(|m| m.name.as_bytes().cmp(name));
+        methods.get(at.ok()?)
+    };
+    find(&METHODS).or_else(|| find(own_methods()))
 }
 
 /// Every method of Core 32.1, hidden ones included, in the order of `CRPCTable::mapCommands`
