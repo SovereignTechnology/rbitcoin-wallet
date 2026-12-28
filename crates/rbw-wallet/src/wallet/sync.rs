@@ -2,7 +2,7 @@
 
 use std::sync::atomic::Ordering;
 
-use rbw_keys::{Transaction, Txid};
+use rbw_keys::{Transaction, Txid, params};
 
 use super::{State, Storage, Wallet, Watched};
 use crate::chain::{BlockInfo, Host, OldBlocks, RemovalReason, TxBroadcast};
@@ -214,6 +214,11 @@ impl State {
     ) -> Result<(), WalletError> {
         // Even when it is forced.
         if !st.broadcasts() {
+            return Ok(());
+        }
+        // The node has no call that takes a transaction and keeps it to itself. So a load and an import give it nothing, but
+        // on regtest, where Core's tests look for it; `maybe_resend` does later (`spec/03b` WT-706).
+        if broadcast == TxBroadcast::MempoolNoBroadcast && *st.params != params::REGTEST {
             return Ok(());
         }
         let newest = st

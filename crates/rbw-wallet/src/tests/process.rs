@@ -11,7 +11,8 @@ use rbw_keys::{Key, key_io, params};
 use rbw_walletdb::flags::WalletFlags;
 
 use super::{
-    Fixture, call_on, combo, done, js, json, key, len, new_address, refused, st, string, text,
+    Fixture, call_handed, call_on, combo, done, handed_file, js, json, key, len, new_address,
+    refused, st, string, text,
 };
 use crate::process::Process;
 use crate::wallet::{COMMIT_FAILS, REWRITES_LEFT};
@@ -843,4 +844,44 @@ fn what_is_not_there() {
         refused(&process, "getbalance", "[]"),
         "-4: The wallet has to be loaded again: what is in memory is not what is in its file"
     );
+}
+
+/// A node that does not answer does not keep a user from a backup. The copy has the best block that was written last
+/// (`spec/04` CS-070).
+#[test]
+fn a_backup_while_the_node_is_away() {
+    let fixture = Fixture::new();
+    let process = fixture.wallet();
+    let last = fixture.chain.tip().0;
+    let (_, script) = new_address(&process, "");
+    let path = |name: &str| fixture.dir.path().join(name);
+    let param = |name: &str| format!("[{:?}]", path(name).display().to_string());
+    fixture.chain.away.store(true, Ordering::Relaxed);
+    done(&process, "backupwallet", &param("own.dat"));
+    let handed = call_handed(
+        &process,
+        "backupwallet",
+        &param("handed.dat"),
+        handed_file(&path("handed.dat"), true),
+    );
+    fixture.chain.away.store(false, Ordering::Relaxed);
+    assert!(handed.is_ok());
+    let line = format!("the last block that the backup knows is {last}");
+    assert_eq!(fixture.lines.count(&line), 2);
+    process.stop();
+    drop(process);
+
+    fixture.chain.mine(&script, &[]);
+    fixture.mine(100);
+    for name in ["own", "handed"] {
+        let folder = path(name);
+        fs::create_dir(&folder).unwrap();
+        fs::copy(path(&format!("{name}.dat")), folder.join("wallet.dat")).unwrap();
+        let mut config = fixture.config();
+        config.file.place = rbw_ipc::WalletPlace::Folder(folder);
+        let process = fixture.process_with(config);
+        done(&process, "loadwallet", r#"["w"]"#);
+        assert_eq!(text(&process, "getbalance", "[]"), "50.00000000");
+        process.stop();
+    }
 }

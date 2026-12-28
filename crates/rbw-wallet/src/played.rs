@@ -107,7 +107,11 @@ pub(crate) struct PlayedChain {
     /// The chain does not answer.
     pub(crate) away: AtomicBool,
     pub(crate) relay_min_fee: AtomicI64,
+    when_read: Mutex<Option<WhenRead>>,
 }
+
+/// What happens when a block is read for the next time, before it is.
+type WhenRead = (BlockHash, Box<dyn FnOnce() + Send>);
 
 /// A transaction that spends these and pays these.
 pub(crate) fn tx(inputs: &[OutPoint], outputs: &[(i64, Script)]) -> Transaction {
@@ -211,6 +215,11 @@ impl PlayedChain {
         for scripts in inner.filters.iter_mut().flat_map(BTreeMap::values_mut) {
             scripts.remove(hidden.as_bytes());
         }
+    }
+
+    /// Something happens when the block at a height is read for the next time.
+    pub(crate) fn when_read(&self, height: usize, then: impl FnOnce() + Send + 'static) {
+        *self.when_read.lock().unwrap() = Some((self.hash_at(height), Box::new(then)));
     }
 
     pub(crate) fn tip(&self) -> (BlockHash, i32) {
@@ -683,6 +692,14 @@ impl Chain for PlayedChain {
     }
 
     fn block(&self, hash: &BlockHash) -> Result<Option<Vec<Transaction>>, ChainError> {
+        let then = self
+            .when_read
+            .lock()
+            .unwrap()
+            .take_if(|(block, _)| block == hash);
+        if let Some((_, then)) = then {
+            then();
+        }
         let inner = self.ask()?;
         Ok(inner
             .blocks

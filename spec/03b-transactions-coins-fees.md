@@ -746,7 +746,7 @@ rbitcoin has no submit that skips relay (`sendrawtransaction` is live accept and
 rbitcoin:docs/rpc.md:177, 183), so submitting would announce the wallet's transactions at startup. rbw instead reads
 their mempool state from the node (04a section 6) and leaves them to the WT-705 timer. On regtest it MAY submit, so
 harnesses that restart nodes with `-persistmempool=0` see Core's mempool contents. Verified by:
-`probe:startup-resubmit-no-relay`, `test/functional/wallet_balance.py`.
+`probe:startup-resubmit-no-relay`, `rbw-wallet` `what_a_load_sends`, `test/functional/wallet_balance.py`.
 
 ## 8. Notifications (`-walletnotify`)
 

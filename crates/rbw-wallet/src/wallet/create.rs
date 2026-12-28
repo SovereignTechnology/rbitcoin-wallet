@@ -23,7 +23,7 @@ use rbw_walletdb::wallet_tx::BlockHash;
 
 use super::keys::output_type;
 use super::scan::{Access, RescanReserver, ScanStatus, scan_for_wallet_transactions};
-use super::{Environment, Options, State, Storage, Store, Wallet, WalletArgs};
+use super::{Environment, Locked, Options, State, Storage, Store, Wallet, WalletArgs};
 use crate::chain::{Chain, TIMESTAMP_WINDOW, TxBroadcast};
 use crate::error::WalletError;
 use crate::transaction::{WalletTx, update_stored_state};
@@ -655,7 +655,7 @@ impl Wallet {
     /// `BackupWallet` (`core:src/wallet/wallet.cpp:3372-3376`).
     pub fn backup(&self, destination: &Path) -> Result<bool, WalletError> {
         let guard = self.lock();
-        guard.state.write_best_block(&guard.storage)?;
+        guard.write_best_block_for_copy()?;
         Ok(guard.storage.database().backup(destination))
     }
 
@@ -668,7 +668,7 @@ impl Wallet {
         copies_dir: Option<&Path>,
     ) -> Result<bool, WalletError> {
         let guard = self.lock();
-        guard.state.write_best_block(&guard.storage)?;
+        guard.write_best_block_for_copy()?;
         Ok(copies_dir.is_some_and(|dir| {
             backup_scratch(dir)
                 .is_ok_and(|scratch| guard.storage.database().backup_into(file, &scratch))
@@ -691,6 +691,25 @@ impl Wallet {
             String::from_utf8_lossy(&wallet.name)
         ));
         Ok(wallet.into_locked().storage.close())
+    }
+}
+
+impl Locked {
+    /// The best block, for a copy of the file. When the node does not answer, the copy has the one that was written last, and
+    /// the blocks since then are read when it is loaded (`spec/04` CS-070).
+    fn write_best_block_for_copy(&self) -> Result<(), WalletError> {
+        match self.state.write_best_block(&self.storage) {
+            Err(WalletError::Chain(_)) => {
+                let last = read_best_block(&self.storage)?
+                    .and_then(|locator| locator.0.first().copied())
+                    .unwrap_or(BlockHash::ZERO);
+                self.storage.wallet_log(format!(
+                    "The node does not answer: the last block that the backup knows is {last}"
+                ));
+                Ok(())
+            }
+            other => other,
+        }
     }
 }
 

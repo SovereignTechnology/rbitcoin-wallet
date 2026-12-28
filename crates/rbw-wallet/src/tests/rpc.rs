@@ -1,13 +1,14 @@
 //! The RPCs, on a chain that is played. Expected texts are Core's.
 
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use rbw_keys::signmessage::{MessageVerification, message_verify};
 use rbw_keys::{Script, Transaction, key_io, params};
 
 use super::{
-    COIN, Fixture, NOW, at, combo, done, js, json, key, len, new_address, refused, script_of, st,
-    string, text, with_checksum,
+    COIN, Fixture, NOW, at, combo, done, js, json, key, len, new_address, recorded, refused,
+    script_of, st, string, text, with_checksum,
 };
 use crate::chain::RemovalReason;
 use crate::played::{foreign, out, tx};
@@ -840,6 +841,8 @@ fn import_and_rescan() {
         1
     );
     assert_eq!(text(&process, "getbalance", "[]"), "0.00000000");
+    let tip = Some(fixture.chain.tip().0);
+    assert_eq!(recorded(&process), tip);
     // They are.
     let params = descriptor(&wpkh, r#","timestamp":0,"label":"found""#);
     assert_eq!(
@@ -861,6 +864,7 @@ fn import_and_rescan() {
     );
     assert_eq!(js(&got, "confirmations"), "101");
     assert_eq!(fixture.lines.count("Rescan completed"), 2);
+    assert_eq!(recorded(&process), tip);
 
     // A block of it is not there.
     fixture.chain.prune(0);
@@ -877,6 +881,168 @@ fn import_and_rescan() {
         "Rescan failed for descriptor with timestamp 0. There was an error reading a block from time "
     ));
     assert!(st(&result, "0.error.message").contains("This error could be caused by pruning"));
+    assert_eq!(recorded(&process), tip);
+}
+
+/// A chain whose first block pays a key that is not the wallet's, with this many blocks after it, and the import of the key.
+fn old_payment(blocks: usize) -> (Fixture, Process, String) {
+    let fixture = Fixture::new();
+    let process = fixture.wallet();
+    let script = Script::new().op(0).data(&key(5).pub_key().id().0);
+    fixture.chain.mine(&script, &[]);
+    fixture.mine(blocks);
+    let wpkh = combo(&key(5)).replace("combo", "wpkh");
+    let import = descriptor(&wpkh, r#","timestamp":0,"label":"found""#);
+    (fixture, process, import)
+}
+
+/// The process ends while an import reads the old blocks. The call says so, and the next process reads on (`spec/04`
+/// CS-012).
+#[test]
+fn an_import_that_the_end_of_the_process_cuts_short() {
+    // The progress is saved with every block, or never.
+    for (step, read) in [(60_000, Some(50)), (0, None)] {
+        let (fixture, process, import) = old_payment(100);
+        fixture.host.step.store(step, Ordering::Relaxed);
+        let chain = Arc::clone(&fixture.chain);
+        fixture.chain.when_read(50, move || {
+            chain.shutdown.store(true, Ordering::Relaxed);
+        });
+        assert_eq!(
+            refused(&process, "importdescriptors", &import),
+            "-1: The descriptors were imported, but the wallet is closing before their old blocks were read. They are read when it is loaded again."
+        );
+        let expected = read.map(|height| fixture.chain.hash_at(height));
+        assert_eq!(recorded(&process), expected);
+        process.stop();
+        drop(process);
+        fixture.chain.shutdown.store(false, Ordering::Relaxed);
+        fixture.host.step.store(0, Ordering::Relaxed);
+
+        let process = fixture.process();
+        fixture.lines.clear();
+        done(&process, "loadwallet", r#"["w"]"#);
+        let from = format!("(from block {})", read.unwrap_or_default());
+        assert_eq!(fixture.lines.count(&from), 1);
+        assert_eq!(text(&process, "getbalance", "[]"), "50.00000000");
+        assert_eq!(recorded(&process), Some(fixture.chain.tip().0));
+    }
+}
+
+/// The same with a node that prunes: a file that stood at an old block could not be loaded once that block is gone. So it
+/// stays where it is, and the call names what is left to do.
+#[test]
+fn an_import_that_is_cut_short_with_a_node_that_prunes() {
+    let (fixture, process, import) = old_payment(100);
+    let before = recorded(&process);
+    assert!(before.is_some());
+    fixture.chain.prune(0);
+    let chain = Arc::clone(&fixture.chain);
+    fixture.chain.when_read(50, move || {
+        chain.shutdown.store(true, Ordering::Relaxed);
+    });
+    assert_eq!(
+        refused(&process, "importdescriptors", &import),
+        "-1: The descriptors were imported, but the wallet is closing before their old blocks were read. Use rescanblockchain when it is loaded again."
+    );
+    assert_eq!(recorded(&process), before);
+}
+
+/// The node goes away while an import reads the old blocks. The file goes on saying so, past new blocks, another import and a
+/// rescan that begins later, until a rescan has read them.
+#[test]
+fn an_import_that_the_node_cuts_short() {
+    let (fixture, process, import) = old_payment(100);
+    let chain = Arc::clone(&fixture.chain);
+    fixture
+        .chain
+        .when_read(1, move || chain.away.store(true, Ordering::Relaxed));
+    assert!(refused(&process, "importdescriptors", &import).starts_with("-28: "));
+    fixture.chain.away.store(false, Ordering::Relaxed);
+    assert_eq!(recorded(&process), None);
+    coin(&fixture, &process, "", 1);
+    assert_eq!(recorded(&process), None);
+    let wpkh = combo(&key(6)).replace("combo", "wpkh");
+    let now = descriptor(&wpkh, r#","timestamp":"now""#);
+    assert_eq!(
+        text(&process, "importdescriptors", &now),
+        r#"[{"success":true}]"#
+    );
+    done(&process, "rescanblockchain", "[60]");
+    assert_eq!(recorded(&process), None);
+    let found = |process: &Process| len(&done(process, "getaddressesbylabel", r#"["found"]"#));
+    assert_eq!(found(&process), 1);
+    let received = r#"["found"]"#;
+    assert_eq!(text(&process, "getreceivedbylabel", received), "0.00000000");
+    done(&process, "rescanblockchain", "[]");
+    assert_eq!(recorded(&process), Some(fixture.chain.tip().0));
+    assert_eq!(
+        text(&process, "getreceivedbylabel", received),
+        "50.00000000"
+    );
+}
+
+/// The user ends the rescan of an import, or the import is told that it failed: the file stands where Core's does.
+#[test]
+fn an_import_whose_end_the_caller_knows() {
+    // So few blocks that each one that a filter passes by is checked.
+    let (fixture, process, import) = old_payment(10);
+    let tip = Some(fixture.chain.tip().0);
+    let wallet = Arc::clone(process.wallet().unwrap().shared());
+    fixture.chain.when_read(5, move || wallet.abort_rescan());
+    assert_eq!(
+        refused(&process, "importdescriptors", &import),
+        "-1: Rescan aborted by user."
+    );
+    assert_eq!(recorded(&process), tip);
+
+    let script = Script::new().op(0).data(&key(5).pub_key().id().0);
+    fixture.chain.with_filters_hiding(&script);
+    let result = done(&process, "importdescriptors", &import);
+    assert_eq!(js(&result, "0.success"), "false");
+    assert!(st(&result, "0.error.message").starts_with("Rescan failed for descriptor"));
+    assert_eq!(recorded(&process), tip);
+}
+
+/// The parser finds a key that is there twice in the first path of `<a;b>` only. Each path is stored as a descriptor of its
+/// own, and the load refuses the second (`spec/03a` WK-311).
+#[test]
+fn a_key_that_is_twice_in_a_later_path() {
+    let public = |seed: u8| {
+        let key = rbw_keys::ExtKey::from_seed(&[seed; 32]).unwrap().neuter();
+        let text = key_io::encode_ext_pub_key(&key, &params::REGTEST).unwrap();
+        text.expose().to_string()
+    };
+    let (first, second) = (public(7), public(8));
+    let import = |way_back: &str| {
+        descriptor(
+            &format!(
+                "wsh(or_d(multi(2,{first}/<0;1>/*,{second}/<0;1>/*),and_v(v:pkh({second}/{way_back}/*),older(4320))))"
+            ),
+            r#","timestamp":"now","active":true"#,
+        )
+    };
+    let fixture = Fixture::new();
+    let process = fixture.process();
+    done(&process, "createwallet", r#"["w",true]"#);
+    let before = recorded(&process);
+    let result = done(&process, "importdescriptors", &import("<2;1>"));
+    assert_eq!(js(&result, "0.success"), "false");
+    assert_eq!(js(&result, "0.error.code"), "-5");
+    assert_eq!(
+        st(&result, "0.error.message"),
+        "Path 2 of 2 of the descriptor is no valid descriptor of its own, for example because a key is there twice"
+    );
+    assert_eq!(recorded(&process), before);
+    let count = |process: &Process| len(at(&done(process, "listdescriptors", "[]"), "descriptors"));
+    assert_eq!(count(&process), 0);
+    let result = done(&process, "importdescriptors", &import("<2;3>"));
+    assert_eq!(js(&result, "0.success"), "true");
+    process.stop();
+    drop(process);
+    let process = fixture.process();
+    done(&process, "loadwallet", r#"["w"]"#);
+    assert_eq!(count(&process), 2);
 }
 
 #[test]
