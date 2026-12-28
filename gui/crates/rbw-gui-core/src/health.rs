@@ -21,14 +21,14 @@ pub enum Ready {
 }
 
 impl Ready {
-    /// Reads an answer; `None` when it is not one of the route's.
+    /// Reads an answer; `None` when it is not one of the route's. `known` is what the one before said.
     #[must_use]
-    pub fn read(status: u16, body: &[u8]) -> Option<Ready> {
+    pub fn read(status: u16, body: &[u8], known: Option<Ready>) -> Option<Ready> {
         let body = body.trim_ascii();
         match status {
             200 if body == b"ok" => Some(Ready::Yes),
-            // More of these questions at once than the node takes: no answer to this one.
-            503 if body == b"not ready: busy" => None,
+            // More of these questions at once than the node takes: no answer to this one (GU-509).
+            503 if body == b"not ready: busy" => known,
             503 => body
                 .strip_prefix(b"not ready: ")
                 .map(|reason| Ready::No(clean(reason))),
@@ -277,16 +277,20 @@ rbitcoin_word many
 
     #[test]
     fn readiness_is_read_as_the_node_says_it() {
-        assert_eq!(Ready::read(200, b"ok\n"), Some(Ready::Yes));
-        assert_eq!(
-            Ready::read(503, b"not ready: tip 9 blocks behind headers\n"),
-            Some(Ready::No("tip 9 blocks behind headers".to_owned()))
-        );
-        assert_eq!(Ready::read(503, b"not ready: busy\n"), None);
-        // Something else listens there.
-        assert_eq!(Ready::read(200, b"<html>"), None);
-        assert_eq!(Ready::read(503, b"Service Unavailable"), None);
-        assert_eq!(Ready::read(404, b"not found"), None);
+        let behind = Some(Ready::No("tip 9 blocks behind headers".to_owned()));
+        for known in [None, Some(Ready::Yes), behind.clone()] {
+            let read = |status, body| Ready::read(status, body, known.clone());
+            assert_eq!(read(200, b"ok\n"), Some(Ready::Yes));
+            assert_eq!(
+                read(503, b"not ready: tip 9 blocks behind headers\n"),
+                behind
+            );
+            assert_eq!(read(503, b"not ready: busy\n"), known);
+            // Something else listens there.
+            assert_eq!(read(200, b"<html>"), None);
+            assert_eq!(read(503, b"Service Unavailable"), None);
+            assert_eq!(read(404, b"not found"), None);
+        }
     }
 
     #[test]

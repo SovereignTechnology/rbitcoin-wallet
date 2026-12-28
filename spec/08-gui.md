@@ -501,9 +501,10 @@ rbitcoin's `getpeerinfo` (`rbitcoin:crates/rbitcoin-rpc/src/methods/net.rs:75-14
 
 - **GU-501** Node-window polling MUST keep at most one call of each kind in flight and MUST NOT poll faster than:
   peers 1 s while the Peers tab is visible (Qt: 250 ms, `core:src/qt/peertablemodel.cpp:24`); Information and
-  traffic 2 s; balances 2 s; `/progress` 1 s; `/readyz` 5 s; `/metrics` 5 s. The GUI's total in-flight node calls
-  MUST stay at or below 2. *Verified by:* `probe: gui-rpc-trace` (concurrency and rate per method over a 10-minute
-  session with every window open).
+  traffic 2 s; balances 2 s; `/progress` 1 s; `/readyz` 5 s; `/metrics` 5 s. A poll MUST NOT be sent while two node
+  calls are in flight, a command of the console included. The command itself does not wait for polls, so that for the
+  time of their answers there may be three. *Verified by:* `probe: gui-rpc-trace` (concurrency and rate per method
+  over a 10-minute session with every window open), unit tests of `rbw-gui-core`.
 - **GU-502** The console MUST implement Qt's parser: nested calls in parentheses, comma or space separated arguments,
   quotes and escapes, `[key]` and `[index]` result queries, "Parse error: unbalanced ' or \"", errors as
   "message (code N)", `help-console` (`core:src/qt/rpcconsole.cpp:122-436`). *Verified by:*
@@ -512,7 +513,9 @@ rbitcoin's `getpeerinfo` (`rbitcoin:crates/rbitcoin-rpc/src/methods/net.rs:75-14
   `migratewallet`, `signmessagewithprivkey`, `signrawtransactionwithkey`, `walletpassphrase`,
   `walletpassphrasechange`, `encryptwallet`; `core:src/qt/rpcconsole.cpp:75-83`) plus `importdescriptors` and
   `descriptorprocesspsbt` (D14), including inside nested calls: the arguments become `(…)` in history and in the echoed
-  line. *Verified by:* `simulator: console-history-filter`.
+  line. Two things are hidden that Core shows: the arguments of a command that the line leaves open, by a backslash at
+  its end or a bracket that is missing, and an argument that is no JSON, which Core's error repeats. *Verified by:*
+  `simulator: console-history-filter`, unit tests of `rbw-gui-core`.
 - **GU-504** The console MUST keep Qt's 50-entry history, 16 MiB input limit, font size range 4-40 with its keys,
   Ctrl+L clear, the welcome text with the scam warning, the wallet selector with `/wallet/<name>` routing, "stop"
   allowed while another command runs, and autocompletion from `help` (`core:src/qt/rpcconsole.cpp:56-59`,
@@ -689,7 +692,10 @@ No fact about iced is stated here; each item is a question a G0 spike answers in
 
 - **GU-901** In managed mode the GUI MUST get its RPC credential from the launcher over the control channel and keep
   it only in memory; in attached mode it reads the cookie file as `bitcoin-cli` does and keeps only the value. The
-  credential MUST NOT be written to disk, logged, or placed in argv or the environment. *Verified by:*
+  credential MUST NOT be written to disk, logged, or placed in argv or the environment. In attached mode whoever listens
+  at the address gets it, and what a call holds, as from `bitcoin-cli`: where others have accounts on the machine, one
+  of them can take the port of a node that has ended. The cookie of that node is of no use any more, a password is. In
+  managed mode the listener belongs to the launcher that the GUI has started, for as long as it runs. *Verified by:*
   `probe: gui-secrets` (canary credential searched in the GUI's files, logs, `/proc/<pid>/cmdline` and `environ`).
 - **GU-902** A passphrase MUST exist only in the dialog's buffer and the request in flight, be limited to 1024
   characters (`core:src/qt/guiconstants.h:19`, `core:src/qt/askpassphrasedialog.cpp:30-32`), be zeroized after use,
@@ -737,12 +743,14 @@ No fact about iced is stated here; each item is a question a G0 spike answers in
   either silently from a file double-click or a drag-and-drop. A backup anywhere the user can read is restored: the
   launcher opens it for the confined wallet process (`06` SE-053). *Verified by:* `simulator: provenance-confirmations`.
 - **GU-912** The GUI is in the GUI workspace with its own lockfile and dependency budget and the audits of SE-060 to
-  SE-062. *Verified by:* CI (`cargo deny`, `cargo vet`).
+  SE-062. *Verified by:* CI (`cargo deny`; `cargo vet` from the first public release on, `11` Q14).
 - **GU-914** Outside the console, a text that is not the GUI's own (a user agent, an address, a warning, an error, a
   reason of the health routes) MUST be shown without control characters, characters that change the direction of the
-  text and characters without a width; each is shown as U+FFFD. Core cleans a peer's user agent before anyone sees it
-  (`core:src/net_processing.cpp:3893`), and the GUI does not rely on a node for that. *Verified by:* unit tests of
-  `rbw-gui-core`.
+  text and characters that nobody sees (Unicode's `Default_Ignorable_Code_Point`); each is shown as U+FFFD, but for the
+  U+FE0F that gives the picture sign before it its color. A peer's user agent is shown as in Bitcoin-Qt: Core leaves
+  every character out of it that is not in `SAFE_CHARS_DEFAULT` before anyone sees it
+  (`core:src/net_processing.cpp:3893`), and the GUI does the same and does not rely on a node for it. *Verified by:*
+  unit tests of `rbw-gui-core`.
 
 ## 10. Unverified
 

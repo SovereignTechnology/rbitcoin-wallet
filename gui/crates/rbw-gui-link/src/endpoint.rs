@@ -19,6 +19,13 @@ use crate::http::{self, Deadline, Trouble};
 /// The largest reply that is read: the one our own endpoint passes on (`spec/01` TR-106).
 const REPLY_MAX: u64 = 256 * 1024 * 1024;
 
+/// What Core and our own endpoint say with a 503 (`core:src/httpserver.cpp:168`, `:194`). Something else that listens
+/// there could say anything.
+const BUSY: [&str; 2] = [
+    "Work queue depth exceeded",
+    "Request rejected during server shutdown",
+];
+
 /// What the endpoint knows us by.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Credential {
@@ -150,10 +157,14 @@ impl Endpoint {
                 return Err(because(&own::COOKIE_REFUSED, &[&self.cookie()]));
             }
             (401, Credential::Password(_)) => return Err(because(&own::PASSWORD_REFUSED, &[])),
-            // The endpoint has too much to do and says so.
+            // The endpoint has too much to do, or ends, and says so.
             (503, _) => {
-                let says = clean(reply.body.trim_ascii());
-                return Err(because(&own::SERVER_SAYS, &[&says]));
+                let body = reply.body.trim_ascii();
+                let says = BUSY.iter().find(|says| says.as_bytes() == body);
+                return Err(match says {
+                    Some(says) => because(&own::SERVER_SAYS, &[says]),
+                    None => because(&own::HTTP_STATUS, &["503"]),
+                });
             }
             // An error of a call comes with one of these when it is an old one.
             (400 | 404 | 500, _) => {}
@@ -226,10 +237,14 @@ mod tests {
         Endpoint::at(address, credential).expect("an address of this machine")
     }
 
+    fn password() -> Credential {
+        Credential::Password(format!("name:{}", "w".repeat(9)).into_bytes())
+    }
+
     /// What one call gives when the server answers this.
     fn call(answer: Vec<u8>) -> Result<Value, Failure> {
         let (address, thread) = serve(vec![answer]);
-        let endpoint = at(address, Credential::Password(b"name:word".to_vec()));
+        let endpoint = at(address, password());
         let result = endpoint.call(&EN, "/", "help", &Value::array(), None);
         thread.join().expect("the server");
         result
@@ -249,11 +264,12 @@ mod tests {
         let endpoint = at(address, Credential::Cookie(folder.path(".cookie")));
         let mut params = Value::array();
         params.push(Value::str("a\"b")).expect("an array");
-        folder.write(".cookie", "__cookie__:one\nand more");
+        let [one, two] = ["1", "2"].map(|digit| format!("__cookie__:{}", digit.repeat(9)));
+        folder.write(".cookie", &format!("{one}\nand more"));
         let result = endpoint.call(&EN, "/wallet/a", "getblock", &params, None);
         assert_eq!(result, Ok(Value::NULL));
         // A node that was started again has another cookie.
-        folder.write(".cookie", "__cookie__:two");
+        folder.write(".cookie", &two);
         let result = endpoint.call(&EN, "/", "help", &Value::array(), None);
         assert_eq!(result.map(|value| value.write()), Ok(b"[1]".to_vec()));
         let requests = thread.join().expect("the server");
@@ -263,10 +279,10 @@ mod tests {
                 "POST /wallet/a HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\
                  Content-Type: application/json\r\nAuthorization: Basic {}\r\nContent-Length: 63\r\n\r\n\
                  {{\"method\":\"getblock\",\"params\":[\"a\\\"b\"],\"id\":1,\"jsonrpc\":\"2.0\"}}\n",
-                encode_base64(b"__cookie__:one")
+                encode_base64(one.as_bytes())
             )
         );
-        let two = format!("Basic {}\r\n", encode_base64(b"__cookie__:two"));
+        let two = format!("Basic {}\r\n", encode_base64(two.as_bytes()));
         assert!(requests[1].contains(&two), "{}", requests[1]);
     }
 
@@ -290,6 +306,15 @@ mod tests {
                 reply(503, "Work queue depth exceeded\r\n"),
                 "The server says: Work queue depth exceeded",
             ),
+            (
+                reply(503, "Request rejected during server shutdown"),
+                "The server says: Request rejected during server shutdown",
+            ),
+            (
+                reply(503, "Work queue depth exceeded, name"),
+                "HTTP status 503",
+            ),
+            (reply(503, ""), "HTTP status 503"),
             (reply(403, ""), "HTTP status 403"),
             (reply(200, ""), "The reply is not one of a node"),
             (reply(200, "<html>"), "The reply is not one of a node"),
@@ -317,7 +342,7 @@ mod tests {
         let (address, thread) = serve_at("127.0.0.2", vec![reply(401, "")]);
         let endpoint = at(address, Credential::Cookie(path));
         let ask = || endpoint.call(&EN, "/", "help", &Value::array(), None);
-        folder.write(".cookie", "__cookie__:old");
+        folder.write(".cookie", &format!("__cookie__:{}", "1".repeat(9)));
         assert_eq!(ask(), local(&format!("The cookie in {shown} was refused")));
         thread.join().expect("the server");
 
@@ -347,7 +372,7 @@ mod tests {
         // The system takes the connection, and nobody reads from it.
         let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
         let address = listener.local_addr().expect("its address");
-        let endpoint = at(address, Credential::Password(b"name:word".to_vec()));
+        let endpoint = at(address, password());
         for wait in [Duration::ZERO, Duration::from_millis(50)] {
             let result = endpoint.call(&EN, "/", "help", &Value::array(), Some(wait));
             let Err(Failure::Local(text)) = result else {
