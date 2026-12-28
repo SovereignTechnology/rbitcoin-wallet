@@ -675,7 +675,10 @@ time, the default posture toward a wallet we did not create is suspicion:
   would release the lock that keeps Core out).
 - **SE-082** **Mainnet-keys gate.** Until M3's exit criteria are met, `rbw-walletd` refuses to create, load or
   import private keys on mainnet. The refusal is compiled in, not a configuration default: lifting it is a
-  release decision recorded in `10-milestones.md`. Watch-only wallets on mainnet are allowed from M2.
+  release decision recorded in `10-milestones.md`. Watch-only wallets on mainnet are allowed from M2. A wallet with
+  private keys, encrypted or not, is refused on the copy that is audited before it is opened (`05` WF-170), and that
+  copy is deleted: no keys of a wallet that was not opened stay in our directories. Verified by:
+  `a_wallet_with_private_keys_is_not_loaded_on_main` in `crates/rbw-wallet/src/tests/process.rs`.
 - **SE-083** Mutual exclusion with a running Bitcoin Core is not something a file lock can prove. Core itself
   opens and closes a second descriptor on wallet files it inspects (`core:src/wallet/db.cpp:23-73`, `:126-142`),
   and POSIX advisory locks are dropped when any descriptor on the file is closed. Measured on Core 32.1: after

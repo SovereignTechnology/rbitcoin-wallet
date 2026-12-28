@@ -598,7 +598,9 @@ The cipher and KDF belong to `05-wallet-file-format`. This section covers the RP
   changed `nRelockTime`. Calling it on an unlocked wallet unlocks again and restarts the timer; it does not return
   -17. It has no rescan check.
 - **walletpassphrasechange old new.** -15, -4 while rescanning, -8 for an empty argument, -14 for a wrong old
-  passphrase. The wallet returns to its previous lock state (`wallet.cpp:647-677`). Returns null.
+  passphrase. The wallet returns to its previous lock state (`wallet.cpp:647-677`). Returns null. Ours, when the new
+  master key cannot be written (a full disk): -1 with the reason, and nothing has changed. Core does not look at the
+  result.
 - **walletlock.** -15, -4 while rescanning; sets `nRelockTime = 0` and locks (`core:src/wallet/rpc/encrypt.cpp:195-215`). Returns null.
 - **encryptwallet passphrase** (`core:src/wallet/rpc/encrypt.cpp:221-283`; `wallet.cpp:850-923`). -16 for a private-keys-disabled wallet,
   -15 if already encrypted, -4 while rescanning, -8 for empty. It encrypts every SPKM in one DB transaction, unlocks,
@@ -626,6 +628,7 @@ Which key-side RPCs call `EnsureWalletIsUnlocked`:
 | WK-504 | `encryptwallet` MUST rotate to a new seed and descriptor set for non-blank wallets, MUST end locked, and MUST return Core's string. | `test/functional/wallet_encryption.py`, `wallet_hd.py` |
 | WK-505 | The RPCs in the "Always" column MUST fail with -13 when locked; the conditional ones MUST check only in the stated case. | `test/functional/wallet_encryption.py`, `wallet_listdescriptors.py`, `wallet_gethdkeys.py` |
 | WK-506 | `walletpassphrasechange` MUST leave the lock state as it was. | `test/functional/wallet_encryption.py` |
+| WK-507 | `walletpassphrasechange` MUST NOT succeed when the new master key is not in the file: the old passphrase stays the one that opens the wallet, in memory as well, and the call fails. | `rbw-wallet` `a_passphrase_that_cannot_be_written` |
 
 ---
 

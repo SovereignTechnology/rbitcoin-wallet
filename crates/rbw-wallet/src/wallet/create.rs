@@ -412,6 +412,7 @@ impl Wallet {
         let audit = Audit {
             options: &options,
             check: &check,
+            refuse_keys: rbw_spkm::private_keys_refused(env.params).then_some(MAIN_KEYS_REFUSED),
         };
         let store = file.make_database(&env, true, Some(audit))?;
         drop(check);
@@ -752,13 +753,10 @@ impl State {
             Ok(loaded) => loaded,
             Err(result) => return Ok(result),
         };
-        // `spec/06` SE-082: on the main chain a wallet that holds private keys is not opened, whoever made it. So far the file
-        // was only read; what follows may write to it.
-        if rbw_spkm::private_keys_refused(st.params)
-            && loaded.descriptors.values().any(|descriptor| {
-                !descriptor.keys.is_empty() || !descriptor.crypted_keys.is_empty()
-            })
-        {
+        // `spec/06` SE-082: on the main chain a wallet that holds private keys is not opened, whoever made it. The audit of
+        // its copy has refused it already, unless its records are the ones that we left. So far the file was only read; what
+        // follows may write to it.
+        if rbw_spkm::private_keys_refused(st.params) && loaded.have_private_keys() {
             return Err(WalletError::PrivateKeysRefused);
         }
         for tx in loaded.txs.values_mut() {

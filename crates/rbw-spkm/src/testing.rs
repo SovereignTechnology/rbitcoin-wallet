@@ -111,6 +111,7 @@ impl TestWallet {
             let audit = Audit {
                 options: &options,
                 check: &check,
+                refuse_keys: None,
             };
             let wallet = make_database(
                 &dir.join("wallet"),
