@@ -187,59 +187,36 @@ mod tests {
     }
 
     /// An entry as the launcher makes one of a plain password, with a salt of 16 bytes in hex.
-    fn salted(user: &str, password: &str) -> AuthEntry {
+    fn salted(user: impl Into<Vec<u8>>, password: impl AsRef<[u8]>) -> AuthEntry {
         let salt = "5a".repeat(16);
-        entry(
-            user,
-            &salt,
-            &password_hmac(salt.as_bytes(), password.as_bytes()),
-        )
+        let hash = password_hmac(salt.as_bytes(), password.as_ref());
+        entry(user, &salt, &hash)
     }
 
     fn basic(user_pass: &[u8]) -> Vec<u8> {
         format!("Basic {}", encode_base64(user_pass)).into_bytes()
     }
 
-    /// The `-rpcauth` lines of Core's own tests, with their passwords:
-    /// `core:test/functional/rpc_users.py:42-43` and `:172-173`,
-    /// `core:test/functional/rpc_whitelist.py:43-44`. Each is `user:salt$hmac` as
-    /// `core:share/rpcauth/rpcauth.py:20-22`, `:45` writes it.
-    const VECTORS: [(&str, &str, &str, &str); 5] = [
-        (
-            "rt",
-            "93648e835a54c573682c2eb19f882535",
-            "7681e9c5b74bdd85e78166031d2058e1069b3ed7ed967c93fc63abba06f31144",
-            "cA773lm788buwYe4g4WT+05pKyNruVKjQ25x3n0DQcM=",
-        ),
-        (
-            "user1",
-            "6dd184e5e69271fdd69103464630014f",
-            "eb3d7ce67c4d1ff3564270519b03b636c0291012692a5fa3dd1d2075daedd07b",
-            "bitcoin",
-        ),
-        (
-            "user2",
-            "57b2f77c919eece63cfa46c2f06e46ae",
-            "266b63902f99f97eeaab882d4a87f8667ab84435c3799f2ce042ef5a994d620b",
-            "bitcoin",
-        ),
-        (
-            "user1",
-            "50358aa884c841648e0700b073c32b2e",
-            "b73e95fff0748cc0b517859d2ca47d9bac1aa78231f3e48fa9222b612bd2083e",
-            "12345",
-        ),
-        (
-            "user2",
-            "8650ba41296f62092377a38547f361de",
-            "4620db7ba063ef4e2f7249853e9f3c5c3592a9619a759e3e6f1c63f2e22f1d21",
-            "54321",
-        ),
-    ];
+    /// The `-rpcauth` lines of Core's own tests, with their passwords: user, salt, hash, password. The file says where
+    /// each is from. It is read when a test runs, so that no program holds a credential of anybody's.
+    fn vectors() -> Vec<[String; 4]> {
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/rpcauth.txt");
+        let lines = std::fs::read_to_string(file).unwrap();
+        let read = |line: &str| {
+            let (entry, password) = line.split_once(' ')?;
+            let (user, entry) = entry.split_once(':')?;
+            let (salt, hash) = entry.split_once('$')?;
+            Some([user, salt, hash, password].map(str::to_owned))
+        };
+        let lines = lines.lines().filter(|line| !line.starts_with('#'));
+        let all: Vec<_> = lines.map(|line| read(line).unwrap()).collect();
+        assert_eq!(all.len(), 5);
+        all
+    }
 
     #[test]
     fn the_hmac_is_the_one_of_rpcauth_py() {
-        for (_, salt, hash, password) in VECTORS {
+        for [_, salt, hash, password] in vectors() {
             assert_eq!(password_hmac(salt.as_bytes(), password.as_bytes()), hash);
         }
     }
@@ -248,14 +225,14 @@ mod tests {
     /// wrong password, a wrong user and both wrong are not.
     #[test]
     fn a_pair_is_authorized_only_as_configured() {
-        for (user, salt, hash, password) in VECTORS {
-            let credentials = Credentials::new(&[entry(user, salt, hash)]);
+        for [user, salt, hash, password] in vectors() {
+            let credentials = Credentials::new(&[entry(user.as_str(), &salt, &hash)]);
             let try_pair = |user: &str, password: &str| {
                 credentials.rpc_authorized(&basic(format!("{user}:{password}").as_bytes()))
             };
-            assert_eq!(try_pair(user, password), Some(user.as_bytes().to_vec()));
-            assert_eq!(try_pair(user, &format!("{password}wrong")), None);
-            assert_eq!(try_pair(&format!("{user}wrong"), password), None);
+            assert_eq!(try_pair(&user, &password), Some(user.as_bytes().to_vec()));
+            assert_eq!(try_pair(&user, &format!("{password}wrong")), None);
+            assert_eq!(try_pair(&format!("{user}wrong"), &password), None);
             assert_eq!(
                 try_pair(&format!("{user}wrong"), &format!("{password}wrong")),
                 None
@@ -267,12 +244,12 @@ mod tests {
     /// and an entry for another user does not get in the way.
     #[test]
     fn every_entry_is_tried() {
-        let entries: Vec<AuthEntry> = VECTORS
-            .iter()
-            .map(|&(user, salt, hash, _)| entry(user, salt, hash))
+        let entries: Vec<AuthEntry> = vectors()
+            .into_iter()
+            .map(|[user, salt, hash, _]| entry(user, &salt, &hash))
             .collect();
         let credentials = Credentials::new(&entries);
-        for (user, _, _, password) in VECTORS {
+        for [user, _, _, password] in vectors() {
             let header = basic(format!("{user}:{password}").as_bytes());
             assert!(credentials.rpc_authorized(&header).is_some(), "{user}");
         }
@@ -284,8 +261,8 @@ mod tests {
     /// in `-rpcauth` never matches.
     #[test]
     fn an_upper_case_hash_never_matches() {
-        let (user, salt, hash, password) = VECTORS[0];
-        let credentials = Credentials::new(&[entry(user, salt, &hash.to_uppercase())]);
+        let [user, salt, hash, password] = vectors().remove(0);
+        let credentials = Credentials::new(&[entry(user.as_str(), &salt, &hash.to_uppercase())]);
         let header = basic(format!("{user}:{password}").as_bytes());
         assert_eq!(credentials.rpc_authorized(&header), None);
     }
@@ -295,7 +272,7 @@ mod tests {
     fn the_graphical_interface_has_an_entry_of_its_own() {
         let password = "0123abcd".repeat(8);
         let own = salted("__gui__", &password);
-        let cookie = salted("__cookie__", &"5ca1ab1e".repeat(8));
+        let cookie = salted("__cookie__", "5ca1ab1e".repeat(8));
         let header = |user: &str, pass: &str| basic(format!("{user}:{pass}").as_bytes());
         let good = header("__gui__", &password);
 
@@ -348,10 +325,11 @@ mod tests {
     /// `core:test/functional/interface_http.py:495-509` (`check_malformed_auth_headers`).
     #[test]
     fn the_header_is_parsed_as_core_parses_it() {
+        let every_byte: Vec<u8> = (0..=u8::MAX).collect();
         let credentials = Credentials::new(&[
-            entry("u", "s", &password_hmac(b"s", b"p:w:")),
-            entry("", "s", &password_hmac(b"s", b"")),
-            entry(b"b\xffin", "s", &password_hmac(b"s", b"\x00\xfe")),
+            salted("u", ["p", "w", ""].join(":")),
+            salted("", String::new()),
+            salted(b"b\xffin", &every_byte),
         ]);
         let ok = |header: &[u8]| credentials.rpc_authorized(header);
 
@@ -366,7 +344,10 @@ mod tests {
         // An empty user with an empty password is a pair like any other.
         assert_eq!(ok(b"Basic Og=="), Some(Vec::new()));
         // Neither part has to be text.
-        assert_eq!(ok(&basic(b"b\xffin:\x00\xfe")), Some(b"b\xffin".to_vec()));
+        assert_eq!(
+            ok(&basic(&[b"b\xffin:", every_byte.as_slice()].concat())),
+            Some(b"b\xffin".to_vec())
+        );
 
         let with_prefix = |prefix: &[u8]| [prefix, b64.as_bytes()].concat();
         let refused: Vec<Vec<u8>> = vec![
@@ -399,9 +380,9 @@ mod tests {
 
     #[test]
     fn debug_prints_no_credential() {
-        let (user, salt, hash, _) = VECTORS[0];
-        let cookie = salted("__cookie__", &"c00c1e".repeat(8));
-        let credentials = Credentials::new(&[cookie, entry(user, salt, hash)]);
+        let [user, salt, hash, _] = vectors().remove(0);
+        let cookie = salted("__cookie__", "c00c1e".repeat(8));
+        let credentials = Credentials::new(&[cookie, entry(user, &salt, &hash)]);
         assert_eq!(format!("{credentials:?}"), "Credentials(2 entries)");
     }
 

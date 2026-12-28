@@ -1,0 +1,8 @@
+# The -rpcauth lines of Bitcoin Core's own tests, each with the password it is of after a space:
+# core:test/functional/rpc_users.py:42-43 and :172-173, core:test/functional/rpc_whitelist.py:43-44. A line is
+# user:salt$hmac, as core:share/rpcauth/rpcauth.py:20-22 and :45 write it. They open nothing but these tests.
+rt:93648e835a54c573682c2eb19f882535$7681e9c5b74bdd85e78166031d2058e1069b3ed7ed967c93fc63abba06f31144 cA773lm788buwYe4g4WT+05pKyNruVKjQ25x3n0DQcM=
+user1:6dd184e5e69271fdd69103464630014f$eb3d7ce67c4d1ff3564270519b03b636c0291012692a5fa3dd1d2075daedd07b bitcoin
+user2:57b2f77c919eece63cfa46c2f06e46ae$266b63902f99f97eeaab882d4a87f8667ab84435c3799f2ce042ef5a994d620b bitcoin
+user1:50358aa884c841648e0700b073c32b2e$b73e95fff0748cc0b517859d2ca47d9bac1aa78231f3e48fa9222b612bd2083e 12345
+user2:8650ba41296f62092377a38547f361de$4620db7ba063ef4e2f7249853e9f3c5c3592a9619a759e3e6f1c63f2e22f1d21 54321
