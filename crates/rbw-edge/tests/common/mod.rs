@@ -75,7 +75,6 @@ pub fn config() -> EdgeConfig {
         binds: vec!["127.0.0.1:0".parse().unwrap()],
         allow: Vec::new(),
         auth: Vec::new(),
-        cookie: None,
         gui: None,
         whitelist: Vec::new(),
         whitelist_default: false,
@@ -573,6 +572,9 @@ pub fn assert_reply(reply: &ReceivedReply, status: u16, body: &[u8]) {
 /// (`core:src/rpc/request.cpp:109-112`).
 pub const COOKIE: &str = "5ca1ab1e0ddba11c0ffee5eedf00dfacade0fbadc0de5a1ad0b0e5feed5c0de5";
 
+/// The hash of [`COOKIE`] with the salt `50` sixteen times, as `core:share/rpcauth/rpcauth.py:20-22` computes it.
+const COOKIE_HASH: &str = "25c470b1eca667494f0fd2d96ffa046b8944ce7f7a2a33088e3e473937f2d213";
+
 /// The `rpcauth` line of Core's own test and its password
 /// (`core:test/functional/rpc_users.py:42-43`): user `rt`.
 pub const RT: (&str, &str, &str, &str) = (
@@ -594,8 +596,10 @@ pub fn auth_entry(user: &str, salt: &str, hash: &str) -> AuthEntry {
 /// [`config`] with credentials: the cookie [`COOKIE`] and the user [`RT`].
 pub fn rpc_config() -> EdgeConfig {
     let mut config = config();
-    config.cookie = Some(Secret::new(COOKIE));
-    config.auth = vec![auth_entry(RT.0, RT.1, RT.2)];
+    config.auth = vec![
+        auth_entry("__cookie__", &"50".repeat(16), COOKIE_HASH),
+        auth_entry(RT.0, RT.1, RT.2),
+    ];
     config
 }
 

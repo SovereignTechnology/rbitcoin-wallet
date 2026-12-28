@@ -497,8 +497,7 @@ impl Rpc {
         result_check: Option<ResultCheck>,
     ) -> Self {
         Self {
-            credentials: Credentials::new(&config.auth, config.cookie.as_ref())
-                .with_gui(config.gui.as_ref()),
+            credentials: Credentials::new(&config.auth).with_gui(config.gui.as_ref()),
             whitelist: Whitelist::new(&config.whitelist, config.whitelist_default),
             client_name: config.client_name.clone(),
             log_path: config.log_path.as_os_str().as_encoded_bytes().to_vec(),

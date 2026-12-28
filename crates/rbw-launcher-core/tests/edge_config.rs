@@ -131,10 +131,15 @@ fn the_defaults_are_cores() {
     assert_eq!(config.client_name, CLIENT);
     assert_eq!(config.binds, [addr("[::1]:18443"), addr("127.0.0.1:18443")]);
     assert!(config.allow.is_empty());
-    assert!(config.auth.is_empty());
+    // The cookie is hashed with a random salt as Core does it (core:src/httprpc.cpp:284-295), before it crosses.
+    let (salt, password) = ("5a".repeat(16), "ab".repeat(32));
     assert_eq!(
-        config.cookie.as_ref().unwrap().expose(),
-        "ab".repeat(32).as_bytes()
+        config.auth,
+        [AuthEntry {
+            user: Secret::new("__cookie__"),
+            salt: Secret::new(salt.clone()),
+            hash: Secret::new(hmac(salt.as_bytes(), password.as_bytes())),
+        }]
     );
     assert!(config.whitelist.is_empty());
     assert!(!config.whitelist_default);
@@ -263,7 +268,6 @@ fn without_server_there_is_nothing_to_listen_on() {
     assert!(setup.bind_log.is_empty());
     assert!(setup.config.binds.is_empty());
     assert!(setup.config.auth.is_empty());
-    assert!(setup.config.cookie.is_none());
     assert!(setup.cookie_file.is_none());
     assert!(setup.auth_log.is_empty());
     assert_eq!(
@@ -636,7 +640,6 @@ fn rpcallowip_takes_cores_subnet_forms_and_refuses_the_rest() {
 fn a_plain_password_crosses_only_as_a_salted_hmac() {
     let setup = ok(&["-rpcuser=alice", "-rpcpassword=canary-pass"]);
     assert!(setup.cookie_file.is_none());
-    assert!(setup.config.cookie.is_none());
     let salt = "5a".repeat(16);
     assert_eq!(
         setup.config.auth,
@@ -672,10 +675,12 @@ fn a_plain_password_crosses_only_as_a_salted_hmac() {
 #[test]
 fn rpcauth_is_parsed_as_core_parses_it() {
     let setup = ok(&["-rpcauth=rt:f8b3$4e49", "-rpcauth=:$", "-rpcauth=u:$"]);
+    // The first is the cookie's.
     let entries: Vec<(String, String, String)> = setup
         .config
         .auth
         .iter()
+        .skip(1)
         .map(|entry| {
             (
                 text(entry.user.expose()),
@@ -721,13 +726,10 @@ fn rpcauth_is_parsed_as_core_parses_it() {
             "{bad}"
         );
     }
-    // -norpcauth drops the values before it (rpc_users.py:178-182).
-    assert!(
-        ok(&["-rpcauth=rt:f8b3$4e49", "-rpcauth=u:$", "-norpcauth"])
-            .config
-            .auth
-            .is_empty()
-    );
+    // -norpcauth drops the values before it (rpc_users.py:178-182), and leaves the cookie.
+    let setup = ok(&["-rpcauth=rt:f8b3$4e49", "-rpcauth=u:$", "-norpcauth"]);
+    assert_eq!(setup.config.auth.len(), 1);
+    assert!(setup.cookie_file.is_some());
 }
 
 /// `-rpccookieperms` and `-rpccookiefile` (`core:src/httprpc.cpp:253-276`,
@@ -763,7 +765,7 @@ fn the_cookie_options_are_cores() {
     assert_eq!(cookie.path, PathBuf::from("/elsewhere/c"));
     // -norpccookiefile: no cookie, and Core's line (core:test/functional/rpc_users.py:121-138).
     let setup = ok(&["-norpccookiefile"]);
-    assert!(setup.cookie_file.is_none() && setup.config.cookie.is_none());
+    assert!(setup.cookie_file.is_none() && setup.config.auth.is_empty());
     assert_eq!(
         lines(&setup.auth_log),
         [(

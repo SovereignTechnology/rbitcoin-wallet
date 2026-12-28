@@ -20,8 +20,8 @@ const SECRETS: [&str; 5] = [
     "sEcReT-uSeR",
     "sEcReT-sAlT",
     "sEcReT-hAsH",
-    "sEcReT-cOoKiE",
-    "sEcReT-gUi",
+    "sEcReT-gUi-sAlT",
+    "sEcReT-gUi-hAsH",
 ];
 
 fn addr(text: &str) -> SocketAddr {
@@ -53,8 +53,11 @@ fn full_config() -> EdgeConfig {
             salt: Secret::new(SECRETS[1]),
             hash: Secret::new(SECRETS[2]),
         }],
-        cookie: Some(Secret::new(SECRETS[3])),
-        gui: Some(Secret::new(SECRETS[4])),
+        gui: Some(AuthEntry {
+            user: Secret::new("__gui__"),
+            salt: Secret::new(SECRETS[3]),
+            hash: Secret::new(SECRETS[4]),
+        }),
         whitelist: vec![
             WhitelistEntry {
                 user: b"alice".to_vec(),
@@ -110,7 +113,6 @@ fn bare_config() -> EdgeConfig {
         binds: Vec::new(),
         allow: Vec::new(),
         auth: Vec::new(),
-        cookie: None,
         gui: None,
         whitelist: Vec::new(),
         whitelist_default: false,
@@ -548,7 +550,7 @@ fn the_bytes_are_the_documented_ones() {
         config,
         concat!(
             r#"{"type":"edge_config","chain":"main","client_name":"","binds":[],"allow":[],"#,
-            r#""auth":[],"cookie":null,"gui":null,"whitelist":[],"whitelist_default":false,"#,
+            r#""auth":[],"gui":null,"whitelist":[],"whitelist_default":false,"#,
             r#""limits":{"rpc_threads":1,"rpc_work_queue":1,"rpc_server_timeout":0,"#,
             r#""rpc_max_connections":1},"#,
             r#""node":{"kind":"tcp","addr":"127.0.0.1:8332","token_file":"2f6e6f64652f7270632e746f6b656e"},"#,
@@ -815,7 +817,6 @@ fn a_missing_field_is_refused() {
         "binds",
         "allow",
         "auth",
-        "cookie",
         "gui",
         "whitelist",
         "whitelist_default",
@@ -942,7 +943,7 @@ fn a_mistyped_field_is_refused() {
             "rpc_threads",
         ),
         (r#""limits":{"#, r#""limits":[],"limits_":{"#, "limits"),
-        (r#""cookie":""#, r#""cookie":7,"x":""#, "cookie"),
+        (r#""gui":{"#, r#""gui":7,"x":{"#, "gui"),
         (r#""prefix":8"#, r#""prefix":"8""#, "prefix"),
         (r#""binds":["#, r#""binds":[[],"#, "binds"),
         (r#""auth":[{"#, r#""auth":[1,{"#, "auth"),
@@ -1251,8 +1252,7 @@ fn a_secret_never_shows_in_debug_output() {
     shown.push(format!("{decoder:?}"));
     let payload = String::from_utf8(bytes[4..].to_vec()).unwrap();
     for (from, to) in [
-        (r#""cookie":""#, r#""cookie":"zz"#),
-        (r#""gui":""#, r#""gui":"zz"#),
+        (r#""gui":{"user":""#, r#""gui":{"user":"zz"#),
         (r#""salt":""#, r#""salt":7,"x":""#),
         (r#""hash":""#, r#""hash_":""#),
         (

@@ -2,36 +2,36 @@
 //! (`core:src/httprpc.cpp:35-36`, `:60-101`), and the whitelist, `g_rpc_whitelist` with its default
 //! (`:37-39`, `:314-334`). Requirements: `spec/01-transport.md` TR-020 to TR-027.
 //!
-//! The credentials arrive in `edge_config` (`rbw_ipc::EdgeConfig`): every `-rpcauth` entry and the
-//! `-rpcuser`/`-rpcpassword` pair as (user, salt, hash) triples the launcher made, and the cookie's
-//! password when a cookie is in use. They are taken out of the configuration once, at start, into
-//! [`Credentials`], whose `Debug` prints nothing of them. Nothing in this module logs.
+//! The credentials arrive in `edge_config` (`rbw_ipc::EdgeConfig`) as (user, salt, hash) triples, those of the plain
+//! passwords made by the launcher, so that no password is ever told to this process but by a client. They are taken out
+//! of the configuration once, at start, into [`Credentials`], whose `Debug` prints nothing of them. Nothing in this
+//! module logs.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use bitcoin_hashes::{HashEngine, HmacEngine, sha256};
 use rbw_coreutil::{decode_base64, hex_str, timing_resistant_equal, trim_bytes};
-use rbw_ipc::{AuthEntry, Secret, WhitelistEntry};
-
-/// Core's `COOKIEAUTH_USER` (`core:src/rpc/request.cpp:86`).
-const COOKIEAUTH_USER: &[u8] = b"__cookie__";
+use rbw_ipc::{AuthEntry, WhitelistEntry};
 
 /// The user of the graphical interface that started the launcher ([`Credentials::is_gui`], TR-029).
 pub(crate) const GUI_USER: &[u8] = b"__gui__";
-
-/// The salt of the cookie's entry, and of the interface's, whose password is made in the same way. Core draws 16 random
-/// bytes for the entry it makes of a plain password (`core:src/httprpc.cpp:285-288`). The edge has no source of random
-/// numbers and needs none here: the cookie's password is 256 random bits the launcher made, so a salt adds nothing
-/// against guessing or precomputation. A fixed one keeps the stored form, `HMAC(salt, password)`, and with it Core's
-/// comparison, without keeping the password.
-const COOKIE_SALT: &[u8] = b"rbw-edge cookie entry";
 
 /// One entry of `g_rpcauth`: `{user, salt, hash}` (`core:src/httprpc.cpp:295`, `:306`).
 struct Entry {
     user: Vec<u8>,
     salt: Vec<u8>,
     hash: Vec<u8>,
+}
+
+impl Entry {
+    fn of(entry: &AuthEntry) -> Self {
+        Self {
+            user: entry.user.expose().to_vec(),
+            salt: entry.salt.expose().to_vec(),
+            hash: entry.hash.expose().to_vec(),
+        }
+    }
 }
 
 /// The lowercase hex of HMAC-SHA256 with the salt's bytes as key and the password as message:
@@ -59,36 +59,19 @@ impl fmt::Debug for Credentials {
 }
 
 impl Credentials {
-    /// Takes the credentials out of the configuration, in Core's order
-    /// (`core:src/httprpc.cpp:283-312`): the entry made of a plain password first, here the
-    /// cookie's, then the `-rpcauth` entries, among which the launcher put the salted
-    /// `-rpcuser`/`-rpcpassword` pair (TR-023 to TR-025). The cookie's password is hashed into its
-    /// entry and not kept.
-    pub(crate) fn new(auth: &[AuthEntry], cookie: Option<&Secret>) -> Self {
-        let mut entries = Vec::with_capacity(auth.len().saturating_add(1));
-        if let Some(cookie) = cookie {
-            entries.push(Entry {
-                user: COOKIEAUTH_USER.to_vec(),
-                salt: COOKIE_SALT.to_vec(),
-                hash: password_hmac(COOKIE_SALT, cookie.expose()).into_bytes(),
-            });
+    /// Takes the credentials out of the configuration, in Core's order (`core:src/httprpc.cpp:283-312`), which the
+    /// launcher has put them in: the cookie's or the `-rpcuser`/`-rpcpassword` pair first, then the `-rpcauth` entries
+    /// (TR-023 to TR-025).
+    pub(crate) fn new(auth: &[AuthEntry]) -> Self {
+        Self {
+            entries: auth.iter().map(Entry::of).collect(),
+            gui: None,
         }
-        entries.extend(auth.iter().map(|entry| Entry {
-            user: entry.user.expose().to_vec(),
-            salt: entry.salt.expose().to_vec(),
-            hash: entry.hash.expose().to_vec(),
-        }));
-        Self { entries, gui: None }
     }
 
-    /// These, and the password of the graphical interface that started the launcher (TR-029), if one did. It is kept
-    /// as the cookie's is.
-    pub(crate) fn with_gui(mut self, password: Option<&Secret>) -> Self {
-        self.gui = password.map(|password| Entry {
-            user: GUI_USER.to_vec(),
-            salt: COOKIE_SALT.to_vec(),
-            hash: password_hmac(COOKIE_SALT, password.expose()).into_bytes(),
-        });
+    /// These, and the entry of the graphical interface that started the launcher (TR-029), if one did.
+    pub(crate) fn with_gui(mut self, entry: Option<&AuthEntry>) -> Self {
+        self.gui = entry.map(Entry::of);
         self
     }
 
@@ -193,6 +176,7 @@ impl Whitelist {
 mod tests {
     use super::*;
     use rbw_coreutil::encode_base64;
+    use rbw_ipc::Secret;
 
     fn entry(user: impl Into<Vec<u8>>, salt: &str, hash: &str) -> AuthEntry {
         AuthEntry {
@@ -200,6 +184,16 @@ mod tests {
             salt: Secret::new(salt),
             hash: Secret::new(hash),
         }
+    }
+
+    /// An entry as the launcher makes one of a plain password, with a salt of 16 bytes in hex.
+    fn salted(user: &str, password: &str) -> AuthEntry {
+        let salt = "5a".repeat(16);
+        entry(
+            user,
+            &salt,
+            &password_hmac(salt.as_bytes(), password.as_bytes()),
+        )
     }
 
     fn basic(user_pass: &[u8]) -> Vec<u8> {
@@ -255,7 +249,7 @@ mod tests {
     #[test]
     fn a_pair_is_authorized_only_as_configured() {
         for (user, salt, hash, password) in VECTORS {
-            let credentials = Credentials::new(&[entry(user, salt, hash)], None);
+            let credentials = Credentials::new(&[entry(user, salt, hash)]);
             let try_pair = |user: &str, password: &str| {
                 credentials.rpc_authorized(&basic(format!("{user}:{password}").as_bytes()))
             };
@@ -277,16 +271,13 @@ mod tests {
             .iter()
             .map(|&(user, salt, hash, _)| entry(user, salt, hash))
             .collect();
-        let credentials = Credentials::new(&entries, None);
+        let credentials = Credentials::new(&entries);
         for (user, _, _, password) in VECTORS {
             let header = basic(format!("{user}:{password}").as_bytes());
             assert!(credentials.rpc_authorized(&header).is_some(), "{user}");
         }
         assert_eq!(credentials.rpc_authorized(&basic(b"rt:bitcoin")), None);
-        assert_eq!(
-            Credentials::new(&[], None).rpc_authorized(&basic(b":")),
-            None
-        );
+        assert_eq!(Credentials::new(&[]).rpc_authorized(&basic(b":")), None);
     }
 
     /// TR-022: the hash is compared as text (`core:src/httprpc.cpp:74-76`), so an upper-case hash
@@ -294,7 +285,7 @@ mod tests {
     #[test]
     fn an_upper_case_hash_never_matches() {
         let (user, salt, hash, password) = VECTORS[0];
-        let credentials = Credentials::new(&[entry(user, salt, &hash.to_uppercase())], None);
+        let credentials = Credentials::new(&[entry(user, salt, &hash.to_uppercase())]);
         let header = basic(format!("{user}:{password}").as_bytes());
         assert_eq!(credentials.rpc_authorized(&header), None);
     }
@@ -303,12 +294,12 @@ mod tests {
     #[test]
     fn the_graphical_interface_has_an_entry_of_its_own() {
         let password = "0123abcd".repeat(8);
-        let secret = Secret::new(password.as_str());
-        let cookie = Secret::new("5ca1ab1e".repeat(8));
+        let own = salted("__gui__", &password);
+        let cookie = salted("__cookie__", &"5ca1ab1e".repeat(8));
         let header = |user: &str, pass: &str| basic(format!("{user}:{pass}").as_bytes());
         let good = header("__gui__", &password);
 
-        let credentials = Credentials::new(&[], Some(&cookie)).with_gui(Some(&secret));
+        let credentials = Credentials::new(std::slice::from_ref(&cookie)).with_gui(Some(&own));
         assert!(credentials.is_gui(&good));
         // It is no user of Core's, so nothing that asks for one takes it for one.
         assert_eq!(credentials.rpc_authorized(&good), None);
@@ -325,7 +316,7 @@ mod tests {
         assert!(!format!("{credentials:?}").contains("0123abcd"));
 
         // Without an interface there is nobody to be.
-        let without = Credentials::new(&[], Some(&cookie)).with_gui(None);
+        let without = Credentials::new(&[cookie]).with_gui(None);
         for header in [&good, &header("__gui__", ""), &basic(b":")] {
             assert!(!without.is_gui(header));
         }
@@ -336,7 +327,7 @@ mod tests {
     #[test]
     fn the_cookie_is_an_entry_for_the_cookie_user() {
         let cookie = "5ca1ab1e".repeat(8);
-        let credentials = Credentials::new(&[], Some(&Secret::new(cookie.as_str())));
+        let credentials = Credentials::new(&[salted("__cookie__", &cookie)]);
         let good = basic(format!("__cookie__:{cookie}").as_bytes());
         assert_eq!(
             credentials.rpc_authorized(&good),
@@ -351,27 +342,17 @@ mod tests {
         ] {
             assert_eq!(credentials.rpc_authorized(&basic(bad.as_bytes())), None);
         }
-        // The stored form is not the password.
-        assert!(credentials.entries.iter().all(|entry| {
-            !entry
-                .hash
-                .windows(cookie.len())
-                .any(|w| w == cookie.as_bytes())
-        }));
     }
 
     /// `core:src/httprpc.cpp:85-98`, and the cases of
     /// `core:test/functional/interface_http.py:495-509` (`check_malformed_auth_headers`).
     #[test]
     fn the_header_is_parsed_as_core_parses_it() {
-        let credentials = Credentials::new(
-            &[
-                entry("u", "s", &password_hmac(b"s", b"p:w:")),
-                entry("", "s", &password_hmac(b"s", b"")),
-                entry(b"b\xffin", "s", &password_hmac(b"s", b"\x00\xfe")),
-            ],
-            None,
-        );
+        let credentials = Credentials::new(&[
+            entry("u", "s", &password_hmac(b"s", b"p:w:")),
+            entry("", "s", &password_hmac(b"s", b"")),
+            entry(b"b\xffin", "s", &password_hmac(b"s", b"\x00\xfe")),
+        ]);
         let ok = |header: &[u8]| credentials.rpc_authorized(header);
 
         // The password is everything after the first colon.
@@ -419,8 +400,8 @@ mod tests {
     #[test]
     fn debug_prints_no_credential() {
         let (user, salt, hash, _) = VECTORS[0];
-        let cookie = Secret::new("c00c1e".repeat(8));
-        let credentials = Credentials::new(&[entry(user, salt, hash)], Some(&cookie));
+        let cookie = salted("__cookie__", &"c00c1e".repeat(8));
+        let credentials = Credentials::new(&[cookie, entry(user, salt, hash)]);
         assert_eq!(format!("{credentials:?}"), "Credentials(2 entries)");
     }
 

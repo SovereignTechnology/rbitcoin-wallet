@@ -522,7 +522,7 @@ fn writable(args: &ArgsManager) -> Result<(), Vec<u8>> {
 /// The user the interface calls the RPC endpoint as (`spec/01-transport.md` TR-029).
 pub(crate) const USER: &str = "__gui__";
 
-/// What the interface calls the endpoint with, once the edge serves.
+/// What the interface calls the endpoint with, once the edge serves. The edge knows the password by its hash alone.
 pub(crate) fn endpoint(addr: std::net::SocketAddr, password: Secret) -> GuiNotice {
     GuiNotice::Endpoint {
         addr,

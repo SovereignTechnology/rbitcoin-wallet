@@ -73,7 +73,6 @@ fn config(whitelist: &[(&str, &[&str])], whitelist_default: bool) -> EdgeConfig 
         binds: Vec::new(),
         allow: Vec::new(),
         auth: Vec::new(),
-        cookie: None,
         gui: None,
         whitelist: whitelist
             .iter()

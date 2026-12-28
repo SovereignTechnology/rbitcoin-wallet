@@ -1603,31 +1603,24 @@ and the table of messages. Here: what the launcher does with it, and in which or
 - **LA-212** The launcher, not the edge, MUST write and delete the cookie file (`docs/m0-plan.md` D9), so that
   the network-facing process needs no write access to the datadir. With a cookie in use (`01` TR-023) the
   launcher makes the password, writes the file as TR-023 has it (content, `.tmp` and rename, permissions, place)
-  right after it has bound the RPC sockets, before the node or any child is started (LA-211 (1)), and sends the
-  password to the edge in `edge_config`. Core writes its cookie at the same point, right after its bind
+  right after it has bound the RPC sockets, before the node or any child is started (LA-211 (1)), and tells the
+  edge of it in `edge_config`. Core writes its cookie at the same point, right after its bind
   (`core:src/init.cpp:778-790`). A client that reads the file and connects before the edge is up waits in the
-  socket's queue and is answered once the edge is; the edge has the password before it accepts. Until 2026-12-20
+  socket's queue and is answered once the edge is; the edge has the credential before it accepts. Until 2026-12-20
   the launcher wrote the file only after `listeners_bound`: `bitcoin-cli -rpcwait` started beside it read no cookie,
   connected to the bound socket and met HTTP 401, which it does not retry, as it retries only a refused connection
   and `-28` (`core:src/bitcoin-cli.cpp:1210-1214`, `:1237-1255`, `:1300-1321`; the bisq-musig lab, `09` section
-  10). Every exit after the write deletes the file (LA-010). The cookie crosses as its
-  password, and the edge keeps of it only a keyed hash: its entry for the user `__cookie__` is the hex of
-  HMAC-SHA256 over the password, keyed with a fixed label (`rbw-edge cookie entry`), where Core's entry is the
-  same HMAC keyed with the hex of 16 random bytes (`core:src/httprpc.cpp:284-295`;
-  `core:src/rpc/request.cpp:105-151`). The difference is deliberate, and sound for this secret. A random salt
-  keeps one guess from being tried on many stored hashes and makes tables computed beforehand useless, which
-  matters for a password a person chose. The cookie is 256 random bits made for this run: no table holds it, no
-  guessing finds it, and there is one entry to try it on. A fixed label needs no random source in the process
-  that faces the network, and the hash still keeps the password out of what the edge holds for its lifetime: what
-  it holds cannot be sent as a credential. The comparison is Core's (`01` TR-022). The edge keeps no plain copy
-  beyond the configuration message, which it drops before it reports its listeners; that memory is not wiped
-  (`06` SE-019). At shutdown
+  10). Every exit after the write deletes the file (LA-010). No plain password crosses to the
+  edge: the launcher turns the cookie's, that of the `-rpcuser`/`-rpcpassword` pair (`01` TR-024) and that of the
+  graphical interface (`01` TR-029) into a (user, salt, hash) entry each, as Core does before it keeps one: the
+  salt is the hex of 16 random bytes, the hash the hex of HMAC-SHA256 over the password with it as the key
+  (`core:src/httprpc.cpp:284-295`). What the process that faces the network holds cannot be sent as a credential.
+  Until 2026-12-28 the cookie crossed as its password, and the edge, which has no random source, hashed it with a
+  fixed salt. The comparison is Core's (`01` TR-022). At shutdown
   the launcher deletes the file only if this run wrote it, which is Core's rule
-  (`core:src/rpc/request.cpp:103`, `:144`, `:169-179`; `core:src/rpc/server.cpp:667-677`). The other credentials
-  cross already salted: the launcher turns the `-rpcuser`/`-rpcpassword` pair into a (user, salt, hash) entry
-  itself (`01` TR-024), so that its plain text never leaves the launcher. The file is known by its open descriptor: a device and
-  inode number alone can be given out again as soon as the file is unlinked, so a cookie that another process put
-  in its place could look like ours. *Verified by:* `test/functional/rpc_users.py`,
+  (`core:src/rpc/request.cpp:103`, `:144`, `:169-179`; `core:src/rpc/server.cpp:667-677`). The file is known by its
+  open descriptor: a device and inode number alone can be given out again as soon as the file is unlinked, so a
+  cookie that another process put in its place could look like ours. *Verified by:* `test/functional/rpc_users.py`,
   `probe:core-signal-shutdown` (no `.cookie` is left), the launcher's spawn test
   `the_cookie_is_in_place_before_the_node_is_started`.
 - **LA-213** The launcher stops a child by sending `shutdown` and waiting for its exit. The end of a child's

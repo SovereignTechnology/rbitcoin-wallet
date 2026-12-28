@@ -358,7 +358,8 @@ lifecycle requests (`createwallet`, `loadwallet`, `unloadwallet`, `restorewallet
     knows no other credential than the interface's, so that the listener is a way in for nobody else: no cookie is
     made, and `-rpcauth` and `-rpcuser` are not read.
   - The edge MUST take the user `__gui__` with a password of 256 random bits that is drawn at each start and told to the
-    edge and to the interface over their control channels alone (`06` SE-019). It is never written to a file. The
+    interface over its control channel alone (`06` SE-019); the edge gets its salted hash, as the cookie's (`07`
+    LA-212). It is never written to a file. The
     entries of the operator are looked at first, so that one of that name goes on working as it does in Core.
   - No whitelist (TR-026) holds for that credential, whatever `-rpcwhitelist` says of a user of that name.
 
