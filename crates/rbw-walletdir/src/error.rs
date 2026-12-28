@@ -124,7 +124,7 @@ pub enum Rail {
     Filesystem,
     /// The file holds something else than Core's one table of byte strings (WF-173).
     Hostile,
-    /// The copy before the first write could not be made or read (WF-170).
+    /// The copy before the first write could not be made or read (WF-170), or a restore could not list the copies (WF-007).
     Copy,
     /// The records of a wallet we did not last write do not load (WF-170). The result says why.
     Audit(DbErrors),
