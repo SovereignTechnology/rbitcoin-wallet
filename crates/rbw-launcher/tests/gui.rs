@@ -452,7 +452,8 @@ fn a_start_tells_the_interface_everything_and_stop_ends_it() {
     assert_eq!(password.expose().len(), 64);
     let (status, body) = call(addr, &user, password.expose(), "getblockcount");
     assert_eq!(status, 200, "{body}");
-    assert_eq!(call(addr, &user, b"guess", "getblockcount").0, 401);
+    let (_, short) = password.expose().split_last().unwrap();
+    assert_eq!(call(addr, &user, short, "getblockcount").0, 401);
     assert_eq!(call(addr, "__cookie__", password.expose(), "help").0, 401);
     assert!(!net.join(".cookie").exists(), "the RPC server is off");
 
