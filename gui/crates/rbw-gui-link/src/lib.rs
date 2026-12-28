@@ -188,11 +188,11 @@ mod tests {
         let Answer::Error(text) = link.run(&command) else {
             panic!("it went on");
         };
-        assert!(
-            text.starts_with("The connection broke")
-                || text.starts_with("The reply cannot be read"),
-            "{text}"
-        );
+        let whys = [
+            "Error: The connection broke",
+            "Error: The reply cannot be read",
+        ];
+        assert!(whys.iter().any(|why| text.starts_with(why)), "{text}");
         // The next line is another matter, and it is the first that the other node hears.
         let next = Command {
             line: "uptime".to_owned(),
