@@ -211,7 +211,8 @@ fn log_started(context: &mut StartContext<'_>, name: &str, child: &OwnChild) {
 
 /// What lets the graphical interface that has started the launcher call the RPC endpoint (`spec/01-transport.md`
 /// TR-029): one more listener, the last one, on loopback at a port that the kernel picks, and a password of its own.
-/// Core's own interface calls inside the node, whatever `-server`, `-rpcbind` and the credentials say, and so must ours.
+/// Core's own interface calls inside the node, whatever `-server`, `-rpcbind` and the credentials say, and so must
+/// ours.
 fn admit_gui(
     config: &mut EdgeConfig,
     listeners: &mut RpcListeners,

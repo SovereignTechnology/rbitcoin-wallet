@@ -720,11 +720,11 @@ impl ManagedNode {
         cat(&[b" Its log is ", bytes(&self.log_path), b"."])
     }
 
-    /// One look at the signals, at what the graphical interface asks for and at the node. SIGHUP is acted on here and nowhere else: the log is
-    /// reopened, and nothing is passed on (LA-006). A request to shut down is looked for before the
-    /// node's exit: from then on how the node ends is for [`Self::stop_node`] to judge (LA-069), so that a
-    /// signal sent to the launcher and the node at once, as a service manager stops a whole unit, does
-    /// not make the node's orderly exit an unexpected one.
+    /// One look at the signals, at what the graphical interface asks for and at the node. SIGHUP is acted on here and
+    /// nowhere else: the log is reopened, and nothing is passed on (LA-006). A request to shut down is looked for before
+    /// the node's exit: from then on how the node ends is for [`Self::stop_node`] to judge (LA-069), so that a signal sent
+    /// to the launcher and the node at once, as a service manager stops a whole unit, does not make the node's orderly exit
+    /// an unexpected one.
     fn tick(&mut self, context: &mut StartContext<'_>) -> Result<Tick, Vec<u8>> {
         if context.signals.take_reopen() {
             context.reopen_log();
@@ -1088,10 +1088,9 @@ impl ManagedNode {
 
     /// Step 7 of the module's sequence, one look: `Ok(true)` while the node runs and nothing asks for
     /// shutdown, `Ok(false)` once SIGTERM or SIGINT has arrived (LA-006), the graphical interface has asked for it or is
-    /// gone (LA-180), or a disk is full (LA-056), `Err` with
-    /// the error's text when the node has exited by itself (LA-068). Every ten seconds the node is asked
-    /// whether it is alive (LA-067); a change is logged, and nothing else is done about it: the launcher neither
-    /// restarts nor kills a node. Call this every [`Self::POLL`], and not again after `Ok(false)`.
+    /// gone (LA-180), or a disk is full (LA-056), `Err` with the error's text when the node has exited by itself (LA-068).
+    /// Every ten seconds the node is asked whether it is alive (LA-067); a change is logged, and nothing else is done about
+    /// it: the launcher neither restarts nor kills a node. Call this every [`Self::POLL`], and not again after `Ok(false)`.
     pub fn watch(&mut self, context: &mut StartContext<'_>) -> Result<bool, Vec<u8>> {
         match self.tick(context)? {
             Tick::Stop => return Ok(false),
