@@ -15,6 +15,10 @@ use super::{Fail, Outcome, Request, error};
 use crate::feebumper::transaction_can_be_bumped;
 use crate::wallet::Storage;
 
+/// How many bytes the payment requests of a wallet have together at most. All of them go into one answer, with two
+/// letters for each byte, and that can have 256 MiB.
+const MOST_REQUESTS: usize = if cfg!(test) { 2000 } else { 64 * 1024 * 1024 };
+
 fn invalid(text: &str) -> Fail {
     error(RpcErrorCode::InvalidParameter, text)
 }
@@ -85,6 +89,13 @@ pub(super) fn set_receive_request(request: &Request<'_>) -> Outcome {
             "The value is not a payment request with this address and id",
         ));
     }
+    let held = state.address_receive_requests_len(&address, id);
+    if held.saturating_add(value.len()) > MOST_REQUESTS {
+        return Err(error(
+            RpcErrorCode::WalletError,
+            "The wallet has too many payment requests: take some out first",
+        ));
+    }
     let mut batch = st.batch()?;
     let done = state.set_address_receive_request(st, &mut batch, &address, id, &value);
     Ok(Value::bool(done))
@@ -127,7 +138,8 @@ pub(super) fn get_tx_details(request: &Request<'_>) -> Outcome {
     let amounts = [
         ("credit", state.cached_tx_credit(st, tx, true)?),
         ("debit", state.cached_tx_debit(tx, true)?),
-        ("change", state.cached_tx_change(st, tx)?),
+        // As for the marks below, what counts is what is change now: a label makes an address none.
+        ("change", state.tx_change(st, tx.tx())?),
     ];
     for (name, amount) in amounts {
         put(&mut entry, name, value_from_amount(amount));

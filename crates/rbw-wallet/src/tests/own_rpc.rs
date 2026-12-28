@@ -129,6 +129,36 @@ fn receive_requests() {
     assert_eq!(list(), left);
 }
 
+/// All of them go into one answer, so there are never more than it can hold.
+#[test]
+fn receive_requests_stay_few_enough_to_be_listed() {
+    let fixture = Fixture::new();
+    let process = fixture.wallet();
+    let (address, _) = new_address(&process, "");
+    let long = |id: i64| {
+        let mut request = entry(id, &address);
+        request.message = vec![b'x'; 600];
+        set(&address, id, &hex_str(&request.encode()))
+    };
+    let add = |id| text(&process, "rbw_setreceiverequest", &long(id));
+    let count = || {
+        done(&process, "rbw_listreceiverequests", "[]")
+            .values()
+            .len()
+    };
+    assert_eq!((add(1), add(2)), ("true".into(), "true".into()));
+    assert_eq!(
+        refused(&process, "rbw_setreceiverequest", &long(3)),
+        "-4: The wallet has too many payment requests: take some out first"
+    );
+    assert_eq!(count(), 2);
+    // One that takes the place of another needs no more room than that had.
+    assert_eq!((add(2), count()), ("true".into(), 2));
+    let params = set(&address, 1, "");
+    assert_eq!(text(&process, "rbw_setreceiverequest", &params), "true");
+    assert_eq!((add(3), count()), ("true".into(), 2));
+}
+
 #[test]
 fn receive_requests_that_bitcoin_qt_could_not_read() {
     let fixture = Fixture::new();
@@ -221,7 +251,8 @@ fn details_of_a_transaction() {
     assert_eq!(js(&ripe, "blocks_to_maturity"), "0");
 
     // Ten coins to somebody else, the rest but a tenth to a change address.
-    let change = script_of(&process, &string(&process, "getrawchangeaddress", "[]"));
+    let rest = string(&process, "getrawchangeaddress", "[]");
+    let change = script_of(&process, &rest);
     let spending = tx(
         &[out(&coinbase, 0)],
         &[(10 * COIN, foreign(3)), (40 * COIN - COIN / 10, change)],
@@ -234,6 +265,12 @@ fn details_of_a_transaction() {
             r#"{{"credit":39.90000000,"debit":50.00000000,"change":39.90000000,"txin_is_mine":[true],"txout_is_mine":[false,true],"txout_is_change":[false,true],"txout_address_is_mine":[false,true],"inputs":[{{"amount":50.00000000,"address":"{address}","is_mine":true}}],"messages":[],"payment_requests":[],"confirmations":0,"blocks_to_maturity":0,"in_mempool":true,"is_trusted":true,"is_abandoned":false,"can_abandon":false,"can_bump":true}}"#
         )
     );
+
+    // An address with a label is none for change.
+    done(&process, "setlabel", &format!(r#"[{rest:?},"kept"]"#));
+    let labelled = details(&process, &spending.txid());
+    assert_eq!(js(&labelled, "change"), "0.00000000");
+    assert_eq!(js(&labelled, "txout_is_change"), "[false,false]");
 
     // Out of the mempool it can be given up, and then it is.
     fixture

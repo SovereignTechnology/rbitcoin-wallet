@@ -71,6 +71,7 @@ Attached mode (D2) is the same picture without the launcher and the health route
   datadir, no connect to the node socket).
 - **GU-102** Every feature whose backend is `rbw-extension` MUST have a written behaviour against real Core (§7),
   and the GUI MUST detect the extension by calling it once and treating "Method not found" (-32601) as "real Core".
+  That is no guess about our own endpoint: it MUST have all methods of §7 from its first release on.
   *Verified by:* `against-core: g0-g1-session`.
 - **GU-103** Methods the GUI adds MUST be in the `rbw_` namespace; state the GUI adds MUST be GUI-local. The GUI MUST
   NOT send a Core method a parameter Core does not define. *Verified by:* `probe: gui-rpc-trace` (every request of
@@ -648,7 +649,8 @@ documents may define `rbw_` methods for their own purposes, e.g. `04` CS status.
   opens a wallet and does not catch what it cannot read (`:189-204`). So the method MUST refuse, with -8, a value that
   is not such an entry to its last byte, or whose id or address is another than the call's, an id below 1, and an
   address that is not the wallet's; -5 is for what is no address. Erasing takes any id and is true when there was
-  nothing.
+  nothing. `rbw_listreceiverequests` gives all of them in one answer, so the method MUST refuse, with -4, one with which
+  they would have more than 64 MiB together: an answer can have 256 MiB, and has two letters for each byte.
   *Verified by:* `against-core: receive-requests-roundtrip` (requests made by our GUI on our stack appear in Bitcoin-Qt
   32.1 after the wallet file is copied to Core, and the reverse); the records, Core's load and use of the wallet and the
   reverse: `conformance/oracles/own_methods.py`.
