@@ -2,7 +2,7 @@
 //!
 //! Qt runs in the node's process and is told of a change. A client has to ask. It asks for what is on the screen, not
 //! faster than GU-501 allows, one question of a kind at a time and two calls in all: the node answers sixteen at once,
-//! and others need it too.
+//! and others need it too. A command of the console does not wait for them, and takes one of the two places.
 //!
 //! Nothing is asked here. [`Window::due`] says what to ask, the program asks it where it may wait, and gives the
 //! answer to [`Window::heard`].
@@ -158,8 +158,8 @@ pub enum Link {
 /// The header with the most work, when it is not the last block's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct BestHeader {
-    /// The height that was said when it was asked for.
-    height: i64,
+    /// The height that was said when it was asked for, `None` when it is to be asked for again.
+    height: Option<i64>,
     hash: Option<String>,
     time: Option<i64>,
 }
@@ -216,6 +216,8 @@ pub struct Window {
     /// When each question was asked last.
     asked: BTreeMap<Ask, i64>,
     waiting: BTreeSet<Ask>,
+    /// The questions whose last answer was none.
+    failed: BTreeSet<Ask>,
     /// The console's command runs.
     executing: bool,
 }
@@ -254,6 +256,7 @@ impl Window {
             problem: None,
             asked: BTreeMap::new(),
             waiting: BTreeSet::new(),
+            failed: BTreeSet::new(),
             executing: false,
         }
     }
@@ -268,6 +271,7 @@ impl Window {
             Ask::Action => (up && !self.actions.is_empty(), 0),
             Ask::Chain => (true, 2 * SECOND),
             Ask::Network => (up, 2 * SECOND),
+            Ask::Help | Ask::LogFile if self.failed.contains(&ask) => (up, 30 * SECOND),
             Ask::Help | Ask::LogFile => (up, ONCE),
             Ask::Peers => (on(Tab::Peers), SECOND),
             Ask::Bans => (on(Tab::Peers) && self.can("listbanned"), 10 * SECOND),
@@ -279,8 +283,10 @@ impl Window {
             Ask::Tips => (up && self.lacks_header(), 10 * SECOND),
             Ask::Header => {
                 let best = self.best_header.as_ref();
-                let lacks = best.is_some_and(|best| best.hash.is_some() && best.time.is_none());
-                (up && lacks, 2 * SECOND)
+                (
+                    up && best.is_some_and(|best| best.hash.is_some()),
+                    2 * SECOND,
+                )
             }
             Ask::Ready => (self.health_routes, 5 * SECOND),
             Ask::Progress => {
@@ -308,7 +314,8 @@ impl Window {
     fn lacks_header(&self) -> bool {
         self.info.chain.as_ref().is_some_and(|chain| {
             let best = self.best_header.as_ref();
-            chain.headers > chain.blocks && best.is_none_or(|best| best.height != chain.headers)
+            let known = best.and_then(|best| best.height);
+            chain.headers > chain.blocks && known != Some(chain.headers)
         })
     }
 
@@ -390,6 +397,11 @@ impl Window {
     /// An answer came.
     pub fn heard(&mut self, ask: Ask, reply: Reply, now: Now) {
         self.waiting.remove(&ask);
+        if matches!(reply, Reply::Call(Err(_))) {
+            self.failed.insert(ask);
+        } else {
+            self.failed.remove(&ask);
+        }
         match reply {
             Reply::Call(Ok(result)) => self.heard_result(ask, &result, now),
             Reply::Call(Err(failure)) => self.heard_failure(ask, failure),
@@ -435,7 +447,7 @@ impl Window {
                 let time = self.best_header.take().and_then(|best| best.time);
                 let chain = self.info.chain.as_ref();
                 self.best_header = chain.map(|chain| BestHeader {
-                    height: chain.headers,
+                    height: Some(chain.headers),
                     hash: rpc::best_header(result),
                     time,
                 });
@@ -482,8 +494,8 @@ impl Window {
             Ask::Action => self.problem = Some(why),
             Ask::Header => {
                 if let Some(best) = &mut self.best_header {
-                    // A reorganisation may have come in between.
-                    best.hash = None;
+                    // A reorganisation may have come in between, to a chain of the same height too.
+                    (best.hash, best.height) = (None, None);
                 }
             }
             // They are asked again.
@@ -499,7 +511,8 @@ impl Window {
         };
         match ask {
             Ask::Ready => {
-                self.ready = answer.and_then(|(status, body)| Ready::read(status, &body));
+                let known = self.ready.take();
+                self.ready = answer.and_then(|(status, body)| Ready::read(status, &body, known));
             }
             Ask::Progress => {
                 self.progress = body(answer).and_then(|body| Progress::read(&body));
@@ -898,6 +911,12 @@ mod tests {
         assert_eq!(window.next(), None);
         window.answered(&EN, LOCAL, Answer::Reply("null".to_owned()));
         assert_eq!(window.due(at(60_000)).len(), 1);
+        // It does not wait for the two questions that are on their way now.
+        assert_eq!(window.due(at(120_000)), []);
+        window.console.set_input("uptime".to_owned());
+        assert!(matches!(window.submit(&EN, LOCAL, None), Submit::Run(_)));
+        assert_eq!(window.due(at(180_000)), []);
+        window.answered(&EN, LOCAL, Answer::Reply("1".to_owned()));
         // The one that ends the program is none that runs.
         window.console.set_input("stop".to_owned());
         assert_eq!(window.submit(&EN, LOCAL, None), Submit::Stop);
@@ -1106,6 +1125,83 @@ mod tests {
         let bar = window.bar(&EN, at(24_000)).progress.expect("a bar");
         assert_eq!(bar.0, "Syncing Headers (15.3%)…");
         assert!(settle(&mut window, at(32_000), &node).contains(&Ask::Tips));
+    }
+
+    #[test]
+    fn a_best_header_that_is_gone_is_looked_for_again() {
+        let times = std::cell::Cell::new(None);
+        let node = |request: &Request| match request {
+            Request::Call(call) if call.method == "getblockchaininfo" => Reply::Call(Ok(json(
+                r#"{"chain":"main","blocks":9,"headers":100,"time":1690000000,"verificationprogress":0.1}"#,
+            ))),
+            Request::Call(call) if call.method == "getblockheader" => match times.get() {
+                Some(time) => Reply::Call(Ok(json(&format!(r#"{{"time":{time}}}"#)))),
+                None => error(-5, "Block not found"),
+            },
+            _ => core(request),
+        };
+        let mut window = window(false);
+        let asked = settle(&mut window, at(0), &node);
+        assert!(asked.contains(&Ask::Tips) && asked.contains(&Ask::Header));
+        // At the same height, and not every time.
+        times.set(Some(1_699_000_000));
+        assert!(!settle(&mut window, at(9_000), &node).contains(&Ask::Tips));
+        let asked = settle(&mut window, at(10_000), &node);
+        assert!(asked.contains(&Ask::Tips) && asked.contains(&Ask::Header));
+        let tip = window.tip().expect("a tip");
+        assert_eq!(tip.header_time, Some(1_699_000_000));
+        assert!(!settle(&mut window, at(30_000), &node).contains(&Ask::Tips));
+    }
+
+    #[test]
+    fn what_is_asked_once_is_asked_until_there_is_an_answer() {
+        let answers = std::cell::Cell::new(false);
+        let node = |request: &Request| match request {
+            Request::Call(call)
+                if ["help", "getrpcinfo"].contains(&call.method) && !answers.get() =>
+            {
+                Reply::Call(Err(Failure::Local("No reply came in time".to_owned())))
+            }
+            _ => core(request),
+        };
+        let mut window = window(false);
+        window.tab = Tab::Peers;
+        assert!(settle(&mut window, at(0), &node).contains(&Ask::Help));
+        let asked = settle(&mut window, at(29_000), &node);
+        assert!(!asked.contains(&Ask::Help) && !asked.contains(&Ask::Bans));
+        assert!(settle(&mut window, at(30_000), &node).contains(&Ask::Help));
+        answers.set(true);
+        let asked = settle(&mut window, at(60_000), &node);
+        assert!(asked.contains(&Ask::Help) && asked.contains(&Ask::LogFile));
+        assert!(asked.contains(&Ask::Bans) && window.can("listbanned"));
+        assert_eq!(window.log_file(), Some("/srv/node/debug.log"));
+        let asked = settle(&mut window, at(600_000), &node);
+        assert!(!asked.contains(&Ask::Help) && !asked.contains(&Ask::LogFile));
+    }
+
+    /// GU-509.
+    #[test]
+    fn a_busy_node_is_as_ready_as_it_was() {
+        let ready: std::cell::Cell<(u16, &[u8])> =
+            std::cell::Cell::new((503, b"not ready: tip 9 blocks behind headers\n"));
+        let node = |request: &Request| match request {
+            Request::Get("/readyz") => {
+                let (status, body) = ready.get();
+                Reply::Get(Some((status, body.to_vec())))
+            }
+            Request::Get(_) => Reply::Get(None),
+            _ => core(request),
+        };
+        let behind = Ready::No("tip 9 blocks behind headers".to_owned());
+        let mut window = window(true);
+        settle(&mut window, at(0), &node);
+        assert_eq!(window.ready, Some(behind.clone()));
+        ready.set((503, b"not ready: busy\n"));
+        assert!(settle(&mut window, at(5_000), &node).contains(&Ask::Ready));
+        assert_eq!(window.ready, Some(behind));
+        ready.set((404, b"not found"));
+        settle(&mut window, at(10_000), &node);
+        assert_eq!(window.ready, None);
     }
 
     #[test]

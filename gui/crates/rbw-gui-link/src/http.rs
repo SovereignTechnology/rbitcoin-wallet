@@ -65,8 +65,17 @@ pub fn exchange(
     limit: u64,
     until: Deadline,
 ) -> Result<ReceivedReply, Trouble> {
-    stream.set_write_timeout(until.left()?)?;
-    stream.write_all(request)?;
+    let mut rest = request;
+    while !rest.is_empty() {
+        // A time limit of the system's is one of each write, and a slow reader takes many.
+        stream.set_write_timeout(until.left()?)?;
+        let written = match stream.write(rest) {
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Ok(0) => return Err(io::Error::from(ErrorKind::WriteZero).into()),
+            written => written?,
+        };
+        rest = rest.get(written..).unwrap_or_default();
+    }
     let mut parser = ReplyParser::new(limit, false);
     let mut buffer = vec![0; RECV_BUFFER_SIZE];
     loop {
@@ -85,5 +94,40 @@ pub fn exchange(
         {
             return Ok(reply);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::TcpListener;
+    use std::thread;
+
+    use super::*;
+
+    #[test]
+    fn a_reader_that_is_slow_does_not_hold_a_request_for_longer_than_its_time() {
+        const LENGTH: usize = 64 << 20;
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let address = listener.local_addr().expect("its address");
+        let reader = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("a connection");
+            let mut buffer = vec![0; 1 << 16];
+            let mut length = 0;
+            for turn in 0.. {
+                match stream.read(&mut buffer) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => length += read,
+                }
+                if turn < 100 {
+                    thread::sleep(Duration::from_millis(10));
+                }
+            }
+            length
+        });
+        let until = Deadline::after(Some(Duration::from_millis(300)));
+        let stream = connect(address, until).expect("a connection");
+        let result = exchange(stream, &vec![b'x'; LENGTH], 1, until);
+        assert!(matches!(result, Err(Trouble::TimedOut)), "{result:?}");
+        assert!(reader.join().expect("the reader") < LENGTH);
     }
 }

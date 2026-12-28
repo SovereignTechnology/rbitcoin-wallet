@@ -88,7 +88,7 @@ mod tests {
     use crate::testing::{Folder, json, nobody, reply, serve};
 
     fn link(folder: &Folder, endpoint: SocketAddr, health: Option<SocketAddr>) -> Link {
-        folder.write(".cookie", "name:word");
+        folder.write(".cookie", &format!("name:{}", "w".repeat(9)));
         Link {
             tr: Tr::english(),
             endpoint: Endpoint::at(endpoint, Credential::Cookie(folder.path(".cookie")))
