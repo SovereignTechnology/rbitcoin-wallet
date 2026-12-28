@@ -659,7 +659,9 @@ fn a_file_removed_while_open_leaves_the_list_with_its_close() {
         .take()
         .expect("the close ran it");
     let (reused, opened, listed) = thread.join().expect("join");
-    assert_eq!((opened, listed), (Ok(()), false), "inode reused: {reused}");
+    assert_eq!(opened, Ok(()), "inode reused: {reused}");
+    // When the new file did not get the inode, a file of another test that runs now may have it and be open.
+    assert!(!(reused && listed), "still on the list");
 }
 
 /// The directory of a wallet may be a symbolic link, as in Core, and its file may not (WF-021).
