@@ -3,6 +3,7 @@
 
 use rbw_coreutil::hex_str;
 use rbw_json::Value;
+use rbw_keys::amount::money_range;
 use rbw_keys::destination::is_valid_destination;
 use rbw_keys::{Destination, Txid, extract_destination, key_io};
 use rbw_rpc_model::{RpcErrorCode, value_from_amount};
@@ -57,10 +58,12 @@ pub(super) fn list_receive_requests(request: &Request<'_>) -> Outcome {
 }
 
 /// Whether Bitcoin-Qt can read a request, and finds in it what it is stored under. It reads all of them when it opens
-/// the wallet, and one that it cannot read ends it (`core:src/qt/recentrequeststablemodel.cpp:189-204`).
+/// the wallet, and one that it cannot read ends it (`core:src/qt/recentrequeststablemodel.cpp:189-204`). What it writes
+/// for an amount is only sure for one that there can be (`core:src/qt/bitcoinunits.cpp:93`).
 fn is_request_for(st: &Storage, value: &[u8], address: &Destination, id: &str) -> bool {
     ReceiveRequest::decode(value).is_ok_and(|request| {
         (1..=LAST_ID).contains(&request.id)
+            && money_range(request.amount)
             && request.id.to_string() == id
             && key_io::decode_destination(&request.address, st.params)
                 .is_ok_and(|found| found == *address)

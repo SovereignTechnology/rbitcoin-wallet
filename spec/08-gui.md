@@ -648,13 +648,14 @@ documents may define `rbw_` methods for their own purposes, e.g. `04` CS status.
   largest stored id plus one (`core:src/qt/recentrequeststablemodel.cpp:173-186`). Bitcoin-Qt reads all of them when it
   opens a wallet and does not catch what it cannot read (`:189-204`). So the method MUST refuse, with -8, a value that
   is not such an entry to its last byte, or whose id or address is another than the call's, an id below 1 or above
-  2^53 - 1, and an address that is not the wallet's; -5 is for what is no address. Bitcoin-Qt counts on from the largest
-  id in 63 bits, so there are always numbers left for it. Our GUI gives a new request 2^53 - 1 as well when that is the
-  largest: a request is known by its address and its id together, and has an address of its own. Erasing takes any id
-  and is true when there was nothing. `rbw_listreceiverequests` gives all of them in one answer, so the method MUST
-  refuse, with -4, one with which they would have more than 64 MiB together: an answer can have 256 MiB, and has two
-  letters for each byte. Bitcoin-Qt has no such limit. In a wallet from there with more than 128 MiB of them they stay
-  as they are, but cannot be listed; that is more than half a million requests of the usual size.
+  2^53 - 1, an amount below 0 or above 21 million BTC, and an address that is not the wallet's; -5 is for what is no
+  address. Bitcoin-Qt counts on from the largest id in 63 bits, so there are always numbers left for it. Our GUI gives a
+  new request 2^53 - 1 as well when the largest is that or, after Bitcoin-Qt has counted on, a higher one: a request is
+  known by its address and its id together, and has an address of its own. Erasing takes any id and is true when there
+  was nothing. `rbw_listreceiverequests` gives all of them in one answer, so the method MUST refuse, with -4, one with
+  which they would have more than 64 MiB together: an answer can have 256 MiB, and has two letters for each byte.
+  Bitcoin-Qt has no such limit. In a wallet from there with more than 128 MiB of them they stay as they are, but cannot
+  be listed; that is more than half a million requests of the usual size.
   *Verified by:* `against-core: receive-requests-roundtrip` (requests made by our GUI on our stack appear in Bitcoin-Qt
   32.1 after the wallet file is copied to Core, and the reverse); the records, Core's load and use of the wallet and the
   reverse: `conformance/oracles/own_methods.py`.

@@ -2,6 +2,7 @@
 
 use rbw_coreutil::hex_str;
 use rbw_json::Value;
+use rbw_keys::amount::MAX_MONEY;
 use rbw_keys::{OutPoint, Script, Transaction, Txid};
 use rbw_rpc_model::own_methods;
 use rbw_walletdb::records::ReceiveRequest;
@@ -205,10 +206,23 @@ fn receive_requests_that_bitcoin_qt_could_not_read() {
     ] {
         assert_eq!(refused(&process, "rbw_setreceiverequest", &params), error);
     }
+    let of = |amount| {
+        let entry = ReceiveRequest {
+            amount,
+            ..entry(5, &one)
+        };
+        set(&one, 5, &hex_str(&entry.encode()))
+    };
+    for amount in [-1, i64::MIN, MAX_MONEY + 1, i64::MAX] {
+        let error = refused(&process, "rbw_setreceiverequest", &of(amount));
+        assert_eq!(error, unlike, "{amount}");
+    }
     assert_eq!(text(&process, "rbw_listreceiverequests", "[]"), "[]");
     let last = (1 << 53) - 1;
-    let params = set(&one, last, &request(last, &one));
-    assert_eq!(text(&process, "rbw_setreceiverequest", &params), "true");
+    let last = set(&one, last, &request(last, &one));
+    for params in [of(0), of(MAX_MONEY), last] {
+        assert_eq!(text(&process, "rbw_setreceiverequest", &params), "true");
+    }
 }
 
 #[test]
