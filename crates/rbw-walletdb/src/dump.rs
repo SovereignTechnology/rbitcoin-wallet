@@ -2,8 +2,8 @@
 //! `spec/05` section 9). A dump holds the private keys of a wallet that is not encrypted.
 //!
 //! Different from Core: the dump file is made for its owner alone; a dump file that is a wallet this process has open
-//! is not read (WF-177), and one that is not a regular file reads as empty, where Core reads a pipe; a commit that fails
-//! is an error.
+//! is not read (WF-177), and one that is not a regular file reads as empty, where Core reads a pipe; it is read whole,
+//! where Core reads line by line, so that one memory cannot hold is refused; a commit that fails is an error.
 
 use std::convert::Infallible;
 use std::fmt;
@@ -19,8 +19,9 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::dir::DatabaseOptions;
 use crate::files::{PlainError, read_plain};
+use crate::log::Log;
 use crate::path::path_text;
-use crate::rails::{Rails, make_database};
+use crate::rails::{Made, Rails, make_database};
 use crate::sqlite::{Batch, BatchError, Database, ScanError, Settings};
 
 /// `DUMP_MAGIC` (`core:src/wallet/dump.cpp:21`).
@@ -242,11 +243,18 @@ pub fn create_from_dump(
     }
     let contents = match read_plain(&path, |file, metadata| {
         let len = usize::try_from(metadata.len()).unwrap_or(0);
-        let mut contents = Zeroizing::new(Vec::with_capacity(len.saturating_add(1)));
+        let mut contents = Zeroizing::new(Vec::new());
+        contents.try_reserve_exact(len.saturating_add(1))?;
         file.read_to_end(&mut contents)?;
         Ok(contents)
     }) {
         Ok(contents) => contents,
+        Err(PlainError::Io(e)) if e.kind() == io::ErrorKind::OutOfMemory => {
+            return Err(error(format!(
+                "Dump file {} is too large to be read into memory.",
+                path_text(&path)
+            )));
+        }
         Err(PlainError::OpenHere) => {
             return Err(error(format!(
                 "Dump file {} is a wallet that is loaded.",
@@ -304,23 +312,30 @@ pub fn create_from_dump(
         require_create: true,
         ..DatabaseOptions::default()
     };
+    let log = settings.log.clone();
     let mut wallet =
         make_database(wallet_path, &options, rails, settings, None).map_err(|e| error(e.text))?;
     wallet.distrust();
-    let files = wallet.files();
+    let made = wallet.made();
     let mut result = fill(wallet.database(), &mut text, hasher);
     let closed = wallet.close().map_err(|e| error(e.text));
     if result.is_ok() {
         result = closed;
     }
     if result.is_err() {
-        for file in files {
-            let _ = fs::remove_file(file);
-        }
-        // Core's `remove` takes the directory too when it is empty.
-        let _ = fs::remove_dir(wallet_path);
+        take_away(&made, &log);
     }
     result
+}
+
+/// The wallet of an import that failed goes. When it has to stay, the log says so: it can hold the keys of the dump.
+fn take_away(made: &Made, log: &Log) {
+    if let Err(e) = made.remove() {
+        log.warning(format!(
+            "What a failed import made in {} cannot be removed: {e}",
+            path_text(made.dir())
+        ));
+    }
 }
 
 fn fill(database: &Database, text: &mut Text<'_>, mut hasher: HashWriter) -> Result<(), DumpError> {

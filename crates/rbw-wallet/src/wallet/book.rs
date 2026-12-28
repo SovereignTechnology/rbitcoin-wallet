@@ -235,6 +235,16 @@ impl State {
             .collect()
     }
 
+    /// How many bytes those have together, without the one with this address and id: a new one takes its place.
+    pub fn address_receive_requests_len(&self, address: &Destination, id: &str) -> usize {
+        let entries = self.address_book.values();
+        let requests = entries.flat_map(|entry| entry.receive_requests.values());
+        let entry = self.address_book.get(address);
+        let old = entry.and_then(|entry| entry.receive_requests.get(id.as_bytes()));
+        let all: usize = requests.map(Vec::len).sum();
+        all.saturating_sub(old.map_or(0, Vec::len))
+    }
+
     /// `SetAddressReceiveRequest` (`core:src/wallet/wallet.cpp:2943-2948`).
     pub fn set_address_receive_request(
         &mut self,

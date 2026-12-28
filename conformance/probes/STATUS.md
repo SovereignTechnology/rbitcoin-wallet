@@ -6,7 +6,7 @@ Every `probe:<name>` cited in `spec/`, and whether the probe run in `core-32.1/r
 our own programs a test of theirs, settles it.
 A requirement whose only verification is a probe marked *not run* is not yet verified.
 
-Cited: 164. Answered: 149. Partly: 7. Not run: 8.
+Cited: 164. Answered: 150. Partly: 7. Not run: 7.
 
 | Probe | Cited in | Status | Finding |
 |---|---|---|---|
@@ -145,7 +145,7 @@ Cited: 164. Answered: 149. Partly: 7. Not run: 8.
 | `psbt-v0-version-field` | 03a | answered | `createpsbt` writes no version field into a PSBT of version 0. One that carries the field with 0 is read, and `combinepsbt` writes it without. Version 1, a version above 2 and a field of another length are -22. |
 | `psbt-v2-default` | 03b | answered | createpsbt and walletcreatefundedpsbt emit PSBT version 2 by default; psbt_version 0 gives version 0. |
 | `qt-settings-shapes` | 07 | not run |  |
-| `rbw-methods` | 08 | not run |  |
+| `rbw-methods` | 01, 08 | answered | Core answers -32601 to each, which is how a client tells the two apart, and `help <name>` is `unknown command` there. Ours has them in no list, answers `help <name>`, takes the wallet from the path with -18 and -19 as Core does, asks for no passphrase, and has none of them with `-disablewallet`. |
 | `relock-timer` | 03a | answered | The last `walletpassphrase` counts: 2 s after 60 s locks after 2 s, 60 s after 2 s does not. A timeout of 0 locks at once, 200000000 stands for 100000000, a negative one is -8. No -17 occurs. A wrong passphrase on an unlocked wallet is -14 and leaves it unlocked. |
 | `reorg-event-order` | 04a | answered | In order: the transactions of the old blocks become inactive, the last block's first; then those of the new blocks are confirmed. The payment a new block conflicts with has no `AddToWallet` line of its own for that: it is at -3 confirmations afterwards. |
 | `rescan-survives-hangup` | 04a | answered | The scan runs to its end when the caller has gone, and `scanning` is false afterwards. |

@@ -1,7 +1,9 @@
 //! The filter and the rights, checked without applying them: what applies them is in `tests/wallet_policy.rs` and
 //! `tests/confine.rs`.
 
-use libc::{BPF_ABS, BPF_JEQ, BPF_JGE, BPF_JMP, BPF_K, BPF_LD, BPF_RET, BPF_W, sock_filter};
+use libc::{
+    BPF_ABS, BPF_JEQ, BPF_JGE, BPF_JMP, BPF_JSET, BPF_K, BPF_LD, BPF_RET, BPF_W, sock_filter,
+};
 
 use super::*;
 
@@ -35,6 +37,12 @@ fn verdict(program: &[sock_filter], data: Data) -> u32 {
             pc += 1 + if accumulator == statement.k { jt } else { jf };
         } else if code == BPF_JMP | BPF_JGE | BPF_K {
             pc += 1 + if accumulator >= statement.k { jt } else { jf };
+        } else if code == BPF_JMP | BPF_JSET | BPF_K {
+            pc += 1 + if accumulator & statement.k != 0 {
+                jt
+            } else {
+                jf
+            };
         } else if code == BPF_RET | BPF_K {
             return statement.k;
         } else {
@@ -80,7 +88,6 @@ fn every_denied_call_is_denied_and_others_pass() {
         libc::SYS_close,
         libc::SYS_futex,
         libc::SYS_clone,
-        libc::SYS_clone3,
         libc::SYS_mmap,
         libc::SYS_getrandom,
         libc::SYS_recvmsg,
@@ -92,6 +99,55 @@ fn every_denied_call_is_denied_and_others_pass() {
             verdict(&program, data(call, [0, 0])),
             libc::SECCOMP_RET_ALLOW,
             "{call}"
+        );
+    }
+}
+
+/// None of the four processes makes a namespace (`spec/06-security.md` §7): not with `clone`, whose flags the filter reads, and
+/// not with `clone3`, whose flags are behind a pointer that no filter follows. The C library makes a thread with `clone`
+/// when the kernel says that it has no `clone3`.
+#[test]
+fn a_clone_makes_threads_and_no_namespace() {
+    if AUDIT_ARCH.is_none() {
+        return;
+    }
+    // What glibc asks for when it makes a thread (`sysdeps/unix/sysv/linux/createthread.c`).
+    let thread = libc::CLONE_VM
+        | libc::CLONE_FS
+        | libc::CLONE_FILES
+        | libc::CLONE_SYSVSEM
+        | libc::CLONE_SIGHAND
+        | libc::CLONE_THREAD
+        | libc::CLONE_SETTLS
+        | libc::CLONE_PARENT_SETTID
+        | libc::CLONE_CHILD_CLEARTID;
+    let missing = libc::SECCOMP_RET_ERRNO | libc::ENOSYS.cast_unsigned();
+    for calls in [WALLET_DENIED, EDGE_DENIED, CHAIN_DENIED, UTIL_DENIED] {
+        let program = filter(calls, OWN).expect("a filter");
+        let clone = |flags: u64| verdict(&program, data(libc::SYS_clone, [flags, 0]));
+        for namespace in [
+            libc::CLONE_NEWNS,
+            libc::CLONE_NEWCGROUP,
+            libc::CLONE_NEWUTS,
+            libc::CLONE_NEWIPC,
+            libc::CLONE_NEWUSER,
+            libc::CLONE_NEWPID,
+            libc::CLONE_NEWNET,
+        ] {
+            for with in [0, libc::SIGCHLD, thread] {
+                let flags = u64::from((namespace | with).cast_unsigned());
+                assert_eq!(clone(flags), EPERM, "{flags:#x}");
+                // The kernel reads the low half alone.
+                assert_eq!(clone(flags | 1 << 63), EPERM, "{flags:#x}");
+            }
+        }
+        for flags in [thread, libc::SIGCHLD] {
+            let flags = u64::from(flags.cast_unsigned());
+            assert_eq!(clone(flags), libc::SECCOMP_RET_ALLOW, "{flags:#x}");
+        }
+        assert_eq!(
+            verdict(&program, data(libc::SYS_clone3, [0x7000_0000, 88])),
+            missing
         );
     }
 }

@@ -7,6 +7,7 @@ mod fund_rpc;
 mod hdkeys;
 mod mini_miner;
 mod node_rates;
+mod own_rpc;
 mod process;
 mod pruned;
 mod restore;
@@ -277,7 +278,7 @@ impl Fixture {
                 network: MessageStart::REGTEST,
                 client_name: "Bitcoin Core".to_owned(),
                 version: "test".to_owned(),
-                copies_dir: self.dir.path().join("rbw-wallet-copies"),
+                copies_dir: self.dir.path().join("rbw-wallet-copies/w"),
                 state_dir: self.dir.path().join("rbw-wallet-state"),
                 allow_network_fs: true,
                 force_journal: false,
@@ -301,6 +302,7 @@ impl Fixture {
         let mut config = self.config();
         config.wallet = name.as_bytes().to_vec();
         config.file.place = WalletPlace::Folder(self.dir.path().join(name));
+        config.file.copies_dir = self.dir.path().join("rbw-wallet-copies").join(name);
         config
     }
 
@@ -381,12 +383,18 @@ pub(crate) fn handed_file(path: &Path, write: bool) -> Handed {
     Handed::File(HandedFile::new(std::os::fd::OwnedFd::from(file)))
 }
 
-/// The result of a call that has to have one.
+/// The result of a call that has to have one. When it has none, the test names the line that made the call and not its
+/// arguments, which may hold a passphrase.
+#[track_caller]
 pub(crate) fn done(process: &Process, method: &str, params: &str) -> Value {
-    call(process, method, params).unwrap_or_else(|error| panic!("{method} {params}: {error}"))
+    match call(process, method, params) {
+        Ok(result) => result,
+        Err(error) => panic!("{method}: {error}"),
+    }
 }
 
 /// The text of a result.
+#[track_caller]
 pub(crate) fn text(process: &Process, method: &str, params: &str) -> String {
     json(&done(process, method, params))
 }
@@ -396,14 +404,16 @@ pub(crate) fn json(value: &Value) -> String {
 }
 
 /// A string a call gives.
+#[track_caller]
 pub(crate) fn string(process: &Process, method: &str, params: &str) -> String {
     done(process, method, params).get_str().unwrap().to_owned()
 }
 
 /// The error of a call that has to fail, `code: message`.
+#[track_caller]
 pub(crate) fn refused(process: &Process, method: &str, params: &str) -> String {
     match call(process, method, params) {
-        Ok(_) => panic!("{method} {params} has a result"),
+        Ok(_) => panic!("{method} has a result"),
         Err(error) => error.to_string(),
     }
 }

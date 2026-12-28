@@ -160,7 +160,7 @@ impl PlayedChain {
 
     fn ask(&self) -> Result<MutexGuard<'_, Inner>, ChainError> {
         if self.away.load(Ordering::Relaxed) {
-            return Err(ChainError("The node does not answer".to_owned()));
+            return Err(ChainError::Away("The node does not answer".to_owned()));
         }
         Ok(self.lock())
     }

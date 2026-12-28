@@ -13,7 +13,7 @@ it answers looks correct in a demo and fails every test that mines and then read
 | Need | Node surface | Source |
 |---|---|---|
 | Tip, headers | `getbestblockhash`, `getblockcount` (both "wait for the in-flight tip-accept job (not the rest of a catch-up burst)"), `getblockheader` (a stored header off the active chain returns `confirmations: -1`), `getblockhash` | `rbitcoin:docs/rpc.md:167-168` |
-| Block bodies | `getblock` verbosity 0-3; below `pruneheight` verbosity 0 and 2 answer `-1` `Block not available (pruned data)` | `rbitcoin:docs/rpc.md:168` |
+| Block bodies | `getblock` verbosity 0-3; at `pruneheight` and below verbosity 0 and 2 answer `-1` `Block not available (pruned data)` | `rbitcoin:docs/rpc.md:168` |
 | Tip wake-up | `waitfornewblock`, `waitforblock`, `waitforblockheight`; while waiting they hold neither a work-queue slot nor a disk permit | `rbitcoin:docs/rpc.md:64`, `:203` |
 | Historical filters | `getblockfilter` `basic`, only with `--block-filter-index`; a sealed height is served, an unsealed best-chain gap is refused with "still in the process of being indexed" | `rbitcoin:docs/rpc.md:63`, `:197` |
 | Index state | `getindexinfo` lists `basic block filter index` with `synced` and `best_block_height` when the flag is on; the scripthash index is not listed | `rbitcoin:docs/rpc.md:199` |
@@ -87,7 +87,8 @@ genesis block on, as far as somebody asked, of each block's hash and greatest ti
 raw headers, and a header is taken in only when its bytes name the table's last block as its parent, so each block in it
 has its true ancestors below it; the last 2016 are found by hash. A wallet process asks the way to the node's best block
 as that block's ancestors from its own last block on, and `rbw-chain` answers from the table: the wallets of a barrier
-cost the node one walk, and a block that several of them ask for at once is read once. What the table says of a block
+cost the node one walk, and a block that several of them ask for at once is read once. Blocks that are older than the
+wallet it passes over on the table's word, without reading them (CS-033). What the table says of a block
 is true of it after the block has left the active chain: its ancestors and its greatest time never change. Filters
 are not built yet, and neither are a cache of the mempool's transactions and a batch of the barriers of several
 wallets: each wallet asks the node for the best block and the mempool's list itself.
@@ -169,7 +170,8 @@ height is one more than the parent's is checked on every step.
 - **CS-021** Before a block is processed, its `previousblockhash` MUST equal the hash of the block processed just
   before it. On a mismatch the walk restarts from `getbestblockhash`. Heights are never trusted alone.
 - **CS-022** **Every block connected at the tip is fetched in full** (`getblock <hash> 0`) and every transaction in
-  it is examined. BIP158 filters MUST NOT be used to skip a tip block. Reason: a block can confirm a transaction
+  it is examined, but for blocks from before the wallet's birth (CS-033). BIP158 filters MUST NOT be used to skip a
+  tip block. Reason: a block can confirm a transaction
   that double-spends an input the wallet does not own of a transaction that pays the wallet. No wallet script
   appears in that block, so a filter test says "skip", and the wallet would never mark its incoming payment as
   conflicted. Core examines every transaction of every connected block for exactly this (`04a` block-connected
@@ -238,35 +240,64 @@ height is one more than the parent's is checked on every step.
   no floor. The wallet does not re-validate the difficulty adjustment schedule or the chain's work; the floor
   only refuses a header with a target easier than the chain's genesis, which costs nothing to make. Verified by:
   `rbw-chainlink` `a_header_easier_than_the_floor_is_refused` (`0x2100ffff` and `0x207fffff` against the mainnet
-  and signet floors, and a target with the sign bit).
+  and signet floors, and a target with the sign bit). Of blocks that are passed over it is the last one's header
+  (CS-033).
 - **CS-032** The walk of §4.2 is bounded: it stops with `Unsettled` ("a rescan is required") after
   `RECENT + BLOCKS_AT_ONCE` steps, and the tip height the node reports is not trusted to stretch it. A node that
   reports a height of 2 × 10⁹ cannot make the follower compute two billion headers. `Unsettled` is retried by the
   follower at a slower cadence (30 s), and is surfaced to the caller of `block_until_synced_to_current_chain`
-  as an error, not as a hang. The steps count from the wallet's height, not from the tip: when the tip is more
-  than `BLOCKS_AT_ONCE` above the wallet's block, the walk starts at the node's block at the wallet's height
-  and the blocks above are connected on the way up afterwards. Counted from the tip, a wallet
-  more than `RECENT` blocks behind whose last block left the chain stayed `Unsettled` for good (until
-  2026-12-20). A nearer tip is walked from, so that the step reaches it in Core's order (`04a` CC-205). Verified
-  by: `a_wallet_far_behind_on_a_block_that_left_the_chain`.
-- **CS-033** Blocks whose time is more than `2 * TIMESTAMP_WINDOW` below the wallet's birth are not examined. If
-  the wallet's birth predates the block, the block is never skipped for this reason. A skip is logged at debug
-  level with the height and hash; a wallet that is inside an initial sync logs one summary line when it begins
-  skipping and one when it is done, so a silent gap is visible in `debug.log`.
+  as an error with code `-4`, not as a hang (`04a` CC-307). The steps count from the wallet's height, not from
+  the tip: when the tip is more than `BLOCKS_AT_ONCE` above the wallet's block, the walk starts at the node's
+  block at the wallet's height and the blocks above are connected on the way up afterwards. Counted from the
+  tip, a wallet more than `RECENT` blocks behind whose last block left the chain stayed `Unsettled` for good
+  (until 2026-12-20). A nearer tip is walked from, so that the step reaches it in Core's order (`04a` CC-205).
+  Verified by: `a_wallet_far_behind_on_a_block_that_left_the_chain`.
+- **CS-033** Blocks from before the wallet's birth are not examined, as in Core
+  (`core:src/wallet/wallet.cpp:1582-1584`): those whose chain has only times earlier than `2 * TIMESTAMP_WINDOW`
+  before it. They are not read either. `rbw-chain` says the greatest time of each block on the way (CS-005), and the
+  wallet is told the last one of a run of them, up to 993 at a time. In a node's first download these are most blocks
+  or all of them, for every wallet. The birth is asked for again under the wallet's lock when it is told: if an older
+  key came in meanwhile, the blocks are read.
+  - The last six blocks up to the node's best one are read whatever their age, because what is in them can still be on
+    the mempool's list. The last six that one answer names are left for the next question, since the answer can end
+    shortly before the best block. While the node is in its initial download it takes no transactions, and nothing is
+    read, so that a run then has up to 999 blocks.
+  - The header of the block where the wallet comes to stand is asked for and its work checked (CS-028). The next block
+    that is read must name it as its parent (CS-021). Where `rbw-chain` names no ancestors, a pruned block is passed
+    over alone, and only when its header names the wallet's last block as its parent.
+  - The first skip is logged with height and hash, and the end of the skipping with the number of blocks, so that a
+    silent gap is visible in `debug.log`.
+
+  Verified by: `rbw-walletd` `follow` tests `blocks_from_before_the_birth_are_not_read`, `old_blocks_at_the_tip`,
+  `old_blocks_when_an_answer_ends_shortly_before_the_tip`, `a_birth_that_moves_back_meanwhile`,
+  `old_blocks_without_work`, `an_old_block_that_is_pruned_and_on_another_chain`; `rbw-wallet`
+  `blocks_that_nobody_read`.
 
 ### 4.3 Pruned nodes
 
-With `--prune-seqsigwit` the node keeps full bodies only for a recent window; `getblock` verbosity 0 fails below
-`pruneheight` (`rbitcoin:docs/rpc.md:168`).
+With `--prune-seqsigwit` the node keeps full bodies for its last 288 blocks alone; `getblock` verbosity 0 fails at
+`pruneheight` and below (`rbitcoin:docs/rpc.md:168`; `rbitcoin:crates/rbitcoin-query/src/lib.rs:1623-1663`). The
+number is the last height that was dropped, where Core's is the first that is left (`04a` CC-105).
 
-- **CS-030** If catching up needs a block below `pruneheight`, the wallet MUST fail exactly as Core does on a
-  pruned node: the same error text at load, the same RPC errors for `rescanblockchain` and `importdescriptors`
+- **CS-030** If opening a wallet or a rescan needs a block that was dropped, the wallet MUST fail exactly as Core does
+  on a pruned node: the same error text at load, the same RPC errors for `rescanblockchain` and `importdescriptors`
   with an old timestamp (`04a` startup-attach and rescan sections quote them). It MUST NOT substitute partial
   data from another interface: Core stores the full transaction, and the pruned node cannot supply it. The node's
   text for a pruned block that is not on the active chain is another (CS-003).
   Verified by: `differential` against a pruned Core; a lab with `--prune-seqsigwit`.
-- **CS-031** The documentation states the consequence plainly: on a pruned node the wallet must not stay offline
-  longer than the node's body window, and historical rescans are impossible.
+- **CS-031** The documentation states the consequences plainly. On a pruned node the wallet must not stay offline
+  longer than the node's body window, and historical rescans are impossible. **A wallet that is loaded can be overtaken
+  too.** Core hands every block to its wallets and waits for them (`core:src/validation.cpp:3323-3329`). This node does
+  not know of its clients: it connects blocks as fast as it can and drops what is 288 blocks deep. A wallet that has
+  to read blocks from the chain's past, because its birth lies there, can fall behind in the node's first download, and
+  the next block it needs is gone. A wallet that is younger than the blocks needs none of them (CS-033).
+  - A wallet that was overtaken stays at its last block. Every call that has to see the node's tip fails with code `-4`
+    and a text that names the block (`04a` CC-307); what needs no chain goes on: `backupwallet`, `listdescriptors`,
+    `unloadwallet`. Closed and opened again it is refused with Core's text (CS-030).
+  - Only a node that has all blocks helps. What the node would have to offer is `11` U33.
+
+  Verified by: `rbw-walletd` `a_wallet_that_pruning_overtook` (the follower's test and the engine's),
+  `an_old_block_that_is_pruned`, `a_reorganization_below_what_is_pruned`, `a_young_wallet_on_a_pruned_node`.
 
 ## 5. Rescans
 
