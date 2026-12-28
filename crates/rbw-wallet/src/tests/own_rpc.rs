@@ -193,10 +193,22 @@ fn receive_requests_that_bitcoin_qt_could_not_read() {
         // Bitcoin-Qt numbers them from 1, and leaves out one that has none.
         (set(&one, 0, &request(0, &one)), unlike.to_owned()),
         (set(&one, -1, &request(-1, &one)), unlike.to_owned()),
+        // There have to be numbers left for those that come after it.
+        (
+            set(&one, 1_i64 << 53, &request(1 << 53, &one)),
+            unlike.to_owned(),
+        ),
+        (
+            set(&one, i64::MAX, &request(i64::MAX, &one)),
+            unlike.to_owned(),
+        ),
     ] {
         assert_eq!(refused(&process, "rbw_setreceiverequest", &params), error);
     }
     assert_eq!(text(&process, "rbw_listreceiverequests", "[]"), "[]");
+    let last = (1 << 53) - 1;
+    let params = set(&one, last, &request(last, &one));
+    assert_eq!(text(&process, "rbw_setreceiverequest", &params), "true");
 }
 
 #[test]

@@ -1,5 +1,5 @@
-//! The methods that Core does not have (`spec/08-gui.md` section 7): what Bitcoin-Qt reads and writes through `interfaces::Wallet`
-//! and no RPC gives (`core:src/wallet/interfaces.cpp`).
+//! The methods that Core does not have (`spec/08-gui.md` section 7): what Bitcoin-Qt reads and writes through
+//! `interfaces::Wallet` and no RPC gives (`core:src/wallet/interfaces.cpp`).
 
 use rbw_coreutil::hex_str;
 use rbw_json::Value;
@@ -18,6 +18,10 @@ use crate::wallet::Storage;
 /// How many bytes the payment requests of a wallet have together at most. All of them go into one answer, with two
 /// letters for each byte, and that can have 256 MiB.
 const MOST_REQUESTS: usize = if cfg!(test) { 2000 } else { 64 * 1024 * 1024 };
+
+/// The highest number that a payment request can have. Whoever makes the next one counts on from the highest that is
+/// there, Bitcoin-Qt in 63 bits (`core:src/qt/recentrequeststablemodel.cpp:173-186`), and must not come to an end.
+const LAST_ID: i64 = (1 << 53) - 1;
 
 fn invalid(text: &str) -> Fail {
     error(RpcErrorCode::InvalidParameter, text)
@@ -52,11 +56,11 @@ pub(super) fn list_receive_requests(request: &Request<'_>) -> Outcome {
     ))
 }
 
-/// Whether Bitcoin-Qt can read a request, and finds in it what it is stored under. It reads all of them when it opens the wallet, and one
-/// that it cannot read ends it (`core:src/qt/recentrequeststablemodel.cpp:189-204`).
+/// Whether Bitcoin-Qt can read a request, and finds in it what it is stored under. It reads all of them when it opens
+/// the wallet, and one that it cannot read ends it (`core:src/qt/recentrequeststablemodel.cpp:189-204`).
 fn is_request_for(st: &Storage, value: &[u8], address: &Destination, id: &str) -> bool {
     ReceiveRequest::decode(value).is_ok_and(|request| {
-        request.id > 0
+        (1..=LAST_ID).contains(&request.id)
             && request.id.to_string() == id
             && key_io::decode_destination(&request.address, st.params)
                 .is_ok_and(|found| found == *address)
@@ -123,8 +127,8 @@ pub(super) fn delete_address_book_entry(request: &Request<'_>) -> Outcome {
     Ok(Value::NULL)
 }
 
-/// `rbw_gettxdetails`: `MakeWalletTx` and `MakeWalletTxStatus` (`core:src/wallet/interfaces.cpp:56-105`) without what `gettransaction`
-/// has, `transactionCanBeAbandoned` and `transactionCanBeBumped` (`:274-282`).
+/// `rbw_gettxdetails`: `MakeWalletTx` and `MakeWalletTxStatus` (`core:src/wallet/interfaces.cpp:56-105`) without what
+/// `gettransaction` has, `transactionCanBeAbandoned` and `transactionCanBeBumped` (`:274-282`).
 pub(super) fn get_tx_details(request: &Request<'_>) -> Outcome {
     let wallet = request.wallet()?;
     wallet.block_until_synced_to_current_chain()?;
@@ -225,8 +229,8 @@ pub(super) fn get_tx_details(request: &Request<'_>) -> Outcome {
     Ok(entry)
 }
 
-/// `rbw_settxmessages`: the messages that Bitcoin-Qt hands to `commitTransaction` (`core:src/wallet/interfaces.cpp:269-273`), for a
-/// transaction that `send` has committed.
+/// `rbw_settxmessages`: the messages that Bitcoin-Qt hands to `commitTransaction`
+/// (`core:src/wallet/interfaces.cpp:269-273`), for a transaction that `send` has committed.
 pub(super) fn set_tx_messages(request: &Request<'_>) -> Outcome {
     let wallet = request.wallet()?;
     let mut guard = wallet.lock();
