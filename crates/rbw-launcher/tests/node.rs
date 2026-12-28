@@ -26,8 +26,8 @@ use std::time::{Duration, Instant};
 
 use rbw_http::{ReplyParser, ReplyProgress};
 use rbw_testkit::{
-    NodeScript, PINNED_NODE_VERSION, STARTED_FILE_NAME, STOP_FILE_NAME, STOPPED_FILE_NAME, TempDir,
-    fake_node_binary, install_fake_node,
+    Answer, NodeScript, PINNED_NODE_VERSION, STARTED_FILE_NAME, STOP_FILE_NAME, STOPPED_FILE_NAME,
+    TempDir, fake_node_binary, install_fake_node,
 };
 use rustix::process::{Pid, Signal, getpgid, kill_process, kill_process_group};
 
@@ -1970,6 +1970,11 @@ fn every_mapping_reaches_the_node_under_a_key_it_knows() {
     fs::write(net.join("ip_asn.dat"), [0, 0, 0]).unwrap();
     let blocks = sandbox.tmp.join("blocks");
     fs::create_dir(&blocks).unwrap();
+    // The node is given the time of -mocktime when it starts to serve, which may be before the test ends (LA-057).
+    NodeScript::default()
+        .on("setmocktime", Answer::result("null"))
+        .write_to(&sandbox.node_dir())
+        .unwrap();
     let (p2p, tor, white, peer) = (free_port(), free_port(), free_port(), free_port());
     // A Tor that asks for no sign-in, which the launcher asks before it starts the node (LA-053).
     let (control, asked) = answering(
