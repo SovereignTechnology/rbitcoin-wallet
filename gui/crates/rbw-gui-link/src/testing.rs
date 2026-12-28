@@ -62,16 +62,31 @@ pub fn serve(answers: Vec<Vec<u8>>) -> (SocketAddr, JoinHandle<Vec<String>>) {
 /// The same at a host of its own, for a test that goes on when the server has ended: at the shared one the server of
 /// another test may get the port then.
 pub fn serve_at(host: &str, answers: Vec<Vec<u8>>) -> (SocketAddr, JoinHandle<Vec<String>>) {
+    let each = answers.into_iter().map(|answer| vec![answer]);
+    serve_connections(host, each.collect())
+}
+
+/// A server that gives these answers on its first connection, those on its second one, and so on.
+pub fn serve_each(connections: Vec<Vec<Vec<u8>>>) -> (SocketAddr, JoinHandle<Vec<String>>) {
+    serve_connections("127.0.0.1", connections)
+}
+
+fn serve_connections(
+    host: &str,
+    connections: Vec<Vec<Vec<u8>>>,
+) -> (SocketAddr, JoinHandle<Vec<String>>) {
     let listener = TcpListener::bind((host, 0)).expect("a port");
     let address = listener.local_addr().expect("its address");
     let thread = thread::spawn(move || {
-        let answered = answers.iter().map(|answer| {
+        let mut requests = Vec::new();
+        for answers in connections {
             let (mut stream, _) = listener.accept().expect("a connection");
-            let request = read(&mut stream);
-            stream.write_all(answer).expect("the answer");
-            request
-        });
-        answered.collect()
+            for answer in answers {
+                requests.push(read(&mut stream));
+                stream.write_all(&answer).expect("the answer");
+            }
+        }
+        requests
     });
     (address, thread)
 }

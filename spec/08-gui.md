@@ -513,8 +513,10 @@ rbitcoin's `getpeerinfo` (`rbitcoin:crates/rbitcoin-rpc/src/methods/net.rs:75-14
   with every window open), unit tests of `rbw-gui-core`.
 - **GU-502** The console MUST implement Qt's parser: nested calls in parentheses, comma or space separated arguments,
   quotes and escapes, `[key]` and `[index]` result queries, "Parse error: unbalanced ' or \"", errors as
-  "message (code N)", `help-console` (`core:src/qt/rpcconsole.cpp:122-436`). *Verified by:*
-  `simulator: console-parser` (Core's `src/qt/test/rpcnestedtests.cpp` cases ported).
+  "message (code N)", `help-console` (`core:src/qt/rpcconsole.cpp:122-436`). All calls of one line MUST go over one
+  connection, and the line ends with it: at the same address there may be another node by then, and an address that the
+  first one gave is no address for a payment of the second. In Bitcoin-Qt the node is the program itself. *Verified by:*
+  `simulator: console-parser` (Core's `src/qt/test/rpcnestedtests.cpp` cases ported), unit tests of `rbw-gui-link`.
 - **GU-503** The console MUST apply the history filter of Core (`createwallet`, `createwalletdescriptor`,
   `migratewallet`, `signmessagewithprivkey`, `signrawtransactionwithkey`, `walletpassphrase`,
   `walletpassphrasechange`, `encryptwallet`; `core:src/qt/rpcconsole.cpp:75-83`) plus `importdescriptors` and
