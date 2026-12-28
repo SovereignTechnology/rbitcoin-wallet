@@ -217,6 +217,15 @@ if [[ "${gate}" == oracles ]]; then
     rm -rf "${product}" && mkdir -p "${product}"
     for b in rbw-launcher rbw-edge rbw-util rbw-chain rbw-walletd; do cp "${work}/target/release/${b}" "${product}/${b}"; done
     cp "${work}/node/rbitcoin-node" "${product}/rbitcoin-node"
+    # The GUI, which gui.py uses as its user (spec/09 CF-100): a test of its crate, in a workspace of its own.
+    if [[ " $* " == *" gui.py "* ]]; then
+        RBW_GUI_TESTS="$(cd "${root}" && CARGO_TARGET_DIR="${work}/gui-target" cargo test --locked \
+            --manifest-path gui/Cargo.toml -p rbw-gui --lib --no-run --message-format=json | python3 -c '
+import json, sys
+built = [json.loads(line) for line in sys.stdin]
+print(*[one["executable"] for one in built if one.get("executable")])')"
+        export RBW_GUI_TESTS
+    fi
     RBW_PRODUCT_BIN="${product}" python3 "${here}/run_oracle.py" --tree-dir "${work}/tree-v32_1" --bindir "${bin}" \
         --core-release "${work}/core-release" --client-name "${name}" \
         --client-name-file "${bin}/rbw-conformance-client-name" --no-wallet-file "${bin}/rbw-conformance-no-wallet" \

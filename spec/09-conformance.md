@@ -434,7 +434,9 @@ edge-to-wallet protocol, BIP158 filter matching, the `bitcoin:` URI parser.
 - Update functions are pure and unit-tested.
 - Simulator runs drive the GUI against a regtest stack.
 - **CF-100** The same GUI build is run against real Bitcoin Core 32.1. Every feature whose `backend` in
-  `08-gui-parity.toml` is `rpc` must work there. This is what keeps the GUI honest about using only Core's RPC.
+  `08-gui-parity.toml` is `rpc` must work there. This is what keeps the GUI honest about using only Core's RPC. It is
+  `conformance/oracles/gui.py`: a user that clicks and types in the GUI beside our node and beside Core's release, reads
+  every text of its window, and holds that against what the same node says to `bitcoin-cli`.
 - Rendering, input methods and screen-reader behaviour are manual checks with a written script.
 
 ## 14. What a wrong implementation could still get past

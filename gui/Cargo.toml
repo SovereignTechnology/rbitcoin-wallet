@@ -37,12 +37,13 @@ iced = { version = "0.14.0", default-features = false, features = [
 iced_test = "0.14.0"
 iced_tiny_skia = { version = "0.14.1", default-features = false }
 tiny-skia = { version = "0.11.4", default-features = false }
-# The time a thread ran, for the measurements: what else the machine does is not in it.
-rustix = { version = "1.1.7", default-features = false, features = ["std", "time"] }
+# Nobody may look into the program's memory, for a password is in it (spec/08-gui.md GU-908); and the time a thread ran,
+# for the measurements: what else the machine does is not in it.
+rustix = { version = "1.1.7", default-features = false, features = ["process", "std", "time"] }
 # Where a letter with its accents ends: a text that is cut to fit is not cut in the middle of one.
 unicode-segmentation = { version = "1.14.0", default-features = false }
 # The time of day where the user is: the machine's own time zone files are read, none come with the program.
-jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system"] }
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 
 # The lints of the daemon workspace; a workspace cannot inherit another's.
 [workspace.lints.rust]
@@ -62,6 +63,10 @@ print_stderr = "deny"
 
 [profile.dev]
 debug = "line-tables-only"
+
+# The tests paint hundreds of windows, and without this the painter alone takes most of an hour for them.
+[profile.dev.package."*"]
+opt-level = 2
 
 [profile.test]
 debug = "line-tables-only"

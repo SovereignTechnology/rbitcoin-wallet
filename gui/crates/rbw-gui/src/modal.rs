@@ -4,6 +4,7 @@
 
 use std::any::Any;
 
+use iced::advanced::widget::operation::scrollable::{AbsoluteOffset, Scrollable};
 use iced::advanced::widget::operation::{Focusable, Operation};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer, widget};
 use iced::keyboard::key::Named;
@@ -23,6 +24,7 @@ pub struct Modal<'a, Message> {
     layers: Vec<Element<'a, Message>>,
     escape: Option<Message>,
     enter: Option<Message>,
+    start: usize,
     steps: bool,
 }
 
@@ -37,8 +39,16 @@ impl<'a, Message> Modal<'a, Message> {
             layers: [content.into()].into_iter().chain(dialog).collect(),
             escape: None,
             enter: None,
+            start: 0,
             steps: false,
         }
+    }
+
+    /// Which of the dialog's widgets has the keyboard at first, instead of the first one.
+    #[must_use]
+    pub fn starts_at(mut self, widget: usize) -> Modal<'a, Message> {
+        self.start = widget;
+        self
     }
 
     /// It is all of a window: the Tab key goes from one of its widgets to the next.
@@ -125,6 +135,84 @@ impl Operation for Give {
         if !self.is_shown {
             Keyboard::hide(state);
         }
+    }
+}
+
+/// How much of what is around a widget comes into view with it (`QScrollArea::ensureWidgetVisible`).
+const AROUND: f32 = 50.0;
+
+/// Finds out how far something has to be scrolled until the widget that has the keyboard can be seen.
+#[derive(Default)]
+struct Hidden {
+    /// How many parts that scroll there were.
+    all: usize,
+    /// The last one, until its content comes.
+    next: Option<(usize, Rectangle, Vector)>,
+    /// The one that the widgets lie in: which, where it is, and how far it is scrolled.
+    around: Option<(usize, Rectangle, Vector)>,
+    /// Which one has to be scrolled, and how far.
+    by: Option<(usize, f32)>,
+}
+
+impl Operation for Hidden {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        let outside = self.around;
+        self.around = self.next.take().or(outside);
+        operate(self);
+        self.around = outside;
+    }
+
+    fn scrollable(
+        &mut self,
+        _: Option<&widget::Id>,
+        bounds: Rectangle,
+        _: Rectangle,
+        translation: Vector,
+        _: &mut dyn Scrollable,
+    ) {
+        self.next = Some((self.all, bounds, translation));
+        self.all += 1;
+    }
+
+    fn focusable(&mut self, _: Option<&widget::Id>, at: Rectangle, state: &mut dyn Focusable) {
+        let Some((which, view, scrolled)) = self.around.filter(|_| state.is_focused()) else {
+            return;
+        };
+        let above = at.y - scrolled.y - view.y;
+        let below = above + at.height - view.height;
+        if above < 0.0 {
+            self.by = Some((which, above - AROUND));
+        } else if below > 0.0 {
+            // The beginning of what is higher than the view can be seen in any case.
+            self.by = Some((which, (below + AROUND).min(above)));
+        }
+    }
+}
+
+/// Scrolls one of the parts that scroll.
+struct Scroll {
+    at: usize,
+    which: usize,
+    by: f32,
+}
+
+impl Operation for Scroll {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+
+    fn scrollable(
+        &mut self,
+        _: Option<&widget::Id>,
+        bounds: Rectangle,
+        content: Rectangle,
+        _: Vector,
+        state: &mut dyn Scrollable,
+    ) {
+        if self.at == self.which {
+            state.scroll_by(AbsoluteOffset { x: 0.0, y: self.by }, bounds, content);
+        }
+        self.at += 1;
     }
 }
 
@@ -217,7 +305,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Modal<'_, Message> {
         state.is_open = is_open;
         if opens {
             let mut give = Give {
-                to: 0,
+                to: self.start,
                 at: 0,
                 is_shown: false,
             };
@@ -281,6 +369,13 @@ impl<Message> Widget<Message, Theme, Renderer> for Modal<'_, Message> {
                     is_shown: true,
                 };
                 self.operate(tree, layout, renderer, &mut give);
+                // Nobody is to press something that they do not see.
+                let mut hidden = Hidden::default();
+                self.operate(tree, layout, renderer, &mut hidden);
+                if let Some((which, by)) = hidden.by {
+                    let mut scroll = Scroll { at: 0, which, by };
+                    self.operate(tree, layout, renderer, &mut scroll);
+                }
                 shell.capture_event();
                 shell.request_redraw();
                 None
@@ -368,7 +463,7 @@ impl<'a, Message: 'a> From<Modal<'a, Message>> for Element<'a, Message> {
 
 #[cfg(test)]
 mod tests {
-    use iced::widget::column;
+    use iced::widget::{column, scrollable};
 
     use super::*;
     use crate::button::Button;
@@ -415,6 +510,54 @@ mod tests {
     fn pressed(screen: &mut Screen<Program, Say>) -> Option<Say> {
         screen.key(Named::Space);
         screen.state.said.pop()
+    }
+
+    /// What has the keyboard comes into view, and what is in view stays where it is.
+    #[test]
+    fn the_tab_key_brings_a_hidden_widget_into_view() {
+        fn view(_: &Vec<u8>) -> Element<'_, u8> {
+            let row = |at| Button::new("a row").on_press(at).into();
+            let rows = scrollable(iced::widget::column((0..40).map(row)));
+            let content = column![
+                Button::new("above").on_press(100),
+                rows.height(100),
+                Button::new("below").on_press(101),
+            ];
+            Modal::new(content, None).window().into()
+        }
+        let update = |said: &mut Vec<u8>, say| said.push(say);
+        let mut screen = Screen::new(Size::new(300.0, 200.0), Vec::new(), view, update);
+        let top = screen.find("above").expect("a button").height;
+        // The row that a click in the middle of the view comes to.
+        let seen = |screen: &mut Screen<Vec<u8>, u8>| {
+            screen.click(Point::new(20.0, top + 60.0));
+            screen.state.pop().expect("a row")
+        };
+        let at_first = seen(&mut screen);
+        let mut screen = Screen::new(Size::new(300.0, 200.0), Vec::new(), view, update);
+        for _ in 0..3 {
+            screen.key(Named::Tab);
+        }
+        screen.key(Named::Space);
+        assert_eq!(screen.state.pop(), Some(1));
+        assert_eq!(seen(&mut screen), at_first);
+        for _ in at_first..30 {
+            screen.key(Named::Tab);
+        }
+        screen.key(Named::Space);
+        assert_eq!(screen.state.pop(), Some(30));
+        let there = seen(&mut screen);
+        assert!((28..=32).contains(&there), "{there}");
+        // Beyond the last one nothing has to be scrolled, and from there it goes on at the top.
+        for _ in there..39 {
+            screen.key(Named::Tab);
+        }
+        for expected in [101, 100, 0] {
+            screen.key(Named::Tab);
+            screen.key(Named::Space);
+            assert_eq!(screen.state.pop(), Some(expected));
+        }
+        assert_eq!(seen(&mut screen), at_first);
     }
 
     #[test]

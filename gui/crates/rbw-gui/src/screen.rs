@@ -7,11 +7,13 @@ use std::time::{Duration, Instant};
 
 use iced::advanced::graphics::{Viewport, damage};
 use iced::advanced::renderer::{Headless, Style};
-use iced::advanced::widget::operation::{Focusable, Operation};
+use iced::advanced::widget::operation::{Focusable, Operation, Scrollable};
 use iced::advanced::{Clipboard, InputMethod, clipboard, mouse, widget};
 use iced::event::Status;
 use iced::keyboard::key::Named;
-use iced::{Color, Element, Event, Font, Pixels, Point, Rectangle, Size, Theme, keyboard, window};
+use iced::{
+    Color, Element, Event, Font, Pixels, Point, Rectangle, Size, Theme, Vector, keyboard, window,
+};
 use iced_test::runtime::user_interface::{Cache, UserInterface};
 use iced_tiny_skia::Layer;
 use tiny_skia::{Mask, Pixmap};
@@ -129,6 +131,14 @@ fn content<'a, State, Message: 'a>(
 }
 
 impl<State, Message> Screen<State, Message> {
+    /// This is the program's own window.
+    pub(crate) fn of_the_program(self) -> Self {
+        Screen {
+            is_program: true,
+            ..self
+        }
+    }
+
     /// Opens a window.
     pub(crate) fn new(
         size: Size,
@@ -366,9 +376,37 @@ impl<State, Message> Screen<State, Message> {
 
     /// Everything written in the window, and where.
     pub(crate) fn texts(&mut self) -> Vec<(String, Rectangle)> {
+        let texts = self.read().into_iter();
+        texts.map(|(text, at, _)| (text, at)).collect()
+    }
+
+    fn read(&mut self) -> Vec<Written> {
         let mut read = Read::default();
         self.ask(&mut read);
         read.texts
+    }
+
+    /// Where the middle of this text is, after the wheel has brought it into view if need be: the first text that is
+    /// this one, or the last, which is above all others.
+    pub(crate) fn reach(&mut self, text: &str, is_last: bool) -> Option<Point> {
+        /// More than any part that scrolls needs.
+        const TURNS: usize = 200;
+        for _ in 0..TURNS {
+            let texts = self.read().into_iter();
+            let mut places = texts.filter(|(written, ..)| written == text);
+            let place = match is_last {
+                true => places.next_back(),
+                false => places.next(),
+            };
+            let (_, at, view) = place?;
+            let at = at.center();
+            let Some(view) = view.filter(|view| !view.contains(at)) else {
+                return Some(at);
+            };
+            self.point(view.center());
+            self.wheel(if at.y < view.y { -1.0 } else { 1.0 });
+        }
+        None
     }
 
     /// Where this is written, if it is.
@@ -378,29 +416,78 @@ impl<State, Message> Screen<State, Message> {
         found.map(|(_, at)| at)
     }
 
+    /// Whether this is written there, on one line or on several, one after the other.
+    pub(crate) fn says(&mut self, text: &str) -> bool {
+        let bare = |text: &str| text.split_whitespace().collect::<String>();
+        let wanted = bare(text);
+        let texts = self.texts().into_iter();
+        let texts: Vec<_> = texts.map(|(text, _)| bare(&text)).collect();
+        (0..texts.len()).any(|first| {
+            let mut rest = wanted.as_str();
+            for text in &texts[first..] {
+                match rest.strip_prefix(text.as_str()) {
+                    Some("") => return true,
+                    Some(more) => rest = more,
+                    None => return false,
+                }
+            }
+            false
+        })
+    }
+
     /// A click on this text.
     pub(crate) fn click_on(&mut self, text: &str) {
-        let at = self.find(text).unwrap_or_else(|| {
+        let at = self.reach(text, false).unwrap_or_else(|| {
             let texts = self.texts().into_iter().map(|(text, _)| text);
             panic!("no {text:?} in {:?}", texts.collect::<Vec<_>>())
         });
-        self.click(at.center());
+        self.click(at);
     }
 }
+
+/// A text, where it is, and what can be seen of the part that it scrolls with.
+type Written = (String, Rectangle, Option<Rectangle>);
 
 /// Reads what is written.
 #[derive(Default)]
 struct Read {
-    texts: Vec<(String, Rectangle)>,
+    texts: Vec<Written>,
+    /// The part that scrolls and what comes next lies in, and how far that is scrolled.
+    around: Option<(Rectangle, Vector)>,
+    /// The last one, until its content comes.
+    next: Option<(Rectangle, Vector)>,
+}
+
+impl Read {
+    fn scrolled(&self) -> Vector {
+        self.around.map_or(Vector::ZERO, |(_, scrolled)| scrolled)
+    }
 }
 
 impl Operation for Read {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        let outside = self.around;
+        self.around = self.next.take().or(outside);
         operate(self);
+        self.around = outside;
+    }
+
+    fn scrollable(
+        &mut self,
+        _id: Option<&widget::Id>,
+        bounds: Rectangle,
+        _content: Rectangle,
+        translation: Vector,
+        _state: &mut dyn Scrollable,
+    ) {
+        let scrolled = self.scrolled();
+        self.next = Some((bounds - scrolled, scrolled + translation));
     }
 
     fn text(&mut self, _id: Option<&widget::Id>, bounds: Rectangle, text: &str) {
-        self.texts.push((text.to_owned(), bounds));
+        let view = self.around.map(|(view, _)| view);
+        self.texts
+            .push((text.to_owned(), bounds - self.scrolled(), view));
     }
 }
 

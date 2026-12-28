@@ -16,11 +16,11 @@ jiff.workspace = true
 rbw-args.workspace = true
 rbw-gui-core.workspace = true
 rbw-gui-link.workspace = true
+rbw-json.workspace = true
+rustix.workspace = true
 unicode-segmentation.workspace = true
 
 [dev-dependencies]
 iced_test.workspace = true
 iced_tiny_skia.workspace = true
-rbw-json.workspace = true
-rustix.workspace = true
 tiny-skia.workspace = true
