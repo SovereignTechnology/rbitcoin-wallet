@@ -1,6 +1,9 @@
 use std::cell::Cell;
+use std::hash::{BuildHasher, RandomState};
 use std::os::unix::fs::symlink;
 use std::os::unix::net::UnixListener;
+
+use rbw_keys::SecretBytes;
 
 use super::*;
 use crate::flags::WalletFlags;
@@ -181,6 +184,90 @@ fn our_own_wallet() {
     assert!(wallet.lines.take().is_empty());
 }
 
+/// Another one each time.
+fn master_key() -> MasterKey {
+    let salt = RandomState::new().hash_one(std::process::id());
+    MasterKey {
+        crypted_key: SecretBytes::new(vec![1; 48]),
+        salt: salt.to_le_bytes().to_vec(),
+        derivation_method: 0,
+        derive_iterations: 25_000,
+        other_derivation_parameters: Vec::new(),
+    }
+}
+
+/// A process that dies when the wallet has its new master key leaves the copies of before to the next one. When it died earlier,
+/// they are still of use.
+#[test]
+fn an_interrupted_deletion_is_finished() {
+    for is_encrypted in [true, false] {
+        let wallet = Wallet::new();
+        wallet.foreign(UNKNOWN_RECORD);
+        let open = wallet.audited().expect("open");
+        let old = open.copy().expect("a copy").to_path_buf();
+        let key = master_key();
+        open.copies_go_with(&key).expect("write");
+        assert!(wallet.state().copies.is_some() && wallet.state().open.is_some());
+        wallet.write(&open);
+        drop(open);
+        assert_eq!(wallet.copies(), [old.as_path()]);
+
+        let open = wallet.audited().expect("open");
+        let new = open.copy().expect("a copy").to_path_buf();
+        assert!(wallet.state().copies.is_some());
+        let other = master_key();
+        let there = [master_key(), if is_encrypted { key } else { other }];
+        open.finish_deletion(&there).expect("finish");
+        assert_eq!(old.exists(), !is_encrypted);
+        assert!(new.exists());
+        assert!(wallet.state().copies.is_none() && wallet.state().open.is_some());
+        // It is done once.
+        open.finish_deletion(&there).expect("nothing");
+        assert!(new.exists());
+        open.close().expect("close");
+        assert_eq!(wallet.state().copies, None);
+    }
+}
+
+#[test]
+fn copies_that_cannot_be_deleted_are_tried_again() {
+    let wallet = Wallet::new();
+    let open = wallet.audited().expect("open");
+    let copies_dir = &wallet.rails.copies_dir;
+    let stuck = copies_dir.join("w-20260101T000000Z.sqlite");
+    fs::create_dir_all(&stuck).expect("a folder");
+    let later = copies_dir.join("w-20260102T000000Z.sqlite");
+    fs::write(&later, b"").expect("a file");
+    let there = [master_key()];
+    open.copies_go_with(&there[0]).expect("write");
+    let error = open.delete_copies().expect_err("a folder");
+    assert_eq!(error.rail, Some(Rail::Copy));
+    // The others go all the same.
+    assert!(!later.exists());
+    assert_eq!(wallet.state().copies, Some(Due::Now));
+    // Another passphrase, which does not come into the wallet: the copies are due all the same.
+    open.copies_go_with(&master_key()).expect("write");
+    assert_eq!(wallet.state().copies, Some(Due::Now));
+    open.close().expect("close");
+    assert_eq!(wallet.state().copies, Some(Due::Now));
+
+    let open = wallet.audited().expect("open");
+    open.finish_deletion(&there).expect_err("still a folder");
+    assert_eq!(wallet.state().copies, Some(Due::Now));
+    fs::remove_dir(&stuck).expect("remove");
+    fs::write(&stuck, b"").expect("a file");
+    open.finish_deletion(&there).expect("finish");
+    assert!(!stuck.exists());
+    assert_eq!(wallet.state().copies, None);
+    // Without anybody dying nothing is left to do.
+    fs::write(&stuck, b"").expect("a file");
+    open.copies_go_with(&master_key()).expect("write");
+    open.delete_copies().expect("delete");
+    assert!(!stuck.exists());
+    open.close().expect("close");
+    assert_eq!(wallet.state().copies, None);
+}
+
 /// Records another program wrote: a copy is kept, as it was, and reported.
 #[test]
 fn another_writer() {
@@ -211,7 +298,7 @@ fn another_writer() {
     wallet.audited().expect("open").close().expect("close");
     assert_eq!(wallet.copies().len(), 2);
     assert_eq!(
-        delete_copies(&wallet.rails.copies_dir, "w")
+        delete_copies(&wallet.rails.copies_dir, None)
             .expect("delete")
             .len(),
         2
@@ -260,6 +347,12 @@ fn a_sidecar_that_says_nothing() {
         ("twice", format!("{good}{good}")),
         ("digits", good.replacen("records ", "records 0", 1)),
         ("not digits", good.replacen("records ", "records zz", 1)),
+        ("copies of nothing", format!("{good}copies \n")),
+        ("copies of later", format!("{good}copies later\n")),
+        (
+            "copies of two",
+            format!("{good}copies {0}\ncopies {0}\n", "00".repeat(32)),
+        ),
         ("a marker of four", format!("{good}open 1 2 boot 00\n")),
         (
             "a marker of five",
@@ -279,6 +372,7 @@ fn a_sidecar_that_says_nothing() {
     let parsed = State::parse(&good).expect("good");
     assert_eq!(parsed.text(), good);
     let marked = State {
+        copies: Some(Due::With([5; 32])),
         open: Some(Marker {
             pid: 1,
             start: 2,
@@ -292,6 +386,7 @@ fn a_sidecar_that_says_nothing() {
     assert_eq!(State::parse(&marked.text()), Some(marked.clone()));
     let bare = State {
         records: None,
+        copies: Some(Due::Now),
         ..marked
     };
     assert_eq!(State::parse(&bare.text()), Some(bare));
@@ -303,6 +398,7 @@ fn the_sidecar_is_small() {
     let state = State {
         version: "1".repeat(64),
         records: Some([0; 32]),
+        copies: Some(Due::With([0; 32])),
         open: Some(Marker {
             pid: u32::MAX,
             start: u64::MAX,
@@ -1280,6 +1376,7 @@ fn a_restore_in_the_turn_of_another() {
     let state = State {
         version: "0.0.1".to_owned(),
         records: None,
+        copies: None,
         open: Some(Marker::of_this_process(&wallet.file()).expect("this process")),
     };
     sidecar.write(&state).expect("write");
@@ -1573,7 +1670,7 @@ fn the_names_of_copies() {
         ("wallet.dat".to_owned(), "wallet.dat", false),
     ] {
         assert_eq!(
-            is_copy_of(file.as_bytes(), name),
+            copied_wallet(file.as_bytes()) == Some(escaped(name).as_bytes()),
             is_one,
             "{file} of {name:?}"
         );
@@ -1602,8 +1699,17 @@ fn the_names_of_copies() {
                 .all(|f| made.iter().any(|(n, p)| *n == name && p == f))
         );
     }
-    delete_copies(&rails.copies_dir, "w").expect("delete");
-    assert_eq!(fs::read_dir(&rails.copies_dir).expect("list").count(), 3);
+    // All of them are of one wallet, which had these names. Only what looks like a copy is one.
+    let other = rails.copies_dir.join("notes.sqlite");
+    let scratch = backup_scratch(&rails.copies_dir).expect("a path");
+    for file in [&other, &scratch] {
+        fs::write(file, b"").expect("write");
+    }
+    let (_, kept) = made.pop().expect("one");
+    let deleted = delete_copies(&rails.copies_dir, Some(&kept)).expect("delete");
+    assert_eq!(deleted.len(), made.len() + 1);
+    assert!(made.iter().all(|(_, path)| deleted.contains(path)));
+    assert!(kept.exists() && other.exists() && !scratch.exists());
 }
 
 /// In the wallet process itself the test of the lock is refused; on a file nobody has it finds no lock.
