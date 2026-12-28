@@ -1460,8 +1460,8 @@ non-default datadir.
   write means the same to Bitcoin-Qt, for every shared key. *Verified by:* `probe:qt-settings-shapes`,
   `differential`.
 - **LA-182** At start the launcher MUST send the overridden list: every shared option and `rbwnode-*` option set on its
-  command line, by Core's rule (command line only), each with the value in force, `****` for a `SENSITIVE` one. *Verified by:*
-  `crates/rbw-launcher/tests/gui.rs`, `differential`.
+  command line, by Core's rule (command line only), each with the value in force, `****` for a `SENSITIVE` one.
+  *Verified by:* `crates/rbw-launcher/tests/gui.rs`, `differential`.
 - **LA-183** `dbcache`, `par` and `natpmp` MUST be stored as Core stores them and MUST NOT be refused; the GUI
   shows them disabled with the reason (plan, "GUI"). `prune` follows §3: a value the launcher would refuse
   (`1`, 2-549) MUST be refused at the control channel, so the next start cannot fail on it. *Verified by:*

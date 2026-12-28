@@ -648,8 +648,9 @@ fn settings_are_changed_through_the_channel() {
     assert!(!log.contains("190819"), "a value is in the log\n{log}");
 }
 
-/// LA-184: the node's own settings are changed as Bitcoin-Qt's are. One that cannot be had at the next start, here because
-/// another program has the port by then, leaves that start as it is: there would be no window to put it right in.
+/// LA-184: the node's own settings are changed as Bitcoin-Qt's are. One that cannot be had at the next start, here
+/// because another program has the port by then, leaves that start as it is: there would be no window to put it right
+/// in.
 #[test]
 fn the_nodes_own_settings_are_changed_too_and_fail_no_start() {
     let sandbox = Sandbox::new("own");

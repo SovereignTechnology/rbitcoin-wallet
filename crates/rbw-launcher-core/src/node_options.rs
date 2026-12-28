@@ -132,8 +132,8 @@ fn had_pruned_index(conf: &Path) -> bool {
 const TORN: &str = "scripthash.dirty";
 const DEGRADED: &str = "scripthash.degraded";
 
-/// Whether the index of addresses that `lines` ask for may be wrong, because the node was stopped while it wrote it. The
-/// node does not start with it until it is told in its environment to make it anew
+/// Whether the index of addresses that `lines` ask for may be wrong, because the node was stopped while it wrote it.
+/// The node does not start with it until it is told in its environment to make it anew
 /// (`rbitcoin:crates/rbitcoin-query/src/sh_degraded.rs:541-562`), and nobody but the launcher decides about that
 /// environment (LA-062).
 pub(crate) fn is_index_torn(lines: &[ConfLine], node: &Path) -> bool {
@@ -223,9 +223,9 @@ pub(crate) fn check_setting(one: &NodeKey, value: &str, base: &Path) -> Result<(
 }
 
 /// Looks at what the node would refuse of these settings because of another one or of what is on the disk (the node's
-/// checks: `rbitcoin:crates/rbitcoin-node/src/config.rs:949-1022`, `:1209-1290`). Such a setting is taken out of `lines`,
-/// and the text of a warning says so. A path that a file is in the way of is an error unless the window has given it
-/// (`window`). `node` is the node's data directory, and `last` the conf file that an earlier start wrote.
+/// checks: `rbitcoin:crates/rbitcoin-node/src/config.rs:949-1022`, `:1209-1290`). Such a setting is taken out of
+/// `lines`, and the text of a warning says so. A path that a file is in the way of is an error unless the window has
+/// given it (`window`). `node` is the node's data directory, and `last` the conf file that an earlier start wrote.
 pub(crate) fn settle(
     lines: &mut Vec<ConfLine>,
     window: &[&'static str],
