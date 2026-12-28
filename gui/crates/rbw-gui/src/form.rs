@@ -264,8 +264,9 @@ mod tests {
         assert!(after.y > before.y + 10.0, "{before:?} {after:?}");
         // It is written in several lines, and its name stands beside the middle of them.
         let name = screen.find("a longer name").unwrap();
+        let above = screen.find("one").unwrap();
         let texts = screen.texts().into_iter();
-        let lines = texts.filter(|(text, _)| text.contains(' ') && LONG.contains(text.as_str()));
+        let lines = texts.filter(|(text, at)| at.y > above.y && LONG.contains(text.as_str()));
         let lines: Vec<_> = lines.map(|(_, at)| at).collect();
         let [first, .., last] = lines[..] else {
             panic!("{lines:?}");

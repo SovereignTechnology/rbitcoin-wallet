@@ -1426,14 +1426,14 @@ mod tests {
         assert_eq!(screen.first(), first);
         screen.state.size = 20.0;
         assert_eq!(screen.first(), first);
-        screen.wheel(-100.0);
+        screen.wheel(100.0);
         assert_eq!(screen.last(), "the answer");
         // Who is at the end stays there.
         screen.state.size = 13.0;
         assert_eq!(screen.last(), "the answer");
         screen.resize(SIZE);
         assert_eq!(screen.last(), "the answer");
-        screen.wheel(100.0);
+        screen.wheel(-100.0);
         assert!(screen.first().starts_with("Welcome to the rbitcoin-wallet"));
         screen.state.console.clear(&EN, NOW);
         assert!(screen.first().starts_with("Welcome to the rbitcoin-wallet"));
