@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::hash::{BuildHasher, RandomState};
 use std::os::unix::fs::symlink;
 use std::os::unix::net::UnixListener;
 
@@ -178,10 +179,12 @@ fn our_own_wallet() {
     assert!(wallet.lines.take().is_empty());
 }
 
-fn master_key(salt: u8) -> MasterKey {
+/// Another one each time.
+fn master_key() -> MasterKey {
+    let salt = RandomState::new().hash_one(std::process::id());
     MasterKey {
         crypted_key: SecretBytes::new(vec![1; 48]),
-        salt: vec![salt; 8],
+        salt: salt.to_le_bytes().to_vec(),
         derivation_method: 0,
         derive_iterations: 25_000,
         other_derivation_parameters: Vec::new(),
@@ -197,7 +200,8 @@ fn an_interrupted_deletion_is_finished() {
         wallet.foreign(UNKNOWN_RECORD);
         let open = wallet.audited().expect("open");
         let old = open.copy().expect("a copy").to_path_buf();
-        open.copies_go_with(&master_key(1)).expect("write");
+        let key = master_key();
+        open.copies_go_with(&key).expect("write");
         assert!(wallet.state().copies.is_some() && wallet.state().open.is_some());
         wallet.write(&open);
         drop(open);
@@ -206,7 +210,8 @@ fn an_interrupted_deletion_is_finished() {
         let open = wallet.audited().expect("open");
         let new = open.copy().expect("a copy").to_path_buf();
         assert!(wallet.state().copies.is_some());
-        let there = [master_key(2), master_key(if is_encrypted { 1 } else { 3 })];
+        let other = master_key();
+        let there = [master_key(), if is_encrypted { key } else { other }];
         open.finish_deletion(&there).expect("finish");
         assert_eq!(old.exists(), !is_encrypted);
         assert!(new.exists());
@@ -226,14 +231,14 @@ fn copies_that_cannot_be_deleted_are_tried_again() {
     let copies_dir = &wallet.rails.copies_dir;
     let stuck = copies_dir.join("w-20260101T000000Z.sqlite");
     fs::create_dir_all(&stuck).expect("a folder");
-    open.copies_go_with(&master_key(1)).expect("write");
+    let there = [master_key()];
+    open.copies_go_with(&there[0]).expect("write");
     let error = open.delete_copies().expect_err("a folder");
     assert_eq!(error.rail, Some(Rail::Copy));
     open.close().expect("close");
     assert!(wallet.state().copies.is_some());
 
     let open = wallet.audited().expect("open");
-    let there = [master_key(1)];
     open.finish_deletion(&there).expect_err("still a folder");
     assert!(wallet.state().copies.is_some());
     fs::remove_dir(&stuck).expect("remove");
@@ -243,7 +248,7 @@ fn copies_that_cannot_be_deleted_are_tried_again() {
     assert_eq!(wallet.state().copies, None);
     // Without anybody dying nothing is left to do.
     fs::write(&stuck, b"").expect("a file");
-    open.copies_go_with(&master_key(4)).expect("write");
+    open.copies_go_with(&master_key()).expect("write");
     open.delete_copies().expect("delete");
     assert!(!stuck.exists());
     open.close().expect("close");
