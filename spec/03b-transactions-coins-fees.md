@@ -358,8 +358,13 @@ target feerate) are computed with Core's `MiniMiner` semantics (`calculateIndivi
 `calculateCombinedBumpFee`, core:src/node/interfaces.cpp:705-723; used at core:src/wallet/spend.cpp:270, 512, 794).
 rbitcoin has no RPC for this; rbw computes it from the node's mempool graph (04a, CC table). Failure is "Failed to
 calculate bump fees, because unconfirmed UTXOs depend on an enormous cluster of unconfirmed transactions."
-(core:src/wallet/spend.cpp:796). Verified by: `src/test/miniminer_tests.cpp`,
-`test/functional/wallet_spend_unconfirmed.py`.
+(core:src/wallet/spend.cpp:796). The node is asked only about outputs whose transaction the wallet does not have in a
+block, for automatic and preselected inputs, `sendall` and a bump alike; any other costs nothing. Core asks about all
+of them, and its own mempool knows no transaction of a block. Here the answer comes from another process, and the
+wallet would pay what it says. Verified by: `src/test/miniminer_tests.cpp`,
+`test/functional/wallet_spend_unconfirmed.py`, `a_coin_of_a_block_has_no_ancestors_to_pay_for` in
+`crates/rbw-wallet/src/tests/send_rpc.rs`, and `a_bump_pays_for_no_parent_of_a_block` in
+`crates/rbw-wallet/src/tests/bump_rpc.rs`.
 
 ### 4.4 Subtract fee from outputs
 
@@ -513,7 +518,10 @@ those that cannot pay for themselves when `send_max`. It estimates the signed si
 combined bump fee (WT-423), refuses a fee above `-maxtxfee`, a non-positive effective value, weight above the cap,
 assigned amounts above the inputs, and a negative remainder, each with Core's text; it splits the remainder equally
 among recipients without amount, the remainder of the division to the first, and refuses dust outputs at the node's
-dust feerate. Verified by: `test/functional/wallet_sendall.py`.
+dust feerate. The fee that is held to `-maxtxfee` is the size fee and the bump fee together, as `CreateTransaction`
+holds it. Core's `sendall` compares the size fee alone; so where the two together are above the cap, the answer is the
+fee error here and a transaction there. Verified by: `test/functional/wallet_sendall.py`, and
+`sendall_counts_its_ancestors_against_the_limit` in `crates/rbw-wallet/src/tests/send_rpc.rs`.
 
 ### 4.8 Node policy the wallet depends on
 

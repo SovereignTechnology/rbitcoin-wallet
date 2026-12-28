@@ -39,8 +39,8 @@ use crate::fees::{FeeReason, minimum_fee_rate};
 use crate::policy::{MAX_STANDARD_TX_WEIGHT, TRUC_CHILD_MAX_WEIGHT, TRUC_MAX_WEIGHT, int, is_dust};
 use crate::spend::{
     CoinFilterParams, CreatedTransaction, MAX_FEE_EXCEEDED, Recipient, SpendError, available_coins,
-    create_transaction, discourage_fee_sniping, fund_transaction, maximum_signed_tx_size,
-    output_value, random_context,
+    combined_bump_fee, create_transaction, discourage_fee_sniping, fund_transaction,
+    maximum_signed_tx_size, output_value, random_context,
 };
 use crate::wallet::{CommitDetails, State, Storage, TRUC_VERSION, Wallet};
 
@@ -1033,10 +1033,8 @@ pub(super) fn send_all(request: &Request<'_>) -> Outcome {
         refused("Unable to determine the size of the transaction, the wallet contains unsolvable descriptors")
     })?;
     let fee = fee_rate.fee(int(size.virtual_size));
-    let bump_fees = st.chain.combined_bump_fee(&spent, fee_rate)?;
-    let effective = total
-        .saturating_sub(fee)
-        .saturating_sub(bump_fees.unwrap_or_default());
+    let bump_fees = combined_bump_fee(st, state, &spent, fee_rate)?.unwrap_or_default();
+    let effective = total.saturating_sub(fee).saturating_sub(bump_fees);
     if fee > st.args.max_tx_fee {
         return Err(refused(MAX_FEE_EXCEEDED));
     }
@@ -1049,6 +1047,10 @@ pub(super) fn send_all(request: &Request<'_>) -> Outcome {
                 "Total value of UTXO pool too low to pay for transaction. Try using lower feerate or excluding uneconomic UTXOs with 'send_max' option."
             },
         ));
+    }
+    // Core compares the fee for the transaction's own size alone.
+    if fee.saturating_add(bump_fees) > st.args.max_tx_fee {
+        return Err(refused(MAX_FEE_EXCEEDED));
     }
     if size.weight > i64::from(max_weight) {
         return Err(refused("Transaction too large."));

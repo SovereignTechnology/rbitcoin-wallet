@@ -14,7 +14,7 @@ use super::spend_rpc::{
     value_to, wallet_with, wallet_with_made,
 };
 use super::{
-    COIN, Fixture, NOW, at, done, js, json, len, new_address, refused, script_of, st, string,
+    COIN, Fixture, NOW, at, call, done, js, json, len, new_address, refused, script_of, st, string,
 };
 use crate::chain::Chain;
 use crate::played::{foreign, out};
@@ -749,6 +749,98 @@ fn sendall_pays_for_its_ancestors() {
     }
     assert_eq!(paid[0].0 - paid[1].0, 10 * paid[1].1);
     assert_eq!(len(&done(&process, "listlockunspent", "[]")), 2);
+}
+
+/// A payment to the wallet of 17 coins, by somebody who pays 10 satoshis per vbyte. The node has it in its mempool; when
+/// `confirmed`, the wallet has it in a block.
+fn cheap_parent(fixture: &Fixture, process: &Process, confirmed: bool) -> Transaction {
+    let (_, script) = new_address(process, "");
+    let mut parent = receive(fixture, &script, 17 * COIN);
+    parent.outputs[1].value = 33 * COIN - 10 * virtual_size_of(&parent);
+    if confirmed {
+        fixture
+            .chain
+            .mine(&foreign(1), std::slice::from_ref(&parent));
+        fixture.chain.deliver();
+        // From here on the wallet does not hear what the node has.
+        fixture.chain.stop_notifications();
+    }
+    fixture.chain.add_to_mempool(&parent);
+    fixture.chain.deliver();
+    let known = done(
+        process,
+        "gettransaction",
+        &format!("[\"{}\"]", parent.txid()),
+    );
+    assert_eq!(js(&known, "confirmations") != "0", confirmed);
+    parent
+}
+
+/// What `sendall` pays for unconfirmed ancestors counts against `-maxtxfee` like the rest of its fee (WT-460).
+#[test]
+fn sendall_counts_its_ancestors_against_the_limit() {
+    let sweep = |limit: &str| {
+        let fixture = Fixture::new();
+        let process = wallet_with(&fixture, &[FALLBACK, ("-maxtxfee", limit)]);
+        let parent = cheap_parent(&fixture, &process, false);
+        let params = format!(
+            "[[{:?}], null, null, 80, {{\"inputs\": [{{\"txid\": \"{}\", \"vout\": 0}}], \"add_to_wallet\": false}}]",
+            foreign_address(21),
+            parent.txid()
+        );
+        call(&process, "sendall", &params)
+            .map(|result| 17 * COIN - hex(&result).outputs[0].value)
+            .map_err(|error| error.to_string())
+    };
+    // 80 satoshis for each of its 110 vbytes, and 70 for each of the parent's 113.
+    assert_eq!(
+        sweep("0.0001").unwrap_err(),
+        "-4: Fee exceeds maximum configured by user (e.g. -maxtxfee, maxfeerate)"
+    );
+    let fee = sweep("0.0002").unwrap();
+    assert!((10_000..=20_000).contains(&fee), "{fee}");
+}
+
+/// The node's word on what the ancestors of a coin cost is asked for, and paid, only when the wallet does not have the
+/// coin in a block (WT-423).
+#[test]
+fn a_coin_of_a_block_has_no_ancestors_to_pay_for() {
+    let beyond_its_size = |confirmed: bool, named: bool, method: &str| {
+        let fixture = Fixture::new();
+        let process = wallet_with(&fixture, &[FALLBACK]);
+        let parent = cheap_parent(&fixture, &process, confirmed);
+        let inputs = if named {
+            format!(
+                ", \"inputs\": [{{\"txid\": \"{}\", \"vout\": 0}}]",
+                parent.txid()
+            )
+        } else {
+            String::new()
+        };
+        let tx = if method == "sendall" {
+            let to = foreign_address(21);
+            let params =
+                format!("[[{to:?}], null, null, 80, {{\"add_to_wallet\": false{inputs}}}]");
+            hex(&done(&process, method, &params))
+        } else {
+            made(&process, &format!(", \"fee_rate\": 80{inputs}"))
+        };
+        assert_eq!(tx.inputs.len(), 1);
+        let paid = 17 * COIN - tx.outputs.iter().map(|output| output.value).sum::<i64>();
+        paid - fee_at(&tx, 80_000)
+    };
+    for method in ["send", "sendall"] {
+        for named in [false, true] {
+            // A signature is sized before it is made, and can be two vbytes shorter.
+            let beyond = beyond_its_size(true, named, method);
+            assert!((0..=160).contains(&beyond), "{method} {named}: {beyond}");
+        }
+        let beyond = beyond_its_size(false, true, method);
+        assert!(
+            (70 * 113..=70 * 113 + 160).contains(&beyond),
+            "{method}: {beyond}"
+        );
+    }
 }
 
 /// `core:test/functional/wallet_create_tx.py:40-51` and `core:test/functional/wallet_sendall.py:435-455`: the lock time against fee sniping.
