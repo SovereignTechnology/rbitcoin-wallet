@@ -3356,7 +3356,7 @@ milestone = "G1"
 [[feature]]
 id = "tx.decompose"
 area = "transactions"
-summary = "Each wallet transaction becomes one or more rows: one per received output to us, one per sent output to others (fee on the first), a single payment-to-yourself row when all is ours, 'Other' otherwise"
+summary = "Each wallet transaction becomes rows. When all inputs are ours: for each output that is not change a sent row (fee on the first), and a received row besides when it is ours. When none is: a received or mined row for each output that is ours. When some are: one row 'Other' with the net amount"
 qt_source = ["core:src/qt/transactionrecord.cpp:27-133"]
 backend = "rbw-extension"
 rpc = ["listtransactions", "rbw_gettxdetails"]
@@ -3379,7 +3379,7 @@ milestone = "G1"
 [[feature]]
 id = "tx.type_text"
 area = "transactions"
-summary = "Type texts 'Received with', 'Received from', 'Sent to', 'Mined', payment to yourself, '(n/a)'"
+summary = "Type texts 'Received with', 'Received from', 'Sent to', 'Mined', '(n/a)'"
 qt_source = ["core:src/qt/transactiontablemodel.cpp:372-380", "core:src/qt/transactiontablemodel.cpp:416"]
 backend = "gui-local"
 rpc = []

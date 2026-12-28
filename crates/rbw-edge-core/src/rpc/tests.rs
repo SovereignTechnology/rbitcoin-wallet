@@ -263,7 +263,14 @@ fn the_routing_table() {
         176 - 8 - 63 - UTIL_METHODS.len() - 1 - WALLET_METHODS.len() - 2
     );
     assert!(nobody.contains(&"gettxoutsetinfo"));
-    for m in rbw_rpc_model::methods() {
+    // Those that Core does not have are the wallet's process's.
+    for m in rbw_rpc_model::own_methods() {
+        assert_eq!(route(m), Route::Wallet, "{}", m.name);
+    }
+    for m in rbw_rpc_model::methods()
+        .iter()
+        .chain(rbw_rpc_model::own_methods())
+    {
         for (util, wallets) in [(false, false), (true, false), (false, true), (true, true)] {
             assert_eq!(
                 served(m, util, wallets),

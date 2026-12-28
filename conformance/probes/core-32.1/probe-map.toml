@@ -829,3 +829,8 @@ finding = "Four errors, status 1: a file for `-asmap` that is no map, `-limitclu
 status = "answered"
 keys = ["effects.effect-killed"]
 finding = "Killed 20 blocks after its first start, Core has none of them at the next one: they were not written yet. Of ours nothing stays behind. The node is told that its launcher is gone and stops as always, and the next start has the 20 blocks (LA-070)."
+
+[probe.rbw-methods]
+status = "answered"
+tests = ["conformance/oracles/own_methods.py::detection", "crates/rbw-rpc-model/tests/help.rs::the_methods_of_our_own_are_in_no_list", "crates/rbw-wallet/src/tests/own_rpc.rs::a_locked_wallet_and_none"]
+finding = "Core answers -32601 to each, which is how a client tells the two apart, and `help <name>` is `unknown command` there. Ours has them in no list, answers `help <name>`, takes the wallet from the path with -18 and -19 as Core does, asks for no passphrase, and has none of them with `-disablewallet`."

@@ -71,6 +71,7 @@ Attached mode (D2) is the same picture without the launcher and the health route
   datadir, no connect to the node socket).
 - **GU-102** Every feature whose backend is `rbw-extension` MUST have a written behaviour against real Core (§7),
   and the GUI MUST detect the extension by calling it once and treating "Method not found" (-32601) as "real Core".
+  That is no guess about our own endpoint: it MUST have all methods of §7 from its first release on.
   *Verified by:* `against-core: g0-g1-session`.
 - **GU-103** Methods the GUI adds MUST be in the `rbw_` namespace; state the GUI adds MUST be GUI-local. The GUI MUST
   NOT send a Core method a parameter Core does not define. *Verified by:* `probe: gui-rpc-trace` (every request of
@@ -647,26 +648,39 @@ documents may define `rbw_` methods for their own purposes, e.g. `04` CS status.
 
 | Method | Params | Result | Qt interface it replaces; why no Core RPC suffices | Against real Core |
 |---|---|---|---|---|
-| `rbw_listreceiverequests` | none | array of hex strings, each a stored request record | `getAddressReceiveRequests` (`core:src/wallet/interfaces.cpp:214-217`); records are wallet "destdata" with key `("destdata", (address, "rr" + id))` (`core:src/wallet/walletdb.cpp:1263-1271`), no RPC reads them | GUI-local store keyed by wallet name and network; not in wallet backups; the Receive tab says so once |
-| `rbw_setreceiverequest` | `address`, `id` (string), `value` (hex; empty erases) | bool | `setAddressReceiveRequest` (`interfaces.cpp:218-235`); same argument shape, including erase-by-empty | same GUI-local store |
+| `rbw_listreceiverequests` | none | array of hex strings, each the value of a stored request | `getAddressReceiveRequests` (`core:src/wallet/interfaces.cpp:214-217`); records are wallet "destdata" with key `("destdata", (address, "rr" + id))` (`core:src/wallet/walletdb.cpp:1263-1271`), no RPC reads them | GUI-local store keyed by wallet name and network; not in wallet backups; the Receive tab says so once |
+| `rbw_setreceiverequest` | `address`, `id` (string), `value` (hex; empty erases) | bool: whether it was written; what is refused is in GU-701 | `setAddressReceiveRequest` (`interfaces.cpp:218-235`); same argument shape, including erase-by-empty | same GUI-local store |
 | `rbw_deleteaddressbookentry` | `address` | null; error -8 for a receiving entry or an unknown address | `delAddressBook` (`core:src/qt/addresstablemodel.cpp:396-408`); Core's RPC can set a label but not delete an entry | Delete disabled: "Bitcoin Core has no RPC to delete an address book entry."; a sending entry's address is read-only |
-| `rbw_gettxdetails` | `txid` | `txin_is_mine[]`, `txout_is_mine[]`, `txout_is_change[]`, `txout_address_is_mine[]`, `from`, `message`, `messages[]`, `payment_requests[]` (hex), `in_mempool`, `is_trusted`, `blocks_to_maturity`, `can_abandon`, `can_bump`, `inputs[]` (prevout amount, address, `is_mine`, when the wallet knows the prevout) | `getWalletTxDetails` and `MakeWalletTx` (`core:src/wallet/interfaces.cpp:56-86`, `:349-365`), `transactionCanBeAbandoned`, `transactionCanBeBumped` (`:274-282`); `gettransaction` exposes only `comment` and `to` of the stored strings (`core:src/wallet/rpc/transactions.cpp:71-72`), not change marks, `in_mempool` or BIP21 messages | rebuilt: ownership and change from `gettransaction` (verbose) and `getaddressinfo` (`ischange`); `in_mempool` from `getmempoolentry`; `can_abandon` = 0 confirmations and not in the mempool; `can_bump` = 0 confirmations; `from`, `message`, `messages` and merchant hidden; Core's own error shown when an action fails |
-| `rbw_settxmessages` | `txid`, `messages[]` | null | `commitTransaction(tx, messages)` writes BIP21 messages to `m_messages` at commit (`core:src/wallet/interfaces.cpp:269-273`, `core:src/wallet/transaction.h:206-207`); `send` has no such parameter (`core:src/wallet/rpc/spend.cpp:1199-1228`) | GUI-local store keyed by wallet name and txid |
+| `rbw_gettxdetails` | `txid` | `credit`, `debit`, `change` (BTC; Qt's sums start from them), `txin_is_mine[]`, `txout_is_mine[]`, `txout_is_change[]`, `txout_address_is_mine[]`, `inputs[]` (`amount` and `address` when the wallet knows the prevout, `is_mine`), `from`, `message` (when stored), `messages[]`, `payment_requests[]` (hex), `confirmations`, `block_height` (of its block, or of the one it is in conflict with), `blocks_to_maturity`, `in_mempool`, `is_trusted`, `is_abandoned`, `can_abandon`, `can_bump`; error -5 for a transaction the wallet does not have | `getWalletTxDetails` and `MakeWalletTx` (`core:src/wallet/interfaces.cpp:56-86`, `:349-365`), `MakeWalletTxStatus` (`:89-108`), `transactionCanBeAbandoned`, `transactionCanBeBumped` (`:274-282`); `gettransaction` exposes only `comment` and `to` of the stored strings (`core:src/wallet/rpc/transactions.cpp:71-72`), not change marks, `in_mempool` or BIP21 messages | rebuilt: ownership and change from `gettransaction` (verbose) and `getaddressinfo` (`ischange`); `in_mempool` from `getmempoolentry`; `can_abandon` = 0 confirmations, not in the mempool and not abandoned; no `block_height` for a conflict; `can_bump` = 0 confirmations; `from`, `message`, `messages` and merchant hidden; Core's own error shown when an action fails |
+| `rbw_settxmessages` | `txid`, `messages[]` | null; error -5 for a transaction the wallet does not have | `commitTransaction(tx, messages)` writes BIP21 messages to `m_messages` at commit (`core:src/wallet/interfaces.cpp:269-273`, `core:src/wallet/transaction.h:206-207`); `send` has no such parameter (`core:src/wallet/rpc/spend.cpp:1199-1228`) | GUI-local store keyed by wallet name and txid |
 
 - **GU-701** `rbw_setreceiverequest` values MUST be the bytes Bitcoin-Qt writes: `RecentRequestEntry` (`nVersion`,
   `id`, date as unsigned seconds, `SendCoinsRecipient`) serialized as Qt does
   (`core:src/qt/recentrequeststablemodel.h:18-35`, `core:src/qt/sendcoinsrecipient.h:43-58`), new ids being the
-  largest stored id plus one (`core:src/qt/recentrequeststablemodel.cpp:173-186`). *Verified by:*
-  `against-core: receive-requests-roundtrip` (requests made by our GUI on our stack appear in Bitcoin-Qt 32.1 after
-  the wallet file is copied to Core, and the reverse).
+  largest stored id plus one (`core:src/qt/recentrequeststablemodel.cpp:173-186`). Bitcoin-Qt reads all of them when it
+  opens a wallet and does not catch what it cannot read (`:189-204`). So the method MUST refuse, with -8, a value that
+  is not such an entry to its last byte, or whose id or address is another than the call's, an id below 1 or above
+  2^53 - 1, an amount below 0 or above 21 million BTC, and an address that is not the wallet's; -5 is for what is no
+  address. Bitcoin-Qt counts on from the largest id in 63 bits, so there are always numbers left for it. Our GUI gives a
+  new request 2^53 - 1 as well when the largest is that or, after Bitcoin-Qt has counted on, a higher one: a request is
+  known by its address and its id together, and has an address of its own. Erasing takes any id and is true when there
+  was nothing. `rbw_listreceiverequests` gives all of them in one answer, so the method MUST refuse, with -4, one with
+  which they would have more than 64 MiB together: an answer can have 256 MiB, and has two letters for each byte.
+  Bitcoin-Qt has no such limit. In a wallet from there with more than 128 MiB of them they stay as they are, but cannot
+  be listed; that is more than half a million requests of the usual size.
+  *Verified by:* `against-core: receive-requests-roundtrip` (requests made by our GUI on our stack appear in Bitcoin-Qt
+  32.1 after the wallet file is copied to Core, and the reverse); the records, Core's load and use of the wallet and the
+  reverse: `conformance/oracles/own_methods.py`.
 - **GU-702** `rbw-walletd` MUST store messages from `rbw_settxmessages` in the transaction record exactly where
-  Core's commit puts them, so `05-wallet-file-format.md` round-trips them. A crash between `send` and
-  `rbw_settxmessages` loses the message only; the GUI says nothing more. *Verified by:* `against-core:
-  tx-messages-roundtrip`.
+  Core's commit puts them, so `05-wallet-file-format.md` round-trips them. They take the place of those that are there,
+  also in the other transactions that make the same payment with other signatures, whose stored strings Core keeps equal
+  (`core:src/wallet/wallet.cpp:765-787`). A crash between `send` and `rbw_settxmessages` loses the message only; the GUI
+  says nothing more. *Verified by:* `against-core: tx-messages-roundtrip`; the record, before and after Core has written
+  it anew: `conformance/oracles/own_methods.py`.
 - **GU-703** `rbw_` methods MUST follow Core's wallet RPC conventions: wallet selection by path, -18 without a wallet,
-  -13 where the wallet must be unlocked (never for these five), Core's error shapes. Whether `help` lists them is the
-  endpoint's rule (`01`); the GUI detects them per GU-102 and does not depend on `help`. *Verified by:*
-  `probe: rbw-methods`.
+  -13 where the wallet must be unlocked (never for these five), Core's error shapes, the checks of the parameters.
+  `help` does not list them and knows each by its name (`01` TR-073); the GUI detects them per GU-102 and does not
+  depend on `help`. *Verified by:* `probe: rbw-methods`.
 
 ## 8. Toolkit risks: spike questions
 
