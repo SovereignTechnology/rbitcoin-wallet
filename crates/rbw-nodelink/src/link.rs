@@ -326,6 +326,10 @@ impl Inner {
                 Err(Trip::NoConnection) if no_connection < CONNECT_RETRIES => {
                     no_connection = no_connection.saturating_add(1);
                     drop(held);
+                    let resumes = after(self.limits.backoff_start);
+                    if deadline.is_some_and(|deadline| resumes >= deadline) {
+                        return Err(LinkError::NotServing);
+                    }
                     if !self.lanes.pause(kind, self.limits.backoff_start) {
                         return Err(LinkError::Interrupted);
                     }
