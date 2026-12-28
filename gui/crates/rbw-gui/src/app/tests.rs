@@ -436,6 +436,13 @@ fn a_dialog_is_read_before_anything_else_is_done() {
         if line != "About the toolkit" {
             assert!(is_there(&mut window, text), "{text}");
         }
+        // However long it is, all of its button is there.
+        let button = window.find("OK").expect("a button");
+        let end = button.y + button.height;
+        assert!(
+            button.height > 10.0 && end < SIZE.height - 20.0,
+            "{line}: {button:?}"
+        );
         // Neither a click beside it nor a key of the window does anything.
         window.click(Point::new(140.0, 37.0));
         with_ctrl(&mut window, Key::Character("p".into()));
@@ -450,6 +457,8 @@ fn a_dialog_is_read_before_anything_else_is_done() {
     choose(&mut window, "Help", "About rbitcoin-wallet");
     let texts = window.texts().into_iter().map(|(text, _)| text);
     let texts = texts.collect::<Vec<_>>().join(" ");
+    // Where a line ends is of no matter.
+    let texts = texts.split_whitespace().collect::<Vec<_>>().join(" ");
     for text in [
         "experimental",
         "not part of Bitcoin Core or",
@@ -514,10 +523,12 @@ fn the_window_ends_and_keeps_where_it_was() {
 #[test]
 fn what_the_program_cannot_do_yet_is_said() {
     let mut window = open(core);
-    choose(&mut window, "File", "Open URI…");
-    choose(&mut window, "Settings", "Options…");
-    assert_eq!(app(&window).dialog, None);
-    window.key(Named::Escape);
+    // A line that cannot be chosen leaves its menu open.
+    for (menu, line) in [("File", "Open URI…"), ("Settings", "Options…")] {
+        choose(&mut window, menu, line);
+        assert_eq!(app(&window).dialog, None);
+        window.key(Named::Escape);
+    }
     // Nor can it pay what the command line asks for.
     let mut window = Played::new(core, |setup| setup.pays = true).screen();
     assert!(matches!(app(&window).dialog, Some(Dialog::Problem(_))));

@@ -1,6 +1,6 @@
 //! The dialogs.
 
-use iced::widget::{column, container, row, scrollable, space};
+use iced::widget::{column, container, row, scrollable, space, stack};
 use iced::{Element, Length, Padding};
 use rbw_gui_core::text::{Tr, mnemonic};
 use rbw_gui_core::texts::{button, help, main_window, own};
@@ -15,6 +15,10 @@ use crate::reader::Reader;
 /// How wide a dialog is that holds some sentences, and one that holds a list.
 const NARROW: f32 = 440.0;
 const WIDE: f32 = 680.0;
+/// Between the parts of a dialog.
+const SPACING: f32 = 12.0;
+/// How high its buttons are.
+const BUTTONS: f32 = 26.0;
 
 /// What the program is made of: a line for each crate, with its licence. `tools/check-deps.sh` holds it against what is
 /// really in the program.
@@ -50,16 +54,24 @@ pub(crate) fn frame<'a, Message: Clone + 'a>(
     content: Element<'a, Message>,
     close: Button<'a, Message>,
 ) -> Element<'a, Message> {
-    let content = column![
-        Caption::new(title).bold(),
-        content,
-        row![space::horizontal(), close],
-    ];
-    let content = container(content.spacing(12)).padding(14).style(raised);
+    let content = column![Caption::new(title).bold(), content].spacing(SPACING);
+    let content = container(above(content, close)).padding(14).style(raised);
     container(content.max_width(width))
         .padding(Padding::new(16.0))
         .center(Length::Fill)
         .into()
+}
+
+/// Some content above the buttons that belong to it. They are seen however long it is.
+fn above<'a, Message: 'a>(
+    content: impl Into<Element<'a, Message>>,
+    buttons: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    // A column gives its first parts all the room they want. The buttons have theirs before a long content does.
+    let content = container(content).padding(Padding::default().bottom(SPACING + BUTTONS));
+    let buttons = row![space::horizontal(), buttons.into()];
+    let buttons = container(buttons).align_bottom(Length::Fill);
+    stack![content, buttons].into()
 }
 
 /// GU-108: what the program is, and that nobody else has anything to do with it.

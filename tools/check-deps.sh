@@ -16,7 +16,7 @@ status=0
 shopt -s nullglob
 for allow in deps/*.allow; do
     bin="$(basename "${allow}" .allow)"
-    got="$(cargo tree --locked -e normal -p "${bin}" --prefix none --format '{p}' | awk '{print $1}' | sort -u)"
+    got="$(cargo tree --color never --locked -e normal -p "${bin}" --prefix none --format '{p}' | awk '{print $1}' | sort -u)"
     want="$(grep -v '^#' "${allow}" | sed '/^$/d' | sort -u)"
     if [[ "${got}" != "${want}" ]]; then
         echo "check-deps: ${bin} differs from ${allow}:" >&2
@@ -27,7 +27,7 @@ done
 for licences in deps/*.licences; do
     bin="$(basename "${licences}" .licences)"
     # Ours are those with a path; a star marks a crate that was listed before.
-    got="$(cargo tree --locked -e normal -p "${bin}" --prefix none --format $'{p}\t{l}' \
+    got="$(cargo tree --color never --locked -e normal -p "${bin}" --prefix none --format $'{p}\t{l}' \
         | sed -E -e '/ \(\//d' -e 's/ \(\*\)$//' -e 's/ \(proc-macro\)//' -e 's/ v/ /' | LC_ALL=C sort -u)"
     if [[ "${got}" != "$(grep -v '^#' "${licences}")" ]]; then
         echo "check-deps: ${licences} is not what is in ${bin}. It should be:" >&2
