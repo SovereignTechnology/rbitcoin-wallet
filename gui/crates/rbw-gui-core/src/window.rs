@@ -1065,6 +1065,8 @@ mod tests {
             click(&mut window);
             assert_eq!(window.problem().as_deref(), Some("refused\u{fffd}"));
         }
+        // With no row chosen there was nothing to refuse.
+        window.peers.clear();
         window.disconnect_peers();
         assert_eq!(window.problem(), None);
 
@@ -1163,7 +1165,7 @@ mod tests {
             Request::Call(call) if call.method == "getblockchaininfo" => {
                 let headers = heights.get();
                 Reply::Call(Ok(json(&format!(
-                    r#"{{"chain":"main","blocks":9,"headers":{headers},"time":1690000000}}"#
+                    r#"{{"chain":"main","blocks":9,"headers":{headers},"time":9,"verificationprogress":0.1}}"#
                 ))))
             }
             _ => core(request),
