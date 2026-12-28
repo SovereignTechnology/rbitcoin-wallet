@@ -138,6 +138,8 @@ fn an_abandonment_that_cannot_be_written() {
     );
     WRITES_FAIL.set(false);
     assert!(process.is_broken());
+    // The load offers it to the mempool once more.
+    fixture.chain.refuse("not today");
     let process = next_process(&fixture, process);
     let abandoned = |process: &Process| {
         process.wallet().unwrap().lock_and(|_, state| {
