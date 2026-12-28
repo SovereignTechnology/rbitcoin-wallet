@@ -5,12 +5,12 @@ use std::sync::atomic::Ordering;
 
 use rbw_ipc::WalletOption;
 use rbw_keys::{OutPoint, Script, Transaction, Txid};
-use rbw_walletdb::wallet_tx::TxState;
+use rbw_walletdb::wallet_tx::{BlockHash, TxState};
 
 use super::{
     COIN, Fixture, NOW, at, done, js, len, new_address, refused, script_of, st, string, text,
 };
-use crate::chain::{RemovalReason, TxBroadcast};
+use crate::chain::{BlockInfo, OldBlocks, RemovalReason, TIMESTAMP_WINDOW, TxBroadcast};
 use crate::played::{foreign, out, tx};
 use crate::process::Process;
 use crate::wallet::{TRUC_VERSION, Watched};
@@ -637,6 +637,60 @@ fn an_output_that_is_not_ours_spent_again() {
             process.stop();
         }
     }
+}
+
+/// The wallet is told of blocks from before its birth that nobody read (CS-033): it stands at the last of them, and
+/// says once that it skips and once how many. A key that came into it meanwhile and is older puts an end to it.
+#[test]
+fn blocks_that_nobody_read() {
+    let fixture = Fixture::new();
+    let process = fixture.wallet();
+    let wallet = process.wallet().unwrap();
+    let edge = wallet.birth_time() - 2 * TIMESTAMP_WINDOW;
+    assert!(wallet.passes_over(edge - 1));
+    assert!(!wallet.passes_over(edge));
+    let height = || wallet.lock().state.last_block_height();
+    let old = |height: i32, count: u64| OldBlocks {
+        last: BlockHash([7; 32]),
+        height,
+        count,
+        chain_time_max: edge - 1,
+    };
+    fixture.lines.clear();
+    assert!(wallet.blocks_passed_over(&old(500, 480)));
+    assert!(wallet.blocks_passed_over(&old(520, 20)));
+    assert_eq!(height(), 520);
+    assert_eq!(wallet.lock().state.last_block_hash(), BlockHash([7; 32]));
+    let next = |height: i32, chain_time_max: i64| BlockInfo {
+        hash: BlockHash([8; 32]),
+        prev_hash: Some(BlockHash([7; 32])),
+        height,
+        transactions: &[],
+        chain_time_max,
+    };
+    // One that was read counts too.
+    wallet.block_connected(&next(521, edge - 1)).unwrap();
+    assert_eq!(
+        fixture
+            .lines
+            .count("Skipping blocks older than the wallet's birth"),
+        1
+    );
+    assert_eq!(
+        fixture.lines.count("at height 500 and every one before it"),
+        1
+    );
+    wallet.block_connected(&next(522, edge)).unwrap();
+    assert_eq!(
+        fixture
+            .lines
+            .count("Skipped 501 blocks older than the wallet's birth"),
+        1
+    );
+
+    wallet.maybe_update_birth_time(wallet.birth_time() - 1);
+    assert!(!wallet.blocks_passed_over(&old(600, 78)));
+    assert_eq!(height(), 522);
 }
 
 #[test]

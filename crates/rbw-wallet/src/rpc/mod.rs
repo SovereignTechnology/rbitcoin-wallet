@@ -4,6 +4,7 @@ mod addresses;
 mod backup;
 mod coins;
 mod encrypt;
+mod own;
 mod sign;
 mod signmessage;
 mod spend;
@@ -166,6 +167,11 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("loadwallet", wallet::load_wallet),
     ("lockunspent", coins::lock_unspent),
     ("psbtbumpfee", spend::psbt_bump_fee),
+    ("rbw_deleteaddressbookentry", own::delete_address_book_entry),
+    ("rbw_gettxdetails", own::get_tx_details),
+    ("rbw_listreceiverequests", own::list_receive_requests),
+    ("rbw_setreceiverequest", own::set_receive_request),
+    ("rbw_settxmessages", own::set_tx_messages),
     ("removeprunedfunds", backup::remove_pruned_funds),
     ("rescanblockchain", transactions::rescan_blockchain),
     ("restorewallet", backup::restore_wallet),
@@ -243,6 +249,14 @@ fn answer(process: &Process, call: &Call) -> Result<Vec<u8>, RpcError> {
     }
 }
 
+/// The code for a chain that did not answer: whether to ask again is what a client reads from it.
+pub fn chain_error_code(error: &ChainError) -> RpcErrorCode {
+    match error {
+        ChainError::Away(_) => RpcErrorCode::InWarmup,
+        ChainError::Lost(_) => RpcErrorCode::WalletError,
+    }
+}
+
 /// What `ExecuteCommand` makes of an exception (`core:src/rpc/server.cpp:889-894`), and the errors that are only ours.
 fn wallet_error(process: &Process, error: WalletError) -> RpcError {
     let code = match &error {
@@ -254,7 +268,7 @@ fn wallet_error(process: &Process, error: WalletError) -> RpcError {
             RpcErrorCode::MiscError
         }
         WalletError::PrivateKeysRefused => RpcErrorCode::WalletError,
-        WalletError::Chain(_) => RpcErrorCode::InWarmup,
+        WalletError::Chain(error) => chain_error_code(error),
         WalletError::Signer(error) => return error.clone().into_rpc_error(),
     };
     RpcError::new(code, error.to_string())
@@ -273,6 +287,9 @@ mod tests {
         }
         for name in rbw_worker::WALLET_METHODS {
             assert!(names.contains(name), "{name}");
+        }
+        for method in rbw_rpc_model::own_methods() {
+            assert!(names.contains(&method.name), "{}", method.name);
         }
     }
 }

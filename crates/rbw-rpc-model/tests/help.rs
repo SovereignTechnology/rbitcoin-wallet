@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rbw_json::Value;
 use rbw_rpc_model::{
     ArgMapEntry, DUMP_ALL_COMMAND_CONVERSIONS, Method, Owner, RpcErrorCode, arg_map, dump_arg_map,
-    help, help_result, method, methods,
+    help, help_result, method, methods, own_methods,
 };
 
 const CONVERT_TSV: &str = include_str!("data/core-32.1-convert-params.tsv");
@@ -460,5 +460,43 @@ fn rpc_help_py_test_client_string_conversion_table() {
                 .any(|e| e.position as i64 == *idx && e.name == argname && e.is_string),
             "{name} {idx} {argname}"
         );
+    }
+}
+
+/// The methods Core does not have: `help` and the parameter checks know them by name, and no list has them, so that
+/// every list is Core's.
+#[test]
+fn the_methods_of_our_own_are_in_no_list() {
+    let own = own_methods();
+    assert!(own.windows(2).all(|pair| pair[0].name < pair[1].name));
+    let listing = text(help(b"", all));
+    let map = dump_arg_map(all);
+    for m in own {
+        assert!(m.name.starts_with("rbw_"), "{}", m.name);
+        assert!(std::ptr::eq(method(m.name).unwrap(), m));
+        assert!(!methods().iter().any(|core| core.name == m.name));
+        assert!(m.is_hidden());
+        assert!(!listing.contains(m.name), "{}", m.name);
+        assert!(
+            !map.values()
+                .iter()
+                .any(|row| row.at(0) == &Value::str(m.name))
+        );
+
+        // The text has the arguments of the table, in their order.
+        assert_eq!(help(m.name.as_bytes(), all), m.help.as_bytes());
+        let none = help(m.name.as_bytes(), |_| false);
+        assert_eq!(
+            none,
+            format!("help: unknown command: {}", m.name).as_bytes()
+        );
+        let usage = m.usage().strip_prefix(m.name).unwrap();
+        assert_eq!(usage.split_whitespace().count(), m.args.len(), "{usage}");
+        for (n, arg) in (1..).zip(m.args) {
+            let line = format!("\n{n}. {} ", arg.names);
+            assert!(m.help.contains(&line), "{} {}", m.name, arg.names);
+        }
+        assert!(m.help.contains("\nThis is not a method of Bitcoin Core.\n"));
+        assert!(m.help.ends_with('\n') && !m.help.ends_with("\n\n"));
     }
 }
