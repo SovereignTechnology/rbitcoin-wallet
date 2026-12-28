@@ -110,8 +110,9 @@ fn a_payment_that_cannot_be_written() {
 
     let process = next_process(&fixture, process);
     assert_eq!(text(&process, "listunspent", "[]"), before);
-    let wallet = process.wallet().unwrap();
-    wallet
+    process
+        .wallet()
+        .unwrap()
         .resubmit_wallet_transactions(TxBroadcast::MempoolAndBroadcastToAll, true)
         .unwrap();
     assert!(fixture.chain.mempool().is_empty());
