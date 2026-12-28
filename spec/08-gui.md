@@ -84,7 +84,8 @@ Attached mode (D2) is the same picture without the launcher and the health route
   (`core:src/bitcoin-cli.cpp:1155-1216`): from the node's `bitcoin.conf`, read by the rules of `07` §2, with
   `rpcconnect`, `rpcport`, `rpccookiefile`, `rpcuser` and `rpcpassword`, and Core's defaults. `-rbwgui-rpcconnect` comes
   before the file. Files that the configuration includes count, as they do for the node; `bitcoin-cli` leaves them out.
-  *Verified by:* unit tests of `rbw-gui-link`, `against-core: g0-g1-session`.
+  A line of the file that is wrong is named by its number alone: Core's text repeats the line, and a password may stand
+  in it. *Verified by:* unit tests of `rbw-gui-link`, `against-core: g0-g1-session`.
 - **GU-105** In managed mode the GUI MUST start exactly one launcher per network datadir, pass it the control
   channel as an inherited descriptor and nothing secret on argv or in the environment, and MUST NOT signal any other
   process. *Verified by:* `simulator: managed-start` (process tree and `/proc/<pid>/cmdline` and `environ` key names
@@ -503,8 +504,10 @@ rbitcoin's `getpeerinfo` (`rbitcoin:crates/rbitcoin-rpc/src/methods/net.rs:75-14
   peers 1 s while the Peers tab is visible (Qt: 250 ms, `core:src/qt/peertablemodel.cpp:24`); Information and
   traffic 2 s; balances 2 s; `/progress` 1 s; `/readyz` 5 s; `/metrics` 5 s. A poll MUST NOT be sent while two node
   calls are in flight, a command of the console included. The command itself does not wait for polls, so that for the
-  time of their answers there may be three. *Verified by:* `probe: gui-rpc-trace` (concurrency and rate per method
-  over a 10-minute session with every window open), unit tests of `rbw-gui-core`.
+  time of their answers there may be three. After each thing that the user does to the node in the window, a command
+  of the console included, the peers, the bans and the network are asked for once without waiting for their time, so
+  that what came of it is seen. *Verified by:* `probe: gui-rpc-trace` (concurrency and rate per method over a
+  10-minute session with every window open), unit tests of `rbw-gui-core`.
 - **GU-502** The console MUST implement Qt's parser: nested calls in parentheses, comma or space separated arguments,
   quotes and escapes, `[key]` and `[index]` result queries, "Parse error: unbalanced ' or \"", errors as
   "message (code N)", `help-console` (`core:src/qt/rpcconsole.cpp:122-436`). *Verified by:*

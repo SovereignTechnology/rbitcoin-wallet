@@ -422,11 +422,19 @@ impl Default for Peers {
 }
 
 impl Peers {
-    /// Takes the reply to `getpeerinfo`. A chosen peer stays chosen as long as it is connected.
+    /// Takes the reply to `getpeerinfo`. A chosen peer stays chosen as long as it is connected. A node that was started
+    /// again gives its numbers out again, to other peers: the time of the connection tells them apart.
     pub fn update(&mut self, reply: &Value) {
+        let known = |peer: &Peer| (peer.id, peer.connected);
+        let before: BTreeSet<(i64, i64)> = self.rows.iter().map(known).collect();
         self.rows = reply.values().iter().filter_map(Peer::read).collect();
         self.sort();
-        self.selection.keep(&self.ids());
+        let still = self
+            .rows
+            .iter()
+            .filter(|peer| before.contains(&known(peer)));
+        let still: Vec<i64> = still.map(|peer| peer.id).collect();
+        self.selection.keep(&still);
     }
 
     /// The rows as the table shows them.
@@ -928,6 +936,23 @@ mod tests {
         peers.pick(4, Pick::Only);
         assert_eq!(peers.step(-1, false), Some(0));
         assert_eq!(peers.detailed().map(|peer| peer.id), Some(6));
+    }
+
+    #[test]
+    fn a_number_that_another_peer_has_now_is_not_chosen() {
+        let mut peers =
+            table(r#"[{"id":1,"addr":"a","conntime":10},{"id":2,"addr":"b","conntime":11}]"#);
+        peers.pick_all();
+        // The node was started again between two answers.
+        peers.update(&json(
+            r#"[{"id":1,"addr":"c","conntime":90},{"id":2,"addr":"b","conntime":11}]"#,
+        ));
+        assert_eq!(peers.detailed().map(|peer| peer.id), Some(2));
+        let calls = peers.disconnect();
+        assert_eq!(
+            calls,
+            [Call::new("disconnectnode", [Value::str(""), Value::int(2)])]
+        );
     }
 
     #[test]

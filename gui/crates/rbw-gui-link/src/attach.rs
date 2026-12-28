@@ -58,7 +58,10 @@ pub fn attach(
     }
     // Core says what it throws there, such as two chains at once, without these words.
     args.read_config_files(true).map_err(|error| match error {
-        ConfigFileError::Failed(error) => format!("Error reading configuration file: {error}"),
+        ConfigFileError::Failed(error) => {
+            let error = without_the_line(&error.to_string());
+            format!("Error reading configuration file: {error}")
+        }
         ConfigFileError::Exception(error) => error.to_string(),
     })?;
     let chain = args.get_chain_type().map_err(says)?;
@@ -98,6 +101,21 @@ pub fn attach(
     endpoint
         .map(|endpoint| (chain, endpoint))
         .ok_or_else(|| tr.with(&own::NOT_HERE, &[&host]))
+}
+
+/// What is wrong with the configuration file, with the number of the line and without the line: Core repeats it, and a
+/// password may stand in it.
+fn without_the_line(error: &str) -> String {
+    const DASH: &str = ", options in configuration file must be specified without leading -";
+    let place = error
+        .split_once(": ")
+        .map(|(place, _)| place)
+        .filter(|place| place.starts_with("parse error on line "));
+    match place {
+        Some(place) if error.ends_with(DASH) => format!("{place}{DASH}"),
+        Some(place) => place.to_owned(),
+        None => error.to_owned(),
+    }
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -228,8 +246,17 @@ mod tests {
             ),
             (
                 "-x=1\n",
-                "Error reading configuration file: parse error on line 1: -x=1, options in configuration file must be \
+                "Error reading configuration file: parse error on line 1, options in configuration file must be \
                  specified without leading -",
+            ),
+            (
+                "server=1\nrpcpassword: a, b\n",
+                "Error reading configuration file: parse error on line 2",
+            ),
+            (
+                "rpcpassword=a#b\n",
+                "Error reading configuration file: parse error on line 1, using # in rpcpassword can be ambiguous and \
+                 should be avoided",
             ),
         ] {
             folder.write("bitcoin.conf", text);

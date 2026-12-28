@@ -433,8 +433,9 @@ mod tests {
 
     #[test]
     fn a_password_is_not_printed() {
-        let endpoint = Endpoint::of("::1", 1, Credential::Password(b"CANARY-word".to_vec()));
-        assert!(!format!("{endpoint:?}").contains("CANARY"));
-        assert!(!format!("{endpoint:?}").contains("67, 65"));
+        let endpoint = Endpoint::of("::1", 1, password());
+        assert!(!format!("{endpoint:?}").contains("www"));
+        // As numbers neither.
+        assert!(!format!("{endpoint:?}").contains("119, 119"));
     }
 }
