@@ -33,7 +33,12 @@ fn backup(fixture: &Fixture) -> PathBuf {
 }
 
 fn copies(fixture: &Fixture) -> usize {
-    fs::read_dir(fixture.dir.path().join("rbw-wallet-copies")).map_or(0, Iterator::count)
+    let wallets = fs::read_dir(fixture.dir.path().join("rbw-wallet-copies"));
+    wallets.map_or(0, |wallets| {
+        wallets
+            .map(|wallet| fs::read_dir(wallet.unwrap().path()).unwrap().count())
+            .sum()
+    })
 }
 
 fn sidecars(fixture: &Fixture) -> usize {
