@@ -645,7 +645,7 @@ fn a_message_over_the_limit_is_not_encoded() {
     });
     let result = Message::EdgeConfig(Box::new(config)).encode();
     assert!(
-        matches!(result, Err(EncodeError::TooLarge { len }) if len > MAX_FRAME_LEN),
+        matches!(result, Err(EncodeError::TooLarge { len, max: MAX_FRAME_LEN }) if len > MAX_FRAME_LEN),
         "{:?}",
         result.map(|bytes| bytes.len())
     );

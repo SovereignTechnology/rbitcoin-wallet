@@ -620,71 +620,22 @@ tests() {
         echo "TEST ${target} suite deselected ${d%%|*} ${d#*|}" | tee -a "${results}/${target}-tests.txt"
     done
     s=${SECONDS}
-    local xml="${logs}/${target}-suite.xml"
+    local xml="${logs}/${target}-suite.xml" status=0
     # Its own runner's arguments (run_tests.sh, run_jm_tests). timeout signals the whole process group: pytest and the
     # IRC servers conftest.py starts (it stops them itself when the session ends).
     (cd "${jm}" && exec timeout -s INT --kill-after=60 "${JMCS_TEST_TIMEOUT:-1500}" python3 -m pytest -v -rfE \
         --btcconf="${conf}" --btcpwd="${RPC_PASSWORD}" --btcroot="$(node_bin)" --btcuser="${RPC_USER}" --nirc=2 -p no:warnings \
         -p no:cacheprovider -o junit_logging=all --junitxml="${xml}" "${TEST_FILES[@]}" "${args[@]}") \
-        >"${logs}/${target}-suite.log" 2>&1 || true
+        >"${logs}/${target}-suite.log" 2>&1 || status=$?
     # conftest.py stops the node at the end of the session; make sure it is down before the next part.
     for _ in $(seq 1 120); do "${cli_dir}/bitcoin-cli" -regtest -conf="${conf}" getblockcount >/dev/null 2>&1 || break; sleep 1; done
     "${cli_dir}/bitcoin-cli" -regtest -conf="${conf}" stop >/dev/null 2>&1 || true
-    python3 -I - "${xml}" "${target}" "${jm}" <<'PY' | redact | tee -a "${results}/${target}-tests.txt"
-import sys
-import xml.etree.ElementTree as ET
-from pathlib import Path
-
-import hashlib
-
-xml, target, jm = sys.argv[1:4]
-if not Path(xml).exists():
-    print(f"TESTS {target} suite error=no junit report")
-    sys.exit(0)
-
-
-def node_id(classname: str, name: str) -> str:
-    """pytest's id of a test from the report's dotted class name: the file, then any class in it. Long parameters
-    (some are upstream's test vectors: a mnemonic, PSBTs) print as a digest."""
-    if "[" in name and name.endswith("]"):
-        base, param = name[:-1].split("[", 1)
-        if len(param) > 60 or " " in param:
-            name = f"{base}[#{hashlib.sha256(param.encode()).hexdigest()[:12]}]"
-    parts = classname.split(".")
-    for n in range(len(parts), 0, -1):
-        path = "/".join(parts[:n]) + ".py"
-        if (Path(jm) / path).is_file():
-            return "::".join([path, *parts[n:], name])
-    return classname + "::" + name
-
-
-# One outcome per test: a test that fails and then errors in its teardown is in the report twice; the first of failed,
-# error, skipped, passed wins.
-rank = {"failed": 0, "error": 1, "skipped": 2, "passed": 3}
-tests = {}
-for case in ET.parse(xml).getroot().iter("testcase"):
-    test = node_id(case.get("classname", ""), case.get("name", ""))
-    outcome, why = "passed", ""
-    for kind in ("failure", "error", "skipped"):
-        node = case.find(kind)
-        if node is not None:
-            outcome = {"failure": "failed"}.get(kind, kind)
-            why = " ".join((node.get("message") or node.text or "").split())[:200]
-            break
-    if test not in tests or rank[outcome] < rank[tests[test][0]]:
-        tests[test] = (outcome, why)
-counts = {"passed": 0, "failed": 0, "error": 0, "skipped": 0}
-for test, (outcome, why) in tests.items():
-    counts[outcome] += 1
-    print(f"TEST {target} suite {outcome} {test} {why}".rstrip())
-print(f"TESTS {target} suite " + " ".join(f"{k}={v}" for k, v in counts.items()))
-PY
-    local line
+    local word=FAIL line
+    if python3 -I "${harness}/suite_report.py" suite "${target}" suite "${jm}" "${xml}" "${status}" |
+        redact | tee -a "${results}/${target}-tests.txt"; then word=PASS; fi
     line="$(grep "^TESTS ${target} suite " "${results}/${target}-tests.txt" | tail -1)"
-    if [[ "${line}" == *"failed=0 error=0"* && "${line}" != *" passed=0 "* ]]; then
-        record tests/suite PASS "${line#TESTS "${target}" suite }, $((SECONDS - s)) s"
-    else
-        record tests/suite FAIL "${line#TESTS "${target}" suite }, $((SECONDS - s)) s"
+    record tests/suite "${word}" "${line#TESTS "${target}" suite }, $((SECONDS - s)) s"
+    if [[ "${word}" == FAIL ]]; then
         grep -E '^(FAILED|ERROR) ' "${logs}/${target}-suite.log" | head -40 | redact
         show "${logs}/${target}-suite.log" 30
     fi
@@ -714,35 +665,5 @@ echo
 echo "== summary (joinmarket-clientserver $(git -C "${jm}" describe --tags --always 2>/dev/null || echo pinned))"
 rc=0
 # shellcheck disable=SC2086
-python3 -I - "${results}" ${targets} <<'PY' || rc=1
-import sys
-from pathlib import Path
-
-results, targets = Path(sys.argv[1]), sys.argv[2:]
-steps, verdict = [], {}
-for t in targets:
-    for line in (results / f"{t}.txt").read_text().splitlines():
-        _, _, step, v, *_ = line.split(" ", 4) + [""]
-        if step not in steps:
-            steps.append(step)
-        verdict[(t, step)] = v
-print(f"{'step':<22}" + "".join(f"{t:<8}" for t in targets))
-for step in steps:
-    print(f"{step:<22}" + "".join(f"{verdict.get((t, step), '-'):<8}" for t in targets))
-# The tests whose outcome differs between the targets.
-if len(targets) == 2:
-    outcome = {}
-    for t in targets:
-        path = results / f"{t}-tests.txt"
-        for line in path.read_text().splitlines() if path.exists() else []:
-            if line.startswith("TEST "):
-                _, _, suite, o, test, *_ = line.split(" ", 5) + [""]
-                outcome[(t, suite, test)] = o
-    keys = sorted({(s, n) for (_, s, n) in outcome})
-    diff = [(s, n) for (s, n) in keys if outcome.get((targets[0], s, n)) != outcome.get((targets[1], s, n))]
-    print(f"tests with another outcome on {targets[1]} than on {targets[0]}: {len(diff)}")
-    for s, n in diff:
-        print(f"  {s} {n}: {outcome.get((targets[0], s, n), '-')} -> {outcome.get((targets[1], s, n), '-')}")
-sys.exit(0 if all(v == "PASS" for v in verdict.values()) else 1)
-PY
+python3 -I "${harness}/suite_report.py" summary "${results}" ${targets} || rc=1
 exit "${rc}"
