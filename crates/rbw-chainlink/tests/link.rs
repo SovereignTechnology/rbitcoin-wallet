@@ -342,7 +342,7 @@ fn what_is_no_answer_is_an_error() {
     for bytes in [
         &b""[..],
         b"\0",
-        b"\x08",
+        b"\x09",
         b"\xff",
         b"\x01more",
         b"\x06\0",
