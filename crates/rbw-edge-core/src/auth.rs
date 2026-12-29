@@ -174,6 +174,8 @@ impl Whitelist {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Read as _;
+
     use super::*;
     use rbw_coreutil::encode_base64;
     use rbw_ipc::Secret;
@@ -191,6 +193,14 @@ mod tests {
         let salt = "5a".repeat(16);
         let hash = password_hmac(salt.as_bytes(), password.as_ref());
         entry(user, &salt, &hash)
+    }
+
+    /// A password as the launcher makes them, 32 bytes in hex, made up when the test runs.
+    fn made_up() -> String {
+        let mut bytes = [0_u8; 32];
+        let mut random = std::fs::File::open("/dev/urandom").unwrap();
+        random.read_exact(&mut bytes).unwrap();
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
     }
 
     fn basic(user_pass: &[u8]) -> Vec<u8> {
@@ -270,9 +280,9 @@ mod tests {
     /// TR-029: the interface's password is good for `__gui__` alone, and only where no entry of the operator's fits.
     #[test]
     fn the_graphical_interface_has_an_entry_of_its_own() {
-        let password = "0123abcd".repeat(8);
+        let (password, of_the_cookie) = (made_up(), made_up());
         let own = salted("__gui__", &password);
-        let cookie = salted("__cookie__", "5ca1ab1e".repeat(8));
+        let cookie = salted("__cookie__", &of_the_cookie);
         let header = |user: &str, pass: &str| basic(format!("{user}:{pass}").as_bytes());
         let good = header("__gui__", &password);
 
@@ -282,7 +292,7 @@ mod tests {
         assert_eq!(credentials.rpc_authorized(&good), None);
         for bad in [
             header("__cookie__", &password),
-            header("__gui__", &"5ca1ab1e".repeat(8)),
+            header("__gui__", &of_the_cookie),
             header("__gui__", ""),
             header("", &password),
             basic(b"__gui__"),
@@ -290,7 +300,7 @@ mod tests {
         ] {
             assert!(!credentials.is_gui(&bad));
         }
-        assert!(!format!("{credentials:?}").contains("0123abcd"));
+        assert!(!format!("{credentials:?}").contains(&password));
 
         // Without an interface there is nobody to be.
         let without = Credentials::new(&[cookie]).with_gui(None);
