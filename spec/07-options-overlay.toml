@@ -401,6 +401,7 @@ mapping = "asmap"
 conversion = "fn"
 node_key = "asmap"
 refused_when = "the bare form (embedded map)"
+function = "Core's checks: the file is there, and holds a map"
 note = "a path -> asmap, made absolute (rbitcoin:crates/rbitcoin-node/src/config.rs:2060). The bare form (embedded map) refused"
 
 ["-bantime"]
@@ -417,7 +418,7 @@ requirement = "LA-042"
 mapping = "bind"
 conversion = "fn"
 node_key = "listen"
-function = "Core checks host and port; =onion kept"
+function = "Core checks host and port; =onion kept; the launcher's own listener before them (LA-051)"
 note = "each -> listen (rbitcoin:crates/rbitcoin-node/src/config.rs:1508-1524), =onion kept"
 
 ["-cjdnsreachable"]
@@ -448,6 +449,7 @@ default = true
 mapping = "discover"
 conversion = "fn"
 node_key = "no_discover"
+function = "0 -> no_discover=1; 1 -> discover_from_peers=1 where the node would announce the right address"
 warning = "with -proxy the node would tell an onion -externalip to clearnet peers too"
 note = "0 -> no_discover=1, but not beside an -externalip while the node listens: the node's key would keep that address unannounced too. It stays, with a warning, for an onion address when IPv4 or IPv6 peers are dialled through -proxy: the node would tell them that address"
 
@@ -477,7 +479,7 @@ requirement = "LA-043"
 mapping = "externalip"
 conversion = "fn"
 node_key = "external_ip"
-function = "Core resolves the address and fails on a bad one"
+function = "Core resolves the address and fails on a bad one; with -discover the addresses that -bind and -whitebind name are written too"
 note = "external_ip"
 
 ["-fixedseeds"]
@@ -504,7 +506,7 @@ mapping = "listen"
 conversion = "fn"
 node_key = "listen"
 function = "computed listen entries"
-note = "0 -> listen=0 (rbitcoin:crates/rbitcoin-node/src/config.rs:1508-1512, :2174-2179). 1 with no -bind/-whitebind: listen=[::]:<port> and listen=0.0.0.0:<port>, Core's bind-on-any (core:src/init.cpp:2260, core:src/net.cpp:3556-3565). The node's own default is loopback (rbitcoin:docs/operator/operations.md:70). Both binds together: probe:node-dualstack-listen"
+note = "0 -> listen=0 (rbitcoin:crates/rbitcoin-node/src/config.rs:1508-1512, :2189-2194), and so is a node to which -maxconnections leaves no inbound slot. 1 with no -bind/-whitebind: listen=[::]:<port> and listen=0.0.0.0:<port>, Core's bind-on-any (core:src/init.cpp:2260, core:src/net.cpp:3556-3565). The node's own default is loopback (rbitcoin:docs/operator/operations.md:70). Both binds together: probe:node-dualstack-listen"
 
 ["-listenonion"]
 owner = "node"
@@ -527,7 +529,7 @@ mapping = "maxconnections"
 conversion = "fn"
 node_key = "max_inbound"
 refused_when = "0"
-note = "max_inbound = max(0, n - 11), Core's own rule (8 + 2 + 1 outbound slots, core:src/init.cpp:578-581, core:src/net.h:69-75, :1128-1131; the adapter uses max(1, n - 11), rbitcoin:scripts/core-functional/bitcoind:244-246); outbound stays the node's. 0 refused"
+note = "max_inbound = max(0, n - 11), Core's own rule (8 + 2 + 1 outbound slots, core:src/init.cpp:578-581, core:src/net.h:69-75, :1128-1131; the adapter uses max(1, n - 11), rbitcoin:scripts/core-functional/bitcoind:244-246), and max_outbound = min(n, 8); no lines at 200. 0 refused"
 
 ["-inboundrelaypercent"]
 owner = "node"
@@ -584,8 +586,8 @@ default = true
 mapping = "i2pacceptincoming"
 conversion = "fn"
 node_key = "i2p_accept_incoming"
-function = "acts only with -i2psam and listening"
-note = "with -i2psam and listening -> i2p_accept_incoming=1"
+function = "acts only with -i2psam, listening and an inbound slot; warned about with a router on another machine"
+note = "with -i2psam, listening and an inbound slot -> i2p_accept_incoming=1; the peers come in at the launcher's own listener (LA-051)"
 
 ["-onlynet"]
 owner = "node"
@@ -727,7 +729,7 @@ requirement = "LA-043"
 mapping = "whitebind"
 conversion = "fn"
 node_key = "net_permission_bind"
-function = "Core parses the permissions; probe:node-permission-names"
+function = "Core parses the permissions, the node's v1 is written before them where it takes it, and warnings say what does not hold; probe:node-permission-names"
 note = "net_permission_bind; permission names: probe:node-permission-names"
 
 ["-whitelist"]
@@ -737,7 +739,7 @@ requirement = "LA-043"
 mapping = "whitelist"
 conversion = "fn"
 node_key = "net_permission"
-function = "Core parses the permissions"
+function = "Core parses the permissions, and warnings say what does not hold"
 note = "net_permission"
 
 ["-zmqpubhashblock"]

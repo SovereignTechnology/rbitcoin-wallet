@@ -228,6 +228,18 @@ option = "-bind"
 status = "built"
 
 [[row]]
+id = "CM-032"
+difference = "The permissions of a -whitebind"
+product = "the node's own permission v1 is written before those the value names, wherever the node takes it, and the bare form is written out: such a listener then takes v1 connections too, as Core's does (rbitcoin:crates/rbitcoin-net/src/v1.rs:210-238)"
+conformance = "the value as it was given"
+needed_by = "p2p_permissions.py, which compares the permissions that getpeerinfo lists for a peer with the ones it gave (core:test/functional/p2p_permissions.py:57-68, :147-154): the node lists v1 among them"
+why = "a listener of the node's without it takes v2 connections only (BIP 324), and a wallet or an indexer that is given its permissions this way can be one that knows v1 only"
+binary = "rbw-launcher-conformance"
+hook = "conformance_verdicts"
+option = "-whitebind"
+status = "built"
+
+[[row]]
 id = "CM-021"
 difference = "Wallet log lines with addresses"
 product = "never (spec/06 SE-001)"

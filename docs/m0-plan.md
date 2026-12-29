@@ -825,7 +825,7 @@ real node or Core's test framework.)
   `natpmp=0` (`:544`, `:545`, `:552`) → nothing and no warning; `peertimeout=999999999` (`:550`) →
   `peer_timeout=999999999`; `printtoconsole=0`, `shrinkdebugfile=0` (`:551`, `:553`) → the launcher's;
   `connect=0` (`:556-557`) → refused by the product, the conformance row below; `maxconnections=76` (`:571`) →
-  `max_inbound=65`; `par=2`, `prevoutfetchthreads=1` (`:572`, `:574`) → warned. `bind=127.0.0.1`
+  `max_inbound=65` and `max_outbound=8`; `par=2`, `prevoutfetchthreads=1` (`:572`, `:574`) → warned. `bind=127.0.0.1`
   (`core:test/functional/test_framework/test_framework.py:443-444`, on by default, `:114`) → `listen=127.0.0.1:P`
   and the line `parameter interaction: -bind set -> setting -listen=1`; without it `TestNode.start` adds
   `-bind=0.0.0.0:P` and `-bind=127.0.0.1:T=onion` (`core:test/functional/test_framework/test_node.py:253-261`) →
@@ -838,7 +838,7 @@ real node or Core's test framework.)
   (`uses_wallet` is false by default, `core:test/functional/test_framework/test_framework.py:127`) → no wallet
   process; `-v2transport=0` → warned, `=1` → nothing. Node 0's `rbw-node.conf` in a default test, through the
   conformance row: `datadir=<tmp>/node0/regtest/rbitcoin`, `network=regtest`, `rpc=1` (and `rpc_socket` when the path is too long for a socket), `health_listen=127.0.0.1:0`,
-  `listen=127.0.0.1:P`, `no_discover=1`, `no_seeds=1`, `max_inbound=65`, `peer_timeout=999999999`,
+  `listen=127.0.0.1:P`, `no_discover=1`, `no_seeds=1`, `max_inbound=65`, `max_outbound=8`, `peer_timeout=999999999`,
   `ua_comment=testnode0`. `the_frameworks_default_start_is_served_but_for_connect_0_in_the_product` (since S14 in
   `crates/rbw-launcher/tests/edge/cases.rs`, run against both builds) starts nodes 0 and 1 that way, side by side,
   from the framework's files and arguments rebuilt in `framework_conf` and `framework_argv`, and makes its first

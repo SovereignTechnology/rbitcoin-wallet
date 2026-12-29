@@ -26,13 +26,19 @@ use crate::wallet::Wallet;
 /// `TIMESTAMP_WINDOW` (`core:src/chain.h:29-37`): how far a block's time can be from the time of its transactions.
 pub const TIMESTAMP_WINDOW: i64 = 2 * 60 * 60;
 
-/// The chain did not answer. The text is for the caller of the RPC, with code -28 (`spec/04a` CC-306).
+/// The chain did not answer. The text is for the caller of the RPC.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChainError(pub String);
+pub enum ChainError {
+    /// It can answer later: code -28, on which clients ask again (`spec/04a` CC-306).
+    Away(String),
+    /// What the wallet needs of it does not come back, however often it is asked: code -4 (`spec/04a` CC-307).
+    Lost(String),
+}
 
 impl fmt::Display for ChainError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        let (Self::Away(text) | Self::Lost(text)) = self;
+        f.write_str(text)
     }
 }
 
@@ -91,6 +97,19 @@ impl fmt::Debug for BlockInfo<'_> {
             .field("height", &self.height)
             .finish_non_exhaustive()
     }
+}
+
+/// Blocks in a row from before the wallet's birth, which it is told of without anybody reading them (`spec/04` CS-033).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OldBlocks {
+    /// The last of them.
+    pub last: BlockHash,
+    /// Its height.
+    pub height: i32,
+    /// How many they are.
+    pub count: u64,
+    /// The greatest time among the last one and its ancestors.
+    pub chain_time_max: i64,
 }
 
 /// `MemPoolRemovalReason` (`core:src/kernel/mempool_removal_reason.h:13-20`).
