@@ -46,10 +46,25 @@ fn a_reply_comes_after_its_lines_are_logged() {
         early += 1;
         assert!(early < 1000, "no reply waits\n{}", edge.log_text());
     }
-    let seq = match edge.recv() {
+    let asked = |edge: &mut Edge| match edge.recv() {
         Ok(Message::LogSync { seq }) => seq,
         other => panic!("no log_sync: {other:?}\n{}", edge.log_text()),
     };
+    let seq = asked(&mut edge);
+    edge.send(&Message::LogSynced { seq });
+    assert_reply(&client.reply(), 404, b"");
+
+    // That quiet would also be there if the reply before had gone out first and the edge had asked only then: the thread
+    // that writes these replies waits, and with it every request. So once more, with no question left open.
+    while let Ok(Some(seq)) = edge.log_sync_within(A_WHILE) {
+        edge.send(&Message::LogSynced { seq });
+    }
+    client.send(get("/none"));
+    let seq = asked(&mut edge);
+    assert!(
+        client.is_quiet_for(Duration::from_millis(200)),
+        "the reply is there before the launcher has the lines"
+    );
     edge.send(&Message::LogSynced { seq });
     assert_reply(&client.reply(), 404, b"");
 
