@@ -14,7 +14,7 @@ use rbw_ipc::child::{
     CATEGORY_ALL, control_channel, install_panic_hook, own_error, write_log_line,
 };
 use rbw_ipc::{
-    BlockHashText, Hello, LinkReader, MAX_FRAME_LEN, Message, RecvError, Role, write_message,
+    BlockHashText, Hello, LinkReader, MAX_FRAME_LEN, Message, RecvError, Role, write_to_launcher,
 };
 use rbw_nodelink::{Credential, Limits, NodeLink, Target};
 
@@ -161,7 +161,7 @@ fn run_until_told(build: &str) -> Result<(), String> {
             .map_err(|e| channel_fault(&e))?,
         other => return Err(unexpected(&other)),
     }
-    write_message(&channel, &Message::Hello(Hello::new(Role::Chain, build)))
+    write_to_launcher(&channel, &Message::Hello(Hello::new(Role::Chain, build)))
         .map_err(|e| e.to_string())?;
     let config = match next() {
         Ok((Message::ChainConfig(config), _)) => config,
@@ -218,7 +218,7 @@ fn run_until_told(build: &str) -> Result<(), String> {
                 // One that cannot be sent: the launcher is gone, which the reading finds out, or a warning of the
                 // node's is longer than a frame.
                 if let Some(message) = report(event) {
-                    let _ = write_message(&channel, &message);
+                    let _ = write_to_launcher(&channel, &message);
                 }
             },
         );

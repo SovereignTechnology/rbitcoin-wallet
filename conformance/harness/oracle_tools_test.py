@@ -12,7 +12,9 @@
 - the end of a record of Core's RPC help (conformance/harness/record_core_rpc.py): the same when Core gives no conversion
   table;
 - the end of the baseline run (conformance/harness/baseline.sh): one that did not record a text of Core's ends with 1,
-  after the rest is done.
+  after the rest is done;
+- what the JoinMarket labs make of a run of their consumer's suite (conformance/harness/suite_report.py): one that its
+  time limit cut off has not passed, though its report names no fault.
 
     python3 conformance/harness/oracle_tools_test.py
 
@@ -322,6 +324,82 @@ class Baseline(unittest.TestCase):
                     self.assertEqual(run.returncode, status, run.stderr)
                     # The long runs are made all the same.
                     self.assertIn("== core-32.1-on-nodepin: pass 2; regressions 0", run.stdout.splitlines())
+
+
+class SuiteReport(unittest.TestCase):
+    """Reports as pytest 6.2.5 writes them. One of a run that was interrupted has the tests that came to their end, and
+    for the one that hung an entry with a time and nothing else."""
+    HUNG = '<testcase time="0.1" />'
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        (self.folder / "test").mkdir()
+        (self.folder / "test/test_wallet.py").touch()
+
+    @staticmethod
+    def case(n, inner=""):
+        return f'<testcase classname="test.test_wallet.Some" name="test_{n}" time="0.1">{inner}</testcase>'
+
+    def judge(self, *arguments):
+        return subprocess.run([sys.executable, "-I", CONFORMANCE / "harness/suite_report.py", *arguments],
+                              capture_output=True, text=True)
+
+    def suite(self, target, cases, status="0"):
+        report = self.folder / "report.xml"
+        report.write_text(f'<?xml version="1.0"?><testsuites><testsuite>{"".join(cases)}</testsuite></testsuites>')
+        return self.judge("suite", target, "own", self.folder, report, status)
+
+    def test_a_run_passes_when_all_of_it_ran_and_passed(self):
+        case, failure = self.case, '<failure message="x  y"/>'
+        for what, cases, status, passes, line in (
+            ("all", [case(0), case(1), case(2, '<skipped message="no"/>')], "0", True,
+             "passed=2 failed=0 error=0 skipped=1 exit=0"),
+            ("one fails", [case(0), case(1, failure)], "1", False, "passed=1 failed=1 error=0 skipped=0 exit=1"),
+            ("the end of one fails", [case(0), case(0, '<error message="x"/>')], "1", False,
+             "passed=0 failed=0 error=1 skipped=0 exit=1"),
+            ("the second hangs", [case(0), self.HUNG], "124", False,
+             "passed=1 failed=0 error=0 skipped=0 cut_off=1 exit=124"),
+            ("the second hangs, and its end is lost", [case(0), self.HUNG], "0", False,
+             "passed=1 failed=0 error=0 skipped=0 cut_off=1 exit=0"),
+            ("cut off between two", [case(0)], "124", False, "passed=1 failed=0 error=0 skipped=0 exit=124"),
+            ("nothing ran", [], "0", False, "passed=0 failed=0 error=0 skipped=0 exit=0"),
+        ):
+            with self.subTest(what):
+                run = self.suite("ours", cases, status)
+                self.assertEqual((run.returncode == 0, run.stderr), (passes, ""))
+                self.assertEqual(run.stdout.splitlines()[-1], f"TESTS ours own {line}")
+        self.assertIn("TEST ours own failed test/test_wallet.py::Some::test_1 x y\n",
+                      self.suite("ours", [case(1, failure)], "1").stdout)
+
+    def test_no_report_is_no_pass(self):
+        run = self.judge("suite", "ours", "own", self.folder, self.folder / "none.xml", "0")
+        self.assertEqual((run.returncode, run.stdout),
+                         (1, "TESTS ours own error=no junit report (FileNotFoundError) exit=0\n"))
+
+    def test_the_summary_wants_on_the_second_what_the_first_has(self):
+        def results(target, steps, cases):
+            (self.folder / f"{target}.txt").write_text(
+                "".join(f"STEP {target} {step} {word} said\n" for step, word in steps))
+            (self.folder / f"{target}-tests.txt").write_text(self.suite(target, cases).stdout)
+
+        both, step = [self.case(0), self.case(1)], [("tests/own", "PASS")]
+        for what, steps, cases, status, says in (
+            ("alike", step, both, 0, "tests with another outcome on ours than on core: 0"),
+            ("a test is missing", step, both[:1], 1, "  own test/test_wallet.py::Some::test_1: passed -> -"),
+            ("a test more", step, [*both, self.case(2)], 0, "  own test/test_wallet.py::Some::test_2: - -> passed"),
+            ("a step failed", [("tests/own", "FAIL")], both, 1, "tests/own             PASS    FAIL    "),
+            ("a step failed first", [("tests/own", "FAIL"), *step], both, 1, "tests/own             PASS    FAIL    "),
+            ("a step is missing", [("other", "PASS")], both, 1, "tests/own             PASS    -       "),
+            ("no step", [], both, 1, "tests/own             PASS    -       "),
+        ):
+            with self.subTest(what):
+                results("core", step, both)
+                results("ours", steps, cases)
+                run = self.judge("summary", self.folder, "core", "ours")
+                self.assertEqual((run.returncode, run.stderr), (status, ""))
+                self.assertIn(says, run.stdout.splitlines())
 
 
 if __name__ == "__main__":

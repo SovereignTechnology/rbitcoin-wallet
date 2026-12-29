@@ -31,19 +31,21 @@ pub const CHILD_FRAME_LIMIT: usize = 256 * 1024;
 /// A message that cannot be put in a frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EncodeError {
-    /// The payload is longer than [`MAX_FRAME_LEN`].
+    /// The payload is longer than the other end takes: [`MAX_FRAME_LEN`], or [`CHILD_FRAME_LIMIT`] of a child's.
     TooLarge {
         /// The payload's length.
         len: usize,
+        /// The limit.
+        max: usize,
     },
 }
 
 impl fmt::Display for EncodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::TooLarge { len } => write!(
+            Self::TooLarge { len, max } => write!(
                 f,
-                "control message of {len} bytes is over the frame limit of {MAX_FRAME_LEN}"
+                "control message of {len} bytes is over the frame limit of {max}"
             ),
         }
     }
@@ -151,7 +153,10 @@ impl Error for DecodeError {}
 
 /// `payload` with its length prefix.
 pub(crate) fn encode_frame(payload: &[u8]) -> Result<Vec<u8>, EncodeError> {
-    let too_large = EncodeError::TooLarge { len: payload.len() };
+    let too_large = EncodeError::TooLarge {
+        len: payload.len(),
+        max: MAX_FRAME_LEN,
+    };
     if payload.len() > MAX_FRAME_LEN {
         return Err(too_large);
     }
