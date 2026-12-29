@@ -250,6 +250,8 @@ fn parent() -> i32 {
         take_all(move || listener.accept());
     }
     let datagrams = UnixDatagram::bind(dir.join("datagrams.sock")).expect("a unix socket");
+    datagrams.set_nonblocking(true).expect("nonblocking");
+    let mut got = [0; 8];
     let listen = || {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a TCP socket");
         let addr = listener.local_addr().expect("address");
@@ -279,6 +281,13 @@ fn parent() -> i32 {
             failures.push(format!("the child ended with {}", out.status));
         }
         checked += judge(scenario, &probes, &mut failures);
+        let calls = probes.get("calls").copied().unwrap_or("missing");
+        // Read in any case, so that nothing is left for the next scenario. Without the filter it may arrive.
+        if datagrams.recv(&mut got).is_ok() && calls.starts_with("applied") {
+            failures.push(format!(
+                "{scenario}: the child reached another socket with a datagram"
+            ));
+        }
         if failures.len() > before {
             eprintln!(
                 "node_policy FAILED, {scenario}:\n{text}\n{}",
@@ -290,11 +299,8 @@ fn parent() -> i32 {
     let (one, _other) = UnixDatagram::pair().expect("a pair");
     one.connect(dir.join("datagrams.sock")).expect("connect");
     one.send(b"in").expect("send");
-    let mut got = [0; 8];
     let count = datagrams.recv(&mut got).expect("receive");
-    if got[..count] != *b"in" {
-        failures.push("a child reached another socket with a datagram".to_owned());
-    }
+    assert_eq!(&got[..count], b"in");
     let _ = fs::remove_dir_all(&dir);
     for failure in &failures {
         eprintln!("node_policy FAILED {failure}");
