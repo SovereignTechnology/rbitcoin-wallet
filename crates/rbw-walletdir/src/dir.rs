@@ -10,7 +10,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use crate::error::{DatabaseError, DatabaseStatus};
-use crate::files::{PlainError, read_plain};
+use crate::files::{FileId, PlainError, open_files, read_plain};
 use crate::log::Log;
 use crate::network::MessageStart;
 use crate::path::{
@@ -183,6 +183,17 @@ fn look<T>(
     read: impl FnOnce(&mut fs::File) -> io::Result<T>,
 ) -> io::Result<Seen<T>> {
     if !exists(path)? {
+        return Ok(Seen::Nothing);
+    }
+    // As Core, which asks for the size first and does not open what is too small. The launcher lists the wallet directory,
+    // and that can be the data directory: a descriptor of ours on its `.lock`, which is empty, would drop the launcher's
+    // own lock when it is closed (`spec/07` LA-101).
+    let small = fs::metadata(path).is_ok_and(|metadata| {
+        metadata.is_file()
+            && metadata.len() < least
+            && !open_files().contains(FileId::of(&metadata))
+    });
+    if small {
         return Ok(Seen::Nothing);
     }
     let found = read_plain(path, |file, metadata| {

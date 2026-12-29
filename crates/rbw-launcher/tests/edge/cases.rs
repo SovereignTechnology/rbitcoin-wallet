@@ -2658,8 +2658,96 @@ fn wallet_error(code: i32, message: &str) -> String {
     format!(r#"{{"code":{code},"message":"{message}"}}"#)
 }
 
-/// `createwallet`, `getnewaddress`, `listwallets`, `listwalletdir`, `unloadwallet`, `loadwallet` and the shutdown: what
-/// the process is told, what `settings.json` says after each, and that a name is free once the answer is there.
+/// A client chooses the name of a wallet and the path of a file, and the launcher takes 256 KiB from a child. What does not
+/// fit fails the call it came with, and nothing else (`spec/06-security.md` SE-017).
+#[test]
+fn a_name_that_is_too_long_ends_its_call_alone() {
+    let sandbox = Sandbox::new("long-name");
+    let mut launcher = sandbox.start(&[]);
+    launcher.wait_ready();
+    launcher.root_call("createwallet", r#"["w"]"#);
+    let long = "a".repeat(140_000);
+    let refused = wallet_error(-4, "The name of a wallet or the path of a file is too long");
+    for (method, params) in [
+        ("loadwallet", format!(r#"["{long}"]"#)),
+        ("createwallet", format!(r#"["{long}"]"#)),
+        ("restorewallet", format!(r#"["{long}","/none"]"#)),
+        ("restorewallet", format!(r#"["r","/{long}"]"#)),
+        ("backupwallet", format!(r#"["/{long}"]"#)),
+    ] {
+        assert_eq!(launcher.root_call(method, &params), refused, "{method}");
+    }
+    assert_eq!(launcher.root_call("listwallets", "[]"), r#"["w"]"#);
+    launcher.stop().stopped_cleanly();
+}
+
+/// The answer to `listwalletdir` goes to the edge in one message of 16 MiB at most. More wallets than that fail the call, and
+/// nothing else (`spec/06-security.md` SE-017).
+#[test]
+fn more_wallets_than_an_answer_holds() {
+    let sandbox = Sandbox::new("many-wallets");
+    let mut launcher = sandbox.start(&[]);
+    launcher.wait_ready();
+    // Long names, so that some thousands are enough: each byte of a name is two in the message.
+    let mut deep = sandbox.net().join("wallets");
+    for _ in 0..14 {
+        deep.push("d".repeat(250));
+    }
+    fs::create_dir_all(&deep).unwrap();
+    let mut file = vec![0u8; 512];
+    file[..16].copy_from_slice(b"SQLite format 3\0");
+    file[68..72].copy_from_slice(&[0xfa, 0xbf, 0xb5, 0xda]);
+    let make = |from: usize, to: usize| {
+        for n in from..to {
+            let folder = deep.join(format!("{n:0>100}"));
+            fs::create_dir(&folder).unwrap();
+            fs::write(folder.join("wallet.dat"), &file).unwrap();
+        }
+    };
+    make(0, 100);
+    let listed = launcher.root_call("listwalletdir", "[]");
+    assert_eq!(listed.matches(r#""name":"ddd"#).count(), 100);
+    make(100, 2500);
+    assert_eq!(
+        launcher.root_call("listwalletdir", "[]"),
+        wallet_error(
+            -1,
+            "There are too many wallets in the wallet directory to list them"
+        )
+    );
+    assert_eq!(launcher.root_call("listwallets", "[]"), "[]");
+    launcher.stop().stopped_cleanly();
+}
+
+/// A list of the wallets does not open the `.lock` beside them when they lie in the data directory itself: closing it would
+/// drop the launcher's lock on the directory (`spec/07-launcher.md` LA-101).
+#[test]
+fn the_list_of_wallets_keeps_the_lock_of_the_data_directory() {
+    let is_free = |path: &Path| {
+        let file = File::options().read(true).write(true).open(path).unwrap();
+        fcntl_lock(&file, FlockOperation::NonBlockingLockExclusive).is_ok()
+    };
+    let sandbox = Sandbox::new("listed-lock");
+    let net = sandbox.net();
+    // A chain directory that is there before the first start gets no `wallets` (core:src/common/init.cpp:60-63).
+    fs::remove_dir(net.join("wallets")).unwrap();
+    let mut launcher = sandbox.start(&[]);
+    launcher.wait_ready();
+    assert!(!net.join("wallets").exists());
+    let lock = net.join(".lock");
+    assert!(!is_free(&lock));
+    assert_eq!(
+        launcher.root_call("listwalletdir", "[]"),
+        r#"{"wallets":[]}"#
+    );
+    assert!(!is_free(&lock), "the list dropped the lock");
+    launcher.root_call("loadwallet", r#"[".lock"]"#);
+    assert!(!is_free(&lock), "the load dropped the lock");
+    launcher.stop().stopped_cleanly();
+}
+
+/// `createwallet`, `getnewaddress`, `listwallets`, `listwalletdir`, `unloadwallet`, `loadwallet` and the shutdown: what the
+/// process is told, what `settings.json` says after each, and that a name is free once the answer is there.
 #[test]
 fn wallets_are_created_unloaded_loaded_and_closed_at_the_end() {
     let sandbox = Sandbox::new("wallets");
