@@ -112,7 +112,7 @@ citations whose lines did not change and lists the others for a reader, and the 
 | License `MIT OR Apache-2.0` | The maintainer | 2026-11-26 |
 | The repository is public on GitHub from 2026-12-07, before M1's exit gate (this replaces "public after M1's exit gate", 2026-11-26); there is no release until the wallet is usable | The maintainer | 2026-12-07 |
 | First supported rbitcoin release: 0.10.0, when it ships | The maintainer | 2026-11-26 |
-| The supported release is 0.10.5 alone, the one the labs run: 0.10.0 to 0.10.4 (from 2026-11-30) take the same conf keys, but are not tested, 0.10.0 to 0.10.2 answer some RPCs differently, and all of them lack fixes for what a peer can do to the node | plan | 2026-12-21, the release 2026-12-29 |
+| The supported release is 0.10.5 alone, the one the labs run. 0.10.0 to 0.10.4 (from 2026-11-30) take the same conf keys, but lack fixes for what a peer can do to the node. Of them 0.10.3 was tested and supported before; the others are not tested, and 0.10.0 to 0.10.2 answer some RPCs differently | plan | 2026-12-21, the release 2026-12-29 |
 | Identity: our own name everywhere; the front rewrites nothing in `getnetworkinfo`, so clients see the node's own `version` number (190000 unless the operator raises it with the node's flag) and the node's `subversion` | The maintainer | 2026-11-26 |
 | Deprecated-but-supported result fields are included by default (compat profile); a strict listener exists for Core's own tests | The maintainer | 2026-11-26 |
 | Core's `-prune` of 550 or more is mapped to the node's witness pruning, with a warning | The maintainer | 2026-11-26 |
