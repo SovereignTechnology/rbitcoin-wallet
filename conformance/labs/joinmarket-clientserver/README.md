@@ -21,7 +21,9 @@ In a throwaway VM with network, as root, never on a workstation:
 
 `run.sh` (`both`) runs the control run and ours one after the other and prints a table with a column for each and the
 tests whose outcome differs; `run.sh core` or `run.sh ours` runs one. Each run prints a
-`STEP <target> <step> PASS|FAIL <detail>` line per step; the exit status is 0 when every step passed.
+`STEP <target> <step> PASS|FAIL <detail>` line per step; the exit status is 0 when every step passed and, with `both`,
+every test that passed on Core passed on ours. A suite that its time limit cut off has not passed
+(`conformance/harness/suite_report.py`).
 `JMCS_PARTS=scenario` or `JMCS_PARTS=tests` runs one half; `JMCS_TEST_FILES` and `JMCS_TEST_TIMEOUT` narrow the test
 half while a finding is looked at.
 

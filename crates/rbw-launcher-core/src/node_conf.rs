@@ -401,19 +401,19 @@ mod tests {
 
     #[test]
     fn a_default_start_writes_the_launchers_keys_and_cores_bind_on_any_address() {
-        // LA-061, LA-063, LA-064, LA-065; LA-071: no notify key. Decision D12: Core's default listeners,
-        // on the chain's default port (core:src/kernel/chainparams.cpp:624, :153).
+        // LA-061, LA-063, LA-064, LA-065; LA-071: no notify key. Decision D12: Core's default -discover=1 and
+        // its default listeners, on the chain's default port (core:src/kernel/chainparams.cpp:624, :153).
         assert_eq!(
             rendered(&[b"-regtest"], ChainType::Regtest).unwrap(),
             format!(
-                "{HEADER}datadir=/d/regtest/rbitcoin\nnetwork=regtest\nrpc=1\nhealth_listen=127.0.0.1:0\nlisten=[::]:18444\nlisten=0.0.0.0:18444\nlisten=127.0.0.1:18445=onion\n"
+                "{HEADER}datadir=/d/regtest/rbitcoin\nnetwork=regtest\nrpc=1\nhealth_listen=127.0.0.1:0\ndiscover_from_peers=1\nlisten=[::]:18444\nlisten=0.0.0.0:18444\nlisten=127.0.0.1:18445=onion\n"
             )
         );
         let main = rendered(&[], ChainType::Main).unwrap();
         assert!(main.contains("\nnetwork=mainnet\n"), "{main}");
         assert!(
             main.ends_with(
-                "\nlisten=[::]:8333\nlisten=0.0.0.0:8333\nlisten=127.0.0.1:8334=onion\n"
+                "\ndiscover_from_peers=1\nlisten=[::]:8333\nlisten=0.0.0.0:8333\nlisten=127.0.0.1:8334=onion\n"
             ),
             "{main}"
         );

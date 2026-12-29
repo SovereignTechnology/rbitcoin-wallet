@@ -862,8 +862,10 @@ impl<H: Hooks> Launcher<'_, H> {
             }
         }
         for finding in &findings {
-            if let Verdict::Warning(text) = &finding.verdict {
-                self.log(Level::Warning, here!(), text);
+            match &finding.verdict {
+                Verdict::Warning(text) => self.log(Level::Warning, here!(), text),
+                Verdict::Note(text) => self.log(Level::Info, here!(), text),
+                _ => {}
             }
         }
         // Decision D12.

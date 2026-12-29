@@ -1557,8 +1557,8 @@ fn a_node_data_directory_open_to_others_is_refused() {
 fn the_nodes_tcp_rpc_port_is_test_bound_before_the_node_starts() {
     let sandbox = Sandbox::new("rpcport");
     // A port that is certainly busy: this test listens on it.
-    let held = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = held.local_addr().unwrap().port();
+    let port = free_port();
+    let held = TcpListener::bind(("127.0.0.1", port)).unwrap();
     let option = format!("-rbwnoderpcport={port}");
     // core:src/net.cpp:3436
     sandbox.run(&[&option]).failed_with(&format!(
@@ -1756,35 +1756,9 @@ fn the_default_data_directory_follows_xdg_data_home_and_home() {
 
 // ------------------------------------------- the options (step S22; spec/07 sections 2.1, 3 and LA-072)
 
-/// A TCP port nothing listens on, for a listener the launcher is to test-bind a moment later. It is
-/// taken from below the range the kernel hands out by itself, so that no other test's listener on a
-/// port of the kernel's choosing (every fake node has one) can get it in between, and each call gives
-/// another one. Where that range cannot be read or leaves no room, it is the kernel's pick, let go of
-/// again.
+/// A TCP port nothing listens on, for a listener the launcher is to test-bind a moment later.
 fn free_port() -> u16 {
-    static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
-    let range = fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range").unwrap_or_default();
-    let lowest_ephemeral: u16 = range
-        .split_whitespace()
-        .next()
-        .and_then(|low| low.parse().ok())
-        .unwrap_or(0);
-    const FIRST: u16 = 12_000;
-    if let Some(room) = lowest_ephemeral
-        .checked_sub(FIRST)
-        .filter(|room| *room > 2_000)
-    {
-        let start = u16::try_from(std::process::id() % u32::from(room)).unwrap_or(0);
-        for _ in 0..room {
-            let step = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let port = FIRST + (start.wrapping_add(step) % room);
-            if TcpListener::bind(("0.0.0.0", port)).is_ok() {
-                return port;
-            }
-        }
-    }
-    let listener = TcpListener::bind("0.0.0.0:0").unwrap();
-    listener.local_addr().unwrap().port()
+    rbw_testkit::free_port().unwrap()
 }
 
 /// The lines of `rbw-node.conf` after the launcher's own four.
@@ -1805,7 +1779,8 @@ fn every_mapping_reaches_the_node_under_a_key_it_knows() {
     let sandbox = Sandbox::new("every-key");
     let net = sandbox.net();
     fs::create_dir_all(&net).unwrap();
-    fs::write(net.join("ip_asn.dat"), b"not read by the launcher").unwrap();
+    // The smallest map: every address is of one autonomous system.
+    fs::write(net.join("ip_asn.dat"), [0, 0, 0]).unwrap();
     let (p2p, tor, white, peer) = (free_port(), free_port(), free_port(), free_port());
     let args = [
         "-assumevalid=0".to_owned(),
@@ -1847,8 +1822,8 @@ fn every_mapping_reaches_the_node_under_a_key_it_knows() {
     // The fake node knows the 117 keys of the pinned release and no other: it is up, so it knew them all.
     launcher.wait_up();
     // In the table's order. What Core sets for the user is there too (LA-026): -connect turns the DNS
-    // seeds off, and -bind keeps the node listening
-    // although -connect and -proxy are set (core:src/init.cpp:798-849).
+    // seeds off, and -bind keeps the node listening although -connect and -proxy are set
+    // (core:src/init.cpp:798-849). The first listener is the launcher's, for the I2P router.
     assert_eq!(
         mapped_lines(&net),
         [
@@ -1858,6 +1833,7 @@ fn every_mapping_reaches_the_node_under_a_key_it_knows() {
             "prune_seqsigwit=1".to_owned(),
             "block_filter_index=1".to_owned(),
             format!("asmap={}", net.join("ip_asn.dat").display()),
+            "listen=127.0.0.1:0".to_owned(),
             format!("listen=127.0.0.1:{p2p}"),
             format!("listen=127.0.0.1:{tor}=onion"),
             format!("connect=127.0.0.1:{peer}"),
@@ -1865,6 +1841,7 @@ fn every_mapping_reaches_the_node_under_a_key_it_knows() {
             format!("external_ip=1.2.3.4:{p2p}"),
             "listen_onion=1".to_owned(),
             "max_inbound=29".to_owned(),
+            "max_outbound=8".to_owned(),
             "onion=127.0.0.1:9050".to_owned(),
             "i2p_sam=127.0.0.1:7656".to_owned(),
             "i2p_accept_incoming=1".to_owned(),
@@ -1874,7 +1851,7 @@ fn every_mapping_reaches_the_node_under_a_key_it_knows() {
             "proxy=127.0.0.1:9150".to_owned(),
             "peer_timeout=30".to_owned(),
             "tor_control=127.0.0.1:9151".to_owned(),
-            format!("net_permission_bind=noban@127.0.0.1:{white}"),
+            format!("net_permission_bind=v1,noban@127.0.0.1:{white}"),
             "net_permission=noban,in,out@127.0.0.1/32".to_owned(),
             "test=bip94".to_owned(),
             "limit_cluster_count=10".to_owned(),
@@ -2152,6 +2129,7 @@ fn options_that_act_together_give_the_conf_core_would_act_on() {
         [
             format!("listen=127.0.0.1:{p2p}"),
             "max_inbound=29".to_owned(),
+            "max_outbound=8".to_owned(),
             "ua_comment=a".to_owned(),
             "ua_comment=b c".to_owned(),
         ]
@@ -2195,6 +2173,8 @@ fn the_default_listeners_are_cores_and_a_busy_p2p_port_fails_the_start() {
         Some(format!("listen=127.0.0.1:{}=onion", port + 1)),
         "{lines:?}"
     );
+    // Core's default -discover=1.
+    assert_eq!(lines.remove(0), "discover_from_peers=1");
     let log = launcher.log();
     let left_out =
         log.matches("No separate listener on ").count() + log.matches("Not listening on ").count();
@@ -2206,8 +2186,8 @@ fn the_default_listeners_are_cores_and_a_busy_p2p_port_fails_the_start() {
     launcher.stop().stopped_cleanly();
 
     // LA-072: a P2P port that is taken fails the start now, in Core's words (core:src/net.cpp:3436).
-    let held = TcpListener::bind("127.0.0.1:0").unwrap();
-    let busy = held.local_addr().unwrap().port();
+    let busy = free_port();
+    let held = TcpListener::bind(("127.0.0.1", busy)).unwrap();
     for option in [
         format!("-bind=127.0.0.1:{busy}"),
         format!("-bind=127.0.0.1:{busy}=onion"),

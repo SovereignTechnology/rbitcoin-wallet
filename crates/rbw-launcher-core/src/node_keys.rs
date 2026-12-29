@@ -36,7 +36,8 @@ pub enum KeyType {
     /// (`parse_required_socket`, `rbitcoin:crates/rbitcoin-node/src/config.rs:2180-2186`).
     Endpoint,
     /// A value of `listen`: `0`, or an IP address with a port, which `=onion` may follow
-    /// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1508-1524`).
+    /// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1508-1524`). The port is not 0 but in `127.0.0.1:0`, the listener
+    /// that the launcher adds.
     Listen,
     /// A value of `net_permission_bind`: an IP address with a port, which permissions and `@` may
     /// precede (`rbitcoin:crates/rbitcoin-net/src/net_permissions.rs:284-314`).
@@ -86,7 +87,10 @@ impl KeyType {
             KeyType::SocketAddr | KeyType::Endpoint => {
                 value.parse::<std::net::SocketAddr>().is_ok()
             }
-            KeyType::Listen => value == "0" || self.listener(value).is_some(),
+            KeyType::Listen => {
+                matches!(value, "0" | crate::mappings::OWN_LISTENER)
+                    || self.listener(value).is_some()
+            }
             KeyType::PermissionBind => self.listener(value).is_some(),
             KeyType::Network => {
                 matches!(
@@ -266,7 +270,9 @@ mod tests {
     fn every_key_the_launcher_can_emit_is_in_the_table() {
         let table = NodeKeyTable::for_version("0.10.3").unwrap();
         let mut emitted: Vec<&str> = LAUNCHER_KEYS.to_vec();
-        emitted.push("blocks_only");
+        // The keys that no row names as its own: the conformance build's, and the second one of two rows
+        // (`-maxconnections`, `-discover`).
+        emitted.extend(["blocks_only", "max_outbound", "discover_from_peers"]);
         for row in option_table() {
             if let Some(mapping) = row.mapping
                 && !mapping.node_key.is_empty()
@@ -336,6 +342,12 @@ mod tests {
         assert_eq!(KeyType::Endpoint.listener("127.0.0.1:9050"), None);
         assert_eq!(KeyType::Text.listener("127.0.0.1:9050"), None);
         assert_eq!(KeyType::Listen.problem("0"), None);
+        // The launcher's own listener alone may leave the port to the kernel; it is not test-bound.
+        assert_eq!(KeyType::Listen.problem("127.0.0.1:0"), None);
+        assert_eq!(KeyType::Listen.listener("127.0.0.1:0"), None);
+        for value in ["127.0.0.1:0=onion", "0.0.0.0:0", "[::1]:0"] {
+            assert!(KeyType::Listen.problem(value).is_some(), "{value}");
+        }
         assert_eq!(KeyType::Listen.problem("127.0.0.1:8334=onion"), None);
         assert_eq!(
             KeyType::Listen.problem("localhost:8333"),

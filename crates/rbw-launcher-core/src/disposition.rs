@@ -55,6 +55,9 @@ pub enum Verdict {
     CoreWarning(CoreStep, Vec<u8>),
     /// A warning line of ours for `debug.log` (accepted-no-effect; decision D9: never stderr).
     Warning(Vec<u8>),
+    /// A line of ours for `debug.log` that warns of nothing: what this start does beside what its options say, or
+    /// where a default of Core's does not hold in full (decision D12).
+    Note(Vec<u8>),
     /// A line of the node's conf file.
     NodeConf(NodeConf),
     /// The owner process produces Core's behaviour; a later step hands it the value.
@@ -192,7 +195,12 @@ pub fn evaluate_option(
     if let Some(mapping) = row.mapping
         && mapping.conversion == Conversion::Function
     {
-        let ctx = Ctx { args, chain, row };
+        let ctx = Ctx {
+            args,
+            chain,
+            row,
+            conformance: false,
+        };
         return mappings::run(mapping.id, &ctx).unwrap_or_else(|| {
             let reason = format!("the mapping \"{}\" has no function", mapping.id);
             Ok(vec![refusal(row, b"", &reason)])
@@ -286,7 +294,7 @@ pub type Overrides<'a> = &'a dyn Fn(&'static OptionRow, &[Verdict]) -> Option<Ve
 /// The findings for every option of the table, in the table's order, as the product has them. `chain` is
 /// the chain that `init_config_dirs` selected; `args` have been through parameter interaction (LA-026).
 /// The caller stops at the first [`Verdict::Invalid`] by its [`CoreStep`], and without one at the first
-/// [`Verdict::Refused`], before any child process is started (LA-041), and logs the warnings.
+/// [`Verdict::Refused`], before any child process is started (LA-041), and logs the warnings and the notes.
 pub fn evaluate(args: &ArgsManager, chain: ChainType) -> Result<Vec<Finding>, ArgsError> {
     evaluate_with(args, chain, &|_, _| None)
 }
