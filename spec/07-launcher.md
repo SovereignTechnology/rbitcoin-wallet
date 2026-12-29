@@ -214,8 +214,10 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
   `probe:core-signal-shutdown`, the launcher's spawn tests.
 - **LA-011** Init errors the launcher detects itself MUST use Core's texts where Core has one (§2, §3, §6), with
   the `Error: ` prefix on stderr. Errors relayed from the node are prefixed `Error: rbitcoin-node: `, unless they
-  are given in Core's words (LA-066). *Verified by:* `test/functional/feature_config_args.py`,
-  `test/functional/feature_init.py`.
+  are given in Core's words (LA-066). In whatever is printed, a byte below 32 but the line feed, and 127, is
+  written `\xNN`, as in `debug.log`: Core's own texts have none, and a child's would reach the operator's terminal
+  as its control sequences. *Verified by:* `test/functional/feature_config_args.py`,
+  `test/functional/feature_init.py`, the launcher's spawn tests.
 - **LA-012** The release installs `rbw-launcher` also under the name `bitcoind`, and MUST NOT overwrite an existing
   file of that name. *Verified by:* `probe:core-version-text` (name check on our package), `differential`.
 
