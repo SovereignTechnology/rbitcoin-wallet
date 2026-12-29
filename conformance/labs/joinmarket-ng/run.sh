@@ -483,45 +483,24 @@ scenario() {
 
 # ---- joinmarket-ng's own test suites --------------------------------------------------------------------------------
 pytest_run() { # name, then pytest arguments
-    local name=$1 xml="${logs}/${target}-$1.xml"
+    local name=$1 xml="${logs}/${target}-$1.xml" status=0 word=FAIL line s=${SECONDS}
     shift
     mkdir -p "${work}/jm/pytest-${target}"
     (cd "${jmng}" && BITCOIN_RPC_URL="${RPC_URL}" BITCOIN_RPC_USER=test BITCOIN_RPC_PASSWORD=test \
         DIRECTORY_PORT="${DIRECTORY_PORT}" HOME="${work}/jm/pytest-${target}" \
         python3 -m pytest -c pytest.ini -o addopts= -p no:cacheprovider -v -rfEs --timeout="${JMNG_TEST_TIMEOUT:-300}" \
-        --junitxml="${xml}" "$@") >"${logs}/${target}-${name}.log" 2>&1 || true
-    python3 -I - "${xml}" "${target}" "${name}" <<'PY' | redact | tee -a "${results}/${target}-tests.txt"
-import sys
-import xml.etree.ElementTree as ET
-from pathlib import Path
-
-xml, target, name = sys.argv[1:4]
-if not Path(xml).exists():
-    print(f"TESTS {target} {name} error=no junit report")
-    sys.exit(0)
-counts = {"passed": 0, "failed": 0, "error": 0, "skipped": 0}
-for case in ET.parse(xml).getroot().iter("testcase"):
-    test = case.get("classname", "").split(".")[-1] + "::" + case.get("name", "")
-    outcome, why = "passed", ""
-    for kind in ("failure", "error", "skipped"):
-        node = case.find(kind)
-        if node is not None:
-            outcome = {"failure": "failed"}.get(kind, kind)
-            why = " ".join((node.get("message") or node.text or "").split())[:200]
-            break
-    counts[outcome] += 1
-    print(f"TEST {target} {name} {outcome} {test} {why}".rstrip())
-print(f"TESTS {target} {name} " + " ".join(f"{k}={v}" for k, v in counts.items()))
-PY
+        --junitxml="${xml}" "$@") >"${logs}/${target}-${name}.log" 2>&1 || status=$?
+    if python3 -I "${harness}/suite_report.py" suite "${target}" "${name}" "${jmng}" "${xml}" "${status}" |
+        redact | tee -a "${results}/${target}-tests.txt"; then word=PASS; fi
+    line="$(grep "^TESTS ${target} ${name} " "${results}/${target}-tests.txt" | tail -1)"
+    record "tests/${name}" "${word}" "${line#TESTS "${target}" "${name}" }, $((SECONDS - s)) s"
+    if [[ "${word}" == FAIL ]]; then show "${logs}/${target}-${name}.log" 40; fi
 }
 tests() {
-    local s
     # As joinmarket-ng's CI runs it: a node of its own, alone, no funding.
     new_datadir
     if ! start_node tests-jmwallet-node; then record tests/jmwallet FAIL "${MSG}"; return; fi
-    s=${SECONDS}
     pytest_run jmwallet -m "docker and not neutrino" jmwallet/tests/
-    verdict_from_tests jmwallet "$((SECONDS - s)) s"
     stop_node || { record tests/e2e FAIL "${MSG}"; return; }
     # The e2e stack: a new node, funded by the funding script, with the directory server and the miner.
     new_datadir
@@ -534,7 +513,6 @@ tests() {
     RPC_HOST=127.0.0.1 RPC_PORT="${RPC_PORT}" RPC_USER=test RPC_PASSWORD=test MINE_INTERVAL=10 PATH="${cli_dir}:${PATH}" \
         sh "${jmng}/scripts/regtest-miner.sh" >"${logs}/${target}-miner.log" 2>&1 &
     pids+=($!)
-    s=${SECONDS}
     local files=() d
     for f in "${E2E_FILES[@]}"; do files+=("tests/e2e/${f}"); done
     for d in "${E2E_DESELECT[@]}"; do
@@ -543,17 +521,6 @@ tests() {
         echo "TEST ${target} e2e deselected ${d%%|*} ${d#*|}" | tee -a "${results}/${target}-tests.txt"
     done
     pytest_run e2e -m "e2e and not tumbler_e2e" "${files[@]}"
-    verdict_from_tests e2e "$((SECONDS - s)) s"
-}
-verdict_from_tests() { # name, detail
-    local line
-    line="$(grep "^TESTS ${target} $1 " "${results}/${target}-tests.txt" | tail -1)"
-    if [[ "${line}" == *"failed=0 error=0"* && "${line}" != *" passed=0 "* ]]; then
-        record "tests/$1" PASS "${line#TESTS "${target}" "$1" }, $2"
-    else
-        record "tests/$1" FAIL "${line#TESTS "${target}" "$1" }, $2"
-        show "${logs}/${target}-$1.log" 40
-    fi
 }
 
 for target in ${targets}; do
@@ -580,35 +547,5 @@ echo
 echo "== summary (joinmarket-ng $(git -C "${jmng}" describe --tags --always 2>/dev/null || echo pinned))"
 rc=0
 # shellcheck disable=SC2086
-python3 -I - "${results}" ${targets} <<'PY' || rc=1
-import sys
-from pathlib import Path
-
-results, targets = Path(sys.argv[1]), sys.argv[2:]
-steps, verdict = [], {}
-for t in targets:
-    for line in (results / f"{t}.txt").read_text().splitlines():
-        _, _, step, v, *_ = line.split(" ", 4) + [""]
-        if step not in steps:
-            steps.append(step)
-        verdict[(t, step)] = v
-print(f"{'step':<22}" + "".join(f"{t:<8}" for t in targets))
-for step in steps:
-    print(f"{step:<22}" + "".join(f"{verdict.get((t, step), '-'):<8}" for t in targets))
-# The tests whose outcome differs between the targets.
-if len(targets) == 2:
-    outcome = {}
-    for t in targets:
-        path = results / f"{t}-tests.txt"
-        for line in path.read_text().splitlines() if path.exists() else []:
-            if line.startswith("TEST "):
-                _, _, suite, o, test, *_ = line.split(" ", 5) + [""]
-                outcome[(t, suite, test)] = o
-    keys = sorted({(s, n) for (_, s, n) in outcome})
-    diff = [(s, n) for (s, n) in keys if outcome.get((targets[0], s, n)) != outcome.get((targets[1], s, n))]
-    print(f"tests with another outcome on {targets[1]} than on {targets[0]}: {len(diff)}")
-    for s, n in diff:
-        print(f"  {s} {n}: {outcome.get((targets[0], s, n), '-')} -> {outcome.get((targets[1], s, n), '-')}")
-sys.exit(0 if all(v == "PASS" for v in verdict.values()) else 1)
-PY
+python3 -I "${harness}/suite_report.py" summary "${results}" ${targets} || rc=1
 exit "${rc}"

@@ -7,7 +7,7 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
-use crate::frame::{DecodeError, Decoder, EncodeError};
+use crate::frame::{CHILD_FRAME_LIMIT, DecodeError, Decoder, EncodeError, HEADER_LEN};
 use crate::message::Message;
 
 /// How many bytes one read asks for.
@@ -72,6 +72,21 @@ impl Error for SendError {}
 /// reader on a clone of the stream (`UnixStream::try_clone`) does not disturb it.
 pub fn write_message(mut stream: &UnixStream, message: &Message) -> Result<(), SendError> {
     let frame = message.encode().map_err(SendError::Encode)?;
+    stream.write_all(&frame).map_err(SendError::Io)
+}
+
+/// [`write_message`] of a child to the launcher, which takes no more than [`CHILD_FRAME_LIMIT`] from a child and ends with
+/// everything when more comes (`spec/06-security.md` SE-017). A message can hold what a client gave, as the name of a
+/// wallet does: one that is too long is an error here, and nothing is written.
+pub fn write_to_launcher(mut stream: &UnixStream, message: &Message) -> Result<(), SendError> {
+    let frame = message.encode().map_err(SendError::Encode)?;
+    let len = frame.len().saturating_sub(HEADER_LEN);
+    if len > CHILD_FRAME_LIMIT {
+        return Err(SendError::Encode(EncodeError::TooLarge {
+            len,
+            max: CHILD_FRAME_LIMIT,
+        }));
+    }
     stream.write_all(&frame).map_err(SendError::Io)
 }
 
