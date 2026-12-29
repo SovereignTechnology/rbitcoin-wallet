@@ -210,6 +210,10 @@ fn a_socket_is_of_the_kind_that_reaches_the_node() {
     let flags = libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK;
     let named = libc::IPPROTO_TCP;
     let others = [
+        (unix, datagram, 0),
+        (unix, datagram | flags, 0),
+        (unix, libc::SOCK_RAW, 0),
+        (unix, libc::SOCK_SEQPACKET, 0),
         (v4, datagram, 0),
         (v6, datagram, 0),
         (v4, libc::SOCK_RAW, named),
@@ -254,6 +258,8 @@ fn a_socket_is_of_the_kind_that_reaches_the_node() {
             for other in others {
                 assert_eq!(socket(other), EPERM, "{node:?} {other:?}");
             }
+            let pair = [unix, datagram, 0, 0].map(|arg| u64::from(arg.cast_unsigned()));
+            assert_eq!(verdict(&program, data4(libc::SYS_socketpair, pair)), EPERM);
         }
     }
 }

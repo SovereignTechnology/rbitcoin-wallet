@@ -131,7 +131,7 @@ pub enum Rule {
 /// The one kind of socket that a process may make.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sockets {
-    /// Unix sockets.
+    /// Unix stream sockets. One for datagrams would reach the system's log and whoever else takes them by a path.
     Unix,
     /// TCP over IPv4. Its protocol is TCP by name or by default: MPTCP is a stream too, and Landlock's rule for TCP
     /// connections does not see it.
@@ -390,7 +390,11 @@ pub fn filter(calls: &[Syscall], own: u32) -> Option<Vec<sock_filter>> {
                 let start = denied_at + 1 + blocks.len();
                 blocks.extend([
                     load(offset_of(0)),
-                    jump(BPF_JMP | BPF_JEQ | BPF_K, AF_UNIX, 0, 1),
+                    jump(BPF_JMP | BPF_JEQ | BPF_K, AF_UNIX, 0, 4),
+                    // The type is a number in the low four bits, and SOCK_STREAM is 1.
+                    load(offset_of(1)),
+                    jump(BPF_JMP | BPF_JSET | BPF_K, 0xe, 2, 0),
+                    jump(BPF_JMP | BPF_JSET | BPF_K, SOCK_STREAM, 0, 1),
                     ret(allow),
                     ret(eperm),
                 ]);
@@ -822,13 +826,15 @@ pub fn confine_wallet_process(rules: Option<&[PathRule<'_>]>) -> io::Result<Conf
     })
 }
 
-/// What the edge gives up: like the wallet, but it keeps `socketpair`, `connect` and the one kind of `socket` that reaches
-/// the node ([`NodeAccess`], whose rule comes on top of this list), and `accept`/`accept4` (it serves), and opens nothing
-/// but the node's token file, which the rule lets it read. It never binds or listens: the launcher binds the RPC
-/// server's addresses and hands it the listening sockets (`spec/01-transport.md` TR-001).
+/// What the edge gives up: like the wallet, but it keeps `connect` and the one kind of `socket` that reaches the node
+/// ([`NodeAccess`], whose rule comes on top of this list), and `accept`/`accept4` (it serves), and opens nothing but
+/// the node's token file, which the rule lets it read. It never binds or listens: the launcher binds the RPC server's
+/// addresses and hands it the listening sockets (`spec/01-transport.md` TR-001). It makes no pair of sockets either: an
+/// end of a pair for datagrams can be connected to another unix socket, which the rule for `socket` would not see.
 pub const EDGE_DENIED: &[Syscall] = &[
     deny("execve", libc::SYS_execve),
     deny("execveat", libc::SYS_execveat),
+    deny("socketpair", libc::SYS_socketpair),
     deny("bind", libc::SYS_bind),
     deny("listen", libc::SYS_listen),
     deny("ptrace", libc::SYS_ptrace),
@@ -878,11 +884,11 @@ pub const EDGE_DENIED: &[Syscall] = &[
 /// How the edge and the chain reach the node: all of the network and of the filesystem that [`confine_edge`] and
 /// [`confine_chain`] leave them.
 ///
-/// On a unix link they make unix sockets and no other, and no TCP connection: a socket that was accepted from a client
-/// can be taken off its connection and connected elsewhere, which the filter cannot tell from the connection to the
-/// node, so Landlock refuses it. On a TCP link they make TCP sockets of the address's family and connect them to the
-/// node's port, on any host: Landlock's rule is on the port. Landlock limits connections from ABI 4 (Linux 6.7) on. A
-/// unix socket that has a path can be connected to by that path whatever the rules say.
+/// On a unix link they make unix stream sockets and no other, and no TCP connection: a socket that was accepted from a
+/// client can be taken off its connection and connected elsewhere, which the filter cannot tell from the connection to
+/// the node, so Landlock refuses it. On a TCP link they make TCP sockets of the address's family and connect them to
+/// the node's port, on any host: Landlock's rule is on the port. Landlock limits connections from ABI 4 (Linux 6.7) on.
+/// On a unix link, any unix stream socket that has a path can be connected to by that path whatever the rules say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NodeAccess<'a> {
     /// Over a unix socket. There is no token to read.
@@ -1036,6 +1042,7 @@ pub const CHAIN_DENIED: &[Syscall] = &[
     deny("bpf", libc::SYS_bpf),
     deny("perf_event_open", libc::SYS_perf_event_open),
     deny("userfaultfd", libc::SYS_userfaultfd),
+    deny("socketpair", libc::SYS_socketpair),
     deny("bind", libc::SYS_bind),
     deny("listen", libc::SYS_listen),
     deny("accept", libc::SYS_accept),

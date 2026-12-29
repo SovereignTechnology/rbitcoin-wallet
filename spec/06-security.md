@@ -423,27 +423,27 @@ SQLite's page cache.
 - `fcntl` `F_SETOWN` and `F_SETOWN_EX`, and `ioctl` `FIOSETOWN` and `SIOCSPGRP`, with which a descriptor would
   signal another process.
 
-`rbw-edge`: the same filter with `bind` and `listen` in place of `socket` and `socketpair` (it connects to the node
-and accepts on the sockets it was handed; it needs those two), the same Landlock scope, and a path domain that
-permits only the node's token file, and only when the node link is TCP (`SE-041`; `rbw-sandbox` `token_rule`). A
-Landlock rule on a directory covers its whole tree, and a rule on a file covers that file's inode, which a token
-replaced by a new file (written beside it and renamed over it, as the node and Core write theirs) no longer is. So
-the rule is the token's directory only when, at start, that directory holds nothing but the token and its staged
-copy `<name>.tmp`; a token replaced there stays readable. Any other directory (the node's data directory, a home, a
-data directory that holds wallets, the root) gets a rule on the file alone: a token rewritten in place stays
-readable, and one replaced by a new file is read only once the process starts again, which it says in `debug.log`
-at start. With neither the token nor a directory of its own for it at start there is no rule, and a warning: the
-process reads no token until it starts again (`rbw-sandbox` `tests/confine.rs`,
-`the_token_rule_gives_away_no_other_file`). The launcher builds no TCP link yet (sidecar mode, `07` §5), so only
-the tests take this rule. Unix links, and everything else on the filesystem, open nothing. It keeps `socket` for one
-kind of socket (below), `connect`, `accept` and `accept4`; it gives up `bind` and `listen`, since the launcher binds
-the RPC server's addresses and hands it the listening sockets (`01` TR-001), so that a process taken over through the
-network cannot open a listener of its own on another port.
+`rbw-edge`: the same filter with `bind` and `listen` in place of `socket` (it connects to the node and accepts on the
+sockets it was handed), the same Landlock scope, and a path domain that permits only the node's token file, and only
+when the node link is TCP (`SE-041`; `rbw-sandbox` `token_rule`). A Landlock rule on a directory covers its whole
+tree, and a rule on a file covers that file's inode, which a token replaced by a new file (written beside it and
+renamed over it, as the node and Core write theirs) no longer is. So the rule is the token's directory only when, at
+start, that directory holds nothing but the token and its staged copy `<name>.tmp`; a token replaced there stays
+readable. Any other directory (the node's data directory, a home, a data directory that holds wallets, the root) gets
+a rule on the file alone: a token rewritten in place stays readable, and one replaced by a new file is read only once
+the process starts again, which it says in `debug.log` at start. With neither the token nor a directory of its own
+for it at start there is no rule, and a warning: the process reads no token until it starts again (`rbw-sandbox`
+`tests/confine.rs`, `the_token_rule_gives_away_no_other_file`). The launcher builds no TCP link yet (sidecar mode,
+`07` §5), so only the tests take this rule. Unix links, and everything else on the filesystem, open nothing. It keeps
+`socket` for one kind of socket (below), `connect`, `accept` and `accept4`; it gives up `bind` and `listen`, since
+the launcher binds the RPC server's addresses and hands it the listening sockets (`01` TR-001), so that a process
+taken over through the network cannot open a listener of its own on another port.
 
 Of the network the edge keeps the way to the node (`rbw-sandbox` `NodeAccess`), in three parts:
-- `socket` makes one kind of socket: a unix socket when the node is reached over one, else a TCP socket of the family
-  of the node's address. UDP, raw sockets, netlink and MPTCP, which Landlock's rule for TCP connections does not see,
-  get `EPERM`.
+- `socket` makes one kind of socket: a unix stream socket when the node is reached over one, else a TCP socket of the
+  family of the node's address. UDP, raw sockets, netlink, unix sockets for datagrams, which reach the system's log, and
+  MPTCP, which Landlock's rule for TCP connections does not see, get `EPERM`. So does `socketpair`: an end of a pair for
+  datagrams can be connected to any other such socket by its path, on a TCP link too.
 - Landlock refuses every TCP connection but, on a TCP link, one to the node's port (ABI 4, Linux 6.7). The filter
   alone would not do on a unix link: the edge holds the sockets of its clients, and one of them can be taken off its
   connection (`connect` with `AF_UNSPEC`) and connected elsewhere, where the address is behind a pointer.
@@ -455,9 +455,8 @@ questions on descriptors it was handed; it never listens. Its path domain is the
 
 Both are tried from inside a confined process, over each kind of link, by `rbw-sandbox` `tests/node_policy.rs`.
 
-`rbw-util`: like `rbw-edge`, plus `socket`, `socketpair`, `connect`, `open`, `openat`, `openat2`, `creat` — it
-opens no file and connects to nothing; every descriptor it uses is one it was handed. Its path domain permits
-nothing at all.
+`rbw-util`: like `rbw-edge`, plus `socket`, `connect`, `open`, `openat`, `openat2`, `creat` — it opens no file and
+connects to nothing; every descriptor it uses is one it was handed. Its path domain permits nothing at all.
 
 One kernel caveat: on a kernel with Landlock ABI 6 (Linux 6.12) the scope stops a confined process from connecting
 to an abstract unix socket made outside its domain. A node reached over an abstract socket cannot serve the edge or
@@ -837,8 +836,8 @@ time, the default posture toward a wallet we did not create is suspicion:
     to the launcher on its command line rather than in `bitcoin.conf`, is readable by a wallet process that has been
     taken over (`rbw-sandbox` `tests/wallet_paths.rs`: the parent's command line is read, its environment is not).
 23. The edge and `rbw-chain` keep a way to the node, and a process that was taken over can use it for more (§7).
-    (a) On a unix link it can connect to any other unix socket that has a path and lets the user in: the session bus,
-    an agent for keys, a container engine. Neither the filter, which cannot follow the pointer to the address, nor
+    (a) On a unix link it can connect to any other unix stream socket that has a path and lets the user in: the session
+    bus, an agent for keys, a container engine. Neither the filter, which cannot follow the pointer to the address, nor
     the Landlock rights that are used here tell one path from another, and some of these sockets start programs for
     whoever asks, so "no `execve`" holds for the process, not for the user, as in item 15 (c). (b) On a TCP link the
     rule names the node's port and no host, so the same port of every other host is open to it. (c) Before Landlock

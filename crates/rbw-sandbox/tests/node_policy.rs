@@ -23,7 +23,7 @@ use std::io::{self, Read, Write};
 use std::mem::size_of;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::os::fd::AsRawFd;
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::{UnixDatagram, UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{self, Command};
@@ -163,9 +163,16 @@ fn child(scenario: &str) {
 
     let unix = |name: &str| UnixStream::connect(dir.join(name)).map(drop);
     say("node over unix", unix("node.sock"));
-    // The node starts again, with a new socket in the place of the old one.
+    // As after a connection that was lost.
     say("node over unix again", unix("node.sock"));
     say("other unix path", unix("other.sock"));
+    // One end of a pair that is made for datagrams can be connected elsewhere.
+    let out = UnixDatagram::pair().and_then(|(one, _other)| {
+        one.connect(dir.join("datagrams.sock"))?;
+        one.send(b"out").map(drop)
+    });
+    say("datagram from a pair", out);
+    say("datagram socket", UnixDatagram::unbound().map(drop));
     say("node over tcp", TcpStream::connect(node).map(drop));
     say("node over tcp again", TcpStream::connect(node).map(drop));
     say("other tcp port", TcpStream::connect(other).map(drop));
@@ -242,6 +249,7 @@ fn parent() -> i32 {
         let listener = UnixListener::bind(dir.join(name)).expect("a unix socket");
         take_all(move || listener.accept());
     }
+    let datagrams = UnixDatagram::bind(dir.join("datagrams.sock")).expect("a unix socket");
     let listen = || {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a TCP socket");
         let addr = listener.local_addr().expect("address");
@@ -277,6 +285,15 @@ fn parent() -> i32 {
                 String::from_utf8_lossy(&out.stderr)
             );
         }
+    }
+    // The way that the children were refused is one: outside of the policy it leads here.
+    let (one, _other) = UnixDatagram::pair().expect("a pair");
+    one.connect(dir.join("datagrams.sock")).expect("connect");
+    one.send(b"in").expect("send");
+    let mut got = [0; 8];
+    let count = datagrams.recv(&mut got).expect("receive");
+    if got[..count] != *b"in" {
+        failures.push("a child reached another socket with a datagram".to_owned());
     }
     let _ = fs::remove_dir_all(&dir);
     for failure in &failures {
@@ -314,6 +331,8 @@ fn judge(scenario: &str, probes: &BTreeMap<&str, &str>, failures: &mut Vec<Strin
             ("mptcp", "denied"),
             ("netlink", "denied"),
             ("other family", "denied"),
+            ("datagram from a pair", "denied"),
+            ("datagram socket", "denied"),
             ("disconnect", "ok"),
             ("disconnect third", "ok"),
             ("fast open", "denied"),
