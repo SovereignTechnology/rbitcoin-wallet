@@ -179,8 +179,9 @@ decision D22 there). This section defines the channel; the launcher's side is `0
 - **SE-017** **The frame.** A message is a four-byte big-endian length followed by that many bytes of payload.
   The payload is one JSON object in compact form whose first member, `type`, names the message. A payload MUST
   NOT be longer than 16 MiB, and the launcher MUST refuse a payload longer than 256 KiB from a child when it has
-  read the length, before it buffers any of the payload. A child MUST NOT send one that is longer than that: the
-  launcher ends with everything when a child breaks its channel, and a client chooses the name of a wallet and the
+  read the length, before it buffers any of the payload. A child MUST NOT send one that is longer than that: when
+  the edge, `rbw-util` or `rbw-chain` breaks its channel, the launcher ends with everything (`07` LA-008), and when
+  a wallet process does, that wallet is gone (`07` LA-206), while a client chooses the name of a wallet and the
   path of a file. The call is refused with -4 instead; a `listwalletdir` whose answer is over the larger limit
   is refused with -1. The larger limit is what a child accepts, and is sized
   for the edge's configuration: Core takes any number of `-rpcauth` and `-rpcwhitelist` values
