@@ -71,8 +71,10 @@ is followed once, by one process, for all of them.
   Nothing is sent unasked. A wallet process that has nothing to do waits for a tip (CS-086), which costs the node
   nothing: all of them wait for the one follower.
 - **CS-007** Matching against a wallet's scripts happens only in that wallet's process. A wallet process asks for every
-  new block and for every new mempool transaction, so `rbw-chain` does not learn which mattered. It learns only
-  what is asked about: outpoints, txids and block ranges. It MUST NOT log them.
+  new mempool transaction and for every new block but those from before the wallet's birth (CS-033), so `rbw-chain`
+  does not learn which mattered. It learns only what is asked about: outpoints, txids and block ranges, with the first
+  block that is read about when the wallet was made, and in a rescan with filters (CS-042) the blocks whose filter
+  matched. It MUST NOT log them.
 - **CS-008** The barrier (§7) is made by the wallet's process with the questions of CS-086. `rbw-chain` answers those of
   several wallets about the same block from its cache (CS-005).
 
@@ -269,9 +271,9 @@ height is one more than the parent's is checked on every step.
   or all of them, for every wallet. The birth is asked for again under the wallet's lock when it is told: if an older
   key came in meanwhile, the blocks are read.
   - The last six blocks up to the node's best one are read whatever their age, because what is in them can still be on
-    the mempool's list. The last six that one answer names are left for the next question, since the answer can end
-    shortly before the best block. While the node is in its initial download it takes no transactions, and nothing is
-    read, so that a run then has up to 999 blocks.
+    the mempool's list; only one whose body the node has pruned is passed over there too. The last six that one answer
+    names are left for the next question, since the answer can end shortly before the best block. While the node is in
+    its initial download it takes no transactions, and nothing is read, so that a run then has up to 999 blocks.
   - The header of the block where the wallet comes to stand is asked for and its work checked (CS-028). The next block
     that is read must name it as its parent (CS-021). Where `rbw-chain` names no ancestors, a pruned block is passed
     over alone, and only when its header names the wallet's last block as its parent.
