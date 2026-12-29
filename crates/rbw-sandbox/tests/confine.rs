@@ -1,8 +1,8 @@
 //! Parts of the confinement, applied for real in a child process and tried from inside it: this test binary runs again
 //! with only the `child` test and a scenario in its environment, and prints one line per thing it tries. The wallet
 //! process's whole policy, path rules included, is tried by `tests/wallet_policy.rs`; here, the x32 kill, the path
-//! rules themselves, and the rule of the edge and the chain for the node's token file (`spec/06-security.md` §7,
-//! SE-041).
+//! rules themselves, the rule of the edge and the chain for the node's token file (`spec/06-security.md` §7,
+//! SE-041), and the descriptors that a process keeps to itself (SE-012).
 
 #![allow(
     clippy::print_stdout,
@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -22,8 +23,8 @@ use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rbw_sandbox::{
-    Access, Outcome, PathRule, TokenRule, WALLET_DENIED, deny_calls, harden, restrict_paths,
-    token_rule,
+    Access, Outcome, PathRule, Rule, Syscall, TokenRule, WALLET_DENIED, deny_calls, harden,
+    keep_descriptors, restrict_paths, token_rule,
 };
 
 const SCENARIO: &str = "RBW_SANDBOX_SCENARIO";
@@ -62,6 +63,39 @@ fn x32() {
     // SAFETY: getpid takes no argument; with the x32 bit the filter kills the process before the kernel looks.
     let pid = unsafe { libc::syscall(libc::SYS_getpid | 0x4000_0000) };
     println!("probe x32 getpid: returned {pid}");
+}
+
+/// The descriptor of a file that is open and not close-on-exec, as somebody else would leave it: before the one call
+/// that marks all, after it, or after its substitute when that call is refused, as an outer sandbox may; and the
+/// error when `/proc` cannot be read either.
+fn descriptors(refuse: bool, close_proc: bool) {
+    let file = fs::File::open(env::current_exe().expect("test binary")).expect("open");
+    let number = file.as_raw_fd();
+    // SAFETY: F_SETFD takes integers only and closes nothing.
+    say(
+        "clear",
+        errno(i64::from(unsafe { libc::fcntl(number, libc::F_SETFD, 0) })),
+    );
+    if refuse {
+        harden().expect("harden");
+        let call = Syscall {
+            name: "close_range",
+            number: libc::SYS_close_range,
+            rule: Rule::Deny,
+        };
+        if let Outcome::Unavailable(why) = deny_calls(&[call]).expect("seccomp") {
+            println!("probe unavailable: {why}");
+            return;
+        }
+    }
+    if close_proc && let Outcome::Unavailable(why) = restrict_paths(&[]).expect("Landlock") {
+        println!("probe unavailable: {why}");
+        return;
+    }
+    say("keep", keep_descriptors());
+    // SAFETY: F_GETFD takes a number and gives one.
+    let flags = unsafe { libc::fcntl(number, libc::F_GETFD) };
+    println!("probe marked: {}", flags == libc::FD_CLOEXEC);
 }
 
 /// Its own folder read-write, one file read-only, nothing else.
@@ -194,6 +228,9 @@ fn child() {
     };
     match scenario.as_str() {
         "x32" => x32(),
+        "descriptors" => descriptors(false, false),
+        "descriptors one by one" => descriptors(true, false),
+        "descriptors not at all" => descriptors(true, true),
         "paths" => paths(&PathBuf::from(env::var(DIR).expect("dir"))),
         "token" => token(&PathBuf::from(env::var(DIR).expect("dir"))),
         other => panic!("no scenario {other}"),
@@ -266,6 +303,27 @@ fn an_x32_call_kills_the_process() {
     }
     assert_eq!(ran.signal, Some(libc::SIGSYS), "{:?}", ran.probes);
     assert!(!ran.probes.contains_key("x32 getpid"));
+}
+
+/// SE-012 (d): what a process was started with is marked, with the one call and without it, and the process learns when
+/// it is not.
+#[test]
+fn a_process_keeps_its_descriptors_or_learns_that_it_cannot() {
+    for (scenario, keep, marked) in [
+        ("descriptors", "ok", "true"),
+        ("descriptors one by one", "ok", "true"),
+        ("descriptors not at all", "denied", "false"),
+    ] {
+        let ran = run(scenario, &env::temp_dir());
+        assert_eq!(ran.code, Some(0), "{scenario}: {:?}", ran.probes);
+        expect(&ran, "clear", "ok");
+        if let Some(why) = ran.probes.get("unavailable") {
+            println!("{scenario}: not in this kernel, nothing was tried: {why}");
+            continue;
+        }
+        expect(&ran, "keep", keep);
+        expect(&ran, "marked", marked);
+    }
 }
 
 #[test]

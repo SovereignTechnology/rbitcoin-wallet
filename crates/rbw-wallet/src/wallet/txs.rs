@@ -14,7 +14,7 @@ use rbw_walletdb::wallet_tx::BlockHash;
 use super::{State, Storage, depth};
 use crate::chain::{Chain, ChainError};
 use crate::error::WalletError;
-use crate::transaction::{SyncTxState, TxState, WalletTx, tx_state_string};
+use crate::transaction::{BlockTime, SyncTxState, TxState, WalletTx, tx_state_string, written};
 
 /// `TxUpdate` (`core:src/wallet/wallet.h`), without the notification of the GUI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -436,15 +436,16 @@ impl State {
         }
     }
 
-    /// `AddToWallet` (`core:src/wallet/wallet.cpp:1078-1201`): whether it was written.
+    /// `AddToWallet` (`core:src/wallet/wallet.cpp:1078-1201`). `time` is of the block that the state names. That it could
+    /// not be written is [`WalletError::Fatal`], where Core answers with nothing.
     pub fn add_to_wallet(
         &mut self,
         st: &Storage,
         tx: &Transaction,
         state: TxState,
         update: Option<UpdateTx<'_>>,
-        rescanning_old_block: bool,
-    ) -> Result<bool, WalletError> {
+        time: Option<BlockTime>,
+    ) -> Result<(), WalletError> {
         let mut batch = st.batch()?;
         let txid = tx.txid();
 
@@ -473,7 +474,7 @@ impl State {
                 wtx.order_pos = position;
             }
             self.ordered.entry(position).or_default().push(txid);
-            let time_smart = self.compute_time_smart(st, &txid, rescanning_old_block)?;
+            let time_smart = self.compute_time_smart(st, &txid, time)?;
             if let Some(wtx) = self.txs.get_mut(&txid) {
                 wtx.time_smart = time_smart;
             }
@@ -481,19 +482,10 @@ impl State {
             self.sync_malleated_tx_metadata(&mut batch, &txid);
             if let Some(wtx) = self.txs.get(&txid) {
                 st.maybe_update_birth_time(wtx.tx_time());
-                if batch.write_full_tx(wtx).is_err() {
-                    return Ok(false);
-                }
+                written(|| batch.write_full_tx(wtx))?;
             }
         } else if let Some(wtx) = self.txs.get_mut(&txid) {
-            match wtx.update(tx, state, &mut batch, updated) {
-                Ok(changed) => updated |= changed,
-                Err(WalletError::Exception(what)) => {
-                    st.wallet_log(format!("Error: Unable to write tx update, {what}"));
-                    return Ok(false);
-                }
-                Err(error) => return Err(error),
-            }
+            updated |= wtx.update(tx, state, &mut batch, updated)?;
         }
 
         // An inactive coinbase and what spends it are abandoned.
@@ -509,7 +501,7 @@ impl State {
                 };
                 descendant.state = TxState::Inactive { abandoned: true };
                 descendant.mark_dirty();
-                let _ = batch.write_tx_metadata(descendant);
+                written(|| batch.write_tx_metadata(descendant))?;
                 let descendant = descendant.tx().clone();
                 self.mark_inputs_dirty(&descendant);
                 for (index, _) in (0u32..).zip(&descendant.outputs) {
@@ -534,7 +526,7 @@ impl State {
         }
         self.refresh_txos_from_tx(st, &txid);
         self.notify_command(st, &txid);
-        Ok(true)
+        Ok(())
     }
 
     /// `-walletnotify` (`core:src/wallet/wallet.cpp:1173-1199`).
@@ -591,7 +583,7 @@ impl State {
         tx: &Transaction,
         txid: &Txid,
         state: SyncTxState,
-        rescanning_old_block: bool,
+        time: Option<BlockTime>,
     ) -> Result<bool, WalletError> {
         if let SyncTxState::Confirmed { block, height, .. } = state {
             for input in &tx.inputs {
@@ -634,11 +626,7 @@ impl State {
                 }
             }
         }
-        if !self.add_to_wallet(st, tx, state.into(), None, rescanning_old_block)? {
-            return Err(WalletError::Exception(
-                "DB error adding transaction to wallet, write failed".to_owned(),
-            ));
-        }
+        self.add_to_wallet(st, tx, state.into(), None, time)?;
         Ok(true)
     }
 
@@ -763,7 +751,7 @@ impl State {
             }
             tx.mark_dirty();
             if let Some(batch) = batch.as_deref_mut() {
-                let _ = batch.write_tx_metadata(tx);
+                written(|| batch.write_tx_metadata(tx))?;
             }
             let Some(tx) = self.txs.get(&now) else {
                 continue;
@@ -787,9 +775,9 @@ impl State {
         tx: &Transaction,
         txid: &Txid,
         state: SyncTxState,
-        rescanning_old_block: bool,
+        time: Option<BlockTime>,
     ) -> Result<bool, WalletError> {
-        if !self.add_to_wallet_if_involving_me(st, tx, txid, state, rescanning_old_block)? {
+        if !self.add_to_wallet_if_involving_me(st, tx, txid, state, time)? {
             return Ok(false);
         }
         self.mark_inputs_dirty(tx);
@@ -815,7 +803,7 @@ impl State {
         {
             return Ok(());
         }
-        self.sync_transaction(st, tx, &txid, SyncTxState::InMempool, false)?;
+        self.sync_transaction(st, tx, &txid, SyncTxState::InMempool, None)?;
         if let Some(wtx) = self.txs.get_mut(&txid) {
             refresh_mempool_status(wtx, st.chain.as_ref())?;
         }
@@ -855,7 +843,7 @@ impl State {
         }
         if conflict {
             let inactive = SyncTxState::Inactive { abandoned: false };
-            self.sync_transaction(st, tx, txid, inactive, false)?;
+            self.sync_transaction(st, tx, txid, inactive, None)?;
         }
         for input in &tx.inputs {
             let spends = self.spends(&input.prevout).to_vec();
@@ -945,7 +933,7 @@ impl State {
         &self,
         st: &Storage,
         txid: &Txid,
-        rescanning_old_block: bool,
+        time: Option<BlockTime>,
     ) -> Result<u32, WalletError> {
         let tx = self.txs.get(txid).ok_or(WalletError::Internal(MISSING))?;
         let received = tx.time_received;
@@ -953,16 +941,17 @@ impl State {
         else {
             return Ok(received);
         };
-        let Some(found) = st.chain.find_block(&block)? else {
-            st.wallet_log(format!(
-                "ComputeTimeSmart: found {txid} in block {block} not in index"
-            ));
-            return Ok(received);
-        };
         let seconds = |time: i64| u32::try_from(time.max(0)).unwrap_or(u32::MAX);
-        if rescanning_old_block {
-            return Ok(seconds(found.max_time));
-        }
+        let block_time = match time {
+            Some(BlockTime::New(time)) => time,
+            Some(BlockTime::Rescanned(max_time)) => return Ok(seconds(max_time)),
+            None => {
+                st.wallet_log(format!(
+                    "ComputeTimeSmart: found {txid} in block {block} not in index"
+                ));
+                return Ok(received);
+            }
+        };
         let mut latest_now = i64::from(received);
         let mut latest_entry = 0;
         let tolerated = latest_now.saturating_add(300);
@@ -977,7 +966,7 @@ impl State {
                 break;
             }
         }
-        Ok(seconds(latest_entry.max(found.time.min(latest_now))))
+        Ok(seconds(latest_entry.max(block_time.min(latest_now))))
     }
 
     /// `RemoveTxs` (`core:src/wallet/wallet.cpp:2458-2517`). The inner error is Core's text.

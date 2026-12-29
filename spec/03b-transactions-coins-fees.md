@@ -105,9 +105,9 @@ with label `""` and purpose `receive` (same lines). Verified by: `test/functiona
 marked conflicted with that block (`MarkConflicted`) before the add (core:src/wallet/wallet.cpp:1235-1298).
 Verified by: `test/functional/wallet_txn_doublespend.py`, `test/functional/wallet_txn_clone.py`.
 
-**WT-122** MUST. A database write failure during this add raises Core's "DB error adding transaction to wallet, write
-failed" (core:src/wallet/wallet.cpp:1235-1298) and does not leave a half-written record. Verified by: `differential`
-(fault injection on rbw only; compare message).
+**WT-122** MUST. A database write failure during this add does not leave a half-written record, and ends the wallet's
+process with the reason (`04` CS-029). Core's text here is "DB error adding transaction to wallet, write failed"
+(core:src/wallet/wallet.cpp:1235-1298). Verified by: `rbw-wallet` `tests/unwritten.rs`.
 
 **WT-123** MUST. `AddToWallet` (core:src/wallet/wallet.cpp:1078-1201): for a new transaction set `nTimeReceived`,
 order position, `nTimeSmart`, spends index, malleated-variant metadata sync and birth time, then write the full
@@ -756,7 +756,7 @@ rbitcoin has no submit that skips relay (`sendrawtransaction` is live accept and
 rbitcoin:docs/rpc.md:177, 183), so submitting would announce the wallet's transactions at startup. rbw instead reads
 their mempool state from the node (04a section 6) and leaves them to the WT-705 timer. On regtest it MAY submit, so
 harnesses that restart nodes with `-persistmempool=0` see Core's mempool contents. Verified by:
-`probe:startup-resubmit-no-relay`, `test/functional/wallet_balance.py`.
+`probe:startup-resubmit-no-relay`, `rbw-wallet` `what_a_load_sends`, `test/functional/wallet_balance.py`.
 
 ## 8. Notifications (`-walletnotify`)
 
