@@ -792,15 +792,16 @@ fn sendall_counts_its_ancestors_against_the_limit() {
             .map(|result| 17 * COIN - hex(&result).outputs[0].value)
             .map_err(|error| error.to_string())
     };
-    // 80 satoshis for each of its 110 vbytes, and 70 for each of the parent's 113.
+    // 80 satoshis for each of its 110 vbytes, and 70 for each of the parent's 113. The limit is between the two, with a
+    // second output as well.
     assert_eq!(
-        sweep("0.0001", "").unwrap_err(),
+        sweep("0.00013", "").unwrap_err(),
         "-4: Fee exceeds maximum configured by user (e.g. -maxtxfee, maxfeerate)"
     );
     // What Core refuses is refused with its answer, whatever the fee.
     let too_much = format!(", {{{:?}: 18}}", foreign_address(22));
     assert_eq!(
-        sweep("0.0001", &too_much).unwrap_err(),
+        sweep("0.00013", &too_much).unwrap_err(),
         "-6: Assigned more value to outputs than available funds."
     );
     let fee = sweep("0.0002", "").unwrap();
