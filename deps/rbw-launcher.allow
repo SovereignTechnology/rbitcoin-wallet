@@ -6,10 +6,13 @@
 # bitcoin_hashes        HMAC-SHA256 for the salted -rpcuser/-rpcpassword entry the edge is given (spec/07 LA-212)
 # bitflags              the flag types of rustix (file modes); pulled in by rustix
 # errno                 reading and restoring `errno` around a signal handler; pulled in by signal-hook-registry
-# libc                  the C library's signal numbers and `sigaction`; pulled in by signal-hook and its registry
+# libc                  the C library's signal numbers and `sigaction`; pulled in by signal-hook and its registry, and
+#                       by rbw-sandbox
 # linux-raw-sys         the Linux system call numbers and structures rustix calls with; pulled in by rustix
 # rbw-walletdir         names of wallets to folders, what is in the wallet directory, Core's refusals (LA-202); no SQLite
 # rbw-ipc               the control channel to the edge: frames, hello, edge_config (spec/07 section 10b)
+# rbw-sandbox           close_range(2), so that what the launcher was started with goes to none of its children (spec/06
+#                       SE-012); its other calls are for the processes that are confined
 # rbw-signerlink        what rbw-util and the wallet processes ask of -signer, and the reply (spec/07 LA-121); nothing of it parses what a signer wrote
 # rustix                safe system calls: the POSIX fcntl lock on Core's `.lock` files, umask, the node's
 #                       parent-death signal and SIGTERM, a pipe read without blocking, getrandom(2) for the
@@ -31,6 +34,7 @@ rbw-ipc
 rbw-json
 rbw-launcher
 rbw-launcher-core
+rbw-sandbox
 rbw-signerlink
 rbw-walletdir
 rustix

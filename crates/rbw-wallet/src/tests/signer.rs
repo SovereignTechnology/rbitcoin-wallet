@@ -8,7 +8,7 @@ use rbw_coinselect::FeeRate;
 use rbw_ipc::WalletOption;
 use rbw_json::Value;
 use rbw_keys::{ExtKey, Transaction, derive_ext_key, extract_destination, key_io, params};
-use rbw_psbt::{PartiallySignedTransaction, PsbtVersion, decode_raw_psbt};
+use rbw_psbt::{PartiallySignedTransaction, PsbtVersion, decode_base64_psbt, decode_raw_psbt};
 use rbw_rpc_util::encode_psbt;
 use rbw_signerlink::{AskError, Reply, Request};
 use rbw_spkm::{PsbtFillOptions, ScriptPubKeyMan};
@@ -143,9 +143,13 @@ impl Device {
         }
     }
 
-    /// Signs all there is to sign, and leaves the rest of it to the wallet.
+    /// Signs all there is to sign, and leaves the rest of it to the wallet. It is as wrong about version 2 as HWI 3.2.0
+    /// is, and signs another transaction then.
     fn sign(&self, psbt: &[u8]) -> PartiallySignedTransaction {
         let mut psbt = decode_raw_psbt(psbt).unwrap();
+        if psbt.version() == PsbtVersion::V2 {
+            (psbt.tx_version, psbt.fallback_locktime) = (1, Some(0));
+        }
         let options = PsbtFillOptions {
             sign: true,
             sighash_type: None,
@@ -573,6 +577,23 @@ fn the_signer_signs() {
     assert_eq!(js(&processed, "complete"), "true");
     assert!(!st(&processed, "hex").is_empty());
     // Once for all four managers: the others find it signed.
+    assert_eq!(device.calls(), ["enumerate", "signtx"]);
+    // The caller gets the version that it gave (`spec/03a` WK-809).
+    let version = |psbt: &str| decode_base64_psbt(psbt).unwrap().version();
+    assert_eq!(version(&psbt), PsbtVersion::V2);
+    assert_eq!(version(&st(&processed, "psbt")), PsbtVersion::V2);
+    let old = done(
+        &hww,
+        "walletcreatefundedpsbt",
+        &format!(r#"[[],[{{{to:?}:0.1}}],0,{{}},true,null,0]"#),
+    );
+    let old = done(
+        &hww,
+        "walletprocesspsbt",
+        &format!("[{:?}]", st(&old, "psbt")),
+    );
+    assert_eq!(js(&old, "complete"), "true");
+    assert_eq!(version(&st(&old, "psbt")), PsbtVersion::V0);
     assert_eq!(device.calls(), ["enumerate", "signtx"]);
     // One that is signed is not signed again.
     let again = st(&processed, "psbt");

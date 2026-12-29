@@ -7,13 +7,14 @@ use std::sync::atomic::Ordering;
 
 use rbw_keys::{OutPoint, Script};
 use rbw_spkm::{DescriptorScriptPubKeyMan, ScriptPubKeyMan};
-use rbw_walletdb::records::DescriptorId;
+use rbw_walletdb::records::{DescriptorId, Locator};
 use rbw_walletdb::wallet_tx::BlockHash;
 
-use super::{Shared, State, Storage, Wallet};
+use super::create::read_best_block;
+use super::{Shared, State, Storage, Unread, Wallet};
 use crate::chain::{Chain, TIMESTAMP_WINDOW, outputs_of};
 use crate::error::WalletError;
-use crate::transaction::SyncTxState;
+use crate::transaction::{BlockTime, SyncTxState};
 
 /// How often a scan says how far it is, in milliseconds.
 const INTERVAL: u64 = 60_000;
@@ -41,6 +42,13 @@ pub struct ScanResult {
     pub last_scanned_height: Option<i32>,
     /// The last block that could not be scanned.
     pub last_failed_block: Option<BlockHash>,
+}
+
+impl ScanResult {
+    fn fail(&mut self, block: BlockHash) {
+        self.status = ScanStatus::Failure;
+        self.last_failed_block = Some(block);
+    }
 }
 
 /// `WalletRescanReserver` (`core:src/wallet/wallet.h:1113-1158`): one scan at a time.
@@ -206,6 +214,69 @@ fn spot_check_sample(skipped: usize, host: &dyn crate::chain::Host) -> BTreeSet<
     sample
 }
 
+/// The blocks that a scan passes by on the word of their filters. A filter can deny a payment of the wallet's, and the
+/// wallet believes it. So a sample of them is fetched and looked at with our own eyes: a node that lies in its filters is
+/// caught here, or the lie stands where no one looked (`spec/04` CS-042 rule 5).
+#[derive(Default)]
+struct Skipped {
+    /// Those of which no sample was checked yet: height, hash, and how often the script set had grown.
+    blocks: Vec<(i32, BlockHash, u32)>,
+    /// How many there were before them, and how many of those were checked.
+    passed: usize,
+    checked: usize,
+    /// A filter was found to lie.
+    lied: bool,
+}
+
+impl Skipped {
+    /// Checks a sample of the blocks that were skipped since the last time: the block that the scan fails with, if there is
+    /// one.
+    fn check(
+        &mut self,
+        wallet: &mut Access<'_>,
+        chain: &dyn Chain,
+        filter: &FastRescanFilter,
+    ) -> Result<Option<BlockHash>, WalletError> {
+        let shared = wallet.shared();
+        let sample = spot_check_sample(self.blocks.len(), shared.host.as_ref());
+        for &(height, hash, grown) in sample.iter().filter_map(|&into| self.blocks.get(into)) {
+            let Some(transactions) = chain.block(&hash)? else {
+                // The filter said "no" and the node cannot show the block to check: the scan cannot claim
+                // it covered this block.
+                shared.wallet_log(format!(
+                    "Fast rescan: the node cannot serve block {height} ({hash}), which the filters had skipped; the scan failed"
+                ));
+                return Ok(Some(hash));
+            };
+            // Judged by the scripts the filter was asked about: a script the set took in later, when a later block
+            // made a keypool longer, was not in the question, and a full scan passes that block by too (rule 1).
+            let found = wallet.with(|_, state| {
+                transactions.iter().any(|tx| {
+                    tx.outputs
+                        .iter()
+                        .any(|out| filter.held(&out.script_pub_key, grown))
+                        || tx.inputs.iter().any(|input| {
+                            state
+                                .output(&input.prevout)
+                                .is_some_and(|out| filter.held(&out.script_pub_key, grown))
+                        })
+                })
+            });
+            if found {
+                shared.wallet_log(format!(
+                    "Fast rescan: the filter of block {height} ({hash}) denies it holds a transaction of ours, and it does; the node's filters cannot be trusted"
+                ));
+                self.lied = true;
+                return Ok(Some(hash));
+            }
+        }
+        self.passed = self.passed.saturating_add(self.blocks.len());
+        self.checked = self.checked.saturating_add(sample.len());
+        self.blocks.clear();
+        Ok(None)
+    }
+}
+
 /// `FastWalletRescanFilter` (`core:src/wallet/wallet.cpp:318-371`): the scripts of the wallet, for the filters of blocks.
 struct FastRescanFilter {
     last_range_ends: BTreeMap<DescriptorId, i32>,
@@ -322,12 +393,96 @@ fn spent_scripts(
     Ok(scripts)
 }
 
-/// `RescanFromTime` (`core:src/wallet/wallet.cpp:1857-1877`): the time from which on everything was scanned.
+impl State {
+    /// Before an import is stored whose blocks begin at a time: the record in the file goes back to the block before them,
+    /// so that a process that ends before they are read leaves them to the next one (`spec/04` CS-012). What an earlier
+    /// import has left there stays there.
+    ///
+    /// Not with a node that prunes: the blocks can be gone by the next load, which then fails.
+    pub(crate) fn leave_unread(
+        &mut self,
+        st: &Storage,
+        start_time: i64,
+    ) -> Result<(), WalletError> {
+        let chain = st.chain.as_ref();
+        if chain.have_pruned()? {
+            return Ok(());
+        }
+        let Some(start) = chain.find_first_block_with_time_and_height(
+            start_time.saturating_sub(TIMESTAMP_WINDOW),
+            0,
+        )?
+        else {
+            return Ok(());
+        };
+        if self
+            .unread
+            .as_ref()
+            .is_some_and(|unread| unread.height <= start.height)
+        {
+            return Ok(());
+        }
+        // An empty locator stands for the first block.
+        let before = match start.height.checked_sub(1).filter(|height| *height >= 0) {
+            Some(height) => match chain.find_ancestor_by_height(&start.hash, height)? {
+                Some(before) => chain.locator(&before.hash)?,
+                None => None,
+            },
+            None => None,
+        };
+        let unread = Unread {
+            height: start.height,
+            before: before.unwrap_or_default(),
+        };
+        st.batch()?.write_best_block(&unread.before)?;
+        self.unread = Some(unread);
+        Ok(())
+    }
+
+    /// The blocks that imports have not read.
+    pub(crate) fn unread(&self) -> Option<Unread> {
+        self.unread.clone()
+    }
+
+    /// Sets what imports have not read back to what it was before this one, and the record with it. When that is not written
+    /// now, it is with the next block.
+    pub(crate) fn set_unread(&mut self, st: &Storage, unread: Option<Unread>) {
+        self.unread = unread;
+        let _ = self.write_best_block(st);
+    }
+
+    /// Writes down how far a scan has come that began at `start`. One that began after blocks that are unread leaves the record
+    /// before them.
+    fn save_progress(
+        &mut self,
+        st: &Storage,
+        start: i32,
+        height: i32,
+        locator: &Locator,
+    ) -> Result<(), WalletError> {
+        match &mut self.unread {
+            Some(unread) if unread.height < start => return Ok(()),
+            Some(unread) => {
+                *unread = Unread {
+                    height: height.saturating_add(1),
+                    before: locator.clone(),
+                };
+            }
+            None => {}
+        }
+        st.wallet_log(format!("Saving scan progress {height}."));
+        let _ = st.batch()?.write_best_block(locator);
+        Ok(())
+    }
+}
+
+/// `RescanFromTime` (`core:src/wallet/wallet.cpp:1857-1877`): the time from which on everything was scanned. `None` when the
+/// scan was cut short because the process ends, which Core does not tell from a whole one.
 pub fn rescan_from_time(
     wallet: &Wallet,
     start_time: i64,
     reserver: &RescanReserver,
-) -> Result<i64, WalletError> {
+) -> Result<Option<i64>, WalletError> {
     let start = wallet
         .chain
         .find_first_block_with_time_and_height(start_time.saturating_sub(TIMESTAMP_WINDOW), 0)?;
@@ -342,30 +497,36 @@ pub fn rescan_from_time(
     };
     wallet.wallet_log(format!("RescanFromTime: Rescanning last {blocks} blocks"));
     let Some(start) = start else {
-        return Ok(start_time);
+        return Ok(Some(start_time));
     };
+    let save_progress = wallet.lock().state.unread.is_some();
     let result = scan_for_wallet_transactions(
         &mut Access::Free(wallet),
         start.hash,
         start.height,
         None,
         reserver,
-        false,
+        save_progress,
     )?;
-    if result.status == ScanStatus::Failure {
-        let failed = result.last_failed_block.unwrap_or(BlockHash::ZERO);
-        let found = wallet
-            .chain
-            .find_block(&failed)?
-            .ok_or(WalletError::Internal(
-                "A block that was scanned is not known",
-            ))?;
-        return Ok(found
-            .max_time
-            .saturating_add(TIMESTAMP_WINDOW)
-            .saturating_add(1));
+    match result.status {
+        ScanStatus::Failure => {
+            let failed = result.last_failed_block.unwrap_or(BlockHash::ZERO);
+            let found = wallet
+                .chain
+                .find_block(&failed)?
+                .ok_or(WalletError::Internal(
+                    "A block that was scanned is not known",
+                ))?;
+            Ok(Some(
+                found
+                    .max_time
+                    .saturating_add(TIMESTAMP_WINDOW)
+                    .saturating_add(1),
+            ))
+        }
+        ScanStatus::UserAbort if !wallet.is_aborting_rescan() => Ok(None),
+        ScanStatus::Success | ScanStatus::UserAbort => Ok(Some(start_time)),
     }
-    Ok(start_time)
 }
 
 /// `ScanForWalletTransactions` (`core:src/wallet/wallet.cpp:1900-2048`). Core asserts that the reserver has reserved. The chain not answering
@@ -387,9 +548,18 @@ pub fn scan_for_wallet_transactions(
     let mut current_time = start_time;
     let mut block_hash = start_block;
     let mut result = ScanResult::default();
-    // The blocks the filters said to skip, with how often the script set had grown then; sampled and checked after
-    // the scan (spec/04 CS-042 rule 5).
-    let mut skipped: Vec<(i32, BlockHash, u32)> = Vec::new();
+    // The blocks the filters said to skip, with how often the script set had grown then. A sample of them is checked after
+    // the scan, and before its progress is saved (spec/04 CS-042 rule 5).
+    let mut skipped = Skipped::default();
+    // Where the file stands: it stands there again when the node's filters are found to lie.
+    let record = if save_progress {
+        Some(
+            wallet
+                .with(|st, state| Ok::<_, WalletError>((state.unread(), read_best_block(st)?)))?,
+        )
+    } else {
+        None
+    };
 
     let mut filter = if chain.has_block_filter_index()? {
         let managers = wallet.with(|_, state| state.all_script_pub_key_mans());
@@ -448,7 +618,9 @@ pub fn scan_for_wallet_transactions(
                     ),
                 ),
                 Some(false) => {
-                    skipped.push((block_height, block_hash, filter.grown));
+                    skipped
+                        .blocks
+                        .push((block_height, block_hash, filter.grown));
                     result.last_scanned_block = Some(block_hash);
                     result.last_scanned_height = Some(block_height);
                     fetch_block = false;
@@ -465,10 +637,21 @@ pub fn scan_for_wallet_transactions(
         // Before the block is read, which is slow: there may be a reorg meanwhile.
         let found = chain.find_block(&block_hash)?;
         let still_active = found.as_ref().is_some_and(|found| found.in_active_chain);
+        let time = found
+            .as_ref()
+            .map(|found| BlockTime::Rescanned(found.max_time));
         let next = found.and_then(|found| found.next);
 
         if fetch_block {
-            let locator = if save_progress && next_interval {
+            // Not past a block that was not read, nor past one that nobody has checked: the next load begins at the record.
+            let locator = if save_progress && next_interval && result.status == ScanStatus::Success
+            {
+                if let Some(filter) = &filter
+                    && let Some(failed) = skipped.check(wallet, chain.as_ref(), filter)?
+                {
+                    result.fail(failed);
+                    break;
+                }
                 chain.locator(&block_hash)?
             } else {
                 None
@@ -487,14 +670,14 @@ pub fn scan_for_wallet_transactions(
                             height: block_height,
                             position,
                         };
-                        state.sync_transaction(st, tx, &tx.txid(), confirmed, true)?;
+                        state.sync_transaction(st, tx, &tx.txid(), confirmed, time)?;
                     }
-                    if let Some(locator) = locator.as_ref().filter(|locator| !locator.0.is_empty())
-                    {
-                        st.wallet_log(format!("Saving scan progress {block_height}."));
-                        let _ = st.batch()?.write_best_block(locator);
+                    match locator.as_ref().filter(|locator| !locator.0.is_empty()) {
+                        Some(locator) => {
+                            state.save_progress(st, start_height, block_height, locator)
+                        }
+                        None => Ok(()),
                     }
-                    Ok(())
                 })?;
                 result.last_scanned_block = Some(block_hash);
                 result.last_scanned_height = Some(block_height);
@@ -521,58 +704,26 @@ pub fn scan_for_wallet_transactions(
             progress_end = chain.guess_verification_progress(&tip_hash)?;
         }
     }
-    // A filter can refuse a block that holds a payment of the wallet's, and the wallet believes it.
-    // Spot-check a sample of the skipped blocks: fetch them and look with our own eyes. A node that lies
-    // in its filters is caught here, or the lie stands where no one looked (`spec/04` CS-042 rule 5).
-    if let Some(filter) = filter.as_ref().filter(|_| !skipped.is_empty())
+    if let Some(filter) = &filter
         && result.status == ScanStatus::Success
     {
-        let sample = spot_check_sample(skipped.len(), shared.host.as_ref());
-        let checked = sample.len();
-        let mut liar: Option<(i32, BlockHash)> = None;
-        for &(height, hash, grown) in sample.iter().filter_map(|&into| skipped.get(into)) {
-            let txs = chain.block(&hash)?;
-            let Some(transactions) = txs else {
-                // The filter said "no" and the node cannot show the block to check: the scan cannot claim
-                // it covered this block.
-                shared.wallet_log(format!(
-                    "Fast rescan: the node cannot serve block {height} ({hash}), which the filters had skipped; the scan failed"
-                ));
-                result.status = ScanStatus::Failure;
-                result.last_failed_block = Some(hash);
-                break;
-            };
-            // Judged by the scripts the filter was asked about: a script the set took in later, when a later block
-            // made a keypool longer, was not in the question, and a full scan passes that block by too (rule 1).
-            let found = wallet.with(|_, state| {
-                transactions.iter().any(|tx| {
-                    tx.outputs
-                        .iter()
-                        .any(|out| filter.held(&out.script_pub_key, grown))
-                        || tx.inputs.iter().any(|input| {
-                            state
-                                .output(&input.prevout)
-                                .is_some_and(|out| filter.held(&out.script_pub_key, grown))
-                        })
-                })
-            });
-            if found {
-                liar = Some((height, hash));
-                break;
-            }
+        // Nothing is left to check when the last of them were checked before the progress was saved.
+        match skipped.check(wallet, chain.as_ref(), filter)? {
+            Some(failed) => result.fail(failed),
+            None if skipped.passed > 0 => shared.wallet_log(format!(
+                "Fast rescan: {} blocks skipped by the filters, {} of them checked by hand",
+                skipped.passed, skipped.checked
+            )),
+            None => {}
         }
-        if let Some((height, hash)) = liar {
-            shared.wallet_log(format!(
-                "Fast rescan: the filter of block {height} ({hash}) denies it holds a transaction of ours, and it does; the node's filters cannot be trusted"
-            ));
-            result.status = ScanStatus::Failure;
-            result.last_failed_block = Some(hash);
-        } else {
-            shared.wallet_log(format!(
-                "Fast rescan: {} blocks skipped by the filters, {checked} of them checked by hand",
-                skipped.len(),
-            ));
-        }
+    }
+    if let Some((unread, record)) = record.filter(|_| skipped.lied) {
+        // It may have lied as well about blocks that were saved as read.
+        wallet.with(|st, state| -> Result<(), WalletError> {
+            state.unread = unread;
+            let _ = st.batch()?.write_best_block(&record.unwrap_or_default());
+            Ok(())
+        })?;
     }
     if max_height.is_none() {
         shared.wallet_log("Scanning current mempool transactions.");
@@ -602,6 +753,17 @@ pub fn scan_for_wallet_transactions(
             "Rescan completed in {:>15}ms",
             reserver.now().saturating_sub(start_time)
         ));
+        if result.status == ScanStatus::Success && max_height.is_none() {
+            wallet.with(|st, state| {
+                if state
+                    .unread
+                    .as_ref()
+                    .is_some_and(|unread| start_height <= unread.height)
+                {
+                    state.set_unread(st, None);
+                }
+            });
+        }
     }
     Ok(result)
 }
