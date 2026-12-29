@@ -138,7 +138,7 @@ cookie authentication, and connects test peers over P2P. Our launcher is that `b
   LA-143), `gui`.
 
 - **CF-025** **The node's `no-wallet` list (goal G9).** rbitcoin's inventory skips 73 of Core's tests with the
-  one reason `no-wallet` (`rbitcoin:scripts/core-functional/inventory.toml`, read at v0.10.3, `9de2ab150`).
+  one reason `no-wallet` (`rbitcoin:scripts/core-functional/inventory.toml`, read at v0.10.5, `05e86055e`).
   Every one of them, plus the two wallet tests the node runs on its test-only wallet stand-in, has a row in
   `conformance/inventory.toml` naming the gate and milestone that turn the whole unmodified script green, or a
   closed skip reason with what is missing. `conformance/tools/check_inventory.py` reads rbitcoin's inventory
