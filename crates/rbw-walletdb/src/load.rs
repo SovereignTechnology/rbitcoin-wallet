@@ -167,6 +167,11 @@ impl LoadedWallet {
         self.descriptors.values().any(|d| !d.keys.is_empty())
     }
 
+    /// Whether any descriptor has a private key, encrypted or not.
+    pub fn have_private_keys(&self) -> bool {
+        self.have_plain_keys() || self.have_crypted_keys()
+    }
+
     /// Whether a transaction has no position, so that [`reorder_transactions`] is due.
     pub fn any_unordered(&self) -> bool {
         self.txs.values().any(|tx| tx.order_pos == -1)

@@ -497,6 +497,11 @@ ends that request.
   private keys was imported, naming no descriptor and no key. The reply carries no warning for it: Core's
   `wallet_createwallet.py` and `wallet_importdescriptors.py` assert that `importdescriptors` reports none for a
   private descriptor (`core:src/wallet/rpc/backup.cpp`).
+- rbw only: after check 12, each path of the descriptor is written as the text that would be stored, and read again as
+  the next load reads it. One that is refused fails the request with -5 `Path %d of %d of the descriptor is no valid
+  descriptor of its own, for example because a key is there twice`, and nothing of it is stored. The parser, as Core's,
+  looks for a key that is there twice in the first path of `<a;b>` only, so `<0;1>` in one place and `<2;1>` in another
+  pass the import. Core then stores the second path, and its next load refuses the whole wallet.
 - The per-request result is `{success, error?:{code, message}, warnings?}`, and `warnings` is kept on failure
   (`core:src/wallet/rpc/backup.cpp:307-313`).
 - `timestamp`: `"now"` is the tip's median time past; the floor is 1. A non-number gives -3 `Expected number or
@@ -507,6 +512,9 @@ ends that request.
   block time (`core:src/wallet/rpc/backup.cpp:400`, `409-429`). An abort returns -1 `Rescan aborted by user.`. A request whose timestamp
   precedes the scanned range is rewritten to `success:false` with -1 and the `Rescan failed for descriptor with
   timestamp %d. ...` text plus one of three suffixes for pruning, assumeutxo, or corruption (`core:src/wallet/rpc/backup.cpp:431-471`).
+- rbw only: when the process ends during that rescan, the call answers -1 `The descriptors were imported, but the wallet
+  is closing before their old blocks were read. They are read when it is loaded again.` (`04` CS-012), or with a node
+  that has pruned `… Use rescanblockchain when it is loaded again.` Core answers success.
 
 ### 3.7 Range updates
 
@@ -529,6 +537,7 @@ cache, keeping the descriptor object (`core:src/wallet/scriptpubkeyman.cpp:1617-
 | WK-308 | The rescan and the rescan-failure rewrite MUST follow 3.6. | `test/functional/wallet_importdescriptors.py`, `wallet_reorgsrestore.py` |
 | WK-309 | Range updates MUST obey 3.7 and MUST keep the stored descriptor string and id. | `test/functional/wallet_importdescriptors.py`, probe:apostrophe-mixed |
 | WK-310 | A descriptor whose parse yields private keys MUST make the wallet log one line saying a descriptor with private keys was imported, without naming it. An `importdescriptors` result MUST carry no warning for the private keys. | the unit tests of `rpc::backup`, `tests/rpc.rs`, `test/functional/wallet_createwallet.py`, `wallet_importdescriptors.py` |
+| WK-311 | `importdescriptors` MUST NOT store a descriptor whose text the next load refuses (3.6). Stricter than Core. | `rbw-wallet` `a_key_that_is_twice_in_a_later_path` |
 
 ---
 
@@ -598,7 +607,9 @@ The cipher and KDF belong to `05-wallet-file-format`. This section covers the RP
   changed `nRelockTime`. Calling it on an unlocked wallet unlocks again and restarts the timer; it does not return
   -17. It has no rescan check.
 - **walletpassphrasechange old new.** -15, -4 while rescanning, -8 for an empty argument, -14 for a wrong old
-  passphrase. The wallet returns to its previous lock state (`wallet.cpp:647-677`). Returns null.
+  passphrase. The wallet returns to its previous lock state (`wallet.cpp:647-677`). Returns null. Ours, when the new
+  master key cannot be written (a full disk): -1 with the reason, and nothing has changed. Core does not look at the
+  result.
 - **walletlock.** -15, -4 while rescanning; sets `nRelockTime = 0` and locks (`core:src/wallet/rpc/encrypt.cpp:195-215`). Returns null.
 - **encryptwallet passphrase** (`core:src/wallet/rpc/encrypt.cpp:221-283`; `wallet.cpp:850-923`). -16 for a private-keys-disabled wallet,
   -15 if already encrypted, -4 while rescanning, -8 for empty. It encrypts every SPKM in one DB transaction, unlocks,
@@ -626,6 +637,7 @@ Which key-side RPCs call `EnsureWalletIsUnlocked`:
 | WK-504 | `encryptwallet` MUST rotate to a new seed and descriptor set for non-blank wallets, MUST end locked, and MUST return Core's string. | `test/functional/wallet_encryption.py`, `wallet_hd.py` |
 | WK-505 | The RPCs in the "Always" column MUST fail with -13 when locked; the conditional ones MUST check only in the stated case. | `test/functional/wallet_encryption.py`, `wallet_listdescriptors.py`, `wallet_gethdkeys.py` |
 | WK-506 | `walletpassphrasechange` MUST leave the lock state as it was. | `test/functional/wallet_encryption.py` |
+| WK-507 | `walletpassphrasechange` MUST NOT succeed when the new master key is not in the file: the old passphrase stays the one that opens the wallet, in memory as well, and the call fails. | `rbw-wallet` `a_passphrase_that_cannot_be_written` |
 
 ---
 
