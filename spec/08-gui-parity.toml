@@ -1,7 +1,7 @@
 # 08-gui-parity.toml: Bitcoin-Qt v32.1 (Linux) feature matrix for the rbitcoin-wallet GUI.
 #
 # Sources: Bitcoin Core v32.1 at commit f0de87f04062 (`core:<path>:<line>`), rbitcoin
-# v0.10.3, 9de2ab150 (`rbitcoin:<path>:<line>`). Narrative, requirements and the
+# v0.10.5, 05e86055e (`rbitcoin:<path>:<line>`). Narrative, requirements and the
 # Unverified list are in spec/08-gui.md; this file never overrides it.
 #
 # Keys of every [[feature]]:
@@ -849,7 +849,7 @@ backend = "gui-local"
 rpc = []
 qt_uses = "none"
 stock_node = "degraded"
-stock_node_note = "on rbitcoin the wording must be its own: pruning cannot be turned off at all on a pruned datadir (rbitcoin:crates/rbitcoin-query/src/lib.rs:1446-1449)"
+stock_node_note = "on rbitcoin the wording must be its own: pruning cannot be turned off at all on a pruned datadir (rbitcoin:crates/rbitcoin-query/src/lib.rs:1447-1450)"
 milestone = "G0"
 
 [[feature]]
@@ -1287,7 +1287,7 @@ backend = "launcher"
 rpc = []
 qt_uses = "Node::updateRwSetting, Node::getPersistentSetting"
 stock_node = "degraded"
-stock_node_note = "maps to prune_seqsigwit: witness older than 288 blocks only, no size (rbitcoin:docs/operator/operations.md:97); one-way on a pruned datadir (rbitcoin:crates/rbitcoin-query/src/lib.rs:1446-1449). GB field disabled with the reason; checkbox disabled once pruned"
+stock_node_note = "maps to prune_seqsigwit: witness older than 288 blocks only, no size (rbitcoin:docs/operator/operations.md:97); one-way on a pruned datadir (rbitcoin:crates/rbitcoin-query/src/lib.rs:1447-1450). GB field disabled with the reason; checkbox disabled once pruned"
 milestone = "G0"
 
 [[feature]]

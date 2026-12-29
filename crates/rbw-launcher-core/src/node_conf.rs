@@ -369,7 +369,7 @@ mod tests {
     use rbw_args::ArgsManager;
 
     fn table() -> NodeKeyTable {
-        NodeKeyTable::for_version("0.10.3").unwrap()
+        NodeKeyTable::for_version("0.10.5").unwrap()
     }
 
     fn findings(argv: &[&[u8]], chain: ChainType) -> Vec<Finding> {
@@ -429,7 +429,7 @@ mod tests {
 
     #[test]
     fn the_user_agent_is_held_to_cores_length() {
-        // core:src/init.cpp:1738-1742 with the node's string, /rbitcoin:0.10.3(<comments>)/: 19 bytes
+        // core:src/init.cpp:1738-1742 with the node's string, /rbitcoin:0.10.5(<comments>)/: 19 bytes
         // around the comments, and "; " between two.
         let comment = |len: usize| [b"-uacomment=".to_vec(), vec![b'a'; len]].concat();
         let fits = comment(237);
@@ -524,7 +524,7 @@ mod tests {
 
     #[test]
     fn a_value_the_node_would_not_read_back_is_refused_without_being_shown() {
-        const START: &str = "Cannot write the configuration of rbitcoin-node 0.10.3: the value of ";
+        const START: &str = "Cannot write the configuration of rbitcoin-node 0.10.5: the value of ";
         let refused = |argv: &[&[u8]]| rendered(argv, ChainType::Regtest).unwrap_err();
         // LA-061: CR, LF and NUL. A command line value can hold LF, one of a configuration file CR.
         for value in [&b"a\nstartup_notify=x"[..], b"a\rb", b"a\0b"] {
