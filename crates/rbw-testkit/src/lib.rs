@@ -18,7 +18,7 @@
 //!
 //! The real node is not Bitcoin Core, and the edge's reply reader has to be tested against what the
 //! node writes. `FakeNode` follows `rbitcoin:crates/rbitcoin-rpc/src/server.rs` at the commit the
-//! spec is pinned to (`9de2ab150`), and for the bytes on the wire the HTTP library of that commit's
+//! spec is pinned to (`05e86055e`), and for the bytes on the wire the HTTP library of that commit's
 //! `Cargo.lock`, hyper 1.12.0 under axum 0.8.9 ([`ReplyStyle::Node`]):
 //!
 //! * the envelope: a version 2 reply is `{"jsonrpc":"2.0","result":R,"id":I}` or

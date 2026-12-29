@@ -82,7 +82,7 @@ its Electrum and Esplora listeners and its health listener.
 |---|---|---|
 | Bitcoin Core | tag **v32.1**, commit `f0de87f040621468b956f01f526a43a010310501` ("Finalise 32.1", 2026-10-26) | reference dialect; every `core:` citation; the wallet test list (67 `wallet_*.py` at the tag) |
 | Bitcoin Core binary | `bitcoin-32.1-x86_64-linux-gnu.tar.gz`, sha256 `61545c17c3120fb7412f896d248b11993af04ec8817aad3649c55b2afb044963` (same pin as `rbitcoin:scripts/core-functional/inventory.toml:7-13`) | probes, the differential oracle, the RPC matrix |
-| rbitcoin | release **v0.10.3**, commit `9de2ab1509bf7dd53b3833e6b7c4becbe8f671ba` (2026-12-15) | every `rbitcoin:` citation, the node of the labs, the key table (`07` LA-060) |
+| rbitcoin | release **v0.10.5**, commit `05e86055e0c25e7a92f8063518d4d3921674998b` (2026-12-26) | every `rbitcoin:` citation, the node of the labs, the key table (`07` LA-060) |
 
 One commit defines the wallet dialect. rbitcoin's own node inventory tests against a later Core master commit
 (`e211dd01`, `rbitcoin:scripts/core-functional/inventory.toml:4-5`); we do not mix its test tree with a 32.1
@@ -112,7 +112,7 @@ citations whose lines did not change and lists the others for a reader, and the 
 | License `MIT OR Apache-2.0` | The maintainer | 2026-11-26 |
 | The repository is public on GitHub from 2026-12-07, before M1's exit gate (this replaces "public after M1's exit gate", 2026-11-26); there is no release until the wallet is usable | The maintainer | 2026-12-07 |
 | First supported rbitcoin release: 0.10.0, when it ships | The maintainer | 2026-11-26 |
-| The supported release is 0.10.3 alone, the one the labs run: 0.10.0 to 0.10.2 (from 2026-11-30) take the same conf keys, but answer some RPCs differently and are not tested | plan | 2026-12-21 |
+| The supported release is 0.10.5 alone, the one the labs run: 0.10.0 to 0.10.4 (from 2026-11-30) take the same conf keys, but are not tested, 0.10.0 to 0.10.2 answer some RPCs differently, and all of them lack fixes for what a peer can do to the node | plan | 2026-12-21, the release 2026-12-29 |
 | Identity: our own name everywhere; the front rewrites nothing in `getnetworkinfo`, so clients see the node's own `version` number (190000 unless the operator raises it with the node's flag) and the node's `subversion` | The maintainer | 2026-11-26 |
 | Deprecated-but-supported result fields are included by default (compat profile); a strict listener exists for Core's own tests | The maintainer | 2026-11-26 |
 | Core's `-prune` of 550 or more is mapped to the node's witness pruning, with a warning | The maintainer | 2026-11-26 |
