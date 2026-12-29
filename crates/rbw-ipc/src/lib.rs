@@ -25,7 +25,8 @@
 //!
 //! * [`Message`] and the types it carries; [`Message::encode`], [`Message::decode`].
 //! * [`Decoder`]: bytes in, messages out, no I/O.
-//! * [`MessageReader`] and [`write_message`]: blocking, over `std::os::unix::net::UnixStream`.
+//! * [`MessageReader`], [`write_message`] and, for a child, [`write_to_launcher`]: blocking, over
+//!   `std::os::unix::net::UnixStream`.
 //! * [`LinkReader`], [`write_worker_link`], [`write_file_handle`] and [`write_listener`]: the same for a child that
 //!   is handed descriptors (below).
 //! * [`child`]: how a child finds its channel and writes its log.
@@ -71,7 +72,9 @@ mod secret;
 mod wallet;
 mod wire;
 
-pub use channel::{MessageReader, RecvError, SendError, write_message, write_message_now};
+pub use channel::{
+    MessageReader, RecvError, SendError, write_message, write_message_now, write_to_launcher,
+};
 pub use frame::{
     CHILD_FRAME_LIMIT, DecodeError, Decoder, EncodeError, HEADER_LEN, MAX_FRAME_LEN, Problem,
 };

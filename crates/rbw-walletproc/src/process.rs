@@ -15,7 +15,7 @@ use rbw_chainlink::ChainClient;
 use rbw_ipc::child::{control_channel, install_panic_hook, own_error};
 use rbw_ipc::{
     BlockHashText, FileStage, Hello, LinkReader, MAX_FRAME_LEN, Message, RecvError, Role, TxidText,
-    WalletConfig, WalletPurpose, write_message,
+    WalletConfig, WalletPurpose, write_to_launcher,
 };
 use rbw_rpc_model::RpcError;
 use rbw_signerlink::SignerClient;
@@ -54,8 +54,8 @@ pub struct Launcher {
 
 impl Launcher {
     fn say(&self, message: &Message) {
-        // One that cannot be sent: the launcher is gone, which the reading finds out.
-        let _ = write_message(&lock(&self.channel), message);
+        // One that cannot be sent: the launcher is gone, which the reading finds out, or a warning is longer than a frame.
+        let _ = write_to_launcher(&lock(&self.channel), message);
     }
 
     /// Says a message that `settings_updated` answers: its word, and `false` when the launcher is gone.
@@ -365,7 +365,7 @@ fn run_until_told<E: Engine>(
             .map_err(|e| channel_fault(&e))?,
         other => return Err(unexpected(&other)),
     }
-    write_message(&channel, &Message::Hello(Hello::new(Role::Wallet, build)))
+    write_to_launcher(&channel, &Message::Hello(Hello::new(Role::Wallet, build)))
         .map_err(|e| e.to_string())?;
     let config = match next() {
         Ok((Message::WalletConfig(config), _)) => *config,

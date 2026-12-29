@@ -141,7 +141,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rbw_ipc::child::{control_channel, install_panic_hook};
 use rbw_ipc::{
-    Hello, LinkReader, MAX_FRAME_LEN, Message, RecvError, Role, SendError, write_message,
+    Hello, LinkReader, MAX_FRAME_LEN, Message, RecvError, Role, SendError, write_to_launcher,
 };
 use rbw_worker::Client;
 
@@ -249,7 +249,7 @@ impl Control {
 
     /// Sends one message to the launcher (`spec/06-security.md` section 3.1).
     pub(crate) fn send(&self, message: &Message) -> Result<(), SendError> {
-        write_message(&lock(&self.channel), message)
+        write_to_launcher(&lock(&self.channel), message)
     }
 }
 
