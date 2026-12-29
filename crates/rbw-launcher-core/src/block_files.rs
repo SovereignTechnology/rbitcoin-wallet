@@ -29,7 +29,7 @@ const META: &str = "meta";
 const MOVED_MARK: &str = "seqsigwit.reloc";
 
 /// The node's mark that the store was opened with `prune_seqsigwit`
-/// (`rbitcoin:crates/rbitcoin-query/src/lib.rs:1396-1409`).
+/// (`rbitcoin:crates/rbitcoin-query/src/lib.rs:1397-1410`).
 const PRUNED_MARK: &str = "seqsigwit.prune";
 
 /// The files that are in the second directory when there is one, by the node's own list

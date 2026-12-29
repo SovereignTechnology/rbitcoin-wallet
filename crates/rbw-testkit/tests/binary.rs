@@ -245,7 +245,7 @@ fn the_binary_is_found_both_ways_and_says_its_version() {
         assert_eq!(installed, dir.join("rbitcoin-node"));
         let (status, stdout, stderr) = run(&installed, &["--version"]);
         assert_eq!(status.code(), Some(0), "{stderr}");
-        assert_eq!(stdout, "rbitcoin-node 0.10.3\n");
+        assert_eq!(stdout, "rbitcoin-node 0.10.5\n");
         // Without a version file it stays the version no launcher accepts.
         let dir = TempDir::new("install").unwrap();
         let installed = install_fake_node(program, dir.path(), None).unwrap();

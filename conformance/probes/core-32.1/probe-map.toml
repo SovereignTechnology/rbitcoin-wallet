@@ -623,7 +623,7 @@ finding = "Every one of these ends with exit status 1 and one line on standard e
 [probe.node-version-line]
 status = "answered"
 tests = ["conformance/oracles/node.py::version_line"]
-finding = "`rbitcoin-node 0.10.3` and nothing else, exit status 0."
+finding = "`rbitcoin-node 0.10.5` and nothing else, exit status 0."
 
 [probe.node-health-port0]
 status = "answered"
