@@ -779,22 +779,22 @@ fn copies_in(dir: &std::path::Path) -> usize {
 fn a_passphrase_that_cannot_be_written() {
     let fixture = Fixture::new();
     let process = fixture.wallet();
-    done(&process, "encryptwallet", r#"["old one"]"#);
+    let old = passphrase();
+    let new = format!("another {old}");
+    let from_old_to_new = format!("[{old:?},{new:?}]");
+    let open_with = |passphrase: &str| format!("[{passphrase:?},10]");
+    done(&process, "encryptwallet", &format!("[{old:?}]"));
     let change = |process: &Process| {
         MASTER_KEY_FAILS.set(true);
         assert_eq!(
-            refused(
-                process,
-                "walletpassphrasechange",
-                r#"["old one","new one"]"#
-            ),
+            refused(process, "walletpassphrasechange", &from_old_to_new),
             "-1: The passphrase was not changed: the new one could not be written to the wallet file"
         );
         MASTER_KEY_FAILS.set(false);
     };
     let only_the_old_one = |process: &Process| {
-        assert!(refused(process, "walletpassphrase", r#"["new one",10]"#).starts_with("-14:"));
-        done(process, "walletpassphrase", r#"["old one",10]"#);
+        assert!(refused(process, "walletpassphrase", &open_with(&new)).starts_with("-14:"));
+        done(process, "walletpassphrase", &open_with(&old));
         done(process, "keypoolrefill", "[]");
     };
     change(&process);
@@ -807,12 +807,8 @@ fn a_passphrase_that_cannot_be_written() {
     let process = fixture.process();
     done(&process, "loadwallet", r#"["w"]"#);
     only_the_old_one(&process);
-    done(
-        &process,
-        "walletpassphrasechange",
-        r#"["old one","new one"]"#,
-    );
-    done(&process, "walletpassphrase", r#"["new one",10]"#);
+    done(&process, "walletpassphrasechange", &from_old_to_new);
+    done(&process, "walletpassphrase", &open_with(&new));
     process.stop();
 }
 
