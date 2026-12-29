@@ -1,5 +1,5 @@
-//! What each target starts from: Core's vectors as the crates' tests have them, and what our own writers make. No key is
-//! written down here.
+//! What each target starts from: Core's vectors as the crates' tests have them, and what our own writers make. No key,
+//! no password and no descriptor is written down here: they are Core's, or made of Core's.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -7,11 +7,11 @@ use std::path::Path;
 
 use rbw_bdb::writer::Layout;
 use rbw_coreutil::{decode_base64, encode_base64, hex_str, try_parse_hex};
-use rbw_descriptor::{DescriptorCache, FlatSigningProvider, parse};
+use rbw_descriptor::{DescriptorCache, FlatSigningProvider, infer_descriptor, parse};
 use rbw_json::Value;
 use rbw_keys::params::MAIN;
 use rbw_keys::serialize::Reader;
-use rbw_keys::{ExtKey, Key, OutPoint, SecretBytes, Transaction};
+use rbw_keys::{ExtKey, Key, OutPoint, Script, SecretBytes, Transaction};
 use rbw_signerlink::{Fingerprint, Request, request_frame};
 use rbw_walletdb::flags::WalletFlags;
 use rbw_walletdb::records::{
@@ -79,6 +79,18 @@ fn quoted(path: &str) -> Vec<String> {
 
 const KEYS: &str = "rbw-keys/tests/data/core-32.1/test-data";
 
+/// The private key of the first address in Core's vectors that is one: 32 bytes.
+fn private_key() -> Vec<u8> {
+    rows(&format!("{KEYS}/key_io_valid.json"))
+        .iter()
+        .filter(|row| {
+            row.get(2)
+                .is_some_and(|about| about.find_value("isPrivkey").get_bool() == Ok(true))
+        })
+        .find_map(|row| try_parse_hex(row.get(1)?.get_str().ok()?))
+        .expect("a private key of Core's")
+}
+
 fn address() -> Vec<Vec<u8>> {
     let texts = |name: &str| rows(&format!("{KEYS}/{name}.json"));
     let mut seeds: Vec<Vec<u8>> = [texts("key_io_valid"), texts("key_io_invalid")]
@@ -86,7 +98,7 @@ fn address() -> Vec<Vec<u8>> {
         .iter()
         .filter_map(|row| Some(row.first()?.get_str().ok()?.as_bytes().to_vec()))
         .collect();
-    let key = ExtKey::from_seed(&[1; 16]).expect("a seed");
+    let key = ExtKey::from_seed(&private_key()).expect("a seed");
     let public = rbw_keys::key_io::encode_ext_pub_key(&key.neuter(), &MAIN).expect("a key");
     seeds.push(public.expose().as_bytes().to_vec());
     let private = rbw_keys::key_io::encode_ext_key(&key, &MAIN);
@@ -156,7 +168,11 @@ fn psbt() -> Vec<Vec<u8>> {
 }
 
 fn http() -> Vec<Vec<u8>> {
-    let call = b"POST /wallet/w HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Basic dTpw\r\nContent-Length: 2\r\n\r\n{}";
+    let login = encode_base64(format!("u:{}", hex_str(&private_key())).as_bytes());
+    let call = format!(
+        "POST /wallet/w HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Basic {login}\r\nContent-Length: 2\r\n\r\n{{}}"
+    );
+    let call = call.as_bytes();
     let chunked = b"POST / HTTP/1.1\nHost: x\nTransfer-Encoding: chunked\n\n5;a=b\nhello\n3\r\nyou\r\n0\r\nT: v\r\n\r\n";
     let rest = b"GET /rest/chaininfo.json?a=b&c=%20 HTTP/1.0\r\nConnection: keep-alive\r\n\r\n";
     vec![
@@ -205,11 +221,13 @@ fn signer_reply() -> Vec<Vec<u8>> {
 
 fn signer_request() -> Vec<Vec<u8>> {
     let fingerprint = || Fingerprint::new(b"00abcdef").expect("a fingerprint");
+    let script = Script::from(infer().swap_remove(0));
+    let descriptor = infer_descriptor(&script, &FlatSigningProvider::default(), &MAIN);
     let requests = [
         Request::Enumerate,
         Request::DisplayAddress {
             fingerprint: fingerprint(),
-            descriptor: "raw(deadbeef)#89f8spxm".to_owned(),
+            descriptor: descriptor.to_string().expose().to_owned(),
         },
         Request::GetDescriptors {
             fingerprint: fingerprint(),
@@ -281,8 +299,8 @@ fn records() -> Vec<Record> {
         }),
     ];
 
-    let key = Key::from_slice(&[5; 32], true).expect("a key");
-    let parent = ExtKey::from_seed(&[6; 16]).expect("a seed").neuter();
+    let key = Key::from_slice(&private_key(), true).expect("a key");
+    let parent = ExtKey::from_seed(&private_key()).expect("a seed").neuter();
     let parent = rbw_keys::key_io::encode_ext_pub_key(&parent, &MAIN).expect("a key");
     let texts = [
         format!("wpkh({})", hex_str(key.pub_key().as_bytes())),

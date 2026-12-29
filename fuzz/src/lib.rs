@@ -13,7 +13,7 @@ use rbw_bdb::writer::Layout;
 use rbw_chainlink::{BasicFilter, HEADER_SIZE, RawBlock, sha256d, txid_of};
 use rbw_coreutil::{hex_str, trim_bytes, try_parse_hex};
 use rbw_descriptor::{Descriptor, DescriptorCache, FlatSigningProvider, infer_descriptor, parse};
-use rbw_http::{Connection, ReadOutcome};
+use rbw_http::{Connection, ReadOutcome, Rejection};
 use rbw_ipc::Message;
 use rbw_json::{Span, Top, Value, scan_members, scan_top};
 use rbw_keys::key_io::{
@@ -192,8 +192,8 @@ pub fn psbt(data: &[u8]) {
     assert!(again.to_bytes().expect("a PSBT that was read") == bytes);
 }
 
-/// What a connection made of its bytes: each request, and why it was closed.
-fn requests(chunks: &[&[u8]]) -> Vec<String> {
+/// What a connection made of its bytes: each request with all that it has, and why the connection was closed.
+fn requests(chunks: &[&[u8]]) -> (Vec<rbw_http::Request>, Option<Rejection>) {
     let mut connection = Connection::new();
     let mut found = Vec::new();
     for chunk in chunks {
@@ -201,26 +201,23 @@ fn requests(chunks: &[&[u8]]) -> Vec<String> {
         loop {
             match connection.try_read_request(0, 0) {
                 ReadOutcome::Complete(request) => {
-                    found.push(format!("{:?} {:?}", request.uri(), request.body()));
+                    found.push(request);
                     connection.reply_queued(true);
                 }
                 ReadOutcome::Incomplete => break,
-                ReadOutcome::Rejected(rejection) => {
-                    found.push(format!("{:?}", rejection.error));
-                    return found;
-                }
+                ReadOutcome::Rejected(rejection) => return (found, Some(rejection)),
                 outcome => panic!("nothing is held and nobody is busy: {outcome:?}"),
             }
         }
     }
-    found
+    (found, None)
 }
 
 /// HTTP requests, one after the other on one connection: however the bytes are cut, they are the same requests.
 pub fn http(data: &[u8]) {
     let chunks = pieces(data);
     let whole = chunks.concat();
-    assert_eq!(requests(&chunks), requests(&[&whole]));
+    assert!(requests(&chunks) == requests(&[&whole]), "other requests");
 }
 
 /// A frame between two of our processes: a message has one encoding (SE-017).

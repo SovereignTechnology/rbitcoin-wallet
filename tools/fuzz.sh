@@ -105,7 +105,8 @@ for name in "${names[@]}"; do
     status="$(cat "${work}/${name}.status")"
     log="${work}/${name}.log"
     runs="$(sed -n 's/^stat::number_of_executed_units: *//p' "${log}")"
-    edges="$(grep -oE 'cov: [0-9]+' "${log}" | tail -n 1)"
+    # A target that fails at once has none: that is no reason to end here, before it is reported.
+    edges="$(grep -oE 'cov: [0-9]+' "${log}" | tail -n 1 || true)"
     if [[ "${status}" == 0 ]]; then
         echo "FUZZ ${name}: ok, ${runs:-?} runs, ${edges:-cov: ?}"
     else

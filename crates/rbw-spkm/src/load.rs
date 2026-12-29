@@ -1,6 +1,6 @@
 //! The part of a load that needs descriptors: what `rbw_walletdb::load` asks of the engine.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use rbw_keys::AddressParams;
@@ -23,8 +23,8 @@ pub struct LoadCheck {
     params: &'static AddressParams,
     keypool_size: i64,
     managers: RefCell<BTreeMap<DescriptorId, DescriptorScriptPubKeyMan>>,
-    /// How many positions there may be, and how many are left of them.
-    positions: Option<(u64, Cell<u64>)>,
+    /// How many positions there may be.
+    most_positions: Option<u64>,
 }
 
 impl std::fmt::Debug for LoadCheck {
@@ -40,7 +40,7 @@ impl LoadCheck {
             params,
             keypool_size,
             managers: RefCell::new(BTreeMap::new()),
-            positions: None,
+            most_positions: None,
         }
     }
 
@@ -48,25 +48,8 @@ impl LoadCheck {
     /// a file of a few hundred bytes can name billions.
     #[must_use]
     pub fn with_at_most(mut self, positions: u64) -> Self {
-        self.positions = Some((positions, Cell::new(positions)));
+        self.most_positions = Some(positions);
         self
-    }
-
-    /// Takes the positions of a descriptor from those that are left.
-    fn count(&self, descriptor: &LoadedDescriptor) -> Result<(), String> {
-        let Some((most, left)) = &self.positions else {
-            return Ok(());
-        };
-        // Wherever the range starts: the next top-up goes from the number of the positions that were loaded to the end of the
-        // range, and at least to the next one that is given out (`core:src/wallet/scriptpubkeyman.cpp:1119-1132`).
-        let positions = descriptor.value.range_end.max(descriptor.value.next_index);
-        // There is no position below zero: the first one ends the load.
-        let positions = u64::try_from(positions).unwrap_or(0);
-        let rest = left.get().checked_sub(positions).ok_or_else(|| {
-            format!("Error: The descriptors of this wallet have more than {most} addresses")
-        })?;
-        left.set(rest);
-        Ok(())
     }
 
     /// The managers of the load that was done with this.
@@ -81,11 +64,14 @@ impl DescriptorCheck for LoadCheck {
     }
 
     fn load(&self, id: &DescriptorId, descriptor: &LoadedDescriptor) -> Result<(), String> {
-        self.count(descriptor)?;
         let manager =
             DescriptorScriptPubKeyMan::from_loaded(*id, descriptor, self.keypool_size, self.params)
                 .map_err(|error| error.message().to_owned())?;
         self.managers.borrow_mut().insert(*id, manager);
         Ok(())
+    }
+
+    fn most_positions(&self) -> Option<u64> {
+        self.most_positions
     }
 }

@@ -61,7 +61,7 @@ enum Db {
 pub(crate) struct TestWallet {
     db: Db,
     params: &'static AddressParams,
-    log: Log,
+    pub(crate) log: Log,
     lines: Arc<Mutex<Vec<LogLine>>>,
     pub(crate) flags: Cell<u64>,
     pub(crate) encrypted: Cell<bool>,
