@@ -1,7 +1,7 @@
 # 03b. Transactions, coins and fees
 
 Status: draft. Pins: Bitcoin Core v32.1 (tag commit `f0de87f04062`) and rbitcoin `upstream/master`
-(`9de2ab150`). This file covers the wallet's transaction records, balances, the listing RPCs, transaction
+(`05e86055e`). This file covers the wallet's transaction records, balances, the listing RPCs, transaction
 creation, fees, fee bumping, commit and broadcast, and `-walletnotify`. How the wallet learns about blocks and the
 mempool from rbitcoin is in `04a-core-wallet-chain-contract.md`.
 

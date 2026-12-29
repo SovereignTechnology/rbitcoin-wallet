@@ -37,7 +37,7 @@ PERMISSIONS = ["bloomfilter", "bloom", "noban", "forcerelay", "relay", "mempool"
 BLOCKS = 5000
 # What the node did when it was asked; spec/07 builds on these. Another answer is a change of the node.
 WANTED = {
-    "node-version-line": {"status": 0, "stdout": "rbitcoin-node 0.10.3\n", "stderr": ""},
+    "node-version-line": {"status": 0, "stdout": "rbitcoin-node 0.10.5\n", "stderr": ""},
     "node-health-port0": {
         "written": "127.0.0.1:<port>\n", "/healthz": [200, "ok\n"], "/progress": ["finished", "phase", "stage"],
         "phase": "following", "/nowhere": 404, "stopped": 0, "left": True, "another file in the next run": True},

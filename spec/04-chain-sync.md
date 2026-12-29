@@ -276,7 +276,7 @@ height is one more than the parent's is checked on every step.
 ### 4.3 Pruned nodes
 
 With `--prune-seqsigwit` the node keeps full bodies for its last 288 blocks alone; `getblock` verbosity 0 fails at
-`pruneheight` and below (`rbitcoin:docs/rpc.md:168`; `rbitcoin:crates/rbitcoin-query/src/lib.rs:1623-1663`). The
+`pruneheight` and below (`rbitcoin:docs/rpc.md:168`; `rbitcoin:crates/rbitcoin-query/src/lib.rs:1624-1714`). The
 number is the last height that was dropped, where Core's is the first that is left (`04a` CC-105).
 
 - **CS-030** If opening a wallet or a rescan needs a block that was dropped, the wallet MUST fail exactly as Core does
@@ -473,7 +473,7 @@ A payment to the wallet submitted by someone else can only be found by looking a
 - **CS-059** What a block has settled is not taken back from the node's mempool. A transaction that is on its list, or
   that it shows by name, changes nothing in the wallet while a block of the chain holds it, or holds a transaction of
   the wallet that spends the same coin. Core's mempool has no such transaction. The node's can have one: it is cleaned of
-  what the blocks have only once the node has caught up (`rbitcoin:crates/rbitcoin-net/src/tx_relay.rs:6413-6425`), and
+  what the blocks have only once the node has caught up (`rbitcoin:crates/rbitcoin-net/src/tx_relay.rs:6441-6453`), and
   with `blocks_only` never (`rbitcoin:crates/rbitcoin-node/src/run.rs:2136-2138`), so it lists it until it expires.
   Verified by: the unit test of `rbw-wallet` (`a_confirmed_payment_that_the_mempool_still_lists`).
 - **CS-056** The wallet rebroadcasts its own unconfirmed transactions on Core's schedule (`03b`). The node's
