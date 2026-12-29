@@ -429,6 +429,9 @@ pub struct State {
     last_block_processed: BlockHash,
     /// `m_last_block_processed_height`.
     last_block_processed_height: i32,
+    /// The file's record of the best block is not that of the block the wallet stands at, because the node did not answer. The
+    /// next block writes it, whatever is in that one.
+    pub(crate) best_block_is_due: bool,
     /// Blocks that an import has not read yet (`spec/04` CS-012).
     unread: Option<Unread>,
     /// `m_next_resend`, in seconds.
@@ -564,6 +567,7 @@ impl Wallet {
             locked_coins: BTreeMap::new(),
             last_block_processed: BlockHash::ZERO,
             last_block_processed_height: -1,
+            best_block_is_due: false,
             unread: None,
             next_resend,
             relock_time: 0,

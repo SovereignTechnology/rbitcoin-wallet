@@ -157,7 +157,7 @@ struct State {
     /// The last number given to a request or a process.
     last: u64,
     /// Processes that have a `createwallet` or a `loadwallet`, and no wallet yet.
-    opening: Vec<(u64, Client)>,
+    opening: Vec<(u64, Witness)>,
     /// The requests that wait for the launcher.
     waiting: HashMap<u64, SyncSender<Answer>>,
     /// The parameters of the last `setmocktime`, for the processes that start later.
@@ -271,39 +271,40 @@ impl Wallets {
             let loaded = loaded.map(|entry| (entry.name.clone(), entry.witness.clone()));
             // A wallet that is being opened reads the chain of itself, and may take long.
             let opening = state.opening.iter().filter(|_| clock);
-            let opening = opening.map(|(_, client)| (Vec::new(), Witness::new(client.clone())));
+            let opening = opening.map(|(_, witness)| (Vec::new(), witness.clone()));
             loaded.chain(opening).collect()
         };
         let own = own_call(own, params);
         let began = Instant::now();
         let left = || self.patience.saturating_sub(began.elapsed());
-        let mut errors = Vec::new();
-        let mut called = Vec::new();
-        for (name, witness) in &witnesses {
-            match witness.call(&own, left().min(TAKEN)) {
-                Ok(Some(pending)) => called.push((name, witness, pending)),
-                Ok(None) => errors.push(not_heard()),
+        let called: Vec<_> = witnesses
+            .iter()
+            .map(|(name, witness)| (name, witness, witness.call(&own, left().min(TAKEN))))
+            .collect();
+        let mut first = None;
+        for (name, witness, pending) in called {
+            let error = match pending {
+                Ok(Some(pending)) => match pending.wait_for(left()) {
+                    Some(Ok(Reply::Error { code, message })) => {
+                        Some(ErrorObject::new(code, message))
+                    }
+                    Some(_) => None,
+                    None => {
+                        self.is_quiet(name, witness, Owed::Answer(pending));
+                        Some(not_heard())
+                    }
+                },
+                Ok(None) => Some(not_heard()),
                 Err(CallError::NotTaken) => {
                     self.is_quiet(name, witness, Owed::Everything);
-                    errors.push(not_heard());
+                    Some(not_heard())
                 }
                 // One that is gone has nothing to be told.
-                Err(CallError::Gone | CallError::TooLong) => {}
-            }
+                Err(CallError::Gone | CallError::TooLong) => None,
+            };
+            first = first.or(error);
         }
-        for (name, witness, pending) in called {
-            match pending.wait_for(left()) {
-                Some(Ok(Reply::Error { code, message })) => {
-                    errors.push(ErrorObject::new(code, message));
-                }
-                Some(_) => {}
-                None => {
-                    self.is_quiet(name, witness, Owed::Answer(pending));
-                    errors.push(not_heard());
-                }
-            }
-        }
-        errors.into_iter().next().map_or(Ok(()), Err)
+        first.map_or(Ok(()), Err)
     }
 
     /// A process did not answer in time: says so, once until it answers again.
@@ -410,13 +411,13 @@ impl Wallets {
             .retain(|entry| entry.number != number);
     }
 
-    fn insert(&self, name: Vec<u8>, number: u64, client: Client) {
+    fn insert(&self, name: Vec<u8>, number: u64, witness: Witness) {
         let mut state = lock(&self.state);
         state.loaded.push(Entry {
             name,
             number,
-            witness: Witness::new(client.clone()),
-            client,
+            client: witness.client.clone(),
+            witness,
             files: Arc::default(),
         });
     }
@@ -520,20 +521,22 @@ impl Wallets {
                 return Err(misc("Unexpected answer from the launcher"));
             }
         };
+        // The same one until the wallet is unloaded: what the process owes stays with it.
+        let witness = Witness::new(client.clone());
         {
             let mut state = lock(&self.state);
             if state.ended {
                 client.close();
                 return Err(shutting_down());
             }
-            state.opening.push((number, client.clone()));
+            state.opening.push((number, witness.clone()));
         }
         self.set_clock(&client);
         let outcome = ask(&client, call, handed.then_some(number));
         lock(&self.state).opening.retain(|(of, _)| *of != number);
         match outcome {
             Some(outcome @ Outcome::Result(_)) => {
-                self.insert(name, number, client);
+                self.insert(name, number, witness);
                 Ok(outcome)
             }
             // The process ends with its link.
@@ -588,7 +591,7 @@ impl Wallets {
                 state.last = state.last.wrapping_add(1);
                 state.last
             };
-            self.insert(wallet, number, client);
+            self.insert(wallet, number, Witness::new(client));
             return;
         }
         self.answer(id, Answer::Started(client));
@@ -631,7 +634,7 @@ impl Wallets {
             state.ended = true;
             state.waiting.clear();
             let loaded = state.loaded.iter().map(|entry| &entry.client);
-            let opening = state.opening.iter().map(|(_, client)| client);
+            let opening = state.opening.iter().map(|(_, witness)| &witness.client);
             loaded.chain(opening).cloned().collect()
         };
         for client in clients {
@@ -855,6 +858,39 @@ mod tests {
         }
         assert_eq!(mined(&table), Ok(()));
         assert!(!is_quiet(&table, 0));
+    }
+
+    /// The error is the first wallet's, also when that of a later one is known before.
+    #[test]
+    fn the_first_wallets_error() {
+        let (stream, _process) = UnixStream::pair().unwrap();
+        let refuses = wallet(|_| Err(RpcError::new(RpcErrorCode::InWarmup, "behind")));
+        let table = table(SHORT, vec![("behind", refuses), ("silent", stream)]);
+        let behind = ErrorObject::new(RpcErrorCode::InWarmup.code(), "behind");
+        // The second time it is known at once that the other one does not answer.
+        for _ in 0..2 {
+            assert_eq!(mined(&table), Err(behind.clone()));
+            assert!(is_quiet(&table, 1));
+        }
+        lock(&table.state).loaded.remove(0);
+        assert_eq!(mined(&table), Err(not_heard()));
+    }
+
+    /// A process that has no wallet yet, and does not answer: it is waited for once, too.
+    #[test]
+    fn a_process_that_opens_a_wallet_and_does_not_answer() {
+        let (stream, _process) = UnixStream::pair().unwrap();
+        let mut table = table(SHORT, Vec::new());
+        let witness = Witness::new(Client::new(stream).unwrap());
+        lock(&table.state).opening.push((1, witness));
+        let clock = |table: &Wallets| table.observe(SET_MOCK_TIME, &Value::array(), b"null");
+        assert_eq!(clock(&table), Err(not_heard()));
+        table.patience = LONG;
+        let began = Instant::now();
+        assert_eq!(clock(&table), Err(not_heard()));
+        assert!(began.elapsed() < LONG / 2);
+        // Of what changes no clock it is not told.
+        assert_eq!(mined(&table), Ok(()));
     }
 
     /// One whose process has ended has nothing to be told.

@@ -12,7 +12,6 @@ use std::time::{Duration, Instant};
 
 use crate::frame::{
     Call, FrameError, MAX_REPLY_LEN, Reply, call_frame, interrupt_frame, read_payload, read_reply,
-    write_frame,
 };
 
 /// How often it is looked whether another caller has written its call.
@@ -21,15 +20,18 @@ const WRITING_PAUSE: Duration = Duration::from_millis(5);
 /// How long a process has to take an interruption.
 const INTERRUPTED: Duration = Duration::from_secs(1);
 
-/// How long a process may take none of a frame that it took the beginning of.
-const STUCK: Duration = Duration::from_secs(30);
+/// How long one write blocks at most when its caller does not wait without end, and how much it writes: a write that goes
+/// on for as long as the process takes a little now and then would not see that the time is up.
+const STEP: Duration = Duration::from_millis(100);
+const PIECE: usize = 32 << 10;
 
 /// Why a call has no reply. Nothing says whether it ran, but of a call that was not sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CallError {
     /// The call does not fit in a frame. It was not sent.
     TooLong,
-    /// The process did not take the call in time ([`Client::begin_within`]). It was not sent.
+    /// The process did not begin to take the call for as long as its caller waited ([`Client::begin_within`],
+    /// [`Client::begin_while`]). It was not sent.
     NotTaken,
     /// The connection is gone: the process ended, sent something that is no reply, or was let go with
     /// [`Client::close`].
@@ -60,7 +62,7 @@ struct Waiting {
 struct Shared {
     /// For writing, one frame at a time. `None` after a write that failed: part of a frame may be in the
     /// socket.
-    writing: Mutex<Option<UnixStream>>,
+    writing: Mutex<Option<Writer>>,
     /// The same socket, to end it without waiting for a writer.
     stream: UnixStream,
     waiting: Mutex<Waiting>,
@@ -77,6 +79,128 @@ impl Shared {
         let _ = self.stream.shutdown(Shutdown::Both);
         lock(&self.waiting).replies = None;
     }
+}
+
+/// For how long a caller waits until the process takes its call.
+#[derive(Clone, Copy, Default)]
+struct Patience<'a> {
+    until: Option<Instant>,
+    called_off: Option<&'a dyn Fn() -> bool>,
+}
+
+impl Patience<'_> {
+    fn is_endless(&self) -> bool {
+        self.until.is_none() && self.called_off.is_none()
+    }
+
+    fn is_over(&self) -> bool {
+        self.until.is_some_and(|until| Instant::now() >= until)
+            || self.called_off.is_some_and(|called_off| called_off())
+    }
+
+    /// How long the next write may block, and never not at all: a process that reads gets a call whose time is up.
+    fn step(&self) -> Option<Duration> {
+        if self.is_endless() {
+            return None;
+        }
+        let left = self.until.map_or(STEP, |until| {
+            until.saturating_duration_since(Instant::now()).min(STEP)
+        });
+        Some(left.max(Duration::from_millis(1)))
+    }
+}
+
+/// How much of a frame the process took while its caller waited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Taken {
+    Nothing,
+    Part,
+    All,
+}
+
+/// The end that is written to.
+struct Writer {
+    stream: UnixStream,
+    /// What is left of a frame that the process took a part of, and whose caller waits no longer. It goes before
+    /// everything else: nothing tells the process where a frame begins but the end of the one before.
+    rest: Vec<u8>,
+}
+
+/// Without the bytes: a call's arguments can be secret, and [`Call`] does not show them either.
+impl fmt::Debug for Writer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Writer")
+            .field("rest", &format_args!("<{} bytes>", self.rest.len()))
+            .finish_non_exhaustive()
+    }
+}
+
+impl Writer {
+    fn write(&mut self, frame: &[u8], patience: &Patience<'_>) -> io::Result<Taken> {
+        let taken = push(&mut self.stream, &self.rest, patience)?;
+        self.rest.drain(..taken);
+        if !self.rest.is_empty() {
+            return Ok(Taken::Nothing);
+        }
+        self.rest = Vec::new();
+        let taken = push(&mut self.stream, frame, patience)?;
+        Ok(match frame.get(taken..) {
+            Some([]) | None => Taken::All,
+            Some(_) if taken == 0 => Taken::Nothing,
+            Some(rest) => {
+                self.rest = rest.to_vec();
+                Taken::Part
+            }
+        })
+    }
+}
+
+/// Writes to a process that may have stopped reading. The answer is how many bytes it took.
+fn push(stream: &mut UnixStream, bytes: &[u8], patience: &Patience<'_>) -> io::Result<usize> {
+    let mut taken: usize = 0;
+    while let Some(left) = bytes.get(taken..).filter(|left| !left.is_empty()) {
+        if taken > 0 && patience.is_over() {
+            break;
+        }
+        let step = patience.step();
+        let piece = match step {
+            None => left,
+            Some(_) => left.get(..PIECE).unwrap_or(left),
+        };
+        stream.set_write_timeout(step)?;
+        match stream.write(piece) {
+            Ok(0) => return Err(ErrorKind::WriteZero.into()),
+            Ok(written) => taken = taken.saturating_add(written),
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                if patience.is_over() {
+                    break;
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(taken)
+}
+
+/// Has a thread write what is left of a frame, for a caller that waits no longer. `false`: there is none.
+fn finish(shared: &Arc<Shared>) -> bool {
+    let shared = Arc::clone(shared);
+    let finishing = move || {
+        let mut writing = lock(&shared.writing);
+        let Some(writer) = writing.as_mut() else {
+            return;
+        };
+        if writer.write(&[], &Patience::default()).is_err() {
+            *writing = None;
+            drop(writing);
+            shared.end();
+        }
+    };
+    thread::Builder::new()
+        .name("rbw-worker-rest".into())
+        .spawn(finishing)
+        .is_ok()
 }
 
 /// The edge's end of the connection to one process.
@@ -111,7 +235,10 @@ impl Client {
     /// Takes the connection and starts the thread that reads from it.
     pub fn new(stream: UnixStream) -> io::Result<Self> {
         let shared = Arc::new(Shared {
-            writing: Mutex::new(Some(stream.try_clone()?)),
+            writing: Mutex::new(Some(Writer {
+                stream: stream.try_clone()?,
+                rest: Vec::new(),
+            })),
             stream: stream.try_clone()?,
             waiting: Mutex::new(Waiting {
                 next_id: 1,
@@ -139,16 +266,28 @@ impl Client {
 
     /// Makes a call and does not wait for its reply.
     pub fn begin(&self, call: &Call) -> Result<Pending, CallError> {
-        self.start(call, None)
+        self.start(call, &Patience::default())
     }
 
     /// Makes a call to a process that may not read any more, and does not wait for its reply. A process that does not
-    /// begin to take the call within `time` does not get it.
+    /// begin to take the call within `time` does not get it. One that has taken a part of it by then gets the rest when it
+    /// reads on, and the caller has not waited for that.
     pub fn begin_within(&self, call: &Call, time: Duration) -> Result<Pending, CallError> {
-        self.start(call, Instant::now().checked_add(time))
+        self.begin_while(call, Instant::now().checked_add(time), None)
     }
 
-    fn start(&self, call: &Call, until: Option<Instant>) -> Result<Pending, CallError> {
+    /// [`Client::begin_within`] until an instant, or until `called_off` says so, which is asked again and again. With
+    /// neither it is [`Client::begin`].
+    pub fn begin_while(
+        &self,
+        call: &Call,
+        until: Option<Instant>,
+        called_off: Option<&dyn Fn() -> bool>,
+    ) -> Result<Pending, CallError> {
+        self.start(call, &Patience { until, called_off })
+    }
+
+    fn start(&self, call: &Call, patience: &Patience<'_>) -> Result<Pending, CallError> {
         let (sender, receiver) = sync_channel(1);
         let id = {
             let mut waiting = lock(&self.shared.waiting);
@@ -160,7 +299,7 @@ impl Client {
         };
         let sent = call_frame(id, call)
             .map_err(|_| CallError::TooLong)
-            .and_then(|frame| self.send(&frame, until));
+            .and_then(|frame| self.send(&frame, patience));
         if let Err(error) = sent {
             if let Some(replies) = &mut lock(&self.shared.waiting).replies {
                 replies.remove(&id);
@@ -170,33 +309,31 @@ impl Client {
         Ok(Pending { receiver })
     }
 
-    fn send(&self, frame: &[u8], until: Option<Instant>) -> Result<(), CallError> {
-        let mut writing = match until {
-            None => lock(&self.shared.writing),
-            Some(until) => lock_until(&self.shared.writing, until).ok_or(CallError::NotTaken)?,
-        };
-        let stream = writing.as_mut().ok_or(CallError::Gone)?;
-        let written = match until {
-            None => write_frame(stream, frame).map(|()| true).ok(),
-            Some(until) => write_until(stream, frame, until).ok(),
-        };
-        match written {
-            Some(true) => Ok(()),
-            Some(false) => Err(CallError::NotTaken),
-            None => {
-                *writing = None;
-                drop(writing);
-                self.shared.end();
-                Err(CallError::Gone)
-            }
+    fn send(&self, frame: &[u8], patience: &Patience<'_>) -> Result<(), CallError> {
+        let mut writing = lock_while(&self.shared.writing, patience).ok_or(CallError::NotTaken)?;
+        let writer = writing.as_mut().ok_or(CallError::Gone)?;
+        match writer.write(frame, patience) {
+            Ok(Taken::All) => return Ok(()),
+            Ok(Taken::Nothing) => return Err(CallError::NotTaken),
+            // The call is on its way.
+            Ok(Taken::Part) if finish(&self.shared) => return Ok(()),
+            Ok(Taken::Part) | Err(_) => {}
         }
+        *writing = None;
+        drop(writing);
+        self.shared.end();
+        Err(CallError::Gone)
     }
 
     /// Says that the calls in progress are to end ([`crate::Handler::interrupt`]). They are answered as always, and others
     /// can follow. A connection that is gone has nothing to end, and a process that takes nothing is not waited for.
     pub fn interrupt(&self) {
         if let Ok(frame) = interrupt_frame() {
-            let _ = self.send(&frame, Instant::now().checked_add(INTERRUPTED));
+            let patience = Patience {
+                until: Instant::now().checked_add(INTERRUPTED),
+                called_off: None,
+            };
+            let _ = self.send(&frame, &patience);
         }
     }
 
@@ -208,47 +345,18 @@ impl Client {
 }
 
 /// [`lock`] for one who does not wait without end: std has no such lock.
-fn lock_until<T>(mutex: &Mutex<T>, until: Instant) -> Option<MutexGuard<'_, T>> {
+fn lock_while<'a, T>(mutex: &'a Mutex<T>, patience: &Patience<'_>) -> Option<MutexGuard<'a, T>> {
+    if patience.is_endless() {
+        return Some(lock(mutex));
+    }
     loop {
         match mutex.try_lock() {
             Ok(guard) => return Some(guard),
             Err(TryLockError::Poisoned(error)) => return Some(error.into_inner()),
-            Err(TryLockError::WouldBlock) if Instant::now() >= until => return None,
+            Err(TryLockError::WouldBlock) if patience.is_over() => return None,
             Err(TryLockError::WouldBlock) => thread::sleep(WRITING_PAUSE),
         }
     }
-}
-
-/// Writes one frame to a peer that may have stopped reading. `false`: it took nothing of it until then, and the
-/// connection is as it was. A frame it took a part of has to be finished, and a peer that is stuck in one is gone.
-fn write_until(stream: &mut UnixStream, frame: &[u8], until: Instant) -> io::Result<bool> {
-    let mut left = frame;
-    while !left.is_empty() {
-        let begun = left.len() < frame.len();
-        let time = if begun {
-            STUCK
-        } else {
-            until
-                .saturating_duration_since(Instant::now())
-                .max(Duration::from_millis(1))
-        };
-        stream.set_write_timeout(Some(time))?;
-        match stream.write(left) {
-            Ok(0) => return Err(ErrorKind::WriteZero.into()),
-            Ok(written) => left = left.get(written..).unwrap_or_default(),
-            Err(error) if error.kind() == ErrorKind::Interrupted => {}
-            Err(error)
-                if !begun
-                    && matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
-            {
-                stream.set_write_timeout(None)?;
-                return Ok(false);
-            }
-            Err(error) => return Err(error),
-        }
-    }
-    stream.set_write_timeout(None)?;
-    Ok(true)
 }
 
 /// Hands out replies until the connection ends. A reply to no call ends it too: the peer is not what it should

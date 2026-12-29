@@ -301,7 +301,8 @@ number is the last height that was dropped, where Core's is the first that is le
   3. A payment that could not be written is not sent, by that process or by a later one.
   This is stricter than Core, which does not look at the result of most of these writes
   (`core:src/wallet/wallet.cpp:1133-1151`, `:1402-1444`). A node that does not answer is no such failure: once a block
-  is read the wallet takes it whole, and the record of the best block waits for the next one (CS-070).
+  is read the wallet takes it whole, and one that leaves the chain is left whole; the record of the best block waits for
+  the next one (CS-070).
   Verified by: `rbw-wallet` `tests/unwritten.rs`.
 
 - **CS-030** If opening a wallet or a rescan needs a block that was dropped, the wallet MUST fail exactly as Core does

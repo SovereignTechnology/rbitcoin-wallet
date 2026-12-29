@@ -115,22 +115,25 @@ impl ChainClient {
     /// Asks, and waits for as long as the thread's [`limit`] says.
     fn reply(&self, call: &Call, deadline: Option<Instant>) -> Result<Reply, QueryError> {
         let stop = limit::stop();
-        if stop.as_ref().is_some_and(Stop::is_set) {
+        let is_stopped = || stop.as_ref().is_some_and(Stop::is_set);
+        if is_stopped() {
             return Err(QueryError::Interrupted);
         }
-        let Some(deadline) = deadline else {
-            let pending = self.client.begin(call).map_err(failed)?;
-            return match stop {
-                None => pending.wait().map_err(failed),
-                Some(stop) => wait(&pending, None, Some(&stop)),
-            };
-        };
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             return Err(QueryError::Late);
         }
-        let pending = self.client.begin_within(call, left).map_err(failed)?;
-        wait(&pending, deadline.checked_add(GRACE), stop.as_ref())
+        // `rbw-chain` does not read on while all of its threads are busy.
+        let called_off = stop.as_ref().map(|_| &is_stopped as &dyn Fn() -> bool);
+        let begun = self.client.begin_while(call, deadline, called_off);
+        let pending = begun.map_err(|error| match error {
+            CallError::NotTaken if is_stopped() => QueryError::Interrupted,
+            error => failed(error),
+        })?;
+        match (deadline, &stop) {
+            (None, None) => pending.wait().map_err(failed),
+            (None, stop) => wait(&pending, None, stop.as_ref()),
+            (Some(deadline), stop) => wait(&pending, deadline.checked_add(GRACE), stop.as_ref()),
+        }
     }
 }
 

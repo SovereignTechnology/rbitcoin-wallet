@@ -719,8 +719,8 @@ time, the default posture toward a wallet we did not create is suspicion:
 10. A peer without credentials can occupy every connection of the RPC endpoint and delay its stop, as with
     Core (SE-073).
 11. A wallet process that never answers holds the calls that go to it: each keeps one of the edge's `-rpcthreads`
-    for as long as the client waits for it, as a wallet call that hangs does in Core. It does not hold the others
-    for long: a call that the edge must let the wallets see first (`sendrawtransaction`, `submitblock`,
+    until the process answers or ends, also when the client has gone, as a wallet call that hangs does in Core. It does
+    not hold the others for long: a call that the edge must let the wallets see first (`sendrawtransaction`, `submitblock`,
     `submitpackage`, `generate*`, `invalidateblock`, `reconsiderblock`, `setmocktime`, `mockscheduler`,
     `syncwithvalidationinterfacequeue`) waits 45 seconds for all wallets together, and not again for one that has not
     answered yet (`04` CS-061). Core waits there without a limit (`core:src/node/transaction.cpp:109-126`), in

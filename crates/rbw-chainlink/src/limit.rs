@@ -157,8 +157,10 @@ fn clock() -> u64 {
 /// was told already that nobody knows.
 pub(crate) fn to_bytes(deadline: Option<Instant>) -> [u8; 8] {
     let at = deadline.map_or(0, |deadline| {
+        // In this order, and the other way round in [`read`]: a pause in between brings the deadline nearer, not further away.
+        let now = clock();
         let left = deadline.saturating_duration_since(Instant::now());
-        clock().saturating_add(u64::try_from(left.as_millis()).unwrap_or(u64::MAX))
+        now.saturating_add(u64::try_from(left.as_millis()).unwrap_or(u64::MAX))
     });
     at.to_be_bytes()
 }
@@ -180,15 +182,14 @@ pub(crate) fn read(params: &[u8]) -> Option<(Asked, &[u8])> {
     if at == 0 {
         return Some((Asked::AtLength, operands));
     }
+    let now = Instant::now();
     let left = Duration::from_millis(at.saturating_sub(clock()));
     let asked = if left.is_zero() {
         Asked::TooLate
     } else if left > FURTHEST {
         Asked::AtLength
     } else {
-        Instant::now()
-            .checked_add(left)
-            .map_or(Asked::AtLength, Asked::By)
+        now.checked_add(left).map_or(Asked::AtLength, Asked::By)
     };
     Some((asked, operands))
 }

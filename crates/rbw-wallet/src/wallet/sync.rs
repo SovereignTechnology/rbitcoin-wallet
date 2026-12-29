@@ -79,16 +79,24 @@ impl State {
                     )
                 }
             })?;
-        // The file may stand at an older block: the next process reads from there.
-        if (updated || block.height.checked_rem(144) == Some(0))
-            && let Err(error) = self.write_best_block(st)
-        {
-            st.wallet_log(format!(
-                "The best block could not be written down at height {}: {error:?}",
-                block.height
-            ));
+        if updated || self.best_block_is_due || block.height.checked_rem(144) == Some(0) {
+            self.note_best_block(st);
         }
         Ok(())
+    }
+
+    /// Writes the best block down once the wallet stands at it. The file may stand at another block, an older one or one that
+    /// has left the chain: the next process goes on from there. So a node that does not answer this fails nothing: nobody
+    /// tells the wallet of the block again.
+    fn note_best_block(&mut self, st: &Storage) {
+        let written = self.write_best_block(st);
+        self.best_block_is_due = written.is_err();
+        if let Err(error) = written {
+            st.wallet_log(format!(
+                "The best block could not be written down at height {}: {error:?}",
+                self.last_block_height()
+            ));
+        }
     }
 
     /// The transactions of a new block: whether one of them is the wallet's.
@@ -164,7 +172,9 @@ impl State {
         let previous = block
             .prev_hash
             .ok_or(WalletError::Internal("The genesis block was disconnected"))?;
-        self.set_last_block_processed(st, block.height.saturating_sub(1), previous)
+        self.set_last_block_processed_in_mem(block.height.saturating_sub(1), previous);
+        self.note_best_block(st);
+        Ok(())
     }
 
     /// `SubmitTxMemoryPoolAndRelay` (`core:src/wallet/wallet.cpp:2050-2091`): whether the mempool took it, and if it was asked, why not.

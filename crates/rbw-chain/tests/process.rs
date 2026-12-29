@@ -823,6 +823,8 @@ fn a_question_ends_by_its_askers_deadline() {
     });
     let within = |time: Duration| Instant::now().checked_add(time).unwrap();
     std::thread::scope(|scope| {
+        // It goes with this closure, also when an assertion fails: the thread below ends then.
+        let go = go;
         // It reads on in the walked chain, and holds it.
         let long = scope.spawn(|| limit::at_length(|| wallet.ancestors(&tip, 0, 100)));
         is_in.recv().unwrap();

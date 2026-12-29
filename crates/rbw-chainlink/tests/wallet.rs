@@ -575,6 +575,34 @@ fn a_question_that_is_called_off() {
     drop(held);
 }
 
+/// The same while the other end reads no questions: one that is larger than the socket holds is on its way only in part.
+#[test]
+fn a_question_that_is_called_off_on_its_way() {
+    let (client, server) = UnixStream::pair().unwrap();
+    let client = ChainClient::new(client).unwrap();
+    let many = vec![id(1); 200_000];
+    let stop = Stop::default();
+    thread::scope(|scope| {
+        let asked = scope.spawn(|| {
+            limit::called_off_by(&stop, || limit::at_length(|| client.transactions(&many)))
+        });
+        thread::sleep(Duration::from_millis(50));
+        assert!(!asked.is_finished());
+        stop.set();
+        assert_eq!(asked.join().unwrap(), Err(QueryError::Interrupted));
+    });
+    // Nobody waits behind it for longer than for an answer.
+    let began = Instant::now();
+    limit::by(began + Duration::from_millis(100), || {
+        assert_eq!(client.best_hash(), Err(QueryError::Late));
+        assert_eq!(client.transactions(&many), Err(QueryError::Late));
+    });
+    assert!(began.elapsed() < limit::USUAL);
+    drop(server);
+    let gone = QueryError::Failed("rbw-chain has stopped".into());
+    assert_eq!(client.best_hash(), Err(gone));
+}
+
 /// The other end works under the asker's deadline, or without one.
 #[test]
 fn the_deadline_goes_with_the_question() {
