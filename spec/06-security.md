@@ -184,7 +184,11 @@ decision D22 there). This section defines the channel; the launcher's side is `0
 - **SE-017** **The frame.** A message is a four-byte big-endian length followed by that many bytes of payload.
   The payload is one JSON object in compact form whose first member, `type`, names the message. A payload MUST
   NOT be longer than 16 MiB, and the launcher MUST refuse a payload longer than 256 KiB from a child when it has
-  read the length, before it buffers any of the payload. The larger limit is what a child accepts, and is sized
+  read the length, before it buffers any of the payload. A child MUST NOT send one that is longer than that: when
+  the edge, `rbw-util` or `rbw-chain` breaks its channel, the launcher ends with everything (`07` LA-008), and when
+  a wallet process does, that wallet is gone (`07` LA-206), while a client chooses the name of a wallet and the
+  path of a file. The call is refused with -4 instead; a `listwalletdir` whose answer is over the larger limit
+  is refused with -1. The larger limit is what a child accepts, and is sized
   for the edge's configuration: Core takes any number of `-rpcauth` and `-rpcwhitelist` values
   (`core:src/httprpc.cpp:297-334`), and 16 MiB holds about two thousand users who each have a whitelist of every
   method; a configuration beyond it fails in the launcher as an init error. The smaller limit is there because a
@@ -195,7 +199,7 @@ decision D22 there). This section defines the channel; the launcher's side is `0
   No input may make the decoder panic, recurse on the input's depth, or allocate from a length it has not
   checked (SE-030, SE-032).
   Verified by: the codec tests of `rbw-ipc` (every kind of malformed frame, a stream cut at every byte, damaged
-  frames).
+  frames); `rbw-launcher` `a_name_that_is_too_long_ends_its_call_alone`, `more_wallets_than_an_answer_holds`.
 - **SE-018** **Hello, and the end of the channel.** The first message in each direction MUST be `hello`: the
   protocol version, the sender's role (`launcher`, `edge`, `chain`, `util`, `wallet`, `gui`) and the sender's build
   identity. The launcher speaks first, but not to a graphical interface, which speaks first to it (`07` LA-180). The
