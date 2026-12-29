@@ -611,8 +611,11 @@ fn every_wallet_sees_what_a_call_does_to_the_node() {
         call(addr, "/", "mockscheduler", r#"{"delta_time":60}"#),
         result("null")
     );
+    // The wallets are told at the same time, so either can be the first.
+    let mut told = seen();
+    told[1..].sort();
     assert_eq!(
-        seen(),
+        told,
         [
             "node mockscheduler",
             "one mockscheduler [60]",

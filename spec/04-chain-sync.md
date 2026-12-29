@@ -394,7 +394,8 @@ the live cursor, so the wallet keeps following the tip and keeps answering `getw
   Core refuses answer `-4` with Core's text (`04a`). Verified by: Core `wallet_importdescriptors.py`,
   `wallet_rescan_unconfirmed.py`; the JM-NG lab.
 - **CS-045** A rescan yields to the barrier: it never holds the node connection reserved for barrier calls
-  (§9), and it pauses between batches when a barrier is waiting.
+  (§9), and it pauses between batches when a barrier is waiting. At `rbw-chain` it is the limit in front of a
+  question that tells them apart (CS-085): what a rescan asks has none.
 - **CS-046** `scanblocks` and `scantxoutset` (T2) reuse this machinery. `scanblocks` requires `FILTERS` and
   answers Core's "index not enabled" error without it. `scantxoutset` has no UTXO set to go through, since the node
   keeps none: up to a height of 50,000 it MUST read the chain's blocks instead, and above that it uses `SHINDEX`
@@ -534,13 +535,19 @@ tip (`04a` synchronisation section names the function and the RPCs that call it)
   4. read `getbestblockhash` again; if it moved, return to step 2. A transaction that is absent from the mempool
      listing may have been mined a moment ago, so no wallet transaction is downgraded for being absent (CS-055)
      until this second read confirms the tip the listing was taken at. The loop is bounded by the barrier
-     deadline (CS-064).
+     deadline (CS-064). While the node is in its initial download it takes no transactions and can go on faster
+     than the wallet: there the barrier ends once the wallet has the block that was the best one in step 1.
   Verified by: the Core functional tranche (nearly every test mines and then reads); the fault-injection proxy.
 - **CS-061** For proxied calls on the rewrite list that change what the wallet should see (`sendrawtransaction`,
   `submitpackage`, `generate`, `generatetoaddress`, `generatetodescriptor`, `generateblock`, `submitblock`,
   `invalidateblock`, `reconsiderblock`), the edge MUST hold the node's reply until `rbw-chain` reports that every loaded wallet's process
   has processed the effect, then forward the reply unchanged. A client may therefore assume, as with Core, that a
-  wallet call made after the reply sees it.
+  wallet call made after the reply sees it. The wait has a bound: the edge asks all wallets before it waits for the
+  first, and waits 45 seconds for all of them together, which is more than a wallet takes to say that it is behind
+  (CS-064). A wallet that has not answered by then has stopped or hangs. The reply goes to the client as the node
+  gave it, the edge writes one warning to the log, and it does not wait for that wallet again before it has answered
+  what it owes. `syncwithvalidationinterfacequeue` (CS-062) answers `-1` `A wallet did not answer in time` instead
+  of its `null`. Verified by: the tests of `rbw-edge-core` (a wallet that does not answer, one that takes nothing).
 - **CS-062** `syncwithvalidationinterfacequeue` (hidden, used by Core's tests) is answered by the front: tip
   follow plus a full mempool reconcile for every loaded wallet, then `null`.
 - **CS-063** Any `lastprocessedblock` a response carries MUST be the live cursor the rest of that response was
@@ -548,6 +555,20 @@ tip (`04a` synchronisation section names the function and the RPCs that call it)
 - **CS-064** The barrier has a deadline. If the node does not answer, the RPC fails with the error `01` assigns
   (`-28` while the node is not serving, HTTP 503 under overload). It never blocks without limit and never
   answers from stale state silently.
+  - The deadline is 30 seconds for all that one call does to bring the wallet up to the node, the wait for another
+    pass before its own included. Past it the call answers `-28` with how far they are: `The wallet is catching up with
+    the node: it is at block X of Y`. Behind a pass that has gone on for 30 seconds already a call waits one second.
+  - Any other question of a wallet process has 30 seconds of its own, since it may be asked with the wallet's lock
+    held, which `walletlock` needs too. The same holds for what the follower's thread asks while it tells the wallet
+    something.
+  - What takes as long as it takes has no limit: `rescanblockchain`, `importdescriptors`, a wallet that is made,
+    loaded or restored, and the follower's thread. `unloadwallet` and the end of the process call off what the
+    follower asks, and the end of the process what the others ask.
+  - `rbw-util` holds nothing that others wait for, and its questions have no limit.
+
+  Verified by: the tests of `rbw-walletd` (`a_call_does_not_wait_without_end`, `a_call_behind_a_long_pass`,
+  `a_question_without_an_answer_does_not_hold_a_stop`, `which_questions_have_a_limit`), of `rbw-chainlink` and of
+  `rbw-chain`.
 - **CS-065** In conformance mode the node is started with `RBITCOIN_RPC_WAIT_TIP_IDLE=1`, so `getblockcount` and
   `getbestblockhash` wait for the whole accept lane, not only the job in flight
   (`rbitcoin:docs/core-functional.md`, "Runner"; `rbitcoin:docs/env-knobs.md`). The product never sets it.
@@ -609,10 +630,15 @@ tip (`04a` synchronisation section names the function and the RPCs that call it)
   checks that they do. What `rbw-chain` passes on it has hashed: a header, a block's header and a transaction are those
   asked for, or the question fails. No question is answered before the node on the link is known to be of the
   launcher's network (CS-002), nor after it went away until that is known again. A failure is one of a closed list
-  (not serving, overloaded, interrupted, block unknown, pruned or not available), or words that hold no text of the
-  node, no hash, txid, outpoint or height (`06` SE-015). Questions are bulk calls (CS-080), four of one asker at once.
+  (not serving, overloaded, interrupted, too late, block unknown, pruned or not available), or words that hold no text
+  of the node, no hash, txid, outpoint or height (`06` SE-015). Four questions of one asker are answered at once.
+  In front of a question's operands stands by when it has to end (CS-064), as a time of the machine's monotonic
+  clock, or that it has no limit. One with a limit is a barrier call at the node (CS-080), and ends by then also when
+  it waits for what another asker reads; one without is a bulk call. A question that is past its limit when
+  `rbw-chain` comes to it MUST NOT be begun, so that no transaction is sent for a call that has failed already. A limit
+  more than a minute away, which no asker of this build gives, counts as none.
   Verified by: the tests of `rbw-chainlink` (frames cut at every byte, operands and answers that are too long, an
-  answer that is not of the question) and of `rbw-chain`.
+  answer that is not of the question, a question that is too late) and of `rbw-chain`.
 - **CS-086** A wallet process may ask what `rbw-util` may (CS-085), and beyond it, from a closed list that no other
   process has: how far the node is (its heights, its initial block download, its prune height); the greatest time
   among a block and its ancestors, and the first block of the active chain with at least a time and a height (`04a`

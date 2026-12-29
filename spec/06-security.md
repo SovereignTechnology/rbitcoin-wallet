@@ -719,12 +719,13 @@ time, the default posture toward a wallet we did not create is suspicion:
    at M3, not on this document.
 10. A peer without credentials can occupy every connection of the RPC endpoint and delay its stop, as with
     Core (SE-073).
-11. A wallet process that never answers holds every call the edge must let the wallets see first
-    (`sendrawtransaction`, `submitblock`, `submitpackage`, `generate*`, `invalidateblock`,
-    `syncwithvalidationinterfacequeue`): the edge waits for each wallet with no limit (`rbw-edge-core` `wallets.rs`
-    `Wallets::observe`), so after `-rpcthreads` such calls no client is served. Core waits there too
-    (`core:src/node/transaction.cpp:109-126`), in one process; the split makes a stuck or compromised wallet
-    process able to stop the others. Open: a bound on that wait, and what a call answers when a wallet passes it.
+11. A wallet process that never answers holds the calls that go to it: each keeps one of the edge's `-rpcthreads`
+    for as long as the client waits for it, as a wallet call that hangs does in Core. It does not hold the others
+    for long: a call that the edge must let the wallets see first (`sendrawtransaction`, `submitblock`,
+    `submitpackage`, `generate*`, `invalidateblock`, `reconsiderblock`, `setmocktime`, `mockscheduler`,
+    `syncwithvalidationinterfacequeue`) waits 45 seconds for all wallets together, and not again for one that has not
+    answered yet (`04` CS-061). Core waits there without a limit (`core:src/node/transaction.cpp:109-126`), in
+    one process. Open: a bound on the calls to the wallet itself.
 12. A compromised wallet process cannot make the launcher start shells without bound: `-walletnotify` commands are
     limited to 32 running at once and 60 per minute (`07` LA-127); more are dropped with a warning line. It can
     still start one shell per transaction the wallet genuinely reports, as Core does (`core:src/wallet/wallet.cpp:1172-1199`).

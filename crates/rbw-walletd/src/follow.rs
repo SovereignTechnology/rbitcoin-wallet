@@ -469,7 +469,7 @@ pub struct Follower<C> {
     patience: Duration,
     /// Whose pass runs.
     turn: Turn,
-    /// Where the wallet stood when a pass looked last; -1 before.
+    /// Where the wallet stands, for whoever does not wait for the pass; -1 before the first one.
     stands: AtomicI32,
     told: Mutex<Told>,
     /// How many calls came.
@@ -1204,6 +1204,7 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
             chain_time_max: *chain_time_max,
         });
         if passed {
+            self.stands.store(height, Ordering::SeqCst);
             listener.updated_block_tip();
         }
         Ok(passed)
@@ -1427,6 +1428,8 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
                 time: 0,
                 chain_time_max: 0,
             })?;
+            self.stands
+                .store(block.height.saturating_sub(1), Ordering::SeqCst);
             told.confirmed.retain(|(hash, _)| *hash != block.hash);
             told.went_back = true;
         }
@@ -1453,6 +1456,7 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
                 time: block.time,
                 chain_time_max: block.max_time,
             })?;
+            self.stands.store(block.height, Ordering::SeqCst);
             for txid in &txids {
                 told.forget(txid);
             }

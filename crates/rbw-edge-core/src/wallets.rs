@@ -829,7 +829,8 @@ mod tests {
     fn a_wallet_that_takes_nothing() {
         let (stream, process) = UnixStream::pair().unwrap();
         let answers = wallet(|_| Ok(b"null".to_vec()));
-        let mut table = table(SHORT, vec![("stopped", stream), ("other", answers)]);
+        // What it costs once is [`TAKEN`], and the other one has the rest.
+        let mut table = table(4 * TAKEN, vec![("stopped", stream), ("other", answers)]);
         let client = lock(&table.state).loaded[0].client.clone();
         let own = own_call(SENT, b"[]".to_vec());
         let mut lying = Vec::new();
@@ -838,10 +839,11 @@ mod tests {
         }
         assert_eq!(mined(&table), Err(not_heard()));
         assert!(is_quiet(&table, 0) && !is_quiet(&table, 1));
+        // The next one does not even wait for that.
         table.patience = LONG;
         let began = Instant::now();
         assert_eq!(mined(&table), Err(not_heard()));
-        assert!(began.elapsed() < LONG / 2);
+        assert!(began.elapsed() < TAKEN);
         // It goes on, and is waited for again.
         thread::spawn(move || {
             serve(&process, NonZeroUsize::MIN, &|_: &Call| {

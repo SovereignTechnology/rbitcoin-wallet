@@ -496,7 +496,7 @@ fn what_is_no_answer_is_an_error() {
     let malformed = QueryError::Failed("rbw-chain sent something that is no answer".into());
     for bytes in [
         &b""[..],
-        b"\x08",
+        b"\x09",
         b"\xff",
         b"\x01more",
         // Too short for any, or with a length that has nothing behind it.
