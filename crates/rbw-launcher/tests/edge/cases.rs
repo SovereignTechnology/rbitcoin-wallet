@@ -2097,6 +2097,19 @@ fn a_child_that_speaks_the_protocol_wrongly_fails_the_start() {
         read(&sandbox.node_dir().join(STOPPED_FILE_NAME)),
         NODE_STOPPED
     );
+
+    // What it gives as the reason for its end is a message for the user, and nothing that a terminal acts on (LA-011).
+    let reason = impostor(
+        "reason",
+        &[
+            Message::Hello(Hello::new(Role::Edge, BUILD_IDENTITY)),
+            Message::InitError {
+                text: "no\u{1b}[2J way\r\nat all".to_owned(),
+            },
+        ],
+    );
+    let (run, _) = sandbox.run(&[&format!("-rbwedgebin={}", reason.display())]);
+    run.failed_with("Error: no\\x1b[2J way\\x0d\nat all\n");
 }
 
 // ------------------------------------------------------------------- the end of the warmup (LA-211, decision D16)

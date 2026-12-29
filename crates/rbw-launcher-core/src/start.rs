@@ -450,14 +450,16 @@ impl<H: Hooks> Launcher<'_, H> {
     /// `InitError` (`core:src/node/interface_ui.cpp:15`, `core:src/noui.cpp:20`): the message is logged as
     /// an error and printed as `Error: <message>` on standard error; the start has failed (LA-008).
     fn init_error<T>(&mut self, loc: SourceLoc, message: &[u8]) -> Step<T> {
-        self.tell(|console| message_notice(console, true, message));
+        self.tell(|console| message_notice(console, true, &console_text(message)));
         self.init_error_unshown(loc, message)
     }
 
     /// [`Self::init_error`] for an error that the graphical interface has shown its user already.
     fn init_error_unshown<T>(&mut self, loc: SourceLoc, message: &[u8]) -> Step<T> {
         self.log(Level::Error, loc, message);
-        self.console.stderr(&cat(&[b"Error: ", message, b"\n"]));
+        // It may be what a child gave as the reason for its end.
+        self.console
+            .stderr(&cat(&[b"Error: ", &console_text(message), b"\n"]));
         Err(Exit(1))
     }
 
@@ -471,8 +473,9 @@ impl<H: Hooks> Launcher<'_, H> {
     /// `InitWarning` (`core:src/node/interface_ui.cpp:33`): logged and printed as `Warning: <message>`.
     fn init_warning(&mut self, loc: SourceLoc, message: &[u8]) {
         self.log(Level::Warning, loc, message);
-        self.console.stderr(&cat(&[b"Warning: ", message, b"\n"]));
-        self.tell(|console| message_notice(console, false, message));
+        let shown = console_text(message);
+        self.console.stderr(&cat(&[b"Warning: ", &shown, b"\n"]));
+        self.tell(|console| message_notice(console, false, &shown));
     }
 
     /// What a getter throws in Core, for a `settings.json` value of a type it cannot convert, ends the
