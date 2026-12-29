@@ -779,12 +779,12 @@ fn cheap_parent(fixture: &Fixture, process: &Process, confirmed: bool) -> Transa
 /// What `sendall` pays for unconfirmed ancestors counts against `-maxtxfee` like the rest of its fee (WT-460).
 #[test]
 fn sendall_counts_its_ancestors_against_the_limit() {
-    let sweep = |limit: &str| {
+    let sweep = |limit: &str, more: &str| {
         let fixture = Fixture::new();
         let process = wallet_with(&fixture, &[FALLBACK, ("-maxtxfee", limit)]);
         let parent = cheap_parent(&fixture, &process, false);
         let params = format!(
-            "[[{:?}], null, null, 80, {{\"inputs\": [{{\"txid\": \"{}\", \"vout\": 0}}], \"add_to_wallet\": false}}]",
+            "[[{:?}{more}], null, null, 80, {{\"inputs\": [{{\"txid\": \"{}\", \"vout\": 0}}], \"add_to_wallet\": false}}]",
             foreign_address(21),
             parent.txid()
         );
@@ -794,10 +794,16 @@ fn sendall_counts_its_ancestors_against_the_limit() {
     };
     // 80 satoshis for each of its 110 vbytes, and 70 for each of the parent's 113.
     assert_eq!(
-        sweep("0.0001").unwrap_err(),
+        sweep("0.0001", "").unwrap_err(),
         "-4: Fee exceeds maximum configured by user (e.g. -maxtxfee, maxfeerate)"
     );
-    let fee = sweep("0.0002").unwrap();
+    // What Core refuses is refused with its answer, whatever the fee.
+    let too_much = format!(", {{{:?}: 18}}", foreign_address(22));
+    assert_eq!(
+        sweep("0.0001", &too_much).unwrap_err(),
+        "-6: Assigned more value to outputs than available funds."
+    );
+    let fee = sweep("0.0002", "").unwrap();
     assert!((10_000..=20_000).contains(&fee), "{fee}");
 }
 

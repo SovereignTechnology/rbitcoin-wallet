@@ -1033,6 +1033,7 @@ pub(super) fn send_all(request: &Request<'_>) -> Outcome {
         refused("Unable to determine the size of the transaction, the wallet contains unsolvable descriptors")
     })?;
     let fee = fee_rate.fee(int(size.virtual_size));
+    // What cannot be calculated is not paid, as in Core: the size fee is then all of the fee.
     let bump_fees = combined_bump_fee(st, state, &spent, fee_rate)?.unwrap_or_default();
     let effective = total.saturating_sub(fee).saturating_sub(bump_fees);
     if fee > st.args.max_tx_fee {
@@ -1048,14 +1049,15 @@ pub(super) fn send_all(request: &Request<'_>) -> Outcome {
             },
         ));
     }
-    // Core compares the fee for the transaction's own size alone.
-    if fee.saturating_add(bump_fees) > st.args.max_tx_fee {
-        return Err(refused(MAX_FEE_EXCEEDED));
-    }
     if size.weight > i64::from(max_weight) {
         return Err(refused("Transaction too large."));
     }
     share_remainder(st, &mut tx, &without_amount, total, effective)?;
+    // Core compares the fee for the transaction's own size alone. After all of its refusals, so that only a call for
+    // which it makes a transaction is answered otherwise.
+    if fee.saturating_add(bump_fees) > st.args.max_tx_fee {
+        return Err(refused(MAX_FEE_EXCEEDED));
+    }
 
     if given("lock_unspents") && value("lock_unspents").get_bool()? {
         for input in &tx.inputs {
