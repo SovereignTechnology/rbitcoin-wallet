@@ -13,11 +13,13 @@
 //! of `-torpassword`, to a control port that says it takes one. It reads [`MAX_ANSWER`] bytes at most and waits
 //! [`TIMEOUT`], and it shows nothing of what it reads but the path of the cookie file, which must be printable.
 
-use std::fs::{self, File};
+use std::fs::{self, File, Metadata};
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
 use std::time::{Duration, Instant};
+
+use rustix::fs::{Mode, OFlags};
 
 use crate::files::sys_error_string;
 use crate::node_conf::ConfLine;
@@ -66,12 +68,15 @@ impl Talk {
         self.stream.write_all(bytes)
     }
 
-    /// Waits for more; an [`ErrorKind::UnexpectedEof`] when nothing more comes, or too much.
+    /// Waits for more; an [`ErrorKind::UnexpectedEof`] when nothing more comes, or too much. Of too much, no more is
+    /// read than [`MAX_ANSWER`].
     fn receive(&mut self) -> io::Result<()> {
         let mut chunk = [0_u8; 1024];
+        let part = chunk.len().min(self.room);
+        let part = chunk.get_mut(..part).unwrap_or_default();
         let read = loop {
             self.stream.set_read_timeout(Some(self.left()?))?;
-            match self.stream.read(&mut chunk) {
+            match self.stream.read(part) {
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
                 read => break read?,
             }
@@ -169,6 +174,27 @@ fn ways_in(answer: &[Vec<u8>]) -> Option<WaysIn<'_>> {
     })
 }
 
+/// Whether the file at `path` can be read and looks like Tor's cookie: a regular file of its size.
+fn is_cookie(path: &str) -> io::Result<bool> {
+    // Another kind of file is not opened: that can do something.
+    if !looks_like_cookie(&fs::metadata(path)?) {
+        return Ok(false);
+    }
+    opens_cookie(path)
+}
+
+/// The same of the file that `path` opens. That can be another one than was there a moment before, a pipe for example,
+/// and the open of a pipe is not to wait for somebody who writes to it.
+fn opens_cookie(path: &str) -> io::Result<bool> {
+    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK;
+    let file = File::from(rustix::fs::open(path, flags, Mode::empty())?);
+    Ok(looks_like_cookie(&file.metadata()?))
+}
+
+fn looks_like_cookie(found: &Metadata) -> bool {
+    found.is_file() && found.len() == COOKIE_SIZE
+}
+
 /// The path of Tor's cookie for the node's conf file, or why the node cannot use it. The launcher runs as the user that
 /// the node will run as; it does not read the cookie.
 fn cookie_file(file: Option<Vec<u8>>, tor: &str) -> Result<String, String> {
@@ -179,14 +205,7 @@ fn cookie_file(file: Option<Vec<u8>>, tor: &str) -> Result<String, String> {
     let Some(path) = path else {
         return Err(format!("{tor} names no cookie file that the node can use"));
     };
-    let usable = fs::metadata(&path).and_then(|found| {
-        if !found.is_file() || found.len() != COOKIE_SIZE {
-            // It is not opened: that can wait for ever, or do something, with another kind of file.
-            return Ok(false);
-        }
-        File::open(&path).map(|_| true)
-    });
-    match usable {
+    match is_cookie(&path) {
         Ok(true) => Ok(path),
         Ok(false) => Err(format!(
             "the cookie file that {tor} names, {path}, is not a file of 32 bytes"
@@ -343,9 +362,13 @@ mod tests {
 
     use std::net::TcpListener;
     use std::path::PathBuf;
+    use std::sync::mpsc::channel;
     use std::thread::JoinHandle;
 
+    use rustix::fs::{CWD, FileType};
+
     use super::*;
+    use crate::node_conf::nonce;
 
     /// A service on a loopback port for one connection: after each command it sends the next answer, and closes the
     /// connection after the last. Joining gives what it was sent.
@@ -464,23 +487,27 @@ mod tests {
     fn a_password_is_tried_as_the_node_will_give_it() {
         let info = protocol_info("METHODS=HASHEDPASSWORD");
         let (tor, thread) = service(&[&info, "250 OK\r\n"]);
-        let (lines, warning) = settled(tor, Some("a \"b\" \\c"));
-        assert_eq!(lines[3..], ["tor_control_password=a \"b\" \\c"]);
+        // With a blank, quotes and a backslash, and made up when the test runs.
+        let word = nonce(0);
+        let password = format!("{word} \"{word}\" \\{word}");
+        let (lines, warning) = settled(tor, Some(&password));
+        assert_eq!(lines[3..], [format!("tor_control_password={password}")]);
         assert_eq!(warning, None);
+        let given = format!("{word} \\\"{word}\\\" \\\\{word}");
         assert_eq!(
-            thread.join().unwrap(),
-            b"PROTOCOLINFO 1\r\nAUTHENTICATE \"a \\\"b\\\" \\\\c\"\r\n"
+            String::from_utf8(thread.join().unwrap()).unwrap(),
+            format!("PROTOCOLINFO 1\r\nAUTHENTICATE \"{given}\"\r\n")
         );
         // Tor's own text for a wrong one is not shown, and never the password.
         let wrong =
             "515 Authentication failed: Password did not match HashedControlPassword value\r\n";
         let (tor, thread) = service(&[&info, wrong]);
         let reason = "Tor at TOR does not take the password of -torpassword";
-        check_without(settled(tor, Some("what -torpassword gives")), reason);
+        check_without(settled(tor, Some(&word)), reason);
         thread.join().unwrap();
         // A Tor that asks for nothing takes any.
         let (tor, thread) = service(&[&protocol_info("METHODS=NULL"), "250 OK\r\n"]);
-        assert_eq!(settled(tor, Some("what -torpassword gives")).1, None);
+        assert_eq!(settled(tor, Some(&word)).1, None);
         thread.join().unwrap();
     }
 
@@ -537,8 +564,37 @@ mod tests {
         }
         let (tor, thread) = service(&[&protocol_info("METHODS=COOKIE,SAFECOOKIE")]);
         let reason = "Tor at TOR takes no password, and -torpassword gives one";
-        check_without(settled(tor, Some("what -torpassword gives")), reason);
+        check_without(settled(tor, Some(&nonce(0))), reason);
         thread.join().unwrap();
+    }
+
+    /// The path can come to mean a pipe after it was looked at.
+    #[test]
+    fn a_pipe_in_the_place_of_the_cookie_holds_nobody() {
+        let pipe = TempFile::new("pipe", &[]);
+        fs::remove_file(&pipe.0).unwrap();
+        rustix::fs::mknodat(CWD, &pipe.0, FileType::Fifo, Mode::RUSR | Mode::WUSR, 0).unwrap();
+        let path = pipe.0.to_str().unwrap().to_owned();
+        let (sender, answer) = channel();
+        std::thread::spawn(move || sender.send(opens_cookie(&path).unwrap()));
+        let found = answer.recv_timeout(Duration::from_secs(30));
+        assert_eq!(found, Ok(false), "the open waits, or takes a pipe");
+    }
+
+    #[test]
+    fn no_more_is_read_than_the_limit() {
+        // The first answer is of one byte, so that the pieces that are read do not end at the limit by themselves.
+        let long = "a".repeat(2 * MAX_ANSWER);
+        let (addr, thread) = service(&["a", &long]);
+        let mut talk = Talk::start(addr).unwrap();
+        talk.send(b"1").unwrap();
+        talk.receive().unwrap();
+        talk.send(b"2").unwrap();
+        while talk.receive().is_ok() {}
+        thread.join().unwrap();
+        let mut rest = Vec::new();
+        talk.stream.read_to_end(&mut rest).unwrap();
+        assert_eq!(rest.len(), 1 + long.len() - MAX_ANSWER);
     }
 
     #[test]
@@ -570,7 +626,7 @@ mod tests {
         let reason = "Tor's control port TOR does not answer in time";
         check_without(settled(silent.local_addr().unwrap(), None), reason);
         // Tor is asked only for the onion service.
-        let mut lines = vec![conf("tor_control_password", "what -torpassword gives")];
+        let mut lines = vec![conf("tor_control_password", &nonce(0))];
         assert_eq!(settle_tor(&mut lines), None);
         assert_eq!(lines.len(), 1);
     }

@@ -2071,6 +2071,9 @@ fn a_proxy_with_which_no_payment_would_go_out_is_refused_or_left_out() {
             "-cjdnsreachable",
             "-connect=fc00::1",
         ],
+        // A 0 beside other values is no peer.
+        &[PROXY, SAM, "-connect=0", &i2p],
+        &[PROXY, SAM, &i2p, "-connect=0"],
     ] {
         assert_eq!(of(refused, "-proxy"), [NOBODY], "{refused:?}");
     }
@@ -2078,6 +2081,7 @@ fn a_proxy_with_which_no_payment_would_go_out_is_refused_or_left_out() {
         &[PROXY, SAM, "-onlynet=i2p", "-onlynet=onion"][..],
         &[PROXY, SAM, &i2p, &onion],
         &[PROXY, SAM, &i2p, "-connect=1.2.3.4"],
+        &[PROXY, SAM, "-connect=0", &i2p, &onion],
     ] {
         assert_eq!(of(taken, "-proxy"), for_all("127.0.0.1:9050"), "{taken:?}");
     }

@@ -297,7 +297,7 @@ pub fn socket_path_fits(path: &Path) -> bool {
 
 /// Eight hex digits no other process can guess: from the kernel, or from the clock where `/dev/urandom`
 /// cannot be read. They only keep another user from taking the directory's name first.
-fn nonce(attempt: u32) -> String {
+pub(crate) fn nonce(attempt: u32) -> String {
     let mut random = [0u8; 4];
     let read = File::open("/dev/urandom").and_then(|mut file| file.read_exact(&mut random));
     if read.is_err() {
@@ -472,6 +472,9 @@ mod tests {
     /// (`spec/07-launcher.md` section 3; the mappings themselves are step S6's).
     #[test]
     fn every_data_mapping_appears_under_its_node_key() {
+        // With a blank, and made up when the test runs.
+        let password = format!("{} {}", nonce(0), nonce(0));
+        let tor_password = format!("-torpassword={password}");
         let content = rendered(
             &[
                 b"-regtest",
@@ -483,7 +486,7 @@ mod tests {
                 b"-proxyrandomize=0",
                 b"-seednode=1.2.3.4:8333",
                 b"-seednode=1.2.3.5",
-                b"-torpassword=with a blank",
+                tor_password.as_bytes(),
                 b"-checkblocks=3",
                 b"-maxtipage=100",
                 b"-bytespersigop=50",
@@ -512,7 +515,7 @@ mod tests {
                 "proxy_randomize=0",
                 "seed_node=1.2.3.4:8333",
                 "seed_node=1.2.3.5:18444",
-                "tor_control_password=with a blank",
+                &format!("tor_control_password={password}"),
                 "check_blocks=3",
                 "max_tip_age=100",
                 "bytes_per_sigop=50",
@@ -526,39 +529,42 @@ mod tests {
     fn a_value_the_node_would_not_read_back_is_refused_without_being_shown() {
         const START: &str = "Cannot write the configuration of rbitcoin-node 0.10.5: the value of ";
         let refused = |argv: &[&[u8]]| rendered(argv, ChainType::Regtest).unwrap_err();
+        // A password that is made up when the test runs, between `before` and `after`.
+        let word = nonce(0);
+        let given = |before: &[u8], after: &[u8]| {
+            [b"-torpassword=", before, word.as_bytes(), after].concat()
+        };
         // LA-061: CR, LF and NUL. A command line value can hold LF, one of a configuration file CR.
-        for value in [&b"a\nstartup_notify=x"[..], b"a\rb", b"a\0b"] {
-            let arg = [b"-torpassword=", value].concat();
+        for after in [&b"\nstartup_notify=x"[..], b"\rb", b"\0b"] {
             assert_eq!(
-                refused(&[&arg]),
+                refused(&[&given(b"", after)]),
                 format!(
                     "{START}-torpassword for the key tor_control_password holds a line break or a NUL byte"
                 )
             );
         }
         assert_eq!(
-            refused(&[b"-torpassword=\xff\xfe"]),
+            refused(&[&given(b"\xff\xfe", b"")]),
             format!("{START}-torpassword for the key tor_control_password is not valid UTF-8")
         );
         // The node trims what it reads (rbitcoin:crates/rbitcoin-node/src/config.rs:1422).
-        for value in [&b" x"[..], b"x\t", b"\xc2\xa0x"] {
-            let arg = [b"-torpassword=", value].concat();
+        for (before, after) in [(&b" "[..], &b""[..]), (b"", b"\t"), (b"\xc2\xa0", b"")] {
             assert_eq!(
-                refused(&[&arg]),
+                refused(&[&given(before, after)]),
                 format!(
                     "{START}-torpassword for the key tor_control_password starts or ends with white space"
                 )
             );
         }
         // LA-027: the text never holds the value, and neither does the line's debug form.
-        let text = refused(&[b"-torpassword=CANARY-of-two-lines\nx"]);
-        assert!(!text.contains("CANARY"), "{text}");
+        let text = refused(&[&given(b"", b"\nx")]);
+        assert!(!text.contains(&word), "{text}");
         let lines = conf_lines(
             &endpoints(Path::new("/d")),
             ChainType::Regtest,
-            &findings(&[b"-torpassword=CANARY-of-one-line"], ChainType::Regtest),
+            &findings(&[&given(b"", b"")], ChainType::Regtest),
         );
-        assert!(!format!("{lines:?}").contains("CANARY"), "{lines:?}");
+        assert!(!format!("{lines:?}").contains(&word), "{lines:?}");
         // A data directory whose path cannot be a conf value.
         let lines = conf_lines(&endpoints(Path::new("/d/a\nb")), ChainType::Regtest, &[]);
         assert_eq!(

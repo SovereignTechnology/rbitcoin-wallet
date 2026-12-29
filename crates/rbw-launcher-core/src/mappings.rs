@@ -2162,7 +2162,9 @@ fn proxy(ctx: &Ctx<'_>) -> Out {
             .iter()
             .all(|net| apart(&String::from_utf8_lossy(net).to_ascii_lowercase()));
     let named = args.get_args("-connect")?;
-    let only_named = !named.is_empty() && named.iter().all(|peer| apart(network_of_peer(peer)));
+    // A `0` names nobody ([`connect`]).
+    let mut named = named.iter().filter(|peer| *peer != b"0").peekable();
+    let only_named = named.peek().is_some() && named.all(|peer| apart(network_of_peer(peer)));
     if only_nets || only_named {
         let reason = "with a proxy the node sends the transactions of its own wallets through that alone, and with I2P or CJDNS peers only there is nobody it reaches that way; leave -proxy out, or let the node connect to onion peers too";
         return Err(refuse("-proxy", addr.to_string().as_bytes(), reason));

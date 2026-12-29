@@ -668,8 +668,9 @@ would otherwise fail.
   MUST read at most 16 KiB of its answers, and MUST give each of them no more than 2 seconds for everything, connecting
   included. It uses nothing of an answer but whether the node is let in, and the path of Tor's cookie file. That path
   MUST be absolute and printable and name a regular file of 32 bytes. This is looked at before the file is opened,
-  because opening something else can wait for ever; the launcher does not read the cookie. Verified by: the tests of
-  `rbw-launcher-core`.
+  because opening something else can do something, and again at the file that is then open, for the path can have come
+  to mean another one; the open does not wait, as that of a pipe can. The launcher does not read the cookie. Verified
+  by: the tests of `rbw-launcher-core`.
 
 ## 10. Wallet-file safety
 
