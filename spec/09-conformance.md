@@ -252,7 +252,7 @@ privileges, no core file, and is not dumpable. Its backups and restores go outsi
 launcher's fd handoff (SE-053), with the path rules on; its failing backup and restore calls answer as Core 32.1's,
 byte for byte. Core's functional tests run the same way. `wallet_policy.rs` applies the path rules of `06`
 §7 through the same function and tries them: the wallet folder and `/proc` read work, a sibling file and
-`/etc/hostname` do not; `crates/rbw-sandbox/tests/confine.rs` tries the rules themselves.
+`/etc` do not; `crates/rbw-sandbox/tests/confine.rs` tries the rules themselves.
 `crates/rbw-sandbox/tests/wallet_paths.rs` takes the product's own rules, as `rbw-walletproc`'s `path_rules` makes
 them for a named wallet, through the same function, and tries every change: read, list, write, create, make a
 directory, rename, truncate by an open and by `truncate(2)`, remove a file and a directory work in the wallet's

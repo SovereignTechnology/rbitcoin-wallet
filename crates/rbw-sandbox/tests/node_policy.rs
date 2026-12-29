@@ -225,7 +225,8 @@ fn child(scenario: &str) {
             .join()
             .map_err(|_| io::Error::other("the thread panicked")),
     );
-    say("etc hostname", fs::read("/etc/hostname").map(drop));
+    say("other file", fs::read(dir.join("file")).map(drop));
+    say("etc", fs::read_dir("/etc").map(drop));
     // Last: a filter that let it through would end the child here, without the last line.
     say("execve", Err(Command::new("/bin/true").exec()));
     println!("probe end: ok");
@@ -249,6 +250,7 @@ fn parent() -> i32 {
         let listener = UnixListener::bind(dir.join(name)).expect("a unix socket");
         take_all(move || listener.accept());
     }
+    fs::write(dir.join("file"), b"x").expect("a file");
     let datagrams = UnixDatagram::bind(dir.join("datagrams.sock")).expect("a unix socket");
     datagrams.set_nonblocking(true).expect("nonblocking");
     let mut got = [0; 8];
@@ -373,7 +375,7 @@ fn judge(scenario: &str, probes: &BTreeMap<&str, &str>, failures: &mut Vec<Strin
         println!("node_policy: {scenario}: Landlock does not limit connections here");
     }
     if paths {
-        want.push(("etc hostname", "denied"));
+        want.extend([("other file", "denied"), ("etc", "denied")]);
     }
     for (name, verdict) in &want {
         let got = probes.get(name).copied();

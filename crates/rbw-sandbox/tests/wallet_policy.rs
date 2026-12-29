@@ -2,7 +2,7 @@
 //! (`rbw_sandbox::confine_wallet_process`), applied in a child process and tried from inside it
 //! (`spec/09-conformance.md` CF-048). The child's parent is this test, a process of the same user that is not confined,
 //! as the launcher is to a wallet process. The path rules are the wallet's own kind: read-write on its folder,
-//! read-only on `/proc`; a sibling file and `/etc/hostname` are refused.
+//! read-only on `/proc`; a sibling file and `/etc` are refused.
 //!
 //! The test has its own `main`, not libtest's: libtest runs each test on a thread of its own, and the policy refuses a
 //! process with more than one thread.
@@ -300,7 +300,7 @@ fn child(dir: &Path, outside: &Path) {
     );
     if paths {
         say("outside file", fs::read(outside).map(drop));
-        say("etc hostname", fs::read("/etc/hostname").map(drop));
+        say("etc", fs::read_dir("/etc").map(drop));
     }
     say(
         "thread",
@@ -434,7 +434,7 @@ fn parent() -> i32 {
     }
     if paths {
         expect("outside file", "denied");
-        expect("etc hostname", "denied");
+        expect("etc", "denied");
     }
     for name in [
         "parent start time",
