@@ -623,7 +623,7 @@ finding = "Every one of these ends with exit status 1 and one line on standard e
 [probe.node-version-line]
 status = "answered"
 tests = ["conformance/oracles/node.py::version_line"]
-finding = "`rbitcoin-node 0.10.3` and nothing else, exit status 0."
+finding = "`rbitcoin-node 0.10.5` and nothing else, exit status 0."
 
 [probe.node-health-port0]
 status = "answered"
@@ -709,3 +709,8 @@ finding = "All of Core's names, alone and in a list, and an empty one. `in` alon
 status = "answered"
 tests = ["conformance/oracles/node.py::no_seeds"]
 finding = "Nobody, on signet and watched for 90 seconds. A second node with a `connect` line is seen to call that address, so the watch sees a call."
+
+[probe.rbw-methods]
+status = "answered"
+tests = ["conformance/oracles/own_methods.py::detection", "crates/rbw-rpc-model/tests/help.rs::the_methods_of_our_own_are_in_no_list", "crates/rbw-wallet/src/tests/own_rpc.rs::a_locked_wallet_and_none"]
+finding = "Core answers -32601 to each, which is how a client tells the two apart, and `help <name>` is `unknown command` there. Ours has them in no list, answers `help <name>`, takes the wallet from the path with -18 and -19 as Core does, asks for no passphrase, and has none of them with `-disablewallet`."

@@ -37,7 +37,7 @@ const NOT_DOWNLOADED: &[u8] = b"Block not available (not fully downloaded)";
 
 /// What the node says instead of a coin while a block is being connected or disconnected, or while the spends of
 /// the last blocks are still being noted (`rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1556-1594`). It has
-/// waited 5 s for the first by then (`rbitcoin:crates/rbitcoin-net/src/tx_relay.rs:1854-1856`).
+/// waited 5 s for the first by then (`rbitcoin:crates/rbitcoin-net/src/tx_relay.rs:1859-1861`).
 const UNSETTLED: [&[u8]; 2] = [b"chain view moved", b"spend annotations pending"];
 /// How long a coin is asked for again while the node says so (`spec/04a` CC-107).
 const SETTLE_LIMIT: Duration = Duration::from_secs(60);
@@ -315,10 +315,12 @@ fn info_of(value: &Value) -> Option<ChainInfo> {
         best: BlockHash::from_hex(text("bestblockhash")?)?,
         initial_download: flag("initialblockdownload")?,
         pruned: flag("pruned")?,
+        // The node says the last height that it dropped
+        // (`rbitcoin:crates/rbitcoin-query/src/lib.rs:1624-1714`), Core the first that is left.
         prune_height: if value.find_value("pruneheight").is_null() {
             None
         } else {
-            Some(height("pruneheight")?)
+            Some(height("pruneheight")?.checked_add(1)?)
         },
         warnings: warnings
             .values()

@@ -29,7 +29,7 @@ node; Core's transport tests), M0b "transparency" (the node's own tests through 
 gap-fill), M0c "descriptors and PSBT" (library work that runs beside the other two).
 
 **Targets:** rbitcoin 0.10 as the first supported release (decided 2026-11-26; built against master until
-2026-12-21, against 0.10.3 since), with the versioned table of its conf keys.
+2026-12-21, against 0.10.3 since and 0.10.5 from 2026-12-29), with the versioned table of its conf keys.
 
 **Exit gate.** A gate is green when a recorded lab run at the tagged commit is green; unit and spawn tests run
 on every merge request.

@@ -9,8 +9,8 @@
 
 /// The data of each supported release: the generated key list and the hand-kept overlay.
 const RELEASES: [(&str, &str); 1] = [(
-    include_str!("../../../conformance/data/rbitcoin-9de2ab150/conf-keys.txt"),
-    include_str!("../../../conformance/data/rbitcoin-9de2ab150/launcher-keys.txt"),
+    include_str!("../../../conformance/data/rbitcoin-05e86055e/conf-keys.txt"),
+    include_str!("../../../conformance/data/rbitcoin-05e86055e/launcher-keys.txt"),
 )];
 
 /// What `<node> --version` prints before the version (`rbitcoin:crates/rbitcoin-node/src/cli.rs:97-98`).
@@ -36,7 +36,8 @@ pub enum KeyType {
     /// (`parse_required_socket`, `rbitcoin:crates/rbitcoin-node/src/config.rs:2180-2186`).
     Endpoint,
     /// A value of `listen`: `0`, or an IP address with a port, which `=onion` may follow
-    /// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1508-1524`).
+    /// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1508-1524`). The port is not 0 but in `127.0.0.1:0`, the listener
+    /// that the launcher adds.
     Listen,
     /// A value of `net_permission_bind`: an IP address with a port, which permissions and `@` may
     /// precede (`rbitcoin:crates/rbitcoin-net/src/net_permissions.rs:284-314`).
@@ -86,7 +87,10 @@ impl KeyType {
             KeyType::SocketAddr | KeyType::Endpoint => {
                 value.parse::<std::net::SocketAddr>().is_ok()
             }
-            KeyType::Listen => value == "0" || self.listener(value).is_some(),
+            KeyType::Listen => {
+                matches!(value, "0" | crate::mappings::OWN_LISTENER)
+                    || self.listener(value).is_some()
+            }
             KeyType::PermissionBind => self.listener(value).is_some(),
             KeyType::Network => {
                 matches!(
@@ -217,10 +221,10 @@ mod tests {
     fn the_version_line_is_read_strictly() {
         // rbitcoin:crates/rbitcoin-node/src/cli.rs:97-98
         assert_eq!(
-            parse_version_line(b"rbitcoin-node 0.10.3\n"),
-            Some("0.10.3")
+            parse_version_line(b"rbitcoin-node 0.10.5\n"),
+            Some("0.10.5")
         );
-        assert_eq!(parse_version_line(b"rbitcoin-node 0.10.3"), Some("0.10.3"));
+        assert_eq!(parse_version_line(b"rbitcoin-node 0.10.5"), Some("0.10.5"));
         assert_eq!(
             parse_version_line(b"rbitcoin-node 1.0.0-rc.1+build5\n"),
             Some("1.0.0-rc.1+build5")
@@ -230,13 +234,13 @@ mod tests {
             b"\n",
             b"rbitcoin-node \n",
             b"rbitcoin-node\n",
-            b"rbitcoin 0.10.3\n",
+            b"rbitcoin 0.10.5\n",
             b"Bitcoin Core daemon version v32.1.0 bitcoind\n",
-            b"rbitcoin-node 0.10.3\n\n",
-            b"rbitcoin-node 0.10.3\nmore\n",
-            b"rbitcoin-node 0.10.3 (abc)\n",
-            b"rbitcoin-node 0.10.3\r\n",
-            b" rbitcoin-node 0.10.3\n",
+            b"rbitcoin-node 0.10.5\n\n",
+            b"rbitcoin-node 0.10.5\nmore\n",
+            b"rbitcoin-node 0.10.5 (abc)\n",
+            b"rbitcoin-node 0.10.5\r\n",
+            b" rbitcoin-node 0.10.5\n",
             b"rbitcoin-node 0.9.\xff\n",
             b"rbitcoin-node 000000000000000000000000000000000\n",
         ] {
@@ -248,13 +252,13 @@ mod tests {
     fn the_pinned_release_is_the_one_supported() {
         let tables = NodeKeyTable::all();
         assert_eq!(tables.len(), 1);
-        let table = NodeKeyTable::for_version("0.10.3").unwrap();
+        let table = NodeKeyTable::for_version("0.10.5").unwrap();
         assert_eq!(table, tables[0]);
-        assert_eq!(table.commit(), "9de2ab1509bf7dd53b3833e6b7c4becbe8f671ba");
+        assert_eq!(table.commit(), "05e86055e0c25e7a92f8063518d4d3921674998b");
         // spec/07-launcher.md section 4.1: 117 distinct key strings.
         assert_eq!(table.keys().len(), 117);
         assert!(table.keys().is_sorted());
-        for other in ["0.9.99", "0.10.4", "0.0.0-fake", "", "0.10.3 "] {
+        for other in ["0.9.99", "0.10.3", "0.10.4", "0.0.0-fake", "", "0.10.5 "] {
             assert_eq!(NodeKeyTable::for_version(other), None, "{other:?}");
         }
     }
@@ -264,9 +268,11 @@ mod tests {
     /// node key of some row. `blocks_only` is the conformance build's alone: the product refuses `-blocksonly`.
     #[test]
     fn every_key_the_launcher_can_emit_is_in_the_table() {
-        let table = NodeKeyTable::for_version("0.10.3").unwrap();
+        let table = NodeKeyTable::for_version("0.10.5").unwrap();
         let mut emitted: Vec<&str> = LAUNCHER_KEYS.to_vec();
-        emitted.push("blocks_only");
+        // The keys that no row names as its own: the conformance build's, and the second one of two rows
+        // (`-maxconnections`, `-discover`).
+        emitted.extend(["blocks_only", "max_outbound", "discover_from_peers"]);
         for row in option_table() {
             if let Some(mapping) = row.mapping
                 && !mapping.node_key.is_empty()
@@ -336,6 +342,12 @@ mod tests {
         assert_eq!(KeyType::Endpoint.listener("127.0.0.1:9050"), None);
         assert_eq!(KeyType::Text.listener("127.0.0.1:9050"), None);
         assert_eq!(KeyType::Listen.problem("0"), None);
+        // The launcher's own listener alone may leave the port to the kernel; it is not test-bound.
+        assert_eq!(KeyType::Listen.problem("127.0.0.1:0"), None);
+        assert_eq!(KeyType::Listen.listener("127.0.0.1:0"), None);
+        for value in ["127.0.0.1:0=onion", "0.0.0.0:0", "[::1]:0"] {
+            assert!(KeyType::Listen.problem(value).is_some(), "{value}");
+        }
         assert_eq!(KeyType::Listen.problem("127.0.0.1:8334=onion"), None);
         assert_eq!(
             KeyType::Listen.problem("localhost:8333"),

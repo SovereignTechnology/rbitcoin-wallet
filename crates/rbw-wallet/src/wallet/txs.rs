@@ -354,6 +354,38 @@ impl State {
         Ok(success)
     }
 
+    /// Stores the messages of the payment requests that a transaction paid, in the place of those it has. Core only does that when it
+    /// commits the transaction (`core:src/wallet/wallet.cpp:2357-2378`). Its variants have the same, as with everything that is stored
+    /// with it.
+    pub fn set_messages(
+        &mut self,
+        st: &Storage,
+        txid: &Txid,
+        messages: &[Vec<u8>],
+    ) -> Result<bool, WalletError> {
+        let tx = self.txs.get(txid).ok_or(WalletError::Internal(MISSING))?;
+        let mut all: BTreeSet<Txid> = self.malleated_variants(tx).into_iter().collect();
+        all.insert(*txid);
+        let written = st.run_within_txn(|batch| {
+            for tx in all.iter().filter_map(|txid| self.txs.get(txid)) {
+                let mut stored = tx.stored().clone();
+                stored.messages = messages.to_vec();
+                if batch.write_tx_metadata(&stored).is_err() {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        })?;
+        if written {
+            for txid in &all {
+                if let Some(tx) = self.txs.get_mut(txid) {
+                    tx.messages = messages.to_vec();
+                }
+            }
+        }
+        Ok(written)
+    }
+
     /// `SetSpentKeyState` (`core:src/wallet/wallet.cpp:1046-1063`), for a coin that is spent. Core reads the output without looking whether it
     /// is there.
     fn set_spent_key_state(
@@ -767,7 +799,7 @@ impl State {
     /// `transactionAddedToMempool` (`core:src/wallet/wallet.cpp:1458-1499`), but nothing when a block has settled that the
     /// transaction is in no mempool: it holds it, or one of the wallet that spends the same coin (CS-059). Core's
     /// mempool has no such transaction. The node's can have one: it is cleaned of what the blocks have only once the node
-    /// has caught up, and with `blocks_only` never (`rbitcoin:crates/rbitcoin-net/src/tx_relay.rs:6413-6425`).
+    /// has caught up, and with `blocks_only` never (`rbitcoin:crates/rbitcoin-net/src/tx_relay.rs:6441-6453`).
     pub(super) fn tx_added_to_mempool(
         &mut self,
         st: &Storage,

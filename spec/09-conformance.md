@@ -40,7 +40,9 @@ on. Core's answers are kept in `results/http.json`. Those about how the program 
 stopped, and how it runs other programs, are asked by `conformance/oracles/launcher.py` (`results/launcher.json`). The
 questions about the node alone have no Core side: `conformance/oracles/node.py` starts the real `rbitcoin-node` by
 itself and holds each answer against the one this specification is written for, so a new pin that answers otherwise
-fails there.
+fails there. The five methods that Core does not have (`08` §7) are held beside it all the same, by
+`conformance/oracles/own_methods.py`: the records they write are ones that Core reads and writes, and what they say of a
+transaction is what Core's own calls say of it on a copy of the wallet.
 
 - **CF-001** Every `probe:<name>` cited in the specification appears in `conformance/probes/STATUS.md`, generated
   by `conformance/tools/check_probes.py` from the citations, the probe map
@@ -129,7 +131,7 @@ cookie authentication, and connects test peers over P2P. Our launcher is that `b
   LA-143), `gui`.
 
 - **CF-025** **The node's `no-wallet` list (goal G9).** rbitcoin's inventory skips 73 of Core's tests with the
-  one reason `no-wallet` (`rbitcoin:scripts/core-functional/inventory.toml`, read at v0.10.3, `9de2ab150`).
+  one reason `no-wallet` (`rbitcoin:scripts/core-functional/inventory.toml`, read at v0.10.5, `05e86055e`).
   Every one of them, plus the two wallet tests the node runs on its test-only wallet stand-in, has a row in
   `conformance/inventory.toml` naming the gate and milestone that turn the whole unmodified script green, or a
   closed skip reason with what is missing. `conformance/tools/check_inventory.py` reads rbitcoin's inventory

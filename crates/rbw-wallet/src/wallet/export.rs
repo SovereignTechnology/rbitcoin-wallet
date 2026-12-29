@@ -361,7 +361,7 @@ fn copy_records(
 struct NoChain;
 
 fn none<T>() -> Result<T, ChainError> {
-    Err(ChainError("This wallet has no chain".to_owned()))
+    Err(ChainError::Away("This wallet has no chain".to_owned()))
 }
 
 impl Chain for NoChain {
