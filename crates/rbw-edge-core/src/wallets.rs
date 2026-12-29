@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
 
-use rbw_ipc::{FileAccess, Message, WalletDirEntry, WalletPurpose};
+use rbw_ipc::{FileAccess, Message, SendError, WalletDirEntry, WalletPurpose};
 use rbw_json::Value;
 use rbw_rpc_model::{Method, RpcError, RpcErrorCode};
 use rbw_worker::{Call, CallError, Client, Reply, WALLET_METHODS};
@@ -315,9 +315,16 @@ impl Wallets {
             }
             state.waiting.insert(id, sender);
         }
-        if self.control.send(&message).is_err() {
+        if let Err(error) = self.control.send(&message) {
             lock(&self.state).waiting.remove(&id);
-            return Err(shutting_down());
+            return Err(match error {
+                // A client's name or path is longer than the launcher takes from a child: that call's error alone.
+                SendError::Encode(_) => RpcError::new(
+                    RpcErrorCode::WalletError,
+                    "The name of a wallet or the path of a file is too long",
+                ),
+                SendError::Io(_) => shutting_down(),
+            });
         }
         receiver.recv().map_err(|_| shutting_down())
     }

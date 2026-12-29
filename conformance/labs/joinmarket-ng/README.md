@@ -17,8 +17,10 @@ In a throwaway VM with network, as root, never on a workstation:
 
 `run.sh` (`both`) runs the control run and ours one after the other and prints a table with a column for each and the
 tests whose outcome differs; `run.sh core` or `run.sh ours` runs one. Each run prints a
-`STEP <target> <step> PASS|FAIL <detail>` line per step; the exit status is 0 when every step passed. The control run
-takes about 10 minutes, ours about 15 more when the node builds in a few minutes (the node's build has taken 17).
+`STEP <target> <step> PASS|FAIL <detail>` line per step; the exit status is 0 when every step passed and, with `both`,
+every test that passed on Core passed on ours. A suite that did not come to its end by itself has not passed
+(`conformance/harness/suite_report.py`). The control run takes about 10 minutes, ours about 15 more when the node builds
+in a few minutes (the node's build has taken 17).
 `JMNG_PARTS=scenario` or `JMNG_PARTS=tests` runs one half; `JMNG_E2E_FILES` and `JMNG_TEST_TIMEOUT` narrow the test
 half while a finding is looked at.
 
