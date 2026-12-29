@@ -63,9 +63,17 @@ impl Talk {
         Ok(left)
     }
 
-    fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.stream.set_write_timeout(Some(self.left()?))?;
-        self.stream.write_all(bytes)
+    fn send(&mut self, mut bytes: &[u8]) -> io::Result<()> {
+        while !bytes.is_empty() {
+            self.stream.set_write_timeout(Some(self.left()?))?;
+            match self.stream.write(bytes) {
+                Ok(0) => return Err(ErrorKind::WriteZero.into()),
+                Ok(sent) => bytes = bytes.get(sent..).unwrap_or_default(),
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
     }
 
     /// Waits for more; an [`ErrorKind::UnexpectedEof`] when nothing more comes, or too much. Of too much, no more is
@@ -579,6 +587,17 @@ mod tests {
         std::thread::spawn(move || sender.send(opens_cookie(&path).unwrap()));
         let found = answer.recv_timeout(Duration::from_secs(30));
         assert_eq!(found, Ok(false), "the open waits, or takes a pipe");
+    }
+
+    /// A service that reads nothing takes what fits into the buffers, and the rest has to wait.
+    #[test]
+    fn a_long_command_has_the_same_time_as_a_short_one() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut talk = Talk::start(listener.local_addr().unwrap()).unwrap();
+        let started = Instant::now();
+        talk.send(&vec![b' '; 64 << 20]).unwrap_err();
+        let took = started.elapsed();
+        assert!(took < TIMEOUT.saturating_mul(3) / 2, "{took:?}");
     }
 
     #[test]
