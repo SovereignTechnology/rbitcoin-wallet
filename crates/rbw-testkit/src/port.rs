@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io;
-use std::net::{Ipv4Addr, TcpListener};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::process;
 use std::sync::atomic::{AtomicU16, Ordering};
 
@@ -10,6 +10,9 @@ use std::sync::atomic::{AtomicU16, Ordering};
 /// It is taken from below the range the kernel hands out by itself, so that no other test's listener or connection on a
 /// port of the kernel's choosing (every fake node has one) can get it in between, and each call gives another one.
 /// Where that range cannot be read or leaves no room, it is the kernel's pick, let go of again.
+///
+/// The port is not bound to try it: a process that another test starts just then has a copy of the listener until it
+/// runs its program, and the port would still be taken when the caller binds it.
 pub fn free_port() -> io::Result<u16> {
     /// Below it are the ports of the chains.
     const FIRST: u16 = 12_000;
@@ -25,8 +28,9 @@ pub fn free_port() -> io::Result<u16> {
         for _ in 0..room {
             let step = NEXT.fetch_add(1, Ordering::Relaxed);
             let port = FIRST + start.wrapping_add(step) % room;
-            if TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).is_ok() {
-                return Ok(port);
+            match TcpStream::connect((Ipv4Addr::LOCALHOST, port)) {
+                Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => return Ok(port),
+                _ => {}
             }
         }
     }
