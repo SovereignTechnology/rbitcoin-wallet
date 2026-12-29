@@ -1123,8 +1123,9 @@ to the current directory, not to the datadir (`core:src/common/args.cpp:308`), a
   (§1.1): created in append mode, opened read-write, a POSIX `fcntl` write lock on the whole file, a probe lock
   before `-daemon` forks and the held lock after it, Core's texts with our `CLIENT_NAME`. A BSD `flock` does not
   do: a real Core started on our datadir must fail on our lock. The launcher MUST NOT open and close another
-  descriptor of a `.lock` file while holding it. *Verified by:* `test/functional/feature_filelock.py`,
-  `probe:lock-interop`, `probe:core-lock-kind`.
+  descriptor of a `.lock` file while holding it, also when it lists a wallet directory that is the data directory.
+  *Verified by:* `test/functional/feature_filelock.py`, `probe:lock-interop`, `probe:core-lock-kind`,
+  `rbw-launcher` `the_list_of_wallets_keeps_the_lock_of_the_data_directory`.
 - **LA-102** The launcher MUST NOT create a file or directory that Core's `bitcoind` owns by name in the net
   datadir, other than `blocks/` and the files of §6.2: no `chainstate/`, `indexes/`, `blk*.dat`, `peers.dat`,
   `banlist.json`, `fee_estimates.dat`, `mempool.dat`, `anchors.dat`, and never `node.sock` (§9). *Verified by:*
