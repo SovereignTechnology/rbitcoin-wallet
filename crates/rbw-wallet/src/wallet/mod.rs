@@ -27,7 +27,7 @@ use rbw_walletdb::error::DatabaseError;
 use rbw_walletdb::flags::WalletFlags;
 use rbw_walletdb::log::Log;
 use rbw_walletdb::rails::OpenWallet;
-use rbw_walletdb::records::{DescriptorId, MasterKey};
+use rbw_walletdb::records::{DescriptorId, Locator, MasterKey};
 use rbw_walletdb::sqlite::Database;
 use rbw_walletdb::wallet_batch::WalletBatch;
 use rbw_walletdb::wallet_tx::BlockHash;
@@ -441,12 +441,23 @@ pub struct State {
     last_block_processed: BlockHash,
     /// `m_last_block_processed_height`.
     last_block_processed_height: i32,
+    /// Blocks that an import has not read yet (`spec/04` CS-012).
+    unread: Option<Unread>,
     /// `m_next_resend`, in seconds.
     next_resend: i64,
     /// `nRelockTime`.
     pub relock_time: i64,
     /// When the keys are locked again, by the steady clock in milliseconds.
     pub relock_at: Option<u64>,
+}
+
+/// The blocks that an import has not read yet.
+#[derive(Debug, Clone)]
+pub(crate) struct Unread {
+    /// The height of the first of them.
+    height: i32,
+    /// The block before it: a wallet that is loaded with this record reads them.
+    before: Locator,
 }
 
 impl fmt::Debug for Shared {
@@ -565,6 +576,7 @@ impl Wallet {
             locked_coins: BTreeMap::new(),
             last_block_processed: BlockHash::ZERO,
             last_block_processed_height: -1,
+            unread: None,
             next_resend,
             relock_time: 0,
             relock_at: None,
@@ -627,8 +639,13 @@ impl State {
         self.write_best_block(st)
     }
 
-    /// `WriteBestBlock` (`core:src/wallet/wallet.cpp:4619-4632`).
+    /// `WriteBestBlock` (`core:src/wallet/wallet.cpp:4619-4632`). While blocks of an import are unread, the record is that of
+    /// the block before them.
     pub fn write_best_block(&self, st: &Storage) -> Result<(), WalletError> {
+        if let Some(unread) = &self.unread {
+            let _ = st.batch()?.write_best_block(&unread.before);
+            return Ok(());
+        }
         if self.last_block_processed == BlockHash::ZERO {
             return Ok(());
         }

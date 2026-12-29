@@ -302,6 +302,7 @@ struct Block {
     hash: BlockHash,
     prev: BlockHash,
     height: i32,
+    time: i64,
     max_time: i64,
     transactions: Vec<(Txid, Transaction)>,
 }
@@ -1027,6 +1028,7 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
                 hash: *hash,
                 prev,
                 height,
+                time: i64::from(raw.time()),
                 max_time,
                 transactions: transactions_of(&raw)?,
             });
@@ -1197,6 +1199,7 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
                 prev_hash: Some(block.prev),
                 height: block.height,
                 transactions: &[],
+                time: 0,
                 chain_time_max: 0,
             })?;
             told.confirmed.retain(|(hash, _)| *hash != block.hash);
@@ -1222,6 +1225,7 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
                 prev_hash: Some(block.prev),
                 height: block.height,
                 transactions: &transactions,
+                time: block.time,
                 chain_time_max: block.max_time,
             })?;
             for txid in &txids {

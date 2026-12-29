@@ -1,7 +1,8 @@
-# Security and supply-chain gates for every push and pull request, plus a weekly run.
+# The gates for every push to main and every pull request, plus a weekly run.
 # Every action is pinned by commit SHA; each job has minimal permissions.
-# The full workspace gate is `tools/check.sh ci` on a Kata runner; this is the fast
-# security subset: fmt + quick crates, cargo-deny, gitleaks, shellcheck, Python syntax.
+# `tools/check.sh ci` is the full workspace gate. The other jobs are the fast security subset, which says sooner what is
+# wrong: fmt + quick crates, cargo-deny, gitleaks, shellcheck, Python syntax.
+# The GUI's workspace has its own whole gate.
 
 name: security
 
@@ -44,6 +45,46 @@ jobs:
       # cross-section of the lower workspace layers; the full ci gate runs all 35 crates.
       - name: tools/check.sh quick
         run: bash tools/check.sh quick rbw-util rbw-coreutil rbw-json rbw-args
+
+  workspace:
+    name: check.sh ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # toolchain pin from rust-toolchain.toml
+        with:
+          toolchain: '1.98.0'
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { cache-on-failure: true }
+      - name: tools/check.sh ci
+        run: bash tools/check.sh ci
+
+  # The GUI is a workspace of its own, with its own lockfile (spec/06 SE-060). That lockfile follows the root's pins
+  # through the crates that both use: a pin moved in the root alone fails here.
+  gui:
+    name: check.sh gui
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # toolchain pin from rust-toolchain.toml
+        with:
+          toolchain: '1.98.0'
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { workspaces: gui, cache-on-failure: true }
+      - name: tools/check.sh gui
+        run: bash tools/check.sh gui
 
   deny:
     name: cargo deny
@@ -91,14 +132,20 @@ jobs:
           tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP" gitleaks
       # Both scans are needed. The files show what is there now. The commits show a secret that was
       # added and then removed again: it is public all the same. First-parent diffs, because git log
-      # shows nothing of a merge commit by itself.
+      # shows nothing of a merge commit by itself; --text, because it shows nothing of a file that
+      # .gitattributes marks as binary.
       - name: every file
         run: '"$RUNNER_TEMP/gitleaks" dir --redact --no-banner .'
       - name: every commit
+        # Also after a finding in the files, so that one run shows both.
+        if: ${{ !cancelled() }}
         env:
           # A pull request: its own commits. Everything else: the whole history.
           RANGE: ${{ github.event_name == 'pull_request' && format('{0}..{1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha) || 'HEAD' }}
-        run: '"$RUNNER_TEMP/gitleaks" git --redact --no-banner --log-opts="--diff-merges=first-parent $RANGE" .'
+        # gitleaks says "no leaks found" when git cannot read the range. The first line fails instead.
+        run: |
+          git rev-list --count "$RANGE"
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --log-opts="--text --diff-merges=first-parent $RANGE" .
 
   lint:
     name: shellcheck / python syntax
