@@ -3,7 +3,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::io::Write;
+use std::fs::File;
+use std::io::{Read, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
@@ -18,7 +19,16 @@ use rbw_ipc::{
 };
 use rbw_json::Value;
 
-const PASSWORD: &str = "CANARY-interface";
+/// A password for one test, made up when the test runs, and its bytes in hex, as a message holds them.
+fn password() -> (String, String) {
+    let mut bytes = [0_u8; 16];
+    let mut random = File::open("/dev/urandom").unwrap();
+    random.read_exact(&mut bytes).unwrap();
+    let hex = |bytes: &[u8]| -> String { bytes.iter().map(|byte| format!("{byte:02x}")).collect() };
+    let password = hex(&bytes);
+    let written = hex(password.as_bytes());
+    (password, written)
+}
 
 fn hello(role: Role) -> Hello {
     Hello {
@@ -86,7 +96,27 @@ fn requests() -> Vec<(GuiRequest, &'static str)> {
 }
 
 /// Every notice, with its payload.
-fn notices() -> Vec<(GuiNotice, &'static str)> {
+fn notices() -> Vec<(GuiNotice, String)> {
+    let fixed = fixed_notices().into_iter();
+    let mut all: Vec<_> = fixed
+        .map(|(notice, payload)| (notice, payload.to_owned()))
+        .collect();
+    let (password, written) = password();
+    all.push((
+        GuiNotice::Endpoint {
+            addr: "127.0.0.1:40000".parse().unwrap(),
+            user: "__gui__".to_owned(),
+            password: Secret::new(password),
+        },
+        format!(
+            r#"{{"type":"endpoint","addr":"127.0.0.1:40000","user":"__gui__","password":"{written}"}}"#
+        ),
+    ));
+    all
+}
+
+/// Every notice but the one that holds a password.
+fn fixed_notices() -> Vec<(GuiNotice, &'static str)> {
     let path = PathBuf::from;
     let place = |conf, debug_log| {
         GuiNotice::Place(Box::new(GuiPlace {
@@ -205,14 +235,6 @@ fn notices() -> Vec<(GuiNotice, &'static str)> {
             },
             r#"{"type":"node","version":"0.10.5","health":"127.0.0.1:9332"}"#,
         ),
-        (
-            GuiNotice::Endpoint {
-                addr: "127.0.0.1:40000".parse().unwrap(),
-                user: "__gui__".to_owned(),
-                password: Secret::new("ab"),
-            },
-            r#"{"type":"endpoint","addr":"127.0.0.1:40000","user":"__gui__","password":"6162"}"#,
-        ),
         (GuiNotice::Stopping, r#"{"type":"stopping"}"#),
     ]
 }
@@ -235,10 +257,12 @@ fn of<M: GuiMessage>(payload: &str) -> Result<Option<M>, RecvError> {
     hearer.heard()
 }
 
-fn there_and_back<M: GuiMessage + PartialEq + std::fmt::Debug>(messages: Vec<(M, &str)>) {
+fn there_and_back<M: GuiMessage + PartialEq + std::fmt::Debug>(
+    messages: Vec<(M, impl AsRef<str>)>,
+) {
     let (ours, mut hearer) = ends::<M>();
     for (message, payload) in messages {
-        assert_eq!(of::<M>(payload).unwrap().as_ref(), Some(&message));
+        assert_eq!(of::<M>(payload.as_ref()).unwrap().as_ref(), Some(&message));
         say(&ours, &message).unwrap();
         assert_eq!(hearer.heard().unwrap(), Some(message));
         assert!(hearer.heard().unwrap().is_none());
@@ -256,7 +280,11 @@ fn every_message_is_heard_as_it_was_said() {
 fn nobody_hears_what_is_not_for_them() {
     let own = |payload: &str| payload.contains(r#""type":"hello""#);
     for (_, payload) in notices() {
-        assert_eq!(of::<GuiRequest>(payload).is_ok(), own(payload), "{payload}");
+        assert_eq!(
+            of::<GuiRequest>(&payload).is_ok(),
+            own(&payload),
+            "{payload}"
+        );
     }
     for (_, payload) in requests() {
         assert_eq!(of::<GuiNotice>(payload).is_ok(), own(payload), "{payload}");
@@ -405,16 +433,16 @@ fn what_is_said_does_not_wait() {
 
 #[test]
 fn a_password_is_not_shown() {
+    let (password, hex) = password();
     let endpoint = GuiNotice::Endpoint {
         addr: "127.0.0.1:1".parse().unwrap(),
         user: "__gui__".to_owned(),
-        password: Secret::new(PASSWORD),
+        password: Secret::new(password.as_str()),
     };
     let shown = format!("{endpoint:?} {endpoint:#?}");
     assert!(shown.contains("__gui__") && shown.contains("<redacted>"));
-    assert!(!shown.contains(PASSWORD));
+    assert!(!shown.contains(&password));
     // Nor by what is wrong with a message that holds one.
-    let hex: String = PASSWORD.bytes().map(|b| format!("{b:02x}")).collect();
     for payload in [
         format!(r#"{{"type":"endpoint","addr":"nowhere","user":"u","password":"{hex}"}}"#),
         format!(r#"{{"type":"endpoint","addr":"127.0.0.1:1","user":"u","password":"{hex}z"}}"#),
@@ -423,7 +451,7 @@ fn a_password_is_not_shown() {
         let error = of::<GuiNotice>(&payload).unwrap_err();
         let shown = format!("{error:?} {error}");
         assert!(
-            !shown.contains(PASSWORD) && !shown.contains(&hex),
+            !shown.contains(&password) && !shown.contains(&hex),
             "{shown}"
         );
     }
