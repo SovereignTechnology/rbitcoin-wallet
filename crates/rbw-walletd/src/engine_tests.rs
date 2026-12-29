@@ -398,3 +398,38 @@ fn a_wallet_that_is_not_there_is_not_opened() {
     wallet.engine.interrupt();
     wallet.engine.stop();
 }
+
+/// CS-064: what a call asks has a limit, but for the calls that read the chain for as long as it takes.
+#[test]
+fn which_questions_have_a_limit() {
+    let dir = TempDir::new("walletd-limit").unwrap();
+    let node = PlayedNode::new(3);
+    let wallet = process(dir.path(), &node, &[]);
+    let asked = |method: &str, params: &str| {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        // Not what the follower's own thread asks meanwhile.
+        let (me, notes) = (std::thread::current().id(), Arc::clone(&seen));
+        node.hook(move |_, _| {
+            if std::thread::current().id() == me {
+                lock(&notes).push(limit::deadline().is_some());
+            }
+        });
+        wallet.call(method, params);
+        node.unhook();
+        std::mem::take(&mut *lock(&seen))
+    };
+    for (method, params) in [
+        ("createwallet", r#"["w"]"#),
+        ("unloadwallet", r#"["w"]"#),
+        ("loadwallet", r#"["w"]"#),
+        ("rescanblockchain", "[]"),
+        ("getbalances", "[]"),
+        ("listunspent", "[]"),
+    ] {
+        let limited = asked(method, params);
+        let is_long =
+            method != "unloadwallet" && (OPENING.contains(&method) || LONG.contains(&method));
+        assert_eq!(limited.contains(&false), is_long, "{method}: {limited:?}");
+    }
+    wallet.engine.stop();
+}

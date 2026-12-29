@@ -34,24 +34,34 @@
 //! that somebody else sent since the last list. No call waits for the thread's reading ([`Follower::read_through`]): what
 //! it finds for the wallet is asked for by name too, and told in a pass.
 //!
+//! # Who waits for how long
+//!
+//! The thread takes as long as it takes: a wallet that is far behind is told of all that it lacks in one pass. A call waits
+//! [`PATIENCE`] at most, for its turn and for its own pass together, and is then answered how far the wallet is
+//! (`spec/04` CS-064). It has seen enough at the best block of the moment it came, when the node is in its first download
+//! and goes on faster than the wallet. The thread's questions have no limit, but for those that the wallet asks when it
+//! is told something, with its lock held ([`limit::usual`]). A stop ends every one of them.
+//!
 //! # Locks
 //!
-//! `reads` is taken first, `told` under it, and the wallet's lock under either. What the wallet calls with its own lock
+//! `reads` is taken first, the turn under it, `told` under that, and the wallet's lock under any of them. Nobody asks the
+//! chain with `told` alone: who holds it without the turn lets go of it soon. What the wallet calls with its own lock
 //! held ([`Follower::attach`], [`Follower::reading`], [`Follower::delivered`], [`Follower::was_read`]) takes none of them.
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use rbw_chainlink::limit::{self, Stop};
 use rbw_chainlink::{
     self as link, ANCESTORS_MAX, COINS_MAX, ENTRIES_MAX, QueryError, TRANSACTIONS_MAX, WalletChain,
 };
 use rbw_keys::transaction::OutPoint;
 use rbw_keys::{Transaction, Txid};
-use rbw_wallet::chain::{BlockInfo, OldBlocks, RemovalReason};
+use rbw_wallet::chain::{BlockInfo, ChainError, OldBlocks, RemovalReason};
 use rbw_wallet::wallet::Watched;
 use rbw_wallet::{Wallet, WalletError};
 use rbw_walletdb::wallet_tx::BlockHash;
@@ -64,6 +74,16 @@ pub const INTERVAL: Duration = Duration::from_secs(2);
 /// How long the thread waits after something went wrong, and after something that only the user can put right.
 const AFTER_ERROR: Duration = Duration::from_secs(1);
 const AFTER_LOSS: Duration = Duration::from_secs(30);
+
+/// How long a call waits for the wallet to be told everything up to now.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// How long it waits for its turn when the pass before it has gone on for [`PATIENCE`] already: the wallet is catching up,
+/// which takes as long as it takes.
+const WHILE_CATCHING_UP: Duration = Duration::from_secs(1);
+
+/// How long the node has to say how far it is, for the answer to a call that has waited long enough.
+const FOR_THE_HEIGHTS: Duration = Duration::from_secs(1);
 
 /// How many blocks are in memory at once.
 const BLOCKS_AT_ONCE: u32 = 6;
@@ -133,24 +153,26 @@ impl Listener for Wallet {
         self.shared().passes_over(chain_time_max)
     }
 
+    // What it asks the chain in the following it asks with its lock held, and `walletlock` waits for that.
+
     fn passed_over(&self, old: &OldBlocks) -> bool {
-        self.blocks_passed_over(old)
+        limit::usual(|| self.blocks_passed_over(old))
     }
 
     fn block_connected(&self, block: &BlockInfo<'_>) -> Result<(), WalletError> {
-        self.block_connected(block)
+        limit::usual(|| self.block_connected(block))
     }
 
     fn block_disconnected(&self, block: &BlockInfo<'_>) -> Result<(), WalletError> {
-        self.block_disconnected(block)
+        limit::usual(|| self.block_disconnected(block))
     }
 
     fn added(&self, transaction: &Transaction) -> Result<(), WalletError> {
-        self.transaction_added_to_mempool(transaction)
+        limit::usual(|| self.transaction_added_to_mempool(transaction))
     }
 
     fn removed(&self, transaction: &Transaction, reason: RemovalReason) -> Result<(), WalletError> {
-        self.transaction_removed_from_mempool(transaction, reason)
+        limit::usual(|| self.transaction_removed_from_mempool(transaction, reason))
     }
 
     fn touches(&self, transaction: &Transaction) -> bool {
@@ -185,7 +207,14 @@ pub enum FollowError {
     Unsettled,
     /// The node has pruned the block at this height, which the wallet has to read next.
     Overtaken(i32),
-    /// [`Follower::detach`].
+    /// The wallet was not told of everything within a call's patience. Where it stands, and where the node does.
+    Late {
+        /// The height of the wallet's last block.
+        at: Option<i32>,
+        /// The height of the node's.
+        of: Option<i32>,
+    },
+    /// [`Follower::detach`], [`Follower::interrupt`].
     Stopped,
 }
 
@@ -223,6 +252,14 @@ impl fmt::Display for FollowError {
                 "the node has pruned block {height}, which this wallet has not read yet; \
                  the wallet can only go on with a node that does not prune"
             ),
+            Self::Late {
+                at: Some(at),
+                of: Some(of),
+            } if at < of => write!(
+                f,
+                "The wallet is catching up with the node: it is at block {at} of {of}"
+            ),
+            Self::Late { .. } => QueryError::Late.fmt(f),
             Self::Stopped => f.write_str("the wallet is being closed"),
         }
     }
@@ -356,11 +393,84 @@ struct Given {
     list: Option<(Instant, Duration, usize)>,
 }
 
+/// One pass at a time. The standard library has no lock that is waited for with a limit.
+#[derive(Default)]
+struct Turn {
+    /// Since when somebody has it.
+    since: Mutex<Option<Instant>>,
+    free: Condvar,
+}
+
+struct Taken<'a>(&'a Turn);
+
+impl Drop for Taken<'_> {
+    fn drop(&mut self) {
+        *lock(&self.0.since) = None;
+        self.0.free.notify_all();
+    }
+}
+
+impl Turn {
+    /// Waits for the turn: until `deadline`, or less long behind somebody who has had it for `patience`.
+    fn take(&self, deadline: Option<Instant>, patience: Duration) -> Option<Taken<'_>> {
+        let mut since = lock(&self.since);
+        let catches_up = since.is_some_and(|since| since.elapsed() >= patience);
+        let brief = Instant::now().checked_add(WHILE_CATCHING_UP);
+        let deadline = match (deadline, brief) {
+            (Some(deadline), Some(brief)) if catches_up => Some(deadline.min(brief)),
+            (deadline, _) => deadline,
+        };
+        while since.is_some() {
+            since = match deadline {
+                None => self
+                    .free
+                    .wait(since)
+                    .unwrap_or_else(PoisonError::into_inner),
+                Some(deadline) => {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        return None;
+                    }
+                    let waited = self.free.wait_timeout(since, left);
+                    waited.unwrap_or_else(PoisonError::into_inner).0
+                }
+            };
+        }
+        *since = Some(Instant::now());
+        Some(Taken(self))
+    }
+}
+
+/// Who wants the wallet to be told, and until when.
+#[derive(Clone, Copy)]
+struct Wish {
+    /// The number of the call.
+    call: u64,
+    /// Not the thread's own round: the mempool is looked at in any case.
+    is_call: bool,
+    /// The mempool's whole list, however long it is.
+    complete: bool,
+    deadline: Option<Instant>,
+}
+
+/// The best block of the moment a call came.
+struct Goal {
+    block: link::BlockHash,
+    /// Asked for when it is needed.
+    height: Option<u32>,
+}
+
 /// The follower.
 pub struct Follower<C> {
     chain: Arc<C>,
     /// The floor for the compact `nBits` of a header, or none to only check the hash against its own target.
     pow_floor: Option<u32>,
+    /// How long a call waits.
+    patience: Duration,
+    /// Whose pass runs.
+    turn: Turn,
+    /// Where the wallet stood when a pass looked last; -1 before.
+    stands: AtomicI32,
     told: Mutex<Told>,
     /// How many calls came.
     arrivals: AtomicU64,
@@ -374,7 +484,7 @@ pub struct Follower<C> {
     given: Mutex<Given>,
     /// The best block seen last.
     tip: Mutex<Option<link::BlockHash>>,
-    stopping: AtomicBool,
+    stopping: Stop,
 }
 
 /// See [`Follower::reading`].
@@ -402,6 +512,9 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
         Self {
             chain,
             pow_floor,
+            patience: PATIENCE,
+            turn: Turn::default(),
+            stands: AtomicI32::new(-1),
             told: Mutex::default(),
             arrivals: AtomicU64::new(0),
             listener: Mutex::new(None),
@@ -411,7 +524,7 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
             reading: AtomicUsize::new(0),
             given: Mutex::default(),
             tip: Mutex::default(),
-            stopping: AtomicBool::new(false),
+            stopping: Stop::default(),
         }
     }
 
@@ -424,13 +537,20 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
 
     /// Nobody is told any more: when it returns, no call of the listener runs and none comes. Without the wallet's lock.
     pub fn detach(&self) {
-        self.stopping.store(true, Ordering::SeqCst);
+        self.stopping.set();
         let _reads = lock(&self.reads);
+        let _turn = self.turn.take(/* deadline */ None, self.patience);
         let mut told = lock(&self.told);
         *lock(&self.listener) = None;
         *told = Told::default();
         *lock(&self.given) = Given::default();
-        self.stopping.store(false, Ordering::SeqCst);
+        self.stands.store(-1, Ordering::SeqCst);
+        self.stopping.unset();
+    }
+
+    /// The process is ending: the pass that runs ends soon, and none comes to anything any more.
+    pub fn interrupt(&self) {
+        self.stopping.set();
     }
 
     /// The wallet took in a transaction of the mempool from somebody else than the follower: `touches`, if it has something to
@@ -458,14 +578,62 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
         self.follow(/* complete */ false)
     }
 
+    /// The number of who comes now.
+    fn arrive(&self) -> u64 {
+        self.arrivals
+            .fetch_add(1, Ordering::SeqCst)
+            .saturating_add(1)
+    }
+
     /// Tells the wallet everything up to the node's state of now. `complete` asks for the mempool however long its list is.
     /// Not with the wallet's lock.
     pub fn follow(&self, complete: bool) -> Result<(), FollowError> {
-        let call = self
-            .arrivals
-            .fetch_add(1, Ordering::SeqCst)
-            .saturating_add(1);
-        self.pass_for(call, /* is_call */ true, complete)
+        let wish = Wish {
+            call: self.arrive(),
+            is_call: true,
+            complete,
+            deadline: Instant::now().checked_add(self.patience),
+        };
+        let pass = || self.pass_for(wish);
+        let passed = limit::called_off_by(&self.stopping, || match wish.deadline {
+            Some(deadline) => limit::by(deadline, pass),
+            None => pass(),
+        });
+        passed.map_err(|error| {
+            if self.is_late(&error, wish.deadline) {
+                self.late()
+            } else {
+                error
+            }
+        })
+    }
+
+    /// Whether a call's pass failed because its time was up.
+    fn is_late(&self, error: &FollowError, deadline: Option<Instant>) -> bool {
+        match error {
+            FollowError::Late { .. } => true,
+            // Whatever a question comes to past the deadline, it is the deadline.
+            FollowError::Chain(_)
+            | FollowError::Moving
+            | FollowError::Wallet(WalletError::Chain(ChainError::Away(_))) => {
+                !self.stopping.is_set()
+                    && deadline.is_some_and(|deadline| Instant::now() >= deadline)
+            }
+            _ => false,
+        }
+    }
+
+    /// The answer to a call that has waited long enough: how far the wallet is, and the node, if it says so at once.
+    fn late(&self) -> FollowError {
+        let at = self.stands.load(Ordering::SeqCst);
+        let state = match Instant::now().checked_add(FOR_THE_HEIGHTS) {
+            Some(deadline) => limit::by(deadline, || self.chain.state()).ok(),
+            None => None,
+        };
+        FollowError::Late {
+            at: (at >= 0).then_some(at),
+            of: state.and_then(|state| i32::try_from(state.blocks).ok()),
+        }
     }
 
     /// The thread. It does not end: the process does.
@@ -475,24 +643,19 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
             self.wait_until_attached();
             let wait = self.pause();
             let tip = lock(&self.tip).unwrap_or(link::BlockHash::from_bytes([0; 32]));
-            let passed = self
-                .chain
-                .wait_for_tip(&tip, wait)
+            // Nobody waits for this one, a stop neither.
+            let waited = limit::at_length(|| self.chain.wait_for_tip(&tip, wait));
+            let round = || self.round();
+            let passed = waited
                 .map_err(FollowError::from)
-                .and_then(|()| {
-                    let call = self
-                        .arrivals
-                        .fetch_add(1, Ordering::SeqCst)
-                        .saturating_add(1);
-                    self.pass_for(call, /* is_call */ false, /* complete */ false)?;
-                    if self.is_to_read() {
-                        self.read_through()?;
-                    }
-                    Ok(())
-                });
+                .and_then(|()| limit::called_off_by(&self.stopping, || limit::at_length(round)));
             match passed {
                 Ok(()) => last = None,
-                Err(FollowError::Stopped) => {}
+                // Whatever it was on the way: the wallet is being closed, or the process ends.
+                Err(_) if self.stopping.is_set() => thread::sleep(PAUSE_MIN),
+                Err(FollowError::Stopped | FollowError::Chain(QueryError::Interrupted)) => {
+                    thread::sleep(PAUSE_MIN);
+                }
                 Err(error) => {
                     if last.as_ref() != Some(&error) {
                         complain(&error);
@@ -507,6 +670,20 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
                 }
             }
         }
+    }
+
+    /// What the thread does each time.
+    fn round(&self) -> Result<(), FollowError> {
+        self.pass_for(Wish {
+            call: self.arrive(),
+            is_call: false,
+            complete: false,
+            deadline: None,
+        })?;
+        if self.is_to_read() {
+            self.read_through()?;
+        }
+        Ok(())
     }
 
     /// How long the thread waits for the tip to move: until the list is due. A list that somebody read a moment ago is not
@@ -550,10 +727,18 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
         if was_away(&ours) {
             lock(&self.told).list = None;
         }
-        match ours?.as_slice() {
-            [] => Ok(()),
-            ours => self.sent(ours),
+        let ours = ours?;
+        if ours.is_empty() {
+            return Ok(());
         }
+        // As a client's are, but nobody waits.
+        lock(&self.given).sent.extend(ours);
+        self.pass_for(Wish {
+            call: self.arrive(),
+            is_call: true,
+            complete: false,
+            deadline: None,
+        })
     }
 
     /// The transactions on the list that the wallet was not asked about yet and that concern it.
@@ -601,14 +786,18 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
         Ok(ours)
     }
 
-    fn pass_for(&self, call: u64, is_call: bool, complete: bool) -> Result<(), FollowError> {
+    fn pass_for(&self, wish: Wish) -> Result<(), FollowError> {
+        let Some(_turn) = self.turn.take(wish.deadline, self.patience) else {
+            // Where the wallet and the node are is for who asked to add.
+            return Err(FollowError::Late { at: None, of: None });
+        };
         let mut told = lock(&self.told);
-        let covers = if complete {
+        let covers = if wish.complete {
             told.covers_list
         } else {
             told.covers
         };
-        if covers >= call {
+        if covers >= wish.call {
             return Ok(());
         }
         // Dropped before `told` is: whoever waits for the wallet to be nobody's any more takes `told`.
@@ -618,7 +807,7 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
         };
         let covers = self.arrivals.load(Ordering::SeqCst);
         self.take_given(&mut told);
-        let looked = self.pass(&mut told, listener.as_ref(), is_call, complete);
+        let looked = self.pass(&mut told, listener.as_ref(), wish);
         if was_away(&looked) {
             told.list = None;
         }
@@ -633,20 +822,38 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
     }
 
     fn go_on(&self) -> Result<(), FollowError> {
-        if self.stopping.load(Ordering::SeqCst) {
+        if self.stopping.is_set() {
             return Err(FollowError::Stopped);
         }
         Ok(())
+    }
+
+    /// Whether a wallet at this height has seen what a call wants it to see although the best block is another by now.
+    ///
+    /// A node in its first download goes on for as long as that lasts, and can do so faster than the wallet. It takes no
+    /// transactions meanwhile, so with the blocks up to the one that was the best when the call came there is nothing
+    /// that the wallet does not know. At any other time the mempool belongs to it, and is looked at when the best block
+    /// stands still for a moment.
+    fn is_enough(&self, goal: &mut Goal, height: i32) -> Result<bool, FollowError> {
+        if goal.height.is_none() {
+            let header = self.chain.header(&goal.block)?;
+            goal.height = header.and_then(|header| header.height);
+        }
+        let reached = match (goal.height, u32::try_from(height)) {
+            (Some(goal), Ok(height)) => height >= goal,
+            _ => false,
+        };
+        Ok(reached && self.chain.state()?.initial_download)
     }
 
     fn pass(
         &self,
         told: &mut Told,
         listener: &dyn Listener,
-        is_call: bool,
-        complete: bool,
+        wish: Wish,
     ) -> Result<Looked, FollowError> {
         let mut asked = 0;
+        let mut goal: Option<Goal> = None;
         for _ in 0..FRUITLESS_MAX {
             loop {
                 self.go_on()?;
@@ -654,6 +861,14 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
                 let Some((last, height)) = listener.last_block() else {
                     return Ok(Looked::Not);
                 };
+                self.stands.store(height, Ordering::SeqCst);
+                let goal = goal.get_or_insert(Goal {
+                    block: best,
+                    height: None,
+                });
+                if wish.is_call && goal.block != best && self.is_enough(goal, height)? {
+                    return Ok(Looked::Not);
+                }
                 let Some(mut step) = self.step(&best, last, height)? else {
                     break;
                 };
@@ -671,7 +886,9 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
                 };
                 let went_back = told.went_back || !step.gone.is_empty();
                 let moves = !step.gone.is_empty() || !blocks.is_empty();
-                let wanted = step.reaches && (complete || went_back || told.due(is_call, moves));
+                let wanted =
+                    step.reaches && (wish.complete || went_back || told.due(wish.is_call, moves));
+                let list = told.list;
                 let look = if wanted {
                     match self.look(told, &best, &step, &blocks)? {
                         Some(look) => look,
@@ -681,7 +898,14 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
                     None
                 };
                 let looked = look.is_some();
-                self.tell(told, listener, &step, blocks, look)?;
+                if let Err(error) = self.tell(told, listener, &step, blocks, look) {
+                    // What was on the list and not told is looked for again as if it had not been read.
+                    told.list = list;
+                    return Err(error);
+                }
+                if looked {
+                    told.sent.clear();
+                }
                 if !step.reaches {
                     continue;
                 }
@@ -1079,7 +1303,6 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
             .filter(|txid| !missing.contains(txid))
             .collect();
         told.list = Some((began, took, list.len()));
-        told.sent.clear();
         Ok(Some(Some(Look {
             new,
             left: Left::NotOn(list),
@@ -1174,12 +1397,14 @@ impl<C: WalletChain + Send + Sync + 'static> Follower<C> {
         if self.chain.best_hash()? != *best {
             return Ok(None);
         }
-        told.sent.clear();
         let look = Look {
             new,
             left: Left::These(left),
         };
-        self.tell_mempool(told, listener, &[], look).map(Some)
+        let touched = self.tell_mempool(told, listener, &[], look)?;
+        // Not before the wallet has them: a pass that ends on the way leaves them to the next one.
+        told.sent.clear();
+        Ok(Some(touched))
     }
 
     fn tell(

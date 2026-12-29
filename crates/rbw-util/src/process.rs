@@ -113,7 +113,8 @@ fn run_until_told(build: &str) -> Result<(), String> {
         return Ok(());
     };
     let chain = ChainClient::new(chain).map_err(|e| format!("link to rbw-chain: {e}"))?;
-    let mut util = Util::new(params, chain, config.tx_index);
+    // A scan of the chain takes as long as it takes, and nobody waits for what this process has in its hands.
+    let mut util = Util::new(params, chain.at_length(), config.tx_index);
     if config.signer {
         let Some(signer) = link_to(Role::Launcher)? else {
             return Ok(());

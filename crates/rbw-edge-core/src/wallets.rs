@@ -15,11 +15,13 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
+use rbw_ipc::child::{CATEGORY_ALL, write_log_line};
 use rbw_ipc::{FileAccess, Message, WalletDirEntry, WalletPurpose};
 use rbw_json::Value;
 use rbw_rpc_model::{Method, RpcError, RpcErrorCode};
-use rbw_worker::{Call, CallError, Client, Reply, WALLET_METHODS};
+use rbw_worker::{Call, CallError, Client, Pending, Reply, WALLET_METHODS};
 
 use crate::Control;
 use crate::envelope::{Caller, ErrorObject, Outcome};
@@ -43,6 +45,12 @@ const SYNC: &str = "syncwithvalidationinterfacequeue";
 /// (CS-050, CS-061). A call of our own: Core has no such method, so no client's call has this name.
 const SENT: &str = "rbw_sent";
 
+/// How long a client's answer from the node is held for the wallets, all of them together (CS-061). A wallet that cannot be
+/// told of everything says so after 30 seconds (CS-064), so one that says nothing for so long has stopped.
+const PATIENCE: Duration = Duration::from_secs(45);
+/// How long a process has to take the call in.
+const TAKEN: Duration = Duration::from_secs(1);
+
 /// Whether a method of the wallet's category is built.
 pub(crate) fn built(method: &Method) -> bool {
     OWN_METHODS.contains(&method.name)
@@ -60,6 +68,75 @@ enum Answer {
     FileReady,
 }
 
+/// What a process has left unanswered of [`Wallets::observe`].
+#[derive(Debug, Default)]
+enum Owed {
+    #[default]
+    Nothing,
+    /// The answer to a call that it took.
+    Answer(Pending),
+    /// It does not even take calls.
+    Everything,
+}
+
+impl Owed {
+    /// Whether it still does not answer.
+    fn is_quiet(&mut self) -> bool {
+        match self {
+            Self::Nothing => false,
+            Self::Everything => true,
+            Self::Answer(pending) => {
+                let quiet = pending.wait_for(Duration::ZERO).is_none();
+                if !quiet {
+                    *self = Self::Nothing;
+                }
+                quiet
+            }
+        }
+    }
+}
+
+/// A process that has to see what a call did.
+#[derive(Debug, Clone)]
+struct Witness {
+    client: Client,
+    /// Who waited once for nothing does not wait for this process again before it has answered.
+    owed: Arc<Mutex<Owed>>,
+}
+
+impl Witness {
+    fn new(client: Client) -> Self {
+        Self {
+            client,
+            owed: Arc::default(),
+        }
+    }
+
+    /// Calls it. `None`: nobody waits for its answer.
+    fn call(&self, call: &Call, time: Duration) -> Result<Option<Pending>, CallError> {
+        let quiet = lock(&self.owed).is_quiet();
+        let time = if quiet { Duration::ZERO } else { time };
+        let pending = self.client.begin_within(call, time)?;
+        let mut owed = lock(&self.owed);
+        if matches!(*owed, Owed::Answer(_)) {
+            return Ok(None);
+        }
+        // It takes calls again.
+        *owed = Owed::Nothing;
+        Ok(Some(pending))
+    }
+
+    /// Whether this is news.
+    fn is_quiet_now(&self, owed: Owed) -> bool {
+        let mut before = lock(&self.owed);
+        let news = matches!(*before, Owed::Nothing);
+        if news {
+            *before = owed;
+        }
+        news
+    }
+}
+
 /// One loaded wallet.
 #[derive(Debug, Clone)]
 struct Entry {
@@ -67,6 +144,7 @@ struct Entry {
     /// Which process it is: a wallet can be unloaded and loaded again.
     number: u64,
     client: Client,
+    witness: Witness,
     /// Held by a call that has the launcher open a path for the process, from the request to the end of the call: at
     /// most one descriptor of this wallet waits for its call at a time. Core runs the two under the wallet's lock.
     files: Arc<Mutex<()>>,
@@ -91,11 +169,21 @@ struct State {
 /// The table, and the way to the launcher.
 pub(crate) struct Wallets {
     control: Control,
+    /// [`PATIENCE`].
+    patience: Duration,
     state: Mutex<State>,
 }
 
 fn not_loaded() -> RpcError {
     RpcError::new(RpcErrorCode::WalletNotFound, NOT_LOADED)
+}
+
+/// What [`Wallets::observe`] says of a wallet that says nothing.
+fn not_heard() -> ErrorObject {
+    ErrorObject::new(
+        RpcErrorCode::MiscError.code(),
+        "A wallet did not answer in time",
+    )
 }
 
 /// What a client is told whose call is cut off by the stop (`core:src/rpc/server.cpp:683-686`).
@@ -130,6 +218,7 @@ impl Wallets {
     pub(crate) fn new(control: Control) -> Self {
         Self {
             control,
+            patience: PATIENCE,
             state: Mutex::new(State::default()),
         }
     }
@@ -156,6 +245,9 @@ impl Wallets {
 
     /// What every wallet does before the client has the node's answer to a call that changes what a wallet sees, or its
     /// clock: CS-061, CS-062, CS-090. `result` is what the node answered. The error is the first wallet's that has one.
+    ///
+    /// All of them are called before the first is waited for, and none is waited for without end: a process that hangs, or
+    /// that somebody else has taken over, does not hold the clients of the node and of the other wallets.
     pub(crate) fn observe(
         &self,
         method: &str,
@@ -170,28 +262,61 @@ impl Wallets {
         } else {
             (SYNC, b"[]".to_vec())
         };
-        let clients: Vec<Client> = {
+        let witnesses: Vec<(Vec<u8>, Witness)> = {
             let mut state = lock(&self.state);
             if method == SET_MOCK_TIME {
                 state.mock_time = Some(params.clone());
             }
-            let loaded = state.loaded.iter().map(|entry| &entry.client);
+            let loaded = state.loaded.iter();
+            let loaded = loaded.map(|entry| (entry.name.clone(), entry.witness.clone()));
             // A wallet that is being opened reads the chain of itself, and may take long.
             let opening = state.opening.iter().filter(|_| clock);
-            let opening = opening.map(|(_, client)| client);
-            loaded.chain(opening).cloned().collect()
+            let opening = opening.map(|(_, client)| (Vec::new(), Witness::new(client.clone())));
+            loaded.chain(opening).collect()
         };
-        let mut outcome = Ok(());
-        for client in clients {
-            let own = own_call(own, params.clone());
-            // One that is gone has nothing to be told.
-            if let Ok(Reply::Error { code, message }) = client.call(&own)
-                && outcome.is_ok()
-            {
-                outcome = Err(ErrorObject::new(code, message));
+        let own = own_call(own, params);
+        let began = Instant::now();
+        let left = || self.patience.saturating_sub(began.elapsed());
+        let mut errors = Vec::new();
+        let mut called = Vec::new();
+        for (name, witness) in &witnesses {
+            match witness.call(&own, left().min(TAKEN)) {
+                Ok(Some(pending)) => called.push((name, witness, pending)),
+                Ok(None) => errors.push(not_heard()),
+                Err(CallError::NotTaken) => {
+                    self.is_quiet(name, witness, Owed::Everything);
+                    errors.push(not_heard());
+                }
+                // One that is gone has nothing to be told.
+                Err(CallError::Gone | CallError::TooLong) => {}
             }
         }
-        outcome
+        for (name, witness, pending) in called {
+            match pending.wait_for(left()) {
+                Some(Ok(Reply::Error { code, message })) => {
+                    errors.push(ErrorObject::new(code, message));
+                }
+                Some(_) => {}
+                None => {
+                    self.is_quiet(name, witness, Owed::Answer(pending));
+                    errors.push(not_heard());
+                }
+            }
+        }
+        errors.into_iter().next().map_or(Ok(()), Err)
+    }
+
+    /// A process did not answer in time: says so, once until it answers again.
+    fn is_quiet(&self, name: &[u8], witness: &Witness, owed: Owed) {
+        if witness.is_quiet_now(owed) {
+            let name = String::from_utf8_lossy(name);
+            let line = format!(
+                "The process of the wallet {name:?} has not answered for {} seconds. Until it does, no other call waits \
+                 for it to see what the node was told.",
+                self.patience.as_secs()
+            );
+            write_log_line(CATEGORY_ALL, "warning", line.as_bytes());
+        }
     }
 
     /// The clock for a process that has just started, before its first call. Another `setmocktime` can come meanwhile.
@@ -290,6 +415,7 @@ impl Wallets {
         state.loaded.push(Entry {
             name,
             number,
+            witness: Witness::new(client.clone()),
             client,
             files: Arc::default(),
         });
@@ -573,6 +699,171 @@ fn ask(client: &Client, call: WalletCall<'_>, file: Option<u64>) -> Option<Outco
         Ok(Reply::Result(json)) => Some(Outcome::Result(json)),
         Ok(Reply::Error { code, message }) => Some(Outcome::Error(ErrorObject::new(code, message))),
         Err(CallError::TooLong) => Some(misc("The parameters are too long").into()),
-        Err(CallError::Gone) => None,
+        // A call that is not taken in time is one that has a limit, which this one has not.
+        Err(CallError::Gone | CallError::NotTaken) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroUsize;
+    use std::os::unix::net::UnixStream;
+    use std::sync::Barrier;
+    use std::sync::mpsc::channel;
+    use std::thread;
+
+    use rbw_worker::serve;
+
+    use super::*;
+
+    const SHORT: Duration = Duration::from_millis(200);
+    /// Far more than any of these takes, and less than [`PATIENCE`].
+    const LONG: Duration = Duration::from_secs(20);
+
+    /// The table of an edge whose launcher is gone, with these wallets.
+    fn table(patience: Duration, wallets: Vec<(&str, UnixStream)>) -> Wallets {
+        let (edge, _) = UnixStream::pair().unwrap();
+        let mut table = Wallets::new(Control::new(edge));
+        table.patience = patience;
+        for (number, (name, stream)) in (1..).zip(wallets) {
+            let client = Client::new(stream).unwrap();
+            lock(&table.state).loaded.push(Entry {
+                name: name.into(),
+                number,
+                witness: Witness::new(client.clone()),
+                client,
+                files: Arc::default(),
+            });
+        }
+        table
+    }
+
+    /// A process that answers every call by `handler`.
+    fn wallet<F>(handler: F) -> UnixStream
+    where
+        F: Fn(&Call) -> Result<Vec<u8>, RpcError> + Send + Sync + 'static,
+    {
+        let (edge, wallet) = UnixStream::pair().unwrap();
+        thread::spawn(move || serve(&wallet, NonZeroUsize::new(4).unwrap(), &handler));
+        edge
+    }
+
+    fn mined(table: &Wallets) -> Result<(), ErrorObject> {
+        table.observe("generatetoaddress", &Value::array(), b"[]")
+    }
+
+    fn is_quiet(table: &Wallets, number: usize) -> bool {
+        let owed = Arc::clone(&lock(&table.state).loaded[number].witness.owed);
+        !matches!(*lock(&owed), Owed::Nothing)
+    }
+
+    /// Each of them hears of it before one of them is waited for.
+    #[test]
+    fn the_wallets_see_a_call_at_the_same_time() {
+        let both = Arc::new(Barrier::new(2));
+        let wallets = ["a", "b"].map(|name| {
+            let both = Arc::clone(&both);
+            let process = wallet(move |_| {
+                both.wait();
+                Ok(b"null".to_vec())
+            });
+            (name, process)
+        });
+        assert_eq!(mined(&table(LONG, wallets.into())), Ok(()));
+    }
+
+    /// CS-061: a wallet that says nothing is waited for once, and not again before it has answered.
+    #[test]
+    fn a_wallet_that_does_not_answer() {
+        let (go, gate) = channel::<()>();
+        let gate = Mutex::new(gate);
+        let heard = Arc::new(Mutex::new(0));
+        let hears = Arc::clone(&heard);
+        let table = table(
+            SHORT,
+            vec![
+                (
+                    "silent",
+                    wallet(move |_| {
+                        // An error when the test is over.
+                        let _ = lock(&gate).recv();
+                        Ok(b"null".to_vec())
+                    }),
+                ),
+                (
+                    "other",
+                    wallet(move |_| {
+                        *lock(&hears) += 1;
+                        Ok(b"null".to_vec())
+                    }),
+                ),
+            ],
+        );
+        let began = Instant::now();
+        assert_eq!(mined(&table), Err(not_heard()));
+        assert!(began.elapsed() >= SHORT);
+        assert!(is_quiet(&table, 0) && !is_quiet(&table, 1));
+        let mut table = table;
+        table.patience = LONG;
+        // The other one is waited for as before.
+        let began = Instant::now();
+        for _ in 0..2 {
+            assert_eq!(mined(&table), Err(not_heard()));
+        }
+        assert!(began.elapsed() < LONG / 2);
+        assert_eq!(*lock(&heard), 3);
+        // It has answered: it is waited for again, and what it answers counts.
+        let owed = Arc::clone(&lock(&table.state).loaded[0].witness.owed);
+        for _ in 0..4 {
+            go.send(()).unwrap();
+        }
+        while lock(&owed).is_quiet() {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(mined(&table), Ok(()));
+        assert!(!is_quiet(&table, 0));
+    }
+
+    /// A process that does not even read, as one that is stopped: once its socket is full it gets no more calls.
+    #[test]
+    fn a_wallet_that_takes_nothing() {
+        let (stream, process) = UnixStream::pair().unwrap();
+        let answers = wallet(|_| Ok(b"null".to_vec()));
+        let mut table = table(SHORT, vec![("stopped", stream), ("other", answers)]);
+        let client = lock(&table.state).loaded[0].client.clone();
+        let own = own_call(SENT, b"[]".to_vec());
+        let mut lying = Vec::new();
+        while let Ok(pending) = client.begin_within(&own, Duration::from_millis(20)) {
+            lying.push(pending);
+        }
+        assert_eq!(mined(&table), Err(not_heard()));
+        assert!(is_quiet(&table, 0) && !is_quiet(&table, 1));
+        table.patience = LONG;
+        let began = Instant::now();
+        assert_eq!(mined(&table), Err(not_heard()));
+        assert!(began.elapsed() < LONG / 2);
+        // It goes on, and is waited for again.
+        thread::spawn(move || {
+            serve(&process, NonZeroUsize::MIN, &|_: &Call| {
+                Ok::<_, RpcError>(b"null".to_vec())
+            })
+        });
+        for pending in lying {
+            pending.wait().unwrap();
+        }
+        assert_eq!(mined(&table), Ok(()));
+        assert!(!is_quiet(&table, 0));
+    }
+
+    /// One whose process has ended has nothing to be told.
+    #[test]
+    fn a_wallet_that_is_gone() {
+        let (stream, process) = UnixStream::pair().unwrap();
+        drop(process);
+        let refuses = wallet(|_| Err(RpcError::new(RpcErrorCode::InWarmup, "behind")));
+        let table = table(LONG, vec![("gone", stream), ("behind", refuses)]);
+        let told = mined(&table).unwrap_err();
+        let expected = ErrorObject::new(RpcErrorCode::InWarmup.code(), "behind");
+        assert_eq!(told, expected);
     }
 }

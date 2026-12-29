@@ -2,11 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use rbw_chainlink::limit::Stop;
 use rbw_chainlink::{
     self as link, BasicFilter, Broadcast, COINS_MAX, ENTRIES_MAX, FILTERS_MAX, QueryError,
     TRANSACTIONS_MAX, WalletChain,
@@ -99,7 +99,7 @@ pub struct Node<C> {
     chain: Arc<C>,
     follower: Arc<Follower<C>>,
     process: Arc<dyn Process>,
-    stopping: AtomicBool,
+    stopping: Stop,
     options: NodeOptions,
     /// Filters of the blocks that a rescan comes to next.
     filters: Mutex<HashMap<link::BlockHash, Option<BasicFilter>>>,
@@ -142,7 +142,7 @@ impl<C: WalletChain + Send + Sync + 'static> Node<C> {
             chain,
             follower,
             process,
-            stopping: AtomicBool::new(false),
+            stopping: Stop::default(),
             options: NodeOptions::default(),
             filters: Mutex::default(),
         }
@@ -155,9 +155,15 @@ impl<C: WalletChain + Send + Sync + 'static> Node<C> {
         self
     }
 
-    /// Calls that take long end: `shutdownRequested` is true from now on.
+    /// Calls that take long end: `shutdownRequested` is true from now on. So does the wallet's catching up.
     pub fn interrupt(&self) {
-        self.stopping.store(true, Ordering::SeqCst);
+        self.stopping.set();
+        self.follower.interrupt();
+    }
+
+    /// The word that [`Self::interrupt`] gives, for the questions of a call that takes long.
+    pub fn stopping(&self) -> &Stop {
+        &self.stopping
     }
 
     /// Waits until the node serves, or the process is told to stop. Core loads its wallets once its chain is loaded
@@ -165,7 +171,7 @@ impl<C: WalletChain + Send + Sync + 'static> Node<C> {
     /// to yet (`spec/04-chain-sync.md` section 8), and a restarted node serves within its own start. Any other answer ends
     /// the wait: the open that follows meets it.
     pub fn wait_until_serving(&self) {
-        while !self.stopping.load(Ordering::SeqCst) {
+        while !self.stopping.is_set() {
             match self.chain.state() {
                 Err(QueryError::NotServing) => thread::sleep(NOT_SERVING_PAUSE),
                 _ => return,
@@ -880,7 +886,7 @@ impl<C: WalletChain + Send + Sync + 'static> Chain for Node<C> {
     }
 
     fn shutdown_requested(&self) -> bool {
-        self.stopping.load(Ordering::SeqCst)
+        self.stopping.is_set()
     }
 
     fn init_message(&self, message: &str) {

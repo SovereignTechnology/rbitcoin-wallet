@@ -1,6 +1,10 @@
 use std::collections::BTreeMap;
-use std::sync::atomic::AtomicUsize;
+use std::num::NonZeroUsize;
+use std::os::unix::net::UnixStream;
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::sync::mpsc::channel;
+
+use rbw_chainlink::{ChainClient, serve_wallet_queries};
 
 use super::*;
 use crate::played::{PlayedNode, elsewhere, out, spend};
@@ -1061,7 +1065,7 @@ fn no_call_waits_while_a_long_list_is_read() {
         assert_eq!(stage.follow(), [Connected(2), Tip]);
         // The wallet is let go only when the reading has ended.
         let detached = scope.spawn(|| stage.follower.detach());
-        while !stage.follower.stopping.load(Ordering::SeqCst) {
+        while !stage.follower.stopping.is_set() {
             thread::yield_now();
         }
         assert!(!detached.is_finished());
@@ -1193,7 +1197,7 @@ fn after_detach_nothing_is_told() {
         let pass = scope.spawn(|| stage.follower.follow(false));
         is_in.recv().unwrap();
         let detached = scope.spawn(|| stage.follower.detach());
-        while !stage.follower.stopping.load(Ordering::SeqCst) && !detached.is_finished() {
+        while !stage.follower.stopping.is_set() && !detached.is_finished() {
             thread::yield_now();
         }
         drop(held);
@@ -1259,4 +1263,239 @@ fn the_thread_tells_without_being_asked() {
     stage.node.lock().away = false;
     until(&[Connected(3), Tip]);
     assert!(complaints.try_recv().is_err());
+}
+
+/// A wallet whose questions go over the connection that a wallet process has: it is there that a limit ends them.
+struct Linked {
+    stage: Stage,
+    follower: Follower<ChainClient>,
+}
+
+impl Linked {
+    fn new(stage: Stage, patience: Duration) -> Self {
+        let (client, server) = UnixStream::pair().unwrap();
+        let node = Arc::clone(&stage.node);
+        thread::spawn(move || serve_wallet_queries(&server, NonZeroUsize::new(4).unwrap(), &*node));
+        let mut follower = Follower::new(Arc::new(ChainClient::new(client).unwrap()), None);
+        follower.patience = patience;
+        // What the stage was told already.
+        *super::lock(&follower.told) = std::mem::take(&mut *super::lock(&stage.follower.told));
+        let listener: Arc<dyn Listener> = Arc::<Ear>::clone(&stage.ear);
+        follower.attach(&listener);
+        Self { stage, follower }
+    }
+
+    /// The node answers none of these questions until it is told otherwise.
+    fn hold(&self, questions: &'static [&'static str]) -> Arc<AtomicBool> {
+        let held = Arc::new(AtomicBool::new(true));
+        let is_held = Arc::clone(&held);
+        self.stage.node.hook(move |_, name| {
+            while questions.contains(&name) && is_held.load(Ordering::SeqCst) {
+                thread::sleep(Duration::from_millis(2));
+            }
+        });
+        held
+    }
+
+    fn until_asked(&self, question: &'static str) {
+        while self.stage.node.asked(question) == 0 {
+            thread::yield_now();
+        }
+    }
+}
+
+/// CS-064: a call waits so long for the wallet and no longer, and is told how far it is.
+#[test]
+fn a_call_does_not_wait_without_end() {
+    let linked = Linked::new(Stage::new(3), Duration::from_millis(400));
+    linked.stage.mine(5);
+    let held = linked.hold(&["raw_block"]);
+    let began = Instant::now();
+    let late = linked.follower.follow(false).unwrap_err();
+    assert!(began.elapsed() < PATIENCE);
+    assert_eq!(
+        late,
+        FollowError::Late {
+            at: Some(3),
+            of: Some(8)
+        }
+    );
+    assert_eq!(
+        late.to_string(),
+        "The wallet is catching up with the node: it is at block 3 of 8"
+    );
+    assert!(!late.is_lasting());
+    assert_eq!(linked.stage.ear.events(), []);
+    // The next one goes on from there.
+    held.store(false, Ordering::SeqCst);
+    linked.stage.node.unhook();
+    let mut linked = linked;
+    linked.follower.patience = PATIENCE;
+    linked.follower.follow(false).unwrap();
+    let mut told: Vec<Event> = (4..=8).map(Connected).collect();
+    told.push(Tip);
+    assert_eq!(linked.stage.ear.events(), told);
+
+    // A node that says nothing at all does not say how far it is either.
+    linked.follower.patience = Duration::from_millis(100);
+    let held = linked.hold(&["best_hash", "state"]);
+    let late = linked.follower.follow(false).unwrap_err();
+    assert_eq!(
+        late,
+        FollowError::Late {
+            at: Some(8),
+            of: None
+        }
+    );
+    assert_eq!(late.to_string(), QueryError::Late.to_string());
+    held.store(false, Ordering::SeqCst);
+}
+
+/// The thread takes as long as it takes. Whoever calls meanwhile is not held by it, and does not stop it.
+#[test]
+fn a_call_behind_a_long_pass() {
+    let linked = Linked::new(Stage::new(3), Duration::from_millis(300));
+    linked.stage.mine(1);
+    let held = linked.hold(&["raw_block"]);
+    thread::scope(|scope| {
+        let round = scope.spawn(|| limit::at_length(|| linked.follower.round()));
+        linked.until_asked("raw_block");
+        for _ in 0..2 {
+            assert_eq!(
+                linked.follower.follow(false),
+                Err(FollowError::Late {
+                    at: Some(3),
+                    of: Some(4)
+                })
+            );
+        }
+        assert!(!round.is_finished());
+        held.store(false, Ordering::SeqCst);
+        round.join().unwrap().unwrap();
+    });
+    assert_eq!(linked.stage.ear.events(), [Connected(4), Tip]);
+    assert_eq!(linked.stage.node.asked("raw_block"), 1);
+}
+
+#[test]
+fn who_waits_for_a_turn() {
+    let minute = Duration::from_secs(60);
+    let within = |time: Duration| Instant::now().checked_add(time);
+    let turn = Turn::default();
+    drop(turn.take(within(Duration::ZERO), minute).unwrap());
+    let taken = turn.take(None, minute).unwrap();
+    assert!(
+        turn.take(within(Duration::from_millis(50)), minute)
+            .is_none()
+    );
+    // Behind one that has had it for long nobody waits for long.
+    let began = Instant::now();
+    *super::lock(&turn.since) = began.checked_sub(Duration::from_secs(2));
+    assert!(turn.take(within(minute), Duration::from_secs(1)).is_none());
+    assert!(began.elapsed() < minute / 2);
+    thread::scope(|scope| {
+        let next = scope.spawn(|| turn.take(within(minute), minute).is_some());
+        drop(taken);
+        assert!(next.join().unwrap());
+    });
+    assert!(turn.take(None, minute).is_some());
+}
+
+/// A question that the node does not answer holds neither the closing of the wallet nor the end of the process.
+#[test]
+fn a_question_without_an_answer_does_not_hold_a_stop() {
+    for process_ends in [false, true] {
+        let linked = Linked::new(Stage::new(3), PATIENCE);
+        let held = linked.hold(&["best_hash"]);
+        let began = Instant::now();
+        thread::scope(|scope| {
+            let call = scope.spawn(|| linked.follower.follow(false));
+            linked.until_asked("best_hash");
+            if process_ends {
+                linked.follower.interrupt();
+            } else {
+                linked.follower.detach();
+                assert_eq!(Arc::strong_count(&linked.stage.ear), 1);
+            }
+            let ended = call.join().unwrap();
+            assert_eq!(ended, Err(FollowError::Chain(QueryError::Interrupted)));
+        });
+        assert!(began.elapsed() < PATIENCE / 2);
+        held.store(false, Ordering::SeqCst);
+        // Another wallet can come after a detach, and nothing after an interruption.
+        let after = linked.follower.follow(false);
+        let stopped = process_ends.then_some(FollowError::Stopped);
+        assert_eq!(after.err(), stopped);
+    }
+}
+
+/// A node in its first download goes on for hours, and can be faster than the wallet. A call has seen enough at the block
+/// that was the best one when it came.
+#[test]
+fn a_node_that_goes_on_all_the_time() {
+    let stage = Stage::new(3);
+    stage.mine(10);
+    stage.node.lock().initial_download = true;
+    // Two more for every one that the wallet reads.
+    stage.node.hook(|node, name| {
+        if name == "raw_block" {
+            node.mine(&[]);
+            node.mine(&[]);
+        }
+    });
+    stage.follower.follow(false).unwrap();
+    assert_eq!(stage.ear.lock().last.map(|(_, height)| height), Some(15));
+    stage.node.unhook();
+    // With a mempool the call goes on until it has seen it.
+    stage.node.lock().initial_download = false;
+    let end = stage.node.asked("raw_block") + 20;
+    stage.node.hook(move |node, name| {
+        if name == "raw_block" && node.asked("raw_block") < end {
+            node.mine(&[]);
+        }
+    });
+    let lists = stage.lists();
+    assert_eq!(stage.follow().last(), Some(&Tip));
+    assert!(stage.lists() > lists);
+}
+
+/// What a client sent is asked for by name when the list is long. A pass that ends on the way leaves it to the next one.
+#[test]
+fn a_payment_whose_pass_ends_on_the_way() {
+    let paid = spend(&[elsewhere(3)], 1, 1);
+    for question in ["mempool_entries", "transactions"] {
+        let stage = Stage::crowded(1);
+        stage.ear.name(&paid, "paid");
+        stage.node.submit(&paid);
+        let stop = stage.follower.stopping.clone();
+        stage.node.once(question, 1, move |_| stop.set());
+        // The answer is the last thing that it hears: it ends before the wallet is told.
+        assert_eq!(
+            stage.follower.sent(&[paid.txid()]),
+            Err(FollowError::Stopped),
+            "{question}"
+        );
+        assert_eq!(stage.ear.events(), [], "{question}");
+        stage.follower.stopping.unset();
+        assert_eq!(stage.follow(), [Added("paid")], "{question}");
+        assert_eq!(stage.lists(), 1, "{question}");
+    }
+}
+
+/// A list of which the wallet was not told is as good as not read.
+#[test]
+fn a_list_whose_pass_ends_on_the_way() {
+    let stage = Stage::crowded(1);
+    let new = spend(&[elsewhere(3)], 1, 1);
+    stage.ear.name(&new, "new");
+    stage.node.submit(&new);
+    let before = super::lock(&stage.follower.told).list;
+    let stop = stage.follower.stopping.clone();
+    stage.node.once("transactions", 1, move |_| stop.set());
+    assert_eq!(stage.follower.follow(true), Err(FollowError::Stopped));
+    assert_eq!(stage.ear.events(), []);
+    assert_eq!(super::lock(&stage.follower.told).list, before);
+    stage.follower.stopping.unset();
+    stage.follower.follow(true).unwrap();
+    assert_eq!(stage.ear.events(), [Added("new")]);
 }

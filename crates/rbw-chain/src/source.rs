@@ -2,13 +2,14 @@
 
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use rbw_chainlink::{
     Ancestor, BlockFilter, BlockHash, Broadcast, ChainSource, ChainState, Coin, FeeEstimate,
     Header, Mempool, MempoolEntry, OutPoint, Policy, QueryError, RawBlock, RawTransaction, Txid,
-    WAIT_MAX, WalletChain,
+    WAIT_MAX, WalletChain, limit,
 };
 use rbw_nodelink::{LinkError, Urgency};
 
@@ -20,9 +21,13 @@ use crate::walked::Walked;
 /// The chain as the processes without a network see it. Nothing is answered before the node is known to be of the
 /// right network (`spec/04` CS-002): by the watcher, or by the first question that comes before it has looked.
 ///
+/// How long a question may take is the asker's to say ([`limit`]). One with a deadline is somebody's who waits: it goes
+/// first and has the reserved connection (`spec/04` CS-080). One without is a rescan's, or of the thread that follows the
+/// chain: it is tried again for as long as the node is overloaded, and gives way to the others (CS-045).
+///
 /// The chain it has walked is one for all who ask, and so is the cache of raw blocks ([`Chain::raw_block`]): what several
 /// wallets ask of the same blocks costs the node what one wallet's questions do (`spec/04` CS-005, CS-008). Who reads
-/// further on in the walked chain holds it meanwhile, and the others wait for what it reads.
+/// further on in the walked chain holds it meanwhile, and the others wait for what it reads, each no longer than it may.
 pub(crate) struct Questions {
     chain: Chain,
     network: Network,
@@ -40,6 +45,9 @@ struct Board {
     /// The process is being stopped: nobody waits any more.
     closed: bool,
 }
+
+/// How often one who has a deadline looks whether the walked chain is free.
+const WALKED_PAUSE: Duration = Duration::from_millis(5);
 
 impl fmt::Debug for Questions {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -60,6 +68,7 @@ fn told(error: ChainError) -> QueryError {
     match error {
         ChainError::WrongNetwork => QueryError::NotServing,
         ChainError::Link(LinkError::Overloaded) => QueryError::Overloaded,
+        ChainError::Link(LinkError::TimedOut) => QueryError::Late,
         ChainError::Link(LinkError::Interrupted) => QueryError::Interrupted,
         ChainError::BlockUnknown => QueryError::BlockUnknown,
         ChainError::BlockPruned => QueryError::BlockPruned,
@@ -102,7 +111,7 @@ impl Questions {
         &self,
         question: impl FnOnce(&Chain, Urgency) -> Result<T, ChainError>,
     ) -> Result<T, QueryError> {
-        let urgency = Urgency::bulk();
+        let urgency = limit::deadline().map_or_else(Urgency::bulk, Urgency::barrier);
         let checked = || -> Result<T, ChainError> {
             if !self.verified.load(Ordering::SeqCst) {
                 if !self.network.is_of(&self.chain, urgency)? {
@@ -113,6 +122,23 @@ impl Questions {
             question(&self.chain, urgency)
         };
         checked().map_err(told)
+    }
+
+    /// The walked chain, once nobody else reads on in it, or not in time.
+    fn walked(&self) -> Result<MutexGuard<'_, Walked>, ChainError> {
+        let Some(deadline) = limit::deadline() else {
+            return Ok(lock(&self.walked));
+        };
+        loop {
+            match self.walked.try_lock() {
+                Ok(walked) => return Ok(walked),
+                Err(TryLockError::Poisoned(error)) => return Ok(error.into_inner()),
+                Err(TryLockError::WouldBlock) if Instant::now() >= deadline => {
+                    return Err(LinkError::TimedOut.into());
+                }
+                Err(TryLockError::WouldBlock) => thread::sleep(WALKED_PAUSE),
+            }
+        }
     }
 }
 
@@ -192,16 +218,14 @@ impl WalletChain for Questions {
 
     fn max_time(&self, hash: &BlockHash) -> Result<Option<i64>, QueryError> {
         self.ask(|chain, urgency| {
-            if let Some(time) = lock(&self.walked).known_max_time(hash) {
+            if let Some(time) = self.walked()?.known_max_time(hash) {
                 return Ok(Some(time));
             }
             // Asked without the walked chain held: a block deep down, which a rescan asks about, is no other's.
             let Some(header) = chain.header(hash, urgency)? else {
                 return Ok(None);
             };
-            lock(&self.walked)
-                .max_time(chain, header, urgency)
-                .map(Some)
+            self.walked()?.max_time(chain, header, urgency).map(Some)
         })
     }
 
@@ -211,7 +235,8 @@ impl WalletChain for Questions {
         min_height: u32,
     ) -> Result<Option<BlockHash>, QueryError> {
         self.ask(|chain, urgency| {
-            lock(&self.walked).first_at_least(chain, min_time, min_height, urgency)
+            self.walked()?
+                .first_at_least(chain, min_time, min_height, urgency)
         })
     }
 
@@ -221,7 +246,7 @@ impl WalletChain for Questions {
         from: u32,
         count: u32,
     ) -> Result<Option<Vec<Ancestor>>, QueryError> {
-        self.ask(|chain, urgency| lock(&self.walked).ancestors(chain, block, from, count, urgency))
+        self.ask(|chain, urgency| self.walked()?.ancestors(chain, block, from, count, urgency))
     }
 
     fn mempool_entries(&self, txids: &[Txid]) -> Result<Vec<Option<MempoolEntry>>, QueryError> {

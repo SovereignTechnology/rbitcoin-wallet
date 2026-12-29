@@ -161,6 +161,7 @@ pub(crate) fn query_error(query: QueryError) -> RpcError {
             RpcErrorCode::MiscError,
             "Block not available (not fully downloaded)",
         ),
+        QueryError::Late => error(RpcErrorCode::MiscError, &QueryError::Late.to_string()),
         QueryError::Failed(text) => error(RpcErrorCode::MiscError, &text),
     }
 }

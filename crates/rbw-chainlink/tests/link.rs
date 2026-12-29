@@ -480,7 +480,8 @@ fn a_peer_that_asks_something_else() {
             peer: None,
             wallet: None,
             file: None,
-            params: params.to_vec(),
+            // In front of the operands stands by when it has to end: no limit.
+            params: [&[0; 8], params].concat(),
         })
     };
     for (method, params) in [
@@ -498,6 +499,16 @@ fn a_peer_that_asks_something_else() {
         );
     }
     assert!(matches!(ask("best_hash", b""), Ok(Reply::Result(answer)) if answer.len() == 33));
+    // Without that it is no question.
+    let bare = client.call(&Call {
+        method: b"best_hash".to_vec(),
+        user: Vec::new(),
+        peer: None,
+        wallet: None,
+        file: None,
+        params: vec![0; 7],
+    });
+    assert_eq!(bare, Ok(Reply::Result(b"\x07not a question".to_vec())));
     client.close();
     serving.join().unwrap().unwrap();
 }

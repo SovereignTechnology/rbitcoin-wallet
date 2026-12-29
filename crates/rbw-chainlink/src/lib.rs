@@ -13,6 +13,9 @@
 //! result. The first byte of an answer is `0` before what was asked for, else the number of a [`QueryError`].
 //! Integers are big-endian, hashes are 32 bytes as they are serialized, an option is `0`, or `1` and the value.
 //!
+//! In front of the operands of every question stands by when its answer is wanted: a u64, the milliseconds of the clock
+//! that all processes of the machine share, 0 for a question that takes as long as it takes. [`limit`] says who has which.
+//!
 //! | Question | Operands | Answer |
 //! |---|---|---|
 //! | `best_hash` | | hash |
@@ -62,6 +65,7 @@ mod error;
 mod filter;
 mod hash;
 mod header;
+pub mod limit;
 mod query;
 mod server;
 mod source;

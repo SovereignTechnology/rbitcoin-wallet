@@ -234,6 +234,7 @@ dependencies = [
  "rbw-json",
  "rbw-rpc-model",
  "rbw-worker",
+ "rustix",
 ]
 
 [[package]]

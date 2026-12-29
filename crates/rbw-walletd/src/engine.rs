@@ -8,6 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use rbw_chainlink::WalletChain;
+use rbw_chainlink::limit;
 use rbw_ipc::{FileStage, WalletConfig};
 use rbw_json::Value;
 use rbw_keys::{AddressParams, Txid};
@@ -212,9 +213,12 @@ impl<C: WalletChain + Send + Sync + 'static> Engine<C> {
         {
             let (scheduler, process) = (Arc::clone(&engine.scheduler), Arc::clone(&engine.process));
             let stopped = Arc::clone(&engine.stopped);
+            let stopping = engine.node.stopping().clone();
             thread::Builder::new()
                 .name("rbw-walletd-ticks".into())
-                .spawn(move || ticks(&scheduler, &process, &stopped))
+                .spawn(move || {
+                    limit::called_off_by(&stopping, || ticks(&scheduler, &process, &stopped));
+                })
                 .map_err(no_thread)?;
         }
         Ok(engine)
@@ -248,6 +252,11 @@ impl<C: WalletChain + Send + Sync + 'static> Engine<C> {
             .sent(&txids)
             .map_err(|error| RpcError::new(rpc::chain_error_code(&error), error.to_string()))?;
         Ok(NULL.to_vec())
+    }
+
+    /// What reads the chain for as long as it takes, until the process is told to stop.
+    fn at_length<T>(&self, run: impl FnOnce() -> T) -> T {
+        limit::called_off_by(self.node.stopping(), || limit::at_length(run))
     }
 
     fn mock(&self, method: &Method, call: &Call) -> Result<Vec<u8>, RpcError> {
@@ -313,14 +322,19 @@ const SENT: &[u8] = b"rbw_sent";
 /// The calls that make or open the process's wallet: answered `-28` while the node does not serve, before anything is made
 /// (`spec/04-chain-sync.md` CS-072).
 const OPENING: [&str; 3] = ["createwallet", "loadwallet", "restorewallet"];
+/// The calls that read the chain for as long as it takes. What a rescan asks while the node is overloaded is asked again
+/// without end (`spec/04-chain-sync.md` CS-080), and as in Core `walletlock` is refused while one runs with the passphrase.
+const LONG: [&str; 2] = ["importdescriptors", "rescanblockchain"];
 /// The text of `-28` for a node that does not serve (`spec/01-transport.md` TR-071), as the edge has it.
 const WAITING: &str = "Waiting for the node";
 
 impl<C: WalletChain + Send + Sync + 'static> rbw_walletproc::Engine for Engine<C> {
     fn open(&self) -> Result<(), String> {
         // A wallet of the startup is opened as the node starts too: it is attached once the node serves.
-        self.node.wait_until_serving();
-        self.process.open()
+        self.at_length(|| {
+            self.node.wait_until_serving();
+            self.process.open()
+        })
     }
 
     fn call(&self, call: &Call) -> Result<Vec<u8>, RpcError> {
@@ -336,6 +350,9 @@ impl<C: WalletChain + Send + Sync + 'static> rbw_walletproc::Engine for Engine<C
             // Core answers its warmup before a call runs; a wallet made and then refused would be in the way of the retry.
             Some(known) if OPENING.contains(&known.name) && !self.node.serving() => {
                 Err(RpcError::new(RpcErrorCode::InWarmup, WAITING))
+            }
+            Some(known) if OPENING.contains(&known.name) || LONG.contains(&known.name) => {
+                self.at_length(|| rpc::call(&self.process, call))
             }
             _ => rpc::call(&self.process, call),
         }

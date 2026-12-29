@@ -6,8 +6,9 @@ use std::num::NonZeroUsize;
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use rbw_chainlink::limit::{self, Stop};
 use rbw_chainlink::{
     ANCESTORS_MAX, Ancestor, BasicFilter, BlockFilter, BlockHash, Broadcast, COINS_MAX,
     ChainClient, ChainSource, ChainState, Coin, ENTRIES_MAX, FILTERS_MAX, FeeEstimate, Header,
@@ -16,7 +17,7 @@ use rbw_chainlink::{
 };
 use rbw_coreutil::try_parse_hex;
 use rbw_rpc_model::RpcError;
-use rbw_worker::{Call, serve};
+use rbw_worker::{Call, Client, Reply, serve};
 
 const THREADS: NonZeroUsize = NonZeroUsize::new(3).unwrap();
 
@@ -107,6 +108,10 @@ struct Played {
     filters: Vec<BlockFilter>,
     /// What `ancestors` answers, whatever was asked.
     ancestors: Option<Vec<Ancestor>>,
+    /// `state` is not answered while somebody holds it.
+    hold: Mutex<()>,
+    /// Whether the thread that was asked for the policy had a deadline.
+    had_deadline: Mutex<Vec<bool>>,
 }
 
 impl Played {
@@ -166,7 +171,9 @@ impl WalletChain for Played {
         self.note(format!("wait_for_tip {} {wait:?}", known.to_hex()))
     }
     fn state(&self) -> Result<ChainState, QueryError> {
-        self.note("state".into()).map(|()| STATE)
+        self.note("state".into())?;
+        drop(self.hold.lock());
+        Ok(STATE)
     }
     fn max_time(&self, block: &BlockHash) -> Result<Option<i64>, QueryError> {
         self.note(format!("max_time {}", block.to_hex()))?;
@@ -204,6 +211,8 @@ impl WalletChain for Played {
             .collect())
     }
     fn policy(&self) -> Result<Policy, QueryError> {
+        let has_deadline = limit::deadline().is_some();
+        self.had_deadline.lock().unwrap().push(has_deadline);
         self.note("policy".into()).map(|()| POLICY)
     }
     fn fee_estimate(&self, target: u32, conservative: bool) -> Result<FeeEstimate, QueryError> {
@@ -448,6 +457,7 @@ fn every_error_there_and_back() {
         QueryError::NotServing,
         QueryError::Overloaded,
         QueryError::Interrupted,
+        QueryError::Late,
         QueryError::Failed("in words".into()),
     ] {
         let (client, _source) = connect(Played {
@@ -518,4 +528,97 @@ fn what_is_no_answer_is_an_error() {
     let txid = *transaction.txid();
     assert_eq!(client.transactions(&[txid]), Ok(vec![Some(transaction)]));
     assert_eq!(client.transactions(&[id(1)]), Err(malformed));
+}
+
+/// `spec/04` CS-064: a question ends by its asker's deadline, and the connection goes on.
+#[test]
+fn an_answer_that_does_not_come() {
+    let (client, source) = connect(Played::default());
+    let held = source.hold.lock().unwrap();
+    let began = Instant::now();
+    let soon = began + Duration::from_millis(100);
+    limit::by(soon, || {
+        assert_eq!(client.state(), Err(QueryError::Late));
+        // The next one of the same call is not even asked.
+        assert_eq!(client.best_hash(), Err(QueryError::Late));
+    });
+    assert!(began.elapsed() < limit::USUAL);
+    assert_eq!(*source.asked.lock().unwrap(), ["state"]);
+    // Others are answered meanwhile, and what comes late is nobody's.
+    assert_eq!(client.best_hash(), Ok(hash(1)));
+    drop(held);
+    assert_eq!(client.state(), Ok(STATE));
+}
+
+/// What takes as long as it takes ends all the same when its thread is told to stop.
+#[test]
+fn a_question_that_is_called_off() {
+    let (client, source) = connect(Played::default());
+    let stop = Stop::default();
+    let held = source.hold.lock().unwrap();
+    thread::scope(|scope| {
+        let asked =
+            scope.spawn(|| limit::called_off_by(&stop, || limit::at_length(|| client.state())));
+        while source.asked.lock().unwrap().is_empty() {
+            thread::yield_now();
+        }
+        assert!(!asked.is_finished());
+        stop.set();
+        assert_eq!(asked.join().unwrap(), Err(QueryError::Interrupted));
+    });
+    // Nothing more is asked until the word is taken back.
+    let ask = || limit::called_off_by(&stop, || client.best_hash());
+    assert_eq!(ask(), Err(QueryError::Interrupted));
+    assert_eq!(*source.asked.lock().unwrap(), ["state"]);
+    stop.unset();
+    assert_eq!(ask(), Ok(hash(1)));
+    drop(held);
+}
+
+/// The other end works under the asker's deadline, or without one.
+#[test]
+fn the_deadline_goes_with_the_question() {
+    let (client, source) = connect(Played::default());
+    client.policy().unwrap();
+    limit::at_length(|| client.policy()).unwrap();
+    let later = Instant::now() + Duration::from_secs(20);
+    limit::by(later, || limit::at_length(|| client.policy())).unwrap();
+    // An asker that holds nothing others wait for.
+    let client = client.at_length();
+    client.policy().unwrap();
+    limit::by(later, || client.policy()).unwrap();
+    let had = source.had_deadline.lock().unwrap().clone();
+    assert_eq!(had, [true, false, true, false, true]);
+}
+
+/// A question that lay in the socket for longer than its asker waits is not begun. Above all nothing is sent any more for
+/// somebody who was told that nobody knows.
+#[test]
+fn a_question_that_is_too_late_is_not_begun() {
+    let (client, server) = UnixStream::pair().unwrap();
+    let source = Arc::new(Played::default());
+    let served = Arc::clone(&source);
+    thread::spawn(move || serve_wallet_queries(&server, THREADS, &*served));
+    let client = Client::new(client).unwrap();
+    let ask = |method: &str, at: u64, operands: &[u8]| {
+        let answer = client.call(&Call {
+            method: method.into(),
+            user: Vec::new(),
+            peer: None,
+            wallet: None,
+            file: None,
+            params: [&at.to_be_bytes()[..], operands].concat(),
+        });
+        match answer.unwrap() {
+            Reply::Result(answer) => answer,
+            Reply::Error { .. } => panic!("the handler failed"),
+        }
+    };
+    // The clock began when the machine did.
+    let send = [&[1][..], transaction().bytes()].concat();
+    let late = ask("broadcast", 1, &send);
+    assert_eq!(late, ask("best_hash", 1, b""));
+    assert_ne!(late.first(), Some(&0));
+    assert!(source.asked.lock().unwrap().is_empty());
+    assert_eq!(ask("best_hash", 0, b"").first(), Some(&0));
 }

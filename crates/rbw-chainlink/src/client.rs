@@ -2,14 +2,15 @@
 
 use std::io;
 use std::os::unix::net::UnixStream;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use rbw_worker::{Call, CallError, Client, Reply};
+use rbw_worker::{Call, CallError, Client, Pending, Reply};
 
 use crate::block::{Coin, RawBlock, RawTransaction};
 use crate::error::QueryError;
 use crate::hash::{BlockHash, OutPoint, Txid};
 use crate::header::Header;
+use crate::limit::{self, Stop};
 use crate::query::Query;
 use crate::source::ChainSource;
 use crate::wallet::{
@@ -19,11 +20,20 @@ use crate::wallet::{
 use crate::wallet_query::WalletQuery;
 use crate::wire::Reader;
 
-/// Asks over a socket. Any thread asks, and waits for its own answer, for as long as it takes; a clone is the same
+/// How much longer than a question's deadline the answer is waited for: `rbw-chain` knows the deadline, and says itself
+/// what came of the question by then.
+const GRACE: Duration = Duration::from_millis(500);
+
+/// How often a question that can be called off looks whether it was.
+const LOOK: Duration = Duration::from_millis(100);
+
+/// Asks over a socket. Any thread asks, and waits for its own answer as long as [`limit`] says; a clone is the same
 /// connection.
 #[derive(Debug, Clone)]
 pub struct ChainClient {
     client: Client,
+    /// What nobody said anything of takes as long as it takes.
+    at_length: bool,
 }
 
 impl ChainClient {
@@ -31,7 +41,18 @@ impl ChainClient {
     pub fn new(stream: UnixStream) -> io::Result<Self> {
         Ok(Self {
             client: Client::new(stream)?,
+            at_length: false,
         })
+    }
+
+    /// For an asker that holds nothing others wait for: a question of which [`limit`] was told nothing takes as long as it
+    /// takes.
+    #[must_use]
+    pub fn at_length(self) -> Self {
+        Self {
+            at_length: true,
+            ..self
+        }
     }
 
     /// Ends the connection: whoever waits is told that `rbw-chain` has stopped.
@@ -61,22 +82,26 @@ impl ChainClient {
         operands: Vec<u8>,
         read: impl FnOnce(&mut Reader<'_>) -> Option<T>,
     ) -> Result<T, QueryError> {
+        let deadline = if self.at_length && limit::is_usual() {
+            None
+        } else {
+            limit::deadline()
+        };
         let call = Call {
             method: name.into(),
             user: Vec::new(),
             peer: None,
             wallet: None,
             file: None,
-            params: operands,
+            params: [&limit::to_bytes(deadline)[..], &operands].concat(),
         };
-        let answer = match self.client.call(&call) {
-            Ok(Reply::Result(answer)) => answer,
+        drop(operands);
+        let answer = match self.reply(&call, deadline)? {
+            Reply::Result(answer) => answer,
             // What a handler that panicked is answered.
-            Ok(Reply::Error { .. }) => {
+            Reply::Error { .. } => {
                 return Err(QueryError::Failed("rbw-chain failed to answer".to_owned()));
             }
-            Err(CallError::Gone) => return Err(QueryError::gone()),
-            Err(error @ CallError::TooLong) => return Err(QueryError::Failed(error.to_string())),
         };
         let mut reader = Reader::new(&answer);
         match reader.u8() {
@@ -85,6 +110,58 @@ impl ChainClient {
             None => None,
         }
         .ok_or_else(QueryError::malformed)
+    }
+
+    /// Asks, and waits for as long as the thread's [`limit`] says.
+    fn reply(&self, call: &Call, deadline: Option<Instant>) -> Result<Reply, QueryError> {
+        let stop = limit::stop();
+        if stop.as_ref().is_some_and(Stop::is_set) {
+            return Err(QueryError::Interrupted);
+        }
+        let Some(deadline) = deadline else {
+            let pending = self.client.begin(call).map_err(failed)?;
+            return match stop {
+                None => pending.wait().map_err(failed),
+                Some(stop) => wait(&pending, None, Some(&stop)),
+            };
+        };
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(QueryError::Late);
+        }
+        let pending = self.client.begin_within(call, left).map_err(failed)?;
+        wait(&pending, deadline.checked_add(GRACE), stop.as_ref())
+    }
+}
+
+/// Waits for the reply until then, or until the asker is told to stop. A reply that comes later is for nobody.
+fn wait(
+    pending: &Pending,
+    until: Option<Instant>,
+    stop: Option<&Stop>,
+) -> Result<Reply, QueryError> {
+    loop {
+        let left = until.map_or(LOOK, |until| {
+            until.saturating_duration_since(Instant::now())
+        });
+        let time = if stop.is_some() { left.min(LOOK) } else { left };
+        if let Some(reply) = pending.wait_for(time) {
+            return reply.map_err(failed);
+        }
+        if stop.is_some_and(Stop::is_set) {
+            return Err(QueryError::Interrupted);
+        }
+        if left.is_zero() {
+            return Err(QueryError::Late);
+        }
+    }
+}
+
+fn failed(error: CallError) -> QueryError {
+    match error {
+        CallError::Gone => QueryError::gone(),
+        CallError::NotTaken => QueryError::Late,
+        CallError::TooLong => QueryError::Failed(error.to_string()),
     }
 }
 
