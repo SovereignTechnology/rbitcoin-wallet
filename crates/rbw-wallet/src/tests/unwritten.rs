@@ -116,6 +116,44 @@ fn a_block_leaves_the_chain_while_the_node_is_away() {
     process.stop();
 }
 
+/// The record of the best block cannot be written, and nothing else is wrong: the wallet goes on, tries it again with the
+/// next block, and gives a backup, which says where it stands.
+#[test]
+fn a_best_block_that_cannot_be_written() {
+    let fixture = Fixture::new();
+    let process = fixture.wallet();
+    let wallet = process.wallet().unwrap();
+    let is_due = || wallet.lock().state.best_block_is_due;
+    let line = "The best block could not be written";
+    let next = |fails: bool| {
+        fixture.chain.mine(&foreign(1), &[]);
+        WRITES_FAIL.set(fails);
+        let told = fixture.chain.try_deliver();
+        WRITES_FAIL.set(false);
+        assert!(told.is_ok(), "{told:?}");
+        assert_eq!(wallet.lock().state.last_block_hash(), fixture.chain.tip().0);
+    };
+    // None of these blocks has anything for the wallet, so the record would wait.
+    next(true);
+    assert!(!is_due());
+    wallet.lock().state.best_block_is_due = true;
+    next(true);
+    assert!(is_due());
+    assert_eq!(fixture.lines.count(line), 1);
+    WRITES_FAIL.set(true);
+    let path = fixture.dir.path().join("copy.dat").display().to_string();
+    done(&process, "backupwallet", &format!("[{path:?}]"));
+    WRITES_FAIL.set(false);
+    let why = "The wallet file takes no writes: the last block that the backup knows is";
+    assert_eq!(fixture.lines.count(why), 1);
+    next(false);
+    assert!(!is_due());
+    assert_eq!(fixture.lines.count(line), 1);
+    assert!(!process.is_broken());
+    drop(wallet);
+    process.stop();
+}
+
 /// A block of which something could not be written ends the process, and the next one reads the block again.
 #[test]
 fn a_block_that_cannot_be_written() {

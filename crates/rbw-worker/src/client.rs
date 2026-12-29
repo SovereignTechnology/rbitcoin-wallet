@@ -25,13 +25,17 @@ const INTERRUPTED: Duration = Duration::from_secs(1);
 const STEP: Duration = Duration::from_millis(100);
 const PIECE: usize = 32 << 10;
 
+/// How many calls may be without a reply when one more comes whose caller may give it up. A call that was given up is kept in
+/// mind until its reply came, and a process that takes every call and answers none would fill the memory with them.
+const UNANSWERED: usize = 1024;
+
 /// Why a call has no reply. Nothing says whether it ran, but of a call that was not sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CallError {
     /// The call does not fit in a frame. It was not sent.
     TooLong,
     /// The process did not begin to take the call for as long as its caller waited ([`Client::begin_within`],
-    /// [`Client::begin_while`]). It was not sent.
+    /// [`Client::begin_while`]), or has too many that it did not answer. It was not sent.
     NotTaken,
     /// The connection is gone: the process ended, sent something that is no reply, or was let go with
     /// [`Client::close`].
@@ -93,9 +97,12 @@ impl Patience<'_> {
         self.until.is_none() && self.called_off.is_none()
     }
 
+    fn is_called_off(&self) -> bool {
+        self.called_off.is_some_and(|called_off| called_off())
+    }
+
     fn is_over(&self) -> bool {
-        self.until.is_some_and(|until| Instant::now() >= until)
-            || self.called_off.is_some_and(|called_off| called_off())
+        self.until.is_some_and(|until| Instant::now() >= until) || self.is_called_off()
     }
 
     /// How long the next write may block, and never not at all: a process that reads gets a call whose time is up.
@@ -159,7 +166,13 @@ impl Writer {
 fn push(stream: &mut UnixStream, bytes: &[u8], patience: &Patience<'_>) -> io::Result<usize> {
     let mut taken: usize = 0;
     while let Some(left) = bytes.get(taken..).filter(|left| !left.is_empty()) {
-        if taken > 0 && patience.is_over() {
+        // Of a call whose time is up it is tried once whether the process takes it. One that is called off is not sent.
+        let is_over = if taken == 0 {
+            patience.is_called_off()
+        } else {
+            patience.is_over()
+        };
+        if is_over {
             break;
         }
         let step = patience.step();
@@ -294,6 +307,9 @@ impl Client {
             let id = waiting.next_id;
             waiting.next_id = id.wrapping_add(1);
             let replies = waiting.replies.as_mut().ok_or(CallError::Gone)?;
+            if !patience.is_endless() && replies.len() >= UNANSWERED {
+                return Err(CallError::NotTaken);
+            }
             replies.insert(id, sender);
             id
         };
@@ -374,4 +390,69 @@ fn read_replies(shared: &Shared, mut stream: UnixStream) -> Result<(), FrameErro
         let _ = sender.try_send(reply);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+    use crate::frame::{read_call, reply_frame, write_frame};
+
+    fn call(method: &str) -> Call {
+        Call {
+            method: method.as_bytes().to_vec(),
+            user: Vec::new(),
+            peer: None,
+            wallet: None,
+            file: None,
+            params: b"[]".to_vec(),
+        }
+    }
+
+    /// The next call that the process has: its id, and what it calls.
+    fn next(process: &mut UnixStream) -> (u64, Vec<u8>) {
+        let payload = read_payload(process, 1 << 20).unwrap().unwrap();
+        let (id, call) = read_call(&payload).unwrap();
+        (id, call.method)
+    }
+
+    /// A process that takes every call and answers none: the calls that were given up have an end, and nobody is refused who
+    /// waits for as long as it takes. Each reply makes room for another call.
+    #[test]
+    fn calls_without_a_reply_have_a_limit() {
+        let (edge, mut process) = UnixStream::pair().unwrap();
+        let client = Client::new(edge).unwrap();
+        let call = call("m");
+        let long = Duration::from_secs(60);
+        for _ in 0..UNANSWERED {
+            drop(client.begin_within(&call, long).unwrap());
+            next(&mut process);
+        }
+        let refused = client.begin_within(&call, long);
+        assert_eq!(refused.unwrap_err(), CallError::NotTaken);
+        let waits = client.begin(&call).unwrap();
+        let (last, _) = next(&mut process);
+        // Two replies, since that one is beyond the limit: to one that was given up, and to the one that waits.
+        for id in [1, last] {
+            let reply = reply_frame(id, &Reply::Result(b"null".to_vec())).unwrap();
+            write_frame(&mut process, &reply).unwrap();
+        }
+        assert_eq!(waits.wait(), Ok(Reply::Result(b"null".to_vec())));
+        client.begin_within(&call, long).unwrap();
+        let refused = client.begin_within(&call, long);
+        assert_eq!(refused.unwrap_err(), CallError::NotTaken);
+    }
+
+    /// One that is called off before the first byte of it is written is not sent, though the process would take it.
+    #[test]
+    fn a_call_that_is_called_off_at_once() {
+        let (edge, mut process) = UnixStream::pair().unwrap();
+        let client = Client::new(edge).unwrap();
+        let refused = client.begin_while(&call("refused"), None, Some(&|| true));
+        assert_eq!(refused.unwrap_err(), CallError::NotTaken);
+        // A time that is up is another thing: such a call is sent when the process reads.
+        client.begin_within(&call("late"), Duration::ZERO).unwrap();
+        assert_eq!(next(&mut process).1, b"late");
+    }
 }

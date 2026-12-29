@@ -628,15 +628,25 @@ impl State {
         hash: BlockHash,
     ) -> Result<(), WalletError> {
         self.set_last_block_processed_in_mem(height, hash);
-        self.write_best_block(st)
+        match self.write_best_block(st) {
+            // Core does not look at this. The next block tries it again.
+            Err(WalletError::Database(_)) => {
+                self.best_block_is_due = true;
+                Ok(())
+            }
+            other => other,
+        }
     }
 
     /// `WriteBestBlock` (`core:src/wallet/wallet.cpp:4619-4632`). While blocks of an import are unread, the record is that of
     /// the block before them.
     pub fn write_best_block(&self, st: &Storage) -> Result<(), WalletError> {
+        #[cfg(test)]
+        if crate::transaction::WRITES_FAIL.get() {
+            return Err(WalletError::Database("full".to_owned()));
+        }
         if let Some(unread) = &self.unread {
-            let _ = st.batch()?.write_best_block(&unread.before);
-            return Ok(());
+            return Ok(st.batch()?.write_best_block(&unread.before)?);
         }
         if self.last_block_processed == BlockHash::ZERO {
             return Ok(());
@@ -644,7 +654,7 @@ impl State {
         if let Some(locator) = st.chain.locator(&self.last_block_processed)?
             && !locator.0.is_empty()
         {
-            let _ = st.batch()?.write_best_block(&locator);
+            st.batch()?.write_best_block(&locator)?;
         }
         Ok(())
     }

@@ -724,7 +724,8 @@ time, the default posture toward a wallet we did not create is suspicion:
     `submitpackage`, `generate*`, `invalidateblock`, `reconsiderblock`, `setmocktime`, `mockscheduler`,
     `syncwithvalidationinterfacequeue`) waits 45 seconds for all wallets together, and not again for one that has not
     answered yet (`04` CS-061). Core waits there without a limit (`core:src/node/transaction.cpp:109-126`), in
-    one process. Open: a bound on the calls to the wallet itself.
+    one process. One that takes every call and answers none gets 1024 of them, and then no more of those for which nobody
+    waits without end, so the edge's memory does not grow with it. Open: a bound on the calls to the wallet itself.
 12. A compromised wallet process cannot make the launcher start shells without bound: `-walletnotify` commands are
     limited to 32 running at once and 60 per minute (`07` LA-127); more are dropped with a warning line. It can
     still start one shell per transaction the wallet genuinely reports, as Core does (`core:src/wallet/wallet.cpp:1172-1199`).

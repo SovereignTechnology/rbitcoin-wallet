@@ -302,7 +302,8 @@ number is the last height that was dropped, where Core's is the first that is le
   This is stricter than Core, which does not look at the result of most of these writes
   (`core:src/wallet/wallet.cpp:1133-1151`, `:1402-1444`). A node that does not answer is no such failure: once a block
   is read the wallet takes it whole, and one that leaves the chain is left whole; the record of the best block waits for
-  the next one (CS-070).
+  the next one (CS-070). It also does when that record alone cannot be written: the file then stands at an older block,
+  which costs the next load some reading and nothing else.
   Verified by: `rbw-wallet` `tests/unwritten.rs`.
 
 - **CS-030** If opening a wallet or a rescan needs a block that was dropped, the wallet MUST fail exactly as Core does

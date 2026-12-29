@@ -86,8 +86,8 @@ impl State {
     }
 
     /// Writes the best block down once the wallet stands at it. The file may stand at another block, an older one or one that
-    /// has left the chain: the next process goes on from there. So a node that does not answer this fails nothing: nobody
-    /// tells the wallet of the block again.
+    /// has left the chain: the next process goes on from there. So a node that does not answer this fails nothing, nor does a
+    /// file that takes no writes: nobody tells the wallet of the block again.
     fn note_best_block(&mut self, st: &Storage) {
         let written = self.write_best_block(st);
         self.best_block_is_due = written.is_err();

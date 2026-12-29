@@ -35,7 +35,7 @@
 //!
 //! A caller need not wait for ever: [`Client::begin_within`] and [`Client::begin_while`] hand a call over, and [`Pending`] is
 //! waited for as long as the caller likes. A call that was given up keeps its id until its reply came, which is then
-//! dropped. When the process has taken only a part of a frame by the end of its caller's time, a thread writes the rest,
+//! dropped; a process that has 1024 calls to answer gets no more of those that can be given up. When the process has taken only a part of a frame by the end of its caller's time, a thread writes the rest,
 //! and the frames of others go behind it.
 //!
 //! An interruption is Core's `InterruptRPC` for the process: a call that takes long looks whether one came, as Core's

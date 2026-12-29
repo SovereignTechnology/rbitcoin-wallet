@@ -695,12 +695,13 @@ impl Wallet {
 }
 
 impl Locked {
-    /// The best block, for a copy of the file. When the node does not answer, the copy has the one that was written last, and
-    /// while blocks of an import are unread, the one before them. The blocks since then are read when the copy is loaded, and
+    /// The best block, for a copy of the file. When the node does not answer or the file takes no writes, the copy has the one
+    /// that was written last, and while blocks of an import are unread, the one before them. The blocks since then are read when the copy is loaded, and
     /// the log says which one it is (`spec/04` CS-070).
     fn write_best_block_for_copy(&self) -> Result<(), WalletError> {
         let why = match self.state.write_best_block(&self.storage) {
             Err(WalletError::Chain(_)) => "The node does not answer",
+            Err(WalletError::Database(_)) => "The wallet file takes no writes",
             Ok(()) if self.state.unread.is_some() => "Old blocks of an import are not read yet",
             other => return other,
         };
