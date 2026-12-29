@@ -11,9 +11,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rbw_ipc::{
-    AuthEntry, BUILD_IDENTITY, CHILD_FRAME_LIMIT, Chain, DecodeError, EdgeConfig, Hello,
-    HelloMismatch, Limits, MAX_FRAME_LEN, Message, MessageReader, NodeLink, RecvError, Role,
-    Secret, SendError, write_message, write_message_now,
+    AuthEntry, BUILD_IDENTITY, CHILD_FRAME_LIMIT, Chain, DecodeError, EdgeConfig, HEADER_LEN,
+    Hello, HelloMismatch, Limits, MAX_FRAME_LEN, Message, MessageReader, NodeLink, RecvError, Role,
+    Secret, SendError, write_message, write_message_now, write_to_launcher,
 };
 
 /// Long enough that a loaded machine does not trip it, short enough that a hang fails the test.
@@ -240,6 +240,26 @@ fn a_peer_that_closes_inside_a_frame_is_an_error() {
             Err(RecvError::Decode(DecodeError::Truncated { .. }))
         ));
     }
+}
+
+/// A child does not send what the launcher would end for: the longest payload goes, and of one more nothing is written.
+#[test]
+fn a_child_sends_no_more_than_the_launcher_takes() {
+    let of = |text: usize| Message::InitError {
+        text: "a".repeat(text),
+    };
+    let around = of(0).encode().unwrap().len() - HEADER_LEN;
+    let (child, launcher) = UnixStream::pair().unwrap();
+    let mut reader = MessageReader::new(launcher, CHILD_FRAME_LIMIT);
+    let most = CHILD_FRAME_LIMIT - around;
+    let error = write_to_launcher(&child, &of(most + 1)).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "control message of 262145 bytes is over the frame limit of 262144"
+    );
+    let writer = thread::spawn(move || write_to_launcher(&child, &of(most)));
+    assert_eq!(reader.read_message(PATIENCE).unwrap(), of(most));
+    writer.join().unwrap().unwrap();
 }
 
 #[test]
