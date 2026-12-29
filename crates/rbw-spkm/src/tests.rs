@@ -15,7 +15,9 @@ use rbw_keys::{
 use rbw_psbt::{PartiallySignedTransaction, PsbtError, PsbtVersion, precompute_psbt_data};
 use rbw_walletdb::error::DbErrors;
 use rbw_walletdb::flags::WalletFlags;
-use rbw_walletdb::load::{DescriptorCheck, DescriptorError, LoadOptions, load_wallet};
+use rbw_walletdb::load::{
+    DescriptorCheck, DescriptorError, LoadOptions, LoadedDescriptor, load_wallet,
+};
 use rbw_walletdb::log::{Level, Log};
 use rbw_walletdb::records::{self, DescriptorId, MasterKey, RecordType};
 
@@ -220,6 +222,49 @@ fn descriptors_of_a_load() {
             "Invalid characters in payload".to_owned()
         ))
     );
+}
+
+/// The positions of all descriptors of a file together have a limit (WF-184), and nothing is derived beyond it.
+#[test]
+fn a_load_has_a_limit() {
+    let xpub = xpub(&master(1));
+    let text = with_checksum(&format!("wpkh({xpub}/0/*)"));
+    let of = |next_index, range_start, range_end| LoadedDescriptor {
+        value: records::WalletDescriptor {
+            descriptor: SecretBytes::new(text.as_bytes().to_vec()),
+            creation_time: 0,
+            next_index,
+            range_start,
+            range_end,
+        },
+        cache: rbw_walletdb::load::DescriptorCache::default(),
+        keys: BTreeMap::new(),
+        crypted_keys: BTreeMap::new(),
+    };
+    let check = || LoadCheck::new(&params::REGTEST, 1).with_at_most(10);
+    let too_many = "Error: The descriptors of this wallet have more than 10 addresses";
+    let no_cache = "Error: Unable to expand wallet descriptor from cache";
+    for (next, start, end, error) in [
+        (0, 0, 10, Some(no_cache)),
+        (0, 0, 11, Some(too_many)),
+        (0, 5, 11, Some(too_many)),
+        (0, 0, i32::MAX, Some(too_many)),
+        (0, i32::MIN, 0, Some(no_cache)),
+        // What the next top-up would derive.
+        (10, 0, 0, None),
+        (11, 0, 0, Some(too_many)),
+        (i32::MAX, 0, 0, Some(too_many)),
+        (-1, 0, -1, None),
+    ] {
+        let answer = check().load(&DescriptorId([1; 32]), &of(next, start, end));
+        assert_eq!(answer.err().as_deref(), error, "{next} {start} {end}");
+    }
+    // Together.
+    let check = check();
+    assert_eq!(check.load(&DescriptorId([1; 32]), &of(6, 0, 0)), Ok(()));
+    assert_eq!(check.load(&DescriptorId([2; 32]), &of(4, 0, 0)), Ok(()));
+    let third = check.load(&DescriptorId([3; 32]), &of(1, 0, 0));
+    assert_eq!(third, Err(too_many.to_owned()));
 }
 
 #[test]

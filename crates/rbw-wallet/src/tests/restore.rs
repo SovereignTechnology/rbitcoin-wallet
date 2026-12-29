@@ -5,11 +5,19 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use rbw_ipc::{WalletPlace, WalletStatus};
+use rbw_keys::{ExtKey, SecretBytes, key_io};
 use rbw_walletdb::Handed;
+use rbw_walletdb::flags::WalletFlags;
+use rbw_walletdb::log::Log;
 use rbw_walletdb::network::MessageStart;
 use rbw_walletdb::rails::sidecar_path;
+use rbw_walletdb::records::{DescriptorId, WalletDescriptor};
+use rbw_walletdb::sqlite::{Database, Settings};
+use rbw_walletdb::wallet_batch::WalletBatch;
 
-use super::{Fixture, call_handed, done, handed_file, len, new_address, refused, st, text};
+use super::{
+    Fixture, call_handed, done, handed_file, len, new_address, refused, st, text, with_checksum,
+};
 use crate::played::foreign;
 
 fn params(name: &str, backup: &Path) -> String {
@@ -181,6 +189,57 @@ fn what_is_no_backup() {
             .starts_with("-18: Wallet file verification failed. ")
     );
     assert!(!target.exists());
+}
+
+/// A file of a few records that names billions of addresses is refused before one is derived (WF-184).
+#[test]
+fn a_backup_with_too_many_addresses() {
+    let fixture = Fixture::new();
+    let master = ExtKey::from_seed(&[7; 32]).unwrap();
+    let public = key_io::encode_ext_pub_key(&master.neuter(), &rbw_keys::params::REGTEST).unwrap();
+    let text = with_checksum(&format!("wpkh({}/0/*)", public.expose()));
+    let made = |name: &str, next_index, range_end| {
+        let database = Database::in_memory(Settings {
+            network: MessageStart::REGTEST,
+            client_name: "Bitcoin Core".to_owned(),
+            log: Log::none(),
+        })
+        .unwrap();
+        let mut batch = WalletBatch::new(&database).unwrap();
+        let flags = WalletFlags::DESCRIPTORS | WalletFlags::DISABLE_PRIVATE_KEYS;
+        batch
+            .write_wallet_flags(WalletFlags::new(flags).unwrap())
+            .unwrap();
+        let value = WalletDescriptor {
+            descriptor: SecretBytes::new(text.as_bytes().to_vec()),
+            creation_time: 0,
+            next_index,
+            range_start: 0,
+            range_end,
+        };
+        batch
+            .write_descriptor(DescriptorId([1; 32]), &value)
+            .unwrap();
+        drop(batch);
+        let path = fixture.dir.path().join(format!("{name}.dat"));
+        assert!(database.backup(&path));
+        path
+    };
+    let few = made("few", 0, 0);
+    let process = fixture.restoring("few");
+    done(&process, "restorewallet", &params("few", &few));
+    process.stop();
+    for (name, next, end) in [("range", 0, i32::MAX), ("next", i32::MAX - 5000, 0)] {
+        let many = made(name, next, end);
+        fixture.lines.clear();
+        let process = fixture.restoring(name);
+        let error = refused(&process, "restorewallet", &params(name, &many));
+        assert!(error.starts_with("-4: "), "{error}");
+        assert!(error.ends_with("Wallet corrupted"), "{error}");
+        let line = "The descriptors of this wallet have more than 10000000 addresses";
+        assert_eq!(fixture.lines.count(line), 1);
+        assert!(!fixture.dir.path().join(name).join("wallet.dat").exists());
+    }
 }
 
 /// `core:test/functional/wallet_backup.py:121-161`.

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use rbw_ipc::{WalletPlace, WalletStatus};
 use rbw_keys::{AddressParams, Destination, Script, SecretBytes, key_io};
-use rbw_spkm::{LoadCheck, ScriptPubKeyMan, SpkmError, WalletStorage};
+use rbw_spkm::{FOREIGN_POSITIONS, LoadCheck, ScriptPubKeyMan, SpkmError, WalletStorage};
 use rbw_walletdb::HandedFile;
 use rbw_walletdb::dir::DatabaseOptions;
 use rbw_walletdb::error::{DatabaseError, DatabaseStatus, DbErrors, LoadMessage, Rail};
@@ -407,7 +407,9 @@ impl Wallet {
         file: &FileOptions,
         warnings: &mut Vec<String>,
     ) -> Result<Arc<Self>, OpenError> {
-        let check = LoadCheck::new(env.params, env.args.keypool_size);
+        // WF-184. The load after it has no such limit: a wallet that we left like this is opened whatever it has.
+        let check =
+            LoadCheck::new(env.params, env.args.keypool_size).with_at_most(FOREIGN_POSITIONS);
         let options = load_options(&env);
         let audit = Audit {
             options: &options,
