@@ -343,8 +343,8 @@ mod tests {
     #[test]
     fn the_node_is_known_by_its_name() {
         for (name, stock) in [
-            ("/rbitcoin:0.10.3/", true),
-            ("/rbitcoin:0.10.3(mine)/", true),
+            ("/rbitcoin:0.10.5/", true),
+            ("/rbitcoin:0.10.5(mine)/", true),
             ("/Satoshi:32.1.0/", false),
             ("/Satoshi:32.1.0(/rbitcoin:1/)/", false),
         ] {

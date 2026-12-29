@@ -1,6 +1,6 @@
 # 01 Transport (T0): the `rbw-edge` endpoint
 
-Pins: Bitcoin Core tag v32.1 (commit `f0de87f04062`); rbitcoin v0.10.3 (`9de2ab150`). Status: draft.
+Pins: Bitcoin Core tag v32.1 (commit `f0de87f04062`); rbitcoin v0.10.5 (`05e86055e`). Status: draft.
 
 `rbw-edge` is the one process a client talks to. It speaks Core 32.1's HTTP JSON-RPC on `/` and
 `/wallet/<name>`, checks Core's credential forms and whitelist, answers control methods itself, hands wallet

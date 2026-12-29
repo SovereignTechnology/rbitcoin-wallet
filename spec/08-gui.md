@@ -1,7 +1,7 @@
 # 08 GUI (T6: Bitcoin-Qt on Linux)
 
 Requirement ids: `GU-`. Pins and citation forms: `00-overview.md` §11. Core is v32.1 at `f0de87f04062`; rbitcoin is
-release v0.10.3 at `9de2ab150`. The feature-by-feature matrix is `08-gui-parity.toml`: one row per user-visible
+release v0.10.5 at `05e86055e`. The feature-by-feature matrix is `08-gui-parity.toml`: one row per user-visible
 Bitcoin-Qt feature, with its Qt source, backend, RPC, behaviour beside a stock rbitcoin node and milestone. This
 document holds the rules the rows refer to. Where the two disagree, this document wins.
 
@@ -178,7 +178,7 @@ Attached mode (D2) is the same picture without the launcher and the health route
 | Tab | Option (Qt label) | Type | Qt default | Qt persistence | Restart | Here: rbitcoin key or reason |
 |---|---|---|---|---|---|---|
 | Main | Start %1 on system login | bool | off (no file) | XDG autostart file (`core:src/qt/guiutil.cpp:581-654`) | no | same file, own name (GU-205) |
-| Main | Prune block storage to | bool | off | `settings.json` `prune` (`core:src/qt/optionsmodel.cpp:80-108`) | yes | `prune_seqsigwit=1`; once the datadir is pruned the box is checked and disabled: "This node cannot stop pruning once it has pruned." (`rbitcoin:crates/rbitcoin-query/src/lib.rs:1446-1449`) |
+| Main | Prune block storage to | bool | off | `settings.json` `prune` (`core:src/qt/optionsmodel.cpp:80-108`) | yes | `prune_seqsigwit=1`; once the datadir is pruned the box is checked and disabled: "This node cannot stop pruning once it has pruned." (`rbitcoin:crates/rbitcoin-query/src/lib.rs:1447-1450`) |
 | Main | (prune size) GB | int | 2 GB (`core:src/qt/guiconstants.h:61`) | `settings.json` `prune` in MiB | yes | no equivalent, disabled: "rbitcoin prunes witness data older than 288 blocks and has no size target." (`rbitcoin:docs/operator/operations.md:97`; `07` D11) |
 | Main | Size of database cache (MiB) | int | per `core:src/node/caches.cpp:30-45` | `settings.json` `dbcache` | yes | no equivalent, disabled: "rbitcoin has no database cache setting." (no such key, `rbitcoin:crates/rbitcoin-node/src/config.rs:1480-2163`) |
 | Main | Number of script verification threads | int | 0, auto (`core:src/node/chainstatemanager_args.h:14`) | `settings.json` `par` | yes | no equivalent, disabled: "rbitcoin has no script thread setting." (same; `rbitcoin:scripts/core-functional/bitcoind:177-179`) |
