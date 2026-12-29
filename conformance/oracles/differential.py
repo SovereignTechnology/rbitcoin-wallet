@@ -192,9 +192,11 @@ class DifferentialTest(WalletFilesTest):
         self.refused_bump("a transaction the wallet has not", "11" * 32, {"fee_rate": 30})
 
         # A payment to a change address alone has nothing left to chance: the fee comes out of the one output. So the
-        # two sides can commit it, and make the same transaction.
+        # two sides can commit it, and make the same transaction. That holds as long as the old fee is too small for an
+        # output of its own: a bump gives it back as change, at a place left to chance
+        # (core:src/wallet/spend.cpp:1258-1269). So S9 pays 2 sat/vB, and its bump 7, the least that is taken.
         txid = tx[to_change]["txid"]
-        for name, options in (("B7 bumpfee", {"fee_rate": 40}), ("B8 bumpfee of the bump", {})):
+        for name, options in (("B7 bumpfee", {"fee_rate": 7}), ("B8 bumpfee of the bump", {})):
             ours, core = self.both(lambda w: w.bumpfee(txid, options))
             self.compare(f"CF-030/032 {name}", ours, core)
             if "txid" not in core:
@@ -328,7 +330,7 @@ class DifferentialTest(WalletFilesTest):
         spends.append(self.signed(
             "S9 sendall to a change address",
             lambda w: w.sendall(recipients=[unpaid], options={
-                "inputs": [coins[change[0]]], "fee_rate": 3, "locktime": self.locktime, "add_to_wallet": False})))
+                "inputs": [coins[change[0]]], "fee_rate": 2, "locktime": self.locktime, "add_to_wallet": False})))
 
         # Core's signed transactions go out, so both wallets go on from the same state even where a step above
         # differed. Each goes to both nodes, first to ours or to Core's in turn: with the clock fixed the nodes
