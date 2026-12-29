@@ -1,7 +1,7 @@
 # 07 Launcher (T5: the process contract)
 
 Requirement ids: `LA-`. Pins and citation forms: `00-overview.md` §6 and §11. Core is v32.1 at `f0de87f04062`;
-rbitcoin is release v0.10.3 at `9de2ab150`. In the option tables of §3, a bare line number is in `core:src/init.cpp`, unless the subsection heading names
+rbitcoin is release v0.10.5 at `05e86055e`. In the option tables of §3, a bare line number is in `core:src/init.cpp`, unless the subsection heading names
 another file.
 
 `rbw-launcher` is the program a user, a service manager or a test harness starts under the name `bitcoind`. It:
@@ -533,7 +533,7 @@ Defaults: constants and their locations are in Appendix A. "chain" means a per-c
 | `-seednode=<ip>` | | node | mapped | `seed_node` | 621 |
 | `-networkactive` | 1 | node | refused | no `setnetworkactive` (plan, "Absent") | 622 |
 | `-timeout=<n>` | 5000 | node | accepted-no-effect | | 623 |
-| `-peertimeout=<n>` (debug) | 60 | node | mapped | `peer_timeout`, in seconds (`rbitcoin:crates/rbitcoin-node/src/config.rs:2000-2010`), no line at 60. More than 60 puts off the node's check for a ping without an answer, as in Core, but gives a peer no more time for its handshake, which with the node must be done in 60 (`rbitcoin:crates/rbitcoin-net/src/peers.rs:1793-1804`; `rbitcoin:crates/rbitcoin-net/src/peer.rs:1406-1413`; `core:src/net.cpp:2040-2043`). Core's check: `peertimeout must be a positive integer.` (`core:src/init.cpp:1147-1150`) | 624 |
+| `-peertimeout=<n>` (debug) | 60 | node | mapped | `peer_timeout`, in seconds (`rbitcoin:crates/rbitcoin-node/src/config.rs:2000-2010`), no line at 60. More than 60 puts off the node's check for a ping without an answer, as in Core, but gives a peer no more time for its handshake, which with the node must be done in 60 (`rbitcoin:crates/rbitcoin-net/src/peers.rs:1793-1804`; `rbitcoin:crates/rbitcoin-net/src/peer.rs:1414-1421`; `core:src/net.cpp:2040-2043`). Core's check: `peertimeout must be a positive integer.` (`core:src/init.cpp:1147-1150`) | 624 |
 | `-torcontrol=<ip>:<port>` | 127.0.0.1:9051 | node | mapped | `tor_control=<ip>:<port>` when set, port default 9051, or `127.0.0.1:9051` with an explicit `-listenonion=1` (`core:src/torcontrol.h:25`; `rbitcoin:crates/rbitcoin-node/src/config.rs:1574-1580`). Core's check: `Invalid port specified in -torcontrol: '%s'` (`core:src/init.cpp:1308`), which also stops a `unix:` path. Refused: a host name, `the node takes an IP address here, not a host name`; an address no connection can be made to (`0.0.0.0`, `255.255.255.255`), `the address is not one a connection can be made to`; a value that is neither an address nor a name, `it is neither an address nor a host name`. A control port that does not answer ends the node's start where Core retries (§4.1, §3.9) | 625 |
 | `-torpassword=<pass>` (sensitive) | empty | node | mapped | `tor_control_password`, only in the generated conf (the node warns when it is on argv, `rbitcoin:crates/rbitcoin-node/src/cli.rs:172-179`) | 626 |
 | `-natpmp` | 1 | node | accepted-no-effect | no port mapping: the node does what `0` asks already. `0`, and Core's default left alone, get no warning, so Core's framework, which writes `natpmp=0`, gets none; an explicit `1` gets LA-041's warning (overlay `node_does = false`). Core's default is not applied, which is logged at start (D12) | 627 |
@@ -626,7 +626,7 @@ passes the effective values to `rbw-walletd` at start.
 | `-whitelistforcerelay` | 0 | node | mapped | `net_permission_force_relay` | 725 |
 | `-whitelistrelay` | 1 | node | mapped | `net_permission_relay` | 726 |
 | `-blockmaxweight=<n>` (debug) | MAX_BLOCK_WEIGHT | node | refused | `the node builds its block templates up to the consensus weight limit and has no setting for another`: the limit is a constant (`rbitcoin:crates/rbitcoin-mempool/src/graph.rs:1100-1108`); the only template key is `block_reserved_sigops` | 729 |
-| `-blockreservedweight=<n>` | 8000 | node | refused | `the node reserves a fixed 8000 weight units in its block templates and has no setting for another` (`rbitcoin:crates/rbitcoin-mempool/src/graph.rs:1102-1107`; `rbitcoin:crates/rbitcoin-net/src/chain.rs:1155`) | 730 |
+| `-blockreservedweight=<n>` | 8000 | node | refused | `the node reserves a fixed 8000 weight units in its block templates and has no setting for another` (`rbitcoin:crates/rbitcoin-mempool/src/graph.rs:1102-1107`; `rbitcoin:crates/rbitcoin-net/src/chain.rs:1159`) | 730 |
 | `-blockmintxfee=<amt>` | 0.00000001 | node | mapped | `block_min_tx_fee`, as `-minrelaytxfee` (`rbitcoin:crates/rbitcoin-node/src/config.rs:2119-2128`); Core's check `Invalid amount for -blockmintxfee=<amount>: '%s'` (`core:src/node/mining_args.cpp:63-67`) | 731 |
 | `-blockversion=<n>` (debug) | | node | mapped | on regtest → `block_version` (`rbitcoin:crates/rbitcoin-node/src/config.rs:2113-2118`); refused there outside the 32-bit range, `a block version is a 32-bit number`. Core reads it on regtest only (`core:src/node/miner.cpp:152-156`): on another chain it maps to nothing and the warning `ignored on any chain but regtest, as in Bitcoin Core` is logged | 732 |
 
@@ -701,7 +701,7 @@ named closes it; "open" names no step, "none" says why no step is owed.
 
 ## 4. The node side and managed mode
 
-### 4.1 What `rbitcoin-node` does (at `9de2ab150`)
+### 4.1 What `rbitcoin-node` does (at `05e86055e`)
 
 Paths below are under `rbitcoin:crates/rbitcoin-node/src/` unless given in full.
 
@@ -747,7 +747,7 @@ Paths below are under `rbitcoin:crates/rbitcoin-node/src/` unless given in full.
 | `connect` takes `host[:port]` with no white space or `/`; `external_ip` an IP or onion address, with or without a port | `rbitcoin:crates/rbitcoin-node/src/config.rs:2274-2308`; `rbitcoin:crates/rbitcoin-net/src/netaddr.rs:303-326` |
 | `net_permission` takes an address with a prefix length, not a netmask; the permission names are Core's | `rbitcoin:crates/rbitcoin-net/src/net_permissions.rs:190-282` |
 | `v1` is a permission of the node's own, for a `net_permission_bind` on a loopback or private address at a port that neither the first plain listener nor the `=onion` one has. That listener takes v1 connections and those of v2, every other one v2 only. `getpeerinfo` lists it among a peer's `permissions` | `rbitcoin:crates/rbitcoin-net/src/net_permissions.rs:320-341`; `rbitcoin:crates/rbitcoin-node/src/config.rs:967-1006`, `:1919-1934`; `rbitcoin:crates/rbitcoin-net/src/v1.rs:210-238` |
-| The node ends the connection to a peer that asks for its mempool or sends a bloom filter, whatever permissions it has | `rbitcoin:crates/rbitcoin-net/src/peer.rs:4630-4633`, `:8528-8534` |
+| The node ends the connection to a peer that asks for its mempool or sends a bloom filter, whatever permissions it has | `rbitcoin:crates/rbitcoin-net/src/peer.rs:4641-4644`, `:8891-8897` |
 | `milestone` is a block height (0 turns the skipping of script checks off); `max_outbound` is at least 1; the only self-stop is `max_run_secs`, a duration | `rbitcoin:crates/rbitcoin-node/src/config.rs:787-801`, `:2015-2029`, `:2080-2085` |
 | Amounts (`min_relay_tx_fee`, `block_min_tx_fee`) are BTC with at most 8 decimals | `rbitcoin:crates/rbitcoin-node/src/config.rs:31-64` |
 | `test` takes `bip94` only; `test_activation_height` is refused on any network but regtest; `signet_challenge` on any network but signet | `rbitcoin:crates/rbitcoin-node/src/config.rs:1884-1891`, `:928-934`; `rbitcoin:crates/rbitcoin-consensus/src/params.rs:464-481` |
@@ -769,7 +769,7 @@ Paths below are under `rbitcoin:crates/rbitcoin-node/src/` unless given in full.
   The table is data of this repository, because the node has no machine-readable list of its keys (upstream issue
   rbitcoin#2234): `conformance/data/rbitcoin-<commit>/conf-keys.txt`, read from the top-level arms of
   `apply_kv` by `conformance/tools/gen_node_keys.py`, and beside it the hand-kept `launcher-keys.txt` with the
-  type of each key the launcher writes. One release is supported, 0.10.3 at `9de2ab150`. A binary
+  type of each key the launcher writes. One release is supported, 0.10.5 at `05e86055e`. A binary
   built from another commit can print the same number, so the version says which table applies, not that the
   binary is that commit. A key's default, restart cost and one-way flag are not in the table yet: they come with the
   `-rbwnode-*` options (LA-184). *Verified by:* `probe:node-version-line`, `differential`, the launcher's spawn
@@ -1647,7 +1647,7 @@ Wallet defaults, under `core:src/wallet/`:
 ## Facts to confirm on the 32.1 binary / on a real node
 
 Core probes run the release `bitcoind`/`bitcoin-cli` 32.1 in a throwaway VM with `D=$(mktemp -d)` and
-`-regtest -datadir=$D` unless stated. Node probes run `rbitcoin-node` at `9de2ab150` on regtest or signet in a
+`-regtest -datadir=$D` unless stated. Node probes run `rbitcoin-node` at `05e86055e` on regtest or signet in a
 throwaway datadir. Record stdout, stderr and the exit status byte for byte. Never print a cookie, token or
 environment value: list environment variable names only.
 
