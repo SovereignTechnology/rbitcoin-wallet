@@ -85,7 +85,7 @@ pub const NODE_ENVIRONMENT: [(&str, &str); 2] = [
 
 /// The node's conf lines of this build. `rpc_client_version`: the version the node reports, raised to Core 32.1's
 /// (decision D7; `rbitcoin:crates/rbitcoin-node/src/config.rs:2076-2079`,
-/// `rbitcoin:crates/rbitcoin-rpc/src/methods/net.rs:396-407`; `conformance/data/rbitcoin-9de2ab150/conf-keys.txt` line
+/// `rbitcoin:crates/rbitcoin-rpc/src/methods/net.rs:396-407`; `conformance/data/rbitcoin-05e86055e/conf-keys.txt` line
 /// 85); the product leaves the node's 190000. `log_level` (CM-024;
 /// `rbitcoin:crates/rbitcoin-node/src/config.rs:2048-2052`, conf-keys.txt line 47): Core's framework starts every node
 /// with `-debug` and `-loglevel=trace` (`core:test/functional/test_framework/test_node.py:146`, `:169-170`), which

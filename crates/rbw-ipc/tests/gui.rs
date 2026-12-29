@@ -200,10 +200,10 @@ fn notices() -> Vec<(GuiNotice, &'static str)> {
         ),
         (
             GuiNotice::Node {
-                version: "0.10.3".to_owned(),
+                version: "0.10.5".to_owned(),
                 health: "127.0.0.1:9332".parse().unwrap(),
             },
-            r#"{"type":"node","version":"0.10.3","health":"127.0.0.1:9332"}"#,
+            r#"{"type":"node","version":"0.10.5","health":"127.0.0.1:9332"}"#,
         ),
         (
             GuiNotice::Endpoint {
