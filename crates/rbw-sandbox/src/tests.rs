@@ -7,12 +7,12 @@ use libc::{
 
 use super::*;
 
-/// A call as the filter sees it: its number, its architecture and its first two arguments.
+/// A call as the filter sees it: its number, its architecture and its first four arguments.
 #[derive(Clone, Copy)]
 struct Data {
     nr: u32,
     arch: u32,
-    args: [u64; 2],
+    args: [u64; 4],
 }
 
 /// What the kernel would do with `data`: the filter run as the kernel runs it.
@@ -28,9 +28,10 @@ fn verdict(program: &[sock_filter], data: Data) -> u32 {
                 OFFSET_NR => data.nr,
                 OFFSET_ARCH => data.arch,
                 // The low half: both architectures are little-endian.
-                OFFSET_ARG0 => data.args[0] as u32,
-                OFFSET_ARG1 => data.args[1] as u32,
-                other => panic!("a load from offset {other}"),
+                other => (0..4)
+                    .find(|&argument| offset_of(argument) == other)
+                    .map(|argument| data.args[argument as usize] as u32)
+                    .unwrap_or_else(|| panic!("a load from offset {other}")),
             };
             pc += 1;
         } else if code == BPF_JMP | BPF_JEQ | BPF_K {
@@ -59,13 +60,42 @@ fn number(call: c_long) -> u32 {
     u32::try_from(call).expect("a call number")
 }
 
-fn data(call: c_long, args: [u64; 2]) -> Data {
+fn data(call: c_long, [first, second]: [u64; 2]) -> Data {
+    data4(call, [first, second, 0, 0])
+}
+
+fn data4(call: c_long, args: [u64; 4]) -> Data {
     Data {
         nr: number(call),
         arch: AUDIT_ARCH.expect("an architecture"),
         args,
     }
 }
+
+const ALLOW: u32 = libc::SECCOMP_RET_ALLOW;
+const NODE: NodeAccess<'_> = NodeAccess::Unix;
+
+/// The filters of the four processes, as they put them on, with the node on a unix socket.
+fn filters() -> [Vec<sock_filter>; 4] {
+    [
+        WALLET_DENIED.to_vec(),
+        UTIL_DENIED.to_vec(),
+        NODE.calls(EDGE_DENIED),
+        NODE.calls(CHAIN_DENIED),
+    ]
+    .map(|calls| filter(&calls, OWN).expect("a filter"))
+}
+
+/// What glibc asks for when it makes a thread (`sysdeps/unix/sysv/linux/createthread.c`).
+const THREAD: i32 = libc::CLONE_VM
+    | libc::CLONE_FS
+    | libc::CLONE_FILES
+    | libc::CLONE_SYSVSEM
+    | libc::CLONE_SIGHAND
+    | libc::CLONE_THREAD
+    | libc::CLONE_SETTLS
+    | libc::CLONE_PARENT_SETTID
+    | libc::CLONE_CHILD_CLEARTID;
 
 #[test]
 fn every_denied_call_is_denied_and_others_pass() {
@@ -87,7 +117,6 @@ fn every_denied_call_is_denied_and_others_pass() {
         libc::SYS_openat,
         libc::SYS_close,
         libc::SYS_futex,
-        libc::SYS_clone,
         libc::SYS_mmap,
         libc::SYS_getrandom,
         libc::SYS_recvmsg,
@@ -111,19 +140,8 @@ fn a_clone_makes_threads_and_no_namespace() {
     if AUDIT_ARCH.is_none() {
         return;
     }
-    // What glibc asks for when it makes a thread (`sysdeps/unix/sysv/linux/createthread.c`).
-    let thread = libc::CLONE_VM
-        | libc::CLONE_FS
-        | libc::CLONE_FILES
-        | libc::CLONE_SYSVSEM
-        | libc::CLONE_SIGHAND
-        | libc::CLONE_THREAD
-        | libc::CLONE_SETTLS
-        | libc::CLONE_PARENT_SETTID
-        | libc::CLONE_CHILD_CLEARTID;
     let missing = libc::SECCOMP_RET_ERRNO | libc::ENOSYS.cast_unsigned();
-    for calls in [WALLET_DENIED, EDGE_DENIED, CHAIN_DENIED, UTIL_DENIED] {
-        let program = filter(calls, OWN).expect("a filter");
+    for program in filters() {
         let clone = |flags: u64| verdict(&program, data(libc::SYS_clone, [flags, 0]));
         for namespace in [
             libc::CLONE_NEWNS,
@@ -134,21 +152,138 @@ fn a_clone_makes_threads_and_no_namespace() {
             libc::CLONE_NEWPID,
             libc::CLONE_NEWNET,
         ] {
-            for with in [0, libc::SIGCHLD, thread] {
+            for with in [0, libc::SIGCHLD, THREAD] {
                 let flags = u64::from((namespace | with).cast_unsigned());
                 assert_eq!(clone(flags), EPERM, "{flags:#x}");
                 // The kernel reads the low half alone.
                 assert_eq!(clone(flags | 1 << 63), EPERM, "{flags:#x}");
             }
         }
-        for flags in [thread, libc::SIGCHLD] {
-            let flags = u64::from(flags.cast_unsigned());
-            assert_eq!(clone(flags), libc::SECCOMP_RET_ALLOW, "{flags:#x}");
-        }
+        assert_eq!(clone(u64::from(THREAD.cast_unsigned())), ALLOW);
         assert_eq!(
             verdict(&program, data(libc::SYS_clone3, [0x7000_0000, 88])),
             missing
         );
+    }
+}
+
+/// None of them makes another process, which would hold the descriptors of the first when that one is gone: not as `fork` in
+/// the C library does it, not as `vfork` and `posix_spawn` do, and not with the calls of those names.
+#[test]
+fn no_confined_process_makes_another() {
+    if AUDIT_ARCH.is_none() {
+        return;
+    }
+    let fork = libc::CLONE_CHILD_SETTID | libc::CLONE_CHILD_CLEARTID | libc::SIGCHLD;
+    let vfork = libc::CLONE_VM | libc::CLONE_VFORK | libc::SIGCHLD;
+    for program in filters() {
+        for flags in [0, libc::SIGCHLD, fork, vfork, THREAD & !libc::CLONE_THREAD] {
+            let flags = u64::from(flags.cast_unsigned());
+            // The kernel reads the low half alone.
+            for flags in [flags, flags | 1 << 48] {
+                assert_eq!(
+                    verdict(&program, data(libc::SYS_clone, [flags, 0])),
+                    EPERM,
+                    "{flags:#x}"
+                );
+            }
+        }
+        #[cfg(target_arch = "x86_64")]
+        for call in [libc::SYS_fork, libc::SYS_vfork] {
+            assert_eq!(verdict(&program, data(call, [0, 0])), EPERM, "{call}");
+        }
+    }
+}
+
+/// The edge and the chain make the sockets that reach the node and no others (`spec/06-security.md` §7).
+#[test]
+fn a_socket_is_of_the_kind_that_reaches_the_node() {
+    if AUDIT_ARCH.is_none() {
+        return;
+    }
+    let tcp = |addr: &str| NodeAccess::Tcp {
+        addr: addr.parse().expect("an address"),
+        token: TokenRule::Nothing,
+    };
+    let (unix, v4, v6) = (libc::AF_UNIX, libc::AF_INET, libc::AF_INET6);
+    let (stream, datagram) = (libc::SOCK_STREAM, libc::SOCK_DGRAM);
+    let flags = libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK;
+    let named = libc::IPPROTO_TCP;
+    let others = [
+        (v4, datagram, 0),
+        (v6, datagram, 0),
+        (v4, libc::SOCK_RAW, named),
+        (v4, libc::SOCK_RAW | flags, 0),
+        (v4, libc::SOCK_SEQPACKET, 0),
+        (v4, 0, 0),
+        (v4, stream, libc::IPPROTO_MPTCP),
+        (v6, stream | flags, libc::IPPROTO_MPTCP),
+        (v4, stream, libc::IPPROTO_SCTP),
+        (libc::AF_NETLINK, libc::SOCK_RAW, 0),
+        (libc::AF_VSOCK, stream, 0),
+        (libc::AF_PACKET, libc::SOCK_RAW, 0),
+        (libc::AF_UNSPEC, stream, 0),
+    ];
+    for calls in [EDGE_DENIED, CHAIN_DENIED] {
+        for (node, own) in [
+            (NODE, unix),
+            (tcp("127.0.0.1:8332"), v4),
+            (tcp("[::1]:8332"), v6),
+        ] {
+            let program = filter(&node.calls(calls), OWN).expect("a filter");
+            let socket = |(family, kind, protocol): (i32, i32, i32)| {
+                let args = [family, kind, protocol, 0].map(|arg| u64::from(arg.cast_unsigned()));
+                let high = args.map(|arg| arg | 1 << 40);
+                let seen = verdict(&program, data4(libc::SYS_socket, args));
+                // The kernel reads each as an `int`.
+                assert_eq!(verdict(&program, data4(libc::SYS_socket, high)), seen);
+                seen
+            };
+            for family in [unix, v4, v6] {
+                let want = if family == own { ALLOW } else { EPERM };
+                assert_eq!(socket((family, stream, 0)), want, "{node:?} {family}");
+                assert_eq!(
+                    socket((family, stream | flags, 0)),
+                    want,
+                    "{node:?} {family}"
+                );
+            }
+            if own != unix {
+                assert_eq!(socket((own, stream | flags, named)), ALLOW, "{node:?}");
+            }
+            for other in others {
+                assert_eq!(socket(other), EPERM, "{node:?} {other:?}");
+            }
+        }
+    }
+}
+
+/// `MSG_FASTOPEN` connects without `connect`, for which some kernels do not ask Landlock.
+#[test]
+fn nothing_is_sent_that_makes_a_connection() {
+    if AUDIT_ARCH.is_none() {
+        return;
+    }
+    let plain = u64::from((libc::MSG_NOSIGNAL | libc::MSG_DONTWAIT).cast_unsigned());
+    let fast = u64::from(libc::MSG_FASTOPEN.cast_unsigned());
+    for calls in [EDGE_DENIED, CHAIN_DENIED] {
+        let program = filter(&NODE.calls(calls), OWN).expect("a filter");
+        for (call, at) in [
+            (libc::SYS_sendto, 3),
+            (libc::SYS_sendmsg, 2),
+            (libc::SYS_sendmmsg, 3),
+        ] {
+            let with = |flags| {
+                // The other arguments hold the same bits, which mean nothing there.
+                let mut args = [fast; 4];
+                args[at] = flags;
+                verdict(&program, data4(call, args))
+            };
+            assert_eq!(with(0), ALLOW, "{call}");
+            assert_eq!(with(plain), ALLOW, "{call}");
+            assert_eq!(with(fast), EPERM, "{call}");
+            assert_eq!(with(plain | fast), EPERM, "{call}");
+        }
     }
 }
 
@@ -159,14 +294,13 @@ fn the_edge_neither_binds_nor_listens_and_still_accepts_and_connects() {
     if AUDIT_ARCH.is_none() {
         return;
     }
-    let program = filter(EDGE_DENIED, OWN).expect("a filter");
+    let program = filter(&NODE.calls(EDGE_DENIED), OWN).expect("a filter");
     for call in [libc::SYS_bind, libc::SYS_listen, libc::SYS_execve] {
         assert_eq!(verdict(&program, data(call, [0, 0])), EPERM, "{call}");
     }
     for call in [
         libc::SYS_accept,
         libc::SYS_accept4,
-        libc::SYS_socket,
         libc::SYS_connect,
         libc::SYS_getsockname,
         libc::SYS_setsockopt,
@@ -187,8 +321,7 @@ fn no_confined_process_starts_a_program() {
     if AUDIT_ARCH.is_none() {
         return;
     }
-    for denied in [WALLET_DENIED, EDGE_DENIED, CHAIN_DENIED, UTIL_DENIED] {
-        let program = filter(denied, OWN).expect("a filter");
+    for program in filters() {
         for call in [libc::SYS_execve, libc::SYS_execveat] {
             assert_eq!(verdict(&program, data(call, [0, 0])), EPERM, "{call}");
         }
@@ -265,7 +398,7 @@ fn another_architecture_or_an_x32_call_kills() {
             Data {
                 nr: 102,
                 arch: 0x4000_0003,
-                args: [0, 0]
+                args: [0; 4]
             }
         ),
         libc::SECCOMP_RET_KILL_PROCESS
@@ -283,7 +416,7 @@ fn another_architecture_or_an_x32_call_kills() {
                     Data {
                         nr,
                         arch,
-                        args: [0, 0]
+                        args: [0; 4]
                     }
                 ),
                 libc::SECCOMP_RET_KILL_PROCESS

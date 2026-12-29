@@ -25,6 +25,7 @@ use std::io;
 use std::net::TcpListener;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{self, Command};
 use std::thread;
@@ -133,7 +134,8 @@ fn child(dir: &Path, outside: &Path) {
     if calls {
         say("socket", TcpListener::bind("127.0.0.1:0").map(drop));
         say("socketpair", UnixStream::pair().map(drop));
-        say("execve", Command::new("/bin/true").status().map(drop));
+        // In this very process: a filter that let it through would end the child here, with the rest untried.
+        say("execve", Err(Command::new("/bin/true").exec()));
         // SAFETY: signal 0 sends nothing; it asks whether the parent could be signalled.
         say(
             "kill parent",
@@ -211,6 +213,13 @@ fn child(dir: &Path, outside: &Path) {
             unsafe { libc::_exit(0) };
         }
         say("clone a user namespace", errno(copy));
+        // SAFETY: the process has one thread, and the child ends at once.
+        let copy = unsafe { libc::fork() };
+        if copy == 0 {
+            // SAFETY: it ends the child and runs nothing of this program's.
+            unsafe { libc::_exit(0) };
+        }
+        say("fork", errno(i64::from(copy)));
         // SAFETY: with no arguments and a size of 0 the kernel refuses the call before it reads or makes anything.
         let clone3 = unsafe {
             libc::syscall(
@@ -407,6 +416,7 @@ fn parent() -> i32 {
             "keyctl",
             "unshare",
             "clone a user namespace",
+            "fork",
             "fcntl F_SETOWN",
             "ioctl FIOSETOWN",
         ] {

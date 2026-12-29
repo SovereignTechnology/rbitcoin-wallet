@@ -278,11 +278,11 @@ pub fn run(hooks: impl Hooks, build: &str) -> ExitCode {
 
 /// Gives up what the edge does not need (`spec/06-security.md` §7), before any thread is started and before
 /// it takes its listeners: no exec, no bind, no listen, no access to any other process, and, of the
-/// filesystem, only the node's token file (TCP links only; [`rbw_sandbox::token_rule`]). A kernel without
+/// filesystem and the network, only the node ([`rbw_sandbox::NodeAccess`]). A kernel without
 /// Landlock is logged and the process goes on; anything else fails.
 fn confine(ctx: &Arc<Ctx>, config: &rbw_ipc::EdgeConfig) -> Result<(), String> {
-    let token = match &config.node {
-        rbw_ipc::NodeLink::Tcp { token_file, .. } => {
+    let node = match &config.node {
+        rbw_ipc::NodeLink::Tcp { addr, token_file } => {
             let rule = rbw_sandbox::token_rule(token_file);
             match rule {
                 rbw_sandbox::TokenRule::Directory(_) => {}
@@ -295,11 +295,14 @@ fn confine(ctx: &Arc<Ctx>, config: &rbw_ipc::EdgeConfig) -> Result<(), String> {
                     token_file.display()
                 )),
             }
-            rule
+            rbw_sandbox::NodeAccess::Tcp {
+                addr: *addr,
+                token: rule,
+            }
         }
-        rbw_ipc::NodeLink::Unix { .. } => rbw_sandbox::TokenRule::Nothing,
+        rbw_ipc::NodeLink::Unix { .. } => rbw_sandbox::NodeAccess::Unix,
     };
-    let confinement = rbw_sandbox::confine_edge(token).map_err(|e| format!("confinement: {e}"))?;
+    let confinement = rbw_sandbox::confine_edge(node).map_err(|e| format!("confinement: {e}"))?;
     for outcome in [confinement.calls, confinement.domain]
         .into_iter()
         .chain(confinement.paths)
