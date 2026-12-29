@@ -181,8 +181,8 @@ decision D22 there). This section defines the channel; the launcher's side is `0
   NOT be longer than 16 MiB, and the launcher MUST refuse a payload longer than 256 KiB from a child when it has
   read the length, before it buffers any of the payload. A child MUST NOT send one that is longer than that: the
   launcher ends with everything when a child breaks its channel, and a client chooses the name of a wallet and the
-  path of a file. The call is refused with -4 instead, and so is a `listwalletdir` whose answer is over the larger
-  limit. The larger limit is what a child accepts, and is sized
+  path of a file. The call is refused with -4 instead; a `listwalletdir` whose answer is over the larger limit
+  is refused with -1. The larger limit is what a child accepts, and is sized
   for the edge's configuration: Core takes any number of `-rpcauth` and `-rpcwhitelist` values
   (`core:src/httprpc.cpp:297-334`), and 16 MiB holds about two thousand users who each have a whitelist of every
   method; a configuration beyond it fails in the launcher as an init error. The smaller limit is there because a
