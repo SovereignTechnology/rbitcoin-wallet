@@ -171,7 +171,7 @@ fn no_key(path: &Path) -> Option<String> {
 }
 
 /// Whether the node can put its socket at `path`: it removes whatever is there first
-/// (`rbitcoin:crates/rbitcoin-esplora/src/server.rs:2193-2201`), so only a socket may be.
+/// (`rbitcoin:crates/rbitcoin-esplora/src/server.rs:2203-2211`), so only a socket may be.
 fn no_place_for_a_socket(path: &Path) -> Option<&'static str> {
     if !socket_path_fits(path) {
         return Some("is too long for the path of a unix socket");

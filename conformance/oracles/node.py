@@ -53,7 +53,7 @@ def ended(*errors):
 
 # What the node did when it was asked; spec/07 builds on these. Another answer is a change of the node.
 WANTED = {
-    "node-version-line": {"status": 0, "stdout": "rbitcoin-node 0.10.3\n", "stderr": ""},
+    "node-version-line": {"status": 0, "stdout": "rbitcoin-node 0.10.5\n", "stderr": ""},
     # `-assumevalid` in crates/rbw-launcher-core/src/mappings.rs says the same of it.
     "node-default-milestone": {
         "status": 0, "Core's block": ["mainnet", "testnet"], "another block": [],

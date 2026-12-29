@@ -1420,7 +1420,7 @@ mod tests {
         lines: &mut Vec<ConfLine>,
         window: &[&'static str],
     ) -> Result<Vec<String>, String> {
-        let table = NodeKeyTable::for_version("0.10.3").unwrap();
+        let table = NodeKeyTable::for_version("0.10.5").unwrap();
         let show = |(level, text): (Level, String)| match level {
             Level::Warning => format!("warning: {text}"),
             _ => text,
@@ -1714,7 +1714,7 @@ mod tests {
     /// value the node reads back as it is.
     #[test]
     fn a_builds_own_conf_lines_are_checked_before_they_are_written() {
-        let table = NodeKeyTable::for_version("0.10.3").unwrap();
+        let table = NodeKeyTable::for_version("0.10.5").unwrap();
         let own = [line("log_level", "info", "-rbwnode-log_level")];
         let add_to = |lines: &[ConfLine], extra: &[(&str, &str)]| {
             add_hook_lines(&table, lines, b"rpc=1\n".to_vec(), extra)
@@ -1744,7 +1744,7 @@ mod tests {
             assert_eq!(
                 add(&[(key, value)]),
                 Err(format!(
-                    "Cannot write the configuration of rbitcoin-node 0.10.3: this build's own line for the key {key} has no place in it"
+                    "Cannot write the configuration of rbitcoin-node 0.10.5: this build's own line for the key {key} has no place in it"
                 )),
                 "{key}={value:?}"
             );

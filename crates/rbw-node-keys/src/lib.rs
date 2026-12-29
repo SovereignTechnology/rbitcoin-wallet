@@ -6,7 +6,7 @@
 //! second one. Neither are the keys that are the launcher's own, those for tests, and `trust_peer`, which would take
 //! others with it.
 //!
-//! The table is that of the one release the launcher starts, 0.10.3. The ranges are those the node checks itself
+//! The table is that of the one release the launcher starts, 0.10.5. The ranges are those the node checks itself
 //! (`rbitcoin:crates/rbitcoin-node/src/config.rs:1480-2160`), the defaults those of its documentation
 //! (`rbitcoin:docs/operator/operations.md:62-161`, `rbitcoin:docs/operator/interfaces.md:318-328`).
 
@@ -218,7 +218,7 @@ pub fn find_setting(name: &str) -> Option<&'static NodeKey> {
 }
 
 /// Whether the node takes `value` for a path where it can be an address too
-/// (`rbitcoin:crates/rbitcoin-esplora/src/server.rs:951-966`).
+/// (`rbitcoin:crates/rbitcoin-esplora/src/server.rs:957-972`).
 fn looks_like_a_path(value: &str) -> bool {
     value.starts_with('.') || value.contains('/') || value.ends_with(".sock")
 }

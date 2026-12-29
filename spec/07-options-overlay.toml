@@ -1129,7 +1129,7 @@ disposition = "refused"
 requirement = "LA-041"
 default = 8000
 reason = "the node reserves a fixed 8000 weight units in its block templates and has no setting for another"
-note = "DEFAULT_BLOCK_RESERVED_WEIGHT is a constant (rbitcoin:crates/rbitcoin-mempool/src/graph.rs:1102-1107; rbitcoin:crates/rbitcoin-net/src/chain.rs:1155)"
+note = "DEFAULT_BLOCK_RESERVED_WEIGHT is a constant (rbitcoin:crates/rbitcoin-mempool/src/graph.rs:1102-1107; rbitcoin:crates/rbitcoin-net/src/chain.rs:1159)"
 
 ["-blockmintxfee"]
 owner = "node"
