@@ -704,15 +704,17 @@ pub fn scan_for_wallet_transactions(
             progress_end = chain.guess_verification_progress(&tip_hash)?;
         }
     }
-    if let Some(filter) = filter.as_ref().filter(|_| !skipped.blocks.is_empty())
+    if let Some(filter) = &filter
         && result.status == ScanStatus::Success
     {
+        // Nothing is left to check when the last of them were checked before the progress was saved.
         match skipped.check(wallet, chain.as_ref(), filter)? {
             Some(failed) => result.fail(failed),
-            None => shared.wallet_log(format!(
+            None if skipped.passed > 0 => shared.wallet_log(format!(
                 "Fast rescan: {} blocks skipped by the filters, {} of them checked by hand",
                 skipped.passed, skipped.checked
             )),
+            None => {}
         }
     }
     if let Some((unread, record)) = record.filter(|_| skipped.lied) {

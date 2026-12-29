@@ -960,6 +960,12 @@ fn an_import_that_the_node_cuts_short() {
     assert!(refused(&process, "importdescriptors", &import).starts_with("-28: "));
     fixture.chain.away.store(false, Ordering::Relaxed);
     assert_eq!(recorded(&process), None);
+    // A backup is told so as well (CS-070).
+    let backup = fixture.dir.path().join("backup.dat");
+    done(&process, "backupwallet", &format!("[{backup:?}]"));
+    let line =
+        "Old blocks of an import are not read yet: the last block that the backup knows is none";
+    assert_eq!(fixture.lines.count(line), 1);
     coin(&fixture, &process, "", 1);
     assert_eq!(recorded(&process), None);
     let wpkh = combo(&key(6)).replace("combo", "wpkh");
@@ -980,6 +986,25 @@ fn an_import_that_the_node_cuts_short() {
         text(&process, "getreceivedbylabel", received),
         "50.00000000"
     );
+}
+
+/// How many blocks the filters passed by is logged at the end, also when the last of them were checked on the way, before the
+/// progress was saved (`spec/04` CS-042).
+#[test]
+fn the_totals_of_a_fast_rescan() {
+    for step in [0, 60_000] {
+        let (fixture, process, import) = old_payment(10);
+        // The last block is read, so nothing is left to check after it.
+        let script = Script::new().op(0).data(&key(5).pub_key().id().0);
+        fixture.chain.mine(&script, &[]);
+        fixture.chain.deliver();
+        fixture.chain.with_filters();
+        fixture.host.step.store(step, Ordering::Relaxed);
+        done(&process, "importdescriptors", &import);
+        // The first block of the chain, and the ten between the two payments.
+        let line = "Fast rescan: 11 blocks skipped by the filters, 11 of them checked by hand";
+        assert_eq!(fixture.lines.count(line), 1, "{step}");
+    }
 }
 
 /// The user ends the rescan of an import, or the import is told that it failed: the file stands where Core's does.
