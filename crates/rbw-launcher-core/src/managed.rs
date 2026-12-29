@@ -1353,7 +1353,7 @@ mod tests {
 
     /// What the rehearsal says of `lines`: a warning with its word, a note without.
     fn rehearse(lines: &mut Vec<ConfLine>) -> Result<Vec<String>, String> {
-        let table = NodeKeyTable::for_version("0.10.3").unwrap();
+        let table = NodeKeyTable::for_version("0.10.5").unwrap();
         let show = |(level, text): (Level, String)| match level {
             Level::Warning => format!("warning: {text}"),
             _ => text,
@@ -1597,7 +1597,7 @@ mod tests {
     /// a notify key (LA-071), and a value the node reads back as it is.
     #[test]
     fn a_builds_own_conf_lines_are_checked_before_they_are_written() {
-        let table = NodeKeyTable::for_version("0.10.3").unwrap();
+        let table = NodeKeyTable::for_version("0.10.5").unwrap();
         let add = |extra: &[(&str, &str)]| {
             add_hook_lines(&table, b"rpc=1\n".to_vec(), extra)
                 .map(|content| String::from_utf8(content).unwrap())
@@ -1621,7 +1621,7 @@ mod tests {
             assert_eq!(
                 add(&[(key, value)]),
                 Err(format!(
-                    "Cannot write the configuration of rbitcoin-node 0.10.3: this build's own line for the key {key} has no place in it"
+                    "Cannot write the configuration of rbitcoin-node 0.10.5: this build's own line for the key {key} has no place in it"
                 )),
                 "{key}={value:?}"
             );

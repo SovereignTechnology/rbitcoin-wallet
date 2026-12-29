@@ -14,7 +14,7 @@ pub(crate) const INPUTS: &[(&str, &str)] = &[
     ("conformance/data/core-32.1/options.json", "71d1fb545d1be60175b80ce10ea0b9ea0f6d85ae9921eecdcb978212ede38178"),
     ("conformance/data/core-32.1/texts/bitcoind-help-debug.txt", "1194b20a27d4aa3e583c4083ef7e88a51e736c5b267a11ca6401c908caabcb49"),
     ("conformance/data/core-32.1/texts/bitcoind-help.txt", "b042e5d43423a45a76d15161fd6dbac7d0de2295a25c7fbb57784b2828f87269"),
-    ("spec/07-options-overlay.toml", "0e0af6ce7d276600fc6e4c20224792873636f0f35cc8bc878d6051085c87a6fd"),
+    ("spec/07-options-overlay.toml", "f534dd889cd2e132d1db67c2d495ffd5f9b3f80d9635e4b77a967e02eb361479"),
 ];
 
 /// Every option `bitcoind` 32.1 registers in the release build, in the order Core registers them.
