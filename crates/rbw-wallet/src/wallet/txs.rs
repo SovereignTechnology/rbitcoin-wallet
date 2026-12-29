@@ -799,7 +799,7 @@ impl State {
     /// `transactionAddedToMempool` (`core:src/wallet/wallet.cpp:1458-1499`), but nothing when a block has settled that the
     /// transaction is in no mempool: it holds it, or one of the wallet that spends the same coin (CS-059). Core's
     /// mempool has no such transaction. The node's can have one: it is cleaned of what the blocks have only once the node
-    /// has caught up, and with `blocks_only` never (`rbitcoin:crates/rbitcoin-net/src/tx_relay.rs:6413-6425`).
+    /// has caught up, and with `blocks_only` never (`rbitcoin:crates/rbitcoin-net/src/tx_relay.rs:6441-6453`).
     pub(super) fn tx_added_to_mempool(
         &mut self,
         st: &Storage,

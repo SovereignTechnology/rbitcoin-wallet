@@ -750,7 +750,7 @@ fn parse_permissions(text: &str, allow_out: bool) -> Result<Permissions, Vec<u8>
 }
 
 /// Said of a value that names one of the permissions which the node only lists: it treats each such message as a fault,
-/// whoever sends it (`rbitcoin:crates/rbitcoin-net/src/peer.rs:4630-4633`, `:8528-8534`).
+/// whoever sends it (`rbitcoin:crates/rbitcoin-net/src/peer.rs:4641-4644`, `:8891-8897`).
 const IDLE: &str = "the permissions mempool and bloomfilter have no effect: the node ends the connection to any peer that asks for its mempool or sends it a bloom filter (BIP 35, BIP 37)";
 
 /// One `-bind` value, whose port [`ports`] has checked: Core's lookup (`core:src/init.cpp:2225-2249`). `port` is the
@@ -2180,7 +2180,7 @@ impl Proxies {
 
 /// How the node sends the transactions that come from this machine once it has a proxy: over connections of their own,
 /// and not to the peers it is connected to (`rbitcoin:crates/rbitcoin-node/src/run.rs:1110-1118`,
-/// `rbitcoin:crates/rbitcoin-net/src/peer.rs:2481-2486`), each time to two of the peers it knows whose network has a
+/// `rbitcoin:crates/rbitcoin-net/src/peer.rs:2489-2494`), each time to two of the peers it knows whose network has a
 /// proxy (`rbitcoin:crates/rbitcoin-net/src/ephemeral.rs:23-60`). Without such a peer it sends them to nobody.
 const SENT_BY_PROXY: &str = "the node sends the transactions of its own wallets and RPCs over new connections through this proxy, to two peers that it knows of, and not to the peers it is connected to. It does so again every few minutes, until one of those sends the transaction back";
 
