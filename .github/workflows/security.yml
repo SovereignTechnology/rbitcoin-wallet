@@ -71,6 +71,34 @@ jobs:
             exit 1
           }
 
+  # The parsers against libFuzzer (spec/09 section 11): every target for a minute, once a week for a quarter of an hour.
+  fuzz:
+    name: fuzz targets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # toolchain pin from rust-toolchain.toml
+        with:
+          toolchain: '1.98.0'
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: fuzz
+          cache-on-failure: true
+      - name: the lockfile of fuzz/, its licences and advisories
+        run: bash tools/fuzz.sh deny
+      - name: the seeds through every target
+        run: bash tools/fuzz.sh check
+      - name: the targets
+        env:
+          SECONDS_EACH: ${{ github.event_name == 'schedule' && '900' || '60' }}
+        run: bash tools/fuzz.sh run "${SECONDS_EACH}"
+
   gitleaks:
     name: gitleaks
     runs-on: ubuntu-24.04
