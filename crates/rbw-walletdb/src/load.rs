@@ -63,6 +63,12 @@ pub trait DescriptorCheck {
     /// the cache (WF-057), and no script is there twice. The error is the text of Core's exception. The identifier is the
     /// file's; whether it is the descriptor's hash is at most worth a warning (WF-053).
     fn load(&self, id: &DescriptorId, descriptor: &LoadedDescriptor) -> Result<(), String>;
+
+    /// How many positions the descriptors of the file may name together (WF-184). All of them are counted before the
+    /// first one is loaded. `None` is no limit, as in Core.
+    fn most_positions(&self) -> Option<u64> {
+        None
+    }
 }
 
 /// A descriptor with all its records.
@@ -165,6 +171,11 @@ impl LoadedWallet {
     /// Whether any descriptor has a private key that is not encrypted.
     pub fn have_plain_keys(&self) -> bool {
         self.descriptors.values().any(|d| !d.keys.is_empty())
+    }
+
+    /// Whether any descriptor has a private key, encrypted or not.
+    pub fn have_private_keys(&self) -> bool {
+        self.have_plain_keys() || self.have_crypted_keys()
     }
 
     /// Whether a transaction has no position, so that [`reorder_transactions`] is due.
@@ -296,6 +307,10 @@ impl Loader<'_, '_> {
 
     fn load_records(&self, wallet: &mut LoadedWallet) -> Result<DbErrors, Uncaught> {
         let mut result = self.legacy()?;
+        let counted = self.count_positions()?;
+        if counted != DbErrors::LoadOk {
+            return Ok(result.max(counted));
+        }
         result = result.max(self.descriptors(wallet)?);
         // Later records may name a descriptor that was not understood, which would look like corruption.
         if result == DbErrors::UnknownDescriptor {
@@ -446,6 +461,38 @@ impl Loader<'_, '_> {
                 Err("Can't load a multipath descriptor from databases: iostream error".to_owned())
             }
         }
+    }
+
+    /// Refuses a file whose descriptors name more positions together than there may be (WF-184). It looks at all of
+    /// them before one is loaded: a load derives the scripts of each position and keeps them.
+    fn count_positions(&self) -> Result<DbErrors, Uncaught> {
+        let Some(most) = self.check.most_positions() else {
+            return Ok(DbErrors::LoadOk);
+        };
+        let mut positions: u64 = 0;
+        let walk = self.walk(
+            RecordType::WalletDescriptor,
+            &RecordType::WalletDescriptor.prefix(),
+            |_, value| {
+                // What is no descriptor is refused when it is its turn, and nothing is derived from it.
+                let Ok((descriptor, _)) = self.parse_descriptor(value) else {
+                    return Ok(());
+                };
+                // Wherever the range starts: the next top-up goes from the number of the positions that were loaded to
+                // the end of the range, and at least to the next one that is given out
+                // (`core:src/wallet/scriptpubkeyman.cpp:1119-1132`).
+                let end = descriptor.range_end.max(descriptor.next_index);
+                // There is no position below zero: the first one ends the load.
+                positions = positions.saturating_add(u64::try_from(end).unwrap_or(0));
+                Ok(())
+            },
+        )?;
+        if positions > most {
+            return Ok(self.refuse(format!(
+                "Error: The descriptors of this wallet have more than {most} addresses"
+            )));
+        }
+        Ok(walk.result)
     }
 
     /// `LoadDescriptorWalletRecords` (`core:src/wallet/walletdb.cpp:759-915`).

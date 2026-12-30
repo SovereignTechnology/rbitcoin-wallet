@@ -1,0 +1,9 @@
+# The crates behind `rbw-gui-link`, by which the GUI reaches everything outside it, checked by `tools/check-deps.sh gui`
+# against `cargo tree -e normal -p rbw-gui-link` (spec/06 SE-061). From the daemon's workspace come ports of Core's text,
+# JSON, HTTP and configuration formats. A crate that knows a wallet, a key or the node has no place here (spec/08 GU-101).
+rbw-args
+rbw-coreutil
+rbw-gui-core
+rbw-gui-link
+rbw-http
+rbw-json

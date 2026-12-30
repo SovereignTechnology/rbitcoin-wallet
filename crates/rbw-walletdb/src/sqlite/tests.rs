@@ -856,7 +856,7 @@ fn hostile_contents() {
         tamper(&dir, sql);
         let db = open(&dir, &lines).expect("open");
         db.verify().expect("Core takes it");
-        let error = db.check_contents().expect_err(sql);
+        let error = db.check_contents(false).expect_err(sql);
         assert_eq!(error.rail, Some(Rail::Hostile), "{sql}");
     }
     let dir = TempDir::new("good");
@@ -865,7 +865,7 @@ fn hostile_contents() {
         .expect("batch")
         .write(b"key", b"value", true)
         .expect("write");
-    db.check_contents().expect("good");
+    db.check_contents(false).expect("good");
 }
 
 /// A record that is not bytes is an error where it is read, and is not in a range, as in Core.
@@ -932,7 +932,7 @@ fn a_closed_database() {
     drop(batch);
     assert!(lines.take().is_empty());
     assert!(!db.is_open(), "nothing opened it again");
-    assert!(db.verify().is_err() && db.check_contents().is_err() && db.batch().is_err());
+    assert!(db.verify().is_err() && db.check_contents(false).is_err() && db.batch().is_err());
     assert!(!db.rewrite() && !db.backup(&dir.path().join("backup")));
     db.reopen().expect("reopen");
     db.reopen().expect("open");
@@ -1029,7 +1029,7 @@ fn backups() {
         fs::copy(out.path().join(name), dir.path().join(DATA_FILE)).expect("copy");
         let copy = open(&dir, &lines).expect("open");
         copy.verify().expect("verify");
-        copy.check_contents().expect("contents");
+        copy.check_contents(false).expect("contents");
         assert_eq!(all(&copy.batch().expect("batch")), records);
     };
     let new = out.path().join("new.bak");
@@ -1118,7 +1118,7 @@ fn backups_into_a_handed_file() {
         fs::copy(path, copy.path().join(DATA_FILE)).expect("copy");
         let copy = open(&copy, &lines).expect("open");
         copy.verify().expect("verify");
-        copy.check_contents().expect("contents");
+        copy.check_contents(false).expect("contents");
         all(&copy.batch().expect("batch"))
     };
 
@@ -1273,7 +1273,7 @@ fn copies_are_for_reading() {
     let shown = Path::new("/wallets/w/wallet.dat");
     let copy = Database::open_copy(&path, shown, settings(&lines)).expect("open");
     copy.verify().expect("verify");
-    copy.check_contents().expect("contents");
+    copy.check_contents(false).expect("contents");
     assert_eq!(copy.file_name(), "/wallets/w/wallet.dat");
     assert!(copy.files().is_empty());
     let mut batch = copy.batch().expect("batch");

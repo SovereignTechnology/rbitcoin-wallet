@@ -1,0 +1,28 @@
+# As the root's deny.toml, for the fuzz targets' own lockfile. Run by tools/fuzz.sh deny.
+[advisories]
+yanked = "deny"
+unsound = "all"
+unmaintained = "all"
+ignore = []
+
+[licenses]
+confidence-threshold = 0.8
+allow = ["MIT", "Apache-2.0"]
+exceptions = [
+    { allow = ["CC0-1.0"], crate = "bitcoin_hashes" },
+    { allow = ["CC0-1.0"], crate = "bitcoin-internals" },
+    { allow = ["CC0-1.0"], crate = "bitcoin-consensus-encoding" },
+    { allow = ["CC0-1.0"], crate = "secp256k1" },
+    { allow = ["CC0-1.0"], crate = "secp256k1-sys" },
+    # LLVM's libFuzzer, whose C++ is in the crate. No program of the wallet links it.
+    { allow = ["NCSA"], crate = "libfuzzer-sys" },
+]
+
+[bans]
+multiple-versions = "deny"
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

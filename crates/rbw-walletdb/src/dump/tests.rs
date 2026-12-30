@@ -272,6 +272,7 @@ fn a_wallet_from_a_dump_is_audited() {
     let audit = Audit {
         options: &options,
         check: &Check,
+        refuse_keys: None,
     };
     let error = make_database(
         &load,

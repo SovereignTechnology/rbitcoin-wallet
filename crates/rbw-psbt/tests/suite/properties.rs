@@ -121,6 +121,29 @@ fn combining_is_the_union_of_the_records() {
 
 /// Final scripts in some inputs.
 #[test]
+fn version_0_and_back() {
+    let mut without = 0;
+    for seed in 0..500 {
+        for version in VERSIONS {
+            let psbt = Generator::new(seed).psbt(version);
+            let Some(old) = psbt.to_version_0() else {
+                assert!(psbt.unsigned_tx().is_none());
+                without += 1;
+                continue;
+            };
+            assert!(old.unsigned_tx() == psbt.unsigned_tx());
+            let mut back = decode_raw_psbt(&old.to_bytes().unwrap()).unwrap();
+            assert_eq!(back.version(), PsbtVersion::V0);
+            assert!(back.unsigned_tx() == psbt.unsigned_tx());
+            back.take_version_of(&psbt);
+            assert_eq!(back.version(), version);
+            assert!(back.to_bytes().unwrap() == psbt.to_bytes().unwrap());
+        }
+    }
+    assert!(without < 500);
+}
+
+#[test]
 fn random_final_psbts_are_stable() {
     let mut generator = Generator::new(3);
     for round in 0..200 {
