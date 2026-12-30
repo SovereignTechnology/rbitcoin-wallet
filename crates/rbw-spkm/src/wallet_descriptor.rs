@@ -111,6 +111,17 @@ impl WalletDescriptor {
         }
     }
 
+    /// Whether a load takes the record's text ([`WalletDescriptor::from_record`]). The parser does not look at every path of
+    /// `<a;b>` as it does at a descriptor of its own, and a wallet with a record it refuses is not loaded at all.
+    ///
+    /// The text of [`DescriptorError::Invalid`] can have a part of the descriptor in it.
+    pub fn check_text(
+        descriptor: &Descriptor,
+        params: &'static AddressParams,
+    ) -> Result<(), DescriptorError> {
+        parse_one(descriptor.to_string().expose().as_bytes(), params).map(|_| ())
+    }
+
     /// The descriptor.
     pub fn descriptor(&self) -> &Arc<Descriptor> {
         &self.descriptor

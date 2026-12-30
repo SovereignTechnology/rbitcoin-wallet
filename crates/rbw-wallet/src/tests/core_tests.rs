@@ -16,7 +16,7 @@ use super::{
 };
 use crate::chain::{Chain, TxBroadcast};
 use crate::played::{PlayedChain, PlayedHost, out, tx};
-use crate::transaction::WalletTx;
+use crate::transaction::{BlockTime, WalletTx};
 use crate::wallet::scan::{
     Access, RescanReserver, ScanResult, ScanStatus, scan_for_wallet_transactions,
 };
@@ -181,11 +181,10 @@ fn compute_time_smart() {
                 tx.state = state;
                 true
             };
-            assert!(
-                wallet
-                    .add_to_wallet(st, &tx, state, Some(&mut update), false)
-                    .unwrap()
-            );
+            let time = (block_time > 0).then_some(BlockTime::New(block_time));
+            wallet
+                .add_to_wallet(st, &tx, state, Some(&mut update), time)
+                .unwrap();
             wallet.wallet_tx(&tx.txid()).unwrap().time_smart
         })
     };

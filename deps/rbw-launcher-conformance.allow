@@ -21,6 +21,7 @@ rbw-json
 rbw-launcher-conformance
 rbw-launcher-core
 rbw-node-keys
+rbw-sandbox
 rbw-signerlink
 rbw-walletdir
 regex

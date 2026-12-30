@@ -384,6 +384,7 @@ dependencies = [
  "rbw-ipc",
  "rbw-json",
  "rbw-node-keys",
+ "rbw-sandbox",
  "rbw-signerlink",
  "rbw-walletdir",
  "rustix",
