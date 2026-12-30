@@ -379,12 +379,13 @@ Partial mitigations, applied where the platform supports them, and described to 
 | Mechanism | `rbw-edge` | `rbw-chain` | `rbw-util` | `rbw-walletd` (each) |
 |---|---|---|---|---|
 | Filesystem (landlock) | read: only the node's token file, and only when the node link is TCP (SE-041): beneath its directory when that holds nothing but the token, else the file alone; nothing else | read: the same, when the link is TCP; nothing else | nothing | read-write: its own wallet folder, its own directory under `rbw-wallet-state/` (`05` WF-172), `rbw-wallet-copies/` (WF-170); nothing else |
-| System calls (seccomp) | no `execve`, no `bind`/`listen` | no `execve`, no `bind`/`listen`/`accept` | no `execve`, no `socket`, no `ptrace`, no `open` | no `execve`, no `socket`, no `ptrace` |
+| System calls (seccomp) | no `execve`, no second process, no `bind`/`listen`, no `socket` but the one kind that reaches the node | the same, and no `accept` | no `execve`, no second process, no `socket`, no `ptrace`, no `open` | no `execve`, no second process, no `socket`, no `ptrace` |
 | Not dumpable, no core dumps | yes | yes | yes | yes |
 | Locked memory for secrets | n/a | n/a | best effort (`mlock`), with zeroize on drop | best effort (`mlock`), with zeroize on drop |
-| Network | accepts on the listening sockets the launcher handed it; the node link | the node link only | none | none |
+| Network | accepts on the listening sockets the launcher handed it; connects to the node's port when the link is TCP, else to unix sockets that have a path, the node's among them, and to nothing over TCP | connects as the edge does; accepts nothing | none | none |
 
-The table is what the code does (as built, 2026-12-08; the locked-memory row, 2026-12-14). `rbw-chain` writes no file:
+The table is what the code does (as built, 2026-12-08; the locked-memory row, 2026-12-14; second processes and the
+network row, 2026-12-29). What it leaves open is item 23 of section 12. `rbw-chain` writes no file:
 what it keeps is in memory (`04` §2a).
 
 **As built (2026-12-08).** All four processes confine themselves with `rbw-sandbox`, after their configuration is
@@ -417,37 +418,50 @@ SQLite's page cache.
 - the three io_uring calls, since seccomp does not see io_uring's operations;
 - `keyctl`, `add_key`, `request_key`, `unshare`, `setns`, `bpf`, `perf_event_open` and `userfaultfd`, which reach
   state the kernel shares with the user's other processes or with itself;
-- `clone` with a flag that makes a namespace. It stays for threads. `clone3` is answered with `ENOSYS`, as by a
-  kernel that does not have it: its flags are behind a pointer, which no filter follows, and the C library then
-  makes its threads with `clone`;
+- `clone` with a flag that makes a namespace, or without the one that makes a thread (`CLONE_THREAD`), and on x86_64
+  `fork` and `vfork`. No confined process ever makes another one, and one that a process taken over left behind would
+  keep the descriptors of the first, its log pipe among them, whose end the launcher waits for. `clone3` is answered
+  with `ENOSYS`, as by a kernel that does not have it: its flags are behind a pointer, which no filter follows, and
+  the C library then makes its threads with `clone`;
 - `tgkill` aimed at another process. It stays for the process's own threads, since `abort` signals its own thread
   with it;
 - `fcntl` `F_SETOWN` and `F_SETOWN_EX`, and `ioctl` `FIOSETOWN` and `SIOCSPGRP`, with which a descriptor would
   signal another process.
 
-`rbw-edge`: the same filter with `bind` and `listen` in place of `socket` and `socketpair` (it connects to the node
-and accepts on the sockets it was handed; it needs those two), the same Landlock scope, and a path domain that
-permits only the node's token file, and only when the node link is TCP (`SE-041`; `rbw-sandbox` `token_rule`). A
-Landlock rule on a directory covers its whole tree, and a rule on a file covers that file's inode, which a token
-replaced by a new file (written beside it and renamed over it, as the node and Core write theirs) no longer is. So
-the rule is the token's directory only when, at start, that directory holds nothing but the token and its staged
-copy `<name>.tmp`; a token replaced there stays readable. Any other directory (the node's data directory, a home, a
-data directory that holds wallets, the root) gets a rule on the file alone: a token rewritten in place stays
-readable, and one replaced by a new file is read only once the process starts again, which it says in `debug.log`
-at start. With neither the token nor a directory of its own for it at start there is no rule, and a warning: the
-process reads no token until it starts again (`rbw-sandbox` `tests/confine.rs`,
-`the_token_rule_gives_away_no_other_file`). The launcher builds no TCP link yet (sidecar mode, `07` §5), so only
-the tests take this rule. Unix links, and everything else on the filesystem, open nothing. It keeps `socket`, `connect`,
-`accept` and `accept4`; it gives up `bind` and `listen`, since the launcher binds the RPC server's addresses and
-hands it the listening sockets (`01` TR-001), so that a process taken over through the network cannot open a
-listener of its own on another port.
+`rbw-edge`: the same filter with `bind` and `listen` in place of `socket` (it connects to the node and accepts on the
+sockets it was handed), the same Landlock scope, and a path domain that permits only the node's token file, and only
+when the node link is TCP (`SE-041`; `rbw-sandbox` `token_rule`). A Landlock rule on a directory covers its whole
+tree, and a rule on a file covers that file's inode, which a token replaced by a new file (written beside it and
+renamed over it, as the node and Core write theirs) no longer is. So the rule is the token's directory only when, at
+start, that directory holds nothing but the token and its staged copy `<name>.tmp`; a token replaced there stays
+readable. Any other directory (the node's data directory, a home, a data directory that holds wallets, the root) gets
+a rule on the file alone: a token rewritten in place stays readable, and one replaced by a new file is read only once
+the process starts again, which it says in `debug.log` at start. With neither the token nor a directory of its own
+for it at start there is no rule, and a warning: the process reads no token until it starts again (`rbw-sandbox`
+`tests/confine.rs`, `the_token_rule_gives_away_no_other_file`). The launcher builds no TCP link yet (sidecar mode,
+`07` §5), so only the tests take this rule. Unix links, and everything else on the filesystem, open nothing. It keeps
+`socket` for one kind of socket (below), `connect`, `accept` and `accept4`; it gives up `bind` and `listen`, since
+the launcher binds the RPC server's addresses and hands it the listening sockets (`01` TR-001), so that a process
+taken over through the network cannot open a listener of its own on another port.
+
+Of the network the edge keeps the way to the node (`rbw-sandbox` `NodeAccess`), in three parts:
+- `socket` makes one kind of socket: a unix stream socket when the node is reached over one, else a TCP socket of the
+  family of the node's address. UDP, raw sockets, netlink, unix sockets for datagrams, which reach the system's log, and
+  MPTCP, which Landlock's rule for TCP connections does not see, get `EPERM`. So does `socketpair`: an end of a pair for
+  datagrams can be connected to any other such socket by its path, on a TCP link too.
+- Landlock refuses every TCP connection but, on a TCP link, one to the node's port (ABI 4, Linux 6.7). The filter
+  alone would not do on a unix link: the edge holds the sockets of its clients, and one of them can be taken off its
+  connection (`connect` with `AF_UNSPEC`) and connected elsewhere, where the address is behind a pointer.
+- `sendto`, `sendmsg` and `sendmmsg` with `MSG_FASTOPEN`, which connect as they send, get `EPERM`: not every kernel
+  asks Landlock for that connection.
 
 `rbw-chain`: like `rbw-edge`, and in addition `accept` and `accept4` are denied — it connects to the node and serves
 questions on descriptors it was handed; it never listens. Its path domain is the edge's: the token rule above.
 
-`rbw-util`: like `rbw-edge`, plus `socket`, `socketpair`, `connect`, `open`, `openat`, `openat2`, `creat` — it
-opens no file and connects to nothing; every descriptor it uses is one it was handed. Its path domain permits
-nothing at all.
+Both are tried from inside a confined process, over each kind of link, by `rbw-sandbox` `tests/node_policy.rs`.
+
+`rbw-util`: like `rbw-edge`, plus `socket`, `connect`, `open`, `openat`, `openat2`, `creat` — it opens no file and
+connects to nothing; every descriptor it uses is one it was handed. Its path domain permits nothing at all.
 
 One kernel caveat: on a kernel with Landlock ABI 6 (Linux 6.12) the scope stops a confined process from connecting
 to an abstract unix socket made outside its domain. A node reached over an abstract socket cannot serve the edge or
@@ -820,8 +834,8 @@ time, the default posture toward a wallet we did not create is suspicion:
     alone (`tools/check.sh` sets it, so that the gate cannot pass with nothing tried), not by any process of the
     product, and no option asks for confinement. What an operator has is that warning line at every start, and the
     kernel's own list of active security modules (`/sys/kernel/security/lsm`). Partly confined kernels are item
-    15's: before Landlock ABI 3 (Linux 6.2) `truncate` is not covered (15 (d)), and before ABI 6 (Linux 6.12)
-    signals and abstract unix sockets are not scoped.
+    15's: before Landlock ABI 3 (Linux 6.2) `truncate` is not covered (15 (d)), before ABI 4 (Linux 6.7) TCP
+    connections are not limited (23), and before ABI 6 (Linux 6.12) signals and abstract unix sockets are not scoped.
 22. The read-only `/proc` rule of each wallet process (the open marker reads `/proc/<pid>/stat` and the boot id, §7)
     opens all of `/proc` to reading. Landlock keeps from it only what the kernel guards with its ptrace check, which
     a process in a Landlock domain fails on any process outside it: another process's memory, environment,
@@ -831,3 +845,11 @@ time, the default posture toward a wallet we did not create is suspicion:
     the mounts, and the kernel's settings. A secret on some process's command line, such as a `-rpcpassword` given
     to the launcher on its command line rather than in `bitcoin.conf`, is readable by a wallet process that has been
     taken over (`rbw-sandbox` `tests/wallet_paths.rs`: the parent's command line is read, its environment is not).
+23. The edge and `rbw-chain` keep a way to the node, and a process that was taken over can use it for more (§7).
+    (a) On a unix link it can connect to any other unix stream socket that has a path and lets the user in: the session
+    bus, an agent for keys, a container engine. Neither the filter, which cannot follow the pointer to the address, nor
+    the Landlock rights that are used here tell one path from another, and some of these sockets start programs for
+    whoever asks, so "no `execve`" holds for the process, not for the user, as in item 15 (c). (b) On a TCP link the
+    rule names the node's port and no host, so the same port of every other host is open to it. (c) Before Landlock
+    ABI 4 (Linux 6.7) TCP connections are not limited: on a TCP link it can connect to any port, and on a unix link
+    the edge can do so with the socket of a client.
