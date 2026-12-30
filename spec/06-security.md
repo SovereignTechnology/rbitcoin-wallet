@@ -94,16 +94,15 @@ rbw-launcher  parent of all. Reads configuration, resolves wallet names to paths
   another process). *As built:* the folder is enforced by the path domain of §7 (Landlock; `-rbwallowfs` turns it off),
   the files a call names outside it reach the process as descriptors the launcher opened (SE-053), and two layouts
   fall outside the claim (§7, §12 item 15). Verified by: `09` CF-048.
-- **SE-015** `rbw-chain` holds no wallet data. It sends every block and every mempool transaction to every
-  wallet process and so does not learn which ones mattered; what it does learn from a wallet process (outpoints,
-  txids, block ranges) it MUST NOT log (`04` CS-007). From `rbw-util` it learns the same kind of thing, what a client
-  asked a proof or a scan for, and the rule is the same. The process exists since step S21 of `docs/m0-plan.md`. It
-  holds the node link, reads the node's token file when that link is TCP, with the edge's rule for it (SE-041,
-  §7), and its other channels are its
-  control channel and the pairs that come over it (SE-023). It asks nothing of another process: the pairs carry
-  questions one way and answers the other (`04` CS-085). No text of the node's crosses such a pair, since the node can
-  repeat in an error what it was asked; an asker gets one of a closed list of failures, or words of `rbw-chain`'s
-  own.
+- **SE-015** `rbw-chain` holds no wallet data. Every wallet process asks it for every mempool transaction and for every
+  block since the wallet's birth, so it does not learn which ones mattered; what it does learn from a wallet process
+  (outpoints, txids, block ranges, about when the wallet was made) it MUST NOT log (`04` CS-007). From `rbw-util` it
+  learns the same kind of thing, what a client asked a proof or a scan for, and the rule is the same. The process exists
+  since step S21 of `docs/m0-plan.md`. It holds the node link, reads the node's token file when that link is TCP, with
+  the edge's rule for it (SE-041, §7), and its other channels are its control channel and the pairs that come over it
+  (SE-023). It asks nothing of another process: the pairs carry questions one way and answers the other (`04` CS-085).
+  No text of the node's crosses such a pair, since the node can repeat in an error what it was asked; an asker gets one
+  of a closed list of failures, or words of `rbw-chain`'s own.
 - **SE-012** External commands (`-walletnotify`, `-blocknotify`, `-startupnotify`, `-shutdownnotify`,
   `-alertnotify`, `-signer`) run only in `rbw-launcher`, with the hardening of `07-launcher.md`. The wallet
   process asks; the launcher runs. The launcher is also the only process that executes any program at all.
@@ -733,12 +732,14 @@ time, the default posture toward a wallet we did not create is suspicion:
    at M3, not on this document.
 10. A peer without credentials can occupy every connection of the RPC endpoint and delay its stop, as with
     Core (SE-073).
-11. A wallet process that never answers holds every call the edge must let the wallets see first
-    (`sendrawtransaction`, `submitblock`, `submitpackage`, `generate*`, `invalidateblock`,
-    `syncwithvalidationinterfacequeue`): the edge waits for each wallet with no limit (`rbw-edge-core` `wallets.rs`
-    `Wallets::observe`), so after `-rpcthreads` such calls no client is served. Core waits there too
-    (`core:src/node/transaction.cpp:109-126`), in one process; the split makes a stuck or compromised wallet
-    process able to stop the others. Open: a bound on that wait, and what a call answers when a wallet passes it.
+11. A wallet process that never answers holds the calls that go to it: each keeps one of the edge's `-rpcthreads`
+    until the process answers or ends, also when the client has gone, as a wallet call that hangs does in Core. It does
+    not hold the others for long: a call that the edge must let the wallets see first (`sendrawtransaction`, `submitblock`,
+    `submitpackage`, `generate*`, `invalidateblock`, `reconsiderblock`, `setmocktime`, `mockscheduler`,
+    `syncwithvalidationinterfacequeue`) waits 45 seconds for all wallets together, and not again for one that has not
+    answered yet (`04` CS-061). Core waits there without a limit (`core:src/node/transaction.cpp:109-126`), in
+    one process. One that takes every call and answers none gets 1024 of them, and then no more of those for which nobody
+    waits without end, so the edge's memory does not grow with it. Open: a bound on the calls to the wallet itself.
 12. A compromised wallet process cannot make the launcher start shells without bound: `-walletnotify` commands are
     limited to 32 running at once and 60 per minute (`07` LA-127); more are dropped with a warning line. It can
     still start one shell per transaction the wallet genuinely reports, as Core does (`core:src/wallet/wallet.cpp:1172-1199`).

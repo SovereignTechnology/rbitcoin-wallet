@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Barrier};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rbw_rpc_model::{RpcError, RpcErrorCode};
 use rbw_worker::{
@@ -369,4 +369,147 @@ fn an_interruption_ends_the_calls_that_run() {
         // With nobody there it does nothing.
         client.interrupt();
     }
+}
+
+/// A caller that waits no longer: the process goes on with its call, the reply is nobody's, and the connection stays.
+#[test]
+fn a_call_that_is_given_up() {
+    let (go, gate) = channel::<()>();
+    let gate = std::sync::Mutex::new(gate);
+    let (client, serving) = connect(THREADS, move |call: &Call| {
+        if call.method == b"slow" {
+            gate.lock().unwrap().recv().unwrap();
+        }
+        Ok(call.method.clone())
+    });
+    let short = Duration::from_millis(50);
+    let given_up = client.begin(&call("slow", "[]")).unwrap();
+    assert_eq!(given_up.wait_for(short), None);
+    drop(given_up);
+    let kept = client.begin_within(&call("slow", "[]"), short).unwrap();
+    assert_eq!(kept.wait_for(Duration::ZERO), None);
+    assert_eq!(client.call(&call("other", "[]")), result("other"));
+    go.send(()).unwrap();
+    go.send(()).unwrap();
+    assert_eq!(kept.wait(), result("slow"));
+    assert_eq!(client.call(&call("other", "[]")), result("other"));
+    // Of a connection that is gone there is nothing to wait for.
+    go.send(()).unwrap();
+    client.close();
+    let gone = client.begin_within(&call("other", "[]"), short);
+    assert_eq!(gone.unwrap_err(), CallError::Gone);
+    serving.join().unwrap().unwrap();
+}
+
+/// A process that takes only the beginning of a call: nobody waits for the rest of it but who wants to, and once the process
+/// reads on, it has every call whole.
+#[test]
+fn a_call_that_is_taken_in_part() {
+    let (edge, worker) = UnixStream::pair().unwrap();
+    let client = Client::new(edge).unwrap();
+    let short = Duration::from_millis(50);
+    let large = format!("[{}]", " ".repeat(8 << 20));
+    let began = Instant::now();
+    let half = client.begin_within(&call("large", &large), short).unwrap();
+    assert_eq!(half.wait_for(Duration::ZERO), None);
+    // Nothing of what is left is in what the client says about itself (32 is the space).
+    assert!(!format!("{client:?}").contains("32, 32"));
+    // The next one is behind it.
+    let refused = client.begin_within(&call("refused", "[]"), short);
+    assert_eq!(refused.unwrap_err(), CallError::NotTaken);
+    // One without a limit in time that is called off.
+    let is_off = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let begins = scope.spawn(|| {
+            let called_off = || is_off.load(Ordering::SeqCst);
+            client.begin_while(&call("refused", "[]"), None, Some(&called_off))
+        });
+        thread::sleep(short);
+        assert!(!begins.is_finished());
+        is_off.store(true, Ordering::SeqCst);
+        assert_eq!(begins.join().unwrap().unwrap_err(), CallError::NotTaken);
+    });
+    assert!(began.elapsed() < Duration::from_secs(20));
+    let writing = {
+        let client = client.clone();
+        thread::spawn(move || client.call(&call("waits", "[]")))
+    };
+
+    let serving = thread::spawn(move || {
+        serve(&worker, THREADS, &|call: &Call| {
+            assert_ne!(call.method, b"refused");
+            Ok(call.params.len().to_string().into_bytes())
+        })
+    });
+    assert_eq!(half.wait(), result(&large.len().to_string()));
+    assert_eq!(writing.join().unwrap(), result("2"));
+    client.close();
+    serving.join().unwrap().unwrap();
+}
+
+/// One that is called off while the process takes it is given up, and a connection that ends in it is gone for all.
+#[test]
+fn a_large_call_that_is_called_off() {
+    let (edge, mut worker) = UnixStream::pair().unwrap();
+    let client = Client::new(edge).unwrap();
+    let large = call("large", &" ".repeat(8 << 20));
+    let is_off = AtomicBool::new(false);
+    let half = thread::scope(|scope| {
+        let begins = scope.spawn(|| {
+            let called_off = || is_off.load(Ordering::SeqCst);
+            client.begin_while(&large, None, Some(&called_off))
+        });
+        worker.read_exact(&mut [0; 4]).unwrap();
+        assert!(!begins.is_finished());
+        is_off.store(true, Ordering::SeqCst);
+        begins.join().unwrap().unwrap()
+    });
+    assert_eq!(half.wait_for(Duration::ZERO), None);
+    drop(worker);
+    assert_eq!(half.wait(), Err(CallError::Gone));
+    assert_eq!(client.call(&call("m", "[]")), Err(CallError::Gone));
+}
+
+/// A process that does not read: a call with a limit is not sent, an interruption is not waited for, and once it reads
+/// again it has every call that was taken and no other.
+#[test]
+fn a_process_that_takes_nothing() {
+    let (edge, worker) = UnixStream::pair().unwrap();
+    let client = Client::new(edge).unwrap();
+    let short = Duration::from_millis(50);
+    let began = Instant::now();
+    let mut taken = Vec::new();
+    let refused = loop {
+        match client.begin_within(&call("taken", "[]"), short) {
+            Ok(pending) => taken.push(pending),
+            Err(error) => break error,
+        }
+        assert!(taken.len() < 1_000_000);
+    };
+    assert_eq!(refused, CallError::NotTaken);
+    client.interrupt();
+    let refused = client.begin_within(&call("refused", "[]"), Duration::ZERO);
+    assert_eq!(refused.unwrap_err(), CallError::NotTaken);
+    // Behind one that writes without a limit.
+    let writing = {
+        let client = client.clone();
+        thread::spawn(move || client.call(&call("waits", "[]")))
+    };
+    thread::sleep(short);
+    let refused = client.begin_within(&call("refused", "[]"), short);
+    assert_eq!(refused.unwrap_err(), CallError::NotTaken);
+    assert!(began.elapsed() < Duration::from_secs(60));
+
+    let serving = thread::spawn(move || {
+        serve(&worker, THREADS, &|call: &Call| {
+            assert_ne!(call.method, b"refused");
+            Ok(call.method.clone())
+        })
+    });
+    for pending in taken {
+        assert_eq!(pending.wait(), result("taken"));
+    }
+    assert_eq!(writing.join().unwrap(), result("waits"));
+    client.close();
+    serving.join().unwrap().unwrap();
 }

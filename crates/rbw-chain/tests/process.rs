@@ -11,8 +11,10 @@ use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
+use rbw_chainlink::limit;
 use rbw_chainlink::{BlockHash, ChainClient, ChainSource, OutPoint, QueryError, Txid, WalletChain};
 use rbw_ipc::{
     BUILD_IDENTITY, CHILD_FRAME_LIMIT, Chain, ChainConfig, Hello, Message, MessageReader, NodeLink,
@@ -799,5 +801,53 @@ fn the_ancestors_of_a_block() {
     assert_eq!(ancestors(&tip, 44, 2), Some(new[14..].to_vec()));
     // A block the node does not know.
     assert_eq!(ancestors(&"ab".repeat(32), 0, 7), None);
+    process.stop();
+}
+
+/// `spec/04` CS-064, CS-080: a question ends by its asker's deadline whatever the node does, also when it waits for what
+/// another one reads. One without a deadline goes on, and the others are answered meanwhile.
+#[test]
+fn a_question_ends_by_its_askers_deadline() {
+    let node = Node::with_blocks(10);
+    let mut process = Process::of(&node);
+    let wallet = process.asker(Role::Wallet);
+    until(&Ok(10), || wallet.state().map(|state| state.blocks));
+    settle(&node);
+    let tip = hash(&node.chain.tip());
+    let (entered, is_in) = channel();
+    let (go, gate) = channel::<()>();
+    node.chain.before("getblockheader", 1, move |_| {
+        entered.send(()).unwrap();
+        // The sender is gone when the test has failed.
+        let _ = gate.recv();
+    });
+    let within = |time: Duration| Instant::now().checked_add(time).unwrap();
+    std::thread::scope(|scope| {
+        // It goes with this closure, also when an assertion fails: the thread below ends then.
+        let go = go;
+        // It reads on in the walked chain, and holds it.
+        let long = scope.spawn(|| limit::at_length(|| wallet.ancestors(&tip, 0, 100)));
+        is_in.recv().unwrap();
+        let began = Instant::now();
+        limit::by(within(Duration::from_millis(300)), || {
+            let late = wallet.ancestors(&tip, 0, 100);
+            assert_eq!(late, Err(QueryError::Late));
+        });
+        assert!(began.elapsed() < limit::USUAL);
+        assert_eq!(wallet.best_hash(), Ok(tip));
+        assert!(!long.is_finished());
+        go.send(()).unwrap();
+        assert_eq!(long.join().unwrap().unwrap().unwrap().len(), 11);
+    });
+    // One that the node itself does not answer.
+    let (go, gate) = channel::<()>();
+    node.chain.before("getmempoolinfo", 1, move |_| {
+        let _ = gate.recv();
+    });
+    limit::by(within(Duration::from_millis(300)), || {
+        assert_eq!(wallet.policy().map(|_| ()), Err(QueryError::Late));
+    });
+    drop(go);
+    until(&Ok(10), || wallet.state().map(|state| state.blocks));
     process.stop();
 }

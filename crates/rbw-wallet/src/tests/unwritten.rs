@@ -8,7 +8,7 @@ use rbw_walletdb::wallet_tx::TxState;
 
 use super::spend_rpc::{foreign_address, rich};
 use super::{COIN, Fixture, done, js, len, new_address, refused, string, text};
-use crate::chain::TxBroadcast;
+use crate::chain::{BlockInfo, TxBroadcast};
 use crate::error::WalletError;
 use crate::played::{foreign, tx};
 use crate::process::Process;
@@ -65,6 +65,92 @@ fn a_block_is_taken_whole_while_the_node_is_away() {
     // The file stands at an older block, and the next process reads on from there.
     let process = next_process(&fixture, process);
     assert_eq!(text(&process, "getbalance", "[]"), "6.00000000");
+    process.stop();
+}
+
+/// A block leaves the chain while the node is away: the wallet stands at the one before it, as its follower does, and what
+/// it could not write down goes with the next block, though that has nothing for it.
+#[test]
+fn a_block_leaves_the_chain_while_the_node_is_away() {
+    let fixture = Fixture::new();
+    let process = fixture.wallet();
+    let payments = payments(&process);
+    fixture.chain.mine(&foreign(1), &payments);
+    fixture.chain.deliver();
+    assert_eq!(text(&process, "getbalance", "[]"), "6.00000000");
+    let (hash, height) = fixture.chain.tip();
+    let below = fixture.chain.hash_at(usize::try_from(height - 1).unwrap());
+    let wallet = process.wallet().unwrap();
+    // Not older than the wallet, or it would pass it over.
+    let time = wallet.birth_time();
+    let block = BlockInfo {
+        hash,
+        prev_hash: Some(below),
+        height,
+        transactions: &[],
+        time,
+        chain_time_max: time,
+    };
+    let stands = || {
+        let guard = wallet.lock();
+        (
+            guard.state.last_block_hash(),
+            guard.state.last_block_height(),
+        )
+    };
+    fixture.chain.away.store(true, Ordering::Relaxed);
+    let told = wallet.block_disconnected(&block);
+    fixture.chain.away.store(false, Ordering::Relaxed);
+    assert_eq!(told, Ok(()));
+    assert_eq!(stands(), (below, height - 1));
+    let due = "The best block could not be written";
+    assert_eq!(fixture.lines.count(due), 1);
+    assert_eq!(text(&process, "getbalance", "[]"), "0.00000000");
+    // The record is that of the block which left, until another one comes.
+    let is_due = || wallet.lock().state.best_block_is_due;
+    assert!(is_due());
+    wallet.block_connected(&block).unwrap();
+    assert!(!is_due());
+    assert_eq!(fixture.lines.count(due), 1);
+    drop(wallet);
+    process.stop();
+}
+
+/// The record of the best block cannot be written, and nothing else is wrong: the wallet goes on, tries it again with the
+/// next block, and gives a backup, which says where it stands.
+#[test]
+fn a_best_block_that_cannot_be_written() {
+    let fixture = Fixture::new();
+    let process = fixture.wallet();
+    let wallet = process.wallet().unwrap();
+    let is_due = || wallet.lock().state.best_block_is_due;
+    let line = "The best block could not be written";
+    let next = |fails: bool| {
+        fixture.chain.mine(&foreign(1), &[]);
+        WRITES_FAIL.set(fails);
+        let told = fixture.chain.try_deliver();
+        WRITES_FAIL.set(false);
+        assert!(told.is_ok(), "{told:?}");
+        assert_eq!(wallet.lock().state.last_block_hash(), fixture.chain.tip().0);
+    };
+    // None of these blocks has anything for the wallet, so the record would wait.
+    next(true);
+    assert!(!is_due());
+    wallet.lock().state.best_block_is_due = true;
+    next(true);
+    assert!(is_due());
+    assert_eq!(fixture.lines.count(line), 1);
+    WRITES_FAIL.set(true);
+    let path = fixture.dir.path().join("copy.dat").display().to_string();
+    done(&process, "backupwallet", &format!("[{path:?}]"));
+    WRITES_FAIL.set(false);
+    let why = "The wallet file takes no writes: the last block that the backup knows is";
+    assert_eq!(fixture.lines.count(why), 1);
+    next(false);
+    assert!(!is_due());
+    assert_eq!(fixture.lines.count(line), 1);
+    assert!(!process.is_broken());
+    drop(wallet);
     process.stop();
 }
 

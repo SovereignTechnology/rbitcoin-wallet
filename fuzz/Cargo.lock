@@ -240,6 +240,7 @@ dependencies = [
  "rbw-coreutil",
  "rbw-rpc-model",
  "rbw-worker",
+ "rustix",
 ]
 
 [[package]]

@@ -441,6 +441,9 @@ pub struct State {
     last_block_processed: BlockHash,
     /// `m_last_block_processed_height`.
     last_block_processed_height: i32,
+    /// The file's record of the best block is not that of the block the wallet stands at, because the node did not answer. The
+    /// next block writes it, whatever is in that one.
+    pub(crate) best_block_is_due: bool,
     /// Blocks that an import has not read yet (`spec/04` CS-012).
     unread: Option<Unread>,
     /// `m_next_resend`, in seconds.
@@ -576,6 +579,7 @@ impl Wallet {
             locked_coins: BTreeMap::new(),
             last_block_processed: BlockHash::ZERO,
             last_block_processed_height: -1,
+            best_block_is_due: false,
             unread: None,
             next_resend,
             relock_time: 0,
@@ -636,15 +640,25 @@ impl State {
         hash: BlockHash,
     ) -> Result<(), WalletError> {
         self.set_last_block_processed_in_mem(height, hash);
-        self.write_best_block(st)
+        match self.write_best_block(st) {
+            // Core does not look at this. The next block tries it again.
+            Err(WalletError::Database(_)) => {
+                self.best_block_is_due = true;
+                Ok(())
+            }
+            other => other,
+        }
     }
 
     /// `WriteBestBlock` (`core:src/wallet/wallet.cpp:4619-4632`). While blocks of an import are unread, the record is that of
     /// the block before them.
     pub fn write_best_block(&self, st: &Storage) -> Result<(), WalletError> {
+        #[cfg(test)]
+        if crate::transaction::WRITES_FAIL.get() {
+            return Err(WalletError::Database("full".to_owned()));
+        }
         if let Some(unread) = &self.unread {
-            let _ = st.batch()?.write_best_block(&unread.before);
-            return Ok(());
+            return Ok(st.batch()?.write_best_block(&unread.before)?);
         }
         if self.last_block_processed == BlockHash::ZERO {
             return Ok(());
@@ -652,7 +666,7 @@ impl State {
         if let Some(locator) = st.chain.locator(&self.last_block_processed)?
             && !locator.0.is_empty()
         {
-            let _ = st.batch()?.write_best_block(&locator);
+            st.batch()?.write_best_block(&locator)?;
         }
         Ok(())
     }

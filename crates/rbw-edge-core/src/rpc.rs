@@ -339,7 +339,8 @@ fn call_util(util: &Client, method: &Method, params: Vec<u8>, caller: &Caller<'_
         Err(CallError::TooLong) => {
             RpcError::new(RpcErrorCode::MiscError, "The parameters are too long").into()
         }
-        Err(CallError::Gone) => {
+        // What was not taken in time is of a call with a limit, which this one has not.
+        Err(CallError::Gone | CallError::NotTaken) => {
             RpcError::new(RpcErrorCode::MiscError, "rbw-util has stopped").into()
         }
     }

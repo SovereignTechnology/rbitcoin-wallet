@@ -448,7 +448,7 @@ impl State {
     /// now, it is with the next block.
     pub(crate) fn set_unread(&mut self, st: &Storage, unread: Option<Unread>) {
         self.unread = unread;
-        let _ = self.write_best_block(st);
+        self.best_block_is_due |= self.write_best_block(st).is_err();
     }
 
     /// Writes down how far a scan has come that began at `start`. One that began after blocks that are unread leaves the record
