@@ -18,6 +18,9 @@ Result per row: `pass` only if every runner entry of the script passed. A script
 the exit status 1; a `skip` row is recorded as `xpass` or `xfail` (expected-fail mode: any test can be tried
 before its milestone, and three `xpass` in a row is the ratchet signal of CF-022).
 
+A `run` row with `by_chance` names a gap of the node that fails its script in some runs. When the node's own log proves
+that gap for a failed run, the script is run again, up to RUNS_MAX times in all. The summary has the number of runs.
+
 Writes OUT/summary.json, OUT/runner-<group>.log and OUT/results-<group>.csv. `--emit` also prints the summary,
 gzip and base64, between marker lines: the only way out of a guest whose sole output is its log.
 """
@@ -49,6 +52,12 @@ BINARIES = {
     "bitcoin-wallet": "BITCOINWALLET",
 }
 BEGIN, END = "=== RBW-SUMMARY-BEGIN ===", "=== RBW-SUMMARY-END ==="
+# How often a script is run at most when a gap of the node fails it by chance: U54 failed 8 runs of 12 on a slow
+# machine, and ten in a row are then one in fifty.
+RUNS_MAX = 10
+# What Core's framework writes to a test's log when it failed
+# (core:test/functional/test_framework/test_framework.py:310).
+FAILED_TEXT = "Test failed."
 
 
 def sha256_file(path):
@@ -164,6 +173,7 @@ def run_group(build, tokens, env, log_path, csv_path, args, reap=None):
                 found = FAILED_LINE.search(plain)
                 if found:
                     failed.append(found.group(1))
+        proc.stdout.close()
         status = proc.wait()
     return status, round(time.monotonic() - started, 1)
 
@@ -253,13 +263,37 @@ def mask(text):
 
 # Per failed test directory, the masked tail of each node's debug.log: {test: {"node0": [lines]}}.
 NODE_TAILS = {}
+# Per failed test directory, the gaps of inventory.BY_CHANCE that its nodes' logs prove.
+PROVEN = {}
+
+
+def proven_gaps(test_dir):
+    """The gaps that show by chance and whose words are in a log of one of the test's nodes: the launcher's own or the
+    one that the node writes itself."""
+    found = set()
+    for log in [*test_dir.glob("node*/regtest/debug.log"), *test_dir.glob("node*/regtest/rbitcoin/node.log")]:
+        with open(log, encoding="utf-8", errors="replace") as lines:
+            for line in lines:
+                found.update(gap for gap, words in inv.BY_CHANCE.items() if words in line)
+    return found
+
+
+def may_run_again(row, result, entries, proven):
+    """Whether a failure is put down to the gap that the row names: only when every entry of the script that failed left
+    a directory whose logs prove it."""
+    if row["status"] != "run" or "by_chance" not in row or result != "fail":
+        return False
+    failed = sum(status == "Failed" for status, _ in entries.values())
+    own = re.compile(re.escape(row["name"].removesuffix(".py")) + r"_\d+")
+    ours = [gaps for name, gaps in proven.items() if own.fullmatch(name)]
+    return 0 < failed == len(ours) and all(row["by_chance"] in gaps for gaps in ours)
 
 
 def keep_failure_log(log, out, limit_lines):
     """The masked tail of a failed test's own log, kept under `out/failed/<its directory>`, and that of each of its
     nodes' `debug.log` without the edge's HTTP lines, which are most of it."""
-    lines = log.read_text(encoding="utf-8", errors="replace").splitlines()[-limit_lines:]
-    lines = [mask(line)[:400] for line in lines]
+    text = log.read_text(encoding="utf-8", errors="replace")
+    lines = [mask(line)[:400] for line in text.splitlines()[-limit_lines:]]
     dest = out / "failed" / log.parent.name
     dest.mkdir(parents=True, exist_ok=True)
     (dest / "test_framework.log.tail").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -270,6 +304,9 @@ def keep_failure_log(log, out, limit_lines):
         nodes[node] = [mask(line)[:400] for line in kept[-limit_lines:]]
         (dest / f"{node}.debug.log.tail").write_text("\n".join(nodes[node]) + "\n", encoding="utf-8")
     NODE_TAILS[log.parent.name] = nodes
+    # A run that passed can leave its directory too (`--nocleanup`), and proves nothing of one that failed.
+    if FAILED_TEXT in text:
+        PROVEN[log.parent.name] = proven_gaps(log.parent)
     return lines
 
 
@@ -302,7 +339,7 @@ def reap_failed(names, tmp_prefix, before, binaries, out, limit_lines):
                 log = test_dir / "test_framework.log"
                 if not re.fullmatch(rf"{re.escape(name)}_\d+", test_dir.name) or not log.is_file():
                     continue
-                if "Test failed." not in log.read_text(encoding="utf-8", errors="replace"):
+                if FAILED_TEXT not in log.read_text(encoding="utf-8", errors="replace"):
                     continue
                 kill_leftovers(binaries, str(test_dir) + "/")
                 kept[test_dir.name] = keep_failure_log(log, out, limit_lines)
@@ -458,7 +495,7 @@ def main():
         group = f"{args.tree}-{profile}-{'wallet' if args.wallet else 'nowallet'}"
         spec = profiles["profile"][profile]
         missing = unmet_needs(spec, args, binaries)
-        results, status, seconds = {}, None, 0.0
+        results, status, seconds, runs = {}, None, 0.0, {}
         if missing:
             print(f"== {group}: {len(group_rows)} tests NOT RUN, the guest lacks {', '.join(missing)}", flush=True)
         else:
@@ -482,23 +519,45 @@ def main():
                     args.pass_arg.append(f"--cachedir={cache}")
             tokens = [t for row in group_rows for t in inv.runner_tokens(row)]
             print(f"== {group}: {len(group_rows)} tests, jobs {args.jobs}", flush=True)
-            csv_path = out / f"results-{group}.csv"
-            log_path = out / f"runner-{group}.log"
-            before = set(Path(args.tmpdirprefix).glob("test_runner_*"))
             limit = max(args.emit_logs, 400)
 
-            def reap(names, before=before):
-                failure_logs.update(reap_failed(names, args.tmpdirprefix, before, binaries, out, limit))
+            def run(tokens, part, build=build):
+                """One call of Core's runner: its results by entry, its exit status and its time."""
+                csv_path, log_path = out / f"results-{part}.csv", out / f"runner-{part}.log"
+                before = set(Path(args.tmpdirprefix).glob("test_runner_*"))
+                PROVEN.clear()
+                # What an earlier call with this `--out` left is no result of this one.
+                csv_path.unlink(missing_ok=True)
 
-            status, seconds = run_group(build, tokens, env, log_path, csv_path, args, reap)
-            results = read_results(csv_path)
-            if not results:
-                print(f"  the runner exited {status} after {seconds} s without a result", flush=True)
-                print_log_tail(log_path)
-            killed = kill_leftovers(binaries, args.tmpdirprefix)
-            if killed:
-                print(f"  ended {killed} daemon(s) a failed test left running", flush=True)
-            failure_logs.update(keep_failure_logs(args.tmpdirprefix, before, out, limit))
+                def reap(names):
+                    failure_logs.update(reap_failed(names, args.tmpdirprefix, before, binaries, out, limit))
+
+                status, seconds = run_group(build, tokens, env, log_path, csv_path, args, reap)
+                results = read_results(csv_path)
+                if not results:
+                    print(f"  the runner exited {status} after {seconds} s without a result", flush=True)
+                    print_log_tail(log_path)
+                killed = kill_leftovers(binaries, args.tmpdirprefix)
+                if killed:
+                    print(f"  ended {killed} daemon(s) a failed test left running", flush=True)
+                failure_logs.update(keep_failure_logs(args.tmpdirprefix, before, out, limit))
+                return results, status, seconds
+
+            results, status, seconds = run(tokens, group)
+            first = dict(PROVEN)
+            for row in group_rows:
+                proven = first
+                for number in range(2, RUNS_MAX + 1):
+                    result, entries = row_result(row, results)
+                    if not may_run_again(row, result, entries, proven):
+                        break
+                    print(f"  {row['name']}: the node's log shows {row['by_chance']},"
+                          f" run {number} of at most {RUNS_MAX}", flush=True)
+                    again, _, more = run(inv.runner_tokens(row), f"{group}-{row['name'].removesuffix('.py')}-{number}")
+                    results = {k: v for k, v in results.items() if k not in entries} | again
+                    runs[row["name"]] = number
+                    seconds = round(seconds + more, 1)
+                    proven = dict(PROVEN)
         summary["groups"][group] = {"runner_exit": status, "seconds": seconds, "missing": missing}
         for row in group_rows:
             result, entries = row_result(row, results)
@@ -517,6 +576,7 @@ def main():
                 "upstream": row["upstream"],
                 "result": result,
                 "outcome": outcome,
+                "runs": 0 if missing else runs.get(row["name"], 1),
                 "entries": {k: {"status": s, "seconds": t} for k, (s, t) in sorted(entries.items())},
             })
 
@@ -540,6 +600,8 @@ def main():
     for t in summary["tests"]:
         if t["result"] != "pass":
             print(f"   {t['result']:8} {t['name']}  ({t['inventory']}, {t['outcome']})")
+        if t["runs"] > 1:
+            print(f"   {t['runs']} runs   {t['name']}: a gap of the node failed the others (spec/09 CF-022)")
     if args.emit:
         blob = base64.encodebytes(gzip.compress(json.dumps(summary, sort_keys=True).encode(), mtime=0)).decode()
         print(BEGIN)
