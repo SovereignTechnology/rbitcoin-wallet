@@ -238,12 +238,17 @@ fn made_folder(folder: &std::path::Path) -> Option<String> {
     })
 }
 
+/// A directory for its owner alone. It is made when it is not there.
 fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(dir)?;
+    // Only when it is another one: a full ZFS dataset refuses every `chmod`, and a wallet must open there all the same.
+    if std::fs::metadata(dir)?.mode() & 0o7777 == 0o700 {
+        return Ok(());
+    }
     std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))
 }
 
@@ -502,7 +507,7 @@ fn run_until_told<E: Engine>(
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use super::*;
     use rbw_ipc::WalletPlace;
@@ -620,6 +625,39 @@ mod tests {
         let rules = rules_for(&config);
         assert_eq!(rules.len(), 4);
         assert_eq!(std::fs::read(folder.join("wallet.dat")).unwrap(), b"db");
+    }
+
+    /// A full ZFS dataset refuses to set a mode, the one that is there already too: the directories of a wallet that was
+    /// opened before are left as they are, and one that others can read is closed to them.
+    #[test]
+    fn a_directory_that_is_private_is_left_alone() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let temp = TempDir::new("private");
+        let folder = temp.0.join("mine");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("wallet.dat"), b"db").unwrap();
+        let config = config(&temp, WalletPlace::Folder(folder), WalletPurpose::Load);
+        let made = rules_for(&config);
+        let dirs: Vec<&PathBuf> = made[1..3].iter().map(|(dir, _)| dir).collect();
+        let changed = || -> Vec<(i64, i64)> {
+            let of = |dir: &Path| {
+                let there = std::fs::metadata(dir).expect("dir");
+                (there.ctime(), there.ctime_nsec())
+            };
+            dirs.iter()
+                .flat_map(|dir| [of(dir), of(dir.parent().expect("parent"))])
+                .collect()
+        };
+        let before = changed();
+        // Longer than the steps of a file system's clock.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        rules_for(&config);
+        assert_eq!(changed(), before, "a mode was set again");
+
+        std::fs::set_permissions(dirs[0], std::fs::Permissions::from_mode(0o755)).unwrap();
+        rules_for(&config);
+        let mode = std::fs::metadata(dirs[0]).expect("dir").mode();
+        assert_eq!(mode & 0o7777, 0o700);
     }
 
     #[test]

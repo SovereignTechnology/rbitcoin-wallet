@@ -128,11 +128,11 @@ fn serve(stream: UnixStream, peer: Role, questions: &Arc<Questions>) -> Result<A
 }
 
 /// Gives up what the chain does not need (`spec/06-security.md` §7), before any thread is started: no exec, no
-/// access to any other process, and, of the filesystem, only the node's token file (TCP links only;
-/// [`rbw_sandbox::token_rule`]). A kernel without Landlock is said so and the process goes on; anything else
+/// access to any other process, and, of the filesystem and the network, only the node
+/// ([`rbw_sandbox::NodeAccess`]). A kernel without Landlock is said so and the process goes on; anything else
 /// fails.
-fn confine(token: rbw_sandbox::TokenRule<'_>) -> Result<(), String> {
-    let confinement = rbw_sandbox::confine_chain(token).map_err(|e| format!("confinement: {e}"))?;
+fn confine(node: rbw_sandbox::NodeAccess<'_>) -> Result<(), String> {
+    let confinement = rbw_sandbox::confine_chain(node).map_err(|e| format!("confinement: {e}"))?;
     for outcome in [confinement.calls, confinement.domain]
         .into_iter()
         .chain(confinement.paths)
@@ -167,8 +167,8 @@ fn run_until_told(build: &str) -> Result<(), String> {
         Ok((Message::ChainConfig(config), _)) => config,
         other => return told_to_stop(other.map(|(message, _)| message)),
     };
-    let token = match &config.node {
-        rbw_ipc::NodeLink::Tcp { token_file, .. } => {
+    let node = match &config.node {
+        rbw_ipc::NodeLink::Tcp { addr, token_file } => {
             let rule = rbw_sandbox::token_rule(token_file);
             let said = match rule {
                 rbw_sandbox::TokenRule::Directory(_) => None,
@@ -190,11 +190,14 @@ fn run_until_told(build: &str) -> Result<(), String> {
             if let Some((level, line)) = said {
                 write_log_line(CATEGORY_ALL, level, line.as_bytes());
             }
-            rule
+            rbw_sandbox::NodeAccess::Tcp {
+                addr: *addr,
+                token: rule,
+            }
         }
-        _ => rbw_sandbox::TokenRule::Nothing,
+        rbw_ipc::NodeLink::Unix { .. } => rbw_sandbox::NodeAccess::Unix,
     };
-    confine(token)?;
+    confine(node)?;
     let network = Network::by_chain_name(config.chain.name())
         .ok_or_else(|| channel_fault(&"a chain without a genesis block"))?;
     let chain = Chain::new(NodeLink::new(target(config.node), Limits::default()));
