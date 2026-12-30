@@ -68,7 +68,8 @@ plus `listdescriptors`, `rescanblockchain`, `abortrescan`, `listtransactions`, `
 **Exit gate:**
 - The first tranche of Core functional tests (`09` §4), also through the fault proxy with mild faults (CF-061). Of these
   `wallet_basic` cannot pass on this node (`11` U55): it is run as `conformance/oracles/basic_cases.py`, with three
-  steps changed.
+  steps changed. `conformance/harness/lab_gate.sh` runs that with the rows of `M1`, and in each pass of `M1-faults`,
+  and is red when it fails.
 - Wallet-file oracles CF-040 to CF-046, and the encryption oracle CF-047.
 - Deterministic differential runs (CF-030 to CF-032) for the send, fund and sign paths.
 - **JoinMarket, both implementations, on regtest (goal G8):** joinmarket-ng's own e2e on its `descriptor_wallet`
