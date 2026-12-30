@@ -1,21 +1,20 @@
 //! Spawn tests of the product binary with its node: managed mode (step S10 of `docs/m0-plan.md`;
 //! `spec/07-launcher.md` sections 1 and 4, LA-005 to LA-011, LA-060 to LA-072, LA-100).
 //!
-//! Each test starts the real `rbw-launcher` against the fake `rbitcoin-node` of `rbw-testkit`, in
-//! directories of its own: the data directory with a short path under `/tmp`, because the node's unix
-//! socket lives in it, and everything that is executed under the target directory, where executing is
-//! certainly allowed. Where a test mirrors what Bitcoin Core's functional tests rely on, the comment
-//! names the file and line in the v32.1 tree. No test uses a fixed port for anything that is bound: the
-//! fixed ones are addresses the launcher only writes down, of a proxy or the Tor control port. Every wait has a deadline of
-//! two minutes and says what it saw when it gives up; every launcher and every node a test started is
-//! killed when the test ends, however it ends. The tests hold for root, the user in the gate's VM: none
-//! relies on a permission being refused.
+//! Each test starts the real `rbw-launcher` against the fake `rbitcoin-node` of `rbw-testkit`, in directories of its
+//! own: the data directory with a short path under `/tmp`, because the node's unix socket lives in it, and everything
+//! that is executed under the target directory, where executing is certainly allowed. Where a test mirrors what Bitcoin
+//! Core's functional tests rely on, the comment names the file and line in the v32.1 tree. No test uses a fixed port
+//! for anything that is bound: the fixed ones are addresses of proxies, which the launcher writes down and asks one
+//! question (LA-054); nobody has to be there. Every wait has a deadline of two minutes and says what it saw when it
+//! gives up; every launcher and every node a test started is killed when the test ends, however it ends. The tests hold
+//! for root, the user in the gate's VM: none relies on a permission being refused.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::cell::Cell;
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -86,10 +85,10 @@ fn example(name: &str) -> PathBuf {
 }
 
 /// The arguments for the edge, `rbw-util` and `rbw-chain`, built in this package as examples (S14, S18, S21), for a
-/// test that names its arguments itself. These tests are about the node: they run the edge with `-server=0`, so that it listens
-/// nowhere and writes no cookie (`tests/edge.rs` has the RPC front). The tests that name no edge say `-server=0` too: the
-/// launcher binds the RPC server's port before it starts the node (`spec/01-transport.md` TR-001), and tests that run
-/// at once would otherwise all ask for the chain's default port.
+/// test that names its arguments itself. These tests are about the node: they run the edge with `-server=0`, so that it
+/// listens nowhere and writes no cookie (`tests/edge.rs` has the RPC front). The tests that name no edge say
+/// `-server=0` too: the launcher binds the RPC server's port before it starts the node (`spec/01-transport.md` TR-001),
+/// and tests that run at once would otherwise all ask for the chain's default port.
 fn edge_args() -> [String; 4] {
     [
         "-server=0".to_owned(),
@@ -801,8 +800,8 @@ fn the_node_conf_is_written_privately_and_atomically_and_is_all_the_node_gets() 
         "-maxmempool=5",
         "-mempoolexpiry=10",
         "-persistmempool=0",
-        "-seednode=a.example:8333",
-        "-seednode=b.example",
+        "-seednode=1.2.3.4:8333",
+        "-seednode=1.2.3.5",
         &format!("-torpassword={password}"),
         "-maxtipage=100",
         "-whitelistrelay=0",
@@ -816,7 +815,7 @@ fn the_node_conf_is_written_privately_and_atomically_and_is_all_the_node_gets() 
     assert_eq!(
         read(&conf),
         format!(
-            "{CONF_HEADER}datadir={}\nnetwork=regtest\nrpc=1\nhealth_listen=127.0.0.1:0\nmempool_size_mb=5\nmempool_expiry=10\npersist_mempool=0\nno_discover=1\nlisten=0\nseed_node=a.example:8333\nseed_node=b.example\ntor_control_password={password}\nmax_tip_age=100\nnet_permission_relay=0\n",
+            "{CONF_HEADER}datadir={}\nnetwork=regtest\nrpc=1\nhealth_listen=127.0.0.1:0\nmempool_size_mb=5\nmempool_expiry=10\npersist_mempool=0\nno_discover=1\nlisten=0\nseed_node=1.2.3.4:8333\nseed_node=1.2.3.5:18444\ntor_control_password={password}\nmax_tip_age=100\nnet_permission_relay=0\n",
             node_dir.display()
         )
     );
@@ -857,10 +856,13 @@ fn a_value_the_conf_file_cannot_hold_and_a_refused_option_never_start_the_node()
     let sandbox = Sandbox::new("refused");
     let net = sandbox.net();
     // LA-061: a line break in a value would be a second line of the node's conf file.
+    let password = throwaway_password();
     sandbox
-        .run(&["-seednode=a.example\nstartup_notify=touch /tmp/owned"])
+        .run(&[&format!(
+            "-torpassword={password}\nstartup_notify=touch /tmp/owned"
+        )])
         .failed_with(
-            "Error: Cannot write the configuration of rbitcoin-node 0.10.5: the value of -seednode for the key seed_node holds a line break or a NUL byte\n",
+            "Error: Cannot write the configuration of rbitcoin-node 0.10.5: the value of -torpassword for the key tor_control_password holds a line break or a NUL byte\n",
         );
     assert!(!net.join("rbw-node.conf").exists());
     assert!(!net.join("rbw-node.conf.tmp").exists());
@@ -868,8 +870,13 @@ fn a_value_the_conf_file_cannot_hold_and_a_refused_option_never_start_the_node()
     assert!(!net.join("bitcoind.pid").exists());
     let log = read(&net.join("debug.log"));
     assert!(log.ends_with("Shutdown done\n"), "{log}");
+    // Where the value is an address or a name, it is none with a line break in it.
+    sandbox
+        .run(&["-seednode=1.2.3.4\nstartup_notify=touch /tmp/owned"])
+        .failed_with(
+            "Error: -seednode=1.2.3.4\nstartup_notify=touch /tmp/owned is not supported with rbitcoin-node: it is neither an address nor a host name\n",
+        );
     // The value is not shown, in the error or in the log's copy of it.
-    let password = throwaway_password();
     sandbox
         .run(&[&format!("-torpassword={password} ")])
         .failed_with(
@@ -1774,6 +1781,33 @@ fn mapped_lines(net: &Path) -> Vec<String> {
     mapped.lines().map(str::to_owned).collect()
 }
 
+/// Somebody on a port of the kernel's choosing, for one connection: what comes is read once and answered with `answer`.
+/// The thread gives what came.
+fn answering(answer: &'static [u8]) -> (SocketAddr, std::thread::JoinHandle<Vec<u8>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    // Whoever joins the thread is not to wait for ever where nobody comes.
+    listener.set_nonblocking(true).unwrap();
+    let thread = std::thread::spawn(move || {
+        let deadline = Instant::now() + PATIENCE;
+        let mut stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error) => assert_eq!(error.kind(), ErrorKind::WouldBlock, "{error}"),
+            }
+            assert!(Instant::now() < deadline, "nobody asked at {address}");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream.set_read_timeout(Some(PATIENCE)).unwrap();
+        let mut asked = [0; 64];
+        let read = stream.read(&mut asked).unwrap();
+        stream.write_all(answer).unwrap();
+        asked[..read].to_vec()
+    });
+    (address, thread)
+}
+
 #[test]
 fn every_mapping_reaches_the_node_under_a_key_it_knows() {
     let sandbox = Sandbox::new("every-key");
@@ -1782,6 +1816,10 @@ fn every_mapping_reaches_the_node_under_a_key_it_knows() {
     // The smallest map: every address is of one autonomous system.
     fs::write(net.join("ip_asn.dat"), [0, 0, 0]).unwrap();
     let (p2p, tor, white, peer) = (free_port(), free_port(), free_port(), free_port());
+    // A Tor that asks for no sign-in, which the launcher asks before it starts the node (LA-053).
+    let (control, asked) = answering(
+        b"250-PROTOCOLINFO 1\r\n250-AUTH METHODS=NULL\r\n250-VERSION Tor=\"0.4.8.16\"\r\n250 OK\r\n",
+    );
     let args = [
         "-assumevalid=0".to_owned(),
         "-maxmempool=50".to_owned(),
@@ -1804,7 +1842,7 @@ fn every_mapping_reaches_the_node_under_a_key_it_knows() {
         "-onlynet=i2p".to_owned(),
         "-proxy=127.0.0.1:9150".to_owned(),
         "-peertimeout=30".to_owned(),
-        "-torcontrol=127.0.0.1:9151".to_owned(),
+        format!("-torcontrol={control}"),
         format!("-whitebind=noban@127.0.0.1:{white}"),
         "-whitelist=noban,in,out@127.0.0.1".to_owned(),
         "-test=bip94".to_owned(),
@@ -1823,7 +1861,8 @@ fn every_mapping_reaches_the_node_under_a_key_it_knows() {
     launcher.wait_up();
     // In the table's order. What Core sets for the user is there too (LA-026): -connect turns the DNS
     // seeds off, and -bind keeps the node listening although -connect and -proxy are set
-    // (core:src/init.cpp:798-849). The first listener is the launcher's, for the I2P router.
+    // (core:src/init.cpp:798-849). The first listener is the launcher's, for the I2P router, and the last line is what
+    // Tor's answer gives.
     assert_eq!(
         mapped_lines(&net),
         [
@@ -1850,7 +1889,7 @@ fn every_mapping_reaches_the_node_under_a_key_it_knows() {
             "only_net=i2p".to_owned(),
             "proxy=127.0.0.1:9150".to_owned(),
             "peer_timeout=30".to_owned(),
-            "tor_control=127.0.0.1:9151".to_owned(),
+            format!("tor_control={control}"),
             format!("net_permission_bind=v1,noban@127.0.0.1:{white}"),
             "net_permission=noban,in,out@127.0.0.1/32".to_owned(),
             "test=bip94".to_owned(),
@@ -1862,8 +1901,10 @@ fn every_mapping_reaches_the_node_under_a_key_it_knows() {
             "block_min_tx_fee=0.00000002".to_owned(),
             "block_version=4".to_owned(),
             "test_activation_height=segwit@10".to_owned(),
+            "tor_control_password=none".to_owned(),
         ]
     );
+    assert_eq!(asked.join().unwrap(), b"PROTOCOLINFO 1\r\n");
     let log = launcher.log();
     for line in [
         "parameter interaction: -bind set -> setting -listen=1\n",
@@ -1871,7 +1912,7 @@ fn every_mapping_reaches_the_node_under_a_key_it_knows() {
         "parameter interaction: -proxy set -> setting -natpmp=0\n",
         "parameter interaction: -proxy set -> setting -discover=0\n",
         "[warning] -prune=550: the node keeps the witness data of its last 288 blocks and never prunes to a size, so the target size has no effect; a node data directory that was started this way cannot be started without -prune again\n",
-        "[warning] -dnsseed=0: the node's no_seeds also turns its fixed seeds off\n",
+        "[warning] -proxy=127.0.0.1:9150: the node sends the transactions of its own wallets and RPCs over new connections through this proxy, to two peers that it knows of, and not to the peers it is connected to. It does so again every few minutes, until one of those sends the transaction back\n",
     ] {
         assert!(log.contains(line), "{line:?} is not in\n{log}");
     }
@@ -1952,7 +1993,7 @@ fn the_children_get_the_files_the_options_need_and_the_node_the_peers_that_are_l
 fn the_privacy_and_network_options_are_mapped_or_refused_never_ignored() {
     // LA-041, LA-042: what the node cannot do stops the start, and says what is missing.
     let sandbox = Sandbox::new("refusals");
-    let refused: [(&[&str], &str); 13] = [
+    let refused: [(&[&str], &str); 16] = [
         (
             &["-proxy=unix:/run/tor/socks"],
             "-proxy=unix:/run/tor/socks is not supported with rbitcoin-node: the node reaches it over TCP only, not through a unix socket",
@@ -1978,24 +2019,36 @@ fn the_privacy_and_network_options_are_mapped_or_refused_never_ignored() {
             "-connect=0 is not supported with rbitcoin-node: the node cannot be told to connect to nobody: it has no such switch and would still dial the peers of its peers file",
         ),
         (
+            &["-connect=node.example", "-proxy=127.0.0.1:9050"],
+            "-connect=node.example is not supported with rbitcoin-node: behind -proxy the node connects to a peer by its name only once it has caught up with the chain, and for that it needs another peer; give the peer's address",
+        ),
+        (
+            &["-seednode=seed.example"],
+            "-seednode=seed.example is not supported with rbitcoin-node: the node takes an IP address, an onion address or an I2P address here, not a host name",
+        ),
+        (
+            &["-proxy=127.0.0.1:9050", "-cjdnsreachable"],
+            "-proxy=127.0.0.1:9050 is not supported with rbitcoin-node: with -cjdnsreachable=1 the node connects to CJDNS addresses directly and not through a proxy; -proxy=0=cjdns after it says the same to Bitcoin Core",
+        ),
+        (
             &["-addnode=1.2.3.4"],
             "-addnode=1.2.3.4 is not supported with rbitcoin-node: the node has no additive peer list; its connect list is exclusive",
         ),
         (
             &["-dns=0"],
-            "-dns=0 is not supported with rbitcoin-node: the node resolves the names it is given and has no switch for it",
+            "-dns=0 is not supported with rbitcoin-node: the node looks up the host names that -connect and the addnode RPC give it, and has no switch for that",
         ),
         (
             &["-i2psam=sam.example:7656"],
             "-i2psam=sam.example:7656 is not supported with rbitcoin-node: the node takes an IP address here, not a host name",
         ),
         (
-            &["-torcontrol=tor.example"],
+            &["-listenonion=1", "-torcontrol=tor.example"],
             "-torcontrol=tor.example is not supported with rbitcoin-node: the node takes an IP address here, not a host name",
         ),
         (
             &["-privatebroadcast"],
-            "-privatebroadcast=1 is not supported with rbitcoin-node: the node has no private broadcast",
+            "-privatebroadcast=1 is not supported with rbitcoin-node: the node has no switch for it: it sends the transactions of its own wallets over connections of their own whenever it has a proxy, and never without one",
         ),
         (
             &["-zmqpubrawblock=tcp://127.0.0.1:28332"],
@@ -2084,12 +2137,12 @@ fn options_that_act_together_give_the_conf_core_would_act_on() {
         launcher.stop().stopped_cleanly();
         lines
     };
-    // -proxy with -onlynet=onion: no listener, no discovery, no DNS seeds (core:src/init.cpp:816-873).
+    // -proxy with -onlynet=onion: no listener and no discovery (core:src/init.cpp:816-873). The DNS seeds are off for
+    // Core too; the node asks none then, and needs its fixed ones, which it has the same switch for.
     assert_eq!(
         conf_of(&["-proxy=127.0.0.1:9050", "-onlynet=onion"]),
         [
             "no_discover=1",
-            "no_seeds=1",
             "listen=0",
             "only_net=onion",
             "proxy=127.0.0.1:9050"
@@ -2142,6 +2195,103 @@ fn options_that_act_together_give_the_conf_core_would_act_on() {
     sandbox
         .run_listening(&["-prune=550", "-txindex=1"])
         .failed_with("Error: Prune mode is incompatible with -txindex.\n");
+}
+
+/// LA-052: while the node catches up with the chain it would connect to whom it has in its address book, whatever
+/// `-connect` says.
+#[test]
+fn the_nodes_address_book_is_out_of_its_way_with_connect() {
+    let sandbox = Sandbox::new("address-book");
+    let node_dir = sandbox.node_dir();
+    let (book, kept) = (
+        node_dir.join("peers"),
+        node_dir.join("peers.before-connect"),
+    );
+    let connect = format!("-connect=127.0.0.1:{}", free_port());
+    // One run, with what the log says of the book. The fake node has none; the test writes it.
+    let run = |args: &[&str]| -> Vec<String> {
+        let mut launcher = sandbox.start(args);
+        launcher.wait_up();
+        let log = launcher.log();
+        launcher.stop().stopped_cleanly();
+        let about = messages(&log).into_iter();
+        let about = about.filter(|line| {
+            line.contains("ddress book of rbitcoin-node") || line.contains("-connect was given")
+        });
+        about.map(str::to_owned).collect()
+    };
+    assert_eq!(run(&[]), [] as [&str; 0]);
+    fs::write(&book, "everybody").unwrap();
+    assert_eq!(
+        run(&[&connect]),
+        [format!(
+            "The address book of rbitcoin-node is set aside, so that it connects to the peers of -connect alone. It stays in {} until a start without -connect",
+            kept.display()
+        )]
+    );
+    assert!(!book.exists());
+    assert_eq!(read(&kept), "everybody");
+
+    // Another node on the same directory reads and writes the book: nothing is moved.
+    fs::write(&book, "the peer of -connect").unwrap();
+    let held = File::create(node_dir.join(".lock")).unwrap();
+    held.lock().unwrap();
+    sandbox.run(&[]).failed_with(&format!(
+        "Error: Cannot obtain a lock on directory {}. rbitcoin is probably already running.\n",
+        node_dir.display()
+    ));
+    drop(held);
+    assert_eq!(read(&book), "the peer of -connect");
+
+    assert_eq!(
+        run(&[]),
+        ["The address book that rbitcoin-node had before -connect was given is in use again"]
+    );
+    assert_eq!(read(&book), "everybody");
+    assert!(!kept.exists());
+}
+
+/// LA-053: the node would end its start (`rbitcoin:crates/rbitcoin-node/src/run.rs:886-928`), and Core starts without
+/// Tor (`core:src/torcontrol.cpp:710-725`). LA-054: a proxy that refuses the node is no reason to stop either.
+#[test]
+fn a_start_goes_on_without_tor_and_with_a_proxy_that_refuses() {
+    let sandbox = Sandbox::new("no-tor");
+    let (p2p, tor) = (free_port(), free_port());
+    let password = throwaway_password();
+    // A SOCKS proxy that takes no user name and password, as `microsocks` without a login is.
+    let (proxy, asked) = answering(&[5, 0xff]);
+    let mut launcher = sandbox.start_listening(&[
+        &format!("-bind=127.0.0.1:{p2p}"),
+        "-listenonion=1",
+        &format!("-torcontrol=127.0.0.1:{tor}"),
+        &format!("-torpassword={password}"),
+        &format!("-onion={proxy}"),
+    ]);
+    launcher.wait_up();
+    assert_eq!(asked.join().unwrap(), [5, 1, 2]);
+    let lines = mapped_lines(&sandbox.net());
+    let of_tor = |line: &&String| line.starts_with("listen_onion") || line.starts_with("tor_");
+    assert_eq!(lines.iter().find(of_tor), None, "{lines:?}");
+    assert!(lines.contains(&format!("onion={proxy}")), "{lines:?}");
+    let warnings = [
+        format!(
+            "There is no onion service in this run, although -listenonion=1 asks for one: Tor's control port 127.0.0.1:{tor} does not answer (Connection refused (111)). The node asks Tor only when it starts, so once this is put right a new start is needed."
+        ),
+        format!(
+            "The proxy {proxy} does not take a user name and a password. The node always gives a proxy both, made up by itself, and cannot do without as Bitcoin Core can, so it connects to nobody through this one. Tor's SOCKS port takes them."
+        ),
+    ];
+    let log = launcher.log();
+    assert!(!gives_away(&log, &password), "{log}");
+    for warning in &warnings {
+        assert!(log.contains(&format!("[warning] {warning}\n")), "{log}");
+    }
+    let run = launcher.stop();
+    let expected: String = warnings
+        .iter()
+        .map(|warning| format!("Warning: {warning}\n"))
+        .collect();
+    assert_eq!((run.status, run.stderr), (Some(0), expected));
 }
 
 #[test]

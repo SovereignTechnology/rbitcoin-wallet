@@ -34,6 +34,7 @@
 //! configuration files, `settings.json` and the node hold: an init error is always Core's `Error: ` line
 //! and exit status 1.
 
+mod address_book;
 mod asmap;
 mod cookie;
 mod daemon;
@@ -63,6 +64,7 @@ mod options_gen;
 mod order;
 mod output;
 mod own_child;
+mod services;
 mod signals;
 mod signer;
 mod start;

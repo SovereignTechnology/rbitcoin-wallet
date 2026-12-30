@@ -244,7 +244,8 @@ pub fn write_private(path: &Path, content: &[u8]) -> io::Result<()> {
 
 /// Makes sure the node's data directory exists and is the launcher's alone (LA-063, LA-065): created
 /// with mode 0700 if it is missing, refused if it exists with any access for group or others. Nothing in
-/// it is touched. The error is the text of the init error.
+/// it is touched here; the one file of the node's that the launcher moves is its address book (LA-052). The
+/// error is the text of the init error.
 pub fn ensure_node_datadir(dir: &Path) -> Result<(), Vec<u8>> {
     let failed = |what: &str, error: &io::Error| {
         let reason = crate::files::sys_error_string(error);
@@ -296,7 +297,7 @@ pub fn socket_path_fits(path: &Path) -> bool {
 
 /// Eight hex digits no other process can guess: from the kernel, or from the clock where `/dev/urandom`
 /// cannot be read. They only keep another user from taking the directory's name first.
-fn nonce(attempt: u32) -> String {
+pub(crate) fn nonce(attempt: u32) -> String {
     let mut random = [0u8; 4];
     let read = File::open("/dev/urandom").and_then(|mut file| file.read_exact(&mut random));
     if read.is_err() {
@@ -471,6 +472,9 @@ mod tests {
     /// (`spec/07-launcher.md` section 3; the mappings themselves are step S6's).
     #[test]
     fn every_data_mapping_appears_under_its_node_key() {
+        // With a blank, and made up when the test runs.
+        let password = format!("{} {}", nonce(0), nonce(0));
+        let tor_password = format!("-torpassword={password}");
         let content = rendered(
             &[
                 b"-regtest",
@@ -480,9 +484,9 @@ mod tests {
                 b"-discover=0",
                 b"-dnsseed=0",
                 b"-proxyrandomize=0",
-                b"-seednode=a.example:8333",
-                b"-seednode=b.example",
-                b"-torpassword=correct horse",
+                b"-seednode=1.2.3.4:8333",
+                b"-seednode=1.2.3.5",
+                tor_password.as_bytes(),
                 b"-checkblocks=3",
                 b"-maxtipage=100",
                 b"-bytespersigop=50",
@@ -509,9 +513,9 @@ mod tests {
                 "listen=0.0.0.0:18444",
                 "listen=127.0.0.1:18445=onion",
                 "proxy_randomize=0",
-                "seed_node=a.example:8333",
-                "seed_node=b.example",
-                "tor_control_password=correct horse",
+                "seed_node=1.2.3.4:8333",
+                "seed_node=1.2.3.5:18444",
+                &format!("tor_control_password={password}"),
                 "check_blocks=3",
                 "max_tip_age=100",
                 "bytes_per_sigop=50",
@@ -525,38 +529,42 @@ mod tests {
     fn a_value_the_node_would_not_read_back_is_refused_without_being_shown() {
         const START: &str = "Cannot write the configuration of rbitcoin-node 0.10.5: the value of ";
         let refused = |argv: &[&[u8]]| rendered(argv, ChainType::Regtest).unwrap_err();
+        // A password that is made up when the test runs, between `before` and `after`.
+        let word = nonce(0);
+        let given = |before: &[u8], after: &[u8]| {
+            [b"-torpassword=", before, word.as_bytes(), after].concat()
+        };
         // LA-061: CR, LF and NUL. A command line value can hold LF, one of a configuration file CR.
-        for value in [&b"a\nstartup_notify=x"[..], b"a\rb", b"a\0b"] {
-            let arg = [b"-seednode=", value].concat();
+        for after in [&b"\nstartup_notify=x"[..], b"\rb", b"\0b"] {
             assert_eq!(
-                refused(&[&arg]),
-                format!("{START}-seednode for the key seed_node holds a line break or a NUL byte")
+                refused(&[&given(b"", after)]),
+                format!(
+                    "{START}-torpassword for the key tor_control_password holds a line break or a NUL byte"
+                )
             );
         }
         assert_eq!(
-            refused(&[b"-seednode=\xff\xfe"]),
-            format!("{START}-seednode for the key seed_node is not valid UTF-8")
+            refused(&[&given(b"\xff\xfe", b"")]),
+            format!("{START}-torpassword for the key tor_control_password is not valid UTF-8")
         );
         // The node trims what it reads (rbitcoin:crates/rbitcoin-node/src/config.rs:1422).
-        for value in [&b" x"[..], b"x\t", b"\xc2\xa0x"] {
-            let arg = [b"-torpassword=", value].concat();
+        for (before, after) in [(&b" "[..], &b""[..]), (b"", b"\t"), (b"\xc2\xa0", b"")] {
             assert_eq!(
-                refused(&[&arg]),
+                refused(&[&given(before, after)]),
                 format!(
                     "{START}-torpassword for the key tor_control_password starts or ends with white space"
                 )
             );
         }
         // LA-027: the text never holds the value, and neither does the line's debug form.
-        let secret = b"-torpassword=hunter2hunter2\nx";
-        let text = refused(&[secret]);
-        assert!(!text.contains("hunter2"), "{text}");
+        let text = refused(&[&given(b"", b"\nx")]);
+        assert!(!text.contains(&word), "{text}");
         let lines = conf_lines(
             &endpoints(Path::new("/d")),
             ChainType::Regtest,
-            &findings(&[b"-torpassword=hunter2hunter2"], ChainType::Regtest),
+            &findings(&[&given(b"", b"")], ChainType::Regtest),
         );
-        assert!(!format!("{lines:?}").contains("hunter2"), "{lines:?}");
+        assert!(!format!("{lines:?}").contains(&word), "{lines:?}");
         // A data directory whose path cannot be a conf value.
         let lines = conf_lines(&endpoints(Path::new("/d/a\nb")), ChainType::Regtest, &[]);
         assert_eq!(

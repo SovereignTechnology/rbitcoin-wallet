@@ -270,9 +270,14 @@ mod tests {
     fn every_key_the_launcher_can_emit_is_in_the_table() {
         let table = NodeKeyTable::for_version("0.10.5").unwrap();
         let mut emitted: Vec<&str> = LAUNCHER_KEYS.to_vec();
-        // The keys that no row names as its own: the conformance build's, and the second one of two rows
-        // (`-maxconnections`, `-discover`).
-        emitted.extend(["blocks_only", "max_outbound", "discover_from_peers"]);
+        // The keys that no row names as its own: the conformance build's, the second one of two rows
+        // (`-maxconnections`, `-discover`), and what Tor's answer gives (LA-053).
+        emitted.extend([
+            "blocks_only",
+            "max_outbound",
+            "discover_from_peers",
+            "tor_control_cookie",
+        ]);
         for row in option_table() {
             if let Some(mapping) = row.mapping
                 && !mapping.node_key.is_empty()
@@ -313,7 +318,7 @@ mod tests {
             .iter()
             .filter_map(|row| row.mapping)
             .filter(|mapping| mapping.conversion == Conversion::Function);
-        assert_eq!(functions.count(), 35);
+        assert_eq!(functions.count(), 37);
     }
 
     #[test]
