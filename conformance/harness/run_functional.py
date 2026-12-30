@@ -52,8 +52,9 @@ BINARIES = {
     "bitcoin-wallet": "BITCOINWALLET",
 }
 BEGIN, END = "=== RBW-SUMMARY-BEGIN ===", "=== RBW-SUMMARY-END ==="
-# How often a script is run at most when a gap of the node fails it by chance.
-RUNS_MAX = 5
+# How often a script is run at most when a gap of the node fails it by chance: U54 failed 8 runs of 12 on a slow machine,
+# and ten in a row are then one in fifty.
+RUNS_MAX = 10
 
 
 def sha256_file(path):

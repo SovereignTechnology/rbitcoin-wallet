@@ -466,7 +466,7 @@ class GapsByChance(unittest.TestCase):
             (["pass"], 0, ("pass", "ok", 1)),
             (["gap", "pass"], 0, ("pass", "ok", 2)),
             (["gap in its own", "gap", "pass"], 0, ("pass", "ok", 3)),
-            (["gap"] * 5, 1, ("fail", "REGRESSION", 5)),
+            (["gap"] * 10, 1, ("fail", "REGRESSION", 10)),
             (["other"], 1, ("fail", "REGRESSION", 1)),
             (["gap", "other"], 1, ("fail", "REGRESSION", 2)),
         ):

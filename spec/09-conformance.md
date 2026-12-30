@@ -118,7 +118,7 @@ cookie authentication, and connects test peers over P2P. Our launcher is that `b
   test fails. A gap of the node can fail a script in some runs and not in others. Such a `run` row names the gap
   (`by_chance`, a number of `11` §2), and `BY_CHANCE` in `conformance/tools/inventory.py` has the words that the node
   writes to its log when it was the gap. After a failed run whose node logs have those words the runner runs the
-  script again, up to five times in all, and the summary says how many runs it took. A failure without them is a
+  script again, up to ten times in all, and the summary says how many runs it took. A failure without them is a
   regression at once.
 - **CF-023** **Conformance mode is enumerated.** Everything the launcher and front do differently for tests
   (`07-launcher.md`, conformance mode) is listed in one table in this repository, each row with the test that
