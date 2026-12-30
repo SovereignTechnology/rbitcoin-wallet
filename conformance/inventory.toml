@@ -2083,11 +2083,8 @@ upstream = "no-wallet"
 trees = ["v32_1", "nodepin"]
 same = false
 status = "skip"
-reason = "not-yet"
-gate = "M1"
-nodepin_needs = "calls `fundrawtransaction` with the named parameter `lock_unspents`, which 32.1 does not know"
-needs = "its last section restarts every node with `-reindex`: the launcher must accept it and the wallet must rescan (07, option table)"
-note = "blocked for now by a node gap: node0 mines its own sends and the coinbase of the node's `generate` leaves out their fees (spec/11 U12, lab of 2026-12-06)"
+reason = "node-dialect"
+note = "node-dialect: the script sends an output of 0 to a node with `-dustrelayfee=0` (core:test/functional/wallet_basic.py:347-363), which the node keeps out of its mempool on purpose (spec/11 U55). Before that it counts on the fees of node0's payments in node0's coinbase, which the node's `generate` leaves out (spec/11 U12). Every other step passes: `conformance/oracles/basic_cases.py` is this script with these two changed, and part of the M1 gate. The node-pin copy also calls `fundrawtransaction` with the named parameter `lock_unspents`, which 32.1 does not know"
 
 [[test]]
 name = "wallet_blank.py"
