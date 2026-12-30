@@ -18,6 +18,9 @@ rbw-coreutil.workspace = true
 rbw-http.workspace = true
 rbw-ipc.workspace = true
 rbw-json.workspace = true
+# close_range(2), which rustix does not have: what the launcher was started with goes to none of its children (spec/06
+# SE-012).
+rbw-sandbox.workspace = true
 rbw-signerlink.workspace = true
 rbw-walletdir.workspace = true
 # `rand`: the getrandom(2) system call for the cookie's password and the salt, as Core's GetOSRand reads it. `event`:

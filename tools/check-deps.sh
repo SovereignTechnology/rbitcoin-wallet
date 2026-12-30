@@ -4,8 +4,10 @@
 # line there fails the gate. With no allow-list files (no binaries yet) this checks nothing. A library that has an
 # allow-list is checked the same way: `rbw-keys`, `rbw-descriptor`, `rbw-spkm` and `rbw-walletdb`, so that what handles
 # private keys grows only by review, and `rbw-walletdir`, which must stay free of SQLite.
+#
+#   tools/check-deps.sh [gui]    the daemon's workspace, or the GUI's
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../${1:-}"
 
 status=0
 shopt -s nullglob

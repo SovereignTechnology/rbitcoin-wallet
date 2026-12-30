@@ -272,15 +272,20 @@ impl Wallet {
                         .to_owned(),
                 ));
             }
-            let written = st.batch()?.write_master_key(id, &master_key).is_ok();
-            st.master_keys.borrow_mut().insert(id, master_key);
+            // Core does not look whether it was written, and says that the passphrase was changed. The next load would
+            // want the old one.
+            let written = st.write_master_key(id, &master_key);
             if was_locked {
                 st.lock_keys();
             }
-            // Core does not look whether it was written. The old copies stay then.
-            if written {
-                st.delete_copies();
+            if !written {
+                return Err(WalletError::Database(
+                    "The passphrase was not changed: the new one could not be written to the wallet file"
+                        .to_owned(),
+                ));
             }
+            st.master_keys.borrow_mut().insert(id, master_key);
+            st.delete_copies();
             return Ok(true);
         }
         Ok(false)

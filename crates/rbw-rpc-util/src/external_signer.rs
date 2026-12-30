@@ -86,6 +86,8 @@ pub enum SignFailure {
     NotDecoded,
     /// It is one of another transaction.
     OtherTransaction,
+    /// The lock times that the inputs require do not go together: there is nothing to sign.
+    NoTransaction,
 }
 
 impl fmt::Display for SignFailure {
@@ -96,6 +98,7 @@ impl fmt::Display for SignFailure {
             Self::Unexpected => "Unexpected result from signer",
             Self::NotDecoded => "TX decode failed",
             Self::OtherTransaction => "Signer returned another transaction",
+            Self::NoTransaction => "The lock times of the inputs do not go together",
         })
     }
 }
@@ -219,12 +222,19 @@ impl<'a> ExternalSigner<'a> {
     /// `SignTransaction` (`core:src/external_signer.cpp:80-127`): the PSBT the signer made of this one. It is of the same
     /// transaction (`spec/06` SE-033), unless `any_transaction` says that this does not matter, which only the conformance
     /// build does. Nothing in it is verified.
+    ///
+    /// The signer is given version 0, whatever the version here, and what comes back gets the version it had (`spec/03a`
+    /// WK-809). Every signer knows it: Core sends version 2 only since release 32. HWI 3.2.0 reads that one too, but makes
+    /// the transaction's version 1 and its lock time 0 of it, and has the device sign that.
     pub fn sign_transaction(
         &self,
         psbt: &PartiallySignedTransaction,
         any_transaction: bool,
     ) -> Result<Result<PartiallySignedTransaction, SignFailure>, SignerError> {
-        let bytes = psbt
+        let Some(sent) = psbt.to_version_0() else {
+            return Ok(Err(SignFailure::NoTransaction));
+        };
+        let bytes = sent
             .to_bytes()
             .map_err(|error| SignerError::Exception(format!("{error}: iostream error").into()))?;
         let fingerprint = try_parse_hex(self.fingerprint.as_str()).unwrap_or_default();
@@ -249,10 +259,12 @@ impl<'a> ExternalSigner<'a> {
         if !text.is_str() {
             return Ok(Err(SignFailure::Unexpected));
         }
-        let Some(signed) = text.val_str().and_then(|text| decode_psbt(text).ok()) else {
+        let Some(mut signed) = text.val_str().and_then(|text| decode_psbt(text).ok()) else {
             return Ok(Err(SignFailure::NotDecoded));
         };
-        if !any_transaction && !same_transaction(psbt, &signed) {
+        if same_transaction(psbt, &signed) {
+            signed.take_version_of(psbt);
+        } else if !any_transaction {
             return Ok(Err(SignFailure::OtherTransaction));
         }
         Ok(Ok(signed))
@@ -270,7 +282,7 @@ mod tests {
     use std::sync::Mutex;
 
     use rbw_keys::{OutPoint, Transaction, TxIn, TxOut, Txid};
-    use rbw_psbt::PsbtVersion;
+    use rbw_psbt::{PsbtVersion, TxModifiable};
 
     use super::*;
 
@@ -523,6 +535,60 @@ mod tests {
                     psbt: psbt(1).to_bytes().unwrap(),
                 }]
         );
+    }
+
+    /// WK-809: whatever the version here, the signer sees version 0, and nothing of the other one is lost.
+    #[test]
+    fn a_signer_is_given_version_0() {
+        let mut own = PartiallySignedTransaction::new(
+            &Transaction {
+                version: 3,
+                ..psbt(1).unsigned_tx().unwrap()
+            },
+            PsbtVersion::V2,
+        );
+        own.inputs[0].hd_keypaths = psbt(1).inputs[0].hd_keypaths.clone();
+        own.tx_modifiable = Some(TxModifiable(3));
+        own.fallback_locktime = Some(7);
+        own.inputs[0].sequence = None;
+        own.inputs[0].height_locktime = Some(150);
+
+        let mut signed = own.to_version_0().unwrap();
+        signed.inputs[0].final_script_witness = vec![vec![1]];
+        let mut wanted = own.clone();
+        wanted.inputs[0].final_script_witness = vec![vec![1]];
+        let wanted = wanted.to_base64().unwrap();
+        // A signer that answers in version 2 is as good.
+        for answer in [signed.to_base64().unwrap(), wanted.clone()] {
+            let link = writes(format!(r#"{{"psbt":"{answer}"}}"#));
+            let found = signer(&link).sign_transaction(&own, false).unwrap();
+            assert!(found.unwrap().to_base64().unwrap() == wanted);
+            let asked = link.asked.into_inner().unwrap();
+            let [Request::SignTransaction { psbt, .. }] = asked.as_slice() else {
+                panic!("it was asked for something else");
+            };
+            let sent = rbw_psbt::decode_raw_psbt(psbt).unwrap();
+            assert_eq!(sent.version(), PsbtVersion::V0);
+            let transaction = sent.unsigned_tx().unwrap();
+            assert_eq!((transaction.version, transaction.lock_time), (3, 150));
+            assert!(own.unsigned_tx() == Some(transaction));
+        }
+
+        // What HWI 3.2.0 makes of version 2.
+        let mut other = own.clone();
+        (other.tx_version, other.fallback_locktime) = (1, Some(0));
+        let link = writes(format!(r#"{{"psbt":"{}"}}"#, other.to_base64().unwrap()));
+        let found = signer(&link).sign_transaction(&own, false).unwrap();
+        assert!(found == Err(SignFailure::OtherTransaction));
+
+        // Of two inputs one wants a height and the other a time: nothing is asked.
+        let mut second = own.inputs[0].clone();
+        (second.height_locktime, second.time_locktime) = (None, Some(1_700_000_000));
+        own.inputs.push(second);
+        let link = writes("{}");
+        let found = signer(&link).sign_transaction(&own, true).unwrap();
+        assert!(found == Err(SignFailure::NoTransaction));
+        assert!(link.asked.lock().unwrap().is_empty());
     }
 
     /// SE-033.
