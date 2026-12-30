@@ -122,6 +122,13 @@ WANTED = {
         "SIGTERM": 0, "SIGINT": 0, "SIGHUP": 0, "SIGUSR1": 0, "SIGUSR2": 0,
         "once its health listener is there, 0 or by the signal": True},
     "node-noseeds-peersfile": {"alone": [], "with a peer": ["203.0.113.1:38333"]},
+    # What the edge asks of it at every start with -addnode or -mocktime (LA-057).
+    "node-named-peer": {
+        "nothing": "addnode: -8", "blanks": "addnode: -8", "a name that nobody has": None, "a peer": None,
+        "the same again": None, "its peers": [["manual", False]], "its blocks": True, "taken away": None,
+        "its peers then": [], "stopped": 0, "it knows after a new start": [], "named again, the new blocks": True},
+    "node-mock-time": {
+        "the key": {"a block": True, "a transaction": False}, "the call": {"a block": True, "a transaction": True}},
     "node-stop-during-catchup": {
         "it was catching up": True, "status": 0, "within a minute": True, "errors": [], "stopped before the tip": True,
         "reaches the tip": True},
@@ -530,6 +537,65 @@ class NodeTest(WalletFilesTest):
             node.stop()
         return out
 
+    def named_peer(self):
+        """`addnode` as soon as it answers: what it takes, and whether a node that knows nobody else gets its blocks
+        from such a peer."""
+        core, here = self.nodes[1], f"127.0.0.1:{p2p_port(1)}"
+
+        def more_blocks():
+            self.generatetoaddress(core, 20, ADDRESS_BCRT1_P2WSH_OP_TRUE, sync_fun=self.no_op)
+
+        def start():
+            node = self.alone("named", "rpc=1", "listen=0")
+            assert node.serves(), node.errors()
+            return node
+
+        def asked(node, *params):
+            try:
+                return node.rpc("addnode", *params)
+            except RuntimeError as error:
+                return str(error)
+
+        def peers(node):
+            # Its redial comes every two seconds.
+            time.sleep(6)
+            return [[peer["connection_type"], peer["inbound"]] for peer in node.rpc("getpeerinfo")]
+
+        more_blocks()
+        node = start()
+        out = {"nothing": asked(node, "", "add"), "blanks": asked(node, "  ", "add"),
+               "a name that nobody has": asked(node, "nobody.invalid", "add"), "a peer": asked(node, here, "add"),
+               "the same again": asked(node, here, "add")}
+        node.until(lambda: node.height() == core.getblockcount())
+        out |= {"its blocks": node.rpc("getbestblockhash") == core.getbestblockhash(), "its peers": peers(node),
+                "taken away": asked(node, here, "remove"), "its peers then": peers(node), "stopped": node.stop()}
+        node = start()
+        out["it knows after a new start"] = peers(node)
+        more_blocks()
+        asked(node, here, "add")
+        out["named again, the new blocks"] = bool(node.until(lambda: node.height() == core.getblockcount()))
+        node.stop()
+        return out
+
+    def mock_time(self):
+        """What its key `mock_time` sets and what `setmocktime` sets: the time of a block that it makes, and the time at
+        which a transaction came into its pool."""
+        at = 2_000_000_000
+        node = self.alone("clock", "rpc=1", "listen=0", f"mock_time={at}")
+        assert node.serves(), node.errors()
+        pool, out = Pool(node.rpc, 2), {}
+        for name in ("the key", "the call"):
+            if name == "the call":
+                node.rpc("setmocktime", at)
+            txid = node.rpc("sendrawtransaction", pool.one()[0].serialize().hex())
+            entered = node.rpc("getmempoolentry", txid)["time"]
+            block = node.rpc("generatetoaddress", 1, ADDRESS_BCRT1_P2WSH_OP_TRUE)[0]
+            # Each block is a little later than the ones before it, whatever the clock says.
+            out[name] = {"a block": abs(node.rpc("getblockheader", block)["time"] - at) < 1000,
+                         "a transaction": entered == at}
+        node.stop()
+        return out
+
     def catch_up(self):
         """SIGTERM while it takes blocks from a peer, and the start after that."""
         core = self.nodes[1]
@@ -613,6 +679,8 @@ class NodeTest(WalletFilesTest):
         self.question("node-rpc-late-bind", self.rpc_late)
         self.question("node-sigterm-exit-code", self.stops)
         self.question("node-noseeds-peersfile", self.no_seeds)
+        self.question("node-named-peer", self.named_peer)
+        self.question("node-mock-time", self.mock_time)
         self.question("node-stop-during-catchup", self.catch_up)
         self.question("node-txospender-confirmed", self.confirmed_spend)
         self.question("node-peerblockfilters", self.peer_filters)

@@ -10,7 +10,8 @@
 //! hands them to the edge (`listeners.rs`). [`EdgeSetup::with_node`] adds the one thing the options do
 //! not say, where the node is; [`edge_config`] is the two together. They are apart because the
 //! launcher checks the options and binds before it starts the node, as Core does both before it loads
-//! anything, and knows the node's place only once the node is up.
+//! anything, and knows the node's place only once the node is up. [`EdgeSetup::with_start_calls`] adds what the
+//! options of the node leave to the edge.
 //!
 //! What follows which part of Core:
 //!
@@ -42,6 +43,7 @@ use rbw_ipc::{
 };
 
 use crate::cookie::{CookieFile, interpret_perm_string};
+use crate::disposition::{Finding, StartCall, Verdict};
 use crate::files::sys_error_string;
 use crate::listeners::{Binder, bind_endpoints};
 use crate::log::{Categories, Level, LogConfig};
@@ -165,6 +167,23 @@ impl EdgeSetup {
             path: link.rpc_socket.clone(),
         };
         self.config.node_health = Some(link.health);
+        self
+    }
+
+    /// The setup with what `findings` have for the edge to ask of the node when that starts to serve (LA-057).
+    #[must_use]
+    pub fn with_start_calls(mut self, findings: &[Finding]) -> Self {
+        for finding in findings {
+            match &finding.verdict {
+                Verdict::StartCall(StartCall::SetMockTime(seconds)) => {
+                    self.config.mock_time = Some(*seconds);
+                }
+                Verdict::StartCall(StartCall::AddNode(node)) => {
+                    self.config.add_nodes.push(node.clone());
+                }
+                _ => {}
+            }
+        }
         self
     }
 }
@@ -517,6 +536,8 @@ pub fn rpc_options(
             // made absolute, whether or not the file is written.
             log_path: LogConfig::from_args(args)?.file_path,
             log_ips: args.get_bool_arg_or("-logips", false)?,
+            mock_time: None,
+            add_nodes: Vec::new(),
         },
         cookie_file: None,
         bind_log: Vec::new(),

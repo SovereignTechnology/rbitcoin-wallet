@@ -26,8 +26,8 @@ use std::time::{Duration, Instant};
 
 use rbw_http::{ReplyParser, ReplyProgress};
 use rbw_testkit::{
-    NodeScript, PINNED_NODE_VERSION, STARTED_FILE_NAME, STOP_FILE_NAME, STOPPED_FILE_NAME, TempDir,
-    fake_node_binary, install_fake_node,
+    Answer, NodeScript, PINNED_NODE_VERSION, STARTED_FILE_NAME, STOP_FILE_NAME, STOPPED_FILE_NAME,
+    TempDir, fake_node_binary, install_fake_node,
 };
 use rustix::process::{Pid, Signal, getpgid, kill_process, kill_process_group};
 
@@ -1841,6 +1841,11 @@ fn every_mapping_reaches_the_node_under_a_key_it_knows() {
     fs::write(net.join("ip_asn.dat"), [0, 0, 0]).unwrap();
     let blocks = sandbox.tmp.join("blocks");
     fs::create_dir(&blocks).unwrap();
+    // The node is given the time of -mocktime when it starts to serve, which may be before the test ends (LA-057).
+    NodeScript::default()
+        .on("setmocktime", Answer::result("null"))
+        .write_to(&sandbox.node_dir())
+        .unwrap();
     let (p2p, tor, white, peer) = (free_port(), free_port(), free_port(), free_port());
     // A Tor that asks for no sign-in, which the launcher asks before it starts the node (LA-053).
     let (control, asked) = answering(
@@ -2164,12 +2169,12 @@ fn the_privacy_and_network_options_are_mapped_or_refused_never_ignored() {
             "-proxy=127.0.0.1:9050 is not supported with rbitcoin-node: with -cjdnsreachable=1 the node connects to CJDNS addresses directly and not through a proxy; -proxy=0=cjdns after it says the same to Bitcoin Core",
         ),
         (
-            &["-addnode=1.2.3.4"],
-            "-addnode=1.2.3.4 is not supported with rbitcoin-node: the node has no additive peer list; its connect list is exclusive",
+            &["-addnode=1.2.3.4:0"],
+            "-addnode=1.2.3.4:0 is not supported with rbitcoin-node: the node needs a port other than 0",
         ),
         (
             &["-dns=0"],
-            "-dns=0 is not supported with rbitcoin-node: the node looks up the host names that -connect and the addnode RPC give it, and has no switch for that",
+            "-dns=0 is not supported with rbitcoin-node: the node looks up the host names that -connect, -addnode and the addnode RPC give it, and has no switch for that",
         ),
         (
             &["-i2psam=sam.example:7656"],

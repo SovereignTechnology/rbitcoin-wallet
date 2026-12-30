@@ -463,8 +463,9 @@ resend tick, core:src/wallet/load.cpp:173, and relock timers), then run a full b
 `MockForward`, queue drain and chain-client forward (core:src/rpc/node.cpp:119-122). Verified by:
 `test/functional/wallet_resendwallettransactions.py`.
 
-**CC-704** MUST. In managed mode on regtest the launcher passes Core's `-mocktime` to the node as `--mock-time`
-(rbitcoin:docs/operator/operations.md:144) and to walletd. In sidecar mode rbw cannot read a node mock time (no
+**CC-704** MUST. In managed mode on regtest the launcher passes Core's `-mocktime` to the node as `mock_time`
+(rbitcoin:docs/operator/operations.md:144), has the edge set the node's other clocks with `setmocktime` before any
+wallet is opened (`07` LA-057), and passes it to walletd. In sidecar mode rbw cannot read a node mock time (no
 rbitcoin RPC reporting the node clock was found) and refuses to start on regtest unless given the same value or told
 the node uses the wall clock. Verified by: `differential`.
 

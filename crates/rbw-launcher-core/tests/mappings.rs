@@ -2,16 +2,16 @@
 //! `spec/07-launcher.md` sections 2.1 and 3.2 to 3.6, LA-026, LA-041 to LA-043).
 //!
 //! One table per group of options. A case is a command line, the option whose verdicts are looked at, and
-//! what they are: `key=value` for a line of the node's conf file, `Error: ` and Core's own text for a
-//! value Core rejects, `Refused: ` and the reason for what the node cannot do, `Warning: ` for a warning
-//! of Core's, `[warning] ` for one of ours and `[note] ` for a line of ours that warns of nothing. The chain is main
-//! unless the command line says otherwise.
+//! what they are: `key=value` for a line of the node's conf file, a method and its parameters for a call to the
+//! node when it starts to serve, `Error: ` and Core's own text for a value Core rejects, `Refused: ` and the reason
+//! for what the node cannot do, `Warning: ` for a warning of Core's, `[warning] ` for one of ours and `[note] ` for a
+//! line of ours that warns of nothing. The chain is main unless the command line says otherwise.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use rbw_args::{ArgsManager, ChainType};
 use rbw_launcher_core::{
-    Finding, Verdict, evaluate, evaluate_with, init_parameter_interaction, option_table,
+    Finding, StartCall, Verdict, evaluate, evaluate_with, init_parameter_interaction, option_table,
     register_options,
 };
 
@@ -47,6 +47,8 @@ fn show(finding: &Finding) -> Option<String> {
         Verdict::CoreWarning(_, warning) => format!("Warning: {}", text(warning)),
         Verdict::Warning(warning) => format!("[warning] {}", text(warning)),
         Verdict::Note(note) => format!("[note] {}", text(note)),
+        Verdict::StartCall(StartCall::SetMockTime(seconds)) => format!("setmocktime {seconds}"),
+        Verdict::StartCall(StartCall::AddNode(peer)) => format!("addnode {peer} add"),
         Verdict::Emulated(_) => return None,
     })
 }
@@ -1168,13 +1170,94 @@ fn a_peer_is_given_to_the_node_with_its_port() {
         ("node.onion", "it is not a complete onion or I2P address"),
         ("node.B32.I2P", "it is not a complete onion or I2P address"),
     ] {
-        for option in ["-connect", "-seednode"] {
+        for option in ["-connect", "-seednode", "-addnode"] {
+            if option == "-addnode" && value.is_empty() {
+                continue;
+            }
             let given = format!("{option}={value}");
             assert_eq!(
                 of(&[&given, TOR, SAM], option),
                 [format!("Refused: {given}: {reason}")]
             );
         }
+    }
+}
+
+/// spec/07 section 3.3, LA-057: the node has no conf key for such a peer, so it is named to the node when that starts
+/// to serve, with the text of the option: `addnode <peer> remove` has to give the same again
+/// (`core:src/net.cpp:3862-3872`).
+#[test]
+fn a_peer_to_add_is_named_to_the_node_as_it_was_given() {
+    let (onion, i2p) = (format!("-addnode={ONION}"), format!("-addnode={I2P}:0"));
+    for given in [
+        "1.2.3.4",
+        "1.2.3.4:9000",
+        "2600::1",
+        "[2600::1]",
+        "[2600::1]:9000",
+        "node.example",
+        "node.example:9000",
+        // Neither program asks for -cjdnsreachable here.
+        "fc00::1",
+    ] {
+        let option = format!("-addnode={given}");
+        for more in [
+            &[][..],
+            &["-regtest"],
+            &["-connect=1.2.3.5"],
+            &["-onlynet=ipv6"],
+            &["-onlynet=ipv4"],
+            &[PROXY],
+        ] {
+            let argv = [&[option.as_str()], more].concat();
+            assert_eq!(
+                of(&argv, "-addnode"),
+                [format!("addnode {given} add")],
+                "{argv:?}"
+            );
+        }
+    }
+    // What the node would read otherwise than Core: brackets around what is no IPv6 address, and an IPv4 address that
+    // is written as one of IPv6.
+    for (given, named) in [
+        ("[1.2.3.4]", "1.2.3.4:8333"),
+        ("[1.2.3.4]:9000", "1.2.3.4:9000"),
+        ("::ffff:1.2.3.4", "1.2.3.4:8333"),
+        ("[::ffff:1.2.3.4]:9000", "1.2.3.4:9000"),
+        ("[node.example]", "node.example"),
+        ("[node.example]:9000", "node.example:9000"),
+    ] {
+        let option = format!("-addnode={given}");
+        assert_eq!(
+            of(&[&option], "-addnode"),
+            [format!("addnode {named} add")],
+            "{given}"
+        );
+    }
+    const EMPTY: &str = "[warning] Ignoring empty -addnode value";
+    check(
+        "-addnode",
+        &[
+            (&[], NONE),
+            (&["-addnode=1.2.3.4", "-noaddnode"], NONE),
+            (
+                &["-addnode=node.example", "-addnode=1.2.3.4"],
+                &["addnode node.example add", "addnode 1.2.3.4 add"],
+            ),
+            // core:src/init.cpp:2196-2204
+            (&["-addnode="], &[EMPTY]),
+            (
+                &["-addnode= ", "-addnode=1.2.3.4"],
+                &[EMPTY, "addnode 1.2.3.4 add"],
+            ),
+        ],
+    );
+    // A network that the node has no way to: it is named all the same, as Core keeps on trying it.
+    for (option, way, problem) in [(&onion, TOR, NO_TOR), (&i2p, SAM, NO_I2P)] {
+        let named = format!("{} add", option.replace("-addnode=", "addnode "));
+        let warned = [named, format!("[warning] {option}: {problem}")];
+        assert_eq!(of(&[option, way], "-addnode"), warned[..1]);
+        assert_eq!(of(&[option], "-addnode"), warned);
     }
 }
 
@@ -2448,13 +2531,34 @@ fn the_mempool_limits_the_clock_and_the_fees_are_checked_as_core_checks_them() {
             ),
         ],
     );
-    // spec/07 section 3.5; core:src/init.cpp:1161-1164.
+    // spec/07 section 3.5, LA-057; core:src/init.cpp:1161-1164.
     check(
         "-mocktime",
         &[
             (&[], NONE),
             (&["-mocktime=0"], NONE),
-            (&["-mocktime=1700000000"], &["mock_time=1700000000"]),
+            (&["-regtest", "-mocktime=0"], NONE),
+            (
+                &["-regtest", "-mocktime=1700000000"],
+                &["mock_time=1700000000", "setmocktime 1700000000"],
+            ),
+            (
+                &["-regtest", "-mocktime=9223372036"],
+                &["mock_time=9223372036", "setmocktime 9223372036"],
+            ),
+            (
+                &["-regtest", "-mocktime=9223372037"],
+                &[
+                    "Refused: -mocktime=9223372037: the clock of the node ends 9223372036 seconds after 1970, as Bitcoin Core's does",
+                ],
+            ),
+            (
+                &["-mocktime=1700000000"],
+                &[
+                    "mock_time=1700000000",
+                    "[warning] -mocktime=1700000000: the node's mempool and its peers keep the real time, because the node takes a time for them on regtest alone",
+                ],
+            ),
             (
                 &["-mocktime=-5"],
                 &[
@@ -2863,7 +2967,7 @@ fn no_text_of_a_mapping_holds_a_sensitive_value() {
                 Verdict::NodeConf(line) => {
                     assert_eq!(line.sensitive, finding.option.name == "-torpassword");
                 }
-                Verdict::Emulated(_) => {}
+                Verdict::StartCall(_) | Verdict::Emulated(_) => {}
             }
             assert!(!format!("{finding:?}").contains(CANARY), "{finding:?}");
         }

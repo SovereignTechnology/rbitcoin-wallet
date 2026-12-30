@@ -6,7 +6,7 @@ Every `probe:<name>` cited in `spec/`, and whether the probe run in `core-32.1/r
 our own programs a test of theirs, settles it.
 A requirement whose only verification is a probe marked *not run* is not yet verified.
 
-Cited: 145. Answered: 130. Partly: 8. Not run: 7.
+Cited: 147. Answered: 132. Partly: 8. Not run: 7.
 
 | Probe | Cited in | Status | Finding |
 |---|---|---|---|
@@ -102,6 +102,8 @@ Cited: 145. Answered: 130. Partly: 8. Not run: 7.
 | `node-link-credentials` | 01 | answered | Over the node's socket a forwarded call has no `Authorization`, and its body nothing of the client's cookie. Over TCP it has exactly one, the node's token. |
 | `node-link-drop` | 01 | answered | A call that only reads is sent again on a new connection. One that may change something is sent once and answered -1 `Node RPC connection lost; the call may have run`. |
 | `node-method-on-wallet-path` | 01 | answered | A node RPC sent to /wallet/<name> succeeds whether or not that wallet exists, and so does listwallets. Only a wallet RPC needs the wallet: -18 for an unknown one, -19 at / when several are loaded, -18 `No wallet is loaded...` when none is. |
+| `node-mock-time` | 07 | answered | The key `mock_time` sets the time of a block that the node makes, and not the time at which a transaction comes into its pool. `setmocktime` sets both. |
+| `node-named-peer` | 07 | answered | It takes an address and a name, the same one twice, and a name that nobody has. Nothing and blanks are -8. A node that knows nobody else gets its blocks from such a peer, which it lists as `manual`; `remove` ends the connection, and it does not come back. After a new start the node knows none of them. |
 | `node-network-marker` | 07 | answered | Exit status 1 and `Error: Wrong datadir for network? stored network regtest fabfb5da does not match started network signet 0a03cf40. Use a separate --datadir for each network.` |
 | `node-noseeds-peersfile` | 07 | answered | Nobody, on signet and watched for 90 seconds. A second node with a `connect` line is seen to call that address, so the watch sees a call. |
 | `node-peerblockfilters` | 07 | answered | A node with the index says NODE_COMPACT_FILTERS and answers `getcfilters`; without it, neither, and the peer stays connected. |

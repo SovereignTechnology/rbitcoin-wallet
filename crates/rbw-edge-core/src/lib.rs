@@ -33,8 +33,9 @@
 //!
 //! After its `hello` the edge writes to the channel: `listeners_bound` or `init_error` at start;
 //! `node_serving` each time the node starts to answer on the link for the launcher's chain
-//! (`spec/07-launcher.md` LA-067); and `stop_requested`, once, after the reply to the first `stop` call
-//! is written (LA-009). The credentials of `edge_config` are taken into `auth::Credentials` before the
+//! (`spec/07-launcher.md` LA-067), or `init_error` in the place of the first when the node does not take the
+//! time that the start gives it (LA-057); and `stop_requested`, once, after the reply to the first `stop`
+//! call is written (LA-009). The credentials of `edge_config` are taken into `auth::Credentials` before the
 //! server starts; the configuration is dropped right after and nothing else keeps them. The one file the
 //! edge ever reads is the node's token file, when the link is TCP ([`rbw_sandbox::token_rule`]); Landlock
 //! denies everything else on the filesystem
@@ -55,7 +56,8 @@
 //!   most 50 ms later. This port keeps that.
 //! * **The main thread** reads the control channel and runs the stop sequence.
 //! * **The probe** (`nodeprobe`) asks the node for its chain once a second while the node does not
-//!   serve, and sleeps while it does.
+//!   serve, and sleeps while it does. The first time that the node serves it makes the calls that belong to
+//!   the node's start (LA-057).
 //!
 //! Locks: per client `conn` (the receive side) and `send` (the send buffer and its flag); the pool's queue
 //! lock; and the server's `rejecting` (Core's dispatcher mutex), which the socket thread holds while it
@@ -150,7 +152,7 @@ pub use link::LinkLimits;
 pub use log::{Category, Log};
 pub use rbw_http::{RequestMethod, StatusCode};
 
-use crate::link::Link;
+use crate::link::{Link, StartCalls};
 use crate::listen::take_listener;
 use crate::log::{PROGRAM, own_error};
 use crate::pool::lock;
@@ -413,6 +415,7 @@ fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
         server = Some(started);
         addrs = bound;
     }
+    let start_calls = StartCalls::new(&config);
     drop(config);
 
     // Without wallets nothing is loaded before the edge serves (`spec/01-transport.md` TR-070), and its
@@ -429,7 +432,7 @@ fn serve(ctx: &Arc<Ctx>, build: &str) -> Result<(), String> {
     // `listeners_bound`.
     if outcome.is_ok() {
         outcome = link
-            .start_probe()
+            .start_probe(start_calls)
             .map_err(|e| fault("cannot start a thread", &e));
     }
     if outcome.is_ok() {

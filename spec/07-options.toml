@@ -8,7 +8,7 @@
 "conformance/data/core-32.1/options.json" = "71d1fb545d1be60175b80ce10ea0b9ea0f6d85ae9921eecdcb978212ede38178"
 "conformance/data/core-32.1/texts/bitcoind-help-debug.txt" = "1194b20a27d4aa3e583c4083ef7e88a51e736c5b267a11ca6401c908caabcb49"
 "conformance/data/core-32.1/texts/bitcoind-help.txt" = "b042e5d43423a45a76d15161fd6dbac7d0de2295a25c7fbb57784b2828f87269"
-"spec/07-options-overlay.toml" = "f534dd889cd2e132d1db67c2d495ffd5f9b3f80d9635e4b77a967e02eb361479"
+"spec/07-options-overlay.toml" = "bb60e15d230074565c3616cd26da99ad8f6b539c7fedfcf8a7705f1726228df1"
 
 [options."-help"]
 registration = "-help"
@@ -633,10 +633,14 @@ hidden = false
 core = "src/init.cpp:558"
 help = "Add a node to connect to and attempt to keep the connection open (see the addnode RPC help for more info). This option can be specified multiple times to add multiple nodes; connections are limited to 8 at a time and are counted separately from the -maxconnections limit."
 owner = "node"
-disposition = "refused"
+disposition = "mapped"
 requirement = "LA-042"
-reason = "the node has no additive peer list; its connect list is exclusive"
-note = "additive peers have no node key; --connect is exclusive (rbitcoin:crates/rbitcoin-node/src/run.rs:1884-1890, :3692-3695). Conformance: connect"
+mapping = "addnode"
+conversion = "fn"
+refused_when = "a value the node cannot use"
+function = "each is named to the node with its addnode RPC as soon as that answers (LA-057); an empty value is left out, as in Core"
+warning = "the node cannot connect to a peer of this network"
+note = "no node key: --connect is for the only peers (rbitcoin:crates/rbitcoin-node/src/run.rs:1884-1890). addnode <peer> add, with the text of the option (LA-057)"
 
 [options."-asmap"]
 registration = "-asmap=<file>"
@@ -747,7 +751,7 @@ owner = "node"
 disposition = "refused"
 requirement = "LA-042"
 default = true
-reason = "the node looks up the host names that -connect and the addnode RPC give it, and has no switch for that"
+reason = "the node looks up the host names that -connect, -addnode and the addnode RPC give it, and has no switch for that"
 note = "the node looks up the names of -connect and of addnode, unless it has a proxy"
 
 [options."-dnsseed"]
@@ -1597,8 +1601,9 @@ default = 0
 mapping = "mocktime"
 conversion = "fn"
 node_key = "mock_time"
-function = "Core refuses a negative value; the wallet clock too"
-note = "mock_time (rbitcoin:crates/rbitcoin-node/src/config.rs:2089); the wallet clock too"
+function = "on regtest also the clocks of the node's mempool and peers, with its setmocktime RPC (LA-057); a negative time and one after the node's last are refused; the wallet clock too"
+warning = "the node's mempool and its peers keep the real time on the other chains"
+note = "mock_time (rbitcoin:crates/rbitcoin-node/src/config.rs:2089), the clock of the chain; setmocktime for the rest (LA-057); the wallet clock too"
 
 [options."-maxsigcachesize"]
 registration = "-maxsigcachesize=<n>"

@@ -1095,7 +1095,10 @@ listener.
   again from any connect that is refused or finds no socket. While it holds, every forwarded call is answered
   `-28` at once and clients' calls ask the node nothing. It ends when the edge's probe gets an answer:
   `getblockchaininfo` on the link every `NODE_PROBE_INTERVAL`, whose `chain` must be the launcher's (`07`
-  LA-067); the launcher is then told (`node_serving`, `06` §3.1). A node of another chain is never served: the
+  LA-067); the launcher is then told (`node_serving`, `06` §3.1). The first time, the node is also given what the
+  options of the start leave to the edge (`07` LA-057), on calls that take no place of TR-101 either: the time of
+  `-mocktime` before the launcher is told, the peers of `-addnode` after it. A node of another chain is never
+  served: the
   probe goes on, and one warning is logged, `rbw-edge: the node on the link answers for chain <theirs>, not
   <ours>: not serving`.
   Verified by: `probe:node-down-28` *(edge)*; the edge's spawn tests (no node, a node that appears, goes and

@@ -97,6 +97,8 @@ fn config(whitelist: &[(&str, &[&str])], whitelist_default: bool) -> EdgeConfig 
         log: Vec::new(),
         log_path: PathBuf::from("/data/regtest/debug.log"),
         log_ips: false,
+        mock_time: None,
+        add_nodes: Vec::new(),
     }
 }
 

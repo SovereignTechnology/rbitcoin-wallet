@@ -449,9 +449,9 @@ impl Running {
         kill_process(Pid::from_child(&self.child), signal).unwrap();
     }
 
-    /// Waits for the launcher to end by itself, and checks that its children are gone.
+    /// Waits for the process that was started to end by itself, whatever it leaves behind.
     #[track_caller]
-    fn wait_exit(&mut self) -> Run {
+    fn wait_end(&mut self) -> Run {
         let deadline = Instant::now() + PATIENCE;
         let status = loop {
             self.note_pids();
@@ -463,17 +463,24 @@ impl Running {
             }
             std::thread::sleep(Duration::from_millis(5));
         };
+        Run {
+            status: status.code(),
+            stdout: read(&self.out),
+            stderr: read(&self.err),
+        }
+    }
+
+    /// Waits for the launcher to end by itself, and checks that its children are gone.
+    #[track_caller]
+    fn wait_exit(&mut self) -> Run {
+        let run = self.wait_end();
         // No thread and no child outlives the launcher's shutdown.
         assert!(
             !self.edge_alive() && !self.node_alive(),
             "a child outlived the launcher\n{}",
             self.report()
         );
-        Run {
-            status: status.code(),
-            stdout: read(&self.out),
-            stderr: read(&self.err),
-        }
+        run
     }
 
     /// SIGTERM, and the wait for the end.
@@ -1493,6 +1500,140 @@ fn startupnotify_runs_once_and_is_neither_waited_for_nor_killed() {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Under `-daemonwait` the process that the operator started ends when the start is over, with wallets and without
+/// (LA-003, decision D16), and leaves a server behind that serves until it is stopped.
+#[test]
+fn daemonwait_ends_when_the_start_is_over_with_wallets_and_without() {
+    for more in [&["-daemonwait"][..], &["-daemonwait", "-disablewallet"]] {
+        let sandbox = Sandbox::new("daemonwait");
+        let mut launcher = sandbox.start(more);
+        let foreground = launcher.wait_end();
+        assert_eq!(
+            (foreground.status, foreground.stdout, foreground.stderr),
+            (Some(0), format!("{CLIENT} starting\n"), String::new()),
+            "{more:?}\n{}",
+            launcher.report()
+        );
+        assert!(launcher.edge_alive(), "{more:?}\n{}", launcher.report());
+        let (user, password) = cookie(&sandbox.net());
+        let (status, body) = call(launcher.port, (&user, &password), "stop");
+        assert_eq!(status, 200, "{more:?}: {body}");
+        let deadline = Instant::now() + PATIENCE;
+        while !launcher.log().contains("Shutdown done\n") {
+            assert!(
+                Instant::now() < deadline,
+                "{more:?}: the server did not end\n{}",
+                launcher.report()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!launcher.edge_alive() && !launcher.node_alive());
+    }
+}
+
+/// With `-mocktime` on regtest the rest of the start waits until the node has that time (LA-057): a wallet that is
+/// opened gives the node its transactions, and they are to come in at that time. So neither a wallet is opened nor
+/// `-startupnotify` run before the node serves, which without the option is no matter
+/// ([`startupnotify_runs_once_and_is_neither_waited_for_nor_killed`]).
+#[test]
+fn the_node_has_the_time_of_the_start_before_a_wallet_is_opened() {
+    let sandbox = Sandbox::new("mocktime");
+    let mut launcher = sandbox.start(&[]);
+    launcher.wait_ready();
+    let answer = launcher.root_call("createwallet", r#"["w"]"#);
+    assert!(answer.contains(r#""name":"w""#), "{answer}");
+    launcher.stop().stopped_cleanly();
+
+    NodeScript {
+        rpc_delay: Duration::from_millis(1500),
+        ..NodeScript::default()
+    }
+    .on("setmocktime", Answer::result("null"))
+    .write_to(&sandbox.node_dir())
+    .unwrap();
+    for wallet in ["-wallet=w", "-disablewallet"] {
+        let mut launcher =
+            sandbox.start(&[wallet, "-mocktime=1700000000", "-startupnotify=exit 5"]);
+        let notified = "runCommand error: system(exit 5) returned 1280\n";
+        launcher.wait_for("the command's failure", |run| {
+            run.log().contains(notified).then_some(())
+        });
+        launcher.wait_ready();
+        let log = launcher.log();
+        let at = |text: &str| log.find(text);
+        let serving = at("The edge reports that the node serves\n");
+        assert!(serving.is_some() && serving < at(notified), "{log}");
+        let loading = at("init message: Loading wallet…\n");
+        assert_eq!(loading.is_some(), wallet == "-wallet=w", "{log}");
+        assert!(loading.is_none() || serving < loading, "{log}");
+        launcher.stop().stopped_cleanly();
+    }
+}
+
+/// A node that does not take the time of the start ends it with the node's reason (LA-057), as an init error of the
+/// launcher's own does: the node is stopped in order, and with `-daemonwait` the process that the operator started
+/// fails too.
+#[test]
+fn a_time_that_the_node_does_not_take_is_an_init_error() {
+    let sandbox = Sandbox::new("mocktime-refused");
+    NodeScript::default()
+        .on("setmocktime", Answer::error(-8, "Not that one"))
+        .write_to(&sandbox.node_dir())
+        .unwrap();
+    let error = "rbitcoin-node does not take the time of -mocktime=1700000000: Not that one\n";
+    let (run, log) = sandbox.run(&["-mocktime=1700000000", "-startupnotify=exit 5"]);
+    run.failed_with(&format!("Error: {error}"));
+    for never in ["the node serves", "runCommand", "Done loading"] {
+        assert!(!log.contains(never), "{never}: {log}");
+    }
+    assert_eq!(
+        read(&sandbox.node_dir().join(STOPPED_FILE_NAME)),
+        NODE_STOPPED
+    );
+
+    let mut launcher = sandbox.start(&["-mocktime=1700000000", "-daemonwait"]);
+    let foreground = launcher.wait_end();
+    assert_eq!(
+        (foreground.status, foreground.stdout, foreground.stderr),
+        (
+            Some(1),
+            format!("{CLIENT} starting\n"),
+            "Error during initialization - check debug.log for details\n".to_owned()
+        ),
+        "{}",
+        launcher.report()
+    );
+    let deadline = Instant::now() + PATIENCE;
+    while !launcher.log().contains("Shutdown done\n") {
+        assert!(Instant::now() < deadline, "{}", launcher.report());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let log = launcher.log();
+    assert!(log.contains(&format!("[error] {error}")), "{log}");
+}
+
+/// The peers of `-addnode` reach the node when it serves, in their order (LA-057). One that it does not take is a line
+/// of the log and nothing more.
+#[test]
+fn the_peers_to_add_reach_the_node_when_it_serves() {
+    let sandbox = Sandbox::new("addnode");
+    NodeScript::default()
+        .on("addnode", Answer::error(-8, "Not that one"))
+        .write_to(&sandbox.node_dir())
+        .unwrap();
+    let mut launcher = sandbox.start(&["-addnode=192.0.2.7", "-addnode=some.node:4"]);
+    launcher.wait_ready();
+    let line =
+        |peer: &str| format!("rbw-edge: the node did not take -addnode={peer}: Not that one\n");
+    launcher.wait_for("the second peer", |run| {
+        run.log().contains(&line("some.node:4")).then_some(())
+    });
+    let log = launcher.log();
+    assert!(log.find(&line("192.0.2.7")) < log.find(&line("some.node:4")));
+    assert_eq!(log.matches("did not take").count(), 2, "{log}");
+    launcher.stop().stopped_cleanly();
 }
 
 /// The regtest genesis block (`core:src/kernel/chainparams.cpp:631-633`) and a header on it, as `getblockheader`
