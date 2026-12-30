@@ -159,9 +159,17 @@ impl State {
             true
         };
         let inactive = TxState::Inactive { abandoned: false };
-        if !self.add_to_wallet(st, tx, inactive, Some(&mut update), false)? {
-            return Err(WalletError::Exception(
-                "CommitTransaction: Wallet db error, transaction commit failed".to_owned(),
+        let known = self.wallet_tx(&txid).is_some();
+        if let Err(error) = self.add_to_wallet(st, tx, inactive, Some(&mut update), None) {
+            if known || !matches!(error, WalletError::Fatal(_)) {
+                return Err(error);
+            }
+            // It is in memory and not in the file. Nothing sends it in the moment that is left to the process.
+            if let Some(wtx) = self.txs.get_mut(&txid) {
+                wtx.state = TxState::Inactive { abandoned: true };
+            }
+            return Err(WalletError::Fatal(
+                "The payment could not be written to the wallet file. It was not sent, and it will not be. The wallet is closed and has to be loaded again",
             ));
         }
 

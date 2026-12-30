@@ -147,7 +147,8 @@ for Core's previous releases as extra nodes (`test/get_previous_releases.py`, ha
 **State on 2026-12-01:** built and linted, not run: the BDB reader (`rbw-bdb`, `05` WF-180), the loading of the
 legacy records and the descriptors the migration makes (`rbw-spkm` `legacy`, WF-181, WF-182), and the harness's
 previous releases (`conformance/pins.toml`, `fetch.py --previous-releases`). Not built: the migration's writes,
-backup and rollback, the process side, the ported tests, a fuzz target. `docs/m1-plan.md` §9 has the rest.
+backup and rollback, the process side, the ported tests. `docs/m1-plan.md` §9 has the rest. The reader is fuzzed since
+2026-12-29 (target `bdb`, `09` §11).
 `wallet_migration` cannot pass on this node whatever is built: it prunes a node by hand with `pruneblockchain` (`09`
 CF-025).
 

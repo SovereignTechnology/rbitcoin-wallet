@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use rbw_ipc::{WalletPlace, WalletStatus};
 use rbw_keys::{AddressParams, Destination, Script, SecretBytes, key_io};
-use rbw_spkm::{LoadCheck, ScriptPubKeyMan, SpkmError, WalletStorage};
+use rbw_spkm::{FOREIGN_POSITIONS, LoadCheck, ScriptPubKeyMan, SpkmError, WalletStorage};
 use rbw_walletdb::HandedFile;
 use rbw_walletdb::dir::DatabaseOptions;
 use rbw_walletdb::error::{DatabaseError, DatabaseStatus, DbErrors, LoadMessage, Rail};
@@ -23,7 +23,7 @@ use rbw_walletdb::wallet_tx::BlockHash;
 
 use super::keys::output_type;
 use super::scan::{Access, RescanReserver, ScanStatus, scan_for_wallet_transactions};
-use super::{Environment, Options, State, Storage, Store, Wallet, WalletArgs};
+use super::{Environment, Locked, Options, State, Storage, Store, Wallet, WalletArgs};
 use crate::chain::{Chain, TIMESTAMP_WINDOW, TxBroadcast};
 use crate::error::WalletError;
 use crate::transaction::{WalletTx, update_stored_state};
@@ -407,11 +407,14 @@ impl Wallet {
         file: &FileOptions,
         warnings: &mut Vec<String>,
     ) -> Result<Arc<Self>, OpenError> {
-        let check = LoadCheck::new(env.params, env.args.keypool_size);
+        // WF-184. The load after it has no such limit: a wallet that we left like this is opened whatever it has.
+        let check =
+            LoadCheck::new(env.params, env.args.keypool_size).with_at_most(FOREIGN_POSITIONS);
         let options = load_options(&env);
         let audit = Audit {
             options: &options,
             check: &check,
+            refuse_keys: rbw_spkm::private_keys_refused(env.params).then_some(MAIN_KEYS_REFUSED),
         };
         let store = file.make_database(&env, true, Some(audit))?;
         drop(check);
@@ -655,7 +658,7 @@ impl Wallet {
     /// `BackupWallet` (`core:src/wallet/wallet.cpp:3372-3376`).
     pub fn backup(&self, destination: &Path) -> Result<bool, WalletError> {
         let guard = self.lock();
-        guard.state.write_best_block(&guard.storage)?;
+        guard.write_best_block_for_copy()?;
         Ok(guard.storage.database().backup(destination))
     }
 
@@ -668,7 +671,7 @@ impl Wallet {
         copies_dir: Option<&Path>,
     ) -> Result<bool, WalletError> {
         let guard = self.lock();
-        guard.state.write_best_block(&guard.storage)?;
+        guard.write_best_block_for_copy()?;
         Ok(copies_dir.is_some_and(|dir| {
             backup_scratch(dir)
                 .is_ok_and(|scratch| guard.storage.database().backup_into(file, &scratch))
@@ -691,6 +694,26 @@ impl Wallet {
             String::from_utf8_lossy(&wallet.name)
         ));
         Ok(wallet.into_locked().storage.close())
+    }
+}
+
+impl Locked {
+    /// The best block, for a copy of the file. When the node does not answer, the copy has the one that was written last, and
+    /// while blocks of an import are unread, the one before them. The blocks since then are read when the copy is loaded, and
+    /// the log says which one it is (`spec/04` CS-070).
+    fn write_best_block_for_copy(&self) -> Result<(), WalletError> {
+        let why = match self.state.write_best_block(&self.storage) {
+            Err(WalletError::Chain(_)) => "The node does not answer",
+            Ok(()) if self.state.unread.is_some() => "Old blocks of an import are not read yet",
+            other => return other,
+        };
+        let last = read_best_block(&self.storage)?
+            .and_then(|locator| locator.0.first().copied())
+            .map_or_else(|| "none".to_owned(), |hash| hash.to_string());
+        self.storage.wallet_log(format!(
+            "{why}: the last block that the backup knows is {last}"
+        ));
+        Ok(())
     }
 }
 
@@ -752,13 +775,10 @@ impl State {
             Ok(loaded) => loaded,
             Err(result) => return Ok(result),
         };
-        // `spec/06` SE-082: on the main chain a wallet that holds private keys is not opened, whoever made it. So far the file
-        // was only read; what follows may write to it.
-        if rbw_spkm::private_keys_refused(st.params)
-            && loaded.descriptors.values().any(|descriptor| {
-                !descriptor.keys.is_empty() || !descriptor.crypted_keys.is_empty()
-            })
-        {
+        // `spec/06` SE-082: on the main chain a wallet that holds private keys is not opened, whoever made it. The audit of
+        // its copy has refused it already, unless its records are the ones that we left. So far the file was only read; what
+        // follows may write to it.
+        if rbw_spkm::private_keys_refused(st.params) && loaded.have_private_keys() {
             return Err(WalletError::PrivateKeysRefused);
         }
         for tx in loaded.txs.values_mut() {

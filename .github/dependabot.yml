@@ -4,6 +4,10 @@
 #
 # Python has no root manifest (conformance tools use the stdlib only); the
 # pinned joinmarket lab requirements stay a frozen third-party snapshot.
+#
+# gui/ has no entry: its lockfile shares the root's pins through the crates that
+# both workspaces use, and Dependabot moves one lockfile at a time. Its versions
+# move by hand; `cargo deny` in the job "check.sh gui" tells when one has to.
 
 version: 2
 

@@ -27,6 +27,7 @@ use super::wallet::{check_name, opened};
 use super::{Fail, Outcome, Request, error};
 use crate::chain::{TIMESTAMP_WINDOW, TxBroadcast};
 use crate::error::WalletError;
+use crate::transaction::BlockTime;
 use crate::wallet::scan::{RescanReserver, rescan_from_time};
 use crate::wallet::{State, Storage};
 
@@ -53,11 +54,10 @@ pub(super) fn import_pruned_funds(request: &Request<'_>) -> Outcome {
     let mut guard = wallet.lock();
     let (st, state) = guard.split();
     let block = BlockHash(proof.hash());
-    let height = st
+    let found = st
         .chain
         .find_ancestor_by_hash(&state.last_block_hash(), &block)?
-        .ok_or_else(|| missing("Block not found in chain"))?
-        .height;
+        .ok_or_else(|| missing("Block not found in chain"))?;
     let txid = transaction.txid();
     let (position, _) = matches
         .iter()
@@ -73,10 +73,11 @@ pub(super) fn import_pruned_funds(request: &Request<'_>) -> Outcome {
     }
     let confirmed = TxState::Confirmed {
         block,
-        height,
+        height: found.height,
         position,
     };
-    let _ = state.add_to_wallet(st, &transaction, confirmed, None, false)?;
+    let time = Some(BlockTime::New(found.time));
+    state.add_to_wallet(st, &transaction, confirmed, None, time)?;
     Ok(Value::NULL)
 }
 
@@ -257,6 +258,21 @@ fn import(
         ));
     }
 
+    // Each path is stored as a descriptor of its own, and has to be one that the next load takes. Ours: Core stores what its
+    // load then refuses (`spec/03a` WK-311).
+    for (index, descriptor) in parsed.iter().enumerate() {
+        if WalletDescriptor::check_text(descriptor, st.params).is_err() {
+            return Err(error(
+                RpcErrorCode::InvalidAddressOrKey,
+                format!(
+                    "Path {} of {} of the descriptor is no valid descriptor of its own, for example because a key is there twice",
+                    index.saturating_add(1),
+                    parsed.len()
+                ),
+            ));
+        }
+    }
+
     let import = Import {
         text,
         active,
@@ -417,6 +433,7 @@ pub(super) fn import_descriptors(request: &Request<'_>) -> Outcome {
     let mut lowest;
     let mut rescan = false;
     let mut results = Vec::new();
+    let unread;
     {
         let mut guard = wallet.lock();
         let (st, state) = guard.split();
@@ -427,12 +444,35 @@ pub(super) fn import_descriptors(request: &Request<'_>) -> Outcome {
             .ok_or(WalletError::Internal("The last block is not known"))?;
         now = tip.mtp_time;
         lowest = tip.time;
+        // Before anything is stored, and for all of it: a process that ends before the old blocks are read leaves them to
+        // the next one (`spec/04` CS-012).
+        unread = state.unread();
+        let earliest = requests
+            .iter()
+            .map_while(|data| import_timestamp(data, now).ok())
+            .fold(lowest, |earliest, timestamp| earliest.min(timestamp.max(1)));
+        state.leave_unread(st, earliest)?;
         for data in requests {
-            let timestamp = import_timestamp(data, now)?.max(1);
-            let (result, success) = process_descriptor_import(st, state, data, timestamp)?;
+            let imported = import_timestamp(data, now).and_then(|timestamp| {
+                let timestamp = timestamp.max(1);
+                process_descriptor_import(st, state, data, timestamp)
+                    .map(|(result, success)| (result, success, timestamp))
+            });
+            let (result, success, timestamp) = match imported {
+                Ok(imported) => imported,
+                Err(failure) => {
+                    if !rescan {
+                        state.set_unread(st, unread);
+                    }
+                    return Err(failure);
+                }
+            };
             results.push((result, success));
             lowest = lowest.min(timestamp);
             rescan |= success;
+        }
+        if !rescan {
+            state.set_unread(st, unread.clone());
         }
         state.connect_script_pub_key_man_notifiers(st);
         state.refresh_all_txos(st);
@@ -441,6 +481,22 @@ pub(super) fn import_descriptors(request: &Request<'_>) -> Outcome {
     let mut response = Value::array();
     if rescan {
         let scanned = rescan_from_time(&wallet, lowest, &reserver)?;
+        let Some(scanned) = scanned else {
+            // Core answers here as if every block had been read.
+            let left = wallet.lock_and(|_, state| state.unread().is_some());
+            return Err(error(
+                RpcErrorCode::MiscError,
+                if left {
+                    "The descriptors were imported, but the wallet is closing before their old blocks were read. They are read when it is loaded again."
+                } else {
+                    "The descriptors were imported, but the wallet is closing before their old blocks were read. Use rescanblockchain when it is loaded again."
+                },
+            ));
+        };
+        if wallet.is_aborting_rescan() || scanned > lowest {
+            // The caller knows, and the file stands where Core's does.
+            wallet.lock_and(|st, state| state.set_unread(st, unread));
+        }
         wallet.resubmit_wallet_transactions(TxBroadcast::MempoolNoBroadcast, true)?;
         if wallet.is_aborting_rescan() {
             return Err(error(RpcErrorCode::MiscError, "Rescan aborted by user."));
@@ -556,7 +612,13 @@ pub(super) fn list_descriptors(request: &Request<'_>) -> Outcome {
 /// is Core's.
 pub(super) fn backup_wallet(request: &Request<'_>) -> Outcome {
     let wallet = request.wallet()?;
-    wallet.block_until_synced_to_current_chain()?;
+    match wallet.block_until_synced_to_current_chain() {
+        // A node that is away does not stand between a user and the copy of the keys (`spec/04` CS-070).
+        Err(WalletError::Chain(_)) => {
+            wallet.wallet_log("The node does not answer: the backup may be some blocks behind it");
+        }
+        other => other?,
+    }
     let destination = request.param(0).get_str_bytes()?;
     let destination = Path::new(OsStr::from_bytes(destination));
     // The launcher opened the destination for the process (`spec/06-security.md` SE-053). What it could not open is Core's
