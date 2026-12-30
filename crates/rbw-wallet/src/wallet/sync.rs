@@ -2,12 +2,12 @@
 
 use std::sync::atomic::Ordering;
 
-use rbw_keys::{Transaction, Txid};
+use rbw_keys::{Transaction, Txid, params};
 
 use super::{State, Storage, Wallet, Watched};
 use crate::chain::{BlockInfo, Host, OldBlocks, RemovalReason, TxBroadcast};
 use crate::error::WalletError;
-use crate::transaction::{SyncTxState, TxState};
+use crate::transaction::{BlockTime, SyncTxState, TxState};
 
 /// `GetDefaultNextResend` (`core:src/wallet/wallet.cpp:2120`): in 12 hours and up to 24 more.
 pub(super) fn default_next_resend(host: &dyn Host) -> i64 {
@@ -63,6 +63,37 @@ impl State {
             ));
         }
 
+        // The wallet stands at this block now, and nobody tells it again. So it is read to its end or the process ends
+        // (CS-029).
+        let updated = self
+            .take_block(st, block)
+            .map_err(|error| match error {
+                WalletError::Fatal(_) => error,
+                other => {
+                    st.wallet_log(format!(
+                        "Block {} at height {} could not be read to its end: {other:?}",
+                        block.hash, block.height
+                    ));
+                    WalletError::Fatal(
+                        "A block could not be read to its end. The wallet is closed and has to be loaded again",
+                    )
+                }
+            })?;
+        // The file may stand at an older block: the next process reads from there.
+        if (updated || block.height.checked_rem(144) == Some(0))
+            && let Err(error) = self.write_best_block(st)
+        {
+            st.wallet_log(format!(
+                "The best block could not be written down at height {}: {error:?}",
+                block.height
+            ));
+        }
+        Ok(())
+    }
+
+    /// The transactions of a new block: whether one of them is the wallet's.
+    fn take_block(&mut self, st: &Storage, block: &BlockInfo<'_>) -> Result<bool, WalletError> {
+        let time = Some(BlockTime::New(block.time));
         let mut updated = false;
         for (position, tx) in (0i32..).zip(block.transactions) {
             let txid = tx.txid();
@@ -71,13 +102,10 @@ impl State {
                 height: block.height,
                 position,
             };
-            updated |= self.sync_transaction(st, tx, &txid, confirmed, false)?;
+            updated |= self.sync_transaction(st, tx, &txid, confirmed, time)?;
             self.tx_removed_from_mempool(st, tx, &txid, false)?;
         }
-        if updated || block.height.checked_rem(144) == Some(0) {
-            self.write_best_block(st)?;
-        }
-        Ok(())
+        Ok(updated)
     }
 
     /// `blockDisconnected` (`core:src/wallet/wallet.cpp:1599-1644`). Core asserts that the block has a parent.
@@ -105,7 +133,7 @@ impl State {
             let inactive = SyncTxState::Inactive {
                 abandoned: position == 0,
             };
-            self.sync_transaction(st, &tx, &txid, inactive, false)?;
+            self.sync_transaction(st, &tx, &txid, inactive, None)?;
         }
         // Lift every conflict this block caused, found by the block hash stored with each conflicted
         // transaction (CS-023).
@@ -186,6 +214,11 @@ impl State {
     ) -> Result<(), WalletError> {
         // Even when it is forced.
         if !st.broadcasts() {
+            return Ok(());
+        }
+        // The node has no call that takes a transaction and keeps it to itself. So a load and an import give it nothing, but
+        // on regtest, where Core's tests look for it; `maybe_resend` does later (`spec/03b` WT-706).
+        if broadcast == TxBroadcast::MempoolNoBroadcast && *st.params != params::REGTEST {
             return Ok(());
         }
         let newest = st
