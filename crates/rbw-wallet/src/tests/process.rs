@@ -11,10 +11,11 @@ use rbw_keys::{Key, key_io, params};
 use rbw_walletdb::flags::WalletFlags;
 
 use super::{
-    Fixture, call_on, combo, done, js, json, key, len, new_address, refused, st, string, text,
+    Fixture, call_handed, call_on, combo, done, handed_file, js, json, key, len, new_address,
+    refused, st, string, text,
 };
 use crate::process::Process;
-use crate::wallet::{COMMIT_FAILS, REWRITES_LEFT};
+use crate::wallet::{COMMIT_FAILS, MASTER_KEY_FAILS, REWRITES_LEFT};
 
 #[test]
 fn create_unload_load() {
@@ -752,6 +753,64 @@ fn a_wallet_with_private_keys_is_not_loaded_on_main() {
     );
     process.stop();
     assert!(fs::read(&file).unwrap() == before);
+    // The copy that was looked at had the key too, and it is gone. So is one of a wallet that is refused twice.
+    let copies = main.dir.path().join("rbw-wallet-copies");
+    let left = || copies_in(&copies);
+    assert_eq!(left(), 0);
+    let process = main.process();
+    assert_eq!(refused(&process, "loadwallet", r#"["w"]"#), refusal);
+    process.stop();
+    assert_eq!(left(), 0);
+}
+
+/// The files in a directory and in those that it has.
+fn copies_in(dir: &std::path::Path) -> usize {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .map(|entry| entry.unwrap().path())
+        .map(|path| if path.is_dir() { copies_in(&path) } else { 1 })
+        .sum()
+}
+
+/// `walletpassphrasechange` when the new key cannot be written: it says so, the old passphrase stays the one that opens
+/// the wallet, now and after the next load, and the wallet is locked or not as it was.
+#[test]
+fn a_passphrase_that_cannot_be_written() {
+    let fixture = Fixture::new();
+    let process = fixture.wallet();
+    let old = passphrase();
+    let new = format!("another {old}");
+    let from_old_to_new = format!("[{old:?},{new:?}]");
+    let open_with = |passphrase: &str| format!("[{passphrase:?},10]");
+    done(&process, "encryptwallet", &format!("[{old:?}]"));
+    let change = |process: &Process| {
+        MASTER_KEY_FAILS.set(true);
+        assert_eq!(
+            refused(process, "walletpassphrasechange", &from_old_to_new),
+            "-1: The passphrase was not changed: the new one could not be written to the wallet file"
+        );
+        MASTER_KEY_FAILS.set(false);
+    };
+    let only_the_old_one = |process: &Process| {
+        assert!(refused(process, "walletpassphrase", &open_with(&new)).starts_with("-14:"));
+        done(process, "walletpassphrase", &open_with(&old));
+        done(process, "keypoolrefill", "[]");
+    };
+    change(&process);
+    assert!(refused(&process, "keypoolrefill", "[]").starts_with("-13:"));
+    only_the_old_one(&process);
+    // It is open now, and stays so.
+    change(&process);
+    done(&process, "keypoolrefill", "[]");
+    process.stop();
+    let process = fixture.process();
+    done(&process, "loadwallet", r#"["w"]"#);
+    only_the_old_one(&process);
+    done(&process, "walletpassphrasechange", &from_old_to_new);
+    done(&process, "walletpassphrase", &open_with(&new));
+    process.stop();
 }
 
 /// SE-001: what the log is given as public has none of what is secret.
@@ -843,4 +902,44 @@ fn what_is_not_there() {
         refused(&process, "getbalance", "[]"),
         "-4: The wallet has to be loaded again: what is in memory is not what is in its file"
     );
+}
+
+/// A node that does not answer does not keep a user from a backup. The copy has the best block that was written last
+/// (`spec/04` CS-070).
+#[test]
+fn a_backup_while_the_node_is_away() {
+    let fixture = Fixture::new();
+    let process = fixture.wallet();
+    let last = fixture.chain.tip().0;
+    let (_, script) = new_address(&process, "");
+    let path = |name: &str| fixture.dir.path().join(name);
+    let param = |name: &str| format!("[{:?}]", path(name).display().to_string());
+    fixture.chain.away.store(true, Ordering::Relaxed);
+    done(&process, "backupwallet", &param("own.dat"));
+    let handed = call_handed(
+        &process,
+        "backupwallet",
+        &param("handed.dat"),
+        handed_file(&path("handed.dat"), true),
+    );
+    fixture.chain.away.store(false, Ordering::Relaxed);
+    assert!(handed.is_ok());
+    let line = format!("the last block that the backup knows is {last}");
+    assert_eq!(fixture.lines.count(&line), 2);
+    process.stop();
+    drop(process);
+
+    fixture.chain.mine(&script, &[]);
+    fixture.mine(100);
+    for name in ["own", "handed"] {
+        let folder = path(name);
+        fs::create_dir(&folder).unwrap();
+        fs::copy(path(&format!("{name}.dat")), folder.join("wallet.dat")).unwrap();
+        let mut config = fixture.config();
+        config.file.place = rbw_ipc::WalletPlace::Folder(folder);
+        let process = fixture.process_with(config);
+        done(&process, "loadwallet", r#"["w"]"#);
+        assert_eq!(text(&process, "getbalance", "[]"), "50.00000000");
+        process.stop();
+    }
 }

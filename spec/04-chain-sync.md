@@ -113,13 +113,23 @@ Per loaded wallet:
 - **CS-012** A rescan that starts below the live cursor (an `importdescriptors` with an old timestamp,
   `rescanblockchain`) would leave that record ahead of what was scanned for the new descriptor: after a crash,
   Core, trusting the record, would never scan the import's history. Core itself has this gap (its import rescan
-  does not save progress, `core:src/wallet/wallet.cpp:1857-1877`). We close it: in the same batch that stores
-  the import, the record is lowered to the rescan's start block, it follows the rescan cursor while the rescan
-  runs, and it returns to the live cursor only when the rescan completes. A lower record costs a later opener a
-  longer scan and can never hide a transaction. After `abortrescan` the record returns to the live cursor, which
-  is the state Core leaves and the caller asked for. Verified by: `roundtrip` (kill `rbw-walletd` mid-rescan,
-  open the wallet in Core, compare with a clean Core rescan); `differential` of the record after a completed
-  rescan.
+  does not save progress, `core:src/wallet/wallet.cpp:1857-1877`). We close it for `importdescriptors`: before
+  the import is stored, the record is lowered to the block before the rescan's start block, it follows the
+  rescan cursor while the rescan runs (about once a minute, as the scan of a load does), and it returns to the
+  live cursor only when the rescan completes. A lower record costs a later opener a longer scan and can never
+  hide a transaction. After `abortrescan`, and when the call answers that the rescan failed, the record returns
+  to the live cursor, which is the state Core leaves and the caller knows of. `rescanblockchain` stores nothing
+  and says itself when it was cut short, so it does not lower the record.
+  As built (`rbw-wallet` `State::leave_unread`): while blocks of an import are unread, every write of the record
+  writes the lowered one, so that a new block does not raise it. That lasts beyond the call when the call failed
+  because the node went away. Then a later rescan without a stop height that begins at or below the first unread
+  block ends it, and so does the next load. With a node that has pruned, the record is not lowered: the start
+  block can be gone by the next load, which then refuses the wallet (`04a` section 4), and the call that is cut
+  short names `rescanblockchain` instead.
+  Verified by: `rbw-wallet` `an_import_that_the_end_of_the_process_cuts_short`,
+  `an_import_that_is_cut_short_with_a_node_that_prunes`, `an_import_that_the_node_cuts_short`,
+  `an_import_whose_end_the_caller_knows`; `roundtrip` (kill `rbw-walletd` mid-rescan, open the wallet in Core,
+  compare with a clean Core rescan); `differential` of the record after a completed rescan.
 - **CS-011** The recent chain and mempool view are rebuildable. They live outside `wallet.dat` and MUST be safe to
   delete.
 
@@ -279,6 +289,19 @@ With `--prune-seqsigwit` the node keeps full bodies for its last 288 blocks alon
 `pruneheight` and below (`rbitcoin:docs/rpc.md:168`; `rbitcoin:crates/rbitcoin-query/src/lib.rs:1624-1714`). The
 number is the last height that was dropped, where Core's is the first that is left (`04a` CC-105).
 
+- **CS-029** **What memory has, the file has, or the wallet's process ends.** This holds for the transactions that a
+  block, a payment or `abandontransaction` changes:
+  1. Between the first change and the last nothing is asked of the node. Whoever starts the change has what it needs,
+     which is the block with its height, its time and the greatest time among its ancestors.
+  2. A write that fails there, for example on a full disk, ends the process, and so does anything else that stops a
+     block half way. The file stands at that block's parent or at an older one, and the next `loadwallet` reads the
+     chain from there (`07` LA-206). The call that met the failure answers with the reason.
+  3. A payment that could not be written is not sent, by that process or by a later one.
+  This is stricter than Core, which does not look at the result of most of these writes
+  (`core:src/wallet/wallet.cpp:1133-1151`, `:1402-1444`). A node that does not answer is no such failure: once a block
+  is read the wallet takes it whole, and the record of the best block waits for the next one (CS-070).
+  Verified by: `rbw-wallet` `tests/unwritten.rs`.
+
 - **CS-030** If opening a wallet or a rescan needs a block that was dropped, the wallet MUST fail exactly as Core does
   on a pruned node: the same error text at load, the same RPC errors for `rescanblockchain` and `importdescriptors`
   with an old timestamp (`04a` startup-attach and rescan sections quote them). It MUST NOT substitute partial
@@ -343,8 +366,12 @@ the live cursor, so the wallet keeps following the tip and keeps answering `getw
      randomness, so that the node cannot know which of its filters will be checked. A skipped block is judged by
      the scripts its filter was asked about: a transaction paying one of them, or spending an output that pays
      one, fails the scan (`ScanStatus::Failure`, `last_failed_block` set) and the wallet says
-     so. A wallet that is never told this is one that silently lost a payment. The spot check catches a node
-     that lies systematically; a node that lies in at most the sample rate can still pass, which is why the log
+     so. A wallet that is never told this is one that silently lost a payment. A scan that saves its progress (that
+     of a load, and that of an import, CS-012) MUST NOT save it past a block that it could not read, and checks a
+     sample of the blocks skipped since the last time before it does. When a filter is found to lie, the record
+     goes back to where the scan found it: the next load reads those blocks again and fails again, instead of
+     beginning behind the hidden payment (`rbw-wallet` `progress_is_not_saved_past_a_lie`). The spot check catches
+     a node that lies systematically; a node that lies in at most the sample rate can still pass, which is why the log
      line says how many blocks were skipped, and why a paranoid run disables the filter index on the node and
      rescans without it. Until 2026-12-20 the sample was evenly spaced, so the node chose which blocks were
      checked, and a block was judged by the scripts of the scan's end: a block that paid an address past the
@@ -536,7 +563,10 @@ tip (`04a` synchronisation section names the function and the RPCs that call it)
 | Gone | connection errors | the follower backs off and re-attaches; on return it re-runs §2 and CS-025 |
 
 - **CS-070** Node unavailability never corrupts or rolls back wallet state, and never prevents `unloadwallet`,
-  `backupwallet`, `walletlock` or shutdown.
+  `backupwallet`, `walletlock` or shutdown. `backupwallet` waits for the barrier while the node answers
+  (`04a` CC-301). When it does not, or cannot give what the wallet lacks, the call copies the file as it is: the
+  copy has the best block that was written last, which the wallet's log names, and its next load reads on from
+  there. Verified by: `rbw-wallet` `a_backup_while_the_node_is_away`.
 - **CS-071** "The node answers RPC" does not mean "the node is caught up": a catch-up that is waiting for peers
   binds RPC early (`rbitcoin:crates/rbitcoin-node/src/run.rs:1159-1163`). Readiness is decided as `04a` CC-402
   states it (`blocks == headers` and not in IBD, or an operator-confirmed stand-alone chain such as regtest).
