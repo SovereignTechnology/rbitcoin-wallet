@@ -34,7 +34,7 @@ These are the drafter's choices where the plan is silent. Each needs the owner's
 | D8 | The node's own `alert_notify` and `startup_notify` are never set. The launcher runs every hook. | The launcher must stay the only exec process; the node's hooks differ from Core's in timing (§4.1). |
 | D9 | Warnings for options accepted with no effect go to `debug.log`, not to stderr. | Core's framework fails a test whose node wrote anything unexpected to stderr (`core:test/functional/test_framework/test_node.py:516-545`). Core's own stderr warnings are still reproduced on stderr. |
 | D10 | The launcher takes the datadir lock before it writes anything, `settings.json` included. Core rewrites `settings.json` before it locks. On the `-help` and `-version` path, where Core takes no lock at all, the launcher reads `settings.json` and does not rewrite it (LA-002). The file can itself ask for help or version (§2.1), so the launcher reads it once without the lock to learn which path it is on, and on the normal path again under the lock; that second reading is the one it uses, logs and writes back. | Two launchers racing on a file the GUI also changes. |
-| D11 | `-prune>=550` maps to the node's `prune_seqsigwit`, with a warning that the size target has no effect; `-prune=1` is refused. | Nearest node behaviour; both are one-way in practice (§3). |
+| D11 | `-prune>=550` maps to the node's `prune_seqsigwit`, with a warning that the size target has no effect and that says how much stays; `-prune=1` is refused. | Nearest node behaviour; both are one-way in practice (§3). |
 | D12 | Core defaults that need a node feature are applied when the node has it (`-listen=1` binds all interfaces, as Core does) and not applied when it does not or its failure mode is unproven (`-natpmp=1`, `-listenonion=1`). Each non-applied default is logged at startup, and so are the two the node cannot honour (`-txindex=0`, `-acceptnonstdtxn=0`), while the option is not given. | Honest about every difference; no unproven start path. |
 | D13 | Conformance mode is a separate build (`rbw-launcher-conformance`), not a flag or variable in the shipped binary. | "Never in the product" (plan) is then checkable on the release binary. |
 | D14 | The launcher is the only writer of `settings.json`. The GUI sends changes over an inherited control descriptor; `rbw-walletd` sends load-on-startup changes over its broker socket. | Core writes the file from one process (`core:src/common/args.cpp:485-503`); we have three. |
@@ -43,7 +43,7 @@ These are the drafter's choices where the plan is silent. Each needs the owner's
 | D17 | The node's log goes to `<net datadir>/rbitcoin/node.log`, not into `debug.log`, outside conformance mode. | Its lines are its own dialect (`rbitcoin:docs/core-functional.md:290-300`); mixing them misleads greps. |
 | D18 | An explicit `-datadir` that holds a real Core's chain data is accepted with a warning; it is never the default. | The plan forbids the default only; wallets there are governed by `05`. |
 | D19 | A GUI that did not start the launcher cannot change shared options while the launcher runs (LA-186). | Keeps D14 without a network-reachable settings writer. |
-| D20 | The launcher also creates `<net datadir>/blocks/` holding only Core's `.lock`, and locks it. | Core locks the blocks directory too; a real Core pointed at our datadir must fail there as well (`core:src/init.cpp:1230-1246`). |
+| D20 | The launcher also creates Core's blocks directory, `<-blocksdir or datadir>/<net>/blocks/`, with Core's `.lock` in it, and locks it. | Core locks the blocks directory too; a real Core pointed at our datadir must fail there as well (`core:src/init.cpp:1230-1246`), and so must a second server of ours with the same `-blocksdir`. |
 | D21 | `-noconnect`/`connect=0` and `-addnode` are refused in the product and mapped only in conformance mode. | The node has no "dial nobody" switch, and no key for a peer beside those that it finds itself: `connect` names the only ones (§3.3, LA-052). An approximation would change who the node talks to. |
 | D22 | The node's environment is cleared, not inherited. | Several `RBITCOIN_*` variables change behaviour, one deletes the store (`rbitcoin:crates/rbitcoin-node/src/config.rs:342-389`). |
 | D23 | In sidecar mode a loopback node RPC on the chain's default port forces an explicit `-rpcport`. | Node and Core share default RPC ports (plan, "Startup"). |
@@ -144,9 +144,9 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
   exit with Core's lock message and leave every file of the first untouched (D10). This is earlier than Core,
   which locks only after all its parameter checks, and after it has rewritten `settings.json` (§1.1, "Directory
   locks"). The launcher MUST take the net-datadir lock right after the help and version exit (LA-002), before
-  `settings.json` is written and before any option is checked, and the blocks-directory lock once the option
-  checks of §3 have passed and before the pid file: a refused `-blocksdir` must not get a `blocks` directory
-  made in it. Before the first lock it writes nothing but the directories of LA-025. The visible consequence: a
+  `settings.json` is written and before any option is checked, and the blocks-directory lock where Core takes it,
+  once the option checks of §3 have passed and before the pid file (`core:src/init.cpp:1245`). Before the first lock
+  it writes nothing but the directories of LA-025. The visible consequence: a
   second launcher on a held datadir that also has a bad or refused option reports the lock, where a second
   `bitcoind` reports the option. As Core does, the launcher logs `Error while attempting to lock directory %s:
   %s` before the lock error; like every line of a start that fails this early, it never reaches `debug.log`
@@ -362,10 +362,10 @@ The plan's fourth value, "warned", is **accepted-no-effect** here.
   option is set, so that `-noconnect` is not `-connect` left out (D21). Only the first error is printed: of Core's own
   (LA-043) the one its start comes to first, whatever the order of the options on the command line or in §3, with
   those of Core's warnings that come before it; a refusal only when Core itself would stop at nothing, the first in
-  the order Core registers the options. A `-blocksdir` that exists is refused before anything is made in it. Each
-  error of Core's carries its place in Core's start (`CoreStep`, `crates/rbw-launcher-core/src/order.rs`); what is
-  left of the difference is in §3.9. *Verified by:* `probe:core-error-order`. The same `<value>` and the same test are used for the
-  warning of an accepted-no-effect option and for a mapping. That warning line is ours, Core has none:
+  the order Core registers the options. Each error of Core's carries its place in Core's start (`CoreStep`,
+  `crates/rbw-launcher-core/src/order.rs`); what is left of the difference is in §3.9. *Verified by:*
+  `probe:core-error-order`. The same `<value>` and the same test are used for the warning of an accepted-no-effect
+  option and for a mapping. That warning line is ours, Core has none:
   `-<name>=<value> has no effect with rbitcoin-node`, logged as a warning, so that `debug.log` reads
   `[warning] -dbcache=100 has no effect with rbitcoin-node` (D9); the hidden GUI-only options get none (§3.8).
   *Verified by:* `differential`.
@@ -494,6 +494,43 @@ The plan's fourth value, "warned", is **accepted-no-effect** here.
   those of LA-053. The proxy of Core's test framework hands its test a greeting without a request as an error
   (`core:test/functional/test_framework/socks5.py:228-231`); no script that is run here has one. *Verified by:* the
   tests of `rbw-launcher-core`, the launcher's spawn tests.
+- **LA-055** What `-blocksdir` and `-prune` do to the node's files lasts. Once a part of them is in the second
+  directory, the node notes that in `store/seqsigwit.reloc` and starts only with `datadir_cold`; once it has run with
+  `prune_seqsigwit` it notes that in `store/seqsigwit.prune` and starts only with that
+  (`rbitcoin:crates/rbitcoin-store/src/store.rs:207-242`, `rbitcoin:crates/rbitcoin-node/src/run.rs:2595-2599`). It
+  moves no file (`rbitcoin:docs/operator/operations.md:384-400`), and what it says is in the words of its own settings
+  and in lines that are not relayed (LA-066). So before it starts the node, the launcher MUST look which files are in
+  `<net datadir>/rbitcoin/store` and in the second directory, and end the start with an init error that says what helps,
+  in the words of Core's options, when they do not fit them:
+  - without `-prune` after a start with it. Core's own text sends the user to `-reindex`
+    (`core:src/node/chainstate.cpp:55-59`), which rebuilds nothing here;
+  - without `-blocksdir` after a start with it, unless the files were moved back and the note was removed;
+  - with `-blocksdir`, while files that belong in the second directory are in the first, or in both, or in neither.
+
+  It MUST also refuse a second directory that may be another data directory's: one that has files while the data
+  directory has no chain, and one that is not that of the last start, which `rbw-node.conf` still names, while that one
+  is complete too. The node does not say so (`11` U48). With a chain of its own it takes such files and cuts them down
+  to what its data directory names (`rbitcoin:crates/rbitcoin-store/src/tx_table/mod.rs:1094-1102`), and the node that
+  they belong to never starts again. Without one it removes them, or ends with `store meta missing`
+  (`rbitcoin:crates/rbitcoin-store/src/store.rs:669-681`). The launcher itself changes nothing. *Verified by:*
+  `probe:node-second-directory`, `probe:node-prune-toggle`, the tests of `rbw-launcher-core`, the launcher's spawn
+  tests.
+- **LA-056** Core looks at the free space when it starts, every five minutes while it runs, and before it writes blocks
+  or its chain state (`core:src/init.cpp:1538-1548`, `:2034-2060`; `core:src/flatfile.cpp:70`;
+  `core:src/validation.cpp:2775`), and ends in good order when there is too little. The node never looks (`11` U47). So
+  the launcher MUST, at the disks of its own data directory, of the node's and of the blocks directory:
+  - before the node starts, less than 50 MiB are Core's error `Error: Disk space is low for "<directory>"`;
+  - on the main chain, as long as the data directory has no chain, a disk that cannot take what will be in a directory
+    gets Core's warning, `Disk space for "<directory>" may not accommodate the block files. Approximately <n> GB of data
+    will be stored in this directory.`, with the node's sizes: 762 GiB, or 210 GiB and 552 GiB with `-blocksdir`; with
+    `-prune` 255 GiB, or 210 GiB and 45 GiB. The node's documents have them (`-blocksdir` row), for the main chain
+    alone. They are looked up again with each release of the node that is taken in;
+  - while the node runs, every ten seconds, less than 100 MiB end the run as Core's look every five minutes does: the
+    line `Shutting down due to lack of disk space!` in `debug.log`, and one that names the directory, then the shutdown
+    of LA-010 with exit status 0. The node writes faster than that during its first download, so it may be there first:
+    then its end is that of LA-068, with the init error `Disk space is low for "<directory>"` before it.
+
+  *Verified by:* the tests of `rbw-launcher-core`, the launcher's spawn tests.
 
 Defaults: constants and their locations are in Appendix A. "chain" means a per-chain value.
 
@@ -506,7 +543,7 @@ Defaults: constants and their locations are in Appendix A. "chain" means a per-c
 | `-version` | | launcher | emulated | LA-002 | 501 |
 | `-alertnotify=<cmd>` | unset | launcher | emulated | §7; source: new strings in the node's `warnings` | 503 |
 | `-assumevalid=<hex>` | chain | node | mapped / refused | Core's check first: an optional `0x` and at most 64 hex digits, else `Invalid assumevalid block hash specified (%s), must be up to 64 hex digits (or 0 to disable)` (`core:src/node/chainstatemanager_args.cpp:40-46`). All zeros (`0`, `0x00`) → `milestone=0`, which turns the node's skipping of script checks off (`rbitcoin:crates/rbitcoin-node/src/config.rs:2015-2020`). Unset → the node's anchored default milestone (`rbitcoin:crates/rbitcoin-node/src/cli.rs:405-410`). Any other hash refused, `the node's milestone is a block height, not a block hash; only 0, which turns the skipping of script checks off, can be mapped` (`rbitcoin:crates/rbitcoin-node/src/config.rs:787-801`) | 505 |
-| `-blocksdir=<dir>` | `<datadir>` | launcher | refused | the node has no block files. Conformance: existence check and lock only (§8) | 506 |
+| `-blocksdir=<dir>` | `<datadir>` | node | mapped | `datadir_cold=<dir>/<net>/blocks/rbitcoin`: a directory of the node's own in Core's blocks directory, whose path is made as Core makes it (§6.1; `rbitcoin:crates/rbitcoin-node/src/config.rs:1484-1490`). The node keeps no block files. There are those of its files that only grow: the signatures, the inputs and the fees of all transactions, and its block filters (`rbitcoin:docs/operator/operations.md:355-371`). On the main chain that is some 550 of 762 GiB, and some 210 GiB stay in the data directory (`rbitcoin:docs/operator/mainnet.md:17-21`, `rbitcoin:SCHEMA.md:939-958`), where Core leaves its chain state alone; a warning says so. The data directory itself as `<dir>` is what is used without the option. Core's check comes first, `Specified blocks directory "%s" does not exist.` (`core:src/init.cpp:998-1000`), and the lock on the blocks directory is taken as ever (D20), so that no two servers use one second directory at once. A later start without the option, or with another directory: LA-055. Was `refused` until 2026-12-23 | 506 |
 | `-blocksxor` | 1 | node | accepted-no-effect | no `blk*.dat` | 507 |
 | `-fastprune` (debug) | 0 | node | refused | `the node keeps no block files whose size could be reduced`: it stores no `blk*.dat` (`-blocksxor`) and has no conf key for it (`rbitcoin:crates/rbitcoin-node/src/config.rs:1480-2160`) | 514 |
 | `-blocknotify=<cmd>` | unset | launcher | emulated | §7 | 516 |
@@ -528,8 +565,8 @@ Defaults: constants and their locations are in Appendix A. "chain" means a per-c
 | `-persistmempool` | 1 | node | mapped | `persist_mempool` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1909`); what `0` does on the node: `probe:node-persist-mempool-0`. Warned: the node starts with an empty mempool, as Core does, but saves it all the same, so that a later start without the option loads what this run leaves, and not what the run before it left (`11` U31) | 534 |
 | `-persistmempoolv1` | 0 | node | accepted-no-effect | no `mempool.dat` | 535 |
 | `-pid=<file>` | `bitcoind.pid` | launcher | emulated | LA-005 | 540 |
-| `-prune=<n>` | 0 | node | mapped / refused | Core's checks first, in Core's order: with `-txindex`, `-txospenderindex` or `-reindex-chainstate` on, `Prune mode is incompatible with -txindex.` and its two siblings (`core:src/init.cpp:1031-1039`); a negative number `Prune cannot be configured with a negative value.`; 2-549 `Prune configured below the minimum of 550 MiB.  Please use a higher number.` (`core:src/node/blockmanager_args.cpp:23-35`). `1` refused, `the node has no manual pruning: it has no pruneblockchain`. >= 550 → `prune_seqsigwit=1` with the warning that the node keeps the witness data of its last 288 blocks, never prunes to a size, and cannot start that datadir without `-prune` again (D11). Turning it off on a node datadir that had it is the node's to refuse (`rbitcoin:docs/operator/operations.md:381-383`; `probe:node-prune-toggle`) | 541 |
-| `-reindex` | 0 | node | warned | accepted and logged as a warning: the node has no reindex and rebuilds nothing, and the wallet's state is untouched. Was `refused` until 2026-11-30; Core's `wallet_basic.py` restarts every node with it (`09` §4) | 544 |
+| `-prune=<n>` | 0 | node | mapped / refused | Core's checks first, in Core's order: with `-txindex`, `-txospenderindex` or `-reindex-chainstate` on, `Prune mode is incompatible with -txindex.` and its two siblings (`core:src/init.cpp:1031-1039`); a negative number `Prune cannot be configured with a negative value.`; 2-549 `Prune configured below the minimum of 550 MiB.  Please use a higher number.` (`core:src/node/blockmanager_args.cpp:23-35`). `1` refused, `the node has no manual pruning: it has no pruneblockchain`. >= 550 → `prune_seqsigwit=1` with a warning (D11): the target size has no effect. The node drops the signatures of the blocks before its last 288 and nothing else, so on the main chain some 255 of 762 GiB stay, where Core comes down to the target and its chain state. A wallet that has to read older blocks cannot follow such a node (`04` CS-031). A later start without the option: LA-055 (`probe:node-prune-toggle`) | 541 |
+| `-reindex` | 0 | node | warned | accepted and logged as a warning: the node has no reindex and rebuilds nothing, and the wallet's state is untouched. Core also undoes `-prune` with it; here a data directory that was used with `-prune` stays pruned (LA-055), which the warning says. Was `refused` until 2026-11-30; Core's `wallet_basic.py` restarts every node with it (`09` §4) | 544 |
 | `-reindex-chainstate` | 0 | node | refused | `the node keeps no chain state that could be rebuilt from block files`: no UTXO set and no block files (`00-overview.md` N6); `-reindex` itself is accepted-no-effect | 545 |
 | `-settings=<file>` | `settings.json` | launcher | emulated | §2 | 546 |
 | `-startupnotify=<cmd>` | unset | launcher | emulated | §7 | 548 |
@@ -742,6 +779,8 @@ named closes it; "open" names no step, "none" says why no step is owed.
 | How a peer is shown that Tor or the I2P router brought | Core shows it as one of that network, the one of I2P with its address (`core:src/net.cpp:610-613`, `:3312`, `core:src/rpc/net.cpp:261`). In `getpeerinfo` it is a peer from 127.0.0.1 in the network `ipv4` here (`rbitcoin:crates/rbitcoin-rpc/src/methods/net.rs:98`, `:114`). `addrbind` is the address of the listener for every peer that came in, so `0.0.0.0` or `[::]` for one on any address, not the address the peer connected to (`:99`; `rbitcoin:crates/rbitcoin-net/src/service.rs:591-603`; `core:src/net.cpp:1778`) | the node (`11` U34, U35) |
 | A peer that was sent away for what it did | The node refuses every connection from its address for a day, also at a listener or for a network that has `noban`, and does not dial it for a `-connect` or `addnode` either (`rbitcoin:crates/rbitcoin-net/src/service.rs:542-547`, `:743-746`; `rbitcoin:crates/rbitcoin-net/src/peers.rs:3537-3541`, `:3605-3638`). Core lets one with `noban` in, any other while there is room, and dials those that somebody named (`core:src/net.cpp:1826-1840`, `:3127-3134`) | the node (`11` U39) |
 | The limit on open files | Core's rule, numbers and texts (LA-050). But Core counts for one process that holds everything, and here the peers and the RPC clients are held by two, each with the whole limit. The node raises its own limit further, to 16384 or as far as the machine lets it (`rbitcoin:crates/rbitcoin-node/src/cli.rs:305`, `rbitcoin:crates/rbitcoin-store/src/file.rs:1965-2028`). Its store needs about a thousand by its own words (`:2014-2021`), where Core sets 150 aside, and near the limit it takes no new inbound peer (`rbitcoin:crates/rbitcoin-net/src/listen.rs:84-118`). So on a machine that allows few, 1024 for example, it may hold fewer peers than the number Core's warning names | none |
+| Undoing `-prune` or `-blocksdir` | Core starts without `-prune` again as long as it has pruned nothing, and with `-reindex` it takes a pruned data directory back to the whole chain (`core:src/node/chainstate.cpp:55-59`). Here one start with `-prune` is enough, and the node's directory has to be removed to get back; the launcher says so (LA-055). A changed `-blocksdir` asks for block files that were moved by hand in both; the node notes that they are elsewhere, so that a file has to be removed too when they are back | the node: it cannot fetch the dropped signatures again |
+| A full disk | Core looks before it writes (LA-056). Here the launcher looks every ten seconds, and a node that fills the disk faster stops on its own error; what it has written before is kept | the node (`11` U47) |
 | Rate limiting (`-logratelimit`) | Core limits each source location of its unconditional lines to 1 MiB an hour (`core:src/logging.h:66-68`). Ours limits each child's stderr to 10,000 lines a minute, debug categories too, and `-logratelimit=0` does not lift that (LA-214); the launcher's own lines are not limited. `-logratelimit=0` logs Core's `Log rate limiting disabled` (`core:src/init.cpp:1550-1557`) | open |
 | Lines kept before the log file is open | Capped as in Core at 1,000,000, with Core's `Early logging buffer overflowed, %d log lines discarded.`, but a line counts as its message bytes plus 64 where Core counts the memory of the entry (`core:src/logging.cpp:378-383`, `:444-461`) | none: it is a limit on our own memory, and a start does not come near it |
 | Mock time in log lines (`-mocktime`) | Core appends ` (mocktime: %s)` to the timestamp (`core:src/logging.cpp:322-324`); the launcher's lines show none. It knows the time of `-mocktime`, but not the one a later `setmocktime` sets, and an old mock time would be worse than none | open |
@@ -1058,7 +1097,8 @@ to the current directory, not to the datadir (`core:src/common/args.cpp:308`), a
 |---|---|---|
 | `bitcoin.conf` (base datadir) | user, GUI | Core's format |
 | `.lock` | launcher | held for the launcher's life |
-| `blocks/.lock` | launcher | `blocks/` stays otherwise empty |
+| `blocks/.lock` | launcher | with `-blocksdir` in `<dir>/<net>/` instead; `blocks/` stays otherwise empty |
+| `<-blocksdir>/<net>/blocks/rbitcoin/` | the node | managed only, with `-blocksdir`: a part of its files (§3.2, LA-055) |
 | `bitcoind.pid` | launcher | LA-005 |
 | `debug.log` | launcher | §3.8 |
 | `settings.json` | launcher | D14 |
@@ -1205,7 +1245,6 @@ under test (`rbitcoin:scripts/core-functional/bitcoind`, `rbitcoin:docs/core-fun
 | Wallet log lines with addresses | never (`06` SE-001) | Core-format lines | `06` SE-002 |
 | `-noconnect` / `connect=0` | refused (D21): the node has no key that makes it dial nobody, and without `connect` lines it dials the addresses of its `peers` file (§4.1) | no `connect` line and `no_seeds=1`, which `dnsseed=0` writes already when parameter interaction has turned `-dnsseed` off (`core:src/init.cpp:807-812`). Acceptable in a lab: a test's datadirs start empty, so the `peers` file holds only addresses the test's own nodes gave, all on loopback, and nothing is dialled outside the machine. A test that counts its peers after a restart may still see a connection Core would not make (`probe:node-noseeds-peersfile`). Answered through `Hooks::conformance_verdicts` (LA-144; built at step S14). In both builds `connect=0` more than once is the same as once; Core then tries to connect to a host with the name `0` (`core:src/init.cpp:2334-2336`), which no test asks for | every functional test: `write_config` writes `connect=0` into every node's `bitcoin.conf` unless the test passes `disable_autoconnect=False` (`core:test/functional/test_framework/util.py:520`, `:556-557`) |
 | `-addnode` | refused | `connect` | the adapter does the same (`rbitcoin:scripts/core-functional/bitcoind:810-815`) |
-| `-blocksdir` | refused | existence check (Core's text) and `blocks/.lock` only | `core:test/functional/feature_filelock.py:36-38`, `feature_blocksdir.py` |
 | `-maxmempool=n` | `mempool_size_mb = n` | `4 x n` | the reported `maxmempool` equals Core's (`rbitcoin:docs/core-functional.md:80-81`) |
 | `-blocksonly` | refused | `blocks_only=1` | `p2p_blocksonly.py`, `p2p_compactblocks_blocksonly.py`, `p2p_feefilter.py`: what the scripts check of the mode, the node does |
 | The transaction an external signer returns | another one than it was sent is refused (`06` SE-033) | any is taken | `core:test/functional/wallet_signer.py:153-246`: the signer of the test answers every PSBT with the same one |
@@ -1228,9 +1267,9 @@ under test (`rbitcoin:scripts/core-functional/bitcoind`, `rbitcoin:docs/core-fun
   for that option, or `None` to keep them. The release build keeps the default, `None` for every option (LA-140).
   The launcher calls it at every start for every option of §3, in table order, after parameter interaction and
   after the product's verdicts are made (`evaluate_with`), so a row may start from what the product found. The
-  conformance binary answers this way for `-bind`, `-blocksdir`, `-blocksonly`, `-connect`, `-maxmempool` and
-  `-whitebind`; `-addnode` is still refused there as in the product. *Verified by:*
-  `probe:no-conformance-in-release`, `differential`.
+  conformance binary answers this way for `-bind`, `-blocksonly`, `-connect`, `-maxmempool` and `-whitebind`;
+  `-addnode` is still refused there as in the product. *Verified by:* `probe:no-conformance-in-release`,
+  `differential`.
 
 ## 9. `bitcoin-cli` compatibility
 
@@ -1291,8 +1330,8 @@ non-default datadir.
   `differential`.
 - **LA-184** The Node tab MUST write only `rbwnode-<key>` entries, managed mode only. Each key comes from the versioned
   table with its type, default, restart cost and one-way flag. A one-way key (for example `prune_seqsigwit`) is
-  marked so in the table; the launcher MUST refuse to turn it back off once the node datadir has used it, until
-  `probe:node-prune-toggle` shows the node supports that. Changes take effect at the next start, through Qt's
+  marked so in the table; the launcher MUST refuse to turn it back off once the node datadir has used it, which the
+  node does not support (LA-055). Changes take effect at the next start, through Qt's
   restart flow and the shutdown of LA-010. *Verified by:* `probe:node-prune-toggle`, `differential`.
 - **LA-185** Reset MUST be Core's: the current read-write settings are written to `settings.json.bak` (through
   `settings.json.bak.tmp` and rename), then cleared and `settings.json` rewritten
@@ -1726,6 +1765,7 @@ environment value: list environment variable names only.
 | `node-env-scrub` | start the node through our launcher; list `/proc/<node pid>/environ` key names only | LA-062 |
 | `node-persist-mempool-0` | `persist_mempool=0`, submit a transaction, stop, start | what the node keeps |
 | `node-prune-toggle` | `prune_seqsigwit=1`, sync signet a while, stop, start without it | whether turning it off is safe or refused |
+| `node-second-directory` | `datadir_cold` on a new datadir; then without it, with its files moved back, and with it for the datadir of another node | LA-055: what is kept there, how it is left again, and what becomes of files that are another node's |
 | `node-cluster-size-units` | `limit_cluster_size=101`; compare `getmempoolinfo` and a package at the limit with Core | unit of the mapping |
 | `node-permission-names` | `net_permission_bind=noban,relay@127.0.0.1:18555`, every Core permission name | which names the node accepts |
 | `node-peerblockfilters` | `block_filter_index=1`; a BIP157 `getcfilters` from a test peer | whether `-peerblockfilters=1` can be mapped |

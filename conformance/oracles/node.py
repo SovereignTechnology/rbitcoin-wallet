@@ -35,6 +35,18 @@ PATIENCE = 120
 PERMISSIONS = ["bloomfilter", "bloom", "noban", "forcerelay", "relay", "mempool", "download", "addr", "all", "in",
                "out", "noban,relay", "nosuchname", ""]
 BLOCKS = 5000
+
+
+def ran(before, after):
+    """A run in which the node served, with so many blocks at its start and at its end."""
+    return {"serves": True, "blocks": [before, after], "an old block": True, "status": 0, "errors": []}
+
+
+def ended(*errors):
+    """A run that ended before the node served."""
+    return {"serves": False, "status": 1, "errors": [f"ERROR {error}" for error in errors]}
+
+
 # What the node did when it was asked; spec/07 builds on these. Another answer is a change of the node.
 WANTED = {
     "node-version-line": {"status": 0, "stdout": "rbitcoin-node 0.10.5\n", "stderr": ""},
@@ -62,6 +74,30 @@ WANTED = {
         "off again": {"serves": False, "status": 1,
                       "errors": ["ERROR configuration error: datadir is pruned-seqsigwit; restart with "
                                  "--prune-seqsigwit enabled"]}},
+    # It moves no file, and does not notice when the second directory is that of a node with a longer chain: it cuts the
+    # files down to its own, and the other node never starts again.
+    "node-second-directory": {
+        "new": ran(0, 20) | {
+            "there": ["blockfilter.body", "blockfilter.idx", "input.body", "input.loc", "input.off", "seqsigwit.body",
+                      "seqsigwit.loc", "seqsigwit.loc.ovf", "seqsigwit.off", "txstat.blk", "txstat.body",
+                      "txstat.ovf"],
+            "in both": [], "its mark": ["seqsigwit.reloc"]},
+        **{name: ended("seqsigwit is on a cold datadir (seqsigwit.reloc present); pass --datadir-cold")
+           for name in ("left out", "left out, the files back")},
+        "left out, the files back, the mark gone": ran(20, 25),
+        "given late": ended("seqsigwit is still in <folder>/one/store; move seqsigwit.body and seqsigwit.loc to "
+                            "<folder>/one-more/store (copy+remove if cross-device)"),
+        "given late, the files moved": ran(25, 30),
+        "a new node with it": ended("corrupt record: store meta missing"),
+        "its own node after that": ran(30, 30),
+        "a node with 10 blocks with it": ran(10, 10),
+        "its own node after that too": ended(
+            "store: Class A ends at create 11 and committed rows name 31 (an older binary, or the device lost synced "
+            "writes)",
+            "corrupt record: Class A ends below a committed create (an older binary, or the device lost synced "
+            "writes); wipe the datadir and reindex"),
+        "without txstat": ran(10, 10),
+        "without input": ended("corrupt record: seqsigwit prevout is on inputs")},
     # In kvB: transactions of 96 virtual bytes, one after the other. By default the count of 64 ends the chain first.
     "node-cluster-size-units": {
         "None": {"limitclustersize": 101000, "taken": 64, "their virtual size": 6144,
@@ -325,6 +361,65 @@ class NodeTest(WalletFilesTest):
             out[name] |= {"status": node.stop(), "errors": node.errors()}
         return out
 
+    def second_directory(self):
+        """`datadir_cold`: what is kept there, what it takes to leave it again, and what becomes of a second directory
+        that is another node's."""
+        room, out = Path(self.options.tmpdir) / "alone", {}
+
+        def files(name):
+            store = room / name / "store"
+            return sorted(path.name for path in store.iterdir()) if store.is_dir() else []
+
+        def move(names, source, target):
+            for name in names:
+                shutil.move(room / source / "store" / name, room / target / "store" / name)
+
+        def run(name, second, blocks=0):
+            """One run of the node `name` with this second directory, in which it makes some blocks."""
+            lines = [f"datadir_cold={room / second}"] if second else []
+            node = self.alone(name, "rpc=1", "listen=0", "block_filter_index=1", *lines)
+            seen = {"serves": node.serves()}
+            if seen["serves"]:
+                before = node.height()
+                if blocks:
+                    node.rpc("generatetoaddress", blocks, ADDRESS_BCRT1_P2WSH_OP_TRUE)
+                    node.until(lambda: node.height() == before + blocks)
+                seen["blocks"] = [before, node.height()]
+                try:
+                    seen["an old block"] = len(node.rpc("getblock", node.rpc("getblockhash", 5), 0)) > 160
+                except RuntimeError as error:
+                    seen["an old block"] = str(error)
+            return seen | {"status": node.stop(), "errors": node.errors()}
+
+        out["new"] = run("one", "one-more", 20)
+        moved = files("one-more")
+        out["new"] |= {"there": moved, "in both": sorted(set(moved) & set(files("one"))),
+                       "its mark": [name for name in files("one") if name.startswith("seqsigwit")]}
+        out["left out"] = run("one", None)
+        move(moved, "one-more", "one")
+        out["left out, the files back"] = run("one", None)
+        (room / "one" / "store" / "seqsigwit.reloc").unlink()
+        out["left out, the files back, the mark gone"] = run("one", None, 5)
+        out["given late"] = run("one", "one-more")
+        move(moved, "one", "one-more")
+        out["given late, the files moved"] = run("one", "one-more", 5)
+        # Whose they are: a node with no chain, and one with a shorter chain.
+        out["a new node with it"] = run("two", "one-more")
+        out["its own node after that"] = run("one", "one-more")
+        run("three", "three-more", 10)
+        out["a node with 10 blocks with it"] = run("three", "one-more")
+        out["its own node after that too"] = run("one", "one-more")
+        # Files that are gone.
+        for stem in ("txstat", "input"):
+            names = [name for name in files("three-more") if name.startswith(stem)]
+            (room / stem / "store").mkdir(parents=True)
+            move(names, "three-more", stem)
+            out[f"without {stem}"] = run("three", "three-more")
+            for name in names:
+                (room / "three-more" / "store" / name).unlink(missing_ok=True)
+            move(names, stem, "three-more")
+        return out
+
     def cluster_size(self):
         """The unit of `limit_cluster_size`: a chain of transactions, each spending the one before it."""
         out = {}
@@ -487,6 +582,7 @@ class NodeTest(WalletFilesTest):
         self.question("node-network-marker", self.other_network)
         self.question("node-persist-mempool-0", self.mempool_kept)
         self.question("node-prune-toggle", self.prune_toggle)
+        self.question("node-second-directory", self.second_directory)
         self.question("node-cluster-size-units", self.cluster_size)
         self.question("node-permission-names", self.permission_names)
         self.question("node-rpc-late-bind", self.rpc_late)

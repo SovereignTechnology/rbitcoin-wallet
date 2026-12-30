@@ -523,6 +523,69 @@ fn blocks_dir() {
     }
 }
 
+/// `blocks_dir_elsewhere` (OURS): the path of `GetBlocksDirPath` when `-blocksdir` changes it, and nothing is made.
+#[test]
+fn blocks_dir_elsewhere() {
+    let root = TempDir::new("blocks_dir_elsewhere");
+    let dd = root.dir("dd");
+    let other = root.dir("other");
+    let elsewhere = |chain: ChainType, flags: &[String]| {
+        let mut argv = vec![format!("-datadir={}", show(&dd))];
+        argv.extend_from_slice(flags);
+        let mut args = parsed(&argv);
+        args.select_base_params(chain);
+        args.blocks_dir_elsewhere()
+            .map_err(|error| error.to_string())
+    };
+    let given = |path: &Path| [format!("-blocksdir={}", show(path))];
+
+    assert_eq!(elsewhere(ChainType::Regtest, &[]), Ok(None));
+    assert_eq!(
+        elsewhere(ChainType::Main, &given(&other)),
+        Ok(Some(other.join("blocks")))
+    );
+    assert_eq!(
+        elsewhere(ChainType::Regtest, &given(&other)),
+        Ok(Some(other.join("regtest").join("blocks")))
+    );
+    // The data directory by its own name and by another; a directory in it is another place.
+    let alias = root.join("alias");
+    std::os::unix::fs::symlink(&dd, &alias).unwrap();
+    for path in [&dd, &alias] {
+        assert_eq!(elsewhere(ChainType::Regtest, &given(path)), Ok(None));
+    }
+    let inside = root.dir("dd/inside");
+    assert_eq!(
+        elsewhere(ChainType::Main, &given(&inside)),
+        Ok(Some(inside.join("blocks")))
+    );
+    // What is no directory has no blocks directory in it, and the error for an empty path is Core's.
+    let missing = root.join("missing");
+    assert_eq!(elsewhere(ChainType::Main, &given(&missing)), Ok(None));
+    for flag in ["-blocksdir=", "-noblocksdir"] {
+        assert_eq!(
+            elsewhere(ChainType::Main, &[flag.into()]),
+            Err("filesystem error: cannot make absolute path: Invalid argument []".into()),
+            "{flag}"
+        );
+    }
+    for dir in [&other, &inside] {
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
+    }
+    assert!(!missing.exists());
+
+    // Without a chain there is no answer, as for the path itself.
+    let mut argv = given(&other).to_vec();
+    argv.push(format!("-datadir={}", show(&dd)));
+    assert_eq!(
+        parsed(&argv)
+            .blocks_dir_elsewhere()
+            .unwrap_err()
+            .to_string(),
+        "no chain is selected"
+    );
+}
+
 // ---------------------------------------------------------------------------------------------------------
 // InitConfig
 // ---------------------------------------------------------------------------------------------------------

@@ -117,7 +117,7 @@ Attached mode (D2) is the same picture without the launcher and the health route
 | `bitcoin.conf` | never written by the software (`core:doc/files.md:66`), except that Open Configuration File creates it empty when missing (`core:src/qt/guiutil.cpp:440-462`) | same |
 | GUI settings | `QSettings`, platform location (`core:doc/files.md:101-103`); organisation `Bitcoin`, application `Bitcoin-Qt` with `-testnet`, `-testnet4`, `-signet`, `-regtest` suffixes (`core:src/qt/guiconstants.h:49-55`, `core:src/qt/networkstyle.cpp:18-24`, `core:src/qt/bitcoin.cpp:553-557`) | own file per network (D4); same key names |
 | Reset backup | `guisettings.ini.bak` in the datadir (`core:doc/files.md:69`, `core:src/qt/optionsmodel.cpp:281-307`) | same name and place |
-| Intro | shown when the datadir does not exist, with `-choosedatadir`, after a reset, never with `-datadir`; stores `strDataDir`; creates the directory and `wallets/`; prune choice (`core:src/qt/intro.cpp:125-140`, `:156-189`, `core:src/qt/forms/intro.ui:14-248`) | same; the space figures are the launcher's (Unverified) |
+| Intro | shown when the datadir does not exist, with `-choosedatadir`, after a reset, never with `-datadir`; stores `strDataDir`; creates the directory and `wallets/`; prune choice (`core:src/qt/intro.cpp:125-140`, `:156-189`, `core:src/qt/forms/intro.ui:14-248`) | same; the space figures are the launcher's (`07` LA-056) |
 | Autostart | `$XDG_CONFIG_HOME/autostart`, else `$HOME/.config/autostart` (`core:src/qt/guiutil.cpp:588-591`); `bitcoin.desktop` on main, `bitcoin-<chain>.desktop` otherwise (`:597-600`); `Type=Application`, `Name=Bitcoin` or `Bitcoin (<chain>)`, `Exec=<exe> -min -chain=<chain>`, `Terminal=false`, `Hidden=false` (`:640-650`); a file with `Hidden=true` reads as off (`:606-614`) | same location and contents, own file name (GU-205) |
 | `bitcoin:` URIs | parsed by `parseBitcoinURI` (`core:src/qt/guiutil.cpp:149-203`); from the command line and from a second start over a local socket named `BitcoinQt` plus a hash of the net datadir, 1000 ms timeout (`core:src/qt/paymentserver.cpp:35-54`, `:92-152`); queued until the wallet is ready (`:174-196`) | same flow, own socket name (GU-207) |
 | Scheme registration | no `.desktop` file or `x-scheme-handler/bitcoin` entry in the source tree (searched at the pin) | the package ships one (GU-208) |
@@ -336,7 +336,7 @@ addr (`HOST:PORT`), list (repeatable), str, hex, btc (amount).
 | `bytes_per_sigop` | int | 20 (:148) | Mempool and policy | node | | adv |
 | `block_reserved_sigops` | int 0-80000 | 400 (:149) | Mempool and policy | node | | adv |
 | `block_min_tx_fee` | btc | unset (:147) | Mempool and policy | node | | adv |
-| `datadir_cold` | path | unset (:65) | Storage and indexes | node | | adv |
+| `datadir_cold` | path | unset (:65); `-blocksdir` sets it (`07` §3.2) | Storage and indexes | node | its files have to be moved by hand when it is set, changed or cleared later (`07` LA-055) | adv |
 | `datadir_hdd` | bool | off (:98) | Storage and indexes | node | | shown |
 | `prune_seqsigwit` | bool | off (:97) | Storage and indexes | node | one-way: "A datadir that is already pruned cannot turn prune off" (`rbitcoin:docs/operator/storage.md:387-388`); advertises `NETWORK_LIMITED` (:97) | Options |
 | `prune_seqsigwit_ram_threshold_bytes` | int | 268435456 (:99) | Storage and indexes | node | | adv |
@@ -427,7 +427,7 @@ Disconnect; Core has the same RPCs, so they work in attached mode too.
 | Client version (:65) | `core:src/qt/rpcconsole.cpp:726-731` | none: Qt's own binary | GUI version (D18) |
 | User Agent (:88) | `core:src/qt/rpcconsole.cpp:726-731` | `getnetworkinfo.subversion` | `/rbitcoin:<semver>/` (`rbitcoin:docs/rpc.md:31`) |
 | Datadir (:114) | `core:src/qt/rpcconsole.cpp:726-731` | none | launcher |
-| Blocksdir (:143) | `core:src/qt/rpcconsole.cpp:726-731` | none | `datadir_cold`, else "same as Datadir" (`rbitcoin:docs/operator/operations.md:65`) |
+| Blocksdir (:143) | `core:src/qt/rpcconsole.cpp:726-731` | none | the blocks directory of `-blocksdir`, else "same as Datadir" (`07` §3.2) |
 | Startup time (:172) | `core:src/qt/rpcconsole.cpp:726-731` | `uptime` (now minus uptime) | `uptime` (`rbitcoin:docs/rpc.md:164`) |
 | Network Name (:208) | | `getblockchaininfo.chain` | same |
 | Number of connections (:231) | `core:src/qt/rpcconsole.cpp:939-950` | `getnetworkinfo.connections_in/_out`, `networkactive` | same; `networkactive` is always true (`rbitcoin:crates/rbitcoin-rpc/src/methods/net.rs:455`) |
@@ -786,8 +786,8 @@ Not confirmed in source; not normative.
    `~/.config/Bitcoin/Bitcoin-Qt.conf`); `core:doc/files.md:101-103` defers to Qt's documentation.
 2. How Qt decides that a system tray is available on Linux desktops, and its notification fallbacks beyond Core's
    own code (`core:src/qt/notificator.cpp`).
-3. Chain-size figures for the intro's "needed" line on rbitcoin: no figure was found in rbitcoin's docs
-   (`rbitcoin:docs/operator/storage.md:37-54` has none).
+3. Settled: the intro's "needed" line has the figures of `07` LA-056, from `rbitcoin:docs/operator/mainnet.md:17-21`
+   and `rbitcoin:SCHEMA.md:939-958`.
 4. (Settled.) rbitcoin's `getpeerinfo.network` has Core's strings `ipv4`, `ipv6`, `onion`, `i2p` and `cjdns`
    (`rbitcoin:crates/rbitcoin-net/src/netaddr.rs:36-62`). A peer on the same machine is `ipv4` there, where Core says
    `not_publicly_routable`; on `master`, commit `6dff665d6`, it is Core's string too. The GUI shows either.
@@ -795,7 +795,8 @@ Not confirmed in source; not normative.
    always produce the same fee (D8 relies on it); to be shown by `against-core: send-matrix`.
 6. The exact wording of Core's error when a send needs an estimate and `fallbackfee` is 0 (GU-604 shows whatever
    the wallet returns).
-7. Whether `datadir_cold` can be changed after its files exist.
+7. Settled: `datadir_cold` can be changed after its files exist, when they are moved by hand while the node is stopped
+   (`rbitcoin:docs/operator/operations.md:384-400`; `07` LA-055).
 8. How Linux distributions that package Bitcoin-Qt register the `bitcoin:` scheme (GU-208 assumes a `.desktop`
    `MimeType` entry).
 9. Every iced capability in §8.

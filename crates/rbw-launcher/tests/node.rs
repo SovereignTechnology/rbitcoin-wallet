@@ -1815,6 +1815,8 @@ fn every_mapping_reaches_the_node_under_a_key_it_knows() {
     fs::create_dir_all(&net).unwrap();
     // The smallest map: every address is of one autonomous system.
     fs::write(net.join("ip_asn.dat"), [0, 0, 0]).unwrap();
+    let blocks = sandbox.tmp.join("blocks");
+    fs::create_dir(&blocks).unwrap();
     let (p2p, tor, white, peer) = (free_port(), free_port(), free_port(), free_port());
     // A Tor that asks for no sign-in, which the launcher asks before it starts the node (LA-053).
     let (control, asked) = answering(
@@ -1822,6 +1824,7 @@ fn every_mapping_reaches_the_node_under_a_key_it_knows() {
     );
     let args = [
         "-assumevalid=0".to_owned(),
+        format!("-blocksdir={}", blocks.display()),
         "-maxmempool=50".to_owned(),
         "-minimumchainwork=0x10".to_owned(),
         "-prune=550".to_owned(),
@@ -1867,6 +1870,7 @@ fn every_mapping_reaches_the_node_under_a_key_it_knows() {
         mapped_lines(&net),
         [
             "milestone=0".to_owned(),
+            format!("datadir_cold={}/regtest/blocks/rbitcoin", blocks.display()),
             "mempool_size_mb=50".to_owned(),
             "min_chain_work=10".to_owned(),
             "prune_seqsigwit=1".to_owned(),
@@ -1911,12 +1915,117 @@ fn every_mapping_reaches_the_node_under_a_key_it_knows() {
         "parameter interaction: -connect or -maxconnections=0 set -> setting -dnsseed=0\n",
         "parameter interaction: -proxy set -> setting -natpmp=0\n",
         "parameter interaction: -proxy set -> setting -discover=0\n",
-        "[warning] -prune=550: the node keeps the witness data of its last 288 blocks and never prunes to a size, so the target size has no effect; a node data directory that was started this way cannot be started without -prune again\n",
+        "[warning] -prune=550: the target size has no effect: rbitcoin-node drops the signatures of the blocks before its last 288 and nothing else, so that on the main chain some 255 GiB stay. This data directory cannot be used without -prune again, and a wallet that has to read older blocks cannot follow the node\n",
         "[warning] -proxy=127.0.0.1:9150: the node sends the transactions of its own wallets and RPCs over new connections through this proxy, to two peers that it knows of, and not to the peers it is connected to. It does so again every few minutes, until one of those sends the transaction back\n",
     ] {
         assert!(log.contains(line), "{line:?} is not in\n{log}");
     }
     launcher.stop().stopped_cleanly();
+}
+
+/// The files that are in the node's second directory when it has one (`rbitcoin:docs/operator/operations.md:387-395`).
+const SECOND: [&str; 10] = [
+    "seqsigwit.body",
+    "seqsigwit.loc",
+    "seqsigwit.off",
+    "seqsigwit.loc.ovf",
+    "txstat.body",
+    "txstat.ovf",
+    "txstat.blk",
+    "input.loc",
+    "input.off",
+    "input.body",
+];
+
+/// Makes the files `names` in the folder `store` of `dir`.
+fn put(dir: &Path, names: &[&str]) {
+    let store = dir.join("store");
+    fs::create_dir_all(&store).unwrap();
+    for name in names {
+        fs::write(store.join(name), "").unwrap();
+    }
+}
+
+/// LA-055: what a start with `-blocksdir` or `-prune` leaves in the node's directories decides about the next one. The
+/// fake makes none of it, so the test does. A start that does not fit ends before the node is started, and in the words
+/// of the options.
+#[test]
+fn a_start_that_does_not_fit_the_nodes_files_ends_before_the_node_is_started() {
+    let sandbox = Sandbox::new("files-left");
+    let node_dir = sandbox.node_dir();
+    let (blocks, other) = (sandbox.tmp.join("blocks"), sandbox.tmp.join("other"));
+    let option = |dir: &Path| {
+        fs::create_dir_all(dir).unwrap();
+        format!("-blocksdir={}", dir.display())
+    };
+    let (with, elsewhere) = (option(&blocks), option(&other));
+    let second = blocks.join("regtest/blocks/rbitcoin");
+    // `mapped` is the line that the option gives; the others are those of the sandbox's -listen=0.
+    let starts = |args: &[&str], mapped: Option<&str>| {
+        let mut launcher = sandbox.start(args);
+        launcher.wait_up();
+        let conf: Vec<_> = mapped
+            .into_iter()
+            .chain(["no_discover=1", "listen=0"])
+            .collect();
+        assert_eq!(mapped_lines(&sandbox.net()), conf, "{args:?}");
+        launcher.stop().stopped_cleanly();
+        fs::remove_file(node_dir.join(STARTED_FILE_NAME)).unwrap();
+    };
+    let fails = |args: &[&str], text: &str| {
+        sandbox.run(args).failed_with(&format!("Error: {text}\n"));
+        assert!(!node_dir.join(STARTED_FILE_NAME).exists(), "{args:?}");
+    };
+    let cold = format!("datadir_cold={}", second.display());
+
+    // The first start with -blocksdir, and what the node would leave.
+    starts(&[&with], Some(&cold));
+    put(&node_dir, &["meta", "seqsigwit.reloc"]);
+    put(&second, &SECOND);
+    starts(&[&with], Some(&cold));
+    let store = node_dir.join("store").display().to_string();
+    let last = format!(
+        " The last start had it in \"{}\".",
+        second.join("store").display()
+    );
+    fails(
+        &[],
+        &format!(
+            "This data directory was used with -blocksdir, and most of its block data is where that led.{last} Give the same -blocksdir again. To do without it, move the files back to \"{store}\" and then remove the file \"{store}/seqsigwit.reloc\"."
+        ),
+    );
+    fails(
+        &[&elsewhere],
+        &format!(
+            "-blocksdir does not lead to the block data of this data directory: there is none in \"{}/regtest/blocks/rbitcoin/store\".{last} Give the same -blocksdir as before.",
+            other.display()
+        ),
+    );
+    // The way back that the text describes.
+    for name in SECOND {
+        fs::rename(
+            second.join("store").join(name),
+            node_dir.join("store").join(name),
+        )
+        .unwrap();
+    }
+    fs::remove_file(node_dir.join("store/seqsigwit.reloc")).unwrap();
+    starts(&[], None);
+
+    // The same for -prune, which there is no way back from.
+    let pruned = Some("prune_seqsigwit=1");
+    starts(&["-prune=550"], pruned);
+    put(&node_dir, &["seqsigwit.prune"]);
+    starts(&["-prune=600"], pruned);
+    for args in [&[][..], &["-prune=0"], &["-reindex"]] {
+        fails(
+            args,
+            &format!(
+                "This data directory was used with -prune, and rbitcoin-node cannot use it without -prune again. Give -prune=550. To have all blocks again, remove \"{}\" and start without -prune: the whole chain is then downloaded again (-reindex does not do it). No wallet is in there unless -walletdir or -wallet put it there.",
+                node_dir.display()
+            ),
+        );
+    }
 }
 
 /// The processes whose parent is process `parent`. (Not every kernel has `/proc/<pid>/task/<tid>/children`.)

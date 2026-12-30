@@ -6,8 +6,8 @@
 //! [`Verdict::Refused`] that says what the node lacks); then the node's conf line or lines, in the form
 //! the node's `apply_kv` reads (`rbitcoin:crates/rbitcoin-node/src/config.rs:1480-2160`). They are pure
 //! functions of the arguments, called at every start whether their option is set or not, after
-//! parameter interaction (LA-026). They look outside in two places: `-asmap` reads its file, and `-i2psam` asks
-//! whether an address is one of this machine's.
+//! parameter interaction (LA-026). They look outside in three places: `-asmap` reads its file, `-blocksdir` looks
+//! whether it names the data directory, and `-i2psam` asks whether an address is one of this machine's.
 //!
 //! Options that act together share one reading: `-bind`, `-listen`, `-port` and `-whitebind` are the
 //! node's listeners ([`net`]), and with `-maxconnections`, `-i2psam`, `-listenonion` and `-discover` they say who can
@@ -20,11 +20,14 @@
 //! `IpAddr` parses; the other spellings `getaddrinfo` accepts (`127.1`, a scope id) are not taken.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
+use std::os::unix::ffi::OsStrExt;
 
 use rbw_args::{ArgsError, ArgsManager, ChainType};
 use rbw_coreutil::{SafeChars, sanitize_bytes, split_host_port_parts, to_integral};
 
+use crate::disk_space::MAIN_CHAIN;
 use crate::disposition::{NodeConf, Verdict};
+use crate::node_conf::NODE_DATADIR_NAME;
 use crate::options::OptionRow;
 use crate::order::{CoreStep, check_ports_of};
 
@@ -62,6 +65,7 @@ fn function(id: &str) -> Option<MapFn> {
         "assumevalid" => assumevalid,
         "maxmempool" => maxmempool,
         "minimumchainwork" => minimumchainwork,
+        "blocksdir" => blocksdir,
         "prune" => prune,
         "blockfilterindex" => blockfilterindex,
         "asmap" => asmap,
@@ -425,10 +429,34 @@ fn minimumchainwork(ctx: &Ctx<'_>) -> Out {
     Ok(vec![conf("min_chain_work", digits)])
 }
 
-/// `-prune` (section 3.2, decision D11): from 550 on it is `prune_seqsigwit=1`, with a warning that the
-/// size has no effect; `1`, manual pruning, is refused. Core's checks: `core:src/init.cpp:1031-1039`,
-/// `core:src/node/blockmanager_args.cpp:23-35`. Turning it off again is the node's to refuse
-/// (`rbitcoin:docs/operator/operations.md:381-383`).
+/// `-blocksdir` (section 3.2): `datadir_cold`, a directory of the node's own in the blocks directory that Core would
+/// use, so that one `-blocksdir` serves several chains and a real Core beside them. Of the node's files the large ones
+/// that only grow are there (`rbitcoin:docs/operator/operations.md:354-371`); LA-055 is about changing it later. The
+/// data directory itself is what is used without the option. A directory that does not exist is Core's error
+/// (`core:src/init.cpp:998-1000`), which the start gives.
+fn blocksdir(ctx: &Ctx<'_>) -> Out {
+    let Some(blocks) = ctx.args.blocks_dir_elsewhere()? else {
+        return Ok(Vec::new());
+    };
+    let moved = if ctx.args.get_int_arg_or("-prune", 0)? == 0 {
+        MAIN_CHAIN.blocks
+    } else {
+        MAIN_CHAIN.pruned_blocks
+    };
+    let text = format!(
+        "rbitcoin-node keeps a part of its block data there: on the main chain some {moved} GiB, while some {} GiB stay in the data directory. The next starts need -blocksdir too",
+        MAIN_CHAIN.data
+    );
+    let directory = blocks.join(NODE_DATADIR_NAME);
+    Ok(vec![
+        conf("datadir_cold", directory.as_os_str().as_bytes()),
+        warning("-blocksdir", &shown(ctx)?, &text),
+    ])
+}
+
+/// `-prune` (section 3.2, decision D11): from 550 on it is `prune_seqsigwit=1`, with a warning that says what stays;
+/// `1`, manual pruning, is refused. Core's checks: `core:src/init.cpp:1031-1039`,
+/// `core:src/node/blockmanager_args.cpp:23-35`. A start without it after one with it is LA-055's.
 fn prune(ctx: &Ctx<'_>) -> Out {
     let megabytes = ctx.args.get_int_arg_or("-prune", 0)?;
     if megabytes == 0 {
@@ -467,10 +495,13 @@ fn prune(ctx: &Ctx<'_>) -> Out {
             &[b"Prune configured below the minimum of 550 MiB.  Please use a higher number."],
         ));
     }
-    let text = "the node keeps the witness data of its last 288 blocks and never prunes to a size, so the target size has no effect; a node data directory that was started this way cannot be started without -prune again";
+    let text = format!(
+        "the target size has no effect: rbitcoin-node drops the signatures of the blocks before its last 288 and nothing else, so that on the main chain some {} GiB stay. This data directory cannot be used without -prune again, and a wallet that has to read older blocks cannot follow the node",
+        MAIN_CHAIN.data.saturating_add(MAIN_CHAIN.pruned_blocks)
+    );
     Ok(vec![
         conf("prune_seqsigwit", "1"),
-        warning("-prune", &value, text),
+        warning("-prune", &value, &text),
     ])
 }
 

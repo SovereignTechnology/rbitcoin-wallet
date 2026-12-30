@@ -157,7 +157,7 @@ trees = ["v32_1", "nodepin"]
 same = true
 status = "skip"
 reason = "node-gap"
-note = "upstream skip: no-prune: none (no blk*.dat / -blocksdir product)"
+note = "upstream skip: no-prune: none (no blk*.dat / -blocksdir product). The option is taken (spec/07 section 3.2), but the script looks for blk00000.dat"
 
 [[test]]
 name = "feature_blocksxor.py"

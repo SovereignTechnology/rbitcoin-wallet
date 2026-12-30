@@ -45,9 +45,9 @@ use rustix::process::{Pid, Signal, kill_process};
 use rbw_launcher_core::CHILD_ENVIRONMENT;
 
 use crate::build::{
-    BAD_PROFILE, BANNER, BLOCKSDIR_REFUSED, CHAIN_EXAMPLE, CONNECT_0_REFUSED, COPIES_NODE_LOG,
-    EDGE_EXAMPLE, EDGE_NAME, ENV_PROBE_EXAMPLE, LAUNCHER, MAINNET_REFUSED, NODE_CONF_EXTRA,
-    NODE_ENVIRONMENT, PROFILE, UTIL_EXAMPLE, WALLET_EXAMPLE,
+    BAD_PROFILE, BANNER, CHAIN_EXAMPLE, CONNECT_0_REFUSED, COPIES_NODE_LOG, EDGE_EXAMPLE,
+    EDGE_NAME, ENV_PROBE_EXAMPLE, LAUNCHER, MAINNET_REFUSED, NODE_CONF_EXTRA, NODE_ENVIRONMENT,
+    PROFILE, UTIL_EXAMPLE, WALLET_EXAMPLE,
 };
 
 const CLIENT: &str = "rbitcoin-wallet";
@@ -2432,16 +2432,12 @@ fn mainnet_is_refused_by_the_conformance_build_only() {
     );
 }
 
-/// `-blocksdir` (CM-012): the conformance build takes it as far as Core's check that the directory exists and Core's
-/// lock on the blocks directory beneath it (`core:src/init.cpp:998-1000`, `:1230-1245`), which `feature_filelock.py`
-/// (`:36-38`) asks of a second node given the first one's data directory; the product has Core's error for a directory
-/// that is not there, and refuses the option for one that is (LA-041).
-/// Either way the start ends before anything is started.
+/// `-blocksdir`: Core's check that the directory exists and Core's lock on the blocks directory beneath it
+/// (`core:src/init.cpp:998-1000`, `:1230-1245`), which `feature_filelock.py` (`:36-38`) asks of a second node given the
+/// first one's data directory. Either way the start ends before anything is started.
 #[test]
-fn blocksdir_is_checked_and_locked_by_the_conformance_build_and_refused_by_the_product() {
+fn blocksdir_is_checked_and_locked_before_anything_is_started() {
     let sandbox = Sandbox::new("blocksdir");
-    let refused =
-        |option: &str| BLOCKSDIR_REFUSED.map(|reason| format!("Error: {option} {reason}\n"));
 
     let missing = sandbox.tmp.join("no-such-dir");
     let option = format!("-blocksdir={}", missing.display());
@@ -2465,12 +2461,10 @@ fn blocksdir_is_checked_and_locked_by_the_conformance_build_and_refused_by_the_p
     fcntl_lock(&lock, FlockOperation::NonBlockingLockExclusive).unwrap();
     let option = format!("-blocksdir={}", other.display());
     let (run, _) = sandbox.run(&[&option]);
-    run.failed_with(&refused(&option).unwrap_or_else(|| {
-        format!(
-            "Error: Cannot obtain a lock on directory {}. {CLIENT} is probably already running.\n",
-            blocks.display()
-        )
-    }));
+    run.failed_with(&format!(
+        "Error: Cannot obtain a lock on directory {}. {CLIENT} is probably already running.\n",
+        blocks.display()
+    ));
     drop(lock);
     assert!(!sandbox.node_started());
 }

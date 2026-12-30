@@ -396,8 +396,8 @@ impl Categories {
             .map(|(_, name)| *name)
     }
 
-    /// Applies `-debug` and `-debugexclude`. The error is Core's `Unsupported logging category %s=%s.` Returns how often
-    /// [`DEPRECATED_CATEGORY_TEXT`] is to be logged.
+    /// Applies `-debug` and `-debugexclude`. The error is Core's `Unsupported logging category %s=%s.` Returns how
+    /// often [`DEPRECATED_CATEGORY_TEXT`] is to be logged.
     ///
     /// Port of `SetLoggingCategories` (`core:src/init/common.cpp:81`): the categories before the last
     /// `-debug=0` or `-debug=none` are disregarded.
@@ -441,8 +441,8 @@ impl Categories {
         Ok(deprecated)
     }
 
-    /// Checks every `-loglevel` value: a global level, or `<category>:<level>`. The errors are Core's. Returns how often
-    /// [`DEPRECATED_CATEGORY_TEXT`] is to be logged.
+    /// Checks every `-loglevel` value: a global level, or `<category>:<level>`. The errors are Core's. Returns how
+    /// often [`DEPRECATED_CATEGORY_TEXT`] is to be logged.
     ///
     /// Port of `SetLoggingLevel` (`core:src/init/common.cpp:62`) with `SetLogLevel` and
     /// `SetCategoryLogLevel` (`core:src/logging.cpp:598`, `:606`): `info`, `debug` and `trace` may be set.
@@ -553,6 +553,13 @@ impl Logger {
     /// How many lines are waiting for the log to open.
     pub(crate) fn buffered_len(&self) -> usize {
         self.buffered.len()
+    }
+
+    /// The texts of the waiting lines.
+    #[cfg(test)]
+    pub(crate) fn waiting(&self) -> Vec<String> {
+        let text = |entry: &Entry| String::from_utf8_lossy(&entry.message).into_owned();
+        self.buffered.iter().map(text).collect()
     }
 
     /// Forgets the waiting lines from position `len` on.
