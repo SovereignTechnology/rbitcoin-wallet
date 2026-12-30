@@ -7,7 +7,8 @@
 # earlier ones is run from the v32.1 tree, in expected-fail mode until rows are marked `run` (spec/09 CF-022,
 # CF-028). With test names, only those are run, with wallets if the gate is M1 or later. `M1-faults` runs the
 # first tranche's `run` rows through the fault proxy, repeated as many times as `RBW_FAULT_PASSES` says
-# (3; `RBW_FAULT_LATENCY_MS` 5, `RBW_FAULT_503_EVERY` 20: spec/09 CF-061). The pieces:
+# (3; `RBW_FAULT_LATENCY_MS` 5, `RBW_FAULT_503_EVERY` 20: spec/09 CF-061). Without test names both also run
+# TRANCHE_ORACLES, the gates from M1 on once and `M1-faults` in every pass. The pieces:
 #   - Bitcoin Core's release (for the stock bitcoin-cli) and its test tree, fetched by pin;
 #   - the old Core releases of pins.toml, when the run selects a row with profile previous-releases (M4), into
 #     <work dir>/releases, which the tests are given as PREVIOUS_RELEASES_DIR;
@@ -29,6 +30,9 @@ jobs="$(nproc)"
 [[ "${jobs}" -gt 8 ]] && jobs=8
 # Room on /dev/shm for one job: its nodes' datadirs, copied from the cache, and their wallets.
 SHM_PER_JOB_KIB=$((1536 * 1024))
+# Our scripts that stand for a test of the first tranche which cannot pass on this node, `wallet_basic` (spec/10 M1,
+# spec/11 U55). That test's row is a `skip`, so no selection of rows brings them in.
+TRANCHE_ORACLES=(basic_cases.py)
 # CF-061: the fault proxy's settings for `M1-faults`.
 fault_passes="${RBW_FAULT_PASSES:-3}"
 fault_latency="${RBW_FAULT_LATENCY_MS:-5}"
@@ -157,8 +161,19 @@ hash_files=(bitcoind rbw-edge-conformance rbw-util rbw-chain rbw-walletd rbitcoi
 [[ -f "${bin}/rbitcoin-node.real" ]] && hash_files+=(rbitcoin-node.real)
 ( cd "${bin}" && sha256sum "${hash_files[@]}" | cut -c1-80 )
 
-# `lab_gate.sh M1-faults`: the first tranche's `run` rows, repeated through the fault proxy (spec/09 CF-061). With
-# test names, only those, with wallets: to look at one finding again. Each named test must then pass under the faults,
+# run_oracles <out dir> <script...>: scripts of conformance/oracles/ on our binaries and the node beside them.
+run_oracles() {
+    local out="$1"
+    shift
+    python3 "${here}/run_oracle.py" --tree-dir "${work}/tree-v32_1" --bindir "${bin}" \
+        --core-release "${work}/core-release" --client-name "${name}" \
+        --client-name-file "${bin}/rbw-conformance-client-name" --no-wallet-file "${bin}/rbw-conformance-no-wallet" \
+        --out "${out}" --tmpdirprefix "${tests_dir}" --pass-arg=--v2transport --timeout-factor 4 \
+        "${releases[@]}" "$@"
+}
+
+# `lab_gate.sh M1-faults`: the first tranche's `run` rows and TRANCHE_ORACLES, repeated through the fault proxy (spec/09
+# CF-061). With test names, only those, with wallets: to look at one finding again. Each named test must then pass under the faults,
 # a `skip` row too, which the runner alone would count as an expected failure (CF-028). The run is red as well when
 # no node went through the proxy, or when the proxy was to refuse requests and refused none: then the faults were not
 # tried, whatever the tests say.
@@ -190,6 +205,8 @@ for name in red:
     print(f"   {name}: not green under faults")
 sys.exit(1 if red or not tests else 0)
 PY
+        else
+            run_oracles "${out}-oracles" "${TRANCHE_ORACLES[@]}" || rc=1
         fi
     done
     log="${work_abs}/fault-proxy.log"
@@ -217,11 +234,8 @@ if [[ "${gate}" == oracles ]]; then
     rm -rf "${product}" && mkdir -p "${product}"
     for b in rbw-launcher rbw-edge rbw-util rbw-chain rbw-walletd; do cp "${work}/target/release/${b}" "${product}/${b}"; done
     cp "${work}/node/rbitcoin-node" "${product}/rbitcoin-node"
-    RBW_PRODUCT_BIN="${product}" python3 "${here}/run_oracle.py" --tree-dir "${work}/tree-v32_1" --bindir "${bin}" \
-        --core-release "${work}/core-release" --client-name "${name}" \
-        --client-name-file "${bin}/rbw-conformance-client-name" --no-wallet-file "${bin}/rbw-conformance-no-wallet" \
-        --out "${work}/out-oracles" --tmpdirprefix "${tests_dir}" --pass-arg=--v2transport --timeout-factor 4 \
-        "${releases[@]}" "$@"
+    export RBW_PRODUCT_BIN="${product}"
+    run_oracles "${work}/out-oracles" "$@"
     exit $?
 fi
 
@@ -240,6 +254,9 @@ python3 "${here}/run_functional.py" --tree v32_1 --tree-dir "${work}/tree-v32_1"
     --client-name-file "${bin}/rbw-conformance-client-name" --no-wallet-file "${bin}/rbw-conformance-no-wallet" --prebuild-cache --out "${work}/out-${gate}" "${releases[@]}" \
     --pass-arg=--v2transport --jobs "${jobs}" --timeout-factor 4 --label "${label}" --emit --emit-logs "${RBW_EMIT_LOGS:-60}" --emit-node-logs "${RBW_EMIT_NODE_LOGS:-120}" \
     --tmpdirprefix "${tests_dir}" || rc=$?
+if [[ $# -eq 0 && "${gate}" == M* ]]; then
+    run_oracles "${work}/out-${gate}-oracles" "${TRANCHE_ORACLES[@]}" || rc=1
+fi
 # What one node's cached datadir takes, used and as its files say: the measure for SHM_PER_JOB_KIB.
 cache="${work}/out-${gate}/cache/node0"
 if [[ -d "${cache}" ]]; then
