@@ -119,15 +119,20 @@ rbw-launcher  parent of all. Reads configuration, resolves wallet names to paths
   is empty for the supported release); (b) a process group of its own, so that a signal sent to the launcher's
   process group, a terminal's Ctrl-C for one, reaches the launcher alone and the launcher decides when and how
   each child is told to stop (`07` LA-062, LA-069, LA-213); (c) `/dev/null` as its standard input, unless that
-  is its control channel (SE-016). The node and our own processes are executed by an absolute path: `PATH` is
-  never searched for them. The shim cannot be selected by any input of `bitcoind` and refuses to run for
-  anything but its launcher (`07` LA-070). A hook command of the operator's is the
+  is its control channel (SE-016); (d) no descriptor beyond its standard three. What the launcher opens is
+  close-on-exec, and so is, from its first step on, whatever it was itself started with: a terminal, a service
+  manager or a CI runner can leave descriptors open, and Core passes them on. Where these cannot be marked with one
+  call (Linux before 5.11, or an outer sandbox that refuses it), they are marked one by one, and where that fails
+  as well the launcher ends with an error before it starts anything. The node and our own processes are executed by
+  an absolute path: `PATH` is never searched for them. The shim cannot be selected by any input of `bitcoind` and
+  refuses to run for anything but its launcher (`07` LA-070). A hook command of the operator's is the
   exception to rule (a): since step S23 it gets the launcher's environment and working directory, as Core's
   children get `bitcoind`'s (`07` LA-126). What it runs, and who may read that environment, is the operator's own
-  choice; the launcher puts nothing into its environment and no secret reaches it there (SE-019). Rules (b) and (c)
-  hold for it. Verified by: the launcher's spawn tests
-  (the node's environment, the environment of every other child read from inside it, its command line, its process
-  group, a shim started by another program);
+  choice; the launcher puts nothing into its environment and no secret reaches it there (SE-019). Rules (b), (c)
+  and (d) hold for it. Verified by: the launcher's spawn tests
+  (the node's environment, the environment and the descriptors of every other child read from inside it, its command
+  line, its process group, a shim started by another program); `rbw-sandbox`'s tests (descriptors marked where the
+  one call is refused, and the error where `/proc` is closed too);
   `probe:no-exec-outside-launcher`, `probe:node-env-scrub`.
 - **SE-013** The protocol between the edge and a wallet process is the Core JSON-RPC request itself plus the envelope,
   using the shared `rbw-rpc-model` types. There is no second, private wallet API to design, fuzz and keep in step.
@@ -693,9 +698,14 @@ time, the default posture toward a wallet we did not create is suspicion:
   pre-encryption pages; Core does not do this, and that residue is stated in the user documentation.
 - **SE-081** Never open a loaded `wallet.dat` through a second file descriptor in the same process (closing it
   would release the lock that keeps Core out).
-- **SE-082** **Mainnet-keys gate.** Until M3's exit criteria are met, `rbw-walletd` refuses to create, load or
-  import private keys on mainnet. The refusal is compiled in, not a configuration default: lifting it is a
-  release decision recorded in `10-milestones.md`. Watch-only wallets on mainnet are allowed from M2.
+- **SE-082** **Mainnet-keys gate.** Until M3's exit criteria are met, `rbw-walletd` refuses to create, load or import
+  private keys on mainnet. The refusal is compiled in, not a configuration default: lifting it is a release decision
+  recorded in `10-milestones.md`. Watch-only wallets on mainnet are allowed from M2. A wallet with private keys,
+  encrypted or not, is refused on the copy that is audited before it is opened (`05` WF-170), and that copy is
+  deleted, so that a refusal leaves no keys behind it. Copies that an earlier build made, which audited such a wallet
+  and kept the copy, are not looked for: an operator removes them by hand, and nothing depends on them (`05` WF-170).
+  Verified by:
+  `a_wallet_with_private_keys_is_not_loaded_on_main` in `crates/rbw-wallet/src/tests/process.rs`.
 - **SE-083** Mutual exclusion with a running Bitcoin Core is not something a file lock can prove. Core itself
   opens and closes a second descriptor on wallet files it inspects (`core:src/wallet/db.cpp:23-73`, `:126-142`),
   and POSIX advisory locks are dropped when any descriptor on the file is closed. Measured on Core 32.1: after
