@@ -2249,7 +2249,7 @@ reason = "not-yet"
 gate = "M1"
 nodepin_needs = "starts its nodes with `-maxfeerate`, an option added after 32.1 (`Invalid parameter` on 32.1)"
 needs = "wallet encryption"
-note = "blocked for now by a node gap: it reads `getnetworkinfo.relayfee` as its fee rate after starting its nodes with `-minrelaytxfee=0.00001000`; the node prints its built-in 0.1 sat/vB there (spec/11 U8). The rest of the script is not yet reached (lab of 2026-12-06)"
+note = "blocked for now by a node gap: it reads `getnetworkinfo.relayfee` as its fee rate after starting its nodes with `-minrelaytxfee=0.00001000`; the node prints its built-in 0.1 sat/vB there (spec/11 U8). Fixed on the node's `master`, where the whole script passes (commit 51f958d23, 2026-12-30): `run` with the next node pin"
 
 [[test]]
 name = "wallet_gethdkeys.py"
