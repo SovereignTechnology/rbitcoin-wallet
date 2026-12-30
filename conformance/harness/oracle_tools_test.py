@@ -13,6 +13,8 @@
   table;
 - the end of the baseline run (conformance/harness/baseline.sh): one that did not record a text of Core's ends with 1,
   after the rest is done;
+- when the runner of Core's tests (conformance/harness/run_functional.py) runs a script again: only one that names a gap
+  of the node, and only after a failure of which a node's log proves that gap;
 - what the JoinMarket labs make of a run of their consumer's suite (conformance/harness/suite_report.py): one that its
   time limit cut off has not passed, though its report names no fault.
 
@@ -400,6 +402,115 @@ class SuiteReport(unittest.TestCase):
                 run = self.judge("summary", self.folder, "core", "ours")
                 self.assertEqual((run.returncode, run.stderr), (status, ""))
                 self.assertIn(says, run.stdout.splitlines())
+
+
+# Stands in for Core's test_runner.py: each call takes the next word of a script's plan, and leaves of a failed script
+# what Core's leaves.
+RUNNER = """
+import json, sys
+from pathlib import Path
+options = dict(a[2:].split("=", 1) for a in sys.argv[1:] if a.startswith("--"))
+plan_file = Path(options["plan"])
+plan = json.loads(plan_file.read_text())
+run = Path(options["tmpdirprefix"]) / f"test_runner_{plan['calls']}"
+plan["calls"] += 1
+lines = []
+for number, name in enumerate(a for a in sys.argv[1:] if not a.startswith("--")):
+    word = plan[name].pop(0)
+    lines.append(f"{name},{'Passed' if word == 'pass' else 'Failed'},1")
+    if word != "pass":
+        node = run / f"{name.removesuffix('.py')}_{number}" / "node1" / "regtest"
+        (node / "rbitcoin").mkdir(parents=True)
+        (node.parent.parent / "test_framework.log").write_text("Test failed. See above")
+        for log, proof in (("debug.log", "gap"), ("rbitcoin/node.log", "gap in its own")):
+            (node / log).write_text("p2p: peer decode queue full" if word == proof else "nothing")
+    print(f"{number + 1}/9 - {name} {'passed' if word == 'pass' else 'failed (exit code 1)'}, Duration: 1 s")
+plan_file.write_text(json.dumps(plan))
+Path(options["resultsfile"]).write_text("test,status,duration\\n" + "\\n".join(lines) + "\\n")
+"""
+
+
+class GapsByChance(unittest.TestCase):
+    ROW, OTHER = "wallet_importdescriptors.py", "wallet_labels.py"
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.runner = load("harness/run_functional.py")
+        functional = self.folder / "tree" / "test" / "functional"
+        functional.mkdir(parents=True)
+        (functional / "test_runner.py").write_text(RUNNER)
+        (self.folder / "bitcoind").write_text("")
+
+    def run_plan(self, plan):
+        """The exit status, and result, outcome and number of runs of each script; every word of the plan was used."""
+        tree, plan_file, out = self.folder / "tree", self.folder / "plan.json", self.folder / "out"
+        plan_file.write_text(json.dumps({"calls": 0, **plan}))
+        argv = ["run_functional.py", "--tree", "v32_1", "--tree-dir", str(tree), "--bin",
+                f"bitcoind={self.folder / 'bitcoind'}", "--wallet", "--client-name", "x", "--out", str(out),
+                "--tmpdirprefix", str(self.folder / "t"), f"--pass-arg=--plan={plan_file}"]
+        argv += [word for name in plan for word in ("--name", name)]
+        pins = self.runner.inv.load_toml(self.runner.inv.PINS)
+        at_the_pin = types.SimpleNamespace(stdout=pins["tree"]["v32_1"]["commit"])
+        with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()) as said, \
+                mock.patch.object(self.runner.subprocess, "run", return_value=at_the_pin):
+            status = self.runner.main()
+        left = json.loads(plan_file.read_text())
+        self.assertEqual([left[name] for name in plan], [[] for _ in plan], said.getvalue())
+        tests = json.loads((out / "summary.json").read_text())["tests"]
+        return status, {t["name"]: (t["result"], t["outcome"], t["runs"]) for t in tests}, said.getvalue()
+
+    def test_a_script_runs_again_only_while_the_nodes_log_proves_its_gap(self):
+        for words, status, result in (
+            (["pass"], 0, ("pass", "ok", 1)),
+            (["gap", "pass"], 0, ("pass", "ok", 2)),
+            (["gap in its own", "gap", "pass"], 0, ("pass", "ok", 3)),
+            (["gap"] * 5, 1, ("fail", "REGRESSION", 5)),
+            (["other"], 1, ("fail", "REGRESSION", 1)),
+            (["gap", "other"], 1, ("fail", "REGRESSION", 2)),
+        ):
+            with self.subTest(words):
+                found, results, said = self.run_plan({self.ROW: list(words)})
+                self.assertEqual((found, results), (status, {self.ROW: result}))
+                self.assertEqual(f"{result[2]} runs   {self.ROW}" in said, result[2] > 1)
+
+    def test_no_other_script_runs_again(self):
+        found, results, _ = self.run_plan({self.ROW: ["gap", "pass"], self.OTHER: ["pass"]})
+        self.assertEqual((found, results), (0, {self.ROW: ("pass", "ok", 2), self.OTHER: ("pass", "ok", 1)}))
+        found, results, _ = self.run_plan({self.ROW: ["gap", "pass"], self.OTHER: ["gap"]})
+        self.assertEqual((found, results), (1, {self.ROW: ("pass", "ok", 2), self.OTHER: ("fail", "REGRESSION", 1)}))
+
+    def test_every_entry_that_failed_needs_its_own_proof(self):
+        row = {"name": self.ROW, "status": "run", "by_chance": "U54"}
+        both = {f"{self.ROW} --a": ("Failed", "1"), f"{self.ROW} --b": ("Failed", "1"), self.ROW: ("Passed", "1")}
+        stem = self.ROW.removesuffix(".py")
+        for what, proven, again in (
+            ("both", {f"{stem}_1": {"U54"}, f"{stem}_2": {"U54"}, "wallet_labels_3": set()}, True),
+            ("one of them", {f"{stem}_1": {"U54"}, f"{stem}_2": set()}, False),
+            ("one left nothing", {f"{stem}_1": {"U54"}}, False),
+            ("another script's", {f"{stem}_1": {"U54"}, f"{stem}_more_2": {"U54"}}, False),
+        ):
+            with self.subTest(what):
+                self.assertEqual(self.runner.may_run_again(row, "fail", both, proven), again)
+        proven = {f"{stem}_1": {"U54"}, f"{stem}_2": {"U54"}}
+        self.assertFalse(self.runner.may_run_again({**row, "status": "skip"}, "fail", both, proven))
+        self.assertFalse(self.runner.may_run_again(row, "pass", both, proven))
+
+    def test_a_gap_belongs_to_a_run_row_with_a_note(self):
+        inv = self.runner.inv
+        rows = inv.load_rows()
+        self.assertEqual(inv.validate(rows), [])
+        gap = (inv.CONFORMANCE.parent / "spec" / "11-open-questions.md").read_text(encoding="utf-8")
+        self.assertEqual([name for name in inv.BY_CHANCE if f"\n| {name} | " not in gap], [])
+        for change, says in (
+            ({"by_chance": "U1"}, "by_chance must be one of ['U54']"),
+            ({"note": ""}, "`by_chance` needs a note that says what in the script meets the gap"),
+            ({"status": "skip", "reason": "not-yet"}, "`by_chance` is for a run row: a skip is not required to pass"),
+        ):
+            with self.subTest(says):
+                changed = [{**row, **change} if row["name"] == self.ROW else row for row in rows]
+                self.assertEqual(inv.validate(changed), [f"{self.ROW}: {says}"])
 
 
 if __name__ == "__main__":

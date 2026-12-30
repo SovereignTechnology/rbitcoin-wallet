@@ -85,16 +85,16 @@ cookie authentication, and connects test peers over P2P. Our launcher is that `b
 
 - **CF-020** The tests are Core's files at the pinned tag, unmodified, fetched by commit. We do not copy or edit
   them.
-- **CF-021** `conformance/inventory.toml` lists every test file of both test trees (CF-026) with `status` (`run`
-  or `skip`) and, for a skip, a `reason` from the closed list of CF-024. `name`, `status` and `reason` are
-  rbitcoin's own fields (`rbitcoin:docs/core-functional.md`, "Inventory schema"), and each row carries
-  rbitcoin's classification of the same script in `upstream`, so the two inventories compare mechanically.
-  Our own fields: `trees` and `same` (which tree has the script, and whether the two copies are identical),
-  `gate` (the first gate that requires a pass: `G-a`, `G-b`, `G-c` inside M0, then `M1` to `M4`; a gate runs
-  its own rows and those of every earlier gate), `milestone` where the whole script is green later than its
-  gate, `profile` (extra test configuration, `conformance/harness/profiles.toml`), `variants`, `tree_skip`,
-  `needs` and `note`. `reason = "unknown"` is not allowed. `conformance/tools/check_inventory.py` checks the
-  schema offline, and against rbitcoin's inventory and the two Core trees when given them.
+- **CF-021** `conformance/inventory.toml` lists every test file of both test trees (CF-026) with `status` (`run` or
+  `skip`) and, for a skip, a `reason` from the closed list of CF-024. `name`, `status` and `reason` are rbitcoin's own
+  fields (`rbitcoin:docs/core-functional.md`, "Inventory schema"), and each row carries rbitcoin's classification of
+  the same script in `upstream`, so the two inventories compare mechanically. Our own fields: `trees` and `same`
+  (which tree has the script, and whether the two copies are identical), `gate` (the first gate that requires a pass:
+  `G-a`, `G-b`, `G-c` inside M0, then `M1` to `M4`; a gate runs its own rows and those of every earlier gate),
+  `milestone` where the whole script is green later than its gate, `profile` (extra test configuration,
+  `conformance/harness/profiles.toml`), `variants`, `tree_skip`, `by_chance` (CF-022), `needs` and `note`. `reason =
+  "unknown"` is not allowed. `conformance/tools/check_inventory.py` checks the schema offline, and against rbitcoin's
+  inventory and the two Core trees when given them.
 - **CF-027** **A skip is not a pass.** Core's framework lets a script skip itself when the test configuration
   says a component is missing (exit status 77), and Core's runner then reports success. Our runner
   (`conformance/harness/run_functional.py`) counts a row green only if every runner entry of the script
@@ -113,9 +113,13 @@ cookie authentication, and connects test peers over P2P. Our launcher is that `b
   157 in-scope scripts that the guest can run (four skip themselves: three need old Core releases, one the
   Python ZMQ module); in the node-pin tree it passes 38 of the 66 that differ and fails 26.
   `conformance/tools/check_inventory.py` fails when a row and the recorded run disagree.
-- **CF-022** **Ratchet.** A test moves from `skip` to `run` only when the unmodified script is green three times
-  in a row. A test never moves from `run` to `skip` without a recorded reason reviewed by the owner. CI fails if
-  a `run` test fails.
+- **CF-022** **Ratchet.** A test moves from `skip` to `run` only when the unmodified script is green three times in a
+  row. A test never moves from `run` to `skip` without a recorded reason reviewed by the owner. CI fails if a `run`
+  test fails. A gap of the node can fail a script in some runs and not in others. Such a `run` row names the gap
+  (`by_chance`, a number of `11` §2), and `BY_CHANCE` in `conformance/tools/inventory.py` has the words that the node
+  writes to its log when it was the gap. After a failed run whose node logs have those words the runner runs the
+  script again, up to five times in all, and the summary says how many runs it took. A failure without them is a
+  regression at once.
 - **CF-023** **Conformance mode is enumerated.** Everything the launcher and front do differently for tests
   (`07-launcher.md`, conformance mode) is listed in one table in this repository, each row with the test that
   needs it and why the product behaviour differs. A difference not in the table is a bug. The table is expected
