@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use rbw_coreutil::hex_str;
 use rbw_descriptor::signing_provider::SigningProvider;
 use rbw_descriptor::{DescriptorCache, FlatSigningProvider, OutputType, descriptor_checksum};
 use rbw_keys::key_io::{encode_destination, encode_ext_key, encode_ext_pub_key, encode_secret};
@@ -220,6 +221,75 @@ fn descriptors_of_a_load() {
             "Invalid characters in payload".to_owned()
         ))
     );
+}
+
+/// The positions of all descriptors of a file together have a limit (WF-184), and nothing is derived from a file that
+/// is beyond it.
+#[test]
+fn a_load_has_a_limit() {
+    let ranged = with_checksum(&format!("wpkh({}/0/*)", xpub(&master(1))));
+    let single = with_checksum(&format!("wpkh({})", hex_str(key(1).pub_key().as_bytes())));
+    // What a load with at most ten positions says, and how many managers it made.
+    let load = |descriptors: &[(&str, i32, i32, i32)]| {
+        let wallet = TestWallet::new();
+        wallet.write_flags();
+        for (id, (text, next_index, range_start, range_end)) in (0..).zip(descriptors) {
+            let record = records::WalletDescriptor {
+                descriptor: SecretBytes::new(text.as_bytes().to_vec()),
+                creation_time: 0,
+                next_index: *next_index,
+                range_start: *range_start,
+                range_end: *range_end,
+            };
+            let written = wallet
+                .batch()
+                .write_descriptor(DescriptorId([id; 32]), &record);
+            written.expect("written");
+        }
+        let options = LoadOptions {
+            wallet_name: String::new(),
+            external_signer: false,
+        };
+        let check = LoadCheck::new(&params::REGTEST, 1).with_at_most(10);
+        wallet.lines();
+        let loaded = load_wallet(&wallet.batch(), &options, &check, &wallet.log);
+        let errors: Vec<String> = wallet
+            .lines()
+            .into_iter()
+            .map(|(_, text)| text)
+            .filter(|text| text.starts_with("Error"))
+            .collect();
+        assert_eq!(loaded.is_err(), !errors.is_empty(), "{errors:?}");
+        (errors, check.into_managers().len())
+    };
+    let too_many = "Error: The descriptors of this wallet have more than 10 addresses";
+    let no_cache = "Error: Unable to expand wallet descriptor from cache";
+    for (next, start, end, error) in [
+        (0, 0, 10, Some(no_cache)),
+        (0, 0, 11, Some(too_many)),
+        (0, 5, 11, Some(too_many)),
+        (0, 0, i32::MAX, Some(too_many)),
+        (0, i32::MIN, 0, Some(no_cache)),
+        // What the next top-up would derive.
+        (10, 0, 0, None),
+        (11, 0, 0, Some(too_many)),
+        (i32::MAX, 0, 0, Some(too_many)),
+        (-1, 0, -1, None),
+    ] {
+        let (errors, managers) = load(&[(&ranged, next, start, end)]);
+        assert_eq!(errors, Vec::from_iter(error), "{next} {start} {end}");
+        assert_eq!(managers, usize::from(error.is_none()));
+    }
+    // Together. The range of one that has none counts as one position, whatever the file says (WF-055).
+    let whole = load(&[
+        (&single, 0, 0, i32::MAX),
+        (&ranged, 6, 0, 0),
+        (&ranged, 3, 0, 0),
+    ]);
+    assert_eq!(whole, (Vec::new(), 3));
+    // The last one is too much, and nothing was made of the first.
+    let more = load(&[(&single, 0, 0, 1), (&ranged, 6, 0, 0), (&ranged, 4, 0, 0)]);
+    assert_eq!(more, (vec![too_many.to_owned()], 0));
 }
 
 #[test]

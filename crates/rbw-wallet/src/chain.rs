@@ -87,6 +87,8 @@ pub struct BlockInfo<'a> {
     pub height: i32,
     /// Its transactions. Core asserts that they are there.
     pub transactions: &'a [Transaction],
+    /// Its own time.
+    pub time: i64,
     /// The greatest time among it and its ancestors.
     pub chain_time_max: i64,
 }

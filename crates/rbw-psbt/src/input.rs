@@ -9,6 +9,7 @@ use rbw_keys::signature_data::{
     TapScriptSigs,
 };
 use rbw_keys::taproot_builder::{ControlBlock, LeafScripts};
+use rbw_keys::transaction::SEQUENCE_FINAL;
 use rbw_keys::{
     KeyId, KeyOriginInfo, OutPoint, PubKey, Script, Transaction, TxOut, Txid, XOnlyPubKey,
 };
@@ -138,6 +139,22 @@ impl PsbtInput {
     /// `GetVersion` (`core:src/psbt.h:328`): the version of the PSBT this is for.
     pub fn version(&self) -> PsbtVersion {
         self.version
+    }
+
+    /// Its part of [`crate::PartiallySignedTransaction::to_version_0`].
+    pub(crate) fn make_version_0(&mut self) {
+        self.version = PsbtVersion::V0;
+        self.sequence = Some(self.sequence.unwrap_or(SEQUENCE_FINAL));
+        self.time_locktime = None;
+        self.height_locktime = None;
+    }
+
+    /// Its part of [`crate::PartiallySignedTransaction::take_version_of`].
+    pub(crate) fn take_version_of(&mut self, other: &Self) {
+        self.version = other.version;
+        self.sequence = other.sequence;
+        self.time_locktime = other.time_locktime;
+        self.height_locktime = other.height_locktime;
     }
 
     /// `GetOutPoint` (`core:src/psbt.cpp:285-288`).

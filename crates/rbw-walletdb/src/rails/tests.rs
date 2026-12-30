@@ -81,6 +81,7 @@ impl Wallet {
         self.open(Some(Audit {
             options: &options,
             check,
+            refuse_keys: None,
         }))
     }
 
@@ -502,6 +503,36 @@ fn an_audit_that_fails() {
         .expect("write");
     open.close().expect("close");
     wallet.audited().expect("open").close().expect("close");
+}
+
+/// What a file brings that is not Core's is refused before `integrity_check`, which would work out the expression of an
+/// index or of a column for every record. In each of these the expression does not fit what is stored, so that
+/// `integrity_check` would say so if it came first.
+#[test]
+fn an_expression_in_the_file_is_not_worked_out() {
+    for sql in [
+        "CREATE INDEX i ON main(length(key));
+         PRAGMA writable_schema = ON;
+         UPDATE sqlite_schema SET sql = 'CREATE INDEX i ON main(length(value) + 1000)' WHERE name = 'i';",
+        "CREATE INDEX i ON main(value) WHERE length(key) > 1000000;
+         PRAGMA writable_schema = ON;
+         UPDATE sqlite_schema SET sql = 'CREATE INDEX i ON main(value) WHERE length(key) > 0' WHERE name = 'i';",
+        "ALTER TABLE main RENAME TO old;
+         CREATE TABLE main(key BLOB PRIMARY KEY NOT NULL, value BLOB NOT NULL, g INT NOT NULL AS (length(key)));
+         INSERT INTO main(key, value) SELECT key, value FROM old;
+         DROP TABLE old;
+         PRAGMA writable_schema = ON;
+         UPDATE sqlite_schema SET sql = 'CREATE TABLE main(key BLOB PRIMARY KEY NOT NULL, value BLOB NOT NULL, g INT NOT NULL AS (nullif(length(key), length(key))))' WHERE name = 'main';",
+    ] {
+        let wallet = Wallet::new();
+        wallet.foreign("INSERT INTO main VALUES(X'0178', X'01')");
+        wallet.foreign(sql);
+        let error = wallet.refused(Rail::Hostile);
+        assert_eq!(
+            error.text, "The wallet file holds something beside Core's table of records",
+            "{sql}"
+        );
+    }
 }
 
 /// What Core's checks let through and WF-173 does not, found on the copy.
@@ -1040,6 +1071,7 @@ fn a_file_to_restore() {
         let audit = audit.then_some(Audit {
             options: &options,
             check: &Check,
+            refuse_keys: None,
         });
         check_file(file, &wallet.rails, &settings(&wallet.lines), audit)
     };

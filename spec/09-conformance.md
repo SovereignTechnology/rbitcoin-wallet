@@ -419,10 +419,38 @@ passes all 92 tests, ours all but the one that starts its node with `-rest`, whi
 
 ## 11. Oracle 9: fuzzing
 
-Targets, each with a corpus seeded from Core's test data at the tag: the Core-grammar descriptor parser
-(differential against Core's `getdescriptorinfo` for accept/reject and canonical string), PSBT v0 and v2
-(differential against `decodepsbt`), the wallet-file reader and the dump parser, the JSON-RPC envelope, the
-edge-to-wallet protocol, BIP158 filter matching, the `bitcoin:` URI parser.
+The targets are in `fuzz/`, a workspace of its own, so that no lockfile and no program of the wallet has libFuzzer in
+it. They start from Core's test data at the tag, as the crates' tests have it, and from files that our own writers make.
+A target is not only a hunt for panics: what a parser takes has to survive the way back, and where two readers of ours
+read the same bytes, they have to agree.
+
+| target | reads | and holds that |
+|---|---|---|
+| `json` | JSON | the reader and the scanner of spans take the same texts; what was read, written out, reads the same |
+| `http` | requests on one connection | they are the same requests however the bytes are cut |
+| `message` | a frame between two of our processes | a message has one encoding |
+| `signer_request` | what the wallet process asks of an external signer | a request is the one its frame says |
+| `signer_reply` | what an external signer answers | a PSBT that is taken is of our transaction (SE-033) |
+| `descriptor` | descriptors | the public text parses to itself; the cache gives the scripts that the keys give |
+| `infer` | scripts | the descriptor inferred for a script is of that script |
+| `psbt` | PSBTs of both versions, and their analysis with the scripts run | the bytes written read the same |
+| `transaction` | transactions and blocks | the wallet's reader and the one that walks over a block take the same bytes |
+| `filter` | BIP158 filters | a filter has every script it was made of |
+| `address` | addresses and keys on each chain | the text written reads the same |
+| `record` | single records of a wallet | the record written reads the same |
+| `wallet` | all records of a wallet, loaded | |
+| `dump` | a dump, made into a wallet | nothing is left of one that failed |
+| `bdb` | legacy wallet files | laid out again, they have the same records; none has more bytes than its file |
+
+- **CF-085** `tools/fuzz.sh run` builds the targets with the coverage that libFuzzer reads, and runs a negative control
+  first: a target that fails for one input, which no blind search finds. When it is not found, the run fails, whatever
+  the others say. Every pull request runs each target for a minute, the weekly run for a quarter of an hour. The same
+  functions are called by ordinary tests with the seeds and with what is near them (`tools/fuzz.sh check`).
+
+Not there: the JSON-RPC envelope of the edge by itself (what it reads goes through `http` and `json`); the `bitcoin:`
+URI parser, which is the GUI's; and Core as the judge of what a descriptor or a PSBT is, inside the fuzzer. For that,
+Core is asked by the runs of section 5 (CF-034 for descriptors). There is no address sanitizer, which needs a nightly
+compiler: our crates have no `unsafe` code but `rbw-sandbox`, which parses nothing.
 
 ## 12. Oracle 10: secret canaries
 

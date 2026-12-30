@@ -492,5 +492,5 @@ functional test, no harness fetch. Everything was linted with clippy `-D warning
 - the backup and its name;
 - the rollback, and the RPC result.
 
-Also not built: the process side above, the ported functional tests, and a fuzz target (one needs `libfuzzer-sys`,
-a new crate). There is no test of an HD plan against Core's own descriptors.
+Also not built: the process side above and the ported functional tests. (The fuzz target is there since 2026-12-29:
+`fuzz/`, target `bdb`.) There is no test of an HD plan against Core's own descriptors.
