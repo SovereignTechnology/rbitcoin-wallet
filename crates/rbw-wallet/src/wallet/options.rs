@@ -9,7 +9,7 @@ use rbw_spkm::DEFAULT_KEYPOOL_SIZE;
 use rbw_walletdb::log::Log;
 
 use crate::chain::{Chain, ChainError};
-use crate::fees::clamp_node_feerate;
+use crate::fees::clamp_node_minimum;
 
 /// `HIGH_TX_FEE_PER_KB` (`core:src/wallet/wallet.h:139`).
 const HIGH_TX_FEE_PER_KB: i64 = COIN / 100;
@@ -74,6 +74,9 @@ pub struct WalletArgs {
     /// Not a Core option: `-rbwmaxfeerate`. The node is trusted for chain validity, not for
     /// what the user should pay.
     pub max_fee_rate: i64,
+    /// The user's own `-minrelaytxfee`, 0 without one. The ceiling is for the node's word, and up to this rate the
+    /// relay minimum is the user's.
+    pub relay_min_fee: i64,
     /// `m_consolidate_feerate`.
     pub consolidate_feerate: i64,
     /// `m_confirm_target`.
@@ -111,6 +114,7 @@ impl Default for WalletArgs {
             discard_rate: 10_000,
             max_tx_fee: COIN / 10,
             max_fee_rate: DEFAULT_MAX_FEE_RATE,
+            relay_min_fee: 0,
             consolidate_feerate: 10_000,
             confirm_target: 6,
             spend_zero_conf_change: true,
@@ -226,6 +230,13 @@ impl WalletArgs {
             args.max_fee_rate = fee;
         }
 
+        if let Some(text) = options.get("-minrelaytxfee") {
+            let Some(fee) = parse_money(&text) else {
+                return Ok(Err(amount_error("minrelaytxfee", &text)));
+            };
+            args.relay_min_fee = fee;
+        }
+
         if let Some(text) = options.get("-maxtxfee") {
             let Some(fee) = parse_money(&text) else {
                 return Ok(Err(amount_error("maxtxfee", &text)));
@@ -237,8 +248,9 @@ impl WalletArgs {
                 );
             }
             // The floor is the node's relay minimum, capped as every rate the node reports is (`spec/03b` WT-507):
-            // a node that reports more cannot refuse a -maxtxfee the ceiling allows. -rbwmaxfeerate is read above.
-            let relay_min_fee = clamp_node_feerate(
+            // a node that reports more cannot refuse a -maxtxfee the ceiling allows. -rbwmaxfeerate and
+            // -minrelaytxfee are read above.
+            let relay_min_fee = clamp_node_minimum(
                 log,
                 &args,
                 FeeRate::from_sat_per_kvb(chain.relay_min_fee()?),

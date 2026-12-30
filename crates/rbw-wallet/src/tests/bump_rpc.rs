@@ -1043,3 +1043,33 @@ fn floors_of_a_bump_are_capped() {
         "-4: New fee rate (0.00009) is lower than the minimum fee rate (0.0001) to get into the mempool -- "
     );
 }
+
+/// The mempool minimum of a node with the user's own `-minrelaytxfee` holds for a bump also above `-rbwmaxfeerate`: the
+/// replacement would be refused under it.
+#[test]
+fn the_users_own_floor_of_a_bump_is_not_capped() {
+    let fixture = Fixture::new();
+    // 60 sat/vB of the user's, over a ceiling of 50 sat/vB.
+    let process = wallet_with(
+        &fixture,
+        &[
+            FALLBACK,
+            ("-rbwmaxfeerate", "0.0005"),
+            ("-minrelaytxfee", "0.0006"),
+        ],
+    );
+    fund(&fixture, &process, &[100_000; 3]);
+    let old = spend_one_input(&fixture, &process, &foreign(9));
+    fixture
+        .chain
+        .policy(|policy| policy.mempool_min_fee = 60_000);
+    assert_eq!(
+        refused_bump(&process, &old, "\"fee_rate\": 55"),
+        "-4: New fee rate (0.00055) is lower than the minimum fee rate (0.0006) to get into the mempool -- "
+    );
+    let bumped = bump(&process, &old, "\"fee_rate\": 70");
+    fixture.chain.deliver();
+    let new = sent(&fixture, &st(&bumped, "txid"));
+    assert_eq!(satoshis(&bumped, "fee"), fee_at(&new, 70_000));
+    assert_eq!(fixture.lines.count("The node reported"), 0);
+}

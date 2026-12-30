@@ -139,6 +139,66 @@ fn the_relay_minimum_is_capped() {
     assert_eq!(lines.count("-rbwmaxfeerate"), 0);
 }
 
+/// With `-minrelaytxfee` the least the node takes is the user's own rate, also above the ceiling. The node cannot say
+/// more than that, and its estimates stay under the ceiling.
+#[test]
+fn the_users_own_relay_minimum_is_not_capped() {
+    const OWN: i64 = 3 * CEILING;
+    let chain = PlayedChain::new(0);
+    let lines = Lines::default();
+    let own = |relay_min_fee| WalletArgs {
+        relay_min_fee,
+        ..WalletArgs::default()
+    };
+    let says = |relay: i64, mempool: i64| {
+        chain.relay_min_fee.store(relay, Ordering::Relaxed);
+        chain.policy(|policy| policy.mempool_min_fee = mempool);
+    };
+    chain.policy(|policy| policy.estimate = Some(|_, _| Some(UNDER)));
+    let env = environment(&chain, &lines, own(OWN));
+    let control = CoinControl::new(&env.args);
+
+    says(OWN, 0);
+    assert_eq!(required_fee_rate(&env).unwrap().sat_per_kvb(), OWN);
+    assert_eq!(minimum(&env, &control), (OWN, FeeReason::Required));
+    says(OWN, OWN);
+    assert_eq!(minimum(&env, &control), (OWN, FeeReason::MempoolMin));
+    assert_eq!(lines.count("The node reported"), 0);
+
+    // What the node says beyond it is the node's word.
+    for (relay, mempool, what, reason) in [
+        (INFLATED, 0, "minrelaytxfee", FeeReason::Required),
+        (OWN, INFLATED, "mempoolminfee", FeeReason::MempoolMin),
+    ] {
+        lines.clear();
+        says(relay, mempool);
+        assert_eq!(minimum(&env, &control), (OWN, reason));
+        assert_eq!(
+            lines.count(&format!(
+                "The node reported a {what} of {INFLATED} sat/kvB, above the -minrelaytxfee of {OWN} that it was given; using that"
+            )),
+            1
+        );
+    }
+
+    // It raises the ceiling for nothing else.
+    lines.clear();
+    says(0, 0);
+    chain.policy(|policy| policy.estimate = Some(|_, _| Some(INFLATED)));
+    assert_eq!(
+        minimum(&env, &control),
+        (CEILING, FeeReason::FeeRateEstimator)
+    );
+    assert_eq!(warned(&lines, "estimatesmartfee"), 1);
+
+    // One under the ceiling does not lower it.
+    lines.clear();
+    says(INFLATED, 0);
+    let env = environment(&chain, &lines, own(UNDER));
+    assert_eq!(required_fee_rate(&env).unwrap().sat_per_kvb(), CEILING);
+    assert_eq!(warned(&lines, "minrelaytxfee"), 1);
+}
+
 /// The dust rate, which the discard rate is at least.
 #[test]
 fn the_dust_rate_is_capped() {
@@ -199,25 +259,43 @@ fn the_floor_of_maxtxfee_is_capped() {
         .chain
         .relay_min_fee
         .store(INFLATED, Ordering::Relaxed);
-    let create = |name: &str, max_tx_fee: &str| {
+    let create = |name: &str, options: &[(&str, &str)]| {
         let mut config = fixture.config_of(name);
-        config.options.push(WalletOption {
-            name: "-maxtxfee".to_owned(),
-            value: max_tx_fee.as_bytes().to_vec(),
-        });
+        for (name, value) in options {
+            config.options.push(WalletOption {
+                name: (*name).to_owned(),
+                value: value.as_bytes().to_vec(),
+            });
+        }
         let process = fixture.process_with(config);
         call(&process, "createwallet", &format!("[{name:?}]")).map_err(|error| error.to_string())
     };
     // 0.05 BTC is far under what the node says, and over the ceiling's 0.01 BTC.
-    create("w", "0.05").unwrap();
+    create("w", &[("-maxtxfee", "0.05")]).unwrap();
     assert_eq!(warned(&fixture.lines, "minrelaytxfee"), 1);
 
     // Under the capped floor it is refused, with the floor that was held against it.
-    let error = create("v", "0.005").unwrap_err();
+    let error = create("v", &[("-maxtxfee", "0.005")]).unwrap_err();
     assert!(
         error.contains(
             "Invalid amount for -maxtxfee=<amount>: '0.005' (must be at least the minrelay fee of 0.01000000 BTC/kvB to prevent stuck transactions)"
         ),
+        "{error}"
+    );
+
+    // With the user's own -minrelaytxfee the floor is that.
+    let own = ("-minrelaytxfee", "0.03");
+    let error = create("u", &[own, ("-maxtxfee", "0.02")]).unwrap_err();
+    assert!(
+        error.contains("(must be at least the minrelay fee of 0.03000000 BTC/kvB to prevent stuck transactions)"),
+        "{error}"
+    );
+    create("t", &[own, ("-maxtxfee", "0.05")]).unwrap();
+
+    // The launcher has read the amount before; one that is none is refused here too.
+    let error = create("s", &[("-minrelaytxfee", "much")]).unwrap_err();
+    assert!(
+        error.contains("Invalid amount for -minrelaytxfee=<amount>: 'much'"),
         "{error}"
     );
 }

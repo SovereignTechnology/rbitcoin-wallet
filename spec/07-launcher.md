@@ -297,7 +297,7 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
 | `-rbwcontrolfd=<n>` | both | an inherited descriptor from the GUI (§10) |
 | `-rbwforcejournal=<wallet>` | both | open this wallet although its `wallet.dat-journal` exists and is not ours, after the operator has confirmed no other program has it open (`05-wallet-file-format.md` WF-171). One wallet per use; never a default |
 | `-rbwallownetfs` | both | accept wallets on network and FUSE filesystems, where the lock test cannot see another host (`05-wallet-file-format.md` WF-174). Needed in Kata guests, whose shared directories are virtiofs |
-| `-rbwmaxfeerate=<amt>` | both | ceiling for the feerates the node reports (`03b` WT-507); the wallet never pays more than this rate without the user asking for it explicitly (default: 0.01 BTC/kvB) |
+| `-rbwmaxfeerate=<amt>` | both | ceiling for the feerates the node reports (`03b` WT-507); the wallet never pays more than this rate without the user asking for it explicitly, as with `-mintxfee`, a `fee_rate` or a `-minrelaytxfee` above it (default: 0.01 BTC/kvB) |
 | `-rbwallowfs` | both | do not confine a wallet process to its folders (`06-security.md` §7). `backupwallet`, `restorewallet` and `exportwatchonlywallet` need it for no path: the launcher opens their files for the process (LA-205). A development escape hatch; not for production |
 
 As built, ten of these exist:

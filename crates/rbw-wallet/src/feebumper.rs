@@ -24,7 +24,7 @@ use rbw_walletdb::flags::WalletFlags;
 use crate::chain::{ChainError, outputs_of};
 use crate::coincontrol::CoinControl;
 use crate::error::WalletError;
-use crate::fees::{clamp_node_feerate, minimum_fee_rate, required_fee};
+use crate::fees::{clamp_node_feerate, clamp_node_minimum, minimum_fee_rate, required_fee};
 use crate::policy::{SCALE, input_weight, int, virtual_size_of};
 use crate::spend::{
     Recipient, SpendError, combined_bump_fee, create_transaction, maximum_signed_tx_size,
@@ -246,7 +246,7 @@ fn check_fee_rate(
     max_size: i32,
     old_fee: i64,
 ) -> Result<(), BumpError> {
-    let mempool_min = clamp_node_feerate(
+    let mempool_min = clamp_node_minimum(
         &st.log,
         &st.args,
         FeeRate::from_sat_per_kvb(st.chain.mempool_min_fee()?),
