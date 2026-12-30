@@ -103,6 +103,8 @@ pub(crate) struct Caller<'a> {
     pub(crate) log: &'a Log,
     /// Core's `authUser`: the user name of the request's credentials.
     pub(crate) user: &'a [u8],
+    /// Whether it is the graphical interface that started the launcher, which no whitelist holds for (TR-029).
+    pub(crate) gui: bool,
     /// Core's `peerAddr`, when `-logips` is on (`core:src/rpc/request.cpp:242`).
     pub(crate) peer: Option<&'a str>,
     /// The wallet the path names, decoded (TR-050); `None` on `/`.
@@ -288,6 +290,7 @@ mod tests {
         Caller {
             log,
             user: b"u",
+            gui: false,
             peer: None,
             wallet: None,
         }

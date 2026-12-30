@@ -182,7 +182,10 @@ decision D22 there). This section defines the channel; the launcher's side is `0
   begun with first-party `unsafe`. The launcher hands the socket over with the standard library's process
   builder, which sets a child's standard input from an owned descriptor without `unsafe` too. A child's standard
   output MUST be closed or `/dev/null`; its standard error is the pipe into `debug.log` (`07` §3.8, LA-007).
-  Verified by: `probe:control-channel-stdin`.
+  The launcher is a child itself when a graphical interface has started it, and the same rule holds: the interface's
+  end of the pair is the launcher's standard input, `-rbwcontrolfd=0` on the command line says so, and the launcher
+  duplicates it and puts `/dev/null` in its place before it starts anything (`07` LA-180).
+  Verified by: `probe:control-channel-stdin`; for the launcher `crates/rbw-launcher/tests/gui.rs`.
 - **SE-017** **The frame.** A message is a four-byte big-endian length followed by that many bytes of payload.
   The payload is one JSON object in compact form whose first member, `type`, names the message. A payload MUST
   NOT be longer than 16 MiB, and the launcher MUST refuse a payload longer than 256 KiB from a child when it has
@@ -203,9 +206,10 @@ decision D22 there). This section defines the channel; the launcher's side is `0
   Verified by: the codec tests of `rbw-ipc` (every kind of malformed frame, a stream cut at every byte, damaged
   frames); `rbw-launcher` `a_name_that_is_too_long_ends_its_call_alone`, `more_wallets_than_an_answer_holds`.
 - **SE-018** **Hello, and the end of the channel.** The first message in each direction MUST be `hello`: the
-  protocol version, the sender's role (`launcher`, `edge`, `chain`, `util`, `wallet`) and the sender's build
-  identity. The launcher speaks first. The child checks the launcher's `hello` and only then sends its own; the
-  launcher checks that one and only then sends anything else. A `hello` that is missing, or whose version, role
+  protocol version, the sender's role (`launcher`, `edge`, `chain`, `util`, `wallet`, `gui`) and the sender's build
+  identity. The launcher speaks first, but not to a graphical interface, which speaks first to it (`07` LA-180). The
+  child checks the launcher's `hello` and only then sends its own; the launcher checks that one and only then sends
+  anything else. A `hello` that is missing, or whose version, role
   or build identity is not the expected one, MUST end the channel, so that the launcher never configures a child
   of another build and a child never takes configuration from another launcher. The encoding of `hello` never
   changes, so that two builds can always tell each other apart. To a child, the end of the channel means that
@@ -242,20 +246,19 @@ decision D22 there). This section defines the channel; the launcher's side is `0
   turn of its loop, so that a process that says without end does not hold the stop. *Verified by:* the channel test
   `an_answer_does_not_wait_for_a_peer_that_does_not_read` (`rbw-ipc`); review of `rbw-launcher-core` `own_child.rs`
   `OwnChild::answer` and `OwnChild::bound_writes`, and `wallets.rs` `WRITE_AT_MOST` and `settle`.
-- **SE-019** **Secrets.** A secret meant for a child (the value of a `SENSITIVE` option, `07` LA-027; the
-  cookie's password) MUST reach it over the control channel and no other way: not argv, not the environment,
-  not a file written for the child. In a message every credential is held in a type whose debug output is a
-  placeholder, so a message can be logged whole. That type redacts and does not wipe: with no `unsafe` and no
-  vetted crate for it yet (SE-050, SE-051), the bytes stay in freed memory, and in the frame buffer and the JSON
-  tree they passed through. Whatever is bytes and not text (paths, user names, salts, hashes, method names)
-  travels as lowercase hex, because the JSON writer copies bytes above 0x7f as they are and its reader refuses
-  what is not UTF-8, so that a path or a user name outside UTF-8 would otherwise be a frame the peer cannot
-  read.
-  Verified by: `probe:no-secret-on-argv`; the debug-output test of `rbw-ipc`; the launcher's spawn tests
-  `plain_and_hashed_credentials_authenticate_and_never_leak` (argv, files, the node's environment) and
-  `every_child_starts_with_the_constant_environment_alone` (the environment `rbw-edge`, `rbw-chain`, `rbw-util` and
-  `rbw-walletd` start with, read from inside each before its own code runs: the launcher's constant `PATH` alone,
-  nothing of the launcher's own environment, no credential).
+- **SE-019** **Secrets.** A secret meant for a child (the value of a `SENSITIVE` option, `07` LA-027) MUST reach it over
+  the control channel and no other way: not argv, not the environment, not a file written for the child. A password
+  that the edge only compares with, the cookie's among them, reaches it as a salted hash (`07` LA-212). In a message
+  every credential is held in a type whose debug output is a placeholder, so a message can be logged whole. That
+  type redacts and does not wipe: with no `unsafe` and no vetted crate for it yet (SE-050, SE-051), the bytes stay
+  in freed memory, and in the frame buffer and the JSON tree they passed through. Whatever is bytes and not text
+  (paths, user names, salts, hashes, method names) travels as lowercase hex, because the JSON writer copies bytes
+  above 0x7f as they are and its reader refuses what is not UTF-8, so that a path or a user name outside UTF-8 would
+  otherwise be a frame the peer cannot read. Verified by: `probe:no-secret-on-argv`; the debug-output test of
+  `rbw-ipc`; the launcher's spawn tests `plain_and_hashed_credentials_authenticate_and_never_leak` (argv, files, the
+  node's environment) and `every_child_starts_with_the_constant_environment_alone` (the environment `rbw-edge`,
+  `rbw-chain`, `rbw-util` and `rbw-walletd` start with, read from inside each before its own code runs: the
+  launcher's constant `PATH` alone, nothing of the launcher's own environment, no credential).
 
 The messages at step S8. The set grows with the steps that need more, and any change to it, or to a field,
 raises the protocol version.
@@ -275,12 +278,14 @@ launcher binds the RPC server's addresses and hands the edge the sockets (`01` T
 can be on at level `info`, which `logging` lists as active and which writes no debug line (`01` §6.1); the
 `wallet_config` of a wallet process never has one at that level. It is 14 since the edge asks the node for what options
 of the start say and the node's conf file cannot (`07` LA-057): `mock_time` and `add_nodes` of `edge_config`, and
-`init_error` in the place of the first `node_serving`.
+`init_error` in the place of the first `node_serving`. It is 15 since the launcher speaks with a graphical interface
+that has started it: the messages of `07` §10.2, which are a set of their own and are not in this table, the role
+`gui`, and the field `gui` of `edge_config`.
 
 | `type` | Direction | Meaning |
 |---|---|---|
 | `hello` | both, first | protocol version, role, build identity (SE-018) |
-| `edge_config` | launcher to edge, once, after the hellos | all the edge is told: the chain, `CLIENT_NAME`, the addresses the launcher bound (since version 12; before, the addresses to bind) and the allowed subnets as the launcher resolved them, the credentials as (user, salt, hash) entries, the cookie's password, the whitelists, the four limits (`-rpcthreads`, `-rpcworkqueue`, `-rpcservertimeout`, `-rpcmaxconnections`), the node link (a unix socket path, or a TCP address and the path of the token file), the node's health address, the logging categories that are on, each at its level (since version 13 also `info`); and, since version 2, `log_path`, the path of the launcher's debug log as Core's `getrpcinfo` reports it, which the edge answers with and never opens (`01` TR-074), and `log_ips`, whether `-logips` is on, for the peer in Core's `ThreadRPCServer` line (`01` TR-077); and, since version 3, `util`, whether `rbw-util` runs: its `worker_link` then follows the `listener`s, and without it the methods of `rbw-util` do not exist (`01` TR-080). The launcher always sends true; and, since version 14, `mock_time`, the time that the node's clocks get, or null, and `add_nodes`, the peers that are named to the node, as the options have them (`07` LA-057) |
+| `edge_config` | launcher to edge, once, after the hellos | all the edge is told: the chain, `CLIENT_NAME`, the addresses the launcher bound (since version 12; before, the addresses to bind) and the allowed subnets as the launcher resolved them, the credentials as (user, salt, hash) entries (since version 16 the cookie's among them; before, its password), the whitelists, the four limits (`-rpcthreads`, `-rpcworkqueue`, `-rpcservertimeout`, `-rpcmaxconnections`), the node link (a unix socket path, or a TCP address and the path of the token file), the node's health address, the logging categories that are on, each at its level (since version 13 also `info`); and, since version 2, `log_path`, the path of the launcher's debug log as Core's `getrpcinfo` reports it, which the edge answers with and never opens (`01` TR-074), and `log_ips`, whether `-logips` is on, for the peer in Core's `ThreadRPCServer` line (`01` TR-077); and, since version 3, `util`, whether `rbw-util` runs: its `worker_link` then follows the `listener`s, and without it the methods of `rbw-util` do not exist (`01` TR-080). The launcher always sends true; and, since version 14, `mock_time`, the time that the node's clocks get, or null, and `add_nodes`, the peers that are named to the node, as the options have them (`07` LA-057); and, since version 15, `gui`, the credential of the graphical interface that has started the launcher, as such an entry, or null (`01` TR-029) |
 | `listener` | launcher to edge, with a descriptor, right after `edge_config`, one for each of its addresses in their order (since version 12) | the address the socket that comes with it is bound to and listens on. The launcher bound it (`01` TR-001) and keeps its own copy until the edge has stopped (`07` LA-010), never accepting on it; the edge checks the address and accepts on the socket (SE-023) |
 | `util_config` | launcher to `rbw-util`, once, after the hellos | the chain, how many calls it may run at once (`-rpcthreads`), since version 4 whether Core would have its transaction index (`-txindex`; `01` TR-080), and since version 8 `signer`, whether there is a `-signer`: a third `worker_link` then follows. The command is not in it (`03a` §8.3) |
 | `chain_config` | launcher to `rbw-chain`, once, after the hellos | the chain and the node link, as in `edge_config` |

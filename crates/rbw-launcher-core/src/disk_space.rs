@@ -11,6 +11,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use rbw_args::ChainType;
+use rbw_ipc::gui::GuiSizes;
 
 /// What Core wants to be free at the least (`core:src/util/fs_helpers.cpp:95`), in bytes.
 const MIN_DISK_SPACE: u64 = 50 << 20;
@@ -41,6 +42,19 @@ pub(crate) struct Sizes {
     pub pruned_blocks: u64,
 }
 
+/// What the node's files take on the main chain, in bytes, with and without `-prune`.
+pub(crate) fn main_chain() -> GuiSizes {
+    let Sizes {
+        data,
+        blocks,
+        pruned_blocks,
+    } = MAIN_CHAIN;
+    GuiSizes {
+        whole: data.saturating_add(blocks).saturating_mul(GIB),
+        pruned: data.saturating_add(pruned_blocks).saturating_mul(GIB),
+    }
+}
+
 /// A file system: which one it is, and how many bytes are free on it for this user.
 #[derive(Clone, Copy)]
 struct Volume {
@@ -54,6 +68,11 @@ fn volume(dir: &Path) -> Option<Volume> {
     let space = rustix::fs::statvfs(dir).ok()?;
     let free = space.f_bavail.saturating_mul(space.f_frsize);
     Some(Volume { id, free })
+}
+
+/// How many bytes are free for this user at `dir`, if the system says so.
+pub(crate) fn free(dir: &Path) -> Option<u64> {
+    volume(dir).map(|volume| volume.free)
 }
 
 /// `CheckDiskSpace` (`core:src/util/fs_helpers.cpp:93-99`) for several directories: the first one that has less free

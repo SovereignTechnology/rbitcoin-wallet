@@ -31,6 +31,13 @@
 //! 14. Shutdown (`core:src/init.cpp:309-435`, LA-010): `Shutdown in progress...`, [`Children::stop`], the
 //!     pid file is removed, `Shutdown done`; the locks go with the process.
 //!
+//! Where a graphical interface has started the launcher (LA-180; the module `gui`), its control channel is opened
+//! between steps 1 and 2, and the start is Bitcoin-Qt's where that differs from bitcoind's: between steps 2 and 3 its
+//! user may choose the data directory (`core:src/qt/bitcoin.cpp:580`), a `settings.json` that cannot be read is a
+//! question (`:588`), `-resetguisettings` empties it at step 8 (`:652`) and what the user has chosen about pruning goes
+//! into it (`:658`), where a data directory that has pruned goes on with it (LA-055). At step 9 `-server` keeps its
+//! default and `-printtoconsole` is off (`:311`), and `-daemon`, which Bitcoin-Qt does not look at, does nothing.
+//!
 //! Signals (`core:src/init.cpp:931-940`, LA-006) are taken from step 10 on, where Core registers its
 //! handlers: before the pid file exists, so that a SIGTERM never leaves one behind.
 
@@ -45,17 +52,24 @@ use rbw_args::{
     help_requested, init_config_dirs, init_settings,
 };
 use rbw_coreutil::{format_paragraph, try_parse_hex};
+use rbw_ipc::gui::{GuiChoice, GuiNotice, GuiPlace};
 use rustix::fs::Mode;
 
+use crate::block_files;
 use crate::daemon::{Token, background_arg0, enter_background, run_in_background};
+use crate::disk_space;
 use crate::disposition::{Finding, Verdict, defaults_not_applied, evaluate_with};
+use crate::edge_config::ipc_chain;
 use crate::files::{DirLock, LockError, PidFile, lock_directory};
+use crate::gui::{self, GuiChannel};
 use crate::hooks::{Hooks, Timestamp};
 use crate::interaction::init_parameter_interaction;
 use crate::log::{
     Categories, ChildLine, DEPRECATED_CATEGORY_TEXT, Entry, Level, LogConfig, Logger, SourceLoc,
     here,
 };
+use crate::managed::NODE_LOG_NAME;
+use crate::node_conf::{NODE_CONF_NAME, NODE_DATADIR_NAME};
 use crate::notify::run_all;
 use crate::open_files::{OpenFiles, check_open_files, raise_open_file_limit};
 use crate::options::{register_launcher_options, register_options};
@@ -210,6 +224,17 @@ pub struct StartContext<'a> {
     console: &'a Console,
     clock: &'a dyn Fn() -> Timestamp,
     token: &'a mut Option<Token>,
+    /// The channel to the graphical interface that has started the launcher.
+    pub(crate) gui: &'a mut Option<GuiChannel>,
+}
+
+/// What is said to the graphical interface of a message for the user, as it stands on standard error.
+fn message_notice(console: &Console, error: bool, message: &[u8]) -> GuiNotice {
+    let text = console.secrets.scrub(message);
+    GuiNotice::Message {
+        error,
+        text: String::from_utf8_lossy(&text).into_owned(),
+    }
 }
 
 /// A message for the terminal as `debug.log` writes it (`log.rs`, `format_entry`): a byte below 32 but the line feed,
@@ -283,6 +308,7 @@ impl StartContext<'_> {
         self.log(Level::Error, message);
         let shown = console_text(message);
         self.console.stderr(&cat(&[b"Error: ", &shown, b"\n"]));
+        self.tell_gui(&message_notice(self.console, true, &shown));
     }
 
     /// `InitWarning` (`core:src/node/interface_ui.cpp:14`, `core:src/noui.cpp:20`): logs `message` as a warning and
@@ -291,6 +317,7 @@ impl StartContext<'_> {
         self.log(Level::Warning, message);
         let shown = console_text(message);
         self.console.stderr(&cat(&[b"Warning: ", &shown, b"\n"]));
+        self.tell_gui(&message_notice(self.console, false, &shown));
     }
 
     /// Writes into `debug.log` what `rbw-args` would have logged since the last time, masked (LA-027).
@@ -338,6 +365,7 @@ impl StartContext<'_> {
             console: &Console::default(),
             clock: &|| hooks.now(),
             token: &mut None,
+            gui: &mut None,
         };
         let outcome = call(&mut context);
         (outcome, logger.waiting())
@@ -403,6 +431,8 @@ struct Launcher<'a, H: Hooks> {
     background: bool,
     /// What the foreground process waits for, until it is sent; none in any other process.
     token: Option<Token>,
+    /// The channel to the graphical interface that has started the launcher.
+    gui: Option<GuiChannel>,
 }
 
 impl<H: Hooks> Launcher<'_, H> {
@@ -420,15 +450,32 @@ impl<H: Hooks> Launcher<'_, H> {
     /// `InitError` (`core:src/node/interface_ui.cpp:15`, `core:src/noui.cpp:20`): the message is logged as
     /// an error and printed as `Error: <message>` on standard error; the start has failed (LA-008).
     fn init_error<T>(&mut self, loc: SourceLoc, message: &[u8]) -> Step<T> {
+        self.tell(|console| message_notice(console, true, &console_text(message)));
+        self.init_error_unshown(loc, message)
+    }
+
+    /// [`Self::init_error`] for an error that the graphical interface has shown its user already.
+    fn init_error_unshown<T>(&mut self, loc: SourceLoc, message: &[u8]) -> Step<T> {
         self.log(Level::Error, loc, message);
-        self.console.stderr(&cat(&[b"Error: ", message, b"\n"]));
+        // It may be what a child gave as the reason for its end.
+        self.console
+            .stderr(&cat(&[b"Error: ", &console_text(message), b"\n"]));
         Err(Exit(1))
+    }
+
+    /// Tells the graphical interface, if there is one.
+    fn tell(&mut self, notice: impl FnOnce(&Console) -> GuiNotice) {
+        if let Some(gui) = &mut self.gui {
+            gui.say(&notice(&self.console));
+        }
     }
 
     /// `InitWarning` (`core:src/node/interface_ui.cpp:33`): logged and printed as `Warning: <message>`.
     fn init_warning(&mut self, loc: SourceLoc, message: &[u8]) {
         self.log(Level::Warning, loc, message);
-        self.console.stderr(&cat(&[b"Warning: ", message, b"\n"]));
+        let shown = console_text(message);
+        self.console.stderr(&cat(&[b"Warning: ", &shown, b"\n"]));
+        self.tell(|console| message_notice(console, false, &shown));
     }
 
     /// What a getter throws in Core, for a `settings.json` value of a type it cannot convert, ends the
@@ -509,6 +556,22 @@ impl<H: Hooks> Launcher<'_, H> {
         }
     }
 
+    /// Opens the control channel to the graphical interface that has started this process, if one has (LA-180). The
+    /// background process of `-daemon` has something else on its standard input.
+    fn open_gui(&mut self, argv: &[Vec<u8>]) -> Step {
+        if self.background {
+            return Ok(());
+        }
+        let opened = GuiChannel::open(argv).and_then(|channel| {
+            self.gui = channel;
+            self.gui.as_mut().map_or(Ok(()), GuiChannel::greet)
+        });
+        match opened {
+            Ok(()) => Ok(()),
+            Err(text) => self.init_error(here!(), &text),
+        }
+    }
+
     /// Steps 2 to 12, then the rest with the pid file in hand so that every way out removes it.
     fn start(
         &mut self,
@@ -543,6 +606,8 @@ impl<H: Hooks> Launcher<'_, H> {
             );
         }
 
+        let prune = self.choose_datadir(default_datadir.as_deref())?;
+
         // Step 3 (core:src/bitcoind.cpp:124, core:src/common/init.cpp:20-99).
         let mut chain = ChainType::Main;
         let dirs = init_config_dirs(&mut self.args, |args, selected| {
@@ -564,6 +629,8 @@ impl<H: Hooks> Launcher<'_, H> {
                 Err(SettingsFileError::Exception(error)) => {
                     return self.init_error(here!(), error.as_bytes());
                 }
+                // Asked about under the lock, at step 8.
+                Err(SettingsFileError::Failed(_)) if self.gui.is_some() => {}
                 Err(SettingsFileError::Failed(details)) => {
                     let error = ConfigError {
                         status: ConfigStatus::Failed,
@@ -573,6 +640,10 @@ impl<H: Hooks> Launcher<'_, H> {
                     return self.init_error(here!(), &error.full_message());
                 }
             }
+        }
+
+        if let Err(text) = gui::check_option(&self.args, self.gui.is_some()) {
+            return self.init_error(here!(), &text);
         }
 
         // Step 5 (core:src/bitcoind.cpp:128): error out when loose non-argument tokens are encountered.
@@ -611,10 +682,31 @@ impl<H: Hooks> Launcher<'_, H> {
 
         // Step 8 (core:src/common/init.cpp:101-114): what was read without the lock is read again.
         self.logger.truncate_buffer(before_settings);
-        let settings = init_settings(&mut self.args, self.hooks.client_name(), None);
-        self.drain_args_log();
-        if let Err(error) = settings {
-            return self.init_error(here!(), &error.full_message());
+        self.settings()?;
+        // core:src/qt/bitcoin.cpp:656-659. OURS: a data directory that has pruned goes on with it, whatever was chosen
+        // or reset, for the node cannot do without from then on (LA-055), and the user of a window knows no `-prune`.
+        let on_command_line = &self.args.settings().command_line_options;
+        let has_pruned = self.gui.is_some()
+            && !on_command_line.contains_key(&b"prune"[..])
+            && block_files::has_pruned(&datadir_net.join(NODE_DATADIR_NAME));
+        if let Some(prune) = has_pruned.then_some(true).or(prune) {
+            let client = self.hooks.client_name();
+            let outcome = gui::set_prune(&mut self.args, chain, client, prune);
+            self.drain_args_log();
+            match outcome {
+                Ok(true) if has_pruned => self.log(
+                    Level::Info,
+                    here!(),
+                    b"This data directory was used with -prune: the setting prune is on again",
+                ),
+                Ok(true) => self.log(
+                    Level::Info,
+                    here!(),
+                    b"The graphical interface has changed the setting prune",
+                ),
+                Ok(false) => {}
+                Err(text) => return self.init_error(here!(), &text),
+            }
         }
 
         let place = Place {
@@ -630,6 +722,116 @@ impl<H: Hooks> Launcher<'_, H> {
         // core:src/bitcoind.cpp:286-290: whether the start failed or not.
         self.interrupt();
         outcome
+    }
+
+    /// Between steps 2 and 3, for the graphical interface alone: its user may choose the data directory, and whether to
+    /// prune, which is what this gives (`core:src/qt/bitcoin.cpp:576-580`, `core:src/qt/intro.cpp:125-190`). The
+    /// configuration is in that directory and not read yet, so this goes by the command line.
+    fn choose_datadir(&mut self, default: Option<&Path>) -> Result<Option<bool>, Exit> {
+        let Some(gui) = &mut self.gui else {
+            return Ok(None);
+        };
+        // What is wrong with an option is said at step 3 or later, where it is without an interface.
+        let args = &self.args;
+        let chain = args.get_chain_type().unwrap_or(ChainType::Main);
+        let is_on = |name| args.get_bool_arg_or(name, false).unwrap_or_default();
+        let given = args.get_arg_or("-datadir", "").unwrap_or_default();
+        let prune = args.get_int_arg("-prune").unwrap_or_default();
+        let choice = GuiChoice {
+            chain: ipc_chain(chain),
+            datadir: default.filter(|_| given.is_empty()).map(gui::absolute),
+            asked: is_on("-choosedatadir") || is_on("-resetguisettings"),
+            prune: prune.map(|prune| prune >= 1),
+            sizes: (chain == ChainType::Main).then(disk_space::main_chain),
+        };
+        let Some((datadir, prune)) = gui.ask_datadir(choice) else {
+            return Err(Exit(0));
+        };
+        // Only another one than the default, so that `-datadir` in the default's bitcoin.conf counts
+        // (core:src/qt/intro.cpp:184-189).
+        if let Some(datadir) = datadir.filter(|datadir| Some(datadir.as_path()) != default) {
+            let datadir = datadir.into_os_string().into_encoded_bytes();
+            self.args.force_set_arg("-datadir", datadir);
+        }
+        Ok(prune)
+    }
+
+    /// Step 8: `settings.json`, and what the graphical interface has to do with it.
+    fn settings(&mut self) -> Step {
+        let client = self.hooks.client_name();
+        let settings = match &mut self.gui {
+            None => init_settings(&mut self.args, client, None),
+            Some(gui) => {
+                let mut abort =
+                    |text: &ArgsError, details: &[ArgsError]| !gui.ask_reset(text, details);
+                init_settings(&mut self.args, client, Some(&mut abort))
+            }
+        };
+        self.drain_args_log();
+        if let Err(error) = settings {
+            let text = error.full_message();
+            return match error.status {
+                ConfigStatus::Failed => self.init_error(here!(), &text),
+                // Its user has said so.
+                ConfigStatus::Aborted => self.init_error_unshown(here!(), &text),
+                ConfigStatus::FailedWrite => {
+                    self.tell(|_| gui::settings_error(false, &error.message, &error.details));
+                    self.init_error_unshown(here!(), &text)
+                }
+            };
+        }
+        // core:src/qt/bitcoin.cpp:652.
+        if self.gui.is_some()
+            && self.check(
+                here!(),
+                self.args.get_bool_arg_or("-resetguisettings", false),
+            )?
+        {
+            let mut notes = Vec::new();
+            let mut note = |line: &[u8]| notes.push(line.to_vec());
+            let outcome = gui::reset(&mut self.args, client, &mut note);
+            for line in notes {
+                self.log(Level::Warning, here!(), &line);
+            }
+            if let Err(text) = outcome {
+                return self.init_error(here!(), &text);
+            }
+            self.log(Level::Info, here!(), b"The settings are reset");
+        }
+        Ok(())
+    }
+
+    /// What the graphical interface is told once the data directory is locked and the settings are read.
+    fn open_for_gui(
+        &mut self,
+        place: &Place<'_>,
+        blocks_dir: &Path,
+        log_config: &LogConfig,
+    ) -> Step {
+        if self.gui.is_none() {
+            return Ok(());
+        }
+        let net = gui::absolute(place.datadir_net);
+        let node = net.join(NODE_DATADIR_NAME);
+        let datadir = self.check(here!(), self.args.get_data_dir_base())?;
+        let place = GuiPlace {
+            chain: ipc_chain(place.chain),
+            datadir: gui::absolute(&datadir),
+            blocks_dir: gui::absolute(blocks_dir),
+            conf: gui::conf_path(&self.args),
+            debug_log: log_config
+                .print_to_file
+                .then(|| gui::absolute(&log_config.file_path)),
+            node_conf: net.join(NODE_CONF_NAME),
+            node_log: node.join(NODE_LOG_NAME),
+            datadir_net: net,
+            version: self.hooks.version().to_owned(),
+        };
+        let notices = self.check(here!(), gui::opening(&self.args, place))?;
+        for notice in notices {
+            self.tell(|_| notice);
+        }
+        Ok(())
     }
 
     /// What `Interrupt` does first, and once: every `-shutdownnotify` command is run, all at the same time, and
@@ -699,8 +901,13 @@ impl<H: Hooks> Launcher<'_, H> {
             datadir_net,
             ref default_datadir,
         } = *place;
-        // Step 9 (core:src/bitcoind.cpp:186): -server defaults to true for bitcoind.
-        self.args.soft_set_bool_arg("-server", true);
+        // Step 9 (core:src/bitcoind.cpp:186, core:src/qt/bitcoin.cpp:311): -server defaults to true for bitcoind, and
+        // to false for Bitcoin-Qt, which does not write its log to the console either.
+        let (option, value) = match self.gui {
+            None => ("-server", true),
+            Some(_) => ("-printtoconsole", false),
+        };
+        self.args.soft_set_bool_arg(option, value);
 
         // Step 10 (core:src/init.cpp:883, core:src/init/common.cpp:150).
         let log_config = self.check(here!(), LogConfig::from_args(&self.args))?;
@@ -812,6 +1019,7 @@ impl<H: Hooks> Launcher<'_, H> {
                 ]),
             );
         }
+        self.open_for_gui(place, &blocks_dir, &log_config)?;
         self.core_checks(&findings, CoreStep::ChainParams..=CoreStep::Prune)?;
         // core:src/init.cpp:1041-1044, after what parameter interaction made of -dnsseed.
         let forced = self.check(here!(), self.args.get_bool_arg_or("-forcednsseed", false))?;
@@ -908,7 +1116,13 @@ impl<H: Hooks> Launcher<'_, H> {
         // told so by the background process at once.
         let daemon = self.check(here!(), self.args.get_bool_arg_or("-daemon", false))?;
         let wait = self.check(here!(), self.args.get_bool_arg_or("-daemonwait", false))?;
-        if (daemon || wait) && !self.background {
+        if (daemon || wait) && self.gui.is_some() {
+            self.log(
+                Level::Info,
+                here!(),
+                b"-daemon and -daemonwait have no effect: the graphical interface has started this process",
+            );
+        } else if (daemon || wait) && !self.background {
             return self.daemonize(argv, [datadir_lock, blocks_lock], &log_config.file_path);
         }
         // Held from here on, to the end of the process.
@@ -967,6 +1181,7 @@ impl<H: Hooks> Launcher<'_, H> {
         // Core's two lines, as Core stops its own services between them.
         self.interrupt();
         self.log(Level::Info, here!(), b"Shutdown in progress...");
+        self.tell(|_| GuiNotice::Stopping);
         self.logger.shutdown_begins();
         let stopped = match logging {
             Ok(()) => self.with_children(&seam, |context| children.stop(context)),
@@ -1012,6 +1227,7 @@ impl<H: Hooks> Launcher<'_, H> {
             console: &self.console,
             clock: &clock,
             token: &mut self.token,
+            gui: &mut self.gui,
         };
         match call(&mut context) {
             Ok(()) => Ok(()),
@@ -1179,8 +1395,12 @@ fn run_as<H: Hooks>(
         interrupted: false,
         background: token.is_some(),
         token,
+        gui: None,
     };
-    match launcher.start(argv, environment, children) {
+    match launcher
+        .open_gui(argv)
+        .and_then(|()| launcher.start(argv, environment, children))
+    {
         Ok(()) => 0,
         Err(Exit(status)) => status,
     }

@@ -11,7 +11,7 @@ use crate::frame::{CHILD_FRAME_LIMIT, DecodeError, Decoder, EncodeError, HEADER_
 use crate::message::Message;
 
 /// How many bytes one read asks for.
-const READ_CHUNK: usize = 16 * 1024;
+pub(crate) const READ_CHUNK: usize = 16 * 1024;
 
 /// Why no message was read.
 #[derive(Debug)]
@@ -94,15 +94,28 @@ pub fn write_to_launcher(mut stream: &UnixStream, message: &Message) -> Result<(
 /// not, after which the channel is broken, as a part of the frame may be in it. It is for the answer to a question the
 /// peer asked: a peer that reads its channel always has room for that (`spec/06-security.md` SE-024).
 pub fn write_message_now(stream: &UnixStream, message: &Message) -> Result<bool, SendError> {
-    use rustix::net::{SendFlags, send};
     let frame = message.encode().map_err(SendError::Encode)?;
+    write_frame_now(stream, &frame).map_err(SendError::Io)
+}
+
+/// Writes a frame if the socket takes all of it at once: [`write_message_now`].
+pub(crate) fn write_frame_now(stream: &UnixStream, frame: &[u8]) -> io::Result<bool> {
+    use rustix::net::{SendFlags, send};
     loop {
-        match send(stream, &frame, SendFlags::DONTWAIT | SendFlags::NOSIGNAL) {
+        match send(stream, frame, SendFlags::DONTWAIT | SendFlags::NOSIGNAL) {
             Ok(sent) => return Ok(sent == frame.len()),
             Err(rustix::io::Errno::AGAIN) => return Ok(false),
             Err(rustix::io::Errno::INTR) => {}
-            Err(error) => return Err(SendError::Io(error.into())),
+            Err(error) => return Err(error.into()),
         }
+    }
+}
+
+/// What the end of the stream means for who reads it: the peer closed between two frames, or inside one.
+pub(crate) fn end_of(decoder: &Decoder) -> RecvError {
+    match decoder.end_of_stream() {
+        Ok(()) => RecvError::Closed,
+        Err(error) => RecvError::Decode(error),
     }
 }
 
@@ -112,13 +125,24 @@ pub(crate) fn next_message(
     stream: &UnixStream,
     decoder: &mut Decoder,
     timeout: Option<Duration>,
-    mut read: impl FnMut(&UnixStream, &mut [u8]) -> Result<usize, RecvError>,
+    read: impl FnMut(&UnixStream, &mut [u8]) -> Result<usize, RecvError>,
 ) -> Result<Message, RecvError> {
+    next_of(stream, decoder, timeout, Decoder::next_message, read)
+}
+
+/// [`next_message`] for a channel with messages of its own: `take` has the decoder give one.
+pub(crate) fn next_of<M>(
+    stream: &UnixStream,
+    decoder: &mut Decoder,
+    timeout: Option<Duration>,
+    take: impl Fn(&mut Decoder) -> Result<Option<M>, DecodeError>,
+    mut read: impl FnMut(&UnixStream, &mut [u8]) -> Result<usize, RecvError>,
+) -> Result<M, RecvError> {
     // An instant too far away to represent is no deadline.
     let deadline = timeout.and_then(|timeout| Instant::now().checked_add(timeout));
     let mut chunk = [0u8; READ_CHUNK];
     loop {
-        if let Some(message) = decoder.next_message().map_err(RecvError::Decode)? {
+        if let Some(message) = take(decoder).map_err(RecvError::Decode)? {
             return Ok(message);
         }
         let wait = match deadline {
@@ -133,12 +157,7 @@ pub(crate) fn next_message(
         };
         stream.set_read_timeout(wait).map_err(RecvError::Io)?;
         match read(stream, &mut chunk) {
-            Ok(0) => {
-                return Err(match decoder.end_of_stream() {
-                    Ok(()) => RecvError::Closed,
-                    Err(error) => RecvError::Decode(error),
-                });
-            }
+            Ok(0) => return Err(end_of(decoder)),
             Ok(n) => decoder.feed(chunk.get(..n).unwrap_or_default()),
             // The socket's timeout ran out (either kind, depending on the platform) or a signal
             // came: the deadline is checked at the top of the loop.

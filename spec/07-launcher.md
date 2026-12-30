@@ -137,7 +137,12 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
     configuration file gave its text to the first reading alone (a pipe, `-conf=<(...)`; the standard input,
     `-conf=/dev/stdin < file`): the second would find nothing and the server would start with the defaults, on mainnet.
 
-  *Verified by:* `crates/rbw-launcher/tests/spawn.rs`, `probe:core-daemonwait`, `differential`.
+  With a graphical interface that has started the launcher (§10.2) both options do nothing, and a line in `debug.log`
+  says so: Bitcoin-Qt does not look at them, and a `daemon=1` in a `bitcoin.conf` that it shares with `bitcoind` does
+  not keep it from starting.
+
+  *Verified by:* `crates/rbw-launcher/tests/spawn.rs`, `crates/rbw-launcher/tests/gui.rs`, `probe:core-daemonwait`,
+  `differential`.
 - **LA-004** The launcher MUST take the net-datadir lock (LA-101) before it writes any file: `settings.json`,
   pid file, `debug.log`, cookie, node conf; and the blocks-directory lock before every one of these but
   `settings.json`, which is written under the net-datadir lock alone. A second launcher on a held datadir MUST
@@ -209,8 +214,10 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
   `probe:core-signal-shutdown`, the launcher's spawn tests.
 - **LA-011** Init errors the launcher detects itself MUST use Core's texts where Core has one (§2, §3, §6), with
   the `Error: ` prefix on stderr. Errors relayed from the node are prefixed `Error: rbitcoin-node: `, unless they
-  are given in Core's words (LA-066). *Verified by:* `test/functional/feature_config_args.py`,
-  `test/functional/feature_init.py`.
+  are given in Core's words (LA-066). In whatever is printed, a byte below 32 but the line feed, and 127, is
+  written `\xNN`, as in `debug.log`: Core's own texts have none, and a child's would reach the operator's terminal
+  as its control sequences. *Verified by:* `test/functional/feature_config_args.py`,
+  `test/functional/feature_init.py`, the launcher's spawn tests.
 - **LA-012** The release installs `rbw-launcher` also under the name `bitcoind`, and MUST NOT overwrite an existing
   file of that name. *Verified by:* `probe:core-version-text` (name check on our package), `differential`.
 
@@ -295,19 +302,20 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
 | `-rbwnoderpc=unix:<path>\|<ip>:<port>` | sidecar | where the node's RPC is |
 | `-rbwnodecookiefile=<path>`, `-rbwnodetokenfile=<path>` | sidecar | the node's TCP credential file (Core cookie or Bearer token); read at start |
 | `-rbwnodehealth=<ip>:<port>` | sidecar | the node's health listener, optional |
-| `-rbwcontrolfd=<n>` | both | an inherited descriptor from the GUI (§10) |
+| `-rbwcontrolfd=0` | both | the standard input is the control channel of the graphical interface that has started the launcher (LA-180). On the command line alone, and no other value |
 | `-rbwforcejournal=<wallet>` | both | open this wallet although its `wallet.dat-journal` exists and is not ours, after the operator has confirmed no other program has it open (`05-wallet-file-format.md` WF-171). One wallet per use; never a default |
 | `-rbwallownetfs` | both | accept wallets on network and FUSE filesystems, where the lock test cannot see another host (`05-wallet-file-format.md` WF-174). Needed in Kata guests, whose shared directories are virtiofs |
 | `-rbwmaxfeerate=<amt>` | both | ceiling for the feerates the node reports (`03b` WT-507); the wallet never pays more than this rate without the user asking for it explicitly (default: 0.01 BTC/kvB) |
 | `-rbwallowfs` | both | do not confine a wallet process to its folders (`06-security.md` §7). `backupwallet`, `restorewallet` and `exportwatchonlywallet` need it for no path: the launcher opens their files for the process (LA-205). A development escape hatch; not for production |
 
-As built, ten of these exist:
+As built, eleven of these exist:
 `-rbwnodebin`, `-rbwnoderpcport`, `-rbwedgebin`, `-rbwutilbin`, `-rbwchainbin`, `-rbwwalletdbin`, `-rbwallownetfs`,
-`-rbwforcejournal`, `-rbwmaxfeerate` and `-rbwallowfs`. All are registered hidden, so that `-help` and `-help-debug` stay Core's texts until the help has
-its `-rbw` group (LA-002; §3.9), and all follow Core's precedence like any other option (LA-020). The others are
-not registered yet: on the command line they are `Invalid parameter`, in a configuration file an unknown key
-(LA-022). `-rbwallowfs` is a development escape hatch: like `-rbwforcejournal` it is one wallet's worth of
-mistrust, and it undoes the Landlock rules of `06` §7 for every wallet of the process.
+`-rbwforcejournal`, `-rbwmaxfeerate`, `-rbwallowfs` and `-rbwcontrolfd`. All are registered hidden, so that `-help`
+and `-help-debug` stay Core's texts until the help has its `-rbw` group (LA-002; §3.9), and all but `-rbwcontrolfd`
+follow Core's precedence like any other option (LA-020). The others are not registered yet: on the command line they
+are `Invalid parameter`, in a configuration file an unknown key (LA-022). `-rbwallowfs` is a development escape hatch:
+like `-rbwforcejournal` it is one wallet's worth of mistrust, and it undoes the Landlock rules of `06` §7 for every
+wallet of the process.
 
 - `-rbwnodebin`: the default is `rbitcoin-node` in the directory of the launcher's own executable as
   `/proc/self/exe` names it, with every link resolved: where the launcher is installed under a second name by
@@ -510,7 +518,10 @@ The plan's fourth value, "warned", is **accepted-no-effect** here.
   and in the second directory, and end the start with an init error that says what helps, in the words of Core's
   options, when they do not fit them:
   - without `-prune` after a start with it. Core's own text sends the user to `-reindex`
-    (`core:src/node/chainstate.cpp:55-59`), which rebuilds nothing here;
+    (`core:src/node/chainstate.cpp:55-59`), which rebuilds nothing here. Where a GUI has started the launcher and the
+    command line has no `-prune`, the launcher MUST turn the setting `prune` on instead and say so in `debug.log`: a
+    reset (LA-185) or the first window can have turned it off, Bitcoin-Qt offers to rebuild then, and this start would
+    fail each time;
   - without `-blocksdir` after a start with it, unless the files were moved back and the note was removed;
   - with `-blocksdir`, while files that belong in the second directory are in the first, or in both, or in neither.
 
@@ -943,7 +954,9 @@ Paths below are under `rbitcoin:crates/rbitcoin-node/src/` unless given in full.
   node, which it tells by the file's inode and modification time: the node writes a temporary file and
   renames it into place (`rbitcoin:crates/rbitcoin-node/src/run.rs:2889-2907`). It MUST NOT remove the old
   file (LA-065). An address that is not loopback, or whose port is 0, is not taken: the launcher asked for a
-  loopback listener and connects nowhere else on the file's word. From the node's start to the first answer
+  loopback listener and connects nowhere else on the file's word. For a graphical interface that has started the
+  launcher it MUST also set `metrics=1`, which adds `/metrics` to that listener, and tell the interface the address
+  (`08` D11). From the node's start to the first answer
   of `/healthz` (LA-067) the launcher allows 60 seconds, a number of ours; the node binds this listener before
   anything that can take long (§4.1). After that the start fails with an init error, `rbitcoin-node did not
   publish its health address in time.` or `rbitcoin-node does not answer /healthz at <address>.`, each
@@ -1355,19 +1368,57 @@ non-default datadir.
 
 ### 10.2 Requirements
 
-- **LA-180** The GUI MUST change `settings.json` only through the launcher (D14). The GUI starts the launcher with
-  `-rbwcontrolfd=<n>`, one end of a socketpair. Messages: set a key, unset a key, reset, and from the launcher the
-  overridden list and the applied result. The launcher MUST accept only registered option names, their `-prev` forms,
-  `lang` and `rbwnode-*` keys of the detected node version, checks the value's type, writes per LA-024, and
-  answers with Core's error text on a refusal. An RPC method MUST NOT write `settings.json`: `signer` and the `*notify`
-  options would turn an RPC credential into code execution. *Verified by:* `test/functional/feature_settings.py`,
+- **LA-180** The GUI MUST change `settings.json` only through the launcher (D14), over the control channel it has
+  started the launcher with. An RPC method MUST NOT write `settings.json`: `signer` and the `*notify` options would
+  turn an RPC credential into code execution.
+  - *The channel* is one end of a socket pair, as the launcher's standard input (`06` SE-016), and `-rbwcontrolfd=0` on
+    the command line says that it is there. A start that says so without a socket there, and one where anything else
+    gives the option (another value, `bitcoin.conf`, `settings.json`), MUST fail with an init error. Frames are those
+    of `06` SE-017, with its limit of 256 KiB for what the launcher reads. The GUI says its `hello` first, the launcher
+    answers with its own, and the two MUST be of one build (`06` SE-018).
+  - *What the GUI says:* `look` (a number and a path) and `begin` (a data directory and whether to prune, each or null)
+    before the start goes on, then `setting_set` (a number, a name and a value, where null takes the setting away),
+    `settings_reset` (a number) and `settings_answer` (to `settings_error`), and `stop` at any time.
+  - *Where the data is* (`08` GU-202): once the command line is parsed, and before anything is read or written, the
+    launcher MUST say `choose` (the chain that the command line names; the default data directory, or null with a
+    `-datadir`; whether `-choosedatadir` or `-resetguisettings` asks for the choice; what `-prune` says; the sizes of
+    LA-056 in bytes, on the main chain) and wait for `begin`. It answers each `look` with `looked` (what is at the path,
+    as Bitcoin-Qt's `FreespaceChecker` tells it, and the free bytes there), and makes nothing for it. For `begin` it
+    makes the directory if it is not there, with `wallets/` in a new one (`core:src/qt/intro.cpp:168-173`), and answers
+    `begun`, with a reason when that fails, and then waits for another `begin`. A directory that is not the default
+    counts as `-datadir` (`:184-189`). The choice about pruning goes into `settings.json` once that is read, when it
+    says something else than what is set (`core:src/qt/optionsmodel.cpp:350-374`), as `1907`, Bitcoin-Qt's 2 GB, for the
+    node knows no size (LA-055). A `stop` and the end of the channel end the launcher here with status 0.
+  - *What the launcher says,* in the order of a start: `choose` and `begun`; `place` (chain, data directories, the paths
+    of `bitcoin.conf`, of the two logs and of the node's conf file, the launcher's version), `overridden` (LA-182) and
+    `settings` (what the shared options are without the command line), once the data directory is locked and the
+    settings are read; `node` (the node's version and its health address, LA-064) once it answers `/healthz`; `endpoint`
+    (`01` TR-029) once the edge accepts; `stopping` when the shutdown begins (LA-010); and at any time `message`, an
+    init error or a warning as it stands on standard error (LA-008), and `applied`, the answer to a change by its
+    number, with the reason of a refusal, and with the new `settings` before it when there was a change.
+  - *What may be changed:* the eleven options of §10.1 and their three `-prev` forms. The launcher MUST check the
+    shape of the value (LA-181) and refuse what the next start would refuse (LA-183), with the text that start would
+    end with. It MUST write per LA-024, at once, and a change that cannot be written MUST not hold in memory either.
+    The `rbwnode-*` keys come with the Node tab (LA-184). `debug.log` gets the name of a changed setting and never its
+    value.
+  - *The end:* the end of the channel, a frame that is no message and a GUI that does not read what it is told are
+    each a request for the shutdown of LA-010, as `stop` is. The launcher never waits to write to it.
+  - *What is Bitcoin-Qt's and not `bitcoind`'s:* `-server` and `-printtoconsole` are off unless they are given
+    (`core:src/qt/bitcoin.cpp:311`), and `-daemon` and `-daemonwait` do nothing (LA-003). A `settings.json` that
+    cannot be read is a question to the user (`settings_error`): without its content, or not at all
+    (`core:src/qt/bitcoin.cpp:154-171`). One that cannot be written ends the start, with the same message and
+    nothing to answer (`:172-179`).
+
+  *Verified by:* the tests of `rbw-ipc` (`crates/rbw-ipc/tests/gui.rs`), the unit tests of `rbw-launcher-core`
+  (`gui.rs`), `crates/rbw-launcher/tests/gui.rs`; with the GUI's Options dialog `test/functional/feature_settings.py`,
   `differential`.
 - **LA-181** Keys and value shapes MUST be Bitcoin-Qt's (§10.1): the names, strings for `dbcache`/`par`/`prune`,
   `prune` in MiB, the `-prev` keys. A `settings.json` written by Bitcoin-Qt 32.1 means the same to us, and one we
   write means the same to Bitcoin-Qt, for every shared key. *Verified by:* `probe:qt-settings-shapes`,
   `differential`.
 - **LA-182** At start the launcher MUST send the overridden list: every shared option and `rbwnode-*` key set on its
-  command line, by Core's rule (command line only). *Verified by:* `differential`.
+  command line, by Core's rule (command line only), each with the value in force. *Verified by:*
+  `crates/rbw-launcher/tests/gui.rs`, `differential`.
 - **LA-183** `dbcache`, `par` and `natpmp` MUST be stored as Core stores them and MUST NOT be refused; the GUI
   shows them disabled with the reason (plan, "GUI"). `prune` follows §3: a value the launcher would refuse
   (`1`, 2-549) MUST be refused at the control channel, so the next start cannot fail on it. *Verified by:*
@@ -1380,7 +1431,10 @@ non-default datadir.
 - **LA-185** Reset MUST be Core's: the current read-write settings are written to `settings.json.bak` (through
   `settings.json.bak.tmp` and rename), then cleared and `settings.json` rewritten
   (`core:src/common/args.cpp:436-449`, `:485-503`; `core:src/node/interfaces.cpp:196-203`). GUI-only settings
-  are the GUI's (`08`). *Verified by:* `test/functional/feature_settings.py`, `differential`.
+  are the GUI's (`08`). `-resetguisettings` MUST do the same at the start of a launcher that a GUI has started, before
+  anything looks at the settings, so that it is the way out of a stored setting that no start takes. *Different from
+  Core:* nothing is cleared when the copy cannot be written; Core goes on without one. *Verified by:*
+  `crates/rbw-launcher/tests/gui.rs`, `test/functional/feature_settings.py`, `differential`.
 - **LA-186** A GUI that did not start the launcher has no control channel. It MUST NOT write `settings.json`
   while the datadir `.lock` is held by another process; the shared options are then read-only, with the reason
   shown (D19). *Verified by:* `differential`.
@@ -1552,31 +1606,24 @@ and the table of messages. Here: what the launcher does with it, and in which or
 - **LA-212** The launcher, not the edge, MUST write and delete the cookie file (`docs/m0-plan.md` D9), so that
   the network-facing process needs no write access to the datadir. With a cookie in use (`01` TR-023) the
   launcher makes the password, writes the file as TR-023 has it (content, `.tmp` and rename, permissions, place)
-  right after it has bound the RPC sockets, before the node or any child is started (LA-211 (1)), and sends the
-  password to the edge in `edge_config`. Core writes its cookie at the same point, right after its bind
+  right after it has bound the RPC sockets, before the node or any child is started (LA-211 (1)), and tells the
+  edge of it in `edge_config`. Core writes its cookie at the same point, right after its bind
   (`core:src/init.cpp:778-790`). A client that reads the file and connects before the edge is up waits in the
-  socket's queue and is answered once the edge is; the edge has the password before it accepts. Until 2026-12-20
+  socket's queue and is answered once the edge is; the edge has the credential before it accepts. Until 2026-12-20
   the launcher wrote the file only after `listeners_bound`: `bitcoin-cli -rpcwait` started beside it read no cookie,
   connected to the bound socket and met HTTP 401, which it does not retry, as it retries only a refused connection
   and `-28` (`core:src/bitcoin-cli.cpp:1210-1214`, `:1237-1255`, `:1300-1321`; the bisq-musig lab, `09` section
-  10). Every exit after the write deletes the file (LA-010). The cookie crosses as its
-  password, and the edge keeps of it only a keyed hash: its entry for the user `__cookie__` is the hex of
-  HMAC-SHA256 over the password, keyed with a fixed label (`rbw-edge cookie entry`), where Core's entry is the
-  same HMAC keyed with the hex of 16 random bytes (`core:src/httprpc.cpp:284-295`;
-  `core:src/rpc/request.cpp:105-151`). The difference is deliberate, and sound for this secret. A random salt
-  keeps one guess from being tried on many stored hashes and makes tables computed beforehand useless, which
-  matters for a password a person chose. The cookie is 256 random bits made for this run: no table holds it, no
-  guessing finds it, and there is one entry to try it on. A fixed label needs no random source in the process
-  that faces the network, and the hash still keeps the password out of what the edge holds for its lifetime: what
-  it holds cannot be sent as a credential. The comparison is Core's (`01` TR-022). The edge keeps no plain copy
-  beyond the configuration message, which it drops before it reports its listeners; that memory is not wiped
-  (`06` SE-019). At shutdown
+  10). Every exit after the write deletes the file (LA-010). No plain password crosses to the
+  edge: the launcher turns the cookie's, that of the `-rpcuser`/`-rpcpassword` pair (`01` TR-024) and that of the
+  graphical interface (`01` TR-029) into a (user, salt, hash) entry each, as Core does before it keeps one: the
+  salt is the hex of 16 random bytes, the hash the hex of HMAC-SHA256 over the password with it as the key
+  (`core:src/httprpc.cpp:284-295`). What the process that faces the network holds cannot be sent as a credential.
+  Until 2026-12-28 the cookie crossed as its password, and the edge, which has no random source, hashed it with a
+  fixed salt. The comparison is Core's (`01` TR-022). At shutdown
   the launcher deletes the file only if this run wrote it, which is Core's rule
-  (`core:src/rpc/request.cpp:103`, `:144`, `:169-179`; `core:src/rpc/server.cpp:667-677`). The other credentials
-  cross already salted: the launcher turns the `-rpcuser`/`-rpcpassword` pair into a (user, salt, hash) entry
-  itself (`01` TR-024), so that its plain text never leaves the launcher. The file is known by its open descriptor: a device and
-  inode number alone can be given out again as soon as the file is unlinked, so a cookie that another process put
-  in its place could look like ours. *Verified by:* `test/functional/rpc_users.py`,
+  (`core:src/rpc/request.cpp:103`, `:144`, `:169-179`; `core:src/rpc/server.cpp:667-677`). The file is known by its
+  open descriptor: a device and inode number alone can be given out again as soon as the file is unlinked, so a
+  cookie that another process put in its place could look like ours. *Verified by:* `test/functional/rpc_users.py`,
   `probe:core-signal-shutdown` (no `.cookie` is left), the launcher's spawn test
   `the_cookie_is_in_place_before_the_node_is_started`.
 - **LA-213** The launcher stops a child by sending `shutdown` and waiting for its exit. The end of a child's

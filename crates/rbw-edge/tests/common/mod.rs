@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -75,7 +75,7 @@ pub fn config() -> EdgeConfig {
         binds: vec!["127.0.0.1:0".parse().unwrap()],
         allow: Vec::new(),
         auth: Vec::new(),
-        cookie: None,
+        gui: None,
         whitelist: Vec::new(),
         whitelist_default: false,
         limits: Limits {
@@ -572,14 +572,26 @@ pub fn assert_reply(reply: &ReceivedReply, status: u16, body: &[u8]) {
 /// (`core:src/rpc/request.cpp:109-112`).
 pub const COOKIE: &str = "5ca1ab1e0ddba11c0ffee5eedf00dfacade0fbadc0de5a1ad0b0e5feed5c0de5";
 
-/// The `rpcauth` line of Core's own test and its password
-/// (`core:test/functional/rpc_users.py:42-43`): user `rt`.
-pub const RT: (&str, &str, &str, &str) = (
-    "rt",
-    "93648e835a54c573682c2eb19f882535",
-    "7681e9c5b74bdd85e78166031d2058e1069b3ed7ed967c93fc63abba06f31144",
-    "cA773lm788buwYe4g4WT+05pKyNruVKjQ25x3n0DQcM=",
-);
+/// The hash of [`COOKIE`] with the salt `50` sixteen times, as `core:share/rpcauth/rpcauth.py:20-22` computes it.
+const COOKIE_HASH: &str = "25c470b1eca667494f0fd2d96ffa046b8944ce7f7a2a33088e3e473937f2d213";
+
+/// The first `rpcauth` line of Core's own tests with its password: user (`rt`), salt, hash and password. It is in a file
+/// of `rbw-edge-core`'s tests, which says where it is from.
+pub static RT: LazyLock<(&str, &str, &str, &str)> = LazyLock::new(|| {
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../rbw-edge-core/tests/data/rpcauth.txt"
+    );
+    let lines: &str = std::fs::read_to_string(file).unwrap().leak();
+    let read = |line: &'static str| {
+        let (entry, password) = line.split_once(' ')?;
+        let (user, entry) = entry.split_once(':')?;
+        let (salt, hash) = entry.split_once('$')?;
+        Some((user, salt, hash, password))
+    };
+    let first = lines.lines().find(|line| !line.starts_with('#'));
+    first.and_then(read).unwrap()
+});
 
 /// An `-rpcauth` entry as the launcher sends it.
 pub fn auth_entry(user: &str, salt: &str, hash: &str) -> AuthEntry {
@@ -593,8 +605,10 @@ pub fn auth_entry(user: &str, salt: &str, hash: &str) -> AuthEntry {
 /// [`config`] with credentials: the cookie [`COOKIE`] and the user [`RT`].
 pub fn rpc_config() -> EdgeConfig {
     let mut config = config();
-    config.cookie = Some(Secret::new(COOKIE));
-    config.auth = vec![auth_entry(RT.0, RT.1, RT.2)];
+    config.auth = vec![
+        auth_entry("__cookie__", &"50".repeat(16), COOKIE_HASH),
+        auth_entry(RT.0, RT.1, RT.2),
+    ];
     config
 }
 

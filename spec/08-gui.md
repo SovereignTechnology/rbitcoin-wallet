@@ -15,7 +15,7 @@ These are the drafter's choices where the plan is silent. Each needs the owner's
 
 | # | Decision | Why |
 |---|---|---|
-| D1 | The GUI starts `rbw-launcher` in managed mode and gives it one end of a socketpair as the control channel (`07` D14). End of file on that channel starts the launcher's ordinary shutdown (LA-010). | Bitcoin-Qt's node lives and dies with its window (`core:src/qt/bitcoin.cpp:329-377`). A crashed GUI must not leave a headless node behind that the user never started on purpose. |
+| D1 | The GUI starts `rbw-launcher` in managed mode and gives it one end of a socketpair as its standard input, the control channel (`07` D14, LA-180). End of file on that channel starts the launcher's ordinary shutdown (LA-010). | Bitcoin-Qt's node lives and dies with its window (`core:src/qt/bitcoin.cpp:329-377`). A crashed GUI must not leave a headless node behind that the user never started on purpose. |
 | D2 | A second mode, **attached**: the GUI connects to a `bitcoind` that is already running (ours or Bitcoin Core's), reads its cookie like `bitcoin-cli`, and starts nothing. Launcher-backed rows are then read-only with a reason. | The G0 and G1 exit gates run the same build against real Core 32.1 (`10-milestones.md`, CF-100). |
 | D3 | GUI-only command-line options use a `-rbwgui-` prefix (`-rbwgui-attach=<datadir>`, `-rbwgui-rpcconnect=<host:port>`). | Mirrors `07` D3: never shadow a Core name. |
 | D4 | GUI-local settings live in one file per network under `${XDG_CONFIG_HOME:-$HOME/.config}/<product>/`, with Qt's QSettings key names. The GUI never reads or writes `~/.config/Bitcoin`. | A Bitcoin-Qt on the same machine keeps its settings; same key names keep the mapping auditable. |
@@ -117,7 +117,7 @@ Attached mode (D2) is the same picture without the launcher and the health route
 | `bitcoin.conf` | never written by the software (`core:doc/files.md:66`), except that Open Configuration File creates it empty when missing (`core:src/qt/guiutil.cpp:440-462`) | same |
 | GUI settings | `QSettings`, platform location (`core:doc/files.md:101-103`); organisation `Bitcoin`, application `Bitcoin-Qt` with `-testnet`, `-testnet4`, `-signet`, `-regtest` suffixes (`core:src/qt/guiconstants.h:49-55`, `core:src/qt/networkstyle.cpp:18-24`, `core:src/qt/bitcoin.cpp:553-557`) | own file per network (D4); same key names |
 | Reset backup | `guisettings.ini.bak` in the datadir (`core:doc/files.md:69`, `core:src/qt/optionsmodel.cpp:281-307`) | same name and place |
-| Intro | shown when the datadir does not exist, with `-choosedatadir`, after a reset, never with `-datadir`; stores `strDataDir`; creates the directory and `wallets/`; prune choice (`core:src/qt/intro.cpp:125-140`, `:156-189`, `core:src/qt/forms/intro.ui:14-248`) | same; the space figures are the launcher's (`07` LA-056) |
+| Intro | shown when the datadir does not exist, with `-choosedatadir`, after a reset, never with `-datadir`; stores `strDataDir`; creates the directory and `wallets/`; prune choice (`core:src/qt/intro.cpp:125-140`, `:156-189`, `core:src/qt/forms/intro.ui:14-248`) | same; the launcher looks at the paths and makes the directory (`07` LA-180), and has the space figures (LA-056) |
 | Autostart | `$XDG_CONFIG_HOME/autostart`, else `$HOME/.config/autostart` (`core:src/qt/guiutil.cpp:588-591`); `bitcoin.desktop` on main, `bitcoin-<chain>.desktop` otherwise (`:597-600`); `Type=Application`, `Name=Bitcoin` or `Bitcoin (<chain>)`, `Exec=<exe> -min -chain=<chain>`, `Terminal=false`, `Hidden=false` (`:640-650`); a file with `Hidden=true` reads as off (`:606-614`) | same location and contents, own file name (GU-205) |
 | `bitcoin:` URIs | parsed by `parseBitcoinURI` (`core:src/qt/guiutil.cpp:149-203`); from the command line and from a second start over a local socket named `BitcoinQt` plus a hash of the net datadir, 1000 ms timeout (`core:src/qt/paymentserver.cpp:35-54`, `:92-152`); queued until the wallet is ready (`:174-196`) | same flow, own socket name (GU-207) |
 | Scheme registration | no `.desktop` file or `x-scheme-handler/bitcoin` entry in the source tree (searched at the pin) | the package ships one (GU-208) |
@@ -712,16 +712,16 @@ No fact about iced is stated here; each item is a question a G0 spike answers in
 
 ## 9. Security requirements
 
-- **GU-901** In managed mode the GUI MUST get its RPC credential from the launcher over the control channel and keep
-  it only in memory; in attached mode it reads the cookie file as `bitcoin-cli` does and keeps only the value. The
-  credential MUST NOT be written to disk, logged, or placed in argv or the environment. Where others have accounts on
-  the machine, one of them can listen at an address that the node does not use, or not any more. So in attached mode
-  the GUI MUST look up, for every connection and before it sends anything, whose program has taken it, in the kernel's
-  tables (`/proc/net/tcp`, `/proc/net/tcp6`), and send neither the credential nor the call to a user other than its
-  own, root, the owner of the data directory or the owner of the cookie file; `bitcoin-cli` does not look. When the
-  other end is in no table, a rule of the system's leads the connection on, into a container for example, and only
-  root makes those. In managed mode the listener belongs to the launcher that the GUI has started, for as long as it
-  runs. *Verified by:* `probe: gui-secrets` (canary credential searched in the GUI's files, logs,
+- **GU-901** In managed mode the GUI MUST get its RPC credential (`01` TR-029) from the launcher over the control
+  channel and keep it only in memory; in attached mode it reads the cookie file as `bitcoin-cli` does and keeps only
+  the value. The credential MUST NOT be written to disk, logged, or placed in argv or the environment. Where others
+  have accounts on the machine, one of them can listen at an address that the node does not use, or not any more. So
+  in attached mode the GUI MUST look up, for every connection and before it sends anything, whose program has taken
+  it, in the kernel's tables (`/proc/net/tcp`, `/proc/net/tcp6`), and send neither the credential nor the call to a
+  user other than its own, root, the owner of the data directory or the owner of the cookie file; `bitcoin-cli` does
+  not look. When the other end is in no table, a rule of the system's leads the connection on, into a container for
+  example, and only root makes those. In managed mode the listener belongs to the launcher that the GUI has started,
+  for as long as it runs. *Verified by:* `probe: gui-secrets` (canary credential searched in the GUI's files, logs,
   `/proc/<pid>/cmdline` and `environ`), unit tests of `rbw-gui-link`.
 - **GU-902** A passphrase MUST exist only in the dialog's buffer and the request in flight, be limited to 1024
   characters (`core:src/qt/guiconstants.h:19`, `core:src/qt/askpassphrasedialog.cpp:30-32`), be zeroized after use,

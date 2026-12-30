@@ -29,8 +29,8 @@
 //! keeps the two kinds of failure apart.
 //!
 //! Secrets: `-rpcpassword`, the `-rpcauth` values, the salt and the cookie's password are held in
-//! `rbw_ipc::Secret` from the moment they are read; no text built here holds one, and the plain
-//! password does not leave this module: what crosses to the edge is its salted hash (LA-212).
+//! `rbw_ipc::Secret` from the moment they are read; no text built here holds one. What crosses to the edge of a plain
+//! password, the cookie's too, is its salted hash (LA-212).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -42,7 +42,7 @@ use rbw_ipc::{
     AuthEntry, Chain, EdgeConfig, Limits, LogCategory, LogLevel, Secret, Subnet, WhitelistEntry,
 };
 
-use crate::cookie::{CookieFile, interpret_perm_string};
+use crate::cookie::{COOKIEAUTH_USER, CookieFile, interpret_perm_string};
 use crate::disposition::{Finding, StartCall, Verdict};
 use crate::files::sys_error_string;
 use crate::listeners::{Binder, bind_endpoints};
@@ -71,7 +71,7 @@ pub type LogLine = (Level, Vec<u8>);
 pub struct Entropy {
     /// The cookie's password before it is written as 64 hex digits.
     pub cookie: [u8; 32],
-    /// The salt before it is written as 32 hex digits.
+    /// The salt of the one plain password there is, the cookie's or `-rpcpassword`, before it is written as 32 hex digits.
     pub salt: [u8; 16],
 }
 
@@ -92,12 +92,23 @@ impl Entropy {
         };
         fill_random(&mut entropy.cookie)
             .and_then(|()| fill_random(&mut entropy.salt))
-            .map_err(|errno| {
-                let reason = sys_error_string(&std::io::Error::from(errno));
-                format!("Unable to get random bytes for the RPC credentials: {reason}").into_bytes()
-            })?;
+            .map_err(no_random)?;
         Ok(entropy)
     }
+}
+
+/// A password as the cookie's is, 256 random bits in 64 hex digits, and what the edge is told of it: the credential of
+/// the graphical interface (TR-029).
+pub(crate) fn draw_credential(user: &str) -> Result<(Secret, AuthEntry), Vec<u8>> {
+    let entropy = Entropy::draw()?;
+    let password = Secret::new(hex_str(&entropy.cookie));
+    let entry = salted(Secret::new(user), &password, &entropy);
+    Ok((password, entry))
+}
+
+fn no_random(errno: rustix::io::Errno) -> Vec<u8> {
+    let reason = sys_error_string(&std::io::Error::from(errno));
+    format!("Unable to get random bytes for the RPC credentials: {reason}").into_bytes()
 }
 
 /// Fills `buf` from `getrandom(2)`, which waits only until the kernel's generator is first seeded and
@@ -157,6 +168,8 @@ pub struct EdgeSetup {
     /// Core's lines about the credentials (`core:src/httprpc.cpp:269-278`, `:298`), to be logged once
     /// the cookie is written, as Core logs them after its own.
     pub auth_log: Vec<LogLine>,
+    /// What the graphical interface that started the launcher calls the endpoint with, when one did (TR-029).
+    pub gui_password: Option<Secret>,
 }
 
 impl EdgeSetup {
@@ -207,6 +220,18 @@ fn password_hmac(salt: &[u8], password: &[u8]) -> String {
     let mut engine = HmacEngine::<sha256::HashEngine>::new(salt);
     engine.input(password);
     hex_str(engine.finalize().as_ref())
+}
+
+/// The credential of a plain password as the edge gets it: hashed with a random salt of 16 bytes in hex before it is
+/// kept, as Core does it (`core:src/httprpc.cpp:284-295`), here and not in the edge (LA-212).
+fn salted(user: Secret, password: &Secret, entropy: &Entropy) -> AuthEntry {
+    let salt = hex_str(&entropy.salt);
+    let hash = password_hmac(salt.as_bytes(), password.expose());
+    AuthEntry {
+        user,
+        salt: Secret::new(salt),
+        hash: Secret::new(hash),
+    }
 }
 
 /// A failure inside one part of the options: an error of its own, or a reason for
@@ -415,13 +440,14 @@ fn authentication(
             let mut tmp = name.clone().into_os_string();
             tmp.push(".tmp");
             let cookie = Secret::new(hex_str(&entropy.cookie));
+            let user = Secret::new(COOKIEAUTH_USER);
+            setup.config.auth.push(salted(user, &cookie, entropy));
             setup.cookie_file = Some(CookieFile {
                 path: args.abs_path_for_config_val(&name, true)?,
                 tmp: args.abs_path_for_config_val(&PathBuf::from(tmp), true)?,
                 mode,
-                password: cookie.clone(),
+                password: cookie,
             });
-            setup.config.cookie = Some(cookie);
             setup
                 .auth_log
                 .push(info("Using random cookie authentication."));
@@ -433,16 +459,8 @@ fn authentication(
         setup.auth_log.push(warning(
             "The use of rpcuser/rpcpassword is less secure, because credentials are configured in plain text. It is recommended that locally-run instances switch to cookie-based auth, or otherwise to use hashed rpcauth credentials. See share/rpcauth in the source directory for more information.",
         ));
-        // The plain credential is hashed with a random salt before storage, here and not in the edge
-        // (LA-212): a random 16 byte hex salt, and the HMAC.
         let user = Secret::new(args.get_arg_or("-rpcuser", "")?);
-        let salt = hex_str(&entropy.salt);
-        let hash = password_hmac(salt.as_bytes(), password.expose());
-        setup.config.auth.push(AuthEntry {
-            user,
-            salt: Secret::new(salt),
-            hash: Secret::new(hash),
-        });
+        setup.config.auth.push(salted(user, &password, entropy));
     }
 
     let rpcauth = args.get_args("-rpcauth")?;
@@ -487,8 +505,8 @@ fn authentication(
     Ok(())
 }
 
-/// The edge's chain name for the launcher's chain.
-fn ipc_chain(chain: ChainType) -> Chain {
+/// The chain's name in what the launcher tells other processes.
+pub(crate) fn ipc_chain(chain: ChainType) -> Chain {
     match chain {
         ChainType::Main => Chain::Main,
         ChainType::Testnet => Chain::Test,
@@ -521,7 +539,7 @@ pub fn rpc_options(
             binds: Vec::new(),
             allow: Vec::new(),
             auth: Vec::new(),
-            cookie: None,
+            gui: None,
             whitelist: Vec::new(),
             whitelist_default: false,
             limits: limits(args)?,
@@ -542,6 +560,7 @@ pub fn rpc_options(
         cookie_file: None,
         bind_log: Vec::new(),
         auth_log: Vec::new(),
+        gui_password: None,
     };
     let built = (|| {
         if let Some(text) = check_host_port_options(args)? {

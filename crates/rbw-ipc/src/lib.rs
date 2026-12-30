@@ -30,6 +30,7 @@
 //! * [`LinkReader`], [`write_worker_link`], [`write_file_handle`] and [`write_listener`]: the same for a child that
 //!   is handed descriptors (below).
 //! * [`child`]: how a child finds its channel and writes its log.
+//! * [`gui`]: the channel between the launcher and the graphical interface that started it, with messages of its own.
 //! * [`Secret`]: bytes whose `Debug` is a placeholder. Every credential in a message is one, so a
 //!   message can be logged with `{:?}`.
 //!
@@ -66,6 +67,7 @@
 mod channel;
 pub mod child;
 mod frame;
+pub mod gui;
 mod link;
 mod message;
 mod secret;

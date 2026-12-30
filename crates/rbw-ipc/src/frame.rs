@@ -237,6 +237,14 @@ impl Decoder {
 
     /// The next message, or `None` when the buffer holds no complete frame.
     pub fn next_message(&mut self) -> Result<Option<Message>, DecodeError> {
+        self.next_with(Message::from_payload)
+    }
+
+    /// [`Decoder::next_message`] for a channel with messages of its own: `read` makes one of a payload.
+    pub(crate) fn next_with<M>(
+        &mut self,
+        read: impl FnOnce(&[u8]) -> Result<M, DecodeError>,
+    ) -> Result<Option<M>, DecodeError> {
         if let Some(error) = &self.failed {
             return Err(error.clone());
         }
@@ -244,7 +252,7 @@ impl Decoder {
             Ok(None) => return Ok(None),
             Ok(Some(end)) => {
                 let payload = self.buf.get(HEADER_LEN..end).unwrap_or_default();
-                let result = Message::from_payload(payload);
+                let result = read(payload);
                 self.buf.drain(..end.min(self.buf.len()));
                 result
             }

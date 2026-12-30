@@ -148,6 +148,11 @@ impl<'a> Fields<'a> {
         self.object.values().get(index).ok_or(missing)
     }
 
+    /// A member that is JSON as it stands.
+    pub(crate) fn json(&mut self, key: &'static str) -> Result<Value, DecodeError> {
+        Ok(self.take(key)?.clone())
+    }
+
     /// A text member.
     pub(crate) fn text(&mut self, key: &'static str) -> Result<String, DecodeError> {
         text(self.take(key)?, key)

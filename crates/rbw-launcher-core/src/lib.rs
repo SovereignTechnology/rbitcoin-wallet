@@ -20,6 +20,8 @@
 //!   launcher binds and hands to the edge ([`RpcListeners`]), the edge's start over its control channel,
 //!   the cookie file ([`CookieFile`]) and the order of the shutdown (`spec/07-launcher.md` sections 3.7
 //!   and 10b).
+//! * The graphical interface that has started the launcher (the private module `gui`): the control channel to it, the
+//!   settings it may change, and what it is told (`spec/07-launcher.md` section 10.2).
 //! * [`Hooks`]: what differs between the product and the conformance build.
 //!
 //! Doc comments cite Bitcoin Core v32.1 as `core:<path>:<line>` and the specification by requirement id.
@@ -45,6 +47,7 @@ mod edge;
 mod edge_config;
 mod exec;
 mod files;
+mod gui;
 mod handoff;
 mod health;
 mod hooks;

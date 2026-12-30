@@ -700,9 +700,9 @@ come out equal in status, header set and body. Nothing ran against a real node o
      `JSONErrorReply` for version 1 errors and envelope errors (`core:src/httprpc.cpp:41-58`).
   8. After the reply to `stop` is written, `stop_requested`, once.
 - What arrives for authentication (`rbw_ipc::EdgeConfig`): `auth`, the (user, salt, hash) entries, which are
-  every `-rpcauth` value and the `-rpcuser`/`-rpcpassword` pair as the launcher salted it; and `cookie`, the
-  cookie's password. The edge makes the cookie's entry itself, for `__cookie__`, as the hex of HMAC-SHA256 keyed
-  with a fixed label, and has no random source (`spec/07-launcher.md` LA-212). The credentials are taken into
+  every `-rpcauth` value and the `-rpcuser`/`-rpcpassword` pair as the launcher salted it, or the cookie in place of
+  the pair (until 2026-12-28 the cookie's password crossed, and the edge made its entry; `spec/07-launcher.md`
+  LA-212). The credentials are taken into
   `auth::Credentials`, whose `Debug` prints a count, before the server starts; the configuration is dropped
   before `listeners_bound`.
 - Routing is the overlay's owner column and nine names (`rpc::route`). Answered by the edge: `help`,
