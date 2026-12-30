@@ -68,6 +68,11 @@ impl PsbtOutput {
         self.version
     }
 
+    /// For the conversions of [`crate::PartiallySignedTransaction`].
+    pub(crate) fn set_version(&mut self, version: PsbtVersion) {
+        self.version = version;
+    }
+
     /// `FillSignatureData` (`core:src/psbt.cpp:479-508`): puts what is here into `data`. The script tree is used only with an
     /// internal key that is a point.
     ///

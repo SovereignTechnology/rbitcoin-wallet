@@ -607,7 +607,9 @@ The cipher and KDF belong to `05-wallet-file-format`. This section covers the RP
   changed `nRelockTime`. Calling it on an unlocked wallet unlocks again and restarts the timer; it does not return
   -17. It has no rescan check.
 - **walletpassphrasechange old new.** -15, -4 while rescanning, -8 for an empty argument, -14 for a wrong old
-  passphrase. The wallet returns to its previous lock state (`wallet.cpp:647-677`). Returns null.
+  passphrase. The wallet returns to its previous lock state (`wallet.cpp:647-677`). Returns null. Ours, when the new
+  master key cannot be written (a full disk): -1 with the reason, and nothing has changed. Core does not look at the
+  result.
 - **walletlock.** -15, -4 while rescanning; sets `nRelockTime = 0` and locks (`core:src/wallet/rpc/encrypt.cpp:195-215`). Returns null.
 - **encryptwallet passphrase** (`core:src/wallet/rpc/encrypt.cpp:221-283`; `wallet.cpp:850-923`). -16 for a private-keys-disabled wallet,
   -15 if already encrypted, -4 while rescanning, -8 for empty. It encrypts every SPKM in one DB transaction, unlocks,
@@ -635,6 +637,7 @@ Which key-side RPCs call `EnsureWalletIsUnlocked`:
 | WK-504 | `encryptwallet` MUST rotate to a new seed and descriptor set for non-blank wallets, MUST end locked, and MUST return Core's string. | `test/functional/wallet_encryption.py`, `wallet_hd.py` |
 | WK-505 | The RPCs in the "Always" column MUST fail with -13 when locked; the conditional ones MUST check only in the stated case. | `test/functional/wallet_encryption.py`, `wallet_listdescriptors.py`, `wallet_gethdkeys.py` |
 | WK-506 | `walletpassphrasechange` MUST leave the lock state as it was. | `test/functional/wallet_encryption.py` |
+| WK-507 | `walletpassphrasechange` MUST NOT succeed when the new master key is not in the file: the old passphrase stays the one that opens the wallet, in memory as well, and the call fails. | `rbw-wallet` `a_passphrase_that_cannot_be_written` |
 
 ---
 
@@ -1015,7 +1018,7 @@ arguments (`core:src/external_signer.cpp:19-127`). The API is documented in `cor
 | enumerate | `<cmd> enumerate` | none | JSON array of `{fingerprint, model?, error?}` | `external_signer.cpp:27-68` |
 | getdescriptors | `<cmd> --fingerprint <fpr> --chain <chain> getdescriptors --account <n>` | none | `{"receive":[desc...], "internal":[desc...]}` | `external_signer.cpp:75-78`; `wallet.cpp:3686-3719` |
 | displayaddress | `<cmd> --fingerprint <fpr> --chain <chain> displayaddress --desc <desc>` | none | `{"address":"<addr>"}` or `{"error":...}` | `external_signer.cpp:70-73`; `core:src/wallet/external_signer_scriptpubkeyman.cpp:65-85` |
-| signtx | `<cmd> --stdin --fingerprint <fpr> --chain <chain>` | `signtx <base64 psbt>` | `{"psbt":"<base64>"}` or `{"error":...}` | `external_signer.cpp:80-127` |
+| signtx | `<cmd> --stdin --fingerprint <fpr> --chain <chain>` | `signtx <base64 psbt>`, here always of version 0 (WK-809) | `{"psbt":"<base64>"}` or `{"error":...}` | `external_signer.cpp:80-127` |
 
 - `<chain>` is `main`, `test`, `testnet4`, `signet` or `regtest` (`core:src/util/chaintype.cpp:12-24`;
   `core:src/kernel/chainparams.h:109`).
@@ -1050,7 +1053,7 @@ arguments (`core:src/external_signer.cpp:19-127`). The API is documented in `cor
 
 | Id | Requirement | Verified by |
 |---|---|---|
-| WK-801 | The wallet MUST invoke the signer with Core's argument vectors and stdin text for each call in 8.1. | `test/functional/wallet_signer.py`, `rpc_signer.py` (with their mock signer) |
+| WK-801 | The wallet MUST invoke the signer with Core's argument vectors and stdin text for each call in 8.1, but for the version of the PSBT (WK-809). | `test/functional/wallet_signer.py`, `rpc_signer.py` (with their mock signer) |
 | WK-802 | It MUST parse only the first stdout line, treat a non-zero exit as failure with Core's text, and accept `"error": null` as no error. | `test/functional/rpc_signer.py`, probe:signer-io |
 | WK-803 | It MUST apply Core's enumerate, signer-choice, fingerprint-match and result checks with Core's texts. | `test/functional/wallet_signer.py` |
 | WK-804 | External-signer wallet creation MUST import `receive` and `internal` from account 0 as active descriptors and skip ones with no output type. | `test/functional/wallet_signer.py` |
@@ -1058,6 +1061,7 @@ arguments (`core:src/external_signer.cpp:19-127`). The API is documented in `cor
 | WK-806 | `walletdisplayaddress` MUST pass the PUBLIC inferred descriptor and check the echoed address. | `test/functional/wallet_signer.py` |
 | WK-807 | What a signer writes MUST be parsed by the process that asked and by no other, and MUST be refused where it would take more than its bounds (8.3). | the tests of `rbw-rpc-util`, of `rbw-util` and of `rbw-wallet` with a hostile signer |
 | WK-808 | A PSBT a signer returns MUST be of the transaction it was sent (`06` SE-033). Another one is `EXTERNAL_SIGNER_FAILED`. Only the conformance build takes another (`07` §8). | the tests of `rbw-rpc-util` and of `rbw-wallet` |
+| WK-809 | A signer MUST be given a PSBT of version 0, of the same transaction, and what it returns MUST get the version, the flags and the inputs' lock times that the PSBT had before. Core sends the version it has, by default 2 since release 32 (`core:doc/release-notes.md:139-142`). HWI 3.2.0, the newest release, misreads that one: it has the device sign a transaction of version 1 with lock time 0 (mended in HWI's pull request 830, not released yet). Core sends what comes back, with neither the lock time nor the version that its wallet chose or the caller asked for; here WK-808 refuses it. Version 0 is what every signer has been given before. | the tests of `rbw-psbt`, of `rbw-rpc-util` and of `rbw-wallet` with a signer that is wrong in the same way |
 
 ### 8.3 How it is built
 
@@ -1087,7 +1091,7 @@ arguments (`core:src/external_signer.cpp:19-127`). The API is documented in `cor
   request 64 MiB, the descriptor in one 128 KiB; a reply's document 100000 commas and opening brackets; each text of the signer's
   that goes into an error 1 MiB.
 - **The log.** Core logs why a signer did not sign, with the fingerprint, the PSBT or the signer's words
-  (`core:src/wallet/external_signer_scriptpubkeyman.cpp:108-111`). The line here is `Failed to sign: ` and one of five fixed
+  (`core:src/wallet/external_signer_scriptpubkeyman.cpp:108-111`). The line here is `Failed to sign: ` and one of six fixed
   reasons (`06` SE-001).
 - **Where Core dereferences a null provider** in `DisplayAddress` the answer is an internal error.
 

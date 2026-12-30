@@ -1,6 +1,6 @@
 # 04a. The Core wallet's chain contract, mapped onto rbitcoin
 
-Status: draft. Pins: Bitcoin Core v32.1 (tag commit `f0de87f04062`) and rbitcoin v0.10.3 (`9de2ab150`).
+Status: draft. Pins: Bitcoin Core v32.1 (tag commit `f0de87f04062`) and rbitcoin v0.10.5 (`05e86055e`).
 Core's wallet talks to its node only through `interfaces::Chain` and the `Chain::Notifications` callbacks
 (core:src/interfaces/chain.h:116-395). rbw-walletd runs in another process beside a stock rbitcoin node, so every
 method and every callback has to be answered from rbitcoin's JSON-RPC, REST, Esplora or Electrum surface, or by rbw
@@ -104,7 +104,7 @@ somebody asks; it is not persisted yet. Verified by:
 (core:src/node/interfaces.cpp:580-587). Verified by: `test/functional/wallet_reorgsrestore.py`.
 
 **CC-105** MUST. Block availability. The node's `pruneheight` is the last height whose body it dropped, and is there
-once it dropped one (rbitcoin:crates/rbitcoin-query/src/lib.rs:1623-1663;
+once it dropped one (rbitcoin:crates/rbitcoin-query/src/lib.rs:1624-1714;
 rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:110-112). Core's function `GetPruneHeight` means the same block
 (core:src/rpc/blockchain.cpp:923-946), and Core's `getblockchaininfo` shows one more, the first that is left (`:1430`,
 `:1485`). So `getPruneHeight` is the node's `pruneheight`; `havePruned` is that there is one, as Core's flag is set when
@@ -132,7 +132,7 @@ mempool output spent by another mempool transaction (rbitcoin:docs/rpc.md:198). 
 txid is in the node mempool, takes the output from `getrawtransaction` at mempool height; (2) otherwise asks
 `gettxout <txid> <n> false`; (3) null means not found. Core waits for its lock while a block is being connected and
 never fails here; the node waits 5 s and then answers -1 `chain view moved`, or `spend annotations pending`
-(rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1556-1594; rbitcoin:crates/rbitcoin-net/src/tx_relay.rs:1854-1856), so
+(rbitcoin:crates/rbitcoin-rpc/src/methods/chain.rs:1556-1594; rbitcoin:crates/rbitcoin-net/src/tx_relay.rs:1859-1861), so
 rbw asks again on these two texts for up to 60 s. Verified by: `test/functional/wallet_simulaterawtx.py`,
 `test/functional/wallet_fundrawtransaction.py`, `test/functional/wallet_signrawtransactionwithwallet.py`; `fake-node`.
 

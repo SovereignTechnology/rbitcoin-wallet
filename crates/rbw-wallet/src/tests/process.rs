@@ -15,7 +15,7 @@ use super::{
     refused, st, string, text,
 };
 use crate::process::Process;
-use crate::wallet::{COMMIT_FAILS, REWRITES_LEFT};
+use crate::wallet::{COMMIT_FAILS, MASTER_KEY_FAILS, REWRITES_LEFT};
 
 #[test]
 fn create_unload_load() {
@@ -753,6 +753,64 @@ fn a_wallet_with_private_keys_is_not_loaded_on_main() {
     );
     process.stop();
     assert!(fs::read(&file).unwrap() == before);
+    // The copy that was looked at had the key too, and it is gone. So is one of a wallet that is refused twice.
+    let copies = main.dir.path().join("rbw-wallet-copies");
+    let left = || copies_in(&copies);
+    assert_eq!(left(), 0);
+    let process = main.process();
+    assert_eq!(refused(&process, "loadwallet", r#"["w"]"#), refusal);
+    process.stop();
+    assert_eq!(left(), 0);
+}
+
+/// The files in a directory and in those that it has.
+fn copies_in(dir: &std::path::Path) -> usize {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .map(|entry| entry.unwrap().path())
+        .map(|path| if path.is_dir() { copies_in(&path) } else { 1 })
+        .sum()
+}
+
+/// `walletpassphrasechange` when the new key cannot be written: it says so, the old passphrase stays the one that opens
+/// the wallet, now and after the next load, and the wallet is locked or not as it was.
+#[test]
+fn a_passphrase_that_cannot_be_written() {
+    let fixture = Fixture::new();
+    let process = fixture.wallet();
+    let old = passphrase();
+    let new = format!("another {old}");
+    let from_old_to_new = format!("[{old:?},{new:?}]");
+    let open_with = |passphrase: &str| format!("[{passphrase:?},10]");
+    done(&process, "encryptwallet", &format!("[{old:?}]"));
+    let change = |process: &Process| {
+        MASTER_KEY_FAILS.set(true);
+        assert_eq!(
+            refused(process, "walletpassphrasechange", &from_old_to_new),
+            "-1: The passphrase was not changed: the new one could not be written to the wallet file"
+        );
+        MASTER_KEY_FAILS.set(false);
+    };
+    let only_the_old_one = |process: &Process| {
+        assert!(refused(process, "walletpassphrase", &open_with(&new)).starts_with("-14:"));
+        done(process, "walletpassphrase", &open_with(&old));
+        done(process, "keypoolrefill", "[]");
+    };
+    change(&process);
+    assert!(refused(&process, "keypoolrefill", "[]").starts_with("-13:"));
+    only_the_old_one(&process);
+    // It is open now, and stays so.
+    change(&process);
+    done(&process, "keypoolrefill", "[]");
+    process.stop();
+    let process = fixture.process();
+    done(&process, "loadwallet", r#"["w"]"#);
+    only_the_old_one(&process);
+    done(&process, "walletpassphrasechange", &from_old_to_new);
+    done(&process, "walletpassphrase", &open_with(&new));
+    process.stop();
 }
 
 /// SE-001: what the log is given as public has none of what is secret.

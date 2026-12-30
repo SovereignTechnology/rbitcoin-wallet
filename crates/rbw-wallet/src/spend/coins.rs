@@ -14,6 +14,7 @@ use rbw_walletdb::flags::WalletFlags;
 
 use super::size::{maximum_signed_input_size, maximum_signed_input_size_with};
 use super::{SpendError, internal_bug};
+use crate::chain::ChainError;
 use crate::coincontrol::{CoinControl, DEFAULT_MAX_DEPTH, DEFAULT_MIN_DEPTH};
 use crate::error::WalletError;
 use crate::policy::{int, virtual_size};
@@ -165,6 +166,58 @@ fn bump_fee(fees: &BTreeMap<OutPoint, i64>, outpoint: &OutPoint) -> Result<i64, 
         .ok_or_else(|| WalletError::Exception("map::at".to_owned()))
 }
 
+/// Whether the wallet has the transaction of an output in a block. Then there are no ancestors to pay for, and the node
+/// is not asked, because what it answers is paid (WT-423).
+fn is_in_a_block(state: &State, outpoint: &OutPoint) -> bool {
+    state
+        .wallet_tx(&outpoint.txid)
+        .is_some_and(|tx| state.depth(tx) > 0)
+}
+
+/// The outputs that the node is asked about.
+fn not_in_a_block(state: &State, outpoints: &[OutPoint]) -> Vec<OutPoint> {
+    outpoints
+        .iter()
+        .filter(|outpoint| !is_in_a_block(state, outpoint))
+        .copied()
+        .collect()
+}
+
+/// `calculateIndividualBumpFees`. An output of a block costs nothing.
+fn individual_bump_fees(
+    st: &Storage,
+    state: &State,
+    outpoints: &[OutPoint],
+    target: FeeRate,
+) -> Result<BTreeMap<OutPoint, i64>, ChainError> {
+    let asked = not_in_a_block(state, outpoints);
+    let mut fees = if asked.is_empty() {
+        BTreeMap::new()
+    } else {
+        st.chain.individual_bump_fees(&asked, target)?
+    };
+    for outpoint in outpoints {
+        if is_in_a_block(state, outpoint) {
+            fees.insert(*outpoint, 0);
+        }
+    }
+    Ok(fees)
+}
+
+/// `calculateCombinedBumpFee`. An output of a block costs nothing.
+pub(crate) fn combined_bump_fee(
+    st: &Storage,
+    state: &State,
+    outpoints: &[OutPoint],
+    target: FeeRate,
+) -> Result<Option<i64>, ChainError> {
+    let asked = not_in_a_block(state, outpoints);
+    if asked.is_empty() {
+        return Ok(Some(0));
+    }
+    st.chain.combined_bump_fee(&asked, target)
+}
+
 /// `FetchSelectedInputs` (`core:src/wallet/spend.cpp:265-314`): the coins that the caller selected.
 pub fn fetch_selected_inputs(
     st: &Storage,
@@ -174,9 +227,7 @@ pub fn fetch_selected_inputs(
 ) -> Result<CoinsResult, SpendError> {
     let mut result = CoinsResult::default();
     let selected = coin_control.list_selected();
-    let bump_fees = st
-        .chain
-        .individual_bump_fees(&selected, params.effective_feerate)?;
+    let bump_fees = individual_bump_fees(st, state, &selected, params.effective_feerate)?;
     for outpoint in selected {
         let mut input_bytes =
             coin_control
@@ -446,7 +497,7 @@ pub fn available_coins(
     }
 
     if let Some(feerate) = feerate {
-        let bump_fees = st.chain.individual_bump_fees(&outpoints, feerate)?;
+        let bump_fees = individual_bump_fees(st, state, &outpoints, feerate)?;
         for coin in result.coins.values_mut().flatten() {
             let fee = bump_fee(&bump_fees, &coin.outpoint())?;
             coin.apply_bump_fee(fee)

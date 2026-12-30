@@ -1,7 +1,7 @@
 # 08-gui-parity.toml: Bitcoin-Qt v32.1 (Linux) feature matrix for the rbitcoin-wallet GUI.
 #
 # Sources: Bitcoin Core v32.1 at commit f0de87f04062 (`core:<path>:<line>`), rbitcoin
-# v0.10.3, 9de2ab150 (`rbitcoin:<path>:<line>`). Narrative, requirements and the
+# v0.10.5, 05e86055e (`rbitcoin:<path>:<line>`). Narrative, requirements and the
 # Unverified list are in spec/08-gui.md; this file never overrides it.
 #
 # Keys of every [[feature]]:
@@ -849,7 +849,7 @@ backend = "gui-local"
 rpc = []
 qt_uses = "none"
 stock_node = "degraded"
-stock_node_note = "on rbitcoin the wording must be its own: pruning cannot be turned off at all on a pruned datadir (rbitcoin:crates/rbitcoin-query/src/lib.rs:1446-1449)"
+stock_node_note = "on rbitcoin the wording must be its own: pruning cannot be turned off at all on a pruned datadir (rbitcoin:crates/rbitcoin-query/src/lib.rs:1447-1450)"
 milestone = "G0"
 
 [[feature]]
@@ -1287,7 +1287,7 @@ backend = "launcher"
 rpc = []
 qt_uses = "Node::updateRwSetting, Node::getPersistentSetting"
 stock_node = "degraded"
-stock_node_note = "maps to prune_seqsigwit: witness older than 288 blocks only, no size (rbitcoin:docs/operator/operations.md:97); one-way on a pruned datadir (rbitcoin:crates/rbitcoin-query/src/lib.rs:1446-1449). GB field disabled with the reason; checkbox disabled once pruned"
+stock_node_note = "maps to prune_seqsigwit: witness older than 288 blocks only, no size (rbitcoin:docs/operator/operations.md:97); one-way on a pruned datadir (rbitcoin:crates/rbitcoin-query/src/lib.rs:1447-1450). GB field disabled with the reason; checkbox disabled once pruned"
 milestone = "G0"
 
 [[feature]]
@@ -1880,7 +1880,7 @@ milestone = "G0"
 [[feature]]
 id = "nodewin.console.history_filter"
 area = "node-window"
-summary = "Arguments of createwallet, createwalletdescriptor, migratewallet, signmessagewithprivkey, signrawtransactionwithkey, walletpassphrase, walletpassphrasechange, encryptwallet (also when nested) become '(…)' in history and echo"
+summary = "Arguments of createwallet, createwalletdescriptor, migratewallet, signmessagewithprivkey, signrawtransactionwithkey, walletpassphrase, walletpassphrasechange, encryptwallet (also when nested) become '(…)' in history and echo; here importdescriptors and descriptorprocesspsbt too (08-gui.md D14)"
 qt_source = ["core:src/qt/rpcconsole.cpp:75-83", "core:src/qt/rpcconsole.cpp:142-385"]
 backend = "gui-local"
 rpc = []
@@ -2710,9 +2710,9 @@ summary = "Out-of-sync warning icons by Balances and Recent transactions; clicki
 qt_source = ["core:src/qt/forms/overviewpage.ui:76", "core:src/qt/forms/overviewpage.ui:296", "core:src/qt/overviewpage.cpp:155-156", "core:src/qt/walletview.cpp:81"]
 backend = "rpc"
 rpc = ["getblockchaininfo", "health:/readyz"]
-qt_uses = "Node::isInitialBlockDownload"
+qt_uses = "Node::getLastBlockTime"
 stock_node = "degraded"
-stock_node_note = "initialblockdownload means relay-inhibited on rbitcoin, not 'still catching up' (rbitcoin:docs/rpc.md:167); the warning follows /readyz instead (rbitcoin:docs/operator/operations.md:578-593)"
+stock_node_note = "the age of the last block decides, as in Qt, and on rbitcoin what /readyz says of the chain as well (rbitcoin:docs/operator/operations.md:578-593; 08-gui.md GU-509)"
 milestone = "G1"
 
 [[feature]]

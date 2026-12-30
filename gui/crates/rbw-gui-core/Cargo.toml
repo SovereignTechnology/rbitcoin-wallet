@@ -1,0 +1,15 @@
+[package]
+name = "rbw-gui-core"
+description = "What the GUI shows and why, ported from Bitcoin-Qt 32.1, without a toolkit, a clock or a socket"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rbw-coreutil.workspace = true
+rbw-json.workspace = true

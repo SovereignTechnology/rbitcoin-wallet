@@ -177,6 +177,8 @@ impl Shared {
 thread_local! {
     /// [`Storage::run_within_txn`] cannot commit in this thread, as when the disk is full.
     pub(crate) static COMMIT_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// No master key can be written in this thread.
+    pub(crate) static MASTER_KEY_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// How many times [`Storage::rewrite`] still works in this thread, when that is limited.
     pub(crate) static REWRITES_LEFT: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
 }
@@ -284,6 +286,16 @@ impl Storage {
     /// `WalletBatch batch(GetDatabase())`. Core throws when it cannot be made.
     pub fn batch(&self) -> Result<WalletBatch<'_>, WalletError> {
         WalletBatch::new(self.database()).map_err(|error| WalletError::Exception(error.text))
+    }
+
+    /// Writes a master key in the place of the one that the file has. Whether that was possible.
+    fn write_master_key(&self, id: u32, key: &MasterKey) -> bool {
+        #[cfg(test)]
+        if MASTER_KEY_FAILS.get() {
+            return false;
+        }
+        self.batch()
+            .is_ok_and(|mut batch| batch.write_master_key(id, key).is_ok())
     }
 
     /// `RunWithinTxn` (`core:src/wallet/walletdb.cpp:1228-1255`): whether `func` answered true and the transaction was committed.

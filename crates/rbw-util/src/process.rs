@@ -12,7 +12,7 @@ use rbw_chainlink::ChainClient;
 use rbw_ipc::child::{
     CATEGORY_ALL, control_channel, install_panic_hook, own_error, write_log_line,
 };
-use rbw_ipc::{Hello, LinkReader, MAX_FRAME_LEN, Message, RecvError, Role, write_message};
+use rbw_ipc::{Hello, LinkReader, MAX_FRAME_LEN, Message, RecvError, Role, write_to_launcher};
 use rbw_keys::AddressParams;
 use rbw_signerlink::SignerClient;
 use rbw_worker::serve;
@@ -88,7 +88,7 @@ fn run_until_told(build: &str) -> Result<(), String> {
             .map_err(|e| channel_fault(&e))?,
         other => return Err(unexpected(&other)),
     }
-    write_message(&channel, &Message::Hello(Hello::new(Role::Util, build)))
+    write_to_launcher(&channel, &Message::Hello(Hello::new(Role::Util, build)))
         .map_err(|e| e.to_string())?;
     let config = match next() {
         Ok((Message::UtilConfig(config), _)) => config,

@@ -29,7 +29,7 @@ node; Core's transport tests), M0b "transparency" (the node's own tests through 
 gap-fill), M0c "descriptors and PSBT" (library work that runs beside the other two).
 
 **Targets:** rbitcoin 0.10 as the first supported release (decided 2026-11-26; built against master until
-2026-12-21, against 0.10.3 since), with the versioned table of its conf keys.
+2026-12-21, against 0.10.3 since and 0.10.5 from 2026-12-29), with the versioned table of its conf keys.
 
 **Exit gate.** A gate is green when a recorded lab run at the tagged commit is green; unit and spawn tests run
 on every merge request.
@@ -145,7 +145,8 @@ for Core's previous releases as extra nodes (`test/get_previous_releases.py`, ha
 **State on 2026-12-01:** built and linted, not run: the BDB reader (`rbw-bdb`, `05` WF-180), the loading of the
 legacy records and the descriptors the migration makes (`rbw-spkm` `legacy`, WF-181, WF-182), and the harness's
 previous releases (`conformance/pins.toml`, `fetch.py --previous-releases`). Not built: the migration's writes,
-backup and rollback, the process side, the ported tests, a fuzz target. `docs/m1-plan.md` §9 has the rest.
+backup and rollback, the process side, the ported tests. `docs/m1-plan.md` §9 has the rest. The reader is fuzzed since
+2026-12-29 (target `bdb`, `09` §11).
 `wallet_migration` cannot pass on this node whatever is built: it prunes a node by hand with `pruneblockchain` (`09`
 CF-025).
 

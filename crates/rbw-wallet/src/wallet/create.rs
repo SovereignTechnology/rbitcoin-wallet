@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use rbw_ipc::{WalletPlace, WalletStatus};
 use rbw_keys::{AddressParams, Destination, Script, SecretBytes, key_io};
-use rbw_spkm::{LoadCheck, ScriptPubKeyMan, SpkmError, WalletStorage};
+use rbw_spkm::{FOREIGN_POSITIONS, LoadCheck, ScriptPubKeyMan, SpkmError, WalletStorage};
 use rbw_walletdb::HandedFile;
 use rbw_walletdb::dir::DatabaseOptions;
 use rbw_walletdb::error::{DatabaseError, DatabaseStatus, DbErrors, LoadMessage, Rail};
@@ -407,11 +407,14 @@ impl Wallet {
         file: &FileOptions,
         warnings: &mut Vec<String>,
     ) -> Result<Arc<Self>, OpenError> {
-        let check = LoadCheck::new(env.params, env.args.keypool_size);
+        // WF-184. The load after it has no such limit: a wallet that we left like this is opened whatever it has.
+        let check =
+            LoadCheck::new(env.params, env.args.keypool_size).with_at_most(FOREIGN_POSITIONS);
         let options = load_options(&env);
         let audit = Audit {
             options: &options,
             check: &check,
+            refuse_keys: rbw_spkm::private_keys_refused(env.params).then_some(MAIN_KEYS_REFUSED),
         };
         let store = file.make_database(&env, true, Some(audit))?;
         drop(check);
@@ -773,13 +776,10 @@ impl State {
             Ok(loaded) => loaded,
             Err(result) => return Ok(result),
         };
-        // `spec/06` SE-082: on the main chain a wallet that holds private keys is not opened, whoever made it. So far the file
-        // was only read; what follows may write to it.
-        if rbw_spkm::private_keys_refused(st.params)
-            && loaded.descriptors.values().any(|descriptor| {
-                !descriptor.keys.is_empty() || !descriptor.crypted_keys.is_empty()
-            })
-        {
+        // `spec/06` SE-082: on the main chain a wallet that holds private keys is not opened, whoever made it. The audit of
+        // its copy has refused it already, unless its records are the ones that we left. So far the file was only read; what
+        // follows may write to it.
+        if rbw_spkm::private_keys_refused(st.params) && loaded.have_private_keys() {
             return Err(WalletError::PrivateKeysRefused);
         }
         for tx in loaded.txs.values_mut() {

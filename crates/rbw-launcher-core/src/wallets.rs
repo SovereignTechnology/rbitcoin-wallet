@@ -790,7 +790,16 @@ impl Wallets {
                 legacy: format == Format::Bdb,
             })
             .collect();
-        edge.deliver(context, &Message::WalletDirAnswer { id, wallets })
+        let answer = Message::WalletDirAnswer { id, wallets };
+        if answer.encode().is_err() {
+            return start_failed(
+                context,
+                edge,
+                id,
+                b"There are too many wallets in the wallet directory to list them",
+            );
+        }
+        edge.deliver(context, &answer)
     }
 
     /// One step of `LoadWallets`. `true` once, when the last wallet of the startup is open and `warmup_finished` was

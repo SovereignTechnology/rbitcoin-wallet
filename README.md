@@ -27,7 +27,7 @@ client, like Bitcoin Core's `bitcoind` with its wallet, plus a Rust desktop GUI 
 are tracked one by one in [`conformance/inventory.toml`](conformance/inventory.toml)
 (`python3 conformance/tools/check_inventory.py --git <rbitcoin checkout>` prints the count that is green).
 
-The gate runs in a Kata VM, never on a workstation: `kata-run --net --cwd <checkout> -- bash tools/check.sh ci`.
+The gate runs for each pull request on GitHub, and else in a Kata VM, never on a workstation: `kata-run --net --cwd <checkout> -- bash tools/check.sh ci`.
 
 rbitcoin itself has no wallet and states that Core wallet RPC is a permanent non-goal. This project sits beside a
 stock, unpatched node and supplies what software written for `bitcoind`'s wallet expects.
@@ -46,7 +46,7 @@ stock, unpatched node and supplies what software written for `bitcoind`'s wallet
 | What | Pin |
 |---|---|
 | Bitcoin Core (reference dialect, test oracle) | v32.1, commit `f0de87f040621468b956f01f526a43a010310501`; release tarball sha256 in `conformance/probes/core-32.1/probe.py` |
-| rbitcoin (facts cited in the spec) | release v0.10.3, commit `9de2ab150` (2026-12-15) |
+| rbitcoin (facts cited in the spec) | release v0.10.5, commit `05e86055e` (2026-12-26) |
 
 ## Layout
 
