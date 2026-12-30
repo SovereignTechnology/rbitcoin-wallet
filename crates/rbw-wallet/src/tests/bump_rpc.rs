@@ -9,6 +9,7 @@ use rbw_psbt::{PsbtVersion, decode_base64_psbt};
 
 use super::spend_rpc::{FALLBACK, fee_at, fee_of, foreign_address, fund, sent, wallet_with};
 use super::{COIN, Fixture, at, call, done, js, len, new_address, refused, script_of, st, string};
+use crate::chain::Chain;
 use crate::played::{foreign, out, tx};
 use crate::policy::{int, virtual_size_of};
 use crate::process::Process;
@@ -972,6 +973,21 @@ fn a_foreign_input_whose_transaction_is_withheld() {
         refused(&process, "psbtbumpfee", &format!("[{txid:?}]")),
         not_found
     );
+}
+
+/// A bump pays nothing for a parent that the wallet has in a block, whatever the node says of it (`spec/03b` WT-423).
+#[test]
+fn a_bump_pays_for_no_parent_of_a_block() {
+    let fixture = Fixture::new();
+    let process = wallet_with(&fixture, OPTIONS);
+    let parents = fund(&fixture, &process, &[100_000]);
+    let old = spend_one_input(&fixture, &process, &foreign(9));
+    // The wallet does not hear that the node has the parent in its mempool.
+    fixture.chain.stop_notifications();
+    fixture.chain.add_to_mempool(&parents[0]);
+    let bumped = bump(&process, &old, "\"fee_rate\": 60");
+    let new = sent(&fixture, &st(&bumped, "txid"));
+    assert_eq!(satoshis(&bumped, "fee"), fee_at(&new, 60_000));
 }
 
 /// `spec/03b` WT-610, and the incremental relay fee of WT-507: the mempool minimum and the incremental relay fee a bump

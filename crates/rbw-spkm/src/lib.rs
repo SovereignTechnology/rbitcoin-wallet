@@ -48,7 +48,7 @@ mod tests;
 
 pub use crypter::KeyingMaterial;
 pub use descriptor_spkm::{CryptedKeyMap, DescriptorScriptPubKeyMan, KeyMap};
-pub use load::LoadCheck;
+pub use load::{FOREIGN_POSITIONS, LoadCheck};
 pub use signing::{PsbtFillOptions, SigningError};
 pub use spkm::{
     DEFAULT_KEYPOOL_SIZE, KeyMetadata, ScriptPubKeyMan, SpkmError, UNKNOWN_TIME, WalletDestination,

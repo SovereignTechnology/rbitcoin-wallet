@@ -496,7 +496,7 @@ fn psbt_updater_test() {
         wallet
             .lock_and(|st, state| {
                 let inactive = TxState::Inactive { abandoned: false };
-                state.add_to_wallet(st, &previous, inactive, None, false)
+                state.add_to_wallet(st, &previous, inactive, None, None)
             })
             .unwrap();
     }

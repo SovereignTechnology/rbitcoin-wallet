@@ -77,6 +77,14 @@ fn errstr(code: i32) -> &'static str {
     rusqlite::ffi::code_to_str(code)
 }
 
+/// The schema or the records cannot be read.
+fn unread(code: i32) -> DatabaseError {
+    DatabaseError::rail(
+        Rail::Hostile,
+        format!("The wallet file's schema cannot be read: {}", errstr(code)),
+    )
+}
+
 /// The result code in an error of `rusqlite`. Its message is never used: SQLite's own can quote the file.
 fn code(error: &rusqlite::Error) -> i32 {
     error
@@ -812,21 +820,39 @@ impl Database {
         }
     }
 
-    /// The part of the hostile-file check (WF-173) that is about the contents: the schema is Core's table and its
-    /// index and nothing else, and every key and value is a byte string.
-    pub fn check_contents(&self) -> Result<(), DatabaseError> {
-        self.with(Self::check_contents_of)
+    /// The hostile-file check (WF-173) of what is in the file, with [`Database::verify`] in it when that is asked for:
+    /// the schema is Core's table and its index and nothing else, and every key and value is a byte string.
+    ///
+    /// What is there beside the table is refused first. An index of somebody's can have an expression, and
+    /// `PRAGMA integrity_check` works it out for every record.
+    pub fn check_contents(&self, verify: bool) -> Result<(), DatabaseError> {
+        let schema = self
+            .with(Self::check_schema)
+            .unwrap_or_else(|| Err(not_open()))?;
+        if verify {
+            self.verify()?;
+        }
+        schema?;
+        self.with(Self::check_records)
             .unwrap_or_else(|| Err(not_open()))
     }
 
-    fn check_contents_of(conn: &Connection) -> Result<(), DatabaseError> {
-        let hostile = |text: &str| DatabaseError::rail(Rail::Hostile, text);
-        let unread = |c: i32| {
-            DatabaseError::rail(
+    /// The outer error is that there is something that is not Core's. The inner one, a schema that cannot be read or has
+    /// no table, can be damage, and then [`Database::verify`] has Core's text for it.
+    fn check_schema(conn: &Connection) -> Result<Result<(), DatabaseError>, DatabaseError> {
+        match Self::is_anything_foreign(conn) {
+            Ok(false) => Ok(Ok(())),
+            Ok(true) => Err(DatabaseError::rail(
                 Rail::Hostile,
-                format!("The wallet file's schema cannot be read: {}", errstr(c)),
-            )
-        };
+                "The wallet file holds something beside Core's table of records",
+            )),
+            Err(error) => Ok(Err(error)),
+        }
+    }
+
+    /// Whether there is anything beside Core's table and its index. An error is that one of these is missing, or that
+    /// the schema cannot be read.
+    fn is_anything_foreign(conn: &Connection) -> Result<bool, DatabaseError> {
         let mut statement =
             prepare(conn, "SELECT type, name, tbl_name, sql FROM sqlite_master").map_err(unread)?;
         let mut rows = statement.raw_query();
@@ -846,16 +872,20 @@ impl Database {
                     ValueRef::Text(b"main"),
                     ValueRef::Null,
                 ) if !index => index = true,
-                _ => {
-                    return Err(hostile(
-                        "The wallet file holds something beside Core's table of records",
-                    ));
-                }
+                _ => return Ok(true),
             }
         }
         if !(table && index) {
-            return Err(hostile("The wallet file has no table of records"));
+            return Err(DatabaseError::rail(
+                Rail::Hostile,
+                "The wallet file has no table of records",
+            ));
         }
+        Ok(false)
+    }
+
+    /// Every key and value is a byte string.
+    fn check_records(conn: &Connection) -> Result<(), DatabaseError> {
         let mut statement = prepare(
             conn,
             "SELECT 1 FROM main WHERE typeof(key) <> 'blob' OR typeof(value) <> 'blob' LIMIT 1",
@@ -863,7 +893,8 @@ impl Database {
         .map_err(unread)?;
         let mut rows = statement.raw_query();
         if rows.next().map_err(|e| unread(code(&e)))?.is_some() {
-            return Err(hostile(
+            return Err(DatabaseError::rail(
+                Rail::Hostile,
                 "The wallet file holds a record that is not a byte string",
             ));
         }

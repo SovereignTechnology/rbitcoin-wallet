@@ -83,6 +83,9 @@ pub struct Audit<'a> {
     pub options: &'a LoadOptions,
     /// For the load.
     pub check: &'a dyn DescriptorCheck,
+    /// With what text a wallet that holds private keys is refused, where none may be opened (`spec/06` SE-082). Here, so
+    /// that no copy of it stays.
+    pub refuse_keys: Option<&'a str>,
 }
 
 fn rail(rail: Rail, text: impl Into<String>) -> DatabaseError {
@@ -796,8 +799,7 @@ fn audit_copy(
     audit: &Audit<'_>,
 ) -> Result<([u8; 32], bool), DatabaseError> {
     let database = Database::open_copy(copy, shown, settings.clone())?;
-    database.verify()?;
-    database.check_contents()?;
+    database.check_contents(true)?;
     let hash = hash_of(&database)?;
     if left == Some(hash) {
         return Ok((hash, true));
@@ -815,14 +817,21 @@ fn audit_copy(
         })
     };
     let batch = WalletBatch::new(&database)?;
-    let result = match load_wallet(&batch, audit.options, audit.check, &log) {
-        Ok(_) => return Ok((hash, false)),
-        Err(result) => result,
+    let error = match load_wallet(&batch, audit.options, audit.check, &log) {
+        Ok(loaded) => match audit.refuse_keys {
+            Some(text) if loaded.have_private_keys() => DatabaseError {
+                status: DatabaseStatus::FailedLoad,
+                text: text.to_owned(),
+                rail: Some(Rail::Audit(DbErrors::LoadFail)),
+            },
+            _ => return Ok((hash, false)),
+        },
+        Err(result) => audit_error(result, &database.file_name(), settings),
     };
     for line in std::mem::take(&mut *lines.lock().unwrap_or_else(PoisonError::into_inner)) {
         settings.log.line(line);
     }
-    Err(audit_error(result, &database.file_name(), settings))
+    Err(error)
 }
 
 fn audit_error(result: DbErrors, file: &str, settings: &Settings) -> DatabaseError {
@@ -1187,10 +1196,7 @@ fn open_existing(
     sidecar.write(&state)?;
     let mut open = || -> Result<Database, DatabaseError> {
         let database = Database::open(path, settings.clone(), OpenMode::Existing)?;
-        if options.verify {
-            database.verify()?;
-        }
-        database.check_contents()?;
+        database.check_contents(options.verify)?;
         match (&audit, audited) {
             (None, _) => {}
             (Some(_), Some(hash)) => {
@@ -1293,10 +1299,7 @@ fn create(
     sidecar.write(&state)?;
     let open = || -> Result<(Database, State), DatabaseError> {
         let database = Database::open(path, settings, OpenMode::Create)?;
-        if options.verify {
-            database.verify()?;
-        }
-        database.check_contents()?;
+        database.check_contents(options.verify)?;
         // Now there is a file, and the marker can say which.
         let state = State {
             open: Some(Marker::of_this_process(&real)?),
@@ -1339,8 +1342,7 @@ pub fn check_file(
         return Ok(());
     }
     let database = Database::open_copy(&copy.path, file, settings.clone())?;
-    database.verify()?;
-    database.check_contents()
+    database.check_contents(true)
 }
 
 /// What the lock self-test found (WF-174).

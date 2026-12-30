@@ -27,7 +27,8 @@ use crate::error::WalletError;
 use crate::fees::{clamp_node_feerate, minimum_fee_rate, required_fee};
 use crate::policy::{SCALE, input_weight, int, virtual_size_of};
 use crate::spend::{
-    Recipient, SpendError, create_transaction, maximum_signed_tx_size, outpoint_text,
+    Recipient, SpendError, combined_bump_fee, create_transaction, maximum_signed_tx_size,
+    outpoint_text,
 };
 use crate::transaction::WalletTx;
 use crate::wallet::{CommitDetails, FillError, State, Storage, format_money};
@@ -239,6 +240,7 @@ pub fn transaction_can_be_bumped(
 /// `CheckFeeRate` (`core:src/wallet/feebumper.cpp:60-118`).
 fn check_fee_rate(
     st: &Storage,
+    state: &State,
     tx: &Transaction,
     new_rate: FeeRate,
     max_size: i32,
@@ -261,7 +263,7 @@ fn check_fee_rate(
         );
     }
     let reused: Vec<OutPoint> = tx.inputs.iter().map(|input| input.prevout).collect();
-    let Some(bump_fee) = st.chain.combined_bump_fee(&reused, new_rate)? else {
+    let Some(bump_fee) = combined_bump_fee(st, state, &reused, new_rate)? else {
         return refused(
             Refusal::WalletError,
             "Failed to calculate bump fees, because unconfirmed UTXOs depend on an enormous cluster of unconfirmed transactions.",
@@ -506,7 +508,7 @@ pub fn create_rate_bump_transaction(
         // Core's size that is not known.
         let max_size = maximum_signed_tx_size(st, state, &unsigned, Some(&new_control))?
             .map_or(-1, |size| int(size.virtual_size));
-        check_fee_rate(st, &unsigned, rate, max_size, old_fee)?;
+        check_fee_rate(st, state, &unsigned, rate, max_size, old_fee)?;
     } else {
         new_control.fee_rate = Some(estimate_fee_rate(st, tx, old_fee, &new_control)?);
     }

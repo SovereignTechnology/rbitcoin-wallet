@@ -13,6 +13,8 @@
 # gate       for run and not-yet: the first gate that requires a pass (G-a, G-b, G-c = M0's three; M1 to M4).
 #            A gate runs every row of its own and of all earlier gates. G-a to G-c run with no wallet compiled
 #            into the test configuration, M1 and later with one
+# by_chance  for a run row: the gap of the node (spec/11 §2) that fails the script in some runs. The runner runs it
+#            again, but only after a run in which the node's log proves the gap (spec/09 CF-022)
 # milestone  only where it differs from the gate: the milestone at which the WHOLE script is green with a wallet
 # tree_skip  a closed reason that applies in one tree only, e.g. { nodepin = "pin-skew" }
 # nodepin_needs  what the node-pin copy of the script needs beyond the 32.1 dialect: Core 32.1's own binaries
@@ -2283,7 +2285,9 @@ trees = ["v32_1", "nodepin"]
 same = false
 status = "run"
 gate = "M1"
+by_chance = "U54"
 nodepin_needs = "one import whose `success` the newer script expects to differ from what 32.1 answers"
+note = "it makes 1000 blocks in one call, twice, and waits for a second node to have them; when that node falls more than 256 blocks behind, it ends the connection, and nothing connects the two again"
 
 [[test]]
 name = "wallet_importprunedfunds.py"
