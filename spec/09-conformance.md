@@ -44,6 +44,13 @@ fails there. The five methods that Core does not have (`08` §7) are held beside
 `conformance/oracles/own_methods.py`: the records they write are ones that Core reads and writes, and what they say of a
 transaction is what Core's own calls say of it on a copy of the wallet.
 
+What an option does on the network and over time is asked by `conformance/oracles/effects.py` (`results/effects.json`):
+whom the program calls and through what, whom it takes in and with which rights, where a payment goes, and what is left
+after a restart. The tests of the mapping say which line the node gets for an option, and cannot say whether that line
+does at the node what the option does in Core. The proxy, the I2P router and Tor's control port are stand-ins of the
+script, so nothing leaves the machine. Where ours does something else and this specification says so, a table in the
+script has what it does, beside the requirement, the row or the gap that says it. Any other difference fails.
+
 - **CF-001** Every `probe:<name>` cited in the specification appears in `conformance/probes/STATUS.md`, generated
   by `conformance/tools/check_probes.py` from the citations, the probe map
   (`conformance/probes/core-32.1/probe-map.toml`) and the stored results

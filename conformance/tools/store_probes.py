@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Put what `probes.py`, `transport.py` and `launcher.py` of conformance/oracles saw Bitcoin Core do into the results.
+"""Put what the scripts of conformance/oracles saw Bitcoin Core do into the results.
 
-    store_probes.py LOG                    write conformance/probes/core-32.1/results/wallet.json
+    store_probes.py LOG                    write conformance/probes/core-32.1/results/wallet.json, for probes.py
     store_probes.py LOG --into http        write http.json there, for a run of transport.py
     store_probes.py LOG --into launcher    write launcher.json there, for a run of launcher.py
+    store_probes.py LOG --into effects     write effects.json there, for a run of effects.py
     store_probes.py LOG --check            write nothing; fail if a stored answer is another than the log's
 
 LOG is the output of a run of that script, by `conformance/harness/lab_gate.sh oracles` or by `run_oracle.py`; of a
@@ -21,7 +22,7 @@ from pathlib import Path
 RESULTS = Path(__file__).resolve().parents[1] / "probes" / "core-32.1" / "results"
 LINE = re.compile(r"NOTE probe (\{.*\})\s*$")
 # The script of each file, and the line `lab_gate.sh oracles` writes before what a script said.
-SCRIPTS = {"wallet": "probes.py", "http": "transport.py", "launcher": "launcher.py"}
+SCRIPTS = {"wallet": "probes.py", "http": "transport.py", "launcher": "launcher.py", "effects": "effects.py"}
 HEAD = re.compile(r"== ORACLE (\S+):")
 # What no stored answer may hold: an address, an extended or private key, a hash or a public key.
 KEY_SHAPED = re.compile(r"\b(bcrt|tb|bc)1[0-9a-z]{20,}|\b[0-9a-fA-F]{40,}\b|[1-9A-HJ-NP-Za-km-z]{30,}")

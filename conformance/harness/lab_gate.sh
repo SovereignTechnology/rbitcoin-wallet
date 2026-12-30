@@ -71,8 +71,11 @@ bash "${here}/build_node.sh" "${work}"
 echo "== building our conformance binaries"
 # How the bundled SQLite is built, when a binary has one (spec/05 WF-028).
 source "${root}/tools/sqlite-flags.sh"
-( cd "${root}" && CARGO_TARGET_DIR="${work}/target" cargo build --locked --release \
+# The product's launcher and edge are built beside them for the check alone: what only the tests have is in no release
+# binary (spec/07 LA-140). The gate looks at debug builds.
+( cd "${root}" && CARGO_TARGET_DIR="${work}/target" cargo build --locked --release -p rbw-launcher -p rbw-edge \
     -p rbw-launcher-conformance -p rbw-edge-conformance -p rbw-util -p rbw-chain -p rbw-walletd 2>&1 | tail -2 )
+python3 "${root}/tools/check-conformance-separation.py" "${work}/target/release"
 bin="${work}/bin"
 rm -rf "${bin}" && mkdir -p "${bin}"
 cp "${work}/target/release/rbw-launcher-conformance" "${bin}/bitcoind"
