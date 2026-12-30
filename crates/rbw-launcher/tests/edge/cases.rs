@@ -25,6 +25,7 @@ use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -38,6 +39,7 @@ use rbw_testkit::{
     fake_node_binary, install_fake_node,
 };
 use rustix::fs::{FlockOperation, fcntl_lock};
+use rustix::io::{FdFlags, fcntl_setfd};
 use rustix::process::{Pid, Signal, kill_process};
 
 use rbw_launcher_core::CHILD_ENVIRONMENT;
@@ -137,35 +139,9 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
         .any(|window| window == needle)
 }
 
-/// A TCP port nothing listens on, for a listener the launcher is to test-bind a moment later. It is
-/// taken from below the range the kernel hands out by itself, so that no other test's listener on a
-/// port of the kernel's choosing (every fake node has one) can get it in between, and each call gives
-/// another one. Where that range cannot be read or leaves no room, it is the kernel's pick, let go of
-/// again.
+/// A TCP port nothing listens on, for a listener the launcher is to test-bind a moment later.
 fn free_port() -> u16 {
-    static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
-    let range = fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range").unwrap_or_default();
-    let lowest_ephemeral: u16 = range
-        .split_whitespace()
-        .next()
-        .and_then(|low| low.parse().ok())
-        .unwrap_or(0);
-    const FIRST: u16 = 12_000;
-    if let Some(room) = lowest_ephemeral
-        .checked_sub(FIRST)
-        .filter(|room| *room > 2_000)
-    {
-        let start = u16::try_from(std::process::id() % u32::from(room)).unwrap_or(0);
-        for _ in 0..room {
-            let step = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let port = FIRST + (start.wrapping_add(step) % room);
-            if TcpListener::bind(("0.0.0.0", port)).is_ok() {
-                return port;
-            }
-        }
-    }
-    let listener = TcpListener::bind("0.0.0.0:0").unwrap();
-    listener.local_addr().unwrap().port()
+    rbw_testkit::free_port().unwrap()
 }
 
 /// Whether `pid` is still the process whose command line holds `marker`.
@@ -1216,7 +1192,8 @@ fn plain_and_hashed_credentials_authenticate_and_never_leak() {
 /// in a credential is in no child's environment or command line.
 ///
 /// LA-209, SE-016: noted the same way, a child has its control channel as standard input, nothing for its standard
-/// output, the pipe into the log as standard error, and no other descriptor of the many the launcher has open.
+/// output, the pipe into the log as standard error, and no other descriptor of the many the launcher has open. SE-012: nor
+/// one that somebody has left open for the launcher itself.
 #[test]
 fn every_child_starts_with_the_constant_environment_alone() {
     let mut sandbox = Sandbox::new("child-environment");
@@ -1254,6 +1231,8 @@ fn every_child_starts_with_the_constant_environment_alone() {
     let [edge_dir, chain_dir, util_dir, wallet_dir] = &dirs;
     let option = |option: &str, dir: &Path| format!("{option}={}", dir.join("run").display());
     let carol = format!("-rpcauth=carol:{canary}${}", "ab".repeat(32));
+    let left_open = File::open(&probe).unwrap();
+    fcntl_setfd(&left_open, FdFlags::empty()).unwrap();
     let mut launcher = sandbox.start(&[
         &option("-rbwedgebin", edge_dir),
         &option("-rbwchainbin", chain_dir),
@@ -1264,6 +1243,14 @@ fn every_child_starts_with_the_constant_environment_alone() {
     launcher.wait_ready();
     let answer = launcher.root_call("createwallet", r#"["w"]"#);
     assert!(answer.contains(r#""name":"w""#), "{answer}");
+
+    let number = left_open.as_raw_fd();
+    let of_the_launcher = format!("/proc/{}/fd/{number}", launcher.child.id());
+    assert_eq!(
+        fs::canonicalize(of_the_launcher).unwrap(),
+        fs::canonicalize(&probe).unwrap(),
+        "the launcher has it"
+    );
 
     let log = launcher.log();
     let lines = messages(&log);
@@ -2549,6 +2536,94 @@ fn wallet_error(code: i32, message: &str) -> String {
     format!(r#"{{"code":{code},"message":"{message}"}}"#)
 }
 
+/// A client chooses the name of a wallet and the path of a file, and the launcher takes 256 KiB from a child. What does not
+/// fit fails the call it came with, and nothing else (`spec/06-security.md` SE-017).
+#[test]
+fn a_name_that_is_too_long_ends_its_call_alone() {
+    let sandbox = Sandbox::new("long-name");
+    let mut launcher = sandbox.start(&[]);
+    launcher.wait_ready();
+    launcher.root_call("createwallet", r#"["w"]"#);
+    let long = "a".repeat(140_000);
+    let refused = wallet_error(-4, "The name of a wallet or the path of a file is too long");
+    for (method, params) in [
+        ("loadwallet", format!(r#"["{long}"]"#)),
+        ("createwallet", format!(r#"["{long}"]"#)),
+        ("restorewallet", format!(r#"["{long}","/none"]"#)),
+        ("restorewallet", format!(r#"["r","/{long}"]"#)),
+        ("backupwallet", format!(r#"["/{long}"]"#)),
+    ] {
+        assert_eq!(launcher.root_call(method, &params), refused, "{method}");
+    }
+    assert_eq!(launcher.root_call("listwallets", "[]"), r#"["w"]"#);
+    launcher.stop().stopped_cleanly();
+}
+
+/// The answer to `listwalletdir` goes to the edge in one message of 16 MiB at most. More wallets than that fail the call, and
+/// nothing else (`spec/06-security.md` SE-017).
+#[test]
+fn more_wallets_than_an_answer_holds() {
+    let sandbox = Sandbox::new("many-wallets");
+    let mut launcher = sandbox.start(&[]);
+    launcher.wait_ready();
+    // Long names, so that some thousands are enough: each byte of a name is two in the message.
+    let mut deep = sandbox.net().join("wallets");
+    for _ in 0..14 {
+        deep.push("d".repeat(250));
+    }
+    fs::create_dir_all(&deep).unwrap();
+    let mut file = vec![0u8; 512];
+    file[..16].copy_from_slice(b"SQLite format 3\0");
+    file[68..72].copy_from_slice(&[0xfa, 0xbf, 0xb5, 0xda]);
+    let make = |from: usize, to: usize| {
+        for n in from..to {
+            let folder = deep.join(format!("{n:0>100}"));
+            fs::create_dir(&folder).unwrap();
+            fs::write(folder.join("wallet.dat"), &file).unwrap();
+        }
+    };
+    make(0, 100);
+    let listed = launcher.root_call("listwalletdir", "[]");
+    assert_eq!(listed.matches(r#""name":"ddd"#).count(), 100);
+    make(100, 2500);
+    assert_eq!(
+        launcher.root_call("listwalletdir", "[]"),
+        wallet_error(
+            -1,
+            "There are too many wallets in the wallet directory to list them"
+        )
+    );
+    assert_eq!(launcher.root_call("listwallets", "[]"), "[]");
+    launcher.stop().stopped_cleanly();
+}
+
+/// A list of the wallets does not open the `.lock` beside them when they lie in the data directory itself: closing it would
+/// drop the launcher's lock on the directory (`spec/07-launcher.md` LA-101).
+#[test]
+fn the_list_of_wallets_keeps_the_lock_of_the_data_directory() {
+    let is_free = |path: &Path| {
+        let file = File::options().read(true).write(true).open(path).unwrap();
+        fcntl_lock(&file, FlockOperation::NonBlockingLockExclusive).is_ok()
+    };
+    let sandbox = Sandbox::new("listed-lock");
+    let net = sandbox.net();
+    // A chain directory that is there before the first start gets no `wallets` (core:src/common/init.cpp:60-63).
+    fs::remove_dir(net.join("wallets")).unwrap();
+    let mut launcher = sandbox.start(&[]);
+    launcher.wait_ready();
+    assert!(!net.join("wallets").exists());
+    let lock = net.join(".lock");
+    assert!(!is_free(&lock));
+    assert_eq!(
+        launcher.root_call("listwalletdir", "[]"),
+        r#"{"wallets":[]}"#
+    );
+    assert!(!is_free(&lock), "the list dropped the lock");
+    launcher.root_call("loadwallet", r#"[".lock"]"#);
+    assert!(!is_free(&lock), "the load dropped the lock");
+    launcher.stop().stopped_cleanly();
+}
+
 /// `createwallet`, `getnewaddress`, `listwallets`, `listwalletdir`, `unloadwallet`, `loadwallet` and the shutdown: what the
 /// process is told, what `settings.json` says after each, and that a name is free once the answer is there.
 #[test]
@@ -2891,11 +2966,9 @@ fn a_call_that_opens_no_wallet_leaves_no_folder_made_for_it() {
         let body = r#"{"method":"createwallet","params":["slow-refused"],"id":1}"#;
         post(port, Some((&user, &password)), body)
     });
-    launcher.wait_for("the process", |run| {
-        (run.wallets_alive() == 1).then_some(())
+    launcher.wait_for("the call to be with its process", |run| {
+        run.log().contains("played: waits").then_some(())
     });
-    // The call is with the process a moment later.
-    std::thread::sleep(Duration::from_millis(300));
     launcher.stop().stopped_cleanly();
     let (_, body) = client.join().unwrap();
     assert!(body.contains("The played wallet is refused."), "{body}");
@@ -3078,11 +3151,9 @@ fn a_call_that_opens_a_wallet_while_the_launcher_stops_is_finished() {
             r#"{"method":"createwallet","params":["slow",false,false,"",false,true,true],"id":1}"#;
         post(port, Some((&user, &password)), body)
     });
-    launcher.wait_for("the process", |run| {
-        (run.wallets_alive() == 1).then_some(())
+    launcher.wait_for("the call to be with its process", |run| {
+        run.log().contains("played: waits").then_some(())
     });
-    // The call is with the process a moment later.
-    std::thread::sleep(Duration::from_millis(300));
     launcher.stop().stopped_cleanly();
     let (status, body) = client.join().unwrap();
     assert_eq!(
@@ -3403,6 +3474,7 @@ fn the_frameworks_default_start_is_served_but_for_connect_0_in_the_product() {
             "no_discover=1".to_owned(),
             "no_seeds=1".to_owned(),
             "max_inbound=65".to_owned(),
+            "max_outbound=8".to_owned(),
             "peer_timeout=999999999".to_owned(),
             format!("ua_comment=testnode{n}"),
         ]);

@@ -4,13 +4,14 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use rbw_ipc::WalletOption;
-use rbw_keys::{OutPoint, Script, Transaction, Txid};
-use rbw_walletdb::wallet_tx::TxState;
+use rbw_keys::{OutPoint, Script, Transaction, Txid, params};
+use rbw_walletdb::wallet_tx::{BlockHash, TxState};
 
 use super::{
-    COIN, Fixture, NOW, at, done, js, len, new_address, refused, script_of, st, string, text,
+    COIN, Fixture, NOW, at, done, js, len, new_address, recorded, refused, script_of, st, string,
+    text,
 };
-use crate::chain::{RemovalReason, TxBroadcast};
+use crate::chain::{BlockInfo, OldBlocks, RemovalReason, TIMESTAMP_WINDOW, TxBroadcast};
 use crate::played::{foreign, out, tx};
 use crate::process::Process;
 use crate::wallet::{TRUC_VERSION, Watched};
@@ -381,6 +382,46 @@ fn what_is_sent_again() {
     );
 }
 
+/// A load gives the node nothing, because it has no way to take a transaction without telling its peers of it. The timer does
+/// later. On regtest the load does what Core's does (`spec/03b` WT-706).
+#[test]
+fn what_a_load_sends() {
+    for (params, sent) in [(&params::SIGNET, 0), (&params::REGTEST, 1)] {
+        let fixture = Fixture::on(params);
+        let process = fixture.wallet();
+        let coinbase = coin(&fixture, &process);
+        let one = spend(&coinbase, 49 * COIN, &foreign(3));
+        fixture.chain.add_to_mempool(&one);
+        fixture.chain.deliver();
+        fixture
+            .chain
+            .remove_from_mempool(&one.txid(), RemovalReason::Expiry);
+        fixture.chain.deliver();
+        done(&process, "unloadwallet", r#"["w"]"#);
+        done(&process, "loadwallet", r#"["w"]"#);
+        let given = fixture.chain.broadcasts();
+        assert_eq!(given.len(), sent);
+        assert!(
+            given
+                .iter()
+                .all(|given| *given == (one.txid(), TxBroadcast::MempoolNoBroadcast))
+        );
+        if sent == 0 {
+            assert_eq!(
+                state(&process, &one.txid()),
+                TxState::Inactive { abandoned: false }
+            );
+            fixture.host.now.store(NOW + 3 * 86_400, Ordering::Relaxed);
+            fixture.mine(1);
+            process.tick().unwrap();
+            assert_eq!(
+                fixture.chain.broadcasts(),
+                [(one.txid(), TxBroadcast::MempoolAndBroadcastToAll)]
+            );
+        }
+    }
+}
+
 #[test]
 fn wallet_notify() {
     let fixture = Fixture::new();
@@ -574,6 +615,65 @@ fn filters_that_hide_a_payment() {
     );
 }
 
+/// The same with a scan that saves its progress: the file does not stand past a block that a filter lied about, or that
+/// nobody has checked, and the next load does not pass it by (`spec/04` CS-042 rule 5).
+#[test]
+fn progress_is_not_saved_past_a_lie() {
+    // The block that is hidden comes before the one that is seen, and the check before the progress is saved finds it. Or it
+    // comes after, and the check at the end does.
+    for (hidden_first, saved) in [(true, 0), (false, 1)] {
+        let fixture = Fixture::new();
+        let process = fixture.wallet();
+        let path = fixture.dir.path().join("backup.dat");
+        done(
+            &process,
+            "backupwallet",
+            &format!("[{:?}]", path.display().to_string()),
+        );
+        let (_, hidden) = new_address(&process, "");
+        let (_, seen) = new_address(&process, "");
+        process.stop();
+        let (first, second) = if hidden_first {
+            (&hidden, &seen)
+        } else {
+            (&seen, &hidden)
+        };
+        fixture.chain.mine(first, &[]);
+        fixture.mine(1);
+        fixture.chain.mine(second, &[]);
+        fixture.mine(3);
+        fixture.chain.with_filters_hiding(&hidden);
+        // A minute goes by at each look at the clock.
+        fixture.host.step.store(60_000, Ordering::Relaxed);
+        let mut process = restored(&fixture, &path);
+        for _ in 0..2 {
+            fixture.lines.clear();
+            assert!(
+                refused(&process, "loadwallet", r#"["w"]"#)
+                    .contains("Failed to rescan the wallet during initialization")
+            );
+            assert_eq!(fixture.lines.count("(from block 0)"), 1);
+            assert_eq!(fixture.lines.count("Saving scan progress"), saved);
+            assert_eq!(
+                fixture.lines.count("the node's filters cannot be trusted"),
+                1
+            );
+            process.stop();
+            drop(process);
+            let mut config = fixture.config();
+            config.file.place = rbw_ipc::WalletPlace::Folder(fixture.dir.path().join("restored"));
+            process = fixture.process_with(config);
+        }
+        // With honest filters all is found, and the progress is saved.
+        fixture.chain.with_filters();
+        fixture.lines.clear();
+        done(&process, "loadwallet", r#"["w"]"#);
+        assert_eq!(fixture.lines.count("Saving scan progress"), 2);
+        assert_eq!(len(&done(&process, "listtransactions", "[]")), 2);
+        assert_eq!(recorded(&process), Some(fixture.chain.tip().0));
+    }
+}
+
 /// A transaction of the wallet's that is not confirmed spends an output that is not the wallet's: alone, as a payment
 /// to the wallet does, or beside a coin of the wallet's, as a payjoin or a coinjoin does. A block the wallet has not seen
 /// spends that output again; it pays the wallet nothing and spends nothing of the wallet's. Its filter holds the script
@@ -637,6 +737,61 @@ fn an_output_that_is_not_ours_spent_again() {
             process.stop();
         }
     }
+}
+
+/// The wallet is told of blocks from before its birth that nobody read (CS-033): it stands at the last of them, and
+/// says once that it skips and once how many. A key that came into it meanwhile and is older puts an end to it.
+#[test]
+fn blocks_that_nobody_read() {
+    let fixture = Fixture::new();
+    let process = fixture.wallet();
+    let wallet = process.wallet().unwrap();
+    let edge = wallet.birth_time() - 2 * TIMESTAMP_WINDOW;
+    assert!(wallet.passes_over(edge - 1));
+    assert!(!wallet.passes_over(edge));
+    let height = || wallet.lock().state.last_block_height();
+    let old = |height: i32, count: u64| OldBlocks {
+        last: BlockHash([7; 32]),
+        height,
+        count,
+        chain_time_max: edge - 1,
+    };
+    fixture.lines.clear();
+    assert!(wallet.blocks_passed_over(&old(500, 480)));
+    assert!(wallet.blocks_passed_over(&old(520, 20)));
+    assert_eq!(height(), 520);
+    assert_eq!(wallet.lock().state.last_block_hash(), BlockHash([7; 32]));
+    let next = |height: i32, chain_time_max: i64| BlockInfo {
+        hash: BlockHash([8; 32]),
+        prev_hash: Some(BlockHash([7; 32])),
+        height,
+        transactions: &[],
+        time: chain_time_max,
+        chain_time_max,
+    };
+    // One that was read counts too.
+    wallet.block_connected(&next(521, edge - 1)).unwrap();
+    assert_eq!(
+        fixture
+            .lines
+            .count("Skipping blocks older than the wallet's birth"),
+        1
+    );
+    assert_eq!(
+        fixture.lines.count("at height 500 and every one before it"),
+        1
+    );
+    wallet.block_connected(&next(522, edge)).unwrap();
+    assert_eq!(
+        fixture
+            .lines
+            .count("Skipped 501 blocks older than the wallet's birth"),
+        1
+    );
+
+    wallet.maybe_update_birth_time(wallet.birth_time() - 1);
+    assert!(!wallet.blocks_passed_over(&old(600, 78)));
+    assert_eq!(height(), 522);
 }
 
 #[test]

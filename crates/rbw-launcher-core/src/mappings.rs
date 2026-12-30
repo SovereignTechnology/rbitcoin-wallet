@@ -6,17 +6,20 @@
 //! [`Verdict::Refused`] that says what the node lacks); then the node's conf line or lines, in the form
 //! the node's `apply_kv` reads (`rbitcoin:crates/rbitcoin-node/src/config.rs:1480-2160`). They are pure
 //! functions of the arguments, called at every start whether their option is set or not, after
-//! parameter interaction (LA-026). The one look outside is `-asmap`, which asks whether its file exists.
+//! parameter interaction (LA-026). They look outside in two places: `-asmap` reads its file, and `-i2psam` asks
+//! whether an address is one of this machine's.
 //!
 //! Options that act together share one reading: `-bind`, `-listen`, `-port` and `-whitebind` are the
-//! node's listeners ([`net`]); `-proxy` and `-onion` are its two SOCKS proxies ([`proxies`]). Each node
-//! key is written by one function only, so that no line is written twice.
+//! node's listeners ([`net`]), and with `-maxconnections`, `-i2psam`, `-listenonion` and `-discover` they say who can
+//! reach the node ([`Inbound`]); `-proxy` and `-onion` are its two SOCKS proxies ([`proxies`]). Each node
+//! key is written by one function only, so that no line is written twice; `listen` is `-bind`'s and `-listen`'s
+//! together, one line each.
 //!
 //! An address is taken as Core takes one that it may not look up: `SplitHostPort` and then an IP literal
 //! (`Lookup` with `fAllowLookup = false`, `core:src/netbase.cpp:191-214`). Literals are the ones Rust's
 //! `IpAddr` parses; the other spellings `getaddrinfo` accepts (`127.1`, a scope id) are not taken.
 
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 
 use rbw_args::{ArgsError, ArgsManager, ChainType};
 use rbw_coreutil::{SafeChars, sanitize_bytes, split_host_port_parts, to_integral};
@@ -33,6 +36,8 @@ pub(crate) struct Ctx<'a> {
     pub chain: ChainType,
     /// The row of the option the function is the mapping of.
     pub row: &'static OptionRow,
+    /// Whether it is the conformance build that asks ([`conformance_listeners`]).
+    pub conformance: bool,
 }
 
 /// Why a function ends early: a getter's error (a `settings.json` value of the wrong type), or the one
@@ -246,6 +251,32 @@ fn is_valid_ip(ip: IpAddr) -> bool {
             !(v6.is_unspecified() || documentation)
         }
     }
+}
+
+/// `CNetAddr::IsRoutable` (`core:src/netaddress.cpp:468-471`) for an IP address: one that a peer elsewhere could reach.
+/// An address of fc00::/8 is one of CJDNS with `-cjdnsreachable` (`cjdns`), and a private one without.
+fn is_routable(ip: IpAddr, cjdns: bool) -> bool {
+    let private = match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            let shared = a == 100 && b & 0xc0 == 64; // RFC 6598
+            let benchmark = a == 198 && b & 0xfe == 18; // RFC 2544
+            v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_documentation()
+                || (a == 0 || shared || benchmark)
+        }
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            let link_local = matches!(s, [0xfe80, 0, 0, 0, ..]);
+            // RFC 4843 and RFC 7343
+            let orchid = s[0] == 0x2001 && matches!(s[1] & 0xfff0, 0x0010 | 0x0020);
+            let unique_local = v6.is_unique_local() && !(cjdns && is_cjdns(ip));
+            v6.is_loopback() || link_local || orchid || unique_local
+        }
+    };
+    is_valid_ip(ip) && !private
 }
 
 /// The value as text, if it is UTF-8. One that is not is no address and no name of anything.
@@ -491,8 +522,8 @@ fn peerblockfilters(ctx: &Ctx<'_>) -> Out {
 
 /// `-asmap` (section 3.3): a file's path, made absolute against the chain's data directory as Core does
 /// (`core:src/init.cpp:1662-1675`); the node's own relative paths are under its data directory
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:2060-2065`). The bare form asks for the embedded map,
-/// which the node has not.
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:2060-2065`). Core's checks of the file: that it is there, and that it
+/// is a map (`:1677-1682`; [`crate::asmap`]). The bare form asks for the embedded map, which the node has not.
 fn asmap(ctx: &Ctx<'_>) -> Out {
     if !ctx.args.is_arg_set("-asmap") || ctx.args.is_arg_negated("-asmap") {
         return Ok(Vec::new());
@@ -506,13 +537,15 @@ fn asmap(ctx: &Ctx<'_>) -> Out {
         path = ctx.args.get_data_dir_net()?.join(path);
     }
     let bytes = std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str());
-    if !path.exists() {
-        return Err(invalid(
-            CoreStep::Asmap,
-            &[b"Could not find asmap file ", &quoted(bytes)],
-        ));
-    }
-    Ok(vec![conf("asmap", bytes)])
+    let what = if !path.exists() {
+        "find"
+    } else if !crate::asmap::is_usable(&path) {
+        "parse"
+    } else {
+        return Ok(vec![conf("asmap", bytes)]);
+    };
+    let text = format!("Could not {what} asmap file ");
+    Err(invalid(CoreStep::Asmap, &[text.as_bytes(), &quoted(bytes)]))
 }
 
 // ------------------------------------------------------------------------------- listeners (section 3.3)
@@ -529,11 +562,27 @@ struct Bind {
 
 /// One `-whitebind` value.
 struct WhiteBind {
+    raw: Vec<u8>,
     /// The permissions with their `@`, as given; empty for a bare address.
     permissions: String,
     addr: SocketAddr,
     /// Whether the permissions hold `noban` (`all` does).
     noban: bool,
+    /// [`Permissions::idle`].
+    idle: bool,
+}
+
+/// What a `-whitebind` or `-whitelist` value says before its address.
+struct Permissions {
+    /// Where the address starts in the value.
+    address: usize,
+    /// Whether `noban` is among them (`all` holds it).
+    noban: bool,
+    /// Whether the value names one that the node does not act on ([`IDLE`]).
+    idle: bool,
+    /// Whether they hold for connections that come in, and for those the node makes.
+    inbound: bool,
+    outbound: bool,
 }
 
 /// The node's P2P listeners, as `-bind`, `-listen`, `-port` and `-whitebind` ask for them.
@@ -556,21 +605,27 @@ fn default_port(chain: ChainType) -> u16 {
     }
 }
 
-/// `TryParsePermissionFlags` (`core:src/net_permissions.cpp:26-88`): where the address starts, and
-/// whether `noban` is among the permissions. The error is Core's text.
-fn parse_permissions(text: &str, allow_out: bool) -> Result<(usize, bool), Vec<u8>> {
-    let Some(at) = text.find('@') else {
-        return Ok((0, false));
+/// `TryParsePermissionFlags` (`core:src/net_permissions.cpp:26-88`). The error is Core's text.
+fn parse_permissions(text: &str, allow_out: bool) -> Result<Permissions, Vec<u8>> {
+    let mut found = Permissions {
+        address: 0,
+        noban: false,
+        idle: false,
+        inbound: false,
+        outbound: false,
     };
-    let (mut any, mut noban, mut direction) = (false, false, false);
+    let Some(at) = text.find('@') else {
+        found.inbound = true;
+        return Ok(found);
+    };
+    let mut any = false;
     for permission in text.get(..at).unwrap_or_default().split(',') {
         match permission {
-            "bloomfilter" | "bloom" | "forcerelay" | "mempool" | "download" | "relay" | "addr" => {
-                any = true;
-            }
-            "noban" | "all" => (any, noban) = (true, true),
-            "in" => direction = true,
-            "out" if allow_out => direction = true,
+            "bloomfilter" | "bloom" | "mempool" => (any, found.idle) = (true, true),
+            "forcerelay" | "download" | "relay" | "addr" => any = true,
+            "noban" | "all" => (any, found.noban) = (true, true),
+            "in" => found.inbound = true,
+            "out" if allow_out => found.outbound = true,
             "out" => {
                 return Err(
                     b"whitebind may only be used for incoming connections (\"out\" was passed)"
@@ -582,14 +637,22 @@ fn parse_permissions(text: &str, allow_out: bool) -> Result<(usize, bool), Vec<u
             other => return Err(format!("Invalid P2P permission: '{other}'").into_bytes()),
         }
     }
-    if direction && !any {
+    if !found.inbound && !found.outbound {
+        // By default, whitelist only applies to incoming connections
+        found.inbound = true;
+    } else if !any {
         return Err(format!("Only direction was set, no permissions: '{text}'").into_bytes());
     }
-    Ok((at + 1, noban))
+    found.address = at + 1;
+    Ok(found)
 }
 
-/// One `-bind` value, whose port [`ports`] has checked: Core's lookup (`core:src/init.cpp:2225-2249`). `port` is the port of a value that names none; an `=onion` bind gets
-/// the next one.
+/// Said of a value that names one of the permissions which the node only lists: it treats each such message as a fault,
+/// whoever sends it (`rbitcoin:crates/rbitcoin-net/src/peer.rs:4641-4644`, `:8891-8897`).
+const IDLE: &str = "the permissions mempool and bloomfilter have no effect: the node ends the connection to any peer that asks for its mempool or sends it a bloom filter (BIP 35, BIP 37)";
+
+/// One `-bind` value, whose port [`ports`] has checked: Core's lookup (`core:src/init.cpp:2225-2249`). `port` is the
+/// port of a value that names none; an `=onion` bind gets the next one.
 fn parse_bind(raw: &[u8], port: u16) -> Result<Bind, Stop> {
     let unresolved = || {
         invalid(
@@ -630,9 +693,9 @@ fn parse_whitebind(raw: &[u8]) -> Result<WhiteBind, Stop> {
             &[b"Cannot resolve -whitebind address: '", raw, b"'"],
         )
     })?;
-    let (offset, noban) =
+    let found =
         parse_permissions(text, false).map_err(|error| invalid(CoreStep::WhiteBind, &[&error]))?;
-    let (permissions, address) = text.split_at_checked(offset).unwrap_or(("", text));
+    let (permissions, address) = text.split_at_checked(found.address).unwrap_or(("", text));
     let parts = split_host_port_parts(address);
     let Some(ip) = ip_literal(&parts.host) else {
         return Err(invalid(
@@ -655,9 +718,11 @@ fn parse_whitebind(raw: &[u8]) -> Result<WhiteBind, Stop> {
         ));
     };
     Ok(WhiteBind {
+        raw: raw.to_vec(),
         permissions: permissions.to_owned(),
         addr: SocketAddr::new(ip, port),
-        noban,
+        noban: found.noban,
+        idle: found.idle,
     })
 }
 
@@ -705,6 +770,15 @@ fn net(ctx: &Ctx<'_>) -> Result<Net, Stop> {
 }
 
 impl Net {
+    /// Whether a plain listener is on another address than loopback.
+    fn is_open_to_others(&self) -> bool {
+        let plain = self.binds.iter().filter(|bind| !bind.onion);
+        let plain = plain.map(|bind| bind.addr);
+        let mut addrs = plain.chain(self.whitebinds.iter().map(|bind| bind.addr));
+        (self.binds.is_empty() && self.whitebinds.is_empty())
+            || addrs.any(|addr| !addr.ip().is_loopback())
+    }
+
     /// `GetListenPort` (`core:src/net.cpp:139-163`): the port of the first `-bind` that names one, else of
     /// the first `-whitebind` without `noban`, else `-port`.
     fn listen_port(&self) -> u16 {
@@ -753,6 +827,209 @@ impl Net {
     }
 }
 
+/// What becomes of peers from I2P.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FromI2p {
+    /// None come: they are not asked for, or there is no listener or no slot for them. What is wrong with `-i2psam` is
+    /// that option's to say.
+    No,
+    /// The router is on another machine, and there it would look for the node ([`i2pacceptincoming`]).
+    OutOfReach,
+    Yes,
+}
+
+/// Whether peers from I2P can come in, on a node that is open to any.
+fn from_i2p(args: &ArgsManager) -> Result<FromI2p, ArgsError> {
+    if !args.get_bool_arg_or("-i2pacceptincoming", true)? {
+        return Ok(FromI2p::No);
+    }
+    match i2p_router(args) {
+        Ok(Some(router)) if is_this_machine(router.ip()) => Ok(FromI2p::Yes),
+        Ok(Some(_)) => Ok(FromI2p::OutOfReach),
+        Ok(None) | Err(Stop::Verdict(_)) => Ok(FromI2p::No),
+        Err(Stop::Args(error)) => Err(error),
+    }
+}
+
+/// Whether an address is one of this machine's, as a socket finds out: no other can be bound.
+fn is_this_machine(ip: IpAddr) -> bool {
+    ip.is_loopback() || UdpSocket::bind((ip, 0)).is_ok()
+}
+
+/// The plain listener that the launcher adds before all others where the node needs one ([`Inbound::own_listener`]): on
+/// loopback, at a port the kernel picks. The node then has the I2P router and Tor bring their peers to the port it got
+/// (`rbitcoin:crates/rbitcoin-node/src/run.rs:919-958`).
+pub(crate) const OWN_LISTENER: &str = "127.0.0.1:0";
+
+/// Who can reach the node and where, read from the options that decide it together.
+struct Inbound {
+    net: Net,
+    /// Whether anybody can: the node listens, and `-maxconnections` leaves a slot. If not, no listener is opened.
+    open: bool,
+    i2p: FromI2p,
+    /// Whether the node makes an onion service ([`onion_service`]).
+    onion_service: bool,
+    /// `-discover`, once parameter interaction is applied.
+    discover: bool,
+    /// `-cjdnsreachable`.
+    cjdns: bool,
+    /// The networks `-onlynet` names, in lower case; none for all of them.
+    nets: Vec<String>,
+    /// The values of `-externalip`.
+    named: Vec<Vec<u8>>,
+    /// Whether it is the conformance build that asks: its `-whitebind` listeners are as given
+    /// ([`conformance_listeners`]).
+    conformance: bool,
+}
+
+impl Inbound {
+    fn read(ctx: &Ctx<'_>) -> Result<Self, Stop> {
+        let args = ctx.args;
+        let net = net(ctx)?;
+        let open = net.listening && inbound_slots(args).is_ok_and(|(_, inbound)| inbound > 0);
+        let lower = |net: &Vec<u8>| String::from_utf8_lossy(net).to_ascii_lowercase();
+        Ok(Self {
+            net,
+            open,
+            i2p: if open { from_i2p(args)? } else { FromI2p::No },
+            onion_service: onion_service(args)?,
+            discover: args.get_bool_arg_or("-discover", true)?,
+            cjdns: args.get_bool_arg_or("-cjdnsreachable", false)?,
+            nets: args.get_args("-onlynet")?.iter().map(lower).collect(),
+            named: args.get_args("-externalip")?,
+            conformance: ctx.conformance,
+        })
+    }
+
+    /// [`Inbound::read`] for an option that these only touch: `None` while nobody can come in, and where another option
+    /// is wrong, which is that one's to say.
+    fn of_an_open_node(ctx: &Ctx<'_>) -> Result<Option<Self>, ArgsError> {
+        match Self::read(ctx) {
+            Ok(inbound) => Ok(Some(inbound).filter(|inbound| inbound.open)),
+            Err(Stop::Verdict(_)) => Ok(None),
+            Err(Stop::Args(error)) => Err(error),
+        }
+    }
+
+    /// The node's one `=onion` listener, which takes the peers that Tor brings: the `-bind` marked so, and without any
+    /// `-bind` Core's default target, loopback on `-port` + 1 ([`listen`]).
+    fn onion_target(&self) -> Option<SocketAddr> {
+        if self.net.binds.is_empty() {
+            let port = self.net.port.checked_add(1)?;
+            return Some(SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port));
+        }
+        let marked = self.net.binds.iter().find(|bind| bind.onion);
+        marked.map(|bind| bind.addr)
+    }
+
+    /// Whether the node could take v1 connections at a `-whitebind`, by its address, a loopback or private one
+    /// (`rbitcoin:crates/rbitcoin-net/src/net_permissions.rs:320-341`), and by its port, which must not be that of the
+    /// `=onion` listener (`rbitcoin:crates/rbitcoin-node/src/config.rs:967-1006`).
+    fn may_take_v1(&self, bind: &WhiteBind) -> bool {
+        let local = match bind.addr.ip() {
+            IpAddr::V4(v4) => {
+                let [a, b, ..] = v4.octets();
+                v4.is_loopback() || v4.is_private() || (a == 100 && b & 0xc0 == 64)
+            }
+            // fd00::/8: the other half of the unique-local addresses is CJDNS.
+            IpAddr::V6(v6) => v6.is_loopback() || v6.octets().starts_with(&[0xfd]),
+        };
+        let onion = self.onion_target().map(|onion| onion.port());
+        !self.conformance && local && onion != Some(bind.addr.port())
+    }
+
+    /// The first plain listener that the options ask for, and whether it gives `noban`. It is never a `-whitebind` that
+    /// takes v1 connections (`rbitcoin:crates/rbitcoin-node/src/config.rs:1926-1927`): the first that cannot is, or one
+    /// before it that then may not, because it has the same port.
+    fn first(&self) -> Option<(SocketAddr, bool)> {
+        let (binds, whitebinds) = (&self.net.binds, &self.net.whitebinds);
+        let any = (binds.is_empty() && whitebinds.is_empty())
+            .then(|| SocketAddr::new(Ipv6Addr::UNSPECIFIED.into(), self.net.port));
+        let bound = binds.iter().find(|bind| !bind.onion).map(|bind| bind.addr);
+        let without_v1 = whitebinds.iter().find(|bind| !self.may_take_v1(bind));
+        let port = without_v1.map(|bind| bind.addr.port());
+        let mut white = whitebinds.iter();
+        let white = white.find(|bind| Some(bind.addr.port()) == port);
+        let white = white.map(|bind| (bind.addr, bind.noban));
+        any.or(bound).map(|addr| (addr, false)).or(white)
+    }
+
+    /// Why the node gets a listener of the launcher's before all others ([`OWN_LISTENER`]), if it does.
+    ///
+    /// The I2P router brings its peers to 127.0.0.1 at the port of the node's first plain listener, and so does Tor
+    /// where no listener is marked `=onion`. Without one of its own for them that would be a listener somebody asked
+    /// for with another purpose: it can be on another address, where they do not get through, or a `-whitebind`, whose
+    /// permissions they would get. In Core they come in without one, or at the one onion target, and have no
+    /// permissions (`core:src/net.cpp:3312`, `:1795-1799`).
+    ///
+    /// The first listener matters in two more ways. A node without a plain one is Tor's alone, or has one that nobody
+    /// asked for (`rbitcoin:crates/rbitcoin-node/src/config.rs:199-219`), and then it announces no IP address of
+    /// `-externalip` (`rbitcoin:crates/rbitcoin-node/src/run.rs:829-830`); a `-whitebind` that takes v1 connections
+    /// does not count. And the node announces the address of the first one if that is of CJDNS
+    /// (`rbitcoin:crates/rbitcoin-node/src/run.rs:834-838`, `:3999-4015`), also where Core does not
+    /// ([`Inbound::announces`]); the key that `-discover=0` writes keeps it from that, where it is written
+    /// ([`discover`]).
+    fn own_listener(&self) -> Option<&'static str> {
+        if !self.open {
+            return None;
+        }
+        let forwarded = self.onion_service && self.onion_target().is_none();
+        let first = self.first();
+        let names_ip = self.named.iter().any(|raw| named_ip(raw).is_some());
+        let unwanted = |(addr, noban): (SocketAddr, bool)| {
+            let ip = addr.ip();
+            self.cjdns && is_cjdns(ip) && !self.announces(ip, noban) && !self.names(ip)
+        };
+        Some(if self.i2p == FromI2p::Yes || forwarded {
+            "for the peers that the I2P router or Tor brings"
+        } else if first.is_none() && !self.net.whitebinds.is_empty() {
+            "because the node needs one beside those of -whitebind that take v1 connections"
+        } else if first.is_none() && names_ip {
+            "because without one beside that for Tor it announces no address of -externalip"
+        } else if first.is_some_and(unwanted) && (self.discover || !self.named.is_empty()) {
+            "so that the node does not announce the CJDNS address that it listens on"
+        } else {
+            return None;
+        })
+    }
+
+    /// Whether the node is told to take v1 connections at a `-whitebind`, beside those of v2: where it can. Its port
+    /// must not be that of the first plain listener either.
+    fn takes_v1(&self, bind: &WhiteBind) -> bool {
+        let first = self.first().filter(|_| self.own_listener().is_none());
+        self.may_take_v1(bind) && first.is_none_or(|(addr, _)| addr.port() != bind.addr.port())
+    }
+
+    /// Whether the node takes a connection from this machine for one that Tor or the I2P router makes for a peer
+    /// (`rbitcoin:crates/rbitcoin-node/src/config.rs:171-174`, `rbitcoin:crates/rbitcoin-net/src/peers.rs:2598-2617`).
+    fn loopback_is_forwarded(&self) -> bool {
+        let onion = self.onion_service || self.named.iter().any(|raw| is_onion(raw));
+        self.i2p == FromI2p::Yes || (onion && self.onion_target().is_none())
+    }
+
+    /// Whether Core announces an address that it listens on, for a `-bind` that is not `=onion` or a `-whitebind`, and
+    /// whether that one gives `noban` (`core:src/net.cpp:3532-3534`, `:277-289`): one that others can reach, of a
+    /// network that `-onlynet` leaves.
+    fn announces(&self, ip: IpAddr, noban: bool) -> bool {
+        let net = match ip {
+            _ if self.cjdns && is_cjdns(ip) => "cjdns",
+            IpAddr::V4(_) => "ipv4",
+            IpAddr::V6(_) => "ipv6",
+        };
+        self.discover && !noban && is_routable(ip, self.cjdns) && self.reaches(net)
+    }
+
+    /// Whether `-externalip` names an IP address.
+    fn names(&self, ip: IpAddr) -> bool {
+        self.named.iter().any(|raw| named_ip(raw) == Some(ip))
+    }
+
+    /// Whether `-onlynet` leaves a network.
+    fn reaches(&self, net: &str) -> bool {
+        self.nets.is_empty() || self.nets.iter().any(|named| named == net)
+    }
+}
+
 /// `IsBadPort` (`core:src/netbase.cpp:866-958`): the 85 ports that other services own, which peers will
 /// not connect to.
 fn is_bad_port(port: u16) -> bool {
@@ -775,22 +1052,30 @@ fn bad_port_warning(step: CoreStep, option: &str, port: u16) -> Verdict {
 }
 
 /// `-bind` (section 3.3): each value is a `listen` line of the node, `=onion` kept
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1508-1524`). The node takes one `=onion` listener, with a
-/// specific address (`rbitcoin:crates/rbitcoin-node/src/config.rs:848-864`). Core warns about a plain
-/// `-bind` on a bad port (`core:src/init.cpp:2230-2234`).
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1508-1524`). The node takes one `=onion` listener, with a specific
+/// address (`rbitcoin:crates/rbitcoin-node/src/config.rs:848-864`); in the conformance build every later one on a
+/// specific address is a plain listener ([`conformance_listeners`]). Core warns about a plain `-bind` on a bad port
+/// (`core:src/init.cpp:2230-2234`).
+///
+/// The node's first `listen` line counts, and this row's come first, so the one of the launcher's own is written here,
+/// with or without a `-bind` ([`Inbound::own_listener`]).
 fn bind(ctx: &Ctx<'_>) -> Out {
-    bind_with(ctx, false)
-}
-
-/// [`bind`], and with `extra_onions_plain` every `=onion` value on a specific address after the first is a plain
-/// listener, where the product refuses it ([`bind_extra_onions_plain`]).
-fn bind_with(ctx: &Ctx<'_>, extra_onions_plain: bool) -> Out {
-    let net = net(ctx)?;
+    let inbound = Inbound::read(ctx)?;
     let mut out = Vec::new();
+    if let Some(reason) = inbound.own_listener() {
+        out.push(conf("listen", OWN_LISTENER));
+        let text = format!(
+            "The node also listens on 127.0.0.1, at a port that the system picks, {reason}."
+        );
+        out.push(Verdict::Note(text.into_bytes()));
+    }
     let mut onion_seen = false;
-    for bind in &net.binds {
+    for bind in &inbound.net.binds {
         if !bind.onion && is_bad_port(bind.addr.port()) {
             out.push(bad_port_warning(CoreStep::Bind, "-bind", bind.addr.port()));
+        }
+        if !inbound.open {
+            continue; // `listen=0`, from [`listen`]
         }
         if bind.addr.port() == 0 {
             return Err(refuse(
@@ -800,7 +1085,7 @@ fn bind_with(ctx: &Ctx<'_>, extra_onions_plain: bool) -> Out {
             ));
         }
         let specific = !bind.addr.ip().is_unspecified();
-        let plain = bind.onion && onion_seen && specific && extra_onions_plain;
+        let plain = bind.onion && onion_seen && specific && ctx.conformance;
         if bind.onion && !plain && (onion_seen || !specific) {
             let reason = "the node takes one =onion listener, on a specific address";
             return Err(refuse("-bind", &bind.raw, reason));
@@ -812,26 +1097,35 @@ fn bind_with(ctx: &Ctx<'_>, extra_onions_plain: bool) -> Out {
     Ok(out)
 }
 
-/// `-bind` as the conformance build maps it (`conformance/conformance-mode.toml` CM-026): an `=onion` value after
-/// the first, on a specific address, is a plain listener of the node, which the product refuses. rbitcoin's own
-/// adapter makes every onion bind a plain listener (`rbitcoin:scripts/core-functional/bitcoind:420-434`); here the
-/// first stays the node's `=onion` listener. `row` is the row of `-bind`; the verdicts are in
+/// `-bind` and `-whitebind` as the conformance build maps them (`conformance/conformance-mode.toml`), where they differ
+/// from the product's; `None` for the row of any other option. The verdicts are in
 /// [`evaluate_option`](crate::evaluate_option)'s form.
-pub fn bind_extra_onions_plain(
+///
+/// * CM-026: an `=onion` value of `-bind` after the first, on a specific address, is a plain listener of the node,
+///   which the product refuses. rbitcoin's own adapter makes every onion bind a plain listener
+///   (`rbitcoin:scripts/core-functional/bitcoind:420-434`); here the first stays the node's `=onion` listener.
+/// * CM-032: a `-whitebind` has the permissions it names and no other.
+pub fn conformance_listeners(
     row: &'static OptionRow,
     args: &ArgsManager,
     chain: ChainType,
-) -> Result<Vec<Verdict>, ArgsError> {
-    match bind_with(&Ctx { args, chain, row }, true) {
-        Ok(verdicts) => Ok(verdicts),
-        Err(Stop::Verdict(verdict)) => Ok(vec![verdict]),
-        Err(Stop::Args(error)) => Err(error),
+) -> Option<Result<Vec<Verdict>, ArgsError>> {
+    if !matches!(row.name, "-bind" | "-whitebind") {
+        return None;
     }
+    let ctx = Ctx {
+        args,
+        chain,
+        row,
+        conformance: true,
+    };
+    run(row.mapping?.id, &ctx)
 }
 
-/// `-listen` (section 3.3, decision D12): `0` is `listen=0`; `1` with no `-bind` and no `-whitebind` is
-/// Core's bind on any address, `[::]` and `0.0.0.0` on `-port` (`core:src/init.cpp:2258-2260`,
-/// `core:src/net.cpp:3556-3569`), where the node's own default is loopback
+/// `-listen` (section 3.3, decision D12): `0` is `listen=0`, and so is a node without a slot for a peer that comes in
+/// ([`maxconnections`]), where Core takes each connection and closes it (`core:src/net.cpp:1842-1849`). `1` with no
+/// `-bind` and no `-whitebind` is Core's bind on any address, `[::]` and `0.0.0.0` on `-port`
+/// (`core:src/init.cpp:2258-2260`, `core:src/net.cpp:3556-3569`), where the node's own default is loopback
 /// (`rbitcoin:crates/rbitcoin-node/src/config.rs:201-211`). With binds the lines are theirs. Without `-bind`,
 /// whatever `-listenonion` says, Core also binds its default onion service target, loopback on `-port` + 1, as
 /// an onion bind (`core:src/init.cpp:2215`, `:2270-2278`, `core:src/torcontrol.cpp:732-737`), which a Tor hidden
@@ -840,14 +1134,15 @@ pub fn bind_extra_onions_plain(
 /// (`rbitcoin:crates/rbitcoin-node/src/config.rs:848-852`), and the line is left out. Core's check for an
 /// address bound twice comes first (`core:src/init.cpp:2365-2370`).
 fn listen(ctx: &Ctx<'_>) -> Out {
-    let net = net(ctx)?;
+    let inbound = Inbound::read(ctx)?;
+    let net = &inbound.net;
     if let Some(addr) = net.conflict() {
         let text = format!(
             "Duplicate binding configuration for address {addr}. Please check your -bind, -bind=...=onion and -whitebind settings."
         );
         return Err(invalid(CoreStep::BindingConflict, &[text.as_bytes()]));
     }
-    if !net.listening {
+    if !inbound.open {
         return Ok(vec![conf("listen", "0")]);
     }
     let mut out = Vec::new();
@@ -855,8 +1150,8 @@ fn listen(ctx: &Ctx<'_>) -> Out {
         out.push(conf("listen", format!("[::]:{}", net.port)));
         out.push(conf("listen", format!("0.0.0.0:{}", net.port)));
     }
-    if let Some(target) = net.port.checked_add(1).filter(|_| net.binds.is_empty()) {
-        out.push(conf("listen", format!("127.0.0.1:{target}=onion")));
+    if let Some(target) = inbound.onion_target().filter(|_| net.binds.is_empty()) {
+        out.push(conf("listen", format!("{target}=onion")));
     }
     Ok(out)
 }
@@ -875,15 +1170,66 @@ fn port(ctx: &Ctx<'_>) -> Out {
 /// `-whitebind` (section 3.3): each value is `net_permission_bind`, which also is a listener of the node
 /// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1919-1934`). The node knows Core's permission names
 /// (`rbitcoin:crates/rbitcoin-net/src/net_permissions.rs:196-239`).
+///
+/// A listener of Core's takes v1 connections and those of v2 (BIP 324; `core:src/net.cpp:1854-1857`), one of the node's
+/// v2 alone, but for one with the node's own permission `v1` (`rbitcoin:crates/rbitcoin-net/src/v1.rs:210-238`). It is
+/// written wherever the node takes it ([`Inbound::takes_v1`]): a wallet or an indexer that is to have these permissions
+/// can be one that knows v1 only. A user cannot name it, as in Core.
 fn whitebind(ctx: &Ctx<'_>) -> Out {
-    let net = net(ctx)?;
-    let line = |bind: &WhiteBind| {
-        conf(
-            "net_permission_bind",
-            format!("{}{}", bind.permissions, bind.addr),
-        )
+    let inbound = Inbound::read(ctx)?;
+    let mut out = Vec::new();
+    for bind in inbound.net.whitebinds.iter().filter(|_| inbound.open) {
+        let v1 = inbound.takes_v1(bind);
+        let permissions = if v1 {
+            with_v1(&bind.permissions, ctx.args)?
+        } else {
+            bind.permissions.clone()
+        };
+        let value = format!("{permissions}{}", bind.addr);
+        out.push(conf("net_permission_bind", value));
+        if !v1 && !ctx.conformance {
+            let text = "this listener takes v2 connections only (BIP 324), so a program that knows only v1 cannot use it; on a loopback or private address, at a port that no -bind has, it takes both";
+            out.push(warning("-whitebind", &bind.raw, text));
+        }
+        if bind.idle {
+            out.push(warning("-whitebind", &bind.raw, IDLE));
+        }
+    }
+    Ok(out)
+}
+
+/// The permissions of a `-whitebind`, as given, with the node's `v1` before them. A bare address then is one that names
+/// its permissions, so those that the bare form stands for are named (`core:src/net.cpp:586-592`,
+/// `rbitcoin:crates/rbitcoin-net/src/net_permissions.rs:156-179`).
+fn with_v1(permissions: &str, args: &ArgsManager) -> Result<String, ArgsError> {
+    if !permissions.is_empty() {
+        return Ok(format!("v1,{permissions}"));
+    }
+    let mut names = String::from("v1,noban,mempool");
+    if args.get_bool_arg_or("-whitelistrelay", true)? {
+        names.push_str(",relay");
+    }
+    if args.get_bool_arg_or("-whitelistforcerelay", false)? {
+        names.push_str(",forcerelay");
+    }
+    names.push('@');
+    Ok(names)
+}
+
+/// Whether the node counts a network among those that hold an address which Tor and the I2P router connect from
+/// (`rbitcoin:crates/rbitcoin-net/src/peers.rs:2598-2617`).
+fn covers_loopback(ip: IpAddr, prefix: u8) -> bool {
+    let same = |a: u128, b: u128, width: u32| {
+        let rest = width.saturating_sub(u32::from(prefix));
+        (a ^ b).checked_shr(rest).unwrap_or(0) == 0
     };
-    Ok(net.whitebinds.iter().map(line).collect())
+    match ip {
+        IpAddr::V4(v4) => {
+            let own = u128::from(u32::from(Ipv4Addr::LOCALHOST));
+            v4.is_loopback() || same(u128::from(u32::from(v4)), own, 32)
+        }
+        IpAddr::V6(v6) => same(u128::from(v6), u128::from(Ipv6Addr::LOCALHOST), 128),
+    }
 }
 
 /// The prefix length of a netmask, if its 1-bits all come first: Core's test in
@@ -906,7 +1252,14 @@ fn netmask_prefix(addr: IpAddr, mask: IpAddr) -> Option<u8> {
 /// The node takes a network as an address with a prefix length
 /// (`rbitcoin:crates/rbitcoin-net/src/net_permissions.rs:241-282`): a netmask Core accepts is written as its
 /// prefix length, which is the same network.
+///
+/// Three things the node does otherwise get a warning: a permission it does not act on ([`IDLE`]); a rule for
+/// connections it makes, which Core applies to those that somebody named (`core:src/net.cpp:517-519`) and the node to
+/// all (`rbitcoin:crates/rbitcoin-net/src/net_permissions.rs:380-392`); and a rule for this machine where the node
+/// takes a connection from it for one of Tor's or of the I2P router's ([`Inbound::loopback_is_forwarded`]).
 fn whitelist(ctx: &Ctx<'_>) -> Out {
+    let forwarded =
+        Inbound::of_an_open_node(ctx)?.is_some_and(|inbound| inbound.loopback_is_forwarded());
     let mut out = Vec::new();
     for raw in ctx.args.get_args("-whitelist")? {
         let bad_mask = |net: &[u8]| {
@@ -916,9 +1269,9 @@ fn whitelist(ctx: &Ctx<'_>) -> Out {
             )
         };
         let text = utf8(&raw).ok_or_else(|| bad_mask(&raw))?;
-        let (offset, _) = parse_permissions(text, true)
+        let found = parse_permissions(text, true)
             .map_err(|error| invalid(CoreStep::Whitelist, &[&error]))?;
-        let (permissions, subnet) = text.split_at_checked(offset).unwrap_or(("", text));
+        let (permissions, subnet) = text.split_at_checked(found.address).unwrap_or(("", text));
         let (host, mask) = match subnet.rfind('/') {
             Some(slash) => (
                 subnet.get(..slash).unwrap_or_default(),
@@ -953,6 +1306,17 @@ fn whitelist(ctx: &Ctx<'_>) -> Out {
             "net_permission",
             format!("{permissions}{ip}/{prefix}"),
         ));
+        if found.idle {
+            out.push(warning("-whitelist", &raw, IDLE));
+        }
+        if found.outbound {
+            let text = "the node gives these permissions to every peer of the network that it connects to, where Bitcoin Core gives them only to those that -connect, -addnode or the addnode RPC names";
+            out.push(warning("-whitelist", &raw, text));
+        }
+        if found.inbound && forwarded && covers_loopback(ip, prefix) {
+            let text = "a connection from this machine does not get these permissions, because the peers that the I2P router or Tor brings come from here too; a -whitebind at a port of its own gives them";
+            out.push(warning("-whitelist", &raw, text));
+        }
     }
     Ok(out)
 }
@@ -989,6 +1353,11 @@ fn is_onion(raw: &[u8]) -> bool {
     utf8(raw).is_some_and(|text| split_host_port_parts(text).host.ends_with(".onion"))
 }
 
+/// The IP address that a value of `-externalip` names, if it is one.
+fn named_ip(raw: &[u8]) -> Option<IpAddr> {
+    ip_literal(&split_host_port_parts(utf8(raw)?).host)
+}
+
 /// Whether an address is one of CJDNS (`rbitcoin:crates/rbitcoin-net/src/netaddr.rs:376-378`).
 fn is_cjdns(ip: IpAddr) -> bool {
     matches!(ip, IpAddr::V6(v6) if v6.octets().starts_with(&[0xfc]))
@@ -1023,65 +1392,77 @@ fn dials_clearnet_through_proxy(args: &ArgsManager) -> Result<bool, ArgsError> {
     Ok(nets.is_empty() || nets.iter().any(clearnet))
 }
 
-/// `-discover` (section 3.3). The node looks for no address of its own, so the option decides only what it says of
-/// those it has. With `no_discover` it announces no address of `external_ip` and none it listens on
-/// (`rbitcoin:crates/rbitcoin-net/src/peers.rs:2777-2786`, `:2998-3018`); its onion service and its I2P address it
-/// announces all the same (`:2809-2811`, `:2832-2835`), as Core does.
+/// `-discover` (section 3.3). Core finds the addresses to announce in three places: the interfaces of the machine, when
+/// it listens on any address (`core:src/init.cpp:2289-2314`); the addresses it listens on, which are [`externalip`]'s
+/// to write; and what its peers say they see it at (`core:src/net.cpp:234-267`). The node can do the last with
+/// `discover_from_peers`: each peer of IPv4 or IPv6 that it connected to is told the address which that peer reported,
+/// at the port of the node's first listener, while no such address is named
+/// (`rbitcoin:crates/rbitcoin-node/src/run.rs:3988-3994`). So the key is written where that listener is one that others
+/// reach, at the port Core would announce, and a line in `debug.log` says so where it is not.
 ///
-/// Core's `-discover=0`, which `-externalip` sets, leaves an address the user has named alone
-/// (`core:src/net.cpp:285`), so the key is not written beside one. But it is, `-discover=1` or not, where the node
-/// would tell a named onion address to peers that Core keeps it from ([`dials_clearnet_through_proxy`]). Without a
-/// listener, or without an inbound slot, the node announces nothing anyway, and there the key stays.
+/// With `no_discover` the node announces no address of `external_ip` and none it listens on
+/// (`rbitcoin:crates/rbitcoin-net/src/peers.rs:2777-2786`, `:2998-3018`); its onion service and its I2P address it
+/// announces all the same (`:2809-2811`, `:2832-2835`), as Core does. Core's `-discover=0`, which `-externalip` sets,
+/// leaves an address the user has named alone (`core:src/net.cpp:285`), so the key is not written beside one. But it
+/// is, `-discover=1` or not, where the node would tell a named onion address to peers that Core keeps it from
+/// ([`dials_clearnet_through_proxy`]). A node that nobody can connect to announces nothing, and there the key stays.
 fn discover(ctx: &Ctx<'_>) -> Out {
     let args = ctx.args;
     let on = args.get_bool_arg_or("-discover", true)?;
     let key = || conf("no_discover", "1");
-    let named = args.get_args("-externalip")?;
-    let listens = args.get_bool_arg_or("-listen", true)?
-        && inbound_slots(args).is_ok_and(|(_, inbound)| inbound > 0);
-    if named.is_empty() || !listens {
+    let Some(inbound) = Inbound::of_an_open_node(ctx)? else {
         return Ok(if on { Vec::new() } else { vec![key()] });
-    }
-    if let Some(onion) = named.iter().find(|raw| is_onion(raw))
-        && dials_clearnet_through_proxy(args)?
+    };
+    let proxied = dials_clearnet_through_proxy(args)?;
+    if let Some(onion) = inbound.named.iter().find(|raw| is_onion(raw))
+        && proxied
     {
         let text = "no address is announced, because the node would also tell this one to the IPv4 and IPv6 peers it reaches through -proxy, which could then link those connections to it; with -onlynet=onion it is announced, to onion peers only";
         return Ok(vec![key(), warning("-externalip", onion, text)]);
     }
-    // Without the key the node also announces the address of its first listener that is not Tor's, if that is one of
-    // CJDNS and no other of CJDNS is named (`rbitcoin:crates/rbitcoin-node/src/run.rs:834-838`, `:3999-4015`;
-    // `rbitcoin:crates/rbitcoin-net/src/peers.rs:3014-3017`). Core does not (`core:src/net.cpp:3532`). What is wrong
-    // with a -bind is that option's to say.
-    if !on
-        && args.get_bool_arg_or("-cjdnsreachable", false)?
-        && let Ok(net) = net(ctx)
-    {
-        let mut binds = net.binds.iter().filter(|bind| !bind.onion);
-        let first = binds.next().map(|bind| bind.addr.ip());
-        let first = first.or_else(|| net.whitebinds.first().map(|bind| bind.addr.ip()));
-        let names_cjdns = named.iter().any(|raw| {
-            let host = split_host_port_parts(utf8(raw).unwrap_or_default()).host;
-            ip_literal(&host).is_some_and(is_cjdns)
-        });
-        if first.is_some_and(is_cjdns) && !names_cjdns {
-            let shown = named.first().map(Vec::as_slice).unwrap_or_default();
-            let reason = "the node would announce the CJDNS address it listens on too: name that address with -externalip as well, put another -bind before it, or leave -cjdnsreachable out";
-            return Err(refuse("-externalip", shown, reason));
-        }
+    if !on {
+        let named = !inbound.named.is_empty();
+        return Ok(if named { Vec::new() } else { vec![key()] });
     }
-    Ok(Vec::new())
+    if !(inbound.reaches("ipv4") || inbound.reaches("ipv6")) {
+        return Ok(Vec::new());
+    }
+    let first = inbound
+        .first()
+        .filter(|_| inbound.own_listener().is_none())
+        .map(|(addr, _)| addr);
+    let port = inbound.net.listen_port();
+    let reason = if proxied {
+        "it announces none that a peer reports which it reaches through -proxy"
+    } else if first.is_some_and(|addr| !addr.ip().is_loopback() && addr.port() == port) {
+        return Ok(vec![conf("discover_from_peers", "1")]);
+    } else {
+        "it announces the one its peers report only for its first listener, which is not the one to announce here"
+    };
+    if !inbound.net.is_open_to_others() {
+        return Ok(Vec::new());
+    }
+    let text = format!(
+        "Bitcoin Core's -discover=1 does not hold in full: rbitcoin-node does not look for its address, and {reason}. An address that others are to know is one for -externalip."
+    );
+    Ok(vec![Verdict::Note(text.into_bytes())])
 }
 
 /// `-externalip` (section 3.3): each value is `external_ip`, an IP address or an onion address with its
 /// port (`rbitcoin:crates/rbitcoin-net/src/netaddr.rs:303-326`). Core resolves the value and gives it its
 /// listening port (`core:src/init.cpp:1861-1867`); a host name is refused.
+///
+/// With `-discover` Core also announces the addresses that `-bind` and `-whitebind` name, those that others can reach
+/// ([`Inbound::announces`]). The node announces none of them by itself, so they are `external_ip` too, after the ones
+/// the user names: of those for IPv4 and IPv6 it takes the first. An IP address that is there has its port
+/// (`core:src/net.cpp:297-305`).
 fn externalip(ctx: &Ctx<'_>) -> Out {
     let values = ctx.args.get_args("-externalip")?;
-    if values.is_empty() {
+    // Core resolves these before it reads its listeners, so an error of theirs waits until an address needs the port.
+    let inbound = Inbound::read(ctx);
+    if values.is_empty() && matches!(inbound, Err(Stop::Verdict(_))) {
         return Ok(Vec::new());
     }
-    // Core resolves these before it reads its listeners, so an error of theirs waits until an address needs the port.
-    let listen_port = net(ctx).map(|net| net.listen_port());
     for raw in &values {
         let resolves = utf8(raw)
             .filter(|text| !text.is_empty())
@@ -1094,13 +1475,18 @@ fn externalip(ctx: &Ctx<'_>) -> Out {
             ));
         }
     }
-    let listen_port = listen_port?;
+    let inbound = inbound?;
+    let listen_port = inbound.net.listen_port();
     let mut out = Vec::new();
+    let mut ips = Vec::new();
     for raw in values {
         let parts = split_host_port_parts(utf8(&raw).unwrap_or_default());
         let port = parts.port.unwrap_or(listen_port);
         let value = match ip_literal(&parts.host) {
-            Some(ip) => SocketAddr::new(ip, port).to_string(),
+            Some(ip) => {
+                ips.push(ip);
+                SocketAddr::new(ip, port).to_string()
+            }
             None if parts.host.ends_with(".onion") => format!("{}:{port}", parts.host),
             None => {
                 let reason =
@@ -1116,6 +1502,16 @@ fn externalip(ctx: &Ctx<'_>) -> Out {
             ));
         }
         out.push(conf("external_ip", value));
+    }
+    let plain = inbound.net.binds.iter().filter(|bind| !bind.onion);
+    let plain = plain.map(|bind| (bind.addr, false));
+    let white = inbound.net.whitebinds.iter();
+    let white = white.map(|bind| (bind.addr, bind.noban));
+    for (addr, noban) in plain.chain(white).filter(|_| inbound.open) {
+        if inbound.announces(addr.ip(), noban) && !ips.contains(&addr.ip()) {
+            ips.push(addr.ip());
+            out.push(conf("external_ip", addr.to_string()));
+        }
     }
     Ok(out)
 }
@@ -1186,9 +1582,11 @@ fn torcontrol(ctx: &Ctx<'_>) -> Out {
     Ok(vec![conf("tor_control", addr.to_string())])
 }
 
-/// `-maxconnections` (section 3.3): `max_inbound`, Core's number less its 11 outbound slots; the node's
-/// outbound count stays its own. Core's checks and its warning: `core:src/init.cpp:1062-1070`. `0` is
-/// refused: the node always dials (`rbitcoin:crates/rbitcoin-node/src/config.rs:2021-2029`).
+/// `-maxconnections` (section 3.3), when it is not Core's default: `max_inbound`, Core's number less its 11 outbound
+/// slots, and `max_outbound`, its number of outbound peers that relay blocks and transactions, 8 or what there is
+/// (`core:src/net.h:69`, `:1128`). Core's checks and its warning: `core:src/init.cpp:1062-1070`. `0` is refused: the
+/// node always dials (`rbitcoin:crates/rbitcoin-node/src/config.rs:2021-2029`). With no slot for a peer that comes in
+/// the node does not listen ([`listen`]).
 fn maxconnections(ctx: &Ctx<'_>) -> Out {
     let asked = ctx.args.get_arg_as_or::<i32>("-maxconnections", 200)?;
     let (connections, inbound) = inbound_slots(ctx.args)?;
@@ -1206,6 +1604,13 @@ fn maxconnections(ctx: &Ctx<'_>) -> Out {
     }
     if connections != 200 {
         out.push(conf("max_inbound", inbound.to_string()));
+        out.push(conf("max_outbound", connections.min(8).to_string()));
+    }
+    if inbound == 0 && ctx.args.get_bool_arg_or("-listen", true)? {
+        let text = format!(
+            "With -maxconnections={connections} nobody can connect to this node, because the first 11 connections are for those it makes itself. So it does not listen, and a -bind or -whitebind opens no port."
+        );
+        out.push(Verdict::Note(text.into_bytes()));
     }
     Ok(out)
 }
@@ -1371,29 +1776,38 @@ fn onion(ctx: &Ctx<'_>) -> Out {
     }
 }
 
-/// `-i2psam` (section 3.3): `i2p_sam`, for an IP literal with Core's default port 7656
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1597-1603`). Core's checks: `core:src/init.cpp:1303`,
-/// `:2348-2353`.
-fn i2psam(ctx: &Ctx<'_>) -> Out {
-    ports(ctx.args, "-i2psam")?;
-    let value = ctx.args.get_arg_or("-i2psam", "")?;
+/// The address of the I2P router that `-i2psam` names, an IP literal with Core's default port 7656; `None` without one.
+/// Core's checks: `core:src/init.cpp:1303`, `:2348-2353`.
+fn i2p_router(args: &ArgsManager) -> Result<Option<SocketAddr>, Stop> {
+    ports(args, "-i2psam")?;
+    let value = args.get_arg_or("-i2psam", "")?;
     if value.is_empty() {
-        return Ok(Vec::new());
+        return Ok(None);
     }
     let unusable = "Invalid -i2psam address or hostname: '";
     let text = utf8(&value)
         .ok_or_else(|| invalid(CoreStep::I2pSam, &[unusable.as_bytes(), &value, b"'"]))?;
-    let addr = endpoint("-i2psam", text, 7656, Some((CoreStep::I2pSam, unusable)))?;
-    Ok(vec![conf("i2p_sam", addr.to_string())])
+    endpoint("-i2psam", text, 7656, Some((CoreStep::I2pSam, unusable))).map(Some)
+}
+
+/// `-i2psam` (section 3.3): `i2p_sam` (`rbitcoin:crates/rbitcoin-node/src/config.rs:1597-1603`).
+fn i2psam(ctx: &Ctx<'_>) -> Out {
+    let line = |router: SocketAddr| conf("i2p_sam", router.to_string());
+    Ok(i2p_router(ctx.args)?.into_iter().map(line).collect())
 }
 
 /// `-i2pacceptincoming` (section 3.3): `i2p_accept_incoming=1` when `-i2psam` is set and the option is on,
 /// which is Core's default; the node's is off and needs a P2P listener to forward to
 /// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1176-1195`).
+///
+/// The router then connects to the node for each peer, and the node tells it to do so at 127.0.0.1
+/// (`rbitcoin:crates/rbitcoin-net/src/i2p_sam.rs:348-358`). On another machine that is somebody else, so there the line
+/// is left out, with a warning. Core takes these peers over connections that it makes to the router
+/// (`core:src/net.cpp:3300-3316`), wherever that is.
 fn i2pacceptincoming(ctx: &Ctx<'_>) -> Out {
     let args = ctx.args;
-    let sam = !args.get_arg_or("-i2psam", "")?.is_empty();
-    if !sam || !args.get_bool_arg_or("-i2pacceptincoming", true)? {
+    let router = args.get_arg_or("-i2psam", "")?;
+    if router.is_empty() || !args.get_bool_arg_or("-i2pacceptincoming", true)? {
         return Ok(Vec::new());
     }
     if !args.get_bool_arg_or("-listen", true)? {
@@ -1401,7 +1815,15 @@ fn i2pacceptincoming(ctx: &Ctx<'_>) -> Out {
             "the node's I2P listener forwards to a P2P listener, and -listen=0 leaves it none";
         return Err(refuse("-i2pacceptincoming", b"1", reason));
     }
-    Ok(vec![conf("i2p_accept_incoming", "1")])
+    let i2p = Inbound::of_an_open_node(ctx)?.map_or(FromI2p::No, |inbound| inbound.i2p);
+    Ok(match i2p {
+        FromI2p::No => Vec::new(),
+        FromI2p::OutOfReach => {
+            let text = "nobody can connect to this node over I2P, because the node has the router bring such peers to 127.0.0.1, and this router is on another machine; with a router on this one they can";
+            vec![warning("-i2psam", &router, text)]
+        }
+        FromI2p::Yes => vec![conf("i2p_accept_incoming", "1")],
+    })
 }
 
 /// `-onlynet` (section 3.3): each value is `only_net` (`rbitcoin:crates/rbitcoin-net/src/netaddr.rs:31-41`).
@@ -1910,23 +2332,107 @@ mod tests {
     #[test]
     fn permissions_are_parsed_as_core_parses_them() {
         // core:src/test/netbase_tests.cpp (netpermissions_test), a selection.
-        assert_eq!(parse_permissions("1.2.3.4", true), Ok((0, false)));
-        assert_eq!(parse_permissions("@1.2.3.4", true), Ok((1, false)));
-        assert_eq!(parse_permissions("noban,in,out@x", true), Ok((13, true)));
-        assert_eq!(parse_permissions("all@x", false), Ok((4, true)));
-        assert_eq!(parse_permissions("bloom,,relay@x", false), Ok((13, false)));
-        let text = |result: Result<(usize, bool), Vec<u8>>| String::from_utf8(result.unwrap_err());
-        assert_eq!(
-            text(parse_permissions("bloom,oops@x", true)).as_deref(),
-            Ok("Invalid P2P permission: 'oops'")
-        );
-        assert_eq!(
-            text(parse_permissions("in,out@x", true)).as_deref(),
-            Ok("Only direction was set, no permissions: 'in,out@x'")
-        );
-        assert_eq!(
-            text(parse_permissions("noban,out@x", false)).as_deref(),
-            Ok("whitebind may only be used for incoming connections (\"out\" was passed)")
-        );
+        // Where the address starts, noban, a permission the node does not act on, for incoming and for outgoing.
+        for (text, out, expected) in [
+            ("1.2.3.4", true, (0, false, false, true, false)),
+            ("@1.2.3.4", true, (1, false, false, true, false)),
+            ("noban,in,out@x", true, (13, true, false, true, true)),
+            ("noban,out@x", true, (10, true, false, false, true)),
+            ("all@x", false, (4, true, false, true, false)),
+            ("bloom,,relay@x", false, (13, false, true, true, false)),
+            ("mempool,in@x", false, (11, false, true, true, false)),
+        ] {
+            let found = parse_permissions(text, out).ok().map(|found| {
+                (
+                    found.address,
+                    found.noban,
+                    found.idle,
+                    found.inbound,
+                    found.outbound,
+                )
+            });
+            assert_eq!(found, Some(expected), "{text}");
+        }
+        for (text, out, expected) in [
+            ("bloom,oops@x", true, "Invalid P2P permission: 'oops'"),
+            // The node's own permission is not Core's: nobody can ask for it.
+            ("v1,relay@x", false, "Invalid P2P permission: 'v1'"),
+            (
+                "in,out@x",
+                true,
+                "Only direction was set, no permissions: 'in,out@x'",
+            ),
+            (
+                "noban,out@x",
+                false,
+                "whitebind may only be used for incoming connections (\"out\" was passed)",
+            ),
+        ] {
+            let error = parse_permissions(text, out).err();
+            assert_eq!(error, Some(expected.as_bytes().to_vec()), "{text}");
+        }
+    }
+
+    #[test]
+    fn an_address_that_others_can_reach_is_core_s_routable_one() {
+        // core:src/test/netbase_tests.cpp (netbase_properties), and the ends of the ranges.
+        for (text, cjdns, expected) in [
+            ("8.8.8.8", false, true),
+            ("100.63.255.255", false, true),
+            ("100.64.0.0", false, false),
+            ("100.127.255.255", false, false),
+            ("100.128.0.0", false, true),
+            ("198.17.255.255", false, true),
+            ("198.18.0.1", false, false),
+            ("198.19.255.255", false, false),
+            ("198.20.0.0", false, true),
+            ("10.0.0.1", false, false),
+            ("172.32.0.0", false, true),
+            ("192.168.1.1", false, false),
+            ("169.254.1.1", false, false),
+            ("192.0.2.1", false, false),
+            ("0.1.2.3", false, false),
+            ("127.0.0.1", false, false),
+            ("255.255.255.255", false, false),
+            ("2001:4860::1", false, true),
+            ("::1", false, false),
+            ("::", false, false),
+            ("fe80::1", false, false),
+            // Core asks for the 64 bits of fe80::/64.
+            ("fe80:0:0:1::1", false, true),
+            ("2001:10::1", false, false),
+            ("2001:1f::1", false, false),
+            ("2001:2f::1", false, false),
+            ("2001:30::1", false, true),
+            ("2001:db8::1", false, false),
+            ("3fff::1", false, false),
+            ("fd00::1", true, false),
+            ("fc00::1", false, false),
+            ("fc00::1", true, true),
+        ] {
+            let ip = ip_literal(text).unwrap();
+            assert_eq!(is_routable(ip, cjdns), expected, "{text} {cjdns}");
+        }
+    }
+
+    #[test]
+    fn the_networks_that_hold_this_machine_are_those_the_node_counts() {
+        // rbitcoin:crates/rbitcoin-net/src/net_permissions.rs, `overlaps_loopback`.
+        for (text, prefix, expected) in [
+            ("127.0.0.1", 32, true),
+            ("127.9.9.9", 32, true),
+            ("126.0.0.0", 7, true),
+            ("0.0.0.0", 0, true),
+            ("128.0.0.0", 1, false),
+            ("10.0.0.0", 8, false),
+            ("::1", 128, true),
+            ("::", 127, true),
+            ("::", 0, true),
+            ("::2", 128, false),
+            ("fd00::", 8, false),
+        ] {
+            let ip = ip_literal(text).unwrap();
+            assert_eq!(covers_loopback(ip, prefix), expected, "{text}/{prefix}");
+        }
     }
 }

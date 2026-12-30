@@ -1,0 +1,168 @@
+# The fuzz targets (spec/09 section 11, spec/06 SE-030). A workspace of its own: the root's `Cargo.lock`, `deny.toml` and
+# `deps/*.allow` never see libFuzzer, and no program of the wallet links it. tools/fuzz.sh builds and runs it.
+[package]
+name = "rbw-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+# LLVM's libFuzzer and what calls a target from it.
+libfuzzer-sys = "=0.4.13"
+# Legacy wallet files; `writer` lays records out as Berkeley DB does.
+rbw-bdb = { path = "../crates/rbw-bdb", features = ["writer"] }
+# Blocks, transactions in them, filters.
+rbw-chainlink = { path = "../crates/rbw-chainlink" }
+# Hex and base64 of the seeds.
+rbw-coreutil = { path = "../crates/rbw-coreutil" }
+# Descriptors.
+rbw-descriptor = { path = "../crates/rbw-descriptor" }
+# HTTP requests.
+rbw-http = { path = "../crates/rbw-http" }
+# The messages between our processes.
+rbw-ipc = { path = "../crates/rbw-ipc" }
+# JSON.
+rbw-json = { path = "../crates/rbw-json" }
+# Addresses, keys, transactions.
+rbw-keys = { path = "../crates/rbw-keys" }
+# PSBTs.
+rbw-psbt = { path = "../crates/rbw-psbt" }
+# What the wallet makes of an external signer's answers.
+rbw-rpc-util = { path = "../crates/rbw-rpc-util" }
+# The script interpreter, which the analysis of a PSBT asks.
+rbw-sign = { path = "../crates/rbw-sign" }
+# What the wallet process asks of an external signer.
+rbw-signerlink = { path = "../crates/rbw-signerlink" }
+# The check of a wallet's descriptors at its load.
+rbw-spkm = { path = "../crates/rbw-spkm" }
+# Records, wallet files, dumps.
+rbw-walletdb = { path = "../crates/rbw-walletdb" }
+
+# As fast as the product, and stricter: an overflow or a broken `debug_assert!` is a finding.
+[profile.release]
+debug = 1
+debug-assertions = true
+overflow-checks = true
+codegen-units = 16
+
+[[bin]]
+name = "address"
+path = "targets/address.rs"
+test = false
+bench = false
+doc = false
+
+[[bin]]
+name = "bdb"
+path = "targets/bdb.rs"
+test = false
+bench = false
+doc = false
+
+[[bin]]
+name = "control"
+path = "targets/control.rs"
+test = false
+bench = false
+doc = false
+
+[[bin]]
+name = "descriptor"
+path = "targets/descriptor.rs"
+test = false
+bench = false
+doc = false
+
+[[bin]]
+name = "dump"
+path = "targets/dump.rs"
+test = false
+bench = false
+doc = false
+
+[[bin]]
+name = "filter"
+path = "targets/filter.rs"
+test = false
+bench = false
+doc = false
+
+[[bin]]
+name = "http"
+path = "targets/http.rs"
+test = false
+bench = false
+doc = false
+
+[[bin]]
+name = "infer"
+path = "targets/infer.rs"
+test = false
+bench = false
+doc = false
+
+[[bin]]
+name = "json"
+path = "targets/json.rs"
+test = false
+bench = false
+doc = false
+
+[[bin]]
+name = "message"
+path = "targets/message.rs"
+test = false
+bench = false
+doc = false
+
+[[bin]]
+name = "psbt"
+path = "targets/psbt.rs"
+test = false
+bench = false
+doc = false
+
+[[bin]]
+name = "record"
+path = "targets/record.rs"
+test = false
+bench = false
+doc = false
+
+[[bin]]
+name = "signer_reply"
+path = "targets/signer_reply.rs"
+test = false
+bench = false
+doc = false
+
+[[bin]]
+name = "signer_request"
+path = "targets/signer_request.rs"
+test = false
+bench = false
+doc = false
+
+[[bin]]
+name = "transaction"
+path = "targets/transaction.rs"
+test = false
+bench = false
+doc = false
+
+[[bin]]
+name = "wallet"
+path = "targets/wallet.rs"
+test = false
+bench = false
+doc = false

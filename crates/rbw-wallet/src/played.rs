@@ -17,6 +17,7 @@ use crate::chain::{
     Ancestry, BlockInfo, Chain, ChainError, Coin, CommonAncestor, FeeRateEstimation, FoundBlock,
     Host, PackageLimits, RbfState, RemovalReason, TxBroadcast,
 };
+use crate::error::WalletError;
 use crate::mini_miner::{Cluster, MempoolTx, MiniMiner};
 use crate::policy::{DUST_RELAY_TX_FEE, virtual_size_of};
 use crate::wallet::Wallet;
@@ -106,7 +107,11 @@ pub(crate) struct PlayedChain {
     /// The chain does not answer.
     pub(crate) away: AtomicBool,
     pub(crate) relay_min_fee: AtomicI64,
+    when_read: Mutex<Option<WhenRead>>,
 }
+
+/// What happens when a block is read for the next time, before it is.
+type WhenRead = (BlockHash, Box<dyn FnOnce() + Send>);
 
 /// A transaction that spends these and pays these.
 pub(crate) fn tx(inputs: &[OutPoint], outputs: &[(i64, Script)]) -> Transaction {
@@ -160,7 +165,7 @@ impl PlayedChain {
 
     fn ask(&self) -> Result<MutexGuard<'_, Inner>, ChainError> {
         if self.away.load(Ordering::Relaxed) {
-            return Err(ChainError("The node does not answer".to_owned()));
+            return Err(ChainError::Away("The node does not answer".to_owned()));
         }
         Ok(self.lock())
     }
@@ -210,6 +215,11 @@ impl PlayedChain {
         for scripts in inner.filters.iter_mut().flat_map(BTreeMap::values_mut) {
             scripts.remove(hidden.as_bytes());
         }
+    }
+
+    /// Something happens when the block at a height is read for the next time.
+    pub(crate) fn when_read(&self, height: usize, then: impl FnOnce() + Send + 'static) {
+        *self.when_read.lock().unwrap() = Some((self.hash_at(height), Box::new(then)));
     }
 
     pub(crate) fn tip(&self) -> (BlockHash, i32) {
@@ -407,11 +417,16 @@ impl PlayedChain {
 
     /// Makes the calls that wait.
     pub(crate) fn deliver(&self) {
+        self.try_deliver().unwrap();
+    }
+
+    /// The same, up to the first that fails.
+    pub(crate) fn try_deliver(&self) -> Result<(), WalletError> {
         loop {
             let (event, wallets) = {
                 let mut inner = self.lock();
                 let Some(event) = inner.events.pop_front() else {
-                    return;
+                    return Ok(());
                 };
                 (event, inner.wallets.clone())
             };
@@ -419,17 +434,15 @@ impl PlayedChain {
                 match &event {
                     Event::Connected(hash) => {
                         let block = self.lock().blocks[hash].clone();
-                        wallet.block_connected(&info(&block)).unwrap();
+                        wallet.block_connected(&info(&block))?;
                     }
                     Event::Disconnected(hash) => {
                         let block = self.lock().blocks[hash].clone();
-                        wallet.block_disconnected(&info(&block)).unwrap();
+                        wallet.block_disconnected(&info(&block))?;
                     }
-                    Event::Added(tx) => wallet.transaction_added_to_mempool(tx).unwrap(),
+                    Event::Added(tx) => wallet.transaction_added_to_mempool(tx)?,
                     Event::Removed(tx, reason) => {
-                        wallet
-                            .transaction_removed_from_mempool(tx, *reason)
-                            .unwrap();
+                        wallet.transaction_removed_from_mempool(tx, *reason)?;
                     }
                     Event::Tip => wallet.updated_block_tip(),
                 }
@@ -462,6 +475,7 @@ fn info(block: &Block) -> BlockInfo<'_> {
         prev_hash: block.prev,
         height: block.height,
         transactions: &block.txs,
+        time: block.time,
         chain_time_max: block.max_time,
     }
 }
@@ -678,6 +692,14 @@ impl Chain for PlayedChain {
     }
 
     fn block(&self, hash: &BlockHash) -> Result<Option<Vec<Transaction>>, ChainError> {
+        let then = self
+            .when_read
+            .lock()
+            .unwrap()
+            .take_if(|(block, _)| block == hash);
+        if let Some((_, then)) = then {
+            then();
+        }
         let inner = self.ask()?;
         Ok(inner
             .blocks

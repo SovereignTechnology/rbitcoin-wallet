@@ -40,7 +40,9 @@ on. Core's answers are kept in `results/http.json`. Those about how the program 
 stopped, and how it runs other programs, are asked by `conformance/oracles/launcher.py` (`results/launcher.json`). The
 questions about the node alone have no Core side: `conformance/oracles/node.py` starts the real `rbitcoin-node` by
 itself and holds each answer against the one this specification is written for, so a new pin that answers otherwise
-fails there.
+fails there. The five methods that Core does not have (`08` §7) are held beside it all the same, by
+`conformance/oracles/own_methods.py`: the records they write are ones that Core reads and writes, and what they say of a
+transaction is what Core's own calls say of it on a copy of the wallet.
 
 - **CF-001** Every `probe:<name>` cited in the specification appears in `conformance/probes/STATUS.md`, generated
   by `conformance/tools/check_probes.py` from the citations, the probe map
@@ -83,16 +85,16 @@ cookie authentication, and connects test peers over P2P. Our launcher is that `b
 
 - **CF-020** The tests are Core's files at the pinned tag, unmodified, fetched by commit. We do not copy or edit
   them.
-- **CF-021** `conformance/inventory.toml` lists every test file of both test trees (CF-026) with `status` (`run`
-  or `skip`) and, for a skip, a `reason` from the closed list of CF-024. `name`, `status` and `reason` are
-  rbitcoin's own fields (`rbitcoin:docs/core-functional.md`, "Inventory schema"), and each row carries
-  rbitcoin's classification of the same script in `upstream`, so the two inventories compare mechanically.
-  Our own fields: `trees` and `same` (which tree has the script, and whether the two copies are identical),
-  `gate` (the first gate that requires a pass: `G-a`, `G-b`, `G-c` inside M0, then `M1` to `M4`; a gate runs
-  its own rows and those of every earlier gate), `milestone` where the whole script is green later than its
-  gate, `profile` (extra test configuration, `conformance/harness/profiles.toml`), `variants`, `tree_skip`,
-  `needs` and `note`. `reason = "unknown"` is not allowed. `conformance/tools/check_inventory.py` checks the
-  schema offline, and against rbitcoin's inventory and the two Core trees when given them.
+- **CF-021** `conformance/inventory.toml` lists every test file of both test trees (CF-026) with `status` (`run` or
+  `skip`) and, for a skip, a `reason` from the closed list of CF-024. `name`, `status` and `reason` are rbitcoin's own
+  fields (`rbitcoin:docs/core-functional.md`, "Inventory schema"), and each row carries rbitcoin's classification of
+  the same script in `upstream`, so the two inventories compare mechanically. Our own fields: `trees` and `same`
+  (which tree has the script, and whether the two copies are identical), `gate` (the first gate that requires a pass:
+  `G-a`, `G-b`, `G-c` inside M0, then `M1` to `M4`; a gate runs its own rows and those of every earlier gate),
+  `milestone` where the whole script is green later than its gate, `profile` (extra test configuration,
+  `conformance/harness/profiles.toml`), `variants`, `tree_skip`, `by_chance` (CF-022), `needs` and `note`. `reason =
+  "unknown"` is not allowed. `conformance/tools/check_inventory.py` checks the schema offline, and against rbitcoin's
+  inventory and the two Core trees when given them.
 - **CF-027** **A skip is not a pass.** Core's framework lets a script skip itself when the test configuration
   says a component is missing (exit status 77), and Core's runner then reports success. Our runner
   (`conformance/harness/run_functional.py`) counts a row green only if every runner entry of the script
@@ -111,9 +113,13 @@ cookie authentication, and connects test peers over P2P. Our launcher is that `b
   157 in-scope scripts that the guest can run (four skip themselves: three need old Core releases, one the
   Python ZMQ module); in the node-pin tree it passes 38 of the 66 that differ and fails 26.
   `conformance/tools/check_inventory.py` fails when a row and the recorded run disagree.
-- **CF-022** **Ratchet.** A test moves from `skip` to `run` only when the unmodified script is green three times
-  in a row. A test never moves from `run` to `skip` without a recorded reason reviewed by the owner. CI fails if
-  a `run` test fails.
+- **CF-022** **Ratchet.** A test moves from `skip` to `run` only when the unmodified script is green three times in a
+  row. A test never moves from `run` to `skip` without a recorded reason reviewed by the owner. CI fails if a `run`
+  test fails. A gap of the node can fail a script in some runs and not in others. Such a `run` row names the gap
+  (`by_chance`, a number of `11` §2), and `BY_CHANCE` in `conformance/tools/inventory.py` has the words that the node
+  writes to its log when it was the gap. After a failed run whose node logs have those words the runner runs the
+  script again, up to ten times in all, and the summary says how many runs it took. A failure without them is a
+  regression at once.
 - **CF-023** **Conformance mode is enumerated.** Everything the launcher and front do differently for tests
   (`07-launcher.md`, conformance mode) is listed in one table in this repository, each row with the test that
   needs it and why the product behaviour differs. A difference not in the table is a bug. The table is expected
@@ -129,7 +135,7 @@ cookie authentication, and connects test peers over P2P. Our launcher is that `b
   LA-143), `gui`.
 
 - **CF-025** **The node's `no-wallet` list (goal G9).** rbitcoin's inventory skips 73 of Core's tests with the
-  one reason `no-wallet` (`rbitcoin:scripts/core-functional/inventory.toml`, read at v0.10.3, `9de2ab150`).
+  one reason `no-wallet` (`rbitcoin:scripts/core-functional/inventory.toml`, read at v0.10.5, `05e86055e`).
   Every one of them, plus the two wallet tests the node runs on its test-only wallet stand-in, has a row in
   `conformance/inventory.toml` naming the gate and milestone that turn the whole unmodified script green, or a
   closed skip reason with what is missing. `conformance/tools/check_inventory.py` reads rbitcoin's inventory
@@ -413,10 +419,38 @@ passes all 92 tests, ours all but the one that starts its node with `-rest`, whi
 
 ## 11. Oracle 9: fuzzing
 
-Targets, each with a corpus seeded from Core's test data at the tag: the Core-grammar descriptor parser
-(differential against Core's `getdescriptorinfo` for accept/reject and canonical string), PSBT v0 and v2
-(differential against `decodepsbt`), the wallet-file reader and the dump parser, the JSON-RPC envelope, the
-edge-to-wallet protocol, BIP158 filter matching, the `bitcoin:` URI parser.
+The targets are in `fuzz/`, a workspace of its own, so that no lockfile and no program of the wallet has libFuzzer in
+it. They start from Core's test data at the tag, as the crates' tests have it, and from files that our own writers make.
+A target is not only a hunt for panics: what a parser takes has to survive the way back, and where two readers of ours
+read the same bytes, they have to agree.
+
+| target | reads | and holds that |
+|---|---|---|
+| `json` | JSON | the reader and the scanner of spans take the same texts; what was read, written out, reads the same |
+| `http` | requests on one connection | they are the same requests however the bytes are cut |
+| `message` | a frame between two of our processes | a message has one encoding |
+| `signer_request` | what the wallet process asks of an external signer | a request is the one its frame says |
+| `signer_reply` | what an external signer answers | a PSBT that is taken is of our transaction (SE-033) |
+| `descriptor` | descriptors | the public text parses to itself; the cache gives the scripts that the keys give |
+| `infer` | scripts | the descriptor inferred for a script is of that script |
+| `psbt` | PSBTs of both versions, and their analysis with the scripts run | the bytes written read the same |
+| `transaction` | transactions and blocks | the wallet's reader and the one that walks over a block take the same bytes |
+| `filter` | BIP158 filters | a filter has every script it was made of |
+| `address` | addresses and keys on each chain | the text written reads the same |
+| `record` | single records of a wallet | the record written reads the same |
+| `wallet` | all records of a wallet, loaded | |
+| `dump` | a dump, made into a wallet | nothing is left of one that failed |
+| `bdb` | legacy wallet files | laid out again, they have the same records; none has more bytes than its file |
+
+- **CF-085** `tools/fuzz.sh run` builds the targets with the coverage that libFuzzer reads, and runs a negative control
+  first: a target that fails for one input, which no blind search finds. When it is not found, the run fails, whatever
+  the others say. Every pull request runs each target for a minute, the weekly run for a quarter of an hour. The same
+  functions are called by ordinary tests with the seeds and with what is near them (`tools/fuzz.sh check`).
+
+Not there: the JSON-RPC envelope of the edge by itself (what it reads goes through `http` and `json`); the `bitcoin:`
+URI parser, which is the GUI's; and Core as the judge of what a descriptor or a PSBT is, inside the fuzzer. For that,
+Core is asked by the runs of section 5 (CF-034 for descriptors). There is no address sanitizer, which needs a nightly
+compiler: our crates have no `unsafe` code but `rbw-sandbox`, which parses nothing.
 
 ## 12. Oracle 10: secret canaries
 

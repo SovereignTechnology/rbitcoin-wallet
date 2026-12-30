@@ -1,0 +1,10 @@
+# Names and signs that the reader of a request looks for.
+"POST / HTTP/1.1\x0d\x0a"
+"HTTP/1.0"
+"Content-Length: "
+"Transfer-Encoding: chunked"
+"Connection: close"
+"Authorization: Basic "
+"\x0d\x0a"
+"\x0d\x0a\x0d\x0a"
+"0\x0d\x0a\x0d\x0a"

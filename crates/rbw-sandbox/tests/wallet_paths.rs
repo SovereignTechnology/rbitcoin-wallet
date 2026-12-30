@@ -37,6 +37,7 @@ use std::ffi::CString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -500,10 +501,16 @@ fn parent() -> i32 {
                 "copies parent create",
                 "state parent list",
                 "state parent create",
-                "proc write",
             ] {
                 expect(name, if allow_fs { "ok" } else { "denied" });
             }
+            // What is in `/proc` about a process that cannot be dumped is root's (`proc(5)`), so to any other user it
+            // is closed without a rule too.
+            let is_root = fs::metadata(&root).is_ok_and(|root| root.uid() == 0);
+            expect(
+                "proc write",
+                if allow_fs && is_root { "ok" } else { "denied" },
+            );
             for name in ["proc read", "parent stat", "boot id", "parent cmdline"] {
                 expect(name, "ok");
             }

@@ -7,6 +7,7 @@ mod fund_rpc;
 mod hdkeys;
 mod mini_miner;
 mod node_rates;
+mod own_rpc;
 mod process;
 mod pruned;
 mod restore;
@@ -17,6 +18,7 @@ mod signer;
 mod spend_rpc;
 mod spend_tests;
 mod sync;
+mod unwritten;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -32,6 +34,7 @@ use rbw_walletdb::flags::WalletFlags;
 use rbw_walletdb::log::{Log, LogLine};
 use rbw_walletdb::network::MessageStart;
 use rbw_walletdb::sqlite::{Database, Settings};
+use rbw_walletdb::wallet_tx::BlockHash;
 use rbw_walletdb::{Handed, HandedFile};
 use rbw_worker::Call;
 
@@ -451,6 +454,15 @@ pub(crate) fn new_address(process: &Process, label: &str) -> (String, Script) {
     let address = string(process, "getnewaddress", &format!("[{label:?}]"));
     let script = script_of(process, &address);
     (address, script)
+}
+
+/// The last block that the wallet's file says was read; `None` when it says that none was.
+pub(crate) fn recorded(process: &Process) -> Option<BlockHash> {
+    let record = process
+        .wallet()
+        .unwrap()
+        .lock_and(|st, _| st.batch().unwrap().read_best_block().unwrap());
+    record.unwrap().0.first().copied()
 }
 
 pub(crate) fn with_checksum(descriptor: &str) -> String {

@@ -862,8 +862,10 @@ impl<H: Hooks> Launcher<'_, H> {
             }
         }
         for finding in &findings {
-            if let Verdict::Warning(text) = &finding.verdict {
-                self.log(Level::Warning, here!(), text);
+            match &finding.verdict {
+                Verdict::Warning(text) => self.log(Level::Warning, here!(), text),
+                Verdict::Note(text) => self.log(Level::Info, here!(), text),
+                _ => {}
             }
         }
         // Decision D12.
@@ -1171,6 +1173,15 @@ pub fn launcher_main<H: Hooks>(hooks: &H, children: &mut dyn Children) -> ExitCo
     let argv: Vec<Vec<u8>> = std::env::args_os().map(OsStringExt::into_vec).collect();
     if crate::exec::is_shim_invocation(&argv) {
         return ExitCode::from(crate::exec::shim_main(&argv, hooks.node_environment()));
+    }
+    // SE-012 (d): before anything is started, or nothing is.
+    if let Err(error) = rbw_sandbox::keep_descriptors() {
+        Console::default().stderr(&cat(&[
+            b"Error: The files that this program was started with cannot be kept from the programs that it starts: ",
+            crate::files::sys_error_string(&error).as_bytes(),
+            b"\n",
+        ]));
+        return ExitCode::from(1);
     }
     let environment = Environment::from_process();
     let token = match background_arg0(&argv).map(enter_background) {

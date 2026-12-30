@@ -6,7 +6,7 @@ Every `probe:<name>` cited in `spec/`, and whether the probe run in `core-32.1/r
 our own programs a test of theirs, settles it.
 A requirement whose only verification is a probe marked *not run* is not yet verified.
 
-Cited: 143. Answered: 127. Partly: 8. Not run: 8.
+Cited: 143. Answered: 128. Partly: 8. Not run: 7.
 
 | Probe | Cited in | Status | Finding |
 |---|---|---|---|
@@ -112,7 +112,7 @@ Cited: 143. Answered: 127. Partly: 8. Not run: 8.
 | `node-socket-path-limit` | 07 | answered | A path of 107 bytes serves; from 108 on the node ends with status 1 and `configuration error: rpc start: rpc unix bind <path>: path must be shorter than SUN_LEN`. The launcher never gives it such a path: it moves the socket to a fresh directory of mode 0700 with a short name, and says so in the log. |
 | `node-stop-during-catchup` | 07 | answered | It stops within the second with status 0, and the next start goes on to the same tip. |
 | `node-txospender-confirmed` | 07 | answered | A spend in the pool has its `spendingtxid`; one in a block has none, with `mempool_only` false either. `-txospenderindex` cannot be emulated from it and stays refused. |
-| `node-version-line` | 07 | answered | `rbitcoin-node 0.10.3` and nothing else, exit status 0. |
+| `node-version-line` | 07 | answered | `rbitcoin-node 0.10.5` and nothing else, exit status 0. |
 | `null-trailing-positional-count` | 01 | answered | getnewaddress [null, null] is accepted; `params: null` and a missing params member are accepted for a method with no required argument. A null counts as an argument where it stands: one more than the method has is -1 with its help text, for `getblockhash [0, null]` as for `getnewaddress [null, null, null]`; a null for a required one is -3 `Wrong type passed`. |
 | `order-whitelist-vs-warmup` | 01 | answered | The whitelist first: a method outside the set is 403 with no body during warmup too, and one in it is -28. |
 | `own-build` | 05 | answered | The SQLite our programs carry is built with DQS=0 and without extension loading, JSON or a shared cache, and every open of a wallet checks the library's compile options against a list first (WF-028): `the_build` shows that a build without any one of them is refused. On an open connection triggers, views and trusted schemas are off and defensive mode is on, `load_extension()` does not exist, a URI file name and a double-quoted string are errors, locking_mode is exclusive, journal_mode delete, synchronous 2 and fullfsync 1, before and after a reopen. NOFOLLOW is in force: a `wallet.dat` that is a symbolic link is refused, a wallet directory that is one is not. |
@@ -124,7 +124,7 @@ Cited: 143. Answered: 127. Partly: 8. Not run: 8.
 | `psbt-v0-version-field` | 03a | answered | `createpsbt` writes no version field into a PSBT of version 0. One that carries the field with 0 is read, and `combinepsbt` writes it without. Version 1, a version above 2 and a field of another length are -22. |
 | `psbt-v2-default` | 03b | answered | createpsbt and walletcreatefundedpsbt emit PSBT version 2 by default; psbt_version 0 gives version 0. |
 | `qt-settings-shapes` | 07 | not run |  |
-| `rbw-methods` | 08 | not run |  |
+| `rbw-methods` | 01, 08 | answered | Core answers -32601 to each, which is how a client tells the two apart, and `help <name>` is `unknown command` there. Ours has them in no list, answers `help <name>`, takes the wallet from the path with -18 and -19 as Core does, asks for no passphrase, and has none of them with `-disablewallet`. |
 | `relock-timer` | 03a | answered | The last `walletpassphrase` counts: 2 s after 60 s locks after 2 s, 60 s after 2 s does not. A timeout of 0 locks at once, 200000000 stands for 100000000, a negative one is -8. No -17 occurs. A wrong passphrase on an unlocked wallet is -14 and leaves it unlocked. |
 | `reorg-event-order` | 04a | answered | In order: the transactions of the old blocks become inactive, the last block's first; then those of the new blocks are confirmed. The payment a new block conflicts with has no `AddToWallet` line of its own for that: it is at -3 confirmations afterwards. |
 | `rescan-survives-hangup` | 04a | answered | The scan runs to its end when the caller has gone, and `scanning` is false afterwards. |

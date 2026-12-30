@@ -25,8 +25,8 @@ use crate::script::NodeScript;
 pub const FAKE_NODE_DEFAULT_VERSION: &str = "0.0.0-fake";
 
 /// The version `rbitcoin-node` reports at the commit the spec is pinned to (`rbitcoin:Cargo.toml:24`
-/// at `9de2ab150`).
-pub const PINNED_NODE_VERSION: &str = "0.10.3";
+/// at `05e86055e`).
+pub const PINNED_NODE_VERSION: &str = "0.10.5";
 
 /// The file whose appearance in the datadir stops the fake. The fake does not remove it: left in
 /// place, it stops the next start on that datadir as well, as soon as that start is up.
@@ -710,7 +710,7 @@ mod tests {
     #[test]
     fn the_conf_keys_are_the_generated_list_of_the_pin() {
         let generated: Vec<&str> =
-            include_str!("../../../conformance/data/rbitcoin-9de2ab150/conf-keys.txt")
+            include_str!("../../../conformance/data/rbitcoin-05e86055e/conf-keys.txt")
                 .lines()
                 .filter(|line| !line.is_empty() && !line.starts_with('#'))
                 .collect();

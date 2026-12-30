@@ -368,7 +368,7 @@ mod tests {
     use rbw_args::ArgsManager;
 
     fn table() -> NodeKeyTable {
-        NodeKeyTable::for_version("0.10.3").unwrap()
+        NodeKeyTable::for_version("0.10.5").unwrap()
     }
 
     fn findings(argv: &[&[u8]], chain: ChainType) -> Vec<Finding> {
@@ -401,19 +401,19 @@ mod tests {
 
     #[test]
     fn a_default_start_writes_the_launchers_keys_and_cores_bind_on_any_address() {
-        // LA-061, LA-063, LA-064, LA-065; LA-071: no notify key. Decision D12: Core's default listeners,
-        // on the chain's default port (core:src/kernel/chainparams.cpp:624, :153).
+        // LA-061, LA-063, LA-064, LA-065; LA-071: no notify key. Decision D12: Core's default -discover=1 and
+        // its default listeners, on the chain's default port (core:src/kernel/chainparams.cpp:624, :153).
         assert_eq!(
             rendered(&[b"-regtest"], ChainType::Regtest).unwrap(),
             format!(
-                "{HEADER}datadir=/d/regtest/rbitcoin\nnetwork=regtest\nrpc=1\nhealth_listen=127.0.0.1:0\nlisten=[::]:18444\nlisten=0.0.0.0:18444\nlisten=127.0.0.1:18445=onion\n"
+                "{HEADER}datadir=/d/regtest/rbitcoin\nnetwork=regtest\nrpc=1\nhealth_listen=127.0.0.1:0\ndiscover_from_peers=1\nlisten=[::]:18444\nlisten=0.0.0.0:18444\nlisten=127.0.0.1:18445=onion\n"
             )
         );
         let main = rendered(&[], ChainType::Main).unwrap();
         assert!(main.contains("\nnetwork=mainnet\n"), "{main}");
         assert!(
             main.ends_with(
-                "\nlisten=[::]:8333\nlisten=0.0.0.0:8333\nlisten=127.0.0.1:8334=onion\n"
+                "\ndiscover_from_peers=1\nlisten=[::]:8333\nlisten=0.0.0.0:8333\nlisten=127.0.0.1:8334=onion\n"
             ),
             "{main}"
         );
@@ -428,7 +428,7 @@ mod tests {
 
     #[test]
     fn the_user_agent_is_held_to_cores_length() {
-        // core:src/init.cpp:1738-1742 with the node's string, /rbitcoin:0.10.3(<comments>)/: 19 bytes
+        // core:src/init.cpp:1738-1742 with the node's string, /rbitcoin:0.10.5(<comments>)/: 19 bytes
         // around the comments, and "; " between two.
         let comment = |len: usize| [b"-uacomment=".to_vec(), vec![b'a'; len]].concat();
         let fits = comment(237);
@@ -523,7 +523,7 @@ mod tests {
 
     #[test]
     fn a_value_the_node_would_not_read_back_is_refused_without_being_shown() {
-        const START: &str = "Cannot write the configuration of rbitcoin-node 0.10.3: the value of ";
+        const START: &str = "Cannot write the configuration of rbitcoin-node 0.10.5: the value of ";
         let refused = |argv: &[&[u8]]| rendered(argv, ChainType::Regtest).unwrap_err();
         // LA-061: CR, LF and NUL. A command line value can hold LF, one of a configuration file CR.
         for value in [&b"a\nstartup_notify=x"[..], b"a\rb", b"a\0b"] {

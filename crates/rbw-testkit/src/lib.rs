@@ -7,6 +7,7 @@
 //! * [`FakeHealth`]: the node's health listener, `/healthz`, `/readyz` and `/progress`, with answers
 //!   the test sets, publishing its address in `run/health.addr` as the node does.
 //! * [`TempDir`]: a directory of the test's own, with a short-path variant for unix sockets.
+//! * [`free_port`]: a TCP port that no other test gets.
 //! * The binary `rbitcoin-node`: the fake as a process, for tests that start a launcher. It is
 //!   [`fake_node_main`] and nothing else; [`NodeScript`] is how a test tells it what to do.
 //!
@@ -17,7 +18,7 @@
 //!
 //! The real node is not Bitcoin Core, and the edge's reply reader has to be tested against what the
 //! node writes. `FakeNode` follows `rbitcoin:crates/rbitcoin-rpc/src/server.rs` at the commit the
-//! spec is pinned to (`9de2ab150`), and for the bytes on the wire the HTTP library of that commit's
+//! spec is pinned to (`05e86055e`), and for the bytes on the wire the HTTP library of that commit's
 //! `Cargo.lock`, hyper 1.12.0 under axum 0.8.9 ([`ReplyStyle::Node`]):
 //!
 //! * the envelope: a version 2 reply is `{"jsonrpc":"2.0","result":R,"id":I}` or
@@ -94,6 +95,7 @@ mod health;
 mod locate;
 mod net;
 mod node_main;
+mod port;
 mod reply;
 mod script;
 mod tempdir;
@@ -105,6 +107,7 @@ pub use node_main::{
     FAKE_NODE_DEFAULT_VERSION, PINNED_NODE_VERSION, STARTED_FILE_NAME, STOP_FILE_NAME,
     STOPPED_FILE_NAME, fake_node_main,
 };
+pub use port::free_port;
 pub use reply::ReplyStyle;
 pub use script::NodeScript;
 pub use tempdir::TempDir;

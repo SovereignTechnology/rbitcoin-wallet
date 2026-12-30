@@ -1,7 +1,7 @@
 # 08-gui-parity.toml: Bitcoin-Qt v32.1 (Linux) feature matrix for the rbitcoin-wallet GUI.
 #
 # Sources: Bitcoin Core v32.1 at commit f0de87f04062 (`core:<path>:<line>`), rbitcoin
-# v0.10.3, 9de2ab150 (`rbitcoin:<path>:<line>`). Narrative, requirements and the
+# v0.10.5, 05e86055e (`rbitcoin:<path>:<line>`). Narrative, requirements and the
 # Unverified list are in spec/08-gui.md; this file never overrides it.
 #
 # Keys of every [[feature]]:
@@ -849,7 +849,7 @@ backend = "gui-local"
 rpc = []
 qt_uses = "none"
 stock_node = "degraded"
-stock_node_note = "on rbitcoin the wording must be its own: pruning cannot be turned off at all on a pruned datadir (rbitcoin:crates/rbitcoin-query/src/lib.rs:1446-1449)"
+stock_node_note = "on rbitcoin the wording must be its own: pruning cannot be turned off at all on a pruned datadir (rbitcoin:crates/rbitcoin-query/src/lib.rs:1447-1450)"
 milestone = "G0"
 
 [[feature]]
@@ -1287,7 +1287,7 @@ backend = "launcher"
 rpc = []
 qt_uses = "Node::updateRwSetting, Node::getPersistentSetting"
 stock_node = "degraded"
-stock_node_note = "maps to prune_seqsigwit: witness older than 288 blocks only, no size (rbitcoin:docs/operator/operations.md:97); one-way on a pruned datadir (rbitcoin:crates/rbitcoin-query/src/lib.rs:1446-1449). GB field disabled with the reason; checkbox disabled once pruned"
+stock_node_note = "maps to prune_seqsigwit: witness older than 288 blocks only, no size (rbitcoin:docs/operator/operations.md:97); one-way on a pruned datadir (rbitcoin:crates/rbitcoin-query/src/lib.rs:1447-1450). GB field disabled with the reason; checkbox disabled once pruned"
 milestone = "G0"
 
 [[feature]]
@@ -3356,7 +3356,7 @@ milestone = "G1"
 [[feature]]
 id = "tx.decompose"
 area = "transactions"
-summary = "Each wallet transaction becomes one or more rows: one per received output to us, one per sent output to others (fee on the first), a single payment-to-yourself row when all is ours, 'Other' otherwise"
+summary = "Each wallet transaction becomes rows. When all inputs are ours: for each output that is not change a sent row (fee on the first), and a received row besides when it is ours. When none is: a received or mined row for each output that is ours. When some are: one row 'Other' with the net amount"
 qt_source = ["core:src/qt/transactionrecord.cpp:27-133"]
 backend = "rbw-extension"
 rpc = ["listtransactions", "rbw_gettxdetails"]
@@ -3379,7 +3379,7 @@ milestone = "G1"
 [[feature]]
 id = "tx.type_text"
 area = "transactions"
-summary = "Type texts 'Received with', 'Received from', 'Sent to', 'Mined', payment to yourself, '(n/a)'"
+summary = "Type texts 'Received with', 'Received from', 'Sent to', 'Mined', '(n/a)'"
 qt_source = ["core:src/qt/transactiontablemodel.cpp:372-380", "core:src/qt/transactiontablemodel.cpp:416"]
 backend = "gui-local"
 rpc = []

@@ -2,12 +2,12 @@
 
 use std::sync::atomic::Ordering;
 
-use rbw_keys::{Transaction, Txid};
+use rbw_keys::{Transaction, Txid, params};
 
 use super::{State, Storage, Wallet, Watched};
-use crate::chain::{BlockInfo, Host, RemovalReason, TIMESTAMP_WINDOW, TxBroadcast};
+use crate::chain::{BlockInfo, Host, OldBlocks, RemovalReason, TxBroadcast};
 use crate::error::WalletError;
-use crate::transaction::{SyncTxState, TxState};
+use crate::transaction::{BlockTime, SyncTxState, TxState};
 
 /// `GetDefaultNextResend` (`core:src/wallet/wallet.cpp:2120`): in 12 hours and up to 24 more.
 pub(super) fn default_next_resend(host: &dyn Host) -> i64 {
@@ -23,21 +23,39 @@ pub(super) fn default_next_resend(host: &dyn Host) -> i64 {
 }
 
 impl State {
+    /// The part of `blockConnected` for blocks from before the wallet's birth: the wallet stands at the last of them.
+    /// Counted and logged, so that a silent gap is visible (`spec/04` CS-033). `false`, and nothing done, when they are
+    /// not that old.
+    fn pass_over(&mut self, st: &Storage, old: &OldBlocks) -> bool {
+        if !st.passes_over(old.chain_time_max) {
+            return false;
+        }
+        self.set_last_block_processed_in_mem(old.height, old.last);
+        if st
+            .skipped_old_blocks
+            .fetch_add(old.count, Ordering::Relaxed)
+            == 0
+        {
+            st.wallet_log(format!(
+                "Skipping blocks older than the wallet's birth: block {} at height {} and every one before it",
+                old.last, old.height
+            ));
+        }
+        true
+    }
+
     /// `blockConnected` (`core:src/wallet/wallet.cpp:1570-1597`).
     fn block_connected(&mut self, st: &Storage, block: &BlockInfo<'_>) -> Result<(), WalletError> {
-        self.set_last_block_processed_in_mem(block.height, block.hash);
-
-        // Blocks from before the wallet's birthday have nothing for it. Counted and logged, so a silent gap is visible.
-        if block.chain_time_max < st.birth_time().saturating_sub(TIMESTAMP_WINDOW * 2) {
-            let skipped = st.skipped_old_blocks.fetch_add(1, Ordering::Relaxed) + 1;
-            if skipped == 1 {
-                st.wallet_log(format!(
-                    "Skipping blocks older than the wallet's birth: block {} at height {} and every one before it",
-                    block.hash, block.height
-                ));
-            }
+        let alone = OldBlocks {
+            last: block.hash,
+            height: block.height,
+            count: 1,
+            chain_time_max: block.chain_time_max,
+        };
+        if self.pass_over(st, &alone) {
             return Ok(());
         }
+        self.set_last_block_processed_in_mem(block.height, block.hash);
         let skipped = st.skipped_old_blocks.swap(0, Ordering::Relaxed);
         if skipped > 0 {
             st.wallet_log(format!(
@@ -45,6 +63,37 @@ impl State {
             ));
         }
 
+        // The wallet stands at this block now, and nobody tells it again. So it is read to its end or the process ends
+        // (CS-029).
+        let updated = self
+            .take_block(st, block)
+            .map_err(|error| match error {
+                WalletError::Fatal(_) => error,
+                other => {
+                    st.wallet_log(format!(
+                        "Block {} at height {} could not be read to its end: {other:?}",
+                        block.hash, block.height
+                    ));
+                    WalletError::Fatal(
+                        "A block could not be read to its end. The wallet is closed and has to be loaded again",
+                    )
+                }
+            })?;
+        // The file may stand at an older block: the next process reads from there.
+        if (updated || block.height.checked_rem(144) == Some(0))
+            && let Err(error) = self.write_best_block(st)
+        {
+            st.wallet_log(format!(
+                "The best block could not be written down at height {}: {error:?}",
+                block.height
+            ));
+        }
+        Ok(())
+    }
+
+    /// The transactions of a new block: whether one of them is the wallet's.
+    fn take_block(&mut self, st: &Storage, block: &BlockInfo<'_>) -> Result<bool, WalletError> {
+        let time = Some(BlockTime::New(block.time));
         let mut updated = false;
         for (position, tx) in (0i32..).zip(block.transactions) {
             let txid = tx.txid();
@@ -53,13 +102,10 @@ impl State {
                 height: block.height,
                 position,
             };
-            updated |= self.sync_transaction(st, tx, &txid, confirmed, false)?;
+            updated |= self.sync_transaction(st, tx, &txid, confirmed, time)?;
             self.tx_removed_from_mempool(st, tx, &txid, false)?;
         }
-        if updated || block.height.checked_rem(144) == Some(0) {
-            self.write_best_block(st)?;
-        }
-        Ok(())
+        Ok(updated)
     }
 
     /// `blockDisconnected` (`core:src/wallet/wallet.cpp:1599-1644`). Core asserts that the block has a parent.
@@ -87,7 +133,7 @@ impl State {
             let inactive = SyncTxState::Inactive {
                 abandoned: position == 0,
             };
-            self.sync_transaction(st, &tx, &txid, inactive, false)?;
+            self.sync_transaction(st, &tx, &txid, inactive, None)?;
         }
         // Lift every conflict this block caused, found by the block hash stored with each conflicted
         // transaction (CS-023).
@@ -170,6 +216,11 @@ impl State {
         if !st.broadcasts() {
             return Ok(());
         }
+        // The node has no call that takes a transaction and keeps it to itself. So a load and an import give it nothing, but
+        // on regtest, where Core's tests look for it; `maybe_resend` does later (`spec/03b` WT-706).
+        if broadcast == TxBroadcast::MempoolNoBroadcast && *st.params != params::REGTEST {
+            return Ok(());
+        }
         let newest = st
             .best_block_time
             .load(Ordering::SeqCst)
@@ -204,6 +255,15 @@ impl Wallet {
         let mut guard = self.lock();
         let (st, state) = guard.split();
         state.block_connected(st, block)
+    }
+
+    /// `blockConnected` for blocks that nobody read, because [`super::Shared::passes_over`] said so of the last one.
+    /// Asked again with the lock: `false`, and the wallet stands where it stood, when an older key came into it
+    /// meanwhile.
+    pub fn blocks_passed_over(&self, old: &OldBlocks) -> bool {
+        let mut guard = self.lock();
+        let (st, state) = guard.split();
+        state.pass_over(st, old)
     }
 
     /// `blockDisconnected`.
