@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Core's own `wallet_basic.py` against ours, with the two steps changed that rbitcoin-node cannot do (spec/09 §6).
+"""Core's own `wallet_basic.py` against ours, with the three steps changed that rbitcoin-node cannot do (spec/09 §6).
 
 - The script sends an output of 0 to a node with `-dustrelayfee=0`. rbitcoin-node keeps such an output out of its
   mempool on purpose and has no setting for it (spec/11 U55), so the transaction goes into the block directly, by
@@ -7,6 +7,8 @@
 - node0 mines its own two payments, and the script counts on their fees in the coinbase, there and further on.
   rbitcoin-node leaves them out (spec/11 U12), so that block is put together here, as Core's miner does it, and handed
   in with `submitblock`.
+- The wallet's decoded transaction is compared with the node's `decoderawtransaction`, which has two fields more than
+  Core's in rbitcoin-node 0.10.5: `hex`, and `n` in each input (spec/11 U18). They are left out of that comparison.
 
 Everything else is the script as Core has it: it is read from the test tree, and a step that is not there word for word,
 once, ends this one. So a new version of the script is seen here.
@@ -33,6 +35,9 @@ STEPS = [
         self.generate(self.nodes[0], 1, sync_fun=lambda: self.sync_all(self.nodes[0:3]))
 """, """        self.mine_with_fees(self.nodes[0])
         self.sync_all(self.nodes[0:3])
+"""),
+    ("""        assert_equal(tx[verbose_field], self.nodes[0].decoderawtransaction(tx["hex"]))
+""", """        assert_equal(tx[verbose_field], self.as_core_decodes(self.nodes[0].decoderawtransaction(tx["hex"])))
 """),
 ]
 
@@ -72,9 +77,15 @@ class BasicCasesTest(script["WalletTest"]):
         assert_equal(node.submitblock(block.serialize().hex()), None)
         assert_equal(node.getrawmempool(), [])
 
+    def as_core_decodes(self, decoded):
+        decoded.pop("hex", None)
+        for txin in decoded["vin"]:
+            txin.pop("n", None)
+        return decoded
+
     def run_test(self):
         super().run_test()
-        self.log.info("CHECK basic_cases, all of Core's wallet_basic.py but its two steps for the node: ok")
+        self.log.info("CHECK basic_cases, all of Core's wallet_basic.py but its three steps for the node: ok")
 
 
 if __name__ == "__main__":
