@@ -32,6 +32,9 @@ pub enum KeyType {
     /// An IP address with a port that the node listens on: it is test-bound before the node starts
     /// (LA-072).
     SocketAddr,
+    /// Such an address, or the absolute path of a unix socket: `esplora_listen`
+    /// (`rbitcoin:crates/rbitcoin-esplora/src/server.rs:957-972`).
+    SocketAddrOrPath,
     /// An IP address with a port that the node connects to: a proxy, the Tor control port
     /// (`parse_required_socket`, `rbitcoin:crates/rbitcoin-node/src/config.rs:2180-2186`).
     Endpoint,
@@ -55,6 +58,7 @@ impl KeyType {
             "secret" => KeyType::Secret,
             "path" => KeyType::Path,
             "socketaddr" => KeyType::SocketAddr,
+            "socketaddrorpath" => KeyType::SocketAddrOrPath,
             "endpoint" => KeyType::Endpoint,
             "listen" => KeyType::Listen,
             "permissionbind" => KeyType::PermissionBind,
@@ -67,7 +71,7 @@ impl KeyType {
     /// has test-bound. A port of 0 is the kernel's to pick and is not one.
     pub fn listener(self, value: &str) -> Option<std::net::SocketAddr> {
         let address = match self {
-            KeyType::SocketAddr => value,
+            KeyType::SocketAddr | KeyType::SocketAddrOrPath => value,
             KeyType::Listen => value.strip_suffix("=onion").unwrap_or(value),
             KeyType::PermissionBind => value.rsplit_once('@').map_or(value, |(_, address)| address),
             _ => return None,
@@ -86,6 +90,10 @@ impl KeyType {
             KeyType::Path => std::path::Path::new(value).is_absolute(),
             KeyType::SocketAddr | KeyType::Endpoint => {
                 value.parse::<std::net::SocketAddr>().is_ok()
+            }
+            KeyType::SocketAddrOrPath => {
+                value.parse::<std::net::SocketAddr>().is_ok()
+                    || std::path::Path::new(value).is_absolute()
             }
             KeyType::Listen => {
                 matches!(value, "0" | crate::mappings::OWN_LISTENER)
@@ -108,6 +116,9 @@ impl KeyType {
             KeyType::Text | KeyType::Secret => "is not text",
             KeyType::Path => "is not an absolute path",
             KeyType::SocketAddr | KeyType::Endpoint => "is not an IP address with a port",
+            KeyType::SocketAddrOrPath => {
+                "is neither an IP address with a port nor an absolute path"
+            }
             KeyType::Listen => "is not 0 or an IP address with a port",
             KeyType::PermissionBind => {
                 "is not an IP address with a port, with or without permissions"
@@ -278,6 +289,7 @@ mod tests {
             "discover_from_peers",
             "tor_control_cookie",
         ]);
+        emitted.extend(rbw_node_keys::KEYS.iter().map(|one| one.key));
         for row in option_table() {
             if let Some(mapping) = row.mapping
                 && !mapping.node_key.is_empty()
@@ -295,6 +307,24 @@ mod tests {
         let mut listed: Vec<&str> = table.written().iter().map(|(key, _)| *key).collect();
         listed.sort_unstable();
         assert_eq!(listed, emitted);
+        // Each value that fits one of the node's own settings is one that can be written.
+        for one in rbw_node_keys::KEYS {
+            let (value, wanted) = match one.kind {
+                rbw_node_keys::Kind::Switch(_) => ("1".to_owned(), KeyType::Bool),
+                rbw_node_keys::Kind::Number { most, .. } => (most.to_string(), KeyType::Int),
+                rbw_node_keys::Kind::Listener { or_path: true, .. } => {
+                    ("/run/e.sock".to_owned(), KeyType::SocketAddrOrPath)
+                }
+                rbw_node_keys::Kind::Listener { .. } => {
+                    ("[::1]:1234".to_owned(), KeyType::SocketAddr)
+                }
+                rbw_node_keys::Kind::Path => ("/a/b".to_owned(), KeyType::Path),
+                rbw_node_keys::Kind::Choice(_) => ("off".to_owned(), KeyType::Text),
+            };
+            assert_eq!(one.check(&value), Ok(()), "{}", one.key);
+            assert_eq!(table.written_type(one.key), Some(wanted), "{}", one.key);
+            assert_eq!(wanted.problem(&value), None, "{}", one.key);
+        }
         // LA-071: the node's own hooks are never written.
         assert_eq!(table.written_type("alert_notify"), None);
         assert_eq!(table.written_type("startup_notify"), None);
@@ -343,6 +373,15 @@ mod tests {
         assert_eq!(
             KeyType::PermissionBind.listener("1.2.3.4:8335"),
             addr("1.2.3.4:8335")
+        );
+        assert_eq!(
+            KeyType::SocketAddrOrPath.listener("127.0.0.1:3000"),
+            addr("127.0.0.1:3000")
+        );
+        assert_eq!(KeyType::SocketAddrOrPath.listener("/run/e.sock"), None);
+        assert_eq!(
+            KeyType::SocketAddrOrPath.problem("e.sock"),
+            Some("is neither an IP address with a port nor an absolute path")
         );
         // What the node connects to is no listener.
         assert_eq!(KeyType::Endpoint.listener("127.0.0.1:9050"), None);

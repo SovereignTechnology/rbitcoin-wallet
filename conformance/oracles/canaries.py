@@ -92,18 +92,11 @@ class Stack:
         self.sampled = {"cmdline": Counter(), "environment": Counter()}  # how many of each, by the process's name
 
     def start(self):
-        # The launcher has no option for the node's API log yet (spec/07 section 2.4, `-rbwnode-<key>`).
-        node = self.console.parent / "node-with-api-log"
-        real = self.bindir.resolve() / "rbitcoin-node"
-        node.write_text(f'''#!/bin/sh
-case "$*" in *--version*) exec "{real}" "$@" ;; esac
-exec "{real}" "$@" --api-log "{self.api_log}"
-''')
-        node.chmod(0o755)
         # The backup below is outside the datadir: the launcher opens it for the confined wallet process (SE-053).
         args = [str(self.bindir / "rbw-launcher"), f"-datadir={self.datadir}", "-regtest", "-server=1",
                 f"-rpcport={self.rpcport}", f"-port={free_port()}", "-debug=1",
-                "-fallbackfee=0.0002", "-keypool=20", f"-rbwnodebin={node}"]
+                "-fallbackfee=0.0002", "-keypool=20", f"-rbwnodebin={self.bindir.resolve() / 'rbitcoin-node'}",
+                f"-rbwnode-api_log={self.api_log}"]
         self.out = open(self.console, "wb")
         self.process = subprocess.Popen(args, stdout=self.out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         deadline = time.monotonic() + 300

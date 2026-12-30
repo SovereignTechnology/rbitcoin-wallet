@@ -260,88 +260,99 @@ unknown key stops it (`rbitcoin:crates/rbitcoin-node/src/config.rs:1465-1470`); 
 shutdown (`rbitcoin:crates/rbitcoin-node/src/run.rs:182-242`).
 
 - **GU-401** Node-tab values MUST be written through the launcher as `rbwnode-<key>` settings in `settings.json`
-  (`07` D4); the GUI never writes the node conf. Every key needs a node restart; the tab shows Qt's restart
+  (`07` D4, LA-184); the GUI never writes the node conf. Every key needs a node restart; the tab shows Qt's restart
   messages (§3.2) for every change. *Verified by:* `simulator: node-tab-write` (value set, `settings.json` and the
   generated conf inspected, node restarted, effect checked with the matching RPC or `/metrics`).
-- **GU-402** The key table below is versioned per node release and shipped with the GUI. At attach the launcher
-  MUST read the node's version (user agent `/rbitcoin:<semver>/`, `rbitcoin:docs/rpc.md:31`); when no table covers it,
-  the tab is read-only with "This node release is newer than this program's settings table." *Verified by:*
-  `simulator: node-tab-unknown-release`.
+  Each value has one name. A key that a Core option sets has no `rbwnode-` name, and the tab does not show it: two
+  names would need a rule about which one counts, and the user would have to know it.
+- **GU-402** The key table below belongs to one node release and is built into the launcher and the GUI alike. The tab
+  can only be used with a launcher of the same build (GU-407), which starts no other release than its table's (`07`
+  LA-060), so it never meets a node that the table does not fit. *Verified by:* `simulator: node-tab-unknown-release`
+  (the launcher's refusal, as the window shows it).
 - **GU-403** Each table release MUST be checked against the node binary it names before it ships: a regtest conf that
   sets every key of the table to a valid value must start the node, and a conf with one made-up key must fail with
   the node's unknown-key error. A key the binary knows and the table lacks is found only by review until upstream
   publishes its keys (`11` U7). *Verified by:* `probe: node-conf-keys` (Kata VM, pinned binary).
 - **GU-404** Values MUST be validated in the GUI with the node's rules before saving (ranges and forms of the
-  table); a value the node would refuse is never saved. *Verified by:* `simulator: node-tab-validation`.
+  table); a value the node would refuse is never saved. A setting that needs another one, such as an onion service
+  without its listener, cannot be changed until that one is there, and the tab says what is missing. What only shows at
+  the start (a busy port, an unreadable file) the launcher settles there (`07` LA-058). *Verified by:*
+  `simulator: node-tab-validation`.
 - **GU-405** "never" keys MUST NOT appear, be read back or be written by the GUI. Secret keys
   (`tor_control_password`, `sv2_tp_authority_sec`) MUST NOT be displayed even if set elsewhere. *Verified by:*
   `probe: gui-rpc-trace` and a review of the control-channel messages.
-- **GU-406** Keys marked with a warning MUST show it before saving, with a confirmation for the one-way ones.
-  *Verified by:* `simulator: node-tab-warnings`.
-- **GU-407** In sidecar or attached mode the tab is read-only with "This node's configuration is managed outside
-  this program." *Verified by:* `simulator: node-tab-sidecar`.
-- **GU-408** Keys that an Options control already maps (`proxy`, `onion`, `no_listen`, `prune_seqsigwit`) are shown
-  read-only here with "Set in Options > Network" or "Set in Options > Main", so each value has one editor.
-  *Verified by:* `simulator: node-tab-write`.
+- **GU-406** Keys marked with a warning MUST show it before saving. No key of the tab is one-way: `-prune` is on the
+  Main tab. *Verified by:* `simulator: node-tab-warnings`.
+- **GU-407** In sidecar or attached mode the tab has, in place of the settings, "This node's configuration is managed
+  outside this program."; the runtime actions (§4.3) stay. *Verified by:* `simulator: node-tab-sidecar`.
+- **GU-408** Each value MUST have one editor. The tab does not show a key that a Core option sets, and says where those
+  are: on the other tabs, and under Bitcoin Core's names in `bitcoin.conf`. *Verified by:* `simulator: node-tab-write`.
 
 ### 4.2 Key table
 
-Shown: **shown** in the tab; **adv** behind an "Advanced" disclosure; **never** (launcher-owned, secret, test or
+Shown: **shown** in the tab; **adv** behind an "Advanced" switch; **Core**: a Core option sets it (`07` §3), under that
+option's name alone and not in the tab; **no**: not offered, see below; **never** (launcher-owned, secret, test or
 alias). Restart: every key needs a node restart (§4.1). Defaults are the node's, from
 `rbitcoin:docs/operator/operations.md` at the line given, unless another source is named. Types: bool, int, path,
-addr (`HOST:PORT`), list (repeatable), str, hex, btc (amount).
+addr (`IP:PORT`), list (repeatable), str, hex, btc (amount).
+
+The keys with **shown** and **adv** are 35, and the program has them, with their limits, in one table that the launcher
+and the interface share (`crates/rbw-node-keys`). Two keys that no Core option sets are not offered. `trust_peer` makes
+of the node a follower of one peer that listens to nobody, takes no nodes from `-seednode` and refuses every other
+`addnode`: under the options that the launcher writes beside it, it would mostly end the node's start. `relay` acts
+only with `blocks_only`, which the launcher never writes (`07` `-blocksonly`).
 
 | Key | Type | Default | Group | Restart | Warning | Shown |
 |---|---|---|---|---|---|---|
-| `listen` | list addr | node default bind (:69-70) | Network | node | | adv |
-| `no_listen` | bool | off (:70) | Network | node | | Options |
-| `no_discover` | bool | off: discover on (:72) | Network | node | | adv |
-| `discover_from_peers` | bool | off (:73) | Network | node | announces our IP as peers see it (:73) | adv |
-| `only_net` | list enum ipv4/ipv6/onion/i2p/cjdns | all (:74) | Network | node | can leave the node with no reachable peers | shown |
-| `connect` | list addr | none (:76) | Network | node | | adv |
-| `trust_peer` | addr | unset (:77) | Network | node | that peer becomes the only dial target; listen off, no inbound (:77) | adv |
-| `seed_node` | list host | none (:143) | Network | node | | adv |
-| `no_seeds` | bool | off (:94) | Network | node | | adv |
-| `external_ip` | list endpoint | empty (:142) | Network | node | | adv |
-| `max_outbound` | int | 16 (:87) | Network | node | | shown |
-| `max_inbound` | int | 200 (:88) | Network | node | | shown |
-| `peer_timeout` | int s | net default; 0 refused (:141) | Network | node | | adv |
-| `asmap` | path | `{datadir}/ip_asn.dat` if present (:93) | Network | node | | adv |
-| `cjdns_reachable` | bool | off (:75) | Network | node | | adv |
-| `ua_comment` | str | empty (:159) | Network | node | | adv |
-| `proxy` | addr | unset (:78) | Proxy, Tor, I2P | node | | Options |
-| `onion` | addr | unset (:79) | Proxy, Tor, I2P | node | | Options |
-| `proxy_randomize` | bool | on (:80) | Proxy, Tor, I2P | node | | shown |
-| `tor_control` | addr | unset; bare → 127.0.0.1:9051 (:81) | Proxy, Tor, I2P | node | | shown |
-| `tor_control_cookie` | path | `/run/tor/control.authcookie` with `tor_control` and no password (:82) | Proxy, Tor, I2P | node | | adv |
+| `listen` | list addr | node default bind (:69-70) | Network | node | | Core |
+| `no_listen` | bool | off (:70) | Network | node | | Core |
+| `no_discover` | bool | off: discover on (:72) | Network | node | | Core |
+| `discover_from_peers` | bool | off (:73) | Network | node | announces our IP as peers see it (:73) | Core |
+| `only_net` | list enum ipv4/ipv6/onion/i2p/cjdns | all (:74) | Network | node | can leave the node with no reachable peers | Core |
+| `connect` | list addr | none (:76) | Network | node | | Core |
+| `trust_peer` | addr | unset (:77) | Network | node | that peer becomes the only dial target; listen off, no inbound (:77) | no |
+| `seed_node` | list host | none (:143) | Network | node | | Core |
+| `no_seeds` | bool | off (:94) | Network | node | | Core |
+| `external_ip` | list endpoint | empty (:142) | Network | node | | Core |
+| `max_outbound` | int | 16 (:87) | Network | node | | Core |
+| `max_inbound` | int | 200 (:88) | Network | node | | Core |
+| `peer_timeout` | int s | net default; 0 refused (:141) | Network | node | | Core |
+| `asmap` | path | `{datadir}/ip_asn.dat` if present (:93) | Network | node | | Core |
+| `cjdns_reachable` | bool | off (:75) | Network | node | | Core |
+| `ua_comment` | str | empty (:159) | Network | node | | Core |
+| `proxy` | addr | unset (:78) | Proxy, Tor, I2P | node | | Core |
+| `onion` | addr | unset (:79) | Proxy, Tor, I2P | node | | Core |
+| `proxy_randomize` | bool | on (:80) | Proxy, Tor, I2P | node | | Core |
+| `tor_control` | addr | unset; bare → 127.0.0.1:9051 (:81) | Proxy, Tor, I2P | node | | Core |
+| `tor_control_cookie` | path | `/run/tor/control.authcookie` with `tor_control` and no password (:82) | Proxy, Tor, I2P | node | | Core |
 | `tor_control_password` | str | unset (:83) | Proxy, Tor, I2P | node | secret | never |
-| `listen_onion` | bool | off (:71) | Proxy, Tor, I2P | node | needs `tor_control` and `max_inbound` > 0 (:71) | shown |
-| `i2p_sam` | addr | unset; bare → 127.0.0.1:7656 (:84) | Proxy, Tor, I2P | node | | shown |
-| `i2p_accept_incoming` | bool | off (:85) | Proxy, Tor, I2P | node | | shown |
+| `listen_onion` | bool | off (:71) | Proxy, Tor, I2P | node | needs `tor_control` and `max_inbound` > 0 (:71) | Core |
+| `i2p_sam` | addr | unset; bare → 127.0.0.1:7656 (:84) | Proxy, Tor, I2P | node | | Core |
+| `i2p_accept_incoming` | bool | off (:85) | Proxy, Tor, I2P | node | | Core |
 | `trusted` | bool | off (:132) | Permissions and relay | node | | adv |
 | `always_relay` | bool | off (:133) | Permissions and relay | node | | adv |
-| `relay` | bool | off (:134) | Permissions and relay | node | | adv |
-| `net_permission` | list spec | empty (:135) | Permissions and relay | node | | adv |
-| `net_permission_bind` | list spec | empty (:136) | Permissions and relay | node | `v1` takes plaintext P2P; loopback preferred (:136) | adv |
-| `net_permission_relay` | bool | on (:137) | Permissions and relay | node | | adv |
-| `net_permission_force_relay` | bool | off (:138) | Permissions and relay | node | | adv |
+| `relay` | bool | off (:134) | Permissions and relay | node | | no |
+| `net_permission` | list spec | empty (:135) | Permissions and relay | node | | Core |
+| `net_permission_bind` | list spec | empty (:136) | Permissions and relay | node | `v1` takes plaintext P2P; loopback preferred (:136) | Core |
+| `net_permission_relay` | bool | on (:137) | Permissions and relay | node | | Core |
+| `net_permission_force_relay` | bool | off (:138) | Permissions and relay | node | | Core |
 | `blocks_only` | bool | off (:129) | Permissions and relay | node | loses its peers: `07` `-blocksonly`, `11` U30 | never |
 | `prefill_compact` | bool | on (:130) | Permissions and relay | node | | adv |
-| `mempool_size_mb` | int | 300, in 10^6 weight units, not MiB (:89) | Mempool and policy | node | unit is weight (:89) | shown |
-| `mempool_expiry` | int h | hub default; min 1 (:128) | Mempool and policy | node | | shown |
-| `min_relay_tx_fee` | btc | unset: 100 sat/kvB (:127, :717) | Mempool and policy | node | `0` removes the floor (:127) | adv |
-| `persist_mempool` | bool | on (:131) | Mempool and policy | node | | shown |
-| `limit_cluster_count` | int | hub default (:139); 64 (:722) | Mempool and policy | node | | adv |
-| `limit_cluster_size` | int kvB | hub default (:140); 101 kvB (:722) | Mempool and policy | node | | adv |
-| `bytes_per_sigop` | int | 20 (:148) | Mempool and policy | node | | adv |
+| `mempool_size_mb` | int | 300, in 10^6 weight units, not MiB (:89) | Mempool and policy | node | unit is weight (:89) | Core |
+| `mempool_expiry` | int h | hub default; min 1 (:128) | Mempool and policy | node | | Core |
+| `min_relay_tx_fee` | btc | unset: 100 sat/kvB (:127, :717) | Mempool and policy | node | `0` removes the floor (:127) | Core |
+| `persist_mempool` | bool | on (:131) | Mempool and policy | node | | Core |
+| `limit_cluster_count` | int | hub default (:139); 64 (:722) | Mempool and policy | node | | Core |
+| `limit_cluster_size` | int kvB | hub default (:140); 101 kvB (:722) | Mempool and policy | node | | Core |
+| `bytes_per_sigop` | int | 20 (:148) | Mempool and policy | node | | Core |
 | `block_reserved_sigops` | int 0-80000 | 400 (:149) | Mempool and policy | node | | adv |
-| `block_min_tx_fee` | btc | unset (:147) | Mempool and policy | node | | adv |
-| `datadir_cold` | path | unset (:65); `-blocksdir` sets it (`07` §3.2) | Storage and indexes | node | its files have to be moved by hand when it is set, changed or cleared later (`07` LA-055) | adv |
+| `block_min_tx_fee` | btc | unset (:147) | Mempool and policy | node | | Core |
+| `datadir_cold` | path | unset (:65); `-blocksdir` sets it (`07` §3.2) | Storage and indexes | node | its files have to be moved by hand when it is set, changed or cleared later (`07` LA-055) | Core |
 | `datadir_hdd` | bool | off (:98) | Storage and indexes | node | | shown |
-| `prune_seqsigwit` | bool | off (:97) | Storage and indexes | node | one-way: "A datadir that is already pruned cannot turn prune off" (`rbitcoin:docs/operator/storage.md:387-388`); advertises `NETWORK_LIMITED` (:97) | Options |
+| `prune_seqsigwit` | bool | off (:97) | Storage and indexes | node | one-way: "A datadir that is already pruned cannot turn prune off" (`rbitcoin:docs/operator/storage.md:387-388`); advertises `NETWORK_LIMITED` (:97) | Core |
 | `prune_seqsigwit_ram_threshold_bytes` | int | 268435456 (:99) | Storage and indexes | node | | adv |
 | `sh_index` | bool | off (:95) | Storage and indexes | node | enabling after sync is "often multi-hour"; disabling leaves the tables on disk; re-enabling may rebuild them (`rbitcoin:docs/operator/storage.md:333-337`) | shown |
-| `block_filter_index` | bool | off (:96) | Storage and indexes | node | a later enable builds in the background after catch-up (:96) | shown |
+| `block_filter_index` | bool | off (:96) | Storage and indexes | node | a later enable builds in the background after catch-up (:96) | Core |
 | `sp_tweaks` | bool | off (:105) | Storage and indexes | node | with pruning, an enable can be refused, and a short index blocks turning pruning on (:105; `rbitcoin:docs/operator/storage.md:369-389`) | shown |
 | `sp_tweaks_dust` | int sat | 1000 (:106) | Storage and indexes | node | | adv |
 | `store_read_budget` | int | automatic (:124) | Storage and indexes | node | | adv |
@@ -368,10 +379,11 @@ addr (`HOST:PORT`), list (repeatable), str, hex, btc (amount).
 | `sv2_tp_idle_timeout` | int s 0-86400 | 0 (`rbitcoin:docs/operator/interfaces.md:325`) | Stratum v2 | node | | adv |
 | `sv2_tp_fee_delta` | int sat | 1000 (`rbitcoin:docs/operator/interfaces.md:326`) | Stratum v2 | node | | adv |
 | `sv2_tp_template_interval` | int s | 5 (`rbitcoin:docs/operator/interfaces.md:327`) | Stratum v2 | node | | adv |
-| `milestone` | int height | mainnet 966143 (:86) | Chain and validation | node | scripts below this height are not checked (`rbitcoin:docs/operator/storage.md:45`) | adv |
-| `min_chain_work` | hex | Core's value on mainnet, testnet3, testnet4 (:157); on signet the launcher writes it (`07` §3.2) | Chain and validation | node | lowering it weakens the work floor for sync and relay (:157) | adv |
-| `max_tip_age` | int s | 24 h (:145) | Chain and validation | node | | adv |
-| `check_blocks` | int | 6; ≤ 0 whole chain (:158) | Chain and validation | node | ≤ 0 checks the whole chain at every start | adv |
+| `sv2_tp_netgroup_sessions` | int 1-8 | 4 (`rbitcoin:docs/operator/interfaces.md:328`) | Stratum v2 | node | | adv |
+| `milestone` | int height | mainnet 966143 (:86) | Chain and validation | node | scripts below this height are not checked (`rbitcoin:docs/operator/storage.md:45`) | Core |
+| `min_chain_work` | hex | Core's value on mainnet, testnet3, testnet4 (:157); on signet the launcher writes it (`07` §3.2) | Chain and validation | node | lowering it weakens the work floor for sync and relay (:157) | Core |
+| `max_tip_age` | int s | 24 h (:145) | Chain and validation | node | | Core |
+| `check_blocks` | int | 6; ≤ 0 whole chain (:158) | Chain and validation | node | ≤ 0 checks the whole chain at every start | Core |
 | `log_level` | enum | info (:91) | Logging | node | | shown |
 | `api_log` | path | off (:92) | Logging | node | records RPC, Electrum and Esplora calls, which can carry addresses (SE-001) | adv |
 | `datadir` | path | `./datadir` (:64) | Launcher | | | never: `07` D5 |

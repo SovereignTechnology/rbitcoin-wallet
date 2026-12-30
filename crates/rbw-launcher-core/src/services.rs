@@ -295,6 +295,13 @@ fn sign_in(control: SocketAddr, password: &[u8]) -> Result<Option<ConfLine>, Str
     })
 }
 
+/// The services that the node has Tor make, by its key, and the option that asks for each.
+const SERVICES: [(&str, &str); 3] = [
+    ("listen_onion", "-listenonion=1"),
+    ("electrum_onion", "-rbwnode-electrum_onion=1"),
+    ("esplora_onion", "-rbwnode-esplora_onion=1"),
+];
+
 /// Sees whether Tor lets the node in, if `lines` have it ask Tor for an onion service, and adds the line that the node
 /// needs to sign in (LA-053). Where it does not, the node would end its start, so the lines of the service are taken
 /// out for this run, and the text of a warning is returned.
@@ -316,10 +323,20 @@ pub(crate) fn settle_tor(lines: &mut Vec<ConfLine>) -> Option<String> {
             None
         }
         Err(reason) => {
-            let service = ["listen_onion", "tor_control", "tor_control_password"];
-            lines.retain(|line| !service.contains(&line.key));
+            let is_asked_for = |(key, _): &(&str, &'static str)| {
+                let line = lines.iter().find(|line| line.key == *key);
+                line.is_some_and(|line| line.value == b"1")
+            };
+            let services = SERVICES.into_iter().filter(is_asked_for);
+            let asked: Vec<&str> = services.map(|(_, option)| option).collect();
+            let ask = if asked.len() == 1 { "asks" } else { "ask" };
+            let asked = asked.join(" and ");
+            let of_tor = ["tor_control", "tor_control_password"];
+            lines.retain(|line| {
+                !of_tor.contains(&line.key) && !SERVICES.iter().any(|(key, _)| *key == line.key)
+            });
             Some(format!(
-                "There is no onion service in this run, although -listenonion=1 asks for one: {reason}. The node asks Tor only when it starts, so once this is put right a new start is needed."
+                "There is no onion service in this run, although {asked} {ask} for one: {reason}. The node asks Tor only when it starts, so once this is put right a new start is needed."
             ))
         }
     }

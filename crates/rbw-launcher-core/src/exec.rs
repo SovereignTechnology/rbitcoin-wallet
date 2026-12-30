@@ -52,6 +52,14 @@ use crate::output::Console;
 /// `argv[0]` of the node shim. See the module documentation for why it looks like this.
 pub(crate) const SHIM_ARG0: &str = "rbw-launcher/node-shim/";
 
+/// The shim's word for a node that is to have [`REBUILD_INDEX`] in its environment. The program that stands there
+/// otherwise is an absolute path.
+const REBUILD_WORD: &str = "rebuild-index";
+
+/// With this the node makes its index of addresses anew
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:351-353`; `node_options::is_index_torn`).
+pub(crate) const REBUILD_INDEX: (&str, &str) = ("RBITCOIN_SH_FORCE_REBUILD", "1");
+
 /// The launcher's own executable, whatever has happened to its name since it was started.
 const OWN_EXECUTABLE: &str = "/proc/self/exe";
 
@@ -188,11 +196,19 @@ pub(crate) fn node_version_output(node: &Path) -> Result<Vec<u8>, ProbeError> {
 ///
 /// The node gets the log file itself, not a pipe to the launcher: a node whose launcher was killed must
 /// still be able to write its log while it stops.
-pub(crate) fn spawn_node(node: &Path, conf: &Path, log: File) -> io::Result<Child> {
+///
+/// With `rebuild_index` the node has [`REBUILD_INDEX`] in its environment, which the shim is told by a word of its own.
+pub(crate) fn spawn_node(
+    node: &Path,
+    conf: &Path,
+    log: File,
+    rebuild_index: bool,
+) -> io::Result<Child> {
     let errors = log.try_clone()?;
     command(OsStr::new(OWN_EXECUTABLE))
         .arg0(SHIM_ARG0)
         .arg(std::process::id().to_string())
+        .args(rebuild_index.then_some(REBUILD_WORD))
         .arg(node)
         .arg("--conf")
         .arg(conf)
@@ -299,6 +315,8 @@ pub(crate) fn is_shim_invocation(argv: &[Vec<u8>]) -> bool {
 struct ShimCall<'a> {
     /// The launcher's process id.
     parent: i32,
+    /// Whether [`REBUILD_WORD`] is there.
+    rebuild_index: bool,
     /// The program to become, by its absolute path.
     program: &'a [u8],
     /// The program's arguments.
@@ -307,7 +325,12 @@ struct ShimCall<'a> {
 
 /// The arguments of the shim, as only [`spawn_node`] writes them: `None` for anything else.
 fn shim_arguments(argv: &[Vec<u8>]) -> Option<ShimCall<'_>> {
-    let [_, given, program, arguments @ ..] = argv else {
+    let [_, given, rest @ ..] = argv else {
+        return None;
+    };
+    let word = rest.first().map(Vec::as_slice);
+    let rebuild_index = word == Some(REBUILD_WORD.as_bytes());
+    let [program, arguments @ ..] = rest.get(usize::from(rebuild_index)..)? else {
         return None;
     };
     let parent: i32 = std::str::from_utf8(given).ok()?.parse().ok()?;
@@ -315,6 +338,7 @@ fn shim_arguments(argv: &[Vec<u8>]) -> Option<ShimCall<'_>> {
     let plain = parent > 0 && parent.to_string().as_bytes() == given.as_slice();
     (plain && program.first() == Some(&b'/')).then_some(ShimCall {
         parent,
+        rebuild_index,
         program,
         arguments,
     })
@@ -332,6 +356,7 @@ fn executable_of(process: &str) -> io::Result<(u64, u64)> {
 fn shim(argv: &[Vec<u8>], environment: &[(&str, &str)]) -> String {
     let Some(ShimCall {
         parent,
+        rebuild_index,
         program,
         arguments,
     }) = shim_arguments(argv)
@@ -354,6 +379,7 @@ fn shim(argv: &[Vec<u8>], environment: &[(&str, &str)]) -> String {
     let arguments = arguments.iter().map(|arg| OsStr::from_bytes(arg));
     let error = command(OsStr::from_bytes(program))
         .envs(environment.iter().copied())
+        .envs(rebuild_index.then_some(REBUILD_INDEX))
         .args(arguments)
         .exec();
     format!(
@@ -438,23 +464,24 @@ mod tests {
     fn the_shims_arguments_are_read_strictly() {
         let parsed = |args: &[&str]| {
             let argv = argv(args);
-            shim_arguments(&argv)
-                .map(|call| (call.parent, call.program.to_vec(), call.arguments.to_vec()))
+            shim_arguments(&argv).map(|call| {
+                let program = call.program.to_vec();
+                let arguments = call.arguments.to_vec();
+                (call.parent, call.rebuild_index, program, arguments)
+            })
         };
-        assert_eq!(
-            parsed(&[
-                SHIM_ARG0,
-                "4242",
-                "/opt/rbitcoin-node",
-                "--conf",
-                "/d/rbw-node.conf"
-            ]),
-            Some((
-                4242,
-                b"/opt/rbitcoin-node".to_vec(),
-                argv(&["--conf", "/d/rbw-node.conf"])
-            ))
-        );
+        let rest = ["/opt/rbitcoin-node", "--conf", "/d/rbw-node.conf"];
+        for (word, rebuild_index) in [(&[][..], false), (&[REBUILD_WORD], true)] {
+            assert_eq!(
+                parsed(&[&[SHIM_ARG0, "4242"], word, &rest].concat()),
+                Some((
+                    4242,
+                    rebuild_index,
+                    b"/opt/rbitcoin-node".to_vec(),
+                    argv(&["--conf", "/d/rbw-node.conf"])
+                ))
+            );
+        }
         for bad in [
             &[SHIM_ARG0][..],
             &[SHIM_ARG0, "4242"],
@@ -467,6 +494,9 @@ mod tests {
             // PATH is never searched: the program is an absolute path.
             &[SHIM_ARG0, "4242", "rbitcoin-node"],
             &[SHIM_ARG0, "4242", ""],
+            &[SHIM_ARG0, "4242", REBUILD_WORD],
+            &[SHIM_ARG0, "4242", REBUILD_WORD, REBUILD_WORD, "/bin/true"],
+            &[SHIM_ARG0, REBUILD_WORD, "4242", "/bin/true"],
         ] {
             assert_eq!(parsed(bad), None, "{bad:?}");
         }

@@ -8,6 +8,7 @@
 
 use rbw_args::{ArgsManager, OptionsCategory, RegisterError};
 
+use crate::node_options;
 use crate::options_gen::{INPUTS, OPTIONS};
 
 /// Who gives an option its meaning (`spec/07-launcher.md` section 3, column "Owner").
@@ -183,9 +184,14 @@ pub fn find_option(name: &str) -> Option<&'static OptionRow> {
 
 /// Whether `name`, an option name without its dash as a settings key has it, is a `SENSITIVE` option.
 pub fn is_sensitive_name(name: &[u8]) -> bool {
-    OPTIONS
+    let of_core = OPTIONS
         .iter()
-        .any(|row| row.is_sensitive() && row.name.as_bytes().get(1..) == Some(name))
+        .any(|row| row.is_sensitive() && row.name.as_bytes().get(1..) == Some(name));
+    let is_this = |one: &rbw_node_keys::NodeKey| one.setting().as_bytes() == name;
+    of_core
+        || rbw_node_keys::KEYS
+            .iter()
+            .any(|one| one.is_private() && is_this(one))
 }
 
 /// Registers the whole table, as `SetupServerArgs` does for `bitcoind` (`core:src/init.cpp:477`; LA-040).
@@ -229,7 +235,8 @@ pub const LAUNCHER_OPTIONS: [&str; 11] = [
     "-rbwcontrolfd",
 ];
 
-/// Registers [`LAUNCHER_OPTIONS`], after [`register_options`].
+/// Registers [`LAUNCHER_OPTIONS`] and the options `-rbwnode-<key>`, after [`register_options`].
 pub fn register_launcher_options(args: &mut ArgsManager) -> Result<(), RegisterError> {
-    args.add_hidden_args(&LAUNCHER_OPTIONS)
+    args.add_hidden_args(&LAUNCHER_OPTIONS)?;
+    node_options::register(args)
 }

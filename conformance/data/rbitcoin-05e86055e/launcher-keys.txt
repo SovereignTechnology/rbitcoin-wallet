@@ -3,7 +3,8 @@
 # be in conf-keys.txt (checked by conformance/tools/gen_node_keys.py --check); the launcher's tests prove that
 # every key it can emit has a line here. Types: bool (0 or 1), int (a decimal i64), text, secret (text that
 # is never shown), path (absolute), socketaddr (ip:port the node listens on; test-bound before the node
-# starts, LA-072), endpoint (ip:port the node connects to), listen (0, ip:port or ip:port=onion, with a port of 0
+# starts, LA-072), socketaddrorpath (that or the absolute path of a unix socket), endpoint (ip:port the
+# node connects to), listen (0, ip:port or ip:port=onion, with a port of 0
 # in 127.0.0.1:0 alone), permissionbind ([permissions@]ip:port), network (the node's five network names).
 # `alert_notify` and `startup_notify` must never be listed (LA-071).
 datadir                     path        always: <net datadir>/rbitcoin (LA-065)
@@ -61,3 +62,39 @@ test                        text        -test=bip94
 test_activation_height      text        -testactivationheight, one line per value, on regtest
 tor_control                 endpoint    -torcontrol, or else 127.0.0.1:9051, with an explicit -listenonion=1
 ua_comment                  text        -uacomment, one line per value
+# The settings that only the node has: -rbwnode-<key> (crates/rbw-node-keys).
+always_relay                bool        -rbwnode-always_relay
+api_log                     path        -rbwnode-api_log
+block_reserved_sigops       int         -rbwnode-block_reserved_sigops
+datadir_hdd                 bool        -rbwnode-datadir_hdd
+electrum_i2p                bool        -rbwnode-electrum_i2p
+electrum_idle_timeout       int         -rbwnode-electrum_idle_timeout
+electrum_listen             socketaddr  -rbwnode-electrum_listen
+electrum_max_sp_subs        int         -rbwnode-electrum_max_sp_subs
+electrum_max_subs           int         -rbwnode-electrum_max_subs
+electrum_onion              bool        -rbwnode-electrum_onion
+esplora_block_template      bool        -rbwnode-esplora_block_template
+esplora_i2p                 bool        -rbwnode-esplora_i2p
+esplora_listen              socketaddrorpath -rbwnode-esplora_listen
+esplora_max_inflight        int         -rbwnode-esplora_max_inflight
+esplora_min_drain_rate      int         -rbwnode-esplora_min_drain_rate
+esplora_onion               bool        -rbwnode-esplora_onion
+heavy_sh_creates            int         -rbwnode-heavy_sh_creates
+inhibit_suspend             bool        -rbwnode-inhibit_suspend
+log_level                   text        -rbwnode-log_level
+max_sh_creates              int         -rbwnode-max_sh_creates
+prefill_compact             bool        -rbwnode-prefill_compact
+prune_seqsigwit_ram_threshold_bytes  int         -rbwnode-prune_seqsigwit_ram_threshold_bytes
+sh_index                    bool        -rbwnode-sh_index
+sp_tweaks                   bool        -rbwnode-sp_tweaks
+sp_tweaks_dust              int         -rbwnode-sp_tweaks_dust
+store_read_budget           int         -rbwnode-store_read_budget
+sv2_tp_authority_sec_file   path        -rbwnode-sv2_tp_authority_sec_file
+sv2_tp_cert_validity        int         -rbwnode-sv2_tp_cert_validity
+sv2_tp_fee_delta            int         -rbwnode-sv2_tp_fee_delta
+sv2_tp_idle_timeout         int         -rbwnode-sv2_tp_idle_timeout
+sv2_tp_listen               socketaddr  -rbwnode-sv2_tp_listen
+sv2_tp_netgroup_sessions    int         -rbwnode-sv2_tp_netgroup_sessions
+sv2_tp_stale_grace          int         -rbwnode-sv2_tp_stale_grace
+sv2_tp_template_interval    int         -rbwnode-sv2_tp_template_interval
+trusted                     bool        -rbwnode-trusted

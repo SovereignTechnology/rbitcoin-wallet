@@ -15,6 +15,7 @@ import ipaddress
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import socket
@@ -27,10 +28,13 @@ from test_framework.messages import CBlock, from_hex, msg_getcfilters
 from test_framework.p2p import P2PInterface
 from test_framework.util import p2p_port
 
-from scale import LEAF_FEE, Direct, Pool, spend
+from scale import LEAF_FEE, Direct, Pool, UnixConnection, spend
 from wallet_files import WalletFilesTest
 
 PATIENCE = 120
+# The table that the launcher and the interface share, and the names it has for some numbers.
+OWN_SETTINGS = Path(__file__).resolve().parents[2] / "crates" / "rbw-node-keys" / "src" / "lib.rs"
+SIZES = {"DAY": 86400, "U32": 2**32 - 1, "ANY": 2**63 - 1, "PERMITS": (2**64 - 1) >> 3}
 # Core's names of what a peer may be permitted (core:src/net_permissions.cpp).
 PERMISSIONS = ["bloomfilter", "bloom", "noban", "forcerelay", "relay", "mempool", "download", "addr", "all", "in",
                "out", "noban,relay", "nosuchname", ""]
@@ -135,6 +139,23 @@ WANTED = {
     "node-txospender-confirmed": {
         "in the pool": ["spendingtxid", "txid", "vout"], "confirmed": ["txid", "vout"],
         "confirmed, mempool_only false": ["txid", "vout"]},
+    # What `-rbwnode-<key>` may be is what the node takes, to the number (LA-058, GU-403).
+    "node-conf-keys": {
+        "settings": 35,
+        **{size: {"serves": True, "Electrum": True, "Esplora": True, "a log of JSON": True,
+                  "the file where the socket is": "deleted", "stopped": 0, "errors": []} for size in ("least", "most")},
+        "taken beyond its limit": [], "a word it does not know": {"serves": False, "status": 2},
+        "a key it does not know": {"serves": False, "status": 2}},
+    # LA-058: the index of addresses after a stop in the middle of a write, and that of silent payments with -prune.
+    "node-torn-index": {
+        "marked": {"serves": False, "status": 1, "told of the way out": True},
+        "without the index": {"serves": True, "status": 0},
+        "told to": {"serves": True, "the mark goes": True, "status": 0},
+        "after that": {"serves": True, "status": 0}},
+    "node-pruned-index": {
+        "neither": {"serves": True, "status": 0}, "both at once": {"serves": False, "status": 1},
+        "pruned": {"serves": True, "status": 0}, "the index after that": {"serves": False, "status": 1},
+        "both from the first": {"serves": True, "status": 0}, "both again": {"serves": True, "status": 0}},
     "node-peerblockfilters": {
         "without the index": {"NODE_COMPACT_FILTERS": False, "filters": 0, "still connected": True},
         "with it": {"NODE_COMPACT_FILTERS": True, "filters": 3, "still connected": True}},
@@ -150,7 +171,7 @@ def free_port(family=socket.AF_INET, host="127.0.0.1"):
 class Alone:
     """The node by itself, with this configuration."""
 
-    def __init__(self, binary, folder, lines, network="regtest"):
+    def __init__(self, binary, folder, lines, network="regtest", environment=None):
         folder.mkdir(parents=True, exist_ok=True)
         self.folder, self.log = folder, folder.parent / f"{folder.name}.log"
         self.conf = folder.parent / f"{folder.name}.conf"
@@ -160,7 +181,8 @@ class Alone:
         self.before = self.mark()
         self.from_here = self.log.stat().st_size if self.log.exists() else 0
         with open(self.log, "ab") as log:
-            self.process = subprocess.Popen([str(binary), "--conf", str(self.conf)], env={"PATH": "/usr/bin:/bin"},
+            self.process = subprocess.Popen([str(binary), "--conf", str(self.conf)],
+                                            env={"PATH": "/usr/bin:/bin", **(environment or {})},
                                             stdin=subprocess.DEVNULL, stdout=log, stderr=log)
         self.rpc = Direct(folder / "rpc.sock")
 
@@ -251,8 +273,9 @@ class NodeTest(WalletFilesTest):
         super().set_test_params()
         self.started = []
 
-    def alone(self, name, *lines, network="regtest"):
-        self.started.append(Alone(self.binary, Path(self.options.tmpdir) / "alone" / name, lines, network))
+    def alone(self, name, *lines, network="regtest", environment=None):
+        folder = Path(self.options.tmpdir) / "alone" / name
+        self.started.append(Alone(self.binary, folder, lines, network, environment))
         return self.started[-1]
 
     def clear(self):
@@ -658,6 +681,119 @@ class NodeTest(WalletFilesTest):
             ours.disconnect_p2ps()
         return out
 
+    def own_numbers(self):
+        """The settings that only the node has, by the table that the launcher and the interface share: how many there
+        are, those that are on or off, and the least and the most of those that are numbers."""
+        table = OWN_SETTINGS.read_text(encoding="utf-8").split("pub const KEYS")[1].split("\n};")[0]
+        rows = dict(re.findall(r'^    "(\w+)" \w+ (?:shown|advanced) (.+);$', table, re.M))
+        limits = {}
+        for key, kind in rows.items():
+            found = re.match(r"number\((\w+), (\w+), \w+\)|Kind::Number \{ least: (\w+), most: (\w+),", kind)
+            if found:
+                pair = [part for part in found.groups() if part]
+                limits[key] = [SIZES.get(part) or int(part.replace("_", "")) for part in pair]
+        switches = [key for key, kind in rows.items() if kind == "OFF" or kind.startswith("Kind::Switch")]
+        return len(rows), switches, limits
+
+    def conf_keys(self):
+        """Every setting that only the node has, at its least and at its most, and each number beyond them."""
+        count, switches, limits = self.own_numbers()
+        out = {"settings": count}
+        core = self.nodes[1]
+        if not core.getblockcount():
+            self.generatetoaddress(core, 5, ADDRESS_BCRT1_P2WSH_OP_TRUE, sync_fun=self.no_op)
+        beside = Path(self.options.tmpdir) / "alone"
+        beside.mkdir()
+        key, place, log = beside / "key", beside / "esplora", beside / "logs" / "calls"
+        key.write_text(secrets.token_hex(32) + "\n")
+        for which, size in enumerate(("least", "most")):
+            place.unlink(missing_ok=True)
+            place.write_text("a file of the user's")
+            log.unlink(missing_ok=True)
+            port = free_port()
+            # Tor and an I2P router are not there.
+            values = {name: int(not name.endswith(("_onion", "_i2p"))) for name in switches}
+            values |= {name: pair[which] for name, pair in limits.items()}
+            values |= {"electrum_listen": f"127.0.0.1:{port}", "esplora_listen": place,
+                       "sv2_tp_listen": f"127.0.0.1:{free_port()}", "sv2_tp_authority_sec_file": key,
+                       "log_level": ("info", "debug")[which], "api_log": log}
+            assert len(values) == count, sorted(values)
+            node = self.alone(size, "rpc=1", "listen=0", f"connect=127.0.0.1:{p2p_port(1)}",
+                              *(f"{name}={value}" for name, value in values.items()))
+
+            def electrum():
+                try:
+                    with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
+                        client.sendall(b'{"id":1,"method":"server.version","params":["a test","1.4"]}\n')
+                        return json.loads(client.makefile().readline())["result"][1] == "1.4"
+                except (OSError, ValueError, KeyError):
+                    return False
+
+            def esplora():
+                try:
+                    connection = UnixConnection(place)
+                    connection.request("GET", "/blocks/tip/height")
+                    reply = connection.getresponse()
+                    return (reply.status, int(reply.read())) == (200, core.getblockcount())
+                except (OSError, ValueError, http.client.HTTPException):
+                    return False
+
+            out[size] = {"serves": node.serves(), "Electrum": bool(node.until(electrum)),
+                         "Esplora": bool(node.until(esplora))}
+            out[size] |= {"a log of JSON": log.is_file() and all(map(json.loads, log.read_text().splitlines())),
+                          "the file where the socket is": "there" if place.is_file() else "deleted",
+                          "stopped": node.stop(), "errors": node.errors()}
+
+        def start(name, *lines):
+            node = self.alone(name, "rpc=1", "listen=0", *lines)
+            return {"serves": node.serves(), "status": node.stop()}
+
+        beyond = [(name, least - 1) for name, (least, _) in limits.items() if least]
+        beyond += [(name, most + 1) for name, (_, most) in limits.items() if most != SIZES["ANY"]]
+        out["taken beyond its limit"] = [name for name, value in beyond if start("beyond", f"{name}={value}")["serves"]]
+        out["a word it does not know"] = start("beyond", "log_level=loud")
+        out["a key it does not know"] = start("beyond", "electrum_nosuchkey=1")
+        return out
+
+    def torn_index(self):
+        """`sh_index` after the node was stopped while it wrote that index, which a file in its store says."""
+        def start(environment=None, index=1, more=None):
+            node = self.alone("torn", "rpc=1", "listen=0", f"sh_index={index}", f"connect=127.0.0.1:{p2p_port(1)}",
+                              environment=environment)
+            seen = {"serves": node.serves()} | (more(node) if more else {})
+            return node, seen | {"status": node.stop()}
+
+        node, _ = start()
+        mark = node.folder / "store" / "scripthash.dirty"
+        mark.write_bytes(b"\1")
+        out = {}
+        node, out["marked"] = start()
+        out["marked"]["told of the way out"] = "RBITCOIN_SH_FORCE_REBUILD=1" in "".join(node.errors())
+        _, out["without the index"] = start(index=0)
+        mark.write_bytes(b"\1")
+        _, out["told to"] = start({"RBITCOIN_SH_FORCE_REBUILD": "1"}, more=lambda node: {
+            "the mark goes": bool(node.until(lambda: not mark.exists()))})
+        _, out["after that"] = start()
+        return out
+
+    def pruned_index(self):
+        """`sp_tweaks` and `prune_seqsigwit` on a chain that is longer than what a pruned node keeps."""
+        core = self.nodes[1]
+        self.generatetoaddress(core, max(0, 600 - core.getblockcount()), ADDRESS_BCRT1_P2WSH_OP_TRUE,
+                               sync_fun=self.no_op)
+
+        def start(name, index, prune):
+            node = self.alone(name, "rpc=1", "listen=0", f"connect=127.0.0.1:{p2p_port(1)}", f"sp_tweaks={index}",
+                              f"prune_seqsigwit={prune}")
+            serves = node.serves()
+            if serves:
+                node.until(lambda: node.height() == core.getblockcount())
+            return {"serves": serves, "status": node.stop()}
+
+        return {"neither": start("late", 0, 0), "both at once": start("late", 1, 1), "pruned": start("late", 0, 1),
+                "the index after that": start("late", 1, 1), "both from the first": start("both", 1, 1),
+                "both again": start("both", 1, 1)}
+
     # -- the run ---------------------------------------------------------------------------------------------------
 
     def run_test(self):
@@ -684,6 +820,9 @@ class NodeTest(WalletFilesTest):
         self.question("node-stop-during-catchup", self.catch_up)
         self.question("node-txospender-confirmed", self.confirmed_spend)
         self.question("node-peerblockfilters", self.peer_filters)
+        self.question("node-conf-keys", self.conf_keys)
+        self.question("node-torn-index", self.torn_index)
+        self.question("node-pruned-index", self.pruned_index)
         assert not self.failures, f"checks that found a difference: {self.failures}"
 
 

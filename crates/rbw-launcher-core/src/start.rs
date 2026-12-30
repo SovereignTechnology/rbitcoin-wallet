@@ -70,6 +70,7 @@ use crate::log::{
 };
 use crate::managed::NODE_LOG_NAME;
 use crate::node_conf::{NODE_CONF_NAME, NODE_DATADIR_NAME};
+use crate::node_options;
 use crate::notify::run_all;
 use crate::open_files::{OpenFiles, check_open_files, raise_open_file_limit};
 use crate::options::{register_launcher_options, register_options};
@@ -1102,6 +1103,12 @@ impl<H: Hooks> Launcher<'_, H> {
         let defaults: Vec<&str> = defaults_not_applied(&self.args, chain).collect();
         for line in defaults {
             self.log(Level::Info, here!(), line.as_bytes());
+        }
+
+        // OURS (LA-061): the node's own settings.
+        let net = self.check(here!(), self.args.get_data_dir_net())?;
+        if let Err(text) = node_options::lines(&self.args, &net) {
+            return self.init_error(here!(), &text);
         }
 
         // core:src/init/common.cpp:111-117, read here so that no option error comes after the pid file.

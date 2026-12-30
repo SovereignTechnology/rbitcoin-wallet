@@ -67,6 +67,7 @@ use crate::node_conf::{
     write_private,
 };
 use crate::node_keys::{NodeKeyTable, parse_version_line};
+use crate::node_options;
 use crate::services::{proxies_that_refuse, settle_tor};
 use crate::signals::Signals;
 use crate::start::{Children, StartContext};
@@ -129,6 +130,8 @@ pub struct ManagedNode {
     log_start: u64,
     /// The directories whose disks must not become full while the node runs (LA-056).
     disks: Vec<PathBuf>,
+    /// Whether the node has to make its index of addresses anew in this run (LA-058).
+    rebuild_index: bool,
     /// Whether the node answered `/healthz` when it was last asked, and when that was.
     alive: bool,
     asked: Option<Instant>,
@@ -318,17 +321,18 @@ fn node_rpc_port(args: &ArgsManager) -> Result<Option<u16>, Vec<u8>> {
 
 /// Adds to the conf file's content the lines this build's hooks ask for
 /// ([`Hooks::node_conf_extra`](crate::Hooks::node_conf_extra)): none in the product. A key must be one
-/// the node's release knows and the launcher never writes itself, and neither of the node's notify
-/// keys (LA-071); a value is printable ASCII without white space, so that the node reads back what was
-/// meant (LA-061). The error is the text of the init error.
+/// the node's release knows, and the launcher writes it never or only for the user's own `-rbwnode-` option (LA-058),
+/// whose value then stands alone; and neither of the node's notify keys (LA-071); a value is printable ASCII without
+/// white space, so that the node reads back what was meant (LA-061). The error is the text of the init error.
 fn add_hook_lines(
     table: &NodeKeyTable,
+    lines: &[ConfLine],
     mut content: Vec<u8>,
     extra: &[(&str, &str)],
 ) -> Result<Vec<u8>, Vec<u8>> {
     for (key, value) in extra {
         let known = table.keys().iter().any(|known| known == key)
-            && table.written_type(key).is_none()
+            && (table.written_type(key).is_none() || rbw_node_keys::find(key).is_some())
             && !matches!(*key, "alert_notify" | "startup_notify");
         let plain = !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_graphic());
         if !known || !plain {
@@ -337,6 +341,9 @@ fn add_hook_lines(
                 table.version()
             );
             return Err(text.into_bytes());
+        }
+        if lines.iter().any(|line| line.key == *key) {
+            continue;
         }
         content.extend_from_slice(format!("{key}={value}\n").as_bytes());
     }
@@ -450,9 +457,13 @@ fn look_at_files(
 ///   takes more there than it says, which is a warning.
 /// * Core does not mind when its own bind on `[::]`, the one no `-bind` asked for, fails
 ///   (`core:src/net.cpp:3556-3561`). That line, which `-listen` wrote, is dropped when it cannot be bound.
+///
+/// A listener that a window has asked for (`window` has its key) fails no start either: its line is dropped, and what
+/// there is to say has the level of an error, which the caller shows to the user.
 fn rehearse_binds(
     table: &NodeKeyTable,
     lines: &mut Vec<ConfLine>,
+    window: &[&'static str],
     client_name: &str,
 ) -> Result<Vec<(Level, String)>, Vec<u8>> {
     let is_plain = |line: usize| {
@@ -470,13 +481,35 @@ fn rehearse_binds(
         let Some(address) = listener_of(table, line) else {
             continue;
         };
-        // One listener of the node: a `-whitebind` on an address that `-bind` names too.
-        if held.iter().any(|other: &Held| other.address == address) {
-            continue;
+        let same = held.iter().find(|other: &&Held| other.address == address);
+        if let Some(other) = same.and_then(|other| lines.get(other.line)) {
+            // One listener of the node: a `-whitebind` on an address that `-bind` names too.
+            let is_for_peers = |key: &str| matches!(key, "listen" | "net_permission_bind");
+            if is_for_peers(line.key) && is_for_peers(other.key) {
+                continue;
+            }
+            if !window.contains(&line.key) {
+                let text = format!(
+                    "Cannot listen on {address} twice, for {} and for {}. Give one of the two a port of its own.",
+                    other.source, line.source
+                );
+                return Err(text.into_bytes());
+            }
         }
         let Err(error) = hold(&mut held, address, index) else {
             continue;
         };
+        if window.contains(&line.key) {
+            let why = bind_error(address, &error, client_name);
+            let text = format!(
+                "{} is left out of this run: {}",
+                line.source,
+                String::from_utf8_lossy(&why)
+            );
+            notes.push((Level::Error, text));
+            dropped.push(index);
+            continue;
+        }
         let failed = |address: SocketAddr| {
             move |error: std::io::Error| bind_error(address, &error, client_name)
         };
@@ -810,19 +843,37 @@ impl ManagedNode {
             metrics: context.has_gui(),
         };
         let mut lines = conf_lines(&endpoints, context.chain, context.findings);
+        // The node's own settings come last, and of those the ones that can be left out: they give way to the others.
+        let window = node_options::from_the_window(context.args);
+        let mut own = node_options::lines(context.args, net)?;
+        own.sort_by_key(|line| window.contains(&line.key));
+        lines.extend(own);
         // Every value is checked before any of them is used as an address.
         render(table, &lines)?;
         self.disks = look_at_files(context, &lines, net, datadir)?;
-        for (level, note) in rehearse_binds(table, &mut lines, context.client_name)? {
-            context.log(level, note.as_bytes());
+        let conf = net.join(NODE_CONF_NAME);
+        let mut left_out = node_options::settle(&mut lines, &window, datadir, &conf)?;
+        for (level, note) in rehearse_binds(table, &mut lines, &window, context.client_name)? {
+            match level {
+                Level::Error => left_out.push(note),
+                level => context.log(level, note.as_bytes()),
+            }
+        }
+        // What had no fault of its own can have lost the listener that it was for.
+        left_out.extend(node_options::settle(&mut lines, &window, datadir, &conf)?);
+        self.rebuild_index = node_options::is_index_torn(&lines, datadir);
+        if self.rebuild_index {
+            left_out.push("rbitcoin-node was stopped while it wrote its index of addresses (-rbwnode-sh_index), so it makes that index anew in this run, which can take hours. Until then no address can be looked up through Electrum or Esplora.".to_owned());
+        }
+        for warning in left_out {
+            context.init_warning(warning.as_bytes());
         }
         let without_tor = settle_tor(&mut lines);
         for warning in without_tor.into_iter().chain(proxies_that_refuse(&lines)) {
             context.init_warning(warning.as_bytes());
         }
         let content = render(table, &lines)?;
-        let content = add_hook_lines(table, content, context.hooks.node_conf_extra())?;
-        let conf = net.join(NODE_CONF_NAME);
+        let content = add_hook_lines(table, &lines, content, context.hooks.node_conf_extra())?;
         write_private(&conf, &content).map_err(|error| {
             let reason = sys_error_string(&error);
             cat(&[b"Unable to write ", bytes(&conf), b": ", reason.as_bytes()])
@@ -979,14 +1030,16 @@ impl ManagedNode {
             // Asked to stop while the node's version was read: it is not started at all.
             return Ok(Self::interrupted(context));
         }
-        let child = exec::spawn_node(&node, &conf, log).map_err(|error| {
+        let child = exec::spawn_node(&node, &conf, log, self.rebuild_index).map_err(|error| {
             let reason = sys_error_string(&error);
             format!("Unable to start rbitcoin-node: {reason}").into_bytes()
         })?;
+        let mut environment = context.hooks.node_environment().to_vec();
+        environment.extend(self.rebuild_index.then_some(exec::REBUILD_INDEX));
         let started = format!(
             "Started rbitcoin-node (pid {}, environment: {}).",
             child.id(),
-            crate::exec::child_environment_names(context.hooks.node_environment())
+            exec::child_environment_names(&environment)
         );
         self.child = Some(child);
         context.log(Level::Info, &cat(&[started.as_bytes(), &self.log_note()]));
@@ -1360,12 +1413,19 @@ mod tests {
 
     /// What the rehearsal says of `lines`: a warning with its word, a note without.
     fn rehearse(lines: &mut Vec<ConfLine>) -> Result<Vec<String>, String> {
+        rehearse_with(lines, &[])
+    }
+
+    fn rehearse_with(
+        lines: &mut Vec<ConfLine>,
+        window: &[&'static str],
+    ) -> Result<Vec<String>, String> {
         let table = NodeKeyTable::for_version("0.10.5").unwrap();
         let show = |(level, text): (Level, String)| match level {
             Level::Warning => format!("warning: {text}"),
             _ => text,
         };
-        rehearse_binds(&table, lines, "rbitcoin-wallet")
+        rehearse_binds(&table, lines, window, "rbitcoin-wallet")
             .map(|notes| notes.into_iter().map(show).collect())
             .map_err(|error| String::from_utf8(error).unwrap())
     }
@@ -1385,6 +1445,56 @@ mod tests {
     fn any6_takes_ipv4() -> Option<bool> {
         let socket = TcpListener::bind("[::]:0").ok()?;
         Some(!sockopt::ipv6_v6only(&socket).unwrap())
+    }
+
+    /// The node's own servers. One that the window has set fails no start.
+    #[test]
+    fn a_server_gets_a_port_of_its_own_or_is_left_out() {
+        let (electrum, esplora) = ("-rbwnode-electrum_listen", "-rbwnode-esplora_listen");
+        let place = format!("127.0.0.1:{}", free_port());
+        let other = format!("127.0.0.1:{}", free_port());
+        let server = |place: &str| line("electrum_listen", place, electrum);
+        let peers = line("listen", &place, "-bind");
+        let second = line("esplora_listen", &other, esplora);
+
+        let mut lines = vec![peers.clone(), server(&other)];
+        assert_eq!(rehearse(&mut lines), Ok(Vec::new()));
+        assert_eq!(lines.len(), 2);
+
+        let clash = |first: &str, second: &str, place: &str| {
+            Err(format!(
+                "Cannot listen on {place} twice, for {first} and for {second}. Give one of the two a port of its own."
+            ))
+        };
+        let mut lines = vec![peers.clone(), server(&place)];
+        assert_eq!(rehearse(&mut lines), clash("-bind", electrum, &place));
+        let mut lines = vec![server(&other), second.clone()];
+        assert_eq!(rehearse(&mut lines), clash(electrum, esplora, &other));
+
+        let left_out = |option: &str, place: &str| {
+            Ok(vec![format!(
+                "{option} is left out of this run: Unable to bind to {place} on this computer. rbitcoin-wallet is probably already running."
+            )])
+        };
+        let mut lines = vec![peers.clone(), server(&place), second.clone()];
+        assert_eq!(
+            rehearse_with(&mut lines, &["electrum_listen", "esplora_listen"]),
+            left_out(electrum, &place)
+        );
+        assert_eq!(lines, [peers.clone(), second.clone()]);
+        // A port that another program has.
+        let held = TcpListener::bind(&other).unwrap();
+        let mut lines = vec![peers.clone(), second];
+        assert_eq!(
+            rehearse_with(&mut lines, &["esplora_listen"]),
+            left_out(esplora, &other)
+        );
+        assert_eq!(lines, std::slice::from_ref(&peers));
+        drop(held);
+        // A path is no port.
+        let mut lines = vec![peers, line("esplora_listen", "/run/e.sock", esplora)];
+        assert_eq!(rehearse(&mut lines), Ok(Vec::new()));
+        assert_eq!(lines.len(), 2);
     }
 
     #[test]
@@ -1600,17 +1710,23 @@ mod tests {
         texts.iter().map(|text| (*text).to_owned()).collect()
     }
 
-    /// `Hooks::node_conf_extra`: only a key of the node that the launcher does not write itself, never
-    /// a notify key (LA-071), and a value the node reads back as it is.
+    /// `Hooks::node_conf_extra`: only a key of the node that no Core option gives, never a notify key (LA-071), and a
+    /// value the node reads back as it is.
     #[test]
     fn a_builds_own_conf_lines_are_checked_before_they_are_written() {
         let table = NodeKeyTable::for_version("0.10.5").unwrap();
-        let add = |extra: &[(&str, &str)]| {
-            add_hook_lines(&table, b"rpc=1\n".to_vec(), extra)
+        let own = [line("log_level", "info", "-rbwnode-log_level")];
+        let add_to = |lines: &[ConfLine], extra: &[(&str, &str)]| {
+            add_hook_lines(&table, lines, b"rpc=1\n".to_vec(), extra)
                 .map(|content| String::from_utf8(content).unwrap())
                 .map_err(|error| String::from_utf8(error).unwrap())
         };
+        let add = |extra: &[(&str, &str)]| add_to(&[], extra);
         assert_eq!(add(&[]), Ok("rpc=1\n".to_owned()));
+        // The user's own option for it wins.
+        let trace = [("log_level", "trace")];
+        assert_eq!(add(&trace), Ok("rpc=1\nlog_level=trace\n".to_owned()));
+        assert_eq!(add_to(&own, &trace), Ok("rpc=1\n".to_owned()));
         assert_eq!(
             add(&[("rpc_client_version", "320100")]),
             Ok("rpc=1\nrpc_client_version=320100\n".to_owned())

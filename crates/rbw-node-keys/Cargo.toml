@@ -1,0 +1,13 @@
+[package]
+name = "rbw-node-keys"
+description = "The settings that rbitcoin-node has and Bitcoin Core does not"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

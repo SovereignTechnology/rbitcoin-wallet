@@ -33,6 +33,7 @@ use rbw_coreutil::{
 use crate::disk_space::MAIN_CHAIN;
 use crate::disposition::{NodeConf, StartCall, Verdict};
 use crate::node_conf::NODE_DATADIR_NAME;
+use crate::node_options;
 use crate::options::OptionRow;
 use crate::order::{CoreStep, check_ports_of};
 
@@ -954,7 +955,7 @@ fn from_i2p(args: &ArgsManager) -> Result<FromI2p, ArgsError> {
 }
 
 /// Whether an address is one of this machine's, as a socket finds out: no other can be bound.
-fn is_this_machine(ip: IpAddr) -> bool {
+pub(crate) fn is_this_machine(ip: IpAddr) -> bool {
     ip.is_loopback() || UdpSocket::bind((ip, 0)).is_ok()
 }
 
@@ -1994,7 +1995,13 @@ fn torcontrol(ctx: &Ctx<'_>) -> Out {
     let given = args
         .get_arg("-torcontrol")?
         .filter(|_| !args.is_arg_negated("-torcontrol"));
-    if !onion_service(args)? {
+    // The node's own servers for wallets can be onion services as well.
+    let servers = ["electrum_onion", "esplora_onion"];
+    let mut asked_for = onion_service(args)?;
+    for key in servers {
+        asked_for = asked_for || node_options::is_on(args, key)?;
+    }
+    if !asked_for {
         // Core's default -listenonion=1 is not applied here (decision D12).
         let text = "it is used for the onion service, which this node makes with -listenonion=1";
         let unused = given.filter(|_| !args.is_arg_set("-listenonion"));

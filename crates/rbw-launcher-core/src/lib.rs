@@ -59,6 +59,7 @@ mod mappings;
 mod netaddr;
 mod node_conf;
 mod node_keys;
+mod node_options;
 mod notify;
 mod open_files;
 mod options;

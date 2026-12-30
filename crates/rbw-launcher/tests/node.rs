@@ -1621,6 +1621,146 @@ fn the_nodes_tcp_rpc_port_is_test_bound_before_the_node_starts() {
     }
 }
 
+// ----------------------------------------------------------------- the node's own settings (LA-061, LA-184)
+
+#[test]
+fn the_nodes_own_settings_are_options_that_follow_cores_precedence() {
+    let sandbox = Sandbox::new("own");
+    let (electrum, esplora) = (free_port(), free_port());
+    let conf = format!(
+        "rbwnode-sh_index=1\nrbwnode-electrum_max_subs=7\nrbwnode-electrum_listen=127.0.0.1:1\n[regtest]\nrbwnode-esplora_listen=127.0.0.1:{esplora}\n"
+    );
+    fs::write(sandbox.data().join("bitcoin.conf"), conf).unwrap();
+    fs::create_dir_all(sandbox.net()).unwrap();
+    fs::write(
+        sandbox.net().join("settings.json"),
+        r#"{"rbwnode-electrum_max_subs":"8","rbwnode-sp_tweaks":true,"rbwnode-esplora_onion":true}"#,
+    )
+    .unwrap();
+    let mut launcher = sandbox.start(&[
+        &format!("-rbwnode-electrum_listen=127.0.0.1:{electrum}"),
+        "-rbwnode-electrum_i2p",
+        "-rbwnode-api_log=calls.log",
+        "-norbwnode-prefill_compact",
+        "-rbwnode-sv2_tp_authority_sec_file=CANARY-key",
+    ]);
+    launcher.wait_up();
+    let calls = sandbox.net().join("calls.log");
+    let mine = |line: &String| !line.starts_with("listen") && !line.starts_with("no_");
+    let lines = mapped_lines(&sandbox.net());
+    let lines: Vec<String> = lines.into_iter().filter(mine).collect();
+    let expected = [
+        "sh_index=1".to_owned(),
+        format!("electrum_listen=127.0.0.1:{electrum}"),
+        format!("esplora_listen=127.0.0.1:{esplora}"),
+        "prefill_compact=0".to_owned(),
+        format!("api_log={}", calls.display()),
+        // What the window has set comes last.
+        "sp_tweaks=1".to_owned(),
+        "electrum_max_subs=8".to_owned(),
+    ];
+    assert!(lines.ends_with(&expected), "{lines:?}");
+    let log = launcher.log();
+    assert!(
+        !log.contains("CANARY") && log.contains("sv2_tp_authority_sec_file=****\n"),
+        "{log}"
+    );
+    let run = launcher.stop();
+    // Nothing answers at Tor's control port, and nobody has named an I2P router.
+    let warnings: Vec<&str> = run.stderr.lines().collect();
+    assert_eq!(run.status, Some(0));
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert_eq!(
+        warnings[0],
+        "Warning: -rbwnode-electrum_i2p is left out of this run: it needs the I2P router, which -i2psam names."
+    );
+    assert!(
+        warnings[1].starts_with(
+            "Warning: There is no onion service in this run, although -rbwnode-esplora_onion=1 asks for one: "
+        ),
+        "{warnings:?}"
+    );
+}
+
+/// A node that was stopped while it wrote its index of addresses starts with it only when it is told to make it anew
+/// (`rbitcoin:crates/rbitcoin-query/src/sh_degraded.rs:541-562`), in its environment, which is the launcher's to fill.
+#[test]
+fn an_index_that_the_node_does_not_trust_is_made_anew() {
+    let sandbox = Sandbox::new("own-index");
+    let store = sandbox.node_dir().join("store");
+    fs::create_dir_all(&store).unwrap();
+    fs::set_permissions(sandbox.node_dir(), fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(store.join("scripthash.dirty"), [1]).unwrap();
+    let environment = |more: &[&str]| -> (Vec<String>, String) {
+        let mut launcher = sandbox.start(more);
+        launcher.wait_up();
+        let started = read(&sandbox.node_dir().join(STARTED_FILE_NAME));
+        let names = started.lines().filter_map(|line| line.strip_prefix("env "));
+        let names = names.map(str::to_owned).collect();
+        let run = launcher.stop();
+        assert_eq!(run.status, Some(0));
+        (names, run.stderr)
+    };
+    // Nobody asks for the index: the node leaves it alone.
+    assert_eq!(environment(&[]), (vec!["PATH".to_owned()], String::new()));
+    let (mut names, warning) = environment(&["-rbwnode-sh_index"]);
+    names.sort();
+    assert_eq!(names, ["PATH", "RBITCOIN_SH_FORCE_REBUILD"]);
+    assert!(
+        warning.starts_with(
+            "Warning: rbitcoin-node was stopped while it wrote its index of addresses"
+        ),
+        "{warning}"
+    );
+    fs::remove_file(store.join("scripthash.dirty")).unwrap();
+    assert_eq!(
+        environment(&["-rbwnode-sh_index"]),
+        (vec!["PATH".to_owned()], String::new())
+    );
+}
+
+#[test]
+fn a_setting_that_the_node_would_refuse_fails_the_start_before_it() {
+    let sandbox = Sandbox::new("own-bad");
+    for (given, text) in [
+        (
+            "-rbwnode-electrum_idle_timeout=0",
+            "Invalid value for -rbwnode-electrum_idle_timeout=0: it is less than 1",
+        ),
+        (
+            "-rbwnode-log_level=loud",
+            "Invalid value for -rbwnode-log_level=loud: it is not one of info, error, warn, debug, trace, off",
+        ),
+        (
+            "-rbwnode-max_inbound=5",
+            "Error parsing command line arguments: Invalid parameter -rbwnode-max_inbound=5",
+        ),
+    ] {
+        sandbox
+            .run(&[given])
+            .failed_with(&format!("Error: {text}\n"));
+    }
+    // The node would delete the file for its socket.
+    let file = sandbox.net().join("precious");
+    fs::create_dir_all(sandbox.net()).unwrap();
+    fs::write(&file, "text").unwrap();
+    sandbox
+        .run(&["-rbwnode-esplora_listen=./precious"])
+        .failed_with(&format!(
+            "Error: Cannot use -rbwnode-esplora_listen: {} is there already and is no socket, and the node would delete it\n",
+            sandbox.net().join("./precious").display()
+        ));
+    assert_eq!(read(&file), "text");
+    let port = free_port();
+    let _held = TcpListener::bind(("127.0.0.1", port)).unwrap();
+    sandbox
+        .run(&[&format!("-rbwnode-electrum_listen=127.0.0.1:{port}")])
+        .failed_with(&format!(
+            "Error: Unable to bind to 127.0.0.1:{port} on this computer. {CLIENT} is probably already running.\n"
+        ));
+    assert!(!sandbox.node_dir().join(STARTED_FILE_NAME).exists());
+}
+
 // ------------------------------------------------------------------------ the parent-death signal (LA-070)
 
 #[test]

@@ -649,6 +649,97 @@ fn settings_are_changed_through_the_channel() {
     assert!(!log.contains("190819"), "a value is in the log\n{log}");
 }
 
+/// LA-184: the node's own settings are changed as Bitcoin-Qt's are. One that cannot be had at the next start, here
+/// because another program has the port by then, leaves that start as it is: there would be no window to put it right
+/// in.
+#[test]
+fn the_nodes_own_settings_are_changed_too_and_fail_no_start() {
+    let sandbox = Sandbox::new("own");
+    let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = held.local_addr().unwrap().port();
+    let secret = "-rbwnode-sv2_tp_authority_sec_file=/CANARY/key";
+    let mut gui = sandbox.start(&["-rbwnode-log_level=debug", secret]);
+    let told = opening(&mut gui);
+    let own = ("rbwnode-log_level".to_owned(), "debug".to_owned());
+    assert!(told.overridden.contains(&own), "{:?}", told.overridden);
+    let hidden = (
+        "rbwnode-sv2_tp_authority_sec_file".to_owned(),
+        "****".to_owned(),
+    );
+    assert!(told.overridden.contains(&hidden), "{:?}", told.overridden);
+    let yes = Value::bool(true);
+    let place = text(&format!("127.0.0.1:{port}"));
+    let (listen, onion) = ("rbwnode-electrum_listen", "rbwnode-electrum_onion");
+    let names = |settings: Vec<(String, Value)>| -> Vec<String> {
+        let names = settings.into_iter().map(|(name, _)| name);
+        names.filter(|name| name.starts_with("rbwnode-")).collect()
+    };
+    assert_eq!(
+        gui.set(1, onion, yes.clone()).map(names),
+        Ok(vec![onion.to_owned()])
+    );
+    assert_eq!(
+        gui.set(2, listen, place).map(names),
+        Ok(vec![listen.to_owned(), onion.to_owned()])
+    );
+    for (id, name, value, why) in [
+        (
+            3,
+            onion,
+            text("1"),
+            "Invalid value for the setting rbwnode-electrum_onion",
+        ),
+        (
+            4,
+            listen,
+            text("x"),
+            "The value of rbwnode-electrum_listen is not an IP address with a port",
+        ),
+        (
+            5,
+            "rbwnode-datadir",
+            text("/"),
+            "rbwnode-datadir is no setting of the graphical interface",
+        ),
+        (
+            6,
+            "rbwnode-trust_peer",
+            text("1.2.3.4"),
+            "rbwnode-trust_peer is no setting of the graphical interface",
+        ),
+    ] {
+        assert_eq!(gui.set(id, name, value), Err(why.to_owned()));
+    }
+    gui.ask(&GuiRequest::Stop);
+    assert_eq!(gui.rest(), [GuiNotice::Stopping]);
+    assert_eq!(gui.ended().0, Some(0));
+
+    let mut gui = sandbox.start(&[]);
+    gui.begun();
+    let _ = facts(&mut gui);
+    // What is left out is said before the node starts.
+    let mut said = Vec::new();
+    loop {
+        match gui.hear() {
+            GuiNotice::Message { text, .. } => said.push(text),
+            GuiNotice::Endpoint { .. } => break,
+            _ => {}
+        }
+    }
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(
+        said[0].contains("-rbwnode-electrum_listen is left out of this run: Unable to bind to"),
+        "{said:?}"
+    );
+    assert!(
+        said[1].contains("-rbwnode-electrum_onion is left out of this run"),
+        "{said:?}"
+    );
+    gui.ask(&GuiRequest::Stop);
+    let _ = gui.rest();
+    assert_eq!(gui.ended().0, Some(0));
+}
+
 /// GU-202: without `-datadir` the interface chooses the data directory, with everything that it needs for that from the
 /// launcher; what cannot be made is said, and the start waits for another one. What it chooses about pruning is in
 /// `settings.json` before the node starts, in Bitcoin-Qt's shape.

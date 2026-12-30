@@ -27,7 +27,7 @@ These are the drafter's choices where the plan is silent. Each needs the owner's
 | D1 | `CLIENT_NAME` is a build constant holding our product name, never "Bitcoin Core". Text that Core builds from `CLIENT_NAME` is built the same way from ours. | Core's own tests read the name from the framework's `config.ini`, not from a literal (`core:test/functional/feature_filelock.py:32-37`, `core:test/functional/feature_settings.py:47`, `core:test/functional/interface_bitcoin_cli.py:439-442`, `core:test/functional/wallet_multiwallet.py:258`). The product name itself is an open question. |
 | D2 | `-version` prints Core's first-line SHAPE with our own name and our own version: `rbitcoin-wallet daemon version v<our version> bitcoind`, then a line naming the Core RPC level it implements (32.1). Decided by the owner on 2026-11-26: our own identity everywhere, nothing poses as Bitcoin Core. | A harness that reads a Core version out of that line will read ours; that is accepted. The conformance build (D13) prints the pinned Core version where one of Core's own tests parses it. |
 | D3 | Launcher-only options use a `-rbw` prefix and never shadow a Core name (§2.4). | Mirrors the `rbw_` RPC namespace rule (plan). |
-| D4 | rbitcoin's own settings are reachable as `-rbwnode-<key>` options generated from the versioned key table, so they follow Core's precedence like any other option. | One precedence model for the command line, `bitcoin.conf`, `settings.json` and the GUI's Node tab. |
+| D4 | The settings that rbitcoin has and Core does not are options `-rbwnode-<key>`, from one table that the launcher and the GUI share, so they follow Core's precedence like any other option. What a Core option sets has that option's name alone. | One precedence model for the command line, `bitcoin.conf`, `settings.json` and the GUI's Node tab. |
 | D5 | The managed node's datadir is `<net datadir>/rbitcoin/`. | The node wants one datadir per network and never adds a per-network directory (`rbitcoin:docs/operator/operations.md:354`). |
 | D6 | The managed node is started as `rbitcoin-node --conf <generated file>` and nothing else on its argv. | No secret on argv (`-torpassword`), one place to audit, unknown keys never reach the node. |
 | D7 | The managed node opens no TCP RPC unless `-rbwnoderpcport` asks for it; the front talks to it over its unix socket. | The edge holds Core's `-rpcport`; node and Core share default ports (`rbitcoin:crates/rbitcoin-primitives/src/lib.rs:284-293`, `core:src/chainparamsbase.cpp:40-55`). |
@@ -298,7 +298,7 @@ section, `port`, `rpcport`, `rpcservertimeout=99000`, `rpcdoccheck=1`, `rpcthrea
 | `-rbwchainbin=<path>` | both | the `rbw-chain` binary; default `rbw-chain` beside the launcher executable (LA-209). `PATH` is never searched |
 | `-rbwwalletdbin=<path>` | both | the binary of a wallet process; default `rbw-walletd` beside the launcher executable (LA-209). `PATH` is never searched |
 | `-rbwnoderpcport=<port>` | managed | also open the node's TCP RPC on `127.0.0.1:<port>` for node-only clients |
-| `-rbwnode-<key>=<value>` | managed | one rbitcoin conf key from the versioned table (§4); registered only for keys the detected node version has |
+| `-rbwnode-<key>=<value>` | managed | one of the 35 settings that only rbitcoin has (`08` §4.2; LA-058, LA-061, LA-184) |
 | `-rbwnoderpc=unix:<path>\|<ip>:<port>` | sidecar | where the node's RPC is |
 | `-rbwnodecookiefile=<path>`, `-rbwnodetokenfile=<path>` | sidecar | the node's TCP credential file (Core cookie or Bearer token); read at start |
 | `-rbwnodehealth=<ip>:<port>` | sidecar | the node's health listener, optional |
@@ -312,8 +312,10 @@ As built, eleven of these exist:
 `-rbwnodebin`, `-rbwnoderpcport`, `-rbwedgebin`, `-rbwutilbin`, `-rbwchainbin`, `-rbwwalletdbin`, `-rbwallownetfs`,
 `-rbwforcejournal`, `-rbwmaxfeerate`, `-rbwallowfs` and `-rbwcontrolfd`. All are registered hidden, so that `-help`
 and `-help-debug` stay Core's texts until the help has its `-rbw` group (LA-002; §3.9), and all but `-rbwcontrolfd`
-follow Core's precedence like any other option (LA-020). The others are not registered yet: on the command line they
-are `Invalid parameter`, in a configuration file an unknown key (LA-022). `-rbwallowfs` is a development escape hatch:
+follow Core's precedence like any other option (LA-020). So do the 35 options `-rbwnode-<key>`, which are hidden as well
+and come from the table of `crates/rbw-node-keys`. The others are not registered yet: on the command line they
+are `Invalid parameter`, in a configuration file an unknown key (LA-022), and so is `-rbwnode-` before any other key of
+the node. `-rbwallowfs` is a development escape hatch:
 like `-rbwforcejournal` it is one wallet's worth of mistrust, and it undoes the Landlock rules of `06` §7 for every
 wallet of the process.
 
@@ -492,7 +494,8 @@ The plan's fourth value, "warned", is **accepted-no-effect** here.
     something, and Tor then takes anything;
   - else, with `SAFECOOKIE`, it writes the path that Tor names as `tor_control_cookie`, if that is a file of 32 bytes
     that the launcher, and so the node, can open.
-  Where this fails, the launcher MUST start the node without `listen_onion`, `tor_control` and `tor_control_password`,
+  Where this fails, the launcher MUST start the node without `listen_onion`, `tor_control`, `tor_control_password` and
+  the onion services of LA-058,
   and print the warning `There is no onion service in this run, although -listenonion=1 asks for one: <reason>. The node
   asks Tor only when it starts, so once this is put right a new start is needed.` Core writes such things to its log
   alone, but there it goes on trying (`11` U28). A cookie that is not this Tor's the launcher cannot tell: then the node
@@ -565,11 +568,52 @@ The plan's fourth value, "warned", is **accepted-no-effect** here.
     warning `rbw-edge: the node did not take -addnode=<peer>: <the node's message>`, and the next one follows.
 
   Each call is made once in a run, and not again when the node answers again after a pause: a client may have set
-  another time by then, or taken a peer away. The node's RPC opens before it catches up with the chain (§4.1; its key
-  `sh_index`, with which that is otherwise, is never written), so what these options say holds from then on, and not
-  yet while the node opens its store. *Verified by:* `probe:node-named-peer`, `probe:node-mock-time`,
-  `probe:effect-addnode`, `probe:effect-mocktime`, the tests of `rbw-launcher-core` and of `rbw-edge`, the launcher's
-  spawn tests.
+  another time by then, or taken a peer away. The node's RPC opens before it catches up with the chain (§4.1), so
+  what these options say holds from then on, and not yet while the node opens its store. It is otherwise with
+  `-rbwnode-sh_index` once that index is made: the RPC then opens when the node has caught up or has found nobody to
+  catch up with (`rbitcoin:crates/rbitcoin-node/src/run.rs:2651-2658`, `:3580-3593`), and until then every client is
+  told that it is starting (`01` TR-070). *Verified by:* `probe:node-named-peer`, `probe:node-mock-time`,
+  `probe:effect-addnode`, `probe:effect-mocktime`, the tests of `rbw-launcher-core` and of `rbw-edge`, the
+  launcher's spawn tests.
+
+- **LA-058** The options `-rbwnode-<key>` (D4; the keys and their limits: `08` §4.2) are read by Core's precedence, and
+  the listeners among them (`electrum_listen`, `esplora_listen`, `sv2_tp_listen`) are network only, as `-bind` is. A
+  listener without an address is at the node's usual one; a negated option leaves the node to its default; a relative
+  path is one in the net data directory. A value that does not fit is an init error before the node is started,
+  `Invalid value for -rbwnode-<key>=<value>: it <what is wrong>`, without the value for `sv2_tp_authority_sec_file`.
+
+  A window keeps such settings in `settings.json` (LA-184), and a start that fails on one leaves no window to put it
+  right in. So where the node would end its start for the sake of what stands beside a setting, the launcher MUST leave
+  that setting out of the run, with a warning `-rbwnode-<key> is left out of this run: <reason>.`:
+  - `electrum_onion`, `esplora_onion`, `electrum_i2p`, `esplora_i2p` without their listener, or with one that is not
+    at 127.0.0.1 or 0.0.0.0 with a port; the two of I2P also without `-i2psam`, or with a router on another machine,
+    which cannot reach this one's 127.0.0.1 (`rbitcoin:crates/rbitcoin-node/src/config.rs:1209-1290`);
+  - `sv2_tp_listen` without `sv2_tp_authority_sec_file`, or with one that cannot be read or does not look like a key.
+    The launcher reads at most 1 KiB of that file and shows nothing of it. The file without the listener is not written
+    into the conf file at all: the node would read it for nothing, and end if it could not;
+  - `electrum_listen` and `esplora_listen` at the port of a `-whitebind` that has `v1`;
+  - `sp_tweaks` and `-prune` together, set in a window, on a chain that was not made with both. The node makes that
+    index of what `-prune` deletes, and starts with both only if the index reaches far enough
+    (`rbitcoin:crates/rbitcoin-node/src/run.rs:2601-2645`). Pruning is for good and an index is not, so `-prune` is
+    what waits, unless it came from elsewhere or has already pruned. Where no window set either, the node decides,
+    and its words are passed on (LA-066).
+
+  A `*_onion` asks for Tor's control port as `-listenonion=1` does: LA-053 holds for it, and its warning names what
+  asked. Two settings that name a file could cost the user one. The node deletes whatever is at the path of an
+  `esplora_listen` before it makes its socket there (`rbitcoin:crates/rbitcoin-esplora/src/server.rs:2203-2211`), and it
+  adds its lines to whatever is at the path of `api_log` (`rbitcoin:crates/rbitcoin-log/src/api_log.rs:20-44`). The
+  launcher MUST NOT start the node with the one where something other than a socket is, nor with the other where a file
+  is that does not begin as such a log. That is an init error, `Cannot use -rbwnode-<key>: <path> <what is there>`, and
+  for a setting of a window the warning above.
+
+  The node does not start with `sh_index` after it was stopped while it wrote that index, because the index may then be
+  wrong and not show it, until `RBITCOIN_SH_FORCE_REBUILD=1` tells it to make the index anew
+  (`rbitcoin:crates/rbitcoin-query/src/sh_degraded.rs:541-562`). A loss of power is enough for that, and nobody but the
+  launcher fills the node's environment (LA-062). So the launcher MUST look for the node's mark
+  (`store/scripthash.dirty`, without `store/scripthash.degraded`) and in that start alone set the variable, with a
+  warning that this can take hours. Nothing is lost by it: the index is made of the chain. *Verified by:*
+  `probe:node-conf-keys`, `probe:node-torn-index`, `probe:node-pruned-index`, the unit tests of `rbw-node-keys` and of
+  `rbw-launcher-core` (`node_options.rs`), the launcher's spawn tests.
 
 Defaults: constants and their locations are in Appendix A. "chain" means a per-chain value.
 
@@ -899,14 +943,14 @@ Paths below are under `rbitcoin:crates/rbitcoin-node/src/` unless given in full.
   `apply_kv` by `conformance/tools/gen_node_keys.py`, and beside it the hand-kept `launcher-keys.txt` with the
   type of each key the launcher writes. One release is supported, 0.10.5 at `05e86055e`. A binary
   built from another commit can print the same number, so the version says which table applies, not that the
-  binary is that commit. A key's default, restart cost and one-way flag are not in the table yet: they come with the
-  `-rbwnode-*` options (LA-184). *Verified by:* `probe:node-version-line`, `differential`, the launcher's spawn
+  binary is that commit. The defaults and limits of the keys that `-rbwnode-*` sets are in the table that the GUI
+  shares (LA-184). *Verified by:* `probe:node-version-line`, `differential`, the launcher's spawn
   tests.
 - **LA-061** The node MUST be started as `rbitcoin-node --conf <net datadir>/rbw-node.conf` (D6). The file is
   written after the lock, mode 0600, through a temporary file and rename, and holds only keys of the table:
-  `datadir`, `network`, `rpc=1`, `health_listen`, the keys of §3, and the user's `-rbwnode-*` keys. A value
-  holding CR, LF or NUL is refused. A key set both by an explicitly given Core option and by `-rbwnode-*` is
-  refused with both sources named. As built at step S10 of `docs/m0-plan.md`: the node reads the file as UTF-8
+  `datadir`, `network`, `rpc=1`, `health_listen`, the keys of §3, and the user's `-rbwnode-*` keys (LA-058). A value
+  holding CR, LF or NUL is refused. No key can come from two options: there is no `-rbwnode-` name for one that a
+  Core option sets. As built at step S10 of `docs/m0-plan.md`: the node reads the file as UTF-8
   text and trims what it reads (§4.1), so a value is written only if the node will read back exactly what was
   meant. Besides CR, LF and NUL the launcher MUST refuse a value that is not valid UTF-8, one that begins or
   ends with white space, and one that does not fit the type its key has in the table (`0` or `1`, an integer,
@@ -914,7 +958,7 @@ Paths below are under `rbitcoin:crates/rbitcoin-node/src/` unless given in full.
   is started, `Cannot write the configuration of rbitcoin-node <v>: the value of <option> for the key <key>
   <what is wrong>`. It names the option and the key and MUST NOT show the value (LA-027). A key without a type
   in the table cannot be written at all. A temporary file left by an earlier run is removed, never written
-  into, so that its mode cannot become the file's. The `-rbwnode-*` keys are not built yet (§2.4). *Verified
+  into, so that its mode cannot become the file's. *Verified
   by:* `probe:no-secret-on-argv`, `differential`, the launcher's spawn tests.
 - **LA-062** The node MUST start with a cleared environment plus `PATH` and the allow-list of its version's table.
   `RBITCOIN_TEST_*`, `RBITCOIN_RPC_PACKAGE_DIALECT`, `RBITCOIN_RPC_WAIT_TIP_IDLE`, `RBITCOIN_LOG`, `RUST_LOG` and
@@ -922,7 +966,8 @@ Paths below are under `rbitcoin:crates/rbitcoin-node/src/` unless given in full.
   `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`, and not the launcher's own: the launcher reads
   three variables of its environment and no other (LA-100), and what the caller's `PATH` holds must not decide
   which program a command of the node's resolves to. The allow-list of the supported release is empty: the
-  node's own crates read `RBITCOIN_*` variables and `RUST_LOG` and no other variable (§4.1). Every process the
+  node's own crates read `RBITCOIN_*` variables and `RUST_LOG` and no other variable (§4.1). One variable the
+  launcher sets by itself, in a start in which LA-058 asks for it: `RBITCOIN_SH_FORCE_REBUILD=1`. Every process the
   launcher starts, the version probe of LA-060 and the children of LA-209 included, MUST also be given a
   process group of its own. A signal that is sent to the launcher's process group, as a terminal's Ctrl-C is to
   the whole foreground group, then reaches the launcher alone, and the launcher decides when and how each child
@@ -1074,31 +1119,32 @@ Paths below are under `rbitcoin:crates/rbitcoin-node/src/` unless given in full.
   of `docs/m0-plan.md`: neither key has a type in the launcher's table (LA-060), a key without one cannot be
   written (LA-061), and `conformance/tools/gen_node_keys.py --check` fails if either is ever listed there.
   *Verified by:* `probe:no-secret-on-argv` (conf content check).
-- **LA-072** Before starting the node, the launcher SHOULD test-bind every TCP address the node will listen on,
-  so a busy port fails the start instead of ending the run after catch-up. *Verified by:* `probe:effect-bind`,
-  `differential`, the launcher's spawn tests.
-  As built (S22), after the conf lines are checked and before the file is written: every line that is a TCP
-  listener with a port other than 0 (the P2P `listen` lines, `=onion` included, `net_permission_bind`,
-  `rpc_listen`; `health_listen` has port 0) is bound, all held at once and then let go, with sockets made as the
-  node makes its own, `SO_REUSEADDR` and no `IPV6_V6ONLY` (`rbitcoin:crates/rbitcoin-net/src/listen.rs:26-42`). An
-  address bound by two lines, a `-whitebind` that a `-bind` names too, is bound once. Two outcomes correct the
-  lines rather than fail, each logged at info. Where the `[::]` socket on a port takes IPv4 too, no IPv4 address can
-  be bound at that port beside it, whichever line comes first: the IPv4 line is dropped, `No separate listener on
-  <IPv4 address:P>: the one on <[::]:P> takes IPv4 connections too` (Core keeps the two apart with `IPV6_V6ONLY`,
-  `core:src/net.cpp:3415-3423`). A `[::]` line that came later then stands where the first one dropped stood, so the
-  port of the node's first listener stays the one that `v1` and `discover_from_peers` were decided for (§4.1). And the
-  `[::]` line that `-listen` wrote, not one a `-bind` asked for, is dropped when it cannot be bound, `Not listening on
-  <[::]:P>: <reason>`, as Core does not mind that failure (`core:src/net.cpp:3556-3561`). Such a pair is not joined
-  when one of the two is Tor's (`=onion`) or a `-whitebind`, because the peers of the one would get what is for those
-  of the other: the start ends with `Cannot listen on <IPv4 address:P> beside <[::]:P>: the listener of rbitcoin-node
-  on <[::]:P> takes IPv4 connections too. Give one of the two a port of its own.` And where a `-bind` or a
-  `-whitebind` asks for a `[::]` that takes IPv4 too, and nothing asks for `0.0.0.0` at that port, there is a warning:
-  `The listener on <[::]:P> takes connections to every IPv4 address of this machine too. That of Bitcoin Core takes
-  IPv6 connections only.`, for a `-whitebind` with ` and gives them its permissions` after `too` (`11` U38). Any
-  other failure ends the start with Core's text, `Unable to bind to %s on this computer. %s is probably already
-  running.` for an address in use, else `Unable to bind to %s on this computer (bind returned error %s)`
-  (`core:src/net.cpp:3436`, `:3438`). The node may still lose a port to another process between the test and its own
-  bind.
+- **LA-072** Before starting the node, the launcher SHOULD test-bind every TCP address the node will listen on, so a
+  busy port fails the start instead of ending the run after catch-up. *Verified by:* `probe:effect-bind`,
+  `differential`, the launcher's spawn tests. As built (S22), after the conf lines are checked and before the file is
+  written: every line that is a TCP listener with a port other than 0 (the P2P `listen` lines, `=onion` included,
+  `net_permission_bind`, `rpc_listen`, the servers of LA-058; `health_listen` has port 0) is bound, all held at once
+  and then let go, with sockets made as the node makes its own, `SO_REUSEADDR` and no `IPV6_V6ONLY`
+  (`rbitcoin:crates/rbitcoin-net/src/listen.rs:26-42`). An address bound by two lines, a `-whitebind` that a `-bind`
+  names too, is bound once. Two outcomes correct the lines rather than fail, each logged at info. Where the `[::]`
+  socket on a port takes IPv4 too, no IPv4 address can be bound at that port beside it, whichever line comes first:
+  the IPv4 line is dropped, `No separate listener on <IPv4 address:P>: the one on <[::]:P> takes IPv4 connections too`
+  (Core keeps the two apart with `IPV6_V6ONLY`, `core:src/net.cpp:3415-3423`). A `[::]` line that came later then
+  stands where the first one dropped stood, so the port of the node's first listener stays the one that `v1` and
+  `discover_from_peers` were decided for (§4.1). And the `[::]` line that `-listen` wrote, not one a `-bind` asked
+  for, is dropped when it cannot be bound, `Not listening on <[::]:P>: <reason>`, as Core does not mind that failure
+  (`core:src/net.cpp:3556-3561`). Such a pair is not joined when one of the two is Tor's (`=onion`) or a `-whitebind`,
+  because the peers of the one would get what is for those of the other: the start ends with `Cannot listen on <IPv4
+  address:P> beside <[::]:P>: the listener of rbitcoin-node on <[::]:P> takes IPv4 connections too. Give one of the
+  two a port of its own.` And where a `-bind` or a `-whitebind` asks for a `[::]` that takes IPv4 too, and nothing
+  asks for `0.0.0.0` at that port, there is a warning: `The listener on <[::]:P> takes connections to every IPv4
+  address of this machine too. That of Bitcoin Core takes IPv6 connections only.`, for a `-whitebind` with ` and gives
+  them its permissions` after `too` (`11` U38). Any other failure ends the start with Core's text, `Unable to bind to
+  %s on this computer. %s is probably already running.` for an address in use, else `Unable to bind to %s on this
+  computer (bind returned error %s)` (`core:src/net.cpp:3436`, `:3438`). A server of LA-058 at an address that another
+  line has too ends it with `Cannot listen on <address> twice, for <option> and for <option>. Give one of the two a
+  port of its own.` If a window set the server, neither ends the start: its line is dropped, with a warning. The node
+  may still lose a port to another process between the test and its own bind.
 
 ## 5. Sidecar mode
 
@@ -1399,7 +1445,7 @@ non-default datadir.
   - *What may be changed:* the eleven options of §10.1 and their three `-prev` forms. The launcher MUST check the
     shape of the value (LA-181) and refuse what the next start would refuse (LA-183), with the text that start would
     end with. It MUST write per LA-024, at once, and a change that cannot be written MUST not hold in memory either.
-    The `rbwnode-*` keys come with the Node tab (LA-184). `debug.log` gets the name of a changed setting and never its
+    The `rbwnode-*` keys may be changed too (LA-184). `debug.log` gets the name of a changed setting and never its
     value.
   - *The end:* the end of the channel, a frame that is no message and a GUI that does not read what it is told are
     each a request for the shutdown of LA-010, as `stop` is. The launcher never waits to write to it.
@@ -1416,18 +1462,23 @@ non-default datadir.
   `prune` in MiB, the `-prev` keys. A `settings.json` written by Bitcoin-Qt 32.1 means the same to us, and one we
   write means the same to Bitcoin-Qt, for every shared key. *Verified by:* `probe:qt-settings-shapes`,
   `differential`.
-- **LA-182** At start the launcher MUST send the overridden list: every shared option and `rbwnode-*` key set on its
-  command line, by Core's rule (command line only), each with the value in force. *Verified by:*
-  `crates/rbw-launcher/tests/gui.rs`, `differential`.
+- **LA-182** At start the launcher MUST send the overridden list: every shared option and `rbwnode-*` option set on its
+  command line, by Core's rule (command line only), each with the value in force, `****` for a `SENSITIVE` one.
+  *Verified by:* `crates/rbw-launcher/tests/gui.rs`, `differential`.
 - **LA-183** `dbcache`, `par` and `natpmp` MUST be stored as Core stores them and MUST NOT be refused; the GUI
   shows them disabled with the reason (plan, "GUI"). `prune` follows §3: a value the launcher would refuse
   (`1`, 2-549) MUST be refused at the control channel, so the next start cannot fail on it. *Verified by:*
   `differential`.
-- **LA-184** The Node tab MUST write only `rbwnode-<key>` entries, managed mode only. Each key comes from the versioned
-  table with its type, default, restart cost and one-way flag. A one-way key (for example `prune_seqsigwit`) is
-  marked so in the table; the launcher MUST refuse to turn it back off once the node datadir has used it, which the
-  node does not support (LA-055). Changes take effect at the next start, through Qt's
-  restart flow and the shutdown of LA-010. *Verified by:* `probe:node-prune-toggle`, `differential`.
+- **LA-184** The Node tab MUST write only `rbwnode-<key>` entries, managed mode only. The keys, with their kinds, limits
+  and defaults, are one table in the source, which the launcher and the GUI are both built with
+  (`crates/rbw-node-keys`). A setting that is on or off is a JSON boolean, every other a string. `false` for one of
+  those is Core's `-no<name>`: the node does what it does without the setting, whatever `bitcoin.conf` says. `null`
+  takes a setting away. The launcher MUST refuse a value outside the limits, and a path that LA-058 would refuse, with
+  `The value of rbwnode-<key> <what is wrong>`. What one setting needs of another it does not judge here, since the two
+  are changed one after the other; the next start settles that (LA-058). None of these keys is one-way: that is
+  `-prune` alone (LA-055). Changes take effect at the next start, through Qt's restart flow and the shutdown of
+  LA-010. *Verified by:* the unit tests of `rbw-launcher-core` (`gui.rs`), `crates/rbw-launcher/tests/gui.rs`,
+  `differential`.
 - **LA-185** Reset MUST be Core's: the current read-write settings are written to `settings.json.bak` (through
   `settings.json.bak.tmp` and rename), then cleared and `settings.json` rewritten
   (`core:src/common/args.cpp:436-449`, `:485-503`; `core:src/node/interfaces.cpp:196-203`). GUI-only settings
