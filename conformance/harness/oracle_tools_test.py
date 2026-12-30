@@ -405,7 +405,7 @@ class SuiteReport(unittest.TestCase):
 
 
 # Stands in for Core's test_runner.py: each call takes the next word of a script's plan, and leaves of a failed script
-# what Core's leaves.
+# what Core's leaves. At the word `end` it ends without a result.
 RUNNER = """
 import json, sys
 from pathlib import Path
@@ -425,6 +425,9 @@ for number, name in enumerate(a for a in sys.argv[1:] if not a.startswith("--"))
         for log, proof in (("debug.log", "gap"), ("rbitcoin/node.log", "gap in its own")):
             (node / log).write_text("p2p: peer decode queue full" if word == proof else "nothing")
     print(f"{number + 1}/9 - {name} {'passed' if word == 'pass' else 'failed (exit code 1)'}, Duration: 1 s")
+    if word == "end":
+        plan_file.write_text(json.dumps(plan))
+        sys.exit(1)
 plan_file.write_text(json.dumps(plan))
 Path(options["resultsfile"]).write_text("test,status,duration\\n" + "\\n".join(lines) + "\\n")
 """
@@ -480,6 +483,35 @@ class GapsByChance(unittest.TestCase):
         self.assertEqual((found, results), (0, {self.ROW: ("pass", "ok", 2), self.OTHER: ("pass", "ok", 1)}))
         found, results, _ = self.run_plan({self.ROW: ["gap", "pass"], self.OTHER: ["gap"]})
         self.assertEqual((found, results), (1, {self.ROW: ("pass", "ok", 2), self.OTHER: ("fail", "REGRESSION", 1)}))
+
+    def test_a_result_of_an_earlier_call_counts_for_nothing(self):
+        for words, status, result in (
+            (["gap", "pass"], 0, ("pass", "ok", 2)),
+            (["gap", "end"], 1, ("not-run", "REGRESSION", 2)),
+            (["end"], 1, ("not-run", "REGRESSION", 1)),
+        ):
+            with self.subTest(words):
+                found, results, _ = self.run_plan({self.ROW: list(words)})
+                self.assertEqual((found, results), (status, {self.ROW: result}))
+
+    def test_a_script_that_the_guest_cannot_run_ran_no_time(self):
+        _, results, _ = self.run_plan({"tool_wallet.py": []})
+        self.assertEqual(results, {"tool_wallet.py": ("not-run", "xfail", 0)})
+
+    def test_a_run_that_passed_proves_nothing(self):
+        stem, runs = self.ROW.removesuffix(".py"), self.folder / "t" / "test_runner_0"
+        for number, said, node_said in ((1, "Test failed. See", "nothing"), (2, "Successful", "decode queue full")):
+            node = runs / f"{stem}_{number}" / "node1" / "regtest"
+            node.mkdir(parents=True)
+            (node / "debug.log").write_text(node_said)
+            (node.parent.parent / "test_framework.log").write_text(said)
+        self.runner.keep_failure_logs(self.folder / "t", set(), self.folder / "out", 10)
+        entries = {f"{self.ROW} --a": ("Failed", "1"), f"{self.ROW} --b": ("Passed", "1")}
+        row = {"name": self.ROW, "status": "run", "by_chance": "U54"}
+        # The one that failed left nothing, or its logs have no proof.
+        self.assertFalse(self.runner.may_run_again(row, "fail", entries, self.runner.PROVEN))
+        self.runner.PROVEN.pop(f"{stem}_1", None)
+        self.assertFalse(self.runner.may_run_again(row, "fail", entries, self.runner.PROVEN))
 
     def test_every_entry_that_failed_needs_its_own_proof(self):
         row = {"name": self.ROW, "status": "run", "by_chance": "U54"}

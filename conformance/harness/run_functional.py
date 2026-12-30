@@ -52,9 +52,12 @@ BINARIES = {
     "bitcoin-wallet": "BITCOINWALLET",
 }
 BEGIN, END = "=== RBW-SUMMARY-BEGIN ===", "=== RBW-SUMMARY-END ==="
-# How often a script is run at most when a gap of the node fails it by chance: U54 failed 8 runs of 12 on a slow machine,
-# and ten in a row are then one in fifty.
+# How often a script is run at most when a gap of the node fails it by chance: U54 failed 8 runs of 12 on a slow
+# machine, and ten in a row are then one in fifty.
 RUNS_MAX = 10
+# What Core's framework writes to a test's log when it failed
+# (core:test/functional/test_framework/test_framework.py:310).
+FAILED_TEXT = "Test failed."
 
 
 def sha256_file(path):
@@ -289,8 +292,8 @@ def may_run_again(row, result, entries, proven):
 def keep_failure_log(log, out, limit_lines):
     """The masked tail of a failed test's own log, kept under `out/failed/<its directory>`, and that of each of its
     nodes' `debug.log` without the edge's HTTP lines, which are most of it."""
-    lines = log.read_text(encoding="utf-8", errors="replace").splitlines()[-limit_lines:]
-    lines = [mask(line)[:400] for line in lines]
+    text = log.read_text(encoding="utf-8", errors="replace")
+    lines = [mask(line)[:400] for line in text.splitlines()[-limit_lines:]]
     dest = out / "failed" / log.parent.name
     dest.mkdir(parents=True, exist_ok=True)
     (dest / "test_framework.log.tail").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -301,7 +304,9 @@ def keep_failure_log(log, out, limit_lines):
         nodes[node] = [mask(line)[:400] for line in kept[-limit_lines:]]
         (dest / f"{node}.debug.log.tail").write_text("\n".join(nodes[node]) + "\n", encoding="utf-8")
     NODE_TAILS[log.parent.name] = nodes
-    PROVEN[log.parent.name] = proven_gaps(log.parent)
+    # A run that passed can leave its directory too (`--nocleanup`), and proves nothing of one that failed.
+    if FAILED_TEXT in text:
+        PROVEN[log.parent.name] = proven_gaps(log.parent)
     return lines
 
 
@@ -334,7 +339,7 @@ def reap_failed(names, tmp_prefix, before, binaries, out, limit_lines):
                 log = test_dir / "test_framework.log"
                 if not re.fullmatch(rf"{re.escape(name)}_\d+", test_dir.name) or not log.is_file():
                     continue
-                if "Test failed." not in log.read_text(encoding="utf-8", errors="replace"):
+                if FAILED_TEXT not in log.read_text(encoding="utf-8", errors="replace"):
                     continue
                 kill_leftovers(binaries, str(test_dir) + "/")
                 kept[test_dir.name] = keep_failure_log(log, out, limit_lines)
@@ -521,6 +526,8 @@ def main():
                 csv_path, log_path = out / f"results-{part}.csv", out / f"runner-{part}.log"
                 before = set(Path(args.tmpdirprefix).glob("test_runner_*"))
                 PROVEN.clear()
+                # What an earlier call with this `--out` left is no result of this one.
+                csv_path.unlink(missing_ok=True)
 
                 def reap(names):
                     failure_logs.update(reap_failed(names, args.tmpdirprefix, before, binaries, out, limit))
@@ -569,7 +576,7 @@ def main():
                 "upstream": row["upstream"],
                 "result": result,
                 "outcome": outcome,
-                "runs": runs.get(row["name"], 1),
+                "runs": 0 if missing else runs.get(row["name"], 1),
                 "entries": {k: {"status": s, "seconds": t} for k, (s, t) in sorted(entries.items())},
             })
 
