@@ -12,7 +12,9 @@ pub enum QueryError {
     NotServing,
     /// The node's work queue stayed full until the deadline (`spec/04` CS-064).
     Overloaded,
-    /// The process is being stopped.
+    /// There was no answer by the time it was wanted (`spec/04` CS-064).
+    Late,
+    /// The process is being stopped, or who asked was told to stop.
     Interrupted,
     /// The node knows no such block.
     BlockUnknown,
@@ -44,6 +46,7 @@ impl QueryError {
             Self::BlockPruned => vec![5],
             Self::BlockUnavailable => vec![6],
             Self::Failed(text) => [b"\x07", text.as_bytes()].concat(),
+            Self::Late => vec![8],
         }
     }
 
@@ -57,6 +60,7 @@ impl QueryError {
             5 => Self::BlockPruned,
             6 => Self::BlockUnavailable,
             7 => Self::Failed(std::str::from_utf8(rest.rest()).ok()?.to_owned()),
+            8 => Self::Late,
             _ => return None,
         };
         rest.end(error)
@@ -68,6 +72,7 @@ impl fmt::Display for QueryError {
         f.write_str(match self {
             Self::NotServing => "the node is not serving",
             Self::Overloaded => "the node is overloaded",
+            Self::Late => "the node did not answer in time",
             Self::Interrupted => "interrupted",
             Self::BlockUnknown => "the node does not know the block",
             Self::BlockPruned => "the node has pruned the block",

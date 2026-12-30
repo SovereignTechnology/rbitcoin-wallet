@@ -321,8 +321,9 @@ from the last completed diff, provided steps (a) to (c) are exact; the threshold
 are configuration documented with the product, and `-28`-free. Verified by: `differential` (small pools exact).
 
 **CC-306** MUST. While the node does not answer RPC, or the follower cannot reach the node tip, a barrier-gated RPC
-returns `-28` with progress text (plan, sync barrier), but for `backupwallet`, which goes on without the barrier (`04`
-CS-070). `send*` already committed to the wallet stays committed and is rebroadcast later (03b WT-701, WT-705).
+returns `-28` with progress text (plan, sync barrier; where the wallet and the node are when 30 seconds were not enough,
+`04` CS-064), but for `backupwallet`, which goes on without the barrier (`04` CS-070). `send*` already committed to the
+wallet stays committed and is rebroadcast later (03b WT-701, WT-705).
 Verified by: `probe:warmup-28-texts`.
 
 **CC-307** MUST. What does not pass by itself is not a warmup: clients ask again on `-28` for as long as it comes. When

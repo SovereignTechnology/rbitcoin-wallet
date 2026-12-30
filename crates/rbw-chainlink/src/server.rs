@@ -8,6 +8,7 @@ use rbw_rpc_model::RpcError;
 use rbw_worker::{Call, Handler, ServeError, serve};
 
 use crate::error::QueryError;
+use crate::limit::{self, Asked};
 use crate::query::Query;
 use crate::source::ChainSource;
 use crate::wallet::WalletChain;
@@ -23,15 +24,29 @@ fn no_question() -> QueryError {
     QueryError::Failed("not a question".to_owned())
 }
 
+/// Runs one question under the limit that stands in front of its operands (`limit::to_bytes`), which holds for what the
+/// source asks the node in its turn. One that nobody waits for any more is not begun.
+fn within(
+    call: &Call,
+    run: impl FnOnce(&[u8]) -> Result<Vec<u8>, QueryError>,
+) -> Result<Vec<u8>, RpcError> {
+    let answer = match limit::read(&call.params) {
+        None => Err(no_question()),
+        Some((Asked::TooLate, _)) => Err(QueryError::Late),
+        Some((Asked::By(deadline), operands)) => limit::by(deadline, || run(operands)),
+        Some((Asked::AtLength, operands)) => limit::at_length(|| run(operands)),
+    };
+    Ok(answer.unwrap_or_else(|error| error.to_bytes()))
+}
+
 struct Answers<'a, S>(&'a S);
 
 impl<S: ChainSource> Handler for Answers<'_, S> {
     fn call(&self, call: &Call) -> Result<Vec<u8>, RpcError> {
-        let answer = match Query::read(&call.method, &call.params) {
+        within(call, |operands| match Query::read(&call.method, operands) {
             Some(query) => answer(self.0, &query),
             None => Err(no_question()),
-        };
-        Ok(answer.unwrap_or_else(|error| error.to_bytes()))
+        })
     }
 }
 
@@ -39,14 +54,15 @@ struct WalletAnswers<'a, S>(&'a S);
 
 impl<S: WalletChain> Handler for WalletAnswers<'_, S> {
     fn call(&self, call: &Call) -> Result<Vec<u8>, RpcError> {
-        let answer = if let Some(query) = Query::read(&call.method, &call.params) {
-            answer(self.0, &query)
-        } else if let Some(query) = WalletQuery::read(&call.method, &call.params) {
-            wallet_answer(self.0, &query)
-        } else {
-            Err(no_question())
-        };
-        Ok(answer.unwrap_or_else(|error| error.to_bytes()))
+        within(call, |operands| {
+            if let Some(query) = Query::read(&call.method, operands) {
+                answer(self.0, &query)
+            } else if let Some(query) = WalletQuery::read(&call.method, operands) {
+                wallet_answer(self.0, &query)
+            } else {
+                Err(no_question())
+            }
+        })
     }
 }
 

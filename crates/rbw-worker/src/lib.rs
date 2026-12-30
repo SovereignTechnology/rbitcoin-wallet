@@ -33,6 +33,11 @@
 //! thread reads the calls and a fixed number of threads run them; when all are busy, calls wait in the socket
 //! and then in the edge. A handler that panics is answered `Internal error`, and the next call is served.
 //!
+//! A caller need not wait for ever: [`Client::begin_within`] and [`Client::begin_while`] hand a call over, and [`Pending`] is
+//! waited for as long as the caller likes. A call that was given up keeps its id until its reply came, which is then
+//! dropped; a process that has 1024 calls to answer gets no more of those that can be given up. When the process has taken only a part of a frame by the end of its caller's time, a thread writes the rest,
+//! and the frames of others go behind it.
+//!
 //! An interruption is Core's `InterruptRPC` for the process: a call that takes long looks whether one came, as Core's
 //! calls do at their interruption points (`core:src/rpc/server.cpp:683-686`), and ends. The end of the stream is one.
 //!
@@ -142,6 +147,6 @@ mod client;
 mod frame;
 mod server;
 
-pub use client::{CallError, Client};
+pub use client::{CallError, Client, Pending};
 pub use frame::{Call, FrameError, MAX_CALL_LEN, MAX_REPLY_LEN, Reply};
 pub use server::{Handler, ServeError, serve};
