@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+
 use super::*;
 use crate::records::Record;
 use crate::sqlite::Database;
@@ -123,6 +125,75 @@ fn core_wallet_load_descriptors() {
         value: descriptor("wpkh(*)"),
     });
     assert!(wallet.load().is_ok());
+}
+
+/// At most ten positions, and which descriptors were loaded.
+#[derive(Default)]
+struct Ten(RefCell<Vec<u8>>);
+
+impl DescriptorCheck for Ten {
+    fn parse(&self, descriptor: &[u8]) -> Result<bool, DescriptorError> {
+        Check.parse(descriptor)
+    }
+
+    fn load(&self, id: &DescriptorId, descriptor: &LoadedDescriptor) -> Result<(), String> {
+        self.0.borrow_mut().push(id.0[0]);
+        Check.load(id, descriptor)
+    }
+
+    fn most_positions(&self) -> Option<u64> {
+        Some(10)
+    }
+}
+
+/// WF-184: the positions of all descriptors are counted before the first one is loaded.
+#[test]
+fn the_positions_have_a_limit() {
+    let load = |descriptors: &[(&str, i32, i32)]| {
+        let wallet = Wallet::new();
+        for (id, (text, next_index, range_end)) in (0..).zip(descriptors) {
+            wallet.put(&Record::WalletDescriptor {
+                id: DescriptorId([id; 32]),
+                value: WalletDescriptor {
+                    next_index: *next_index,
+                    range_start: 0,
+                    range_end: *range_end,
+                    ..descriptor(text)
+                },
+            });
+        }
+        wallet.lines.take();
+        let check = Ten::default();
+        let loaded = load_wallet(
+            &wallet.batch(),
+            &load_options(),
+            &check,
+            &wallet.lines.log(),
+        );
+        let lines = wallet.lines.take();
+        let is_named = lines
+            .iter()
+            .any(|line| line.contains("have more than 10 addresses"));
+        (loaded.map(|_| ()).err(), is_named, check.0.into_inner())
+    };
+    let (one, many) = ("wpkh(k)", "wpkh(*)");
+    let refused = (Some(DbErrors::Corrupt), true, vec![]);
+    assert_eq!(load(&[(many, 0, 10)]), (None, false, vec![0]));
+    assert_eq!(load(&[(many, 10, 0)]), (None, false, vec![0]));
+    assert_eq!(load(&[(many, 0, 11)]), refused);
+    assert_eq!(load(&[(many, 11, 0)]), refused);
+    // Each one is few enough.
+    assert_eq!(load(&[(one, 0, 1), (many, 0, 10)]), refused);
+    let nearly = load(&[(one, 0, 1), (many, 0, 4), (many, 5, 2)]);
+    assert_eq!(nearly, (None, false, vec![0, 1, 2]));
+    // One without a range has one position (WF-055), and one below zero does not make room for others.
+    assert_eq!(load(&[(one, 0, i32::MAX)]), (None, false, vec![0]));
+    assert_eq!(load(&[(many, -9, -9), (many, 0, 11)]), refused);
+    // As many as there can be do not overflow.
+    assert_eq!(load(&[(many, i32::MAX, 0); 3]), refused);
+    // What is no descriptor counts nothing, and is refused as ever.
+    let bad = load(&[("bad", 0, i32::MAX), (many, 0, 10)]);
+    assert_eq!(bad, (Some(DbErrors::UnknownDescriptor), false, vec![1]));
 }
 
 /// `walletdb_tests.cpp`, `walletdb_readkeyvalue`: reading a hash from nothing is the stream error.

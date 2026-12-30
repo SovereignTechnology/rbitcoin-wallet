@@ -606,9 +606,7 @@ impl Coins {
                 height,
                 position: 1,
             };
-            state
-                .add_to_wallet(st, &tx, confirmed, None, false)
-                .unwrap();
+            state.add_to_wallet(st, &tx, confirmed, None, None).unwrap();
         });
         tx
     }

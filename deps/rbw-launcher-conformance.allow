@@ -20,6 +20,7 @@ rbw-ipc
 rbw-json
 rbw-launcher-conformance
 rbw-launcher-core
+rbw-sandbox
 rbw-signerlink
 rbw-walletdir
 regex
