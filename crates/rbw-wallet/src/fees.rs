@@ -4,15 +4,16 @@ use rbw_coinselect::FeeRate;
 
 use crate::chain::ChainError;
 use crate::coincontrol::{CoinControl, FeeEstimateMode};
-use crate::wallet::Environment;
+use crate::wallet::{Environment, WalletArgs};
 use rbw_walletdb::log::Log;
 
 /// The ceiling for a feerate the node reported: `-rbwmaxfeerate`. A node that is compromised or
 /// malicious can report any rate; the wallet never pays more than this without the user setting it.
-/// Applies to estimates, the mempool minimum and the relay minimum. Not to a feerate the user set.
+/// Applies to estimates, and by [`clamp_node_minimum`] to the mempool minimum and the relay minimum. Not to a feerate
+/// the user set.
 pub(crate) fn clamp_node_feerate(
     log: &Log,
-    args: &crate::wallet::WalletArgs,
+    args: &WalletArgs,
     rate: FeeRate,
     what: &str,
 ) -> FeeRate {
@@ -23,6 +24,29 @@ pub(crate) fn clamp_node_feerate(
             rate.sat_per_kvb()
         ));
         return FeeRate::from_sat_per_kvb(ceiling);
+    }
+    rate
+}
+
+/// [`clamp_node_feerate`] for the least the node takes: its relay minimum, and the mempool minimum, which is never under
+/// that. The user sets this rate with `-minrelaytxfee`, and up to there the node only says it back. A wallet that paid
+/// less would make transactions that the user's own node refuses.
+pub(crate) fn clamp_node_minimum(
+    log: &Log,
+    args: &WalletArgs,
+    rate: FeeRate,
+    what: &str,
+) -> FeeRate {
+    let own = args.relay_min_fee;
+    if own <= args.max_fee_rate {
+        return clamp_node_feerate(log, args, rate, what);
+    }
+    if rate.sat_per_kvb() > own {
+        log.warning(format!(
+            "The node reported a {what} of {} sat/kvB, above the -minrelaytxfee of {own} that it was given; using that",
+            rate.sat_per_kvb()
+        ));
+        return FeeRate::from_sat_per_kvb(own);
     }
     rate
 }
@@ -84,9 +108,9 @@ pub fn required_fee(wallet: &Environment, virtual_bytes: i32) -> Result<i64, Cha
 }
 
 /// `GetRequiredFeeRate` (`core:src/wallet/fees.cpp:27-30`). The relay minimum is the node's; it is
-/// clamped to `-rbwmaxfeerate`.
+/// clamped to `-rbwmaxfeerate`, or to the user's own `-minrelaytxfee` if that is more.
 pub fn required_fee_rate(wallet: &Environment) -> Result<FeeRate, ChainError> {
-    let relay = clamp_node_feerate(
+    let relay = clamp_node_minimum(
         &wallet.log,
         &wallet.args,
         FeeRate::from_sat_per_kvb(wallet.chain.relay_min_fee()?),
@@ -146,7 +170,7 @@ pub fn minimum_fee_rate(
         }
     }
 
-    let mempool_minimum = clamp_node_feerate(
+    let mempool_minimum = clamp_node_minimum(
         &wallet.log,
         &wallet.args,
         FeeRate::from_sat_per_kvb(wallet.chain.mempool_min_fee()?),
