@@ -81,6 +81,11 @@ CLOSED_REASONS = (
     "harness",
     "gui",
 )
+# spec/09 CF-022: gaps of the node (spec/11 §2) that fail a script in some runs and not in others, each with the
+# words the node writes to its log when it was the gap. Without them a failure is not put down to it.
+BY_CHANCE = {
+    "U54": "decode queue full",
+}
 FIELDS = {
     "name",
     "upstream",
@@ -91,6 +96,7 @@ FIELDS = {
     "status",
     "reason",
     "gate",
+    "by_chance",
     "milestone",
     "tree_skip",
     "nodepin_needs",
@@ -215,6 +221,13 @@ def validate(rows, profiles=None):
                 err("a closed skip has no gate and no milestone")
         else:
             err(f"status/reason {status!r}/{reason!r} is not allowed")
+        if "by_chance" in row:
+            if row["by_chance"] not in BY_CHANCE:
+                err(f"by_chance must be one of {sorted(BY_CHANCE)}")
+            if status != "run":
+                err("`by_chance` is for a run row: a skip is not required to pass")
+            if not row.get("note"):
+                err("`by_chance` needs a note that says what in the script meets the gap")
         if "milestone" in row:
             if row["milestone"] not in MILESTONES:
                 err(f"milestone must be one of {list(MILESTONES)}")
