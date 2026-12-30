@@ -104,7 +104,7 @@ rustix = { version = "=1.1.6", default-features = false, features = ["std"] }
 # links it (deps/rbw-launcher.allow). `unicode-perl` is `\d`, `\s` and `\w` as Python reads them. Without `perf` it builds
 # neither memchr nor aho-corasick, only its own two crates; Cargo.lock lists those two all the same, because `regex`
 # names them for `perf` (`cargo tree -p rbw-launcher-conformance` does not).
-regex = { version = "=1.13.1", default-features = false, features = ["std", "unicode-perl"] }
+regex = { version = "=1.13.2", default-features = false, features = ["std", "unicode-perl"] }
 # SQLite, for `wallet.dat` (rbw-walletdb): `bundled` compiles SQLite 3.54.1 from the source inside `libsqlite3-sys`
 # with `cc`, offline, and never looks for the system's library; `backup` is the backup API `backupwallet` uses. The
 # compile options are ours (`tools/sqlite-flags.sh`), and the crate refuses to run without them. `libsqlite3-sys`'
