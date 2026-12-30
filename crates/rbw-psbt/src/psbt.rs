@@ -131,6 +131,38 @@ impl PartiallySignedTransaction {
         self.version
     }
 
+    /// This PSBT in version 0, for a program that knows no other, or reads version 2 wrongly. It is of the same transaction. What
+    /// only version 2 has is left out: what may be changed, and which lock time an input requires, of which the one that comes
+    /// out of them stays. `None` when none does.
+    ///
+    /// Core has nothing like it.
+    pub fn to_version_0(&self) -> Option<Self> {
+        let lock_time = self.compute_time_lock()?;
+        let mut psbt = self.clone();
+        psbt.version = PsbtVersion::V0;
+        psbt.tx_modifiable = None;
+        psbt.fallback_locktime = Some(lock_time);
+        psbt.inputs.iter_mut().for_each(PsbtInput::make_version_0);
+        for output in &mut psbt.outputs {
+            output.set_version(PsbtVersion::V0);
+        }
+        Some(psbt)
+    }
+
+    /// The way back: this PSBT gets the version of another one of the same transaction, and what only version 2 has as it is
+    /// there. Whether it is of the same transaction is the caller's to know.
+    pub fn take_version_of(&mut self, other: &Self) {
+        self.version = other.version;
+        self.tx_modifiable = other.tx_modifiable;
+        self.fallback_locktime = other.fallback_locktime;
+        for (input, from) in self.inputs.iter_mut().zip(&other.inputs) {
+            input.take_version_of(from);
+        }
+        for output in &mut self.outputs {
+            output.set_version(other.version);
+        }
+    }
+
     /// `ComputeTimeLock` (`core:src/psbt.cpp:86-118`): the transaction's lock time. `None` when one input requires a time and
     /// another a height. That cannot be in version 0, whose inputs require nothing.
     pub fn compute_time_lock(&self) -> Option<u32> {

@@ -31,6 +31,7 @@ struct Inner {
     /// Blocks whose greatest time is less are passed over; without it none is.
     born: Option<i64>,
     blocks: Vec<BlockHash>,
+    times: Vec<i64>,
     max_times: Vec<i64>,
 }
 
@@ -106,6 +107,7 @@ impl Listener for Ear {
             inner.watched.unconfirmed.remove(&transaction.txid());
         }
         inner.blocks.push(block.hash);
+        inner.times.push(block.time);
         inner.max_times.push(block.chain_time_max);
         inner.events.push(Connected(block.height));
         Ok(())
@@ -237,6 +239,10 @@ fn a_block_is_told_and_then_the_tip() {
     assert_eq!(stage.follow(), [Connected(4), Tip]);
     let inner = stage.ear.lock();
     assert_eq!(inner.blocks, [convert::block_hash(&tip)]);
+    let header = rbw_chainlink::ChainSource::header(stage.node.as_ref(), &tip)
+        .unwrap()
+        .unwrap();
+    assert_eq!(inner.times, [i64::from(header.time)]);
     assert_eq!(
         inner.max_times,
         [stage.node.max_time(&tip).unwrap().unwrap()]

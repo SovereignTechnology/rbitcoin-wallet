@@ -71,6 +71,12 @@ impl RawBlock {
         BlockHash::from_bytes(prev.unwrap_or_default())
     }
 
+    /// The time in its header.
+    pub fn time(&self) -> u32 {
+        let time = self.bytes.get(68..72).and_then(|time| time.try_into().ok());
+        u32::from_le_bytes(time.unwrap_or_default())
+    }
+
     /// The header.
     pub fn header(&self) -> &[u8] {
         self.bytes.get(..HEADER_SIZE).unwrap_or_default()
@@ -181,6 +187,7 @@ mod tests {
         let mut header = [0u8; 80];
         header[4..36].fill(0x22);
         header[36..68].copy_from_slice(&merkle_root(&[txid]));
+        header[68..72].copy_from_slice(&[4, 3, 2, 1]);
         let hash = BlockHash::from_bytes(sha256d(&[&header]));
         let mut bytes = header.to_vec();
         bytes.push(1);
@@ -195,6 +202,7 @@ mod tests {
         assert_eq!(block.hash(), &hash);
         assert_eq!(block.bytes(), bytes.as_slice());
         assert_eq!(block.prev(), BlockHash::from_bytes([0x22; 32]));
+        assert_eq!(block.time(), 0x0102_0304);
         // No header.
         assert!(RawBlock::checked(bytes[..79].to_vec(), &hash).is_none());
         // A header and nothing else.

@@ -105,9 +105,9 @@ with label `""` and purpose `receive` (same lines). Verified by: `test/functiona
 marked conflicted with that block (`MarkConflicted`) before the add (core:src/wallet/wallet.cpp:1235-1298).
 Verified by: `test/functional/wallet_txn_doublespend.py`, `test/functional/wallet_txn_clone.py`.
 
-**WT-122** MUST. A database write failure during this add raises Core's "DB error adding transaction to wallet, write
-failed" (core:src/wallet/wallet.cpp:1235-1298) and does not leave a half-written record. Verified by: `differential`
-(fault injection on rbw only; compare message).
+**WT-122** MUST. A database write failure during this add does not leave a half-written record, and ends the wallet's
+process with the reason (`04` CS-029). Core's text here is "DB error adding transaction to wallet, write failed"
+(core:src/wallet/wallet.cpp:1235-1298). Verified by: `rbw-wallet` `tests/unwritten.rs`.
 
 **WT-123** MUST. `AddToWallet` (core:src/wallet/wallet.cpp:1078-1201): for a new transaction set `nTimeReceived`,
 order position, `nTimeSmart`, spends index, malleated-variant metadata sync and birth time, then write the full
@@ -358,8 +358,13 @@ target feerate) are computed with Core's `MiniMiner` semantics (`calculateIndivi
 `calculateCombinedBumpFee`, core:src/node/interfaces.cpp:705-723; used at core:src/wallet/spend.cpp:270, 512, 794).
 rbitcoin has no RPC for this; rbw computes it from the node's mempool graph (04a, CC table). Failure is "Failed to
 calculate bump fees, because unconfirmed UTXOs depend on an enormous cluster of unconfirmed transactions."
-(core:src/wallet/spend.cpp:796). Verified by: `src/test/miniminer_tests.cpp`,
-`test/functional/wallet_spend_unconfirmed.py`.
+(core:src/wallet/spend.cpp:796, core:src/wallet/feebumper.cpp:86), but in `sendall` (WT-460). The node is asked only
+about outputs whose transaction the wallet does not have in a block, for automatic and preselected inputs, `sendall`
+and a bump alike; any other costs nothing. Core asks about all of them, and its own mempool knows no transaction of a
+block. Here the answer comes from another process, and the wallet would pay what it says. Verified by:
+`src/test/miniminer_tests.cpp`, `test/functional/wallet_spend_unconfirmed.py`,
+`a_coin_of_a_block_has_no_ancestors_to_pay_for` in `crates/rbw-wallet/src/tests/send_rpc.rs`, and
+`a_bump_pays_for_no_parent_of_a_block` in `crates/rbw-wallet/src/tests/bump_rpc.rs`.
 
 ### 4.4 Subtract fee from outputs
 
@@ -505,15 +510,20 @@ recipients, maps a creation failure to `-6` with Core's message, and commits (co
 
 ### 4.7 sendall
 
-**WT-460** MUST. `sendall` (core:src/wallet/rpc/spend.cpp:1377-1586): resolves the feerate first (a user feerate
-below the minimum is `-8` "Fee rate (%s) is lower than the minimum fee rate setting (%s)." with the hint when the
-reason is the required fee; fallback needed but disabled is `-4`); with `inputs` it refuses `send_max`, `minconf`,
-`maxconf`, spent inputs and foreign inputs with Core's texts; otherwise it takes every available coin, skipping
-those that cannot pay for themselves when `send_max`. It estimates the signed size, subtracts the size fee and the
-combined bump fee (WT-423), refuses a fee above `-maxtxfee`, a non-positive effective value, weight above the cap,
-assigned amounts above the inputs, and a negative remainder, each with Core's text; it splits the remainder equally
-among recipients without amount, the remainder of the division to the first, and refuses dust outputs at the node's
-dust feerate. Verified by: `test/functional/wallet_sendall.py`.
+**WT-460** MUST. `sendall` (core:src/wallet/rpc/spend.cpp:1377-1586): resolves the feerate first (a user feerate below
+the minimum is `-8` "Fee rate (%s) is lower than the minimum fee rate setting (%s)." with the hint when the reason is
+the required fee; fallback needed but disabled is `-4`); with `inputs` it refuses `send_max`, `minconf`, `maxconf`,
+spent inputs and foreign inputs with Core's texts; otherwise it takes every available coin, skipping those that cannot
+pay for themselves when `send_max`. It estimates the signed size, subtracts the size fee and the combined bump fee
+(WT-423), refuses a fee above `-maxtxfee`, a non-positive effective value, weight above the cap, assigned amounts
+above the inputs, and a negative remainder, each with Core's text; it splits the remainder equally among recipients
+without amount, the remainder of the division to the first, and refuses dust outputs at the node's dust feerate. The
+fee that is held to `-maxtxfee` is the size fee and the bump fee together, as `CreateTransaction` holds it. Core's
+`sendall` compares the size fee alone. The two together are compared after every refusal of Core's, so that a call it
+refuses has its answer, and one for which it makes a transaction above the cap has the fee error. A bump fee that
+cannot be calculated is taken for nothing, as Core's `sendall` takes it (core:src/wallet/rpc/spend.cpp:1519-1520): the
+size fee is then all that is paid. Verified by: `test/functional/wallet_sendall.py`, and
+`sendall_counts_its_ancestors_against_the_limit` in `crates/rbw-wallet/src/tests/send_rpc.rs`.
 
 ### 4.8 Node policy the wallet depends on
 
@@ -746,7 +756,7 @@ rbitcoin has no submit that skips relay (`sendrawtransaction` is live accept and
 rbitcoin:docs/rpc.md:177, 183), so submitting would announce the wallet's transactions at startup. rbw instead reads
 their mempool state from the node (04a section 6) and leaves them to the WT-705 timer. On regtest it MAY submit, so
 harnesses that restart nodes with `-persistmempool=0` see Core's mempool contents. Verified by:
-`probe:startup-resubmit-no-relay`, `test/functional/wallet_balance.py`.
+`probe:startup-resubmit-no-relay`, `rbw-wallet` `what_a_load_sends`, `test/functional/wallet_balance.py`.
 
 ## 8. Notifications (`-walletnotify`)
 
