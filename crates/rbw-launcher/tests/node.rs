@@ -1121,10 +1121,34 @@ fn a_node_that_fails_at_start_is_relayed_as_an_init_error() {
     ));
     assert_eq!(read(&node_dir.join("network")), "mainnet f9beb4d9\n");
     // What an earlier run wrote into the node's log is not relayed again: only the second error was.
+    fs::remove_file(node_dir.join("network")).unwrap();
+
+    // What the node says without `Error:`: that its chain's tip is from the future, which gets Core's text, and what
+    // it logs as an error, as it does for a damaged store.
+    for (line, expected) in [
+        (
+            "Store tip time is more than two hours ahead of the node clock. Check the clock (or --mock-time). Wipe the datadir and redo IBD only if you are sure the clock is correct.",
+            "The block database contains a block which appears to be from the future. This may be due to your computer's date and time being set incorrectly. Only rebuild the block database if you are sure that your computer's date and time are correct.",
+        ),
+        (
+            "2026-12-23T18:00:00.123Z ERROR invariant: create.loc missing",
+            "rbitcoin-node: invariant: create.loc missing",
+        ),
+    ] {
+        NodeScript {
+            fail_start: Some((line.into(), 1)),
+            ..NodeScript::default()
+        }
+        .write_to(&node_dir)
+        .unwrap();
+        sandbox.run(&[]).failed_with(&format!(
+            "Error: {expected}\nError: rbitcoin-node exited unexpectedly (exit status 1). Its log is {}.\n",
+            node_log.display()
+        ));
+    }
 
     // A configuration error of the node is not an `Error:` line (it exits 2 with `error: ...`): the
     // status and the log's path are what the launcher has to say.
-    fs::remove_file(node_dir.join("network")).unwrap();
     fs::write(node_dir.join(NodeScript::FILE_NAME), "not a script").unwrap();
     sandbox.run(&[]).failed_with(&format!(
         "Error: rbitcoin-node exited unexpectedly (exit status 2). Its log is {}.\n",

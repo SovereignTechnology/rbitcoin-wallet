@@ -2,9 +2,9 @@
 //!
 //! Both options change the node's store for good. With `datadir_cold` a part of its files is in a second directory, and
 //! the node starts only with the key and with the files where the key says; once it has run with `prune_seqsigwit` it
-//! starts only with that key (`rbitcoin:docs/operator/operations.md:373-400`). It refuses the rest in the words of its
-//! own settings and in lines that the launcher does not relay (LA-066). So the launcher looks first and says what
-//! helps, in the words of the options. It reads names of files and changes nothing.
+//! starts only with that key (`rbitcoin:docs/operator/operations.md:373-400`). It refuses the rest, one mistake at a
+//! time and in the words of its own settings. So the launcher looks first and says what helps, in the words of the
+//! options. It reads names of files and changes nothing.
 //!
 //! A second directory that belongs to another data directory is looked for as well, because the node does not notice
 //! it. It cuts files that hold more than its data directory names down to that

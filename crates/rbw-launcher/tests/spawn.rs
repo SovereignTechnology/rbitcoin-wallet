@@ -1809,6 +1809,24 @@ fn the_defaults_that_do_not_hold_are_logged() {
         .succeeded();
     let log = sandbox.log();
     assert!(!log.contains("Bitcoin Core's default"), "{log}");
+    // Core assumes the scripts of old blocks valid on these chains too, and the node does not.
+    const SCRIPTS: &str = "Z Bitcoin Core's default -assumevalid is not applied on this chain: rbitcoin-node checks the scripts of every block\n";
+    for (name, dir, options, times) in [
+        ("signet", "signet", &["-signet"][..], 1),
+        ("testnet4", "testnet4", &["-testnet4"], 1),
+        ("all", "signet", &["-signet", "-assumevalid=0"], 0),
+        ("own", "signet", &["-signet", "-signetchallenge=51"], 0),
+        ("main", ".", &["-chain=main"], 0),
+        ("regtest", "regtest", &["-regtest"], 0),
+    ] {
+        let sandbox = Sandbox::new(&format!("defaults-{name}"));
+        let datadir = format!("-datadir={}", sandbox.data());
+        let mut argv = vec![datadir.as_str(), "-printtoconsole=0"];
+        argv.extend_from_slice(options);
+        sandbox.run_raw(&argv).succeeded();
+        let log = fs::read_to_string(Path::new(&sandbox.data()).join(dir).join("debug.log"));
+        assert_eq!(log.unwrap().matches(SCRIPTS).count(), times, "{name}");
+    }
 }
 
 /// `core:src/logging.cpp:236-239`.

@@ -11,7 +11,8 @@
 
 use rbw_args::{ArgsManager, ChainType};
 use rbw_launcher_core::{
-    Finding, Verdict, evaluate, evaluate_with, init_parameter_interaction, register_options,
+    Finding, Verdict, evaluate, evaluate_with, init_parameter_interaction, option_table,
+    register_options,
 };
 
 /// A command line as the launcher sees it once Core's parameter interaction is applied: the arguments,
@@ -126,9 +127,20 @@ const FOR_FORWARDERS: &str = "for the peers that the I2P router or Tor brings";
 
 // ------------------------------------------------------------------------------------------ section 3.2
 
+/// Core's default of `option` for one chain, as the help text of its release names it: `default` for main, else
+/// `testnet3`, `testnet4` or `signet`.
+fn default_of(option: &str, chain: &str) -> String {
+    let mut rows = option_table().iter();
+    let help = rows.find(|row| row.name == option).unwrap().help;
+    let (_, value) = help.split_once(&format!("{chain}: ")).unwrap();
+    value.split([',', ')']).next().unwrap().to_owned()
+}
+
 #[test]
-fn assumevalid_maps_only_zero() {
+fn assumevalid_is_zero_or_cores_default() {
     // spec/07 section 3.2; core:src/node/chainstatemanager_args.cpp:40-46.
+    const NOT_A_HASH: &str = "the node's milestone is a block height, not a block hash; only 0, which turns the skipping of script checks off, and Bitcoin Core's default for the chain can be given";
+    let refused = |given: &str| vec![format!("Refused: {given}: {NOT_A_HASH}")];
     check(
         "-assumevalid",
         &[
@@ -136,12 +148,7 @@ fn assumevalid_maps_only_zero() {
             (&["-assumevalid=0"], &["milestone=0"]),
             (&["-noassumevalid"], &["milestone=0"]),
             (&["-assumevalid=0x0000"], &["milestone=0"]),
-            (
-                &["-assumevalid=1f"],
-                &[
-                    "Refused: -assumevalid=1f: the node's milestone is a block height, not a block hash; only 0, which turns the skipping of script checks off, can be mapped",
-                ],
-            ),
+            (&["-signet", "-assumevalid=0"], &["milestone=0"]),
             (
                 &["-assumevalid=xyz"],
                 &[
@@ -152,6 +159,45 @@ fn assumevalid_maps_only_zero() {
     );
     let long = format!("-assumevalid={}", "0".repeat(65));
     assert!(stops(&[&long]).starts_with("Error: Invalid assumevalid block hash specified (0000"));
+    assert_eq!(
+        of(&["-assumevalid=1f"], "-assumevalid"),
+        refused("-assumevalid=1f")
+    );
+    // The node has the block of Core's defaults for two of the chains (`probe:node-default-milestone`).
+    for (chain, name, has_it) in [
+        ("-chain=main", "default", true),
+        ("-testnet", "testnet3", true),
+        ("-testnet4", "testnet4", false),
+        ("-signet", "signet", false),
+    ] {
+        let hash = default_of("-assumevalid", name);
+        assert_eq!(hash.len(), 64, "{hash}");
+        let without_zeros = hash.trim_start_matches('0').to_owned();
+        for written in [&hash, &format!("0x{}", hash.to_uppercase()), &without_zeros] {
+            let given = format!("-assumevalid={written}");
+            let text = "the node checks the scripts of every block on this chain";
+            let warned = (!has_it).then(|| format!("[warning] {given}: {text}"));
+            assert_eq!(
+                of(&[chain, &given], "-assumevalid"),
+                Vec::from_iter(warned),
+                "{chain}"
+            );
+        }
+        // It is the default of that chain alone.
+        let given = format!("-assumevalid={hash}");
+        let another = if name == "default" {
+            "-testnet"
+        } else {
+            "-chain=main"
+        };
+        for argv in [
+            &[another, &given][..],
+            &["-regtest", &given],
+            &["-signet", "-signetchallenge=51", &given],
+        ] {
+            assert_eq!(of(argv, "-assumevalid"), refused(&given), "{argv:?}");
+        }
+    }
 }
 
 #[test]
@@ -217,12 +263,21 @@ fn minimumchainwork_is_cores_hex_number() {
             (&[], NONE),
             (&["-minimumchainwork=0x1f"], &["min_chain_work=1f"]),
             (&["-minimumchainwork=0"], &["min_chain_work=0"]),
+            // Core's default for the public signet is the only one that the node does not have.
+            (&["-testnet"], NONE),
+            (&["-testnet4"], NONE),
+            (&["-regtest"], NONE),
+            (&["-signet"], &["min_chain_work=1090e9dc1520"]),
+            (&["-signet", "-minimumchainwork=0"], &["min_chain_work=0"]),
+            (&["-signet", "-signetchallenge=51"], NONE),
             (
                 &["-minimumchainwork=xyz"],
                 &["Error: Invalid minimum work specified (xyz), must be up to 64 hex digits"],
             ),
         ],
     );
+    let signet = default_of("-minimumchainwork", "signet");
+    assert_eq!(signet.trim_start_matches('0'), "1090e9dc1520");
 }
 
 #[test]
@@ -1245,6 +1300,80 @@ fn a_seed_node_is_only_for_a_start_without_connect() {
     assert_eq!(of(&[&onion, PROXY], "-seednode").len(), 1);
 }
 
+/// `-signetseednode` names whom Core asks in the place of its own DNS seeds
+/// (`core:src/kernel/chainparams.cpp:499-501`).
+#[test]
+fn a_signet_seed_takes_the_place_of_the_nodes_own_seeds() {
+    const SEED: &str = "-signetseednode=1.2.3.4";
+    const CUSTOM: &str = "-signetchallenge=51";
+    check(
+        "-signetseednode",
+        &[
+            (&["-signet"], NONE),
+            (
+                &["-signet", SEED, "-signetseednode=1.2.3.5:9000"],
+                &["seed_node=1.2.3.4:38333", "seed_node=1.2.3.5:9000"],
+            ),
+            (&["-signet", CUSTOM, SEED], &["seed_node=1.2.3.4:38333"]),
+            // Core reads it on signet alone (core:src/chainparams.cpp:99-103).
+            (&[SEED], NONE),
+            (&["-regtest", "-signetseednode=seed.example"], NONE),
+            // It asks no DNS seed then.
+            (&["-signet", SEED, "-dnsseed=0"], NONE),
+            (&["-signet", SEED, "-connect=1.2.3.6"], NONE),
+            (&["-signet", SEED, "-connect=1.2.3.6", "-dnsseed=1"], NONE),
+            (&["-signet", SEED, "-onlynet=onion", TOR], NONE),
+            (
+                &["-signet", "-signetseednode=seed.example"],
+                &[
+                    "Refused: -signetseednode=seed.example: the node takes an IP address, an onion address or an I2P address here, not a host name",
+                ],
+            ),
+        ],
+    );
+    let onion = format!("-signetseednode={ONION}");
+    assert_eq!(
+        of(&["-signet", &onion], "-signetseednode"),
+        [
+            format!("seed_node={ONION}:38333"),
+            format!("[warning] {onion}: {NO_TOR}")
+        ]
+    );
+    // The node has one switch for its DNS seeds and its fixed ones.
+    check(
+        "-dnsseed",
+        &[
+            (
+                &["-signet", SEED, "-signetseednode=1.2.3.5"],
+                &[
+                    "no_seeds=1",
+                    "[warning] -signetseednode=1.2.3.4: the node's fixed seeds are off too, because it has one switch for both",
+                ],
+            ),
+            (&["-signet", SEED, "-fixedseeds=0"], &["no_seeds=1"]),
+            (&["-signet", SEED, "-connect=1.2.3.6"], &["no_seeds=1"]),
+            (&["-signet", SEED, "-connect=1.2.3.6", "-dnsseed=1"], NONE),
+            // On a signet of its own the node has no seeds, as Core has none
+            // (rbitcoin:crates/rbitcoin-node/src/run.rs:2097-2102).
+            (&["-signet", CUSTOM, SEED], NONE),
+            (&["-signet"], NONE),
+            (&[SEED], NONE),
+        ],
+    );
+    check(
+        "-fixedseeds",
+        &[
+            (&["-signet", SEED, "-fixedseeds=0"], NONE),
+            (
+                &["-signet", "-fixedseeds=0"],
+                &[
+                    "[warning] -fixedseeds=0 has no effect with rbitcoin-node: the node has one switch for its fixed seeds and its DNS seeds; -dnsseed=0 turns both off",
+                ],
+            ),
+        ],
+    );
+}
+
 /// The node has one switch for its DNS seeds and its fixed ones
 /// (`rbitcoin:crates/rbitcoin-node/src/run.rs:2078-2116`).
 #[test]
@@ -2260,6 +2389,11 @@ fn the_test_options_are_regtest_only() {
                 &["-signet", "-signetchallenge=51"],
                 &["signet_challenge=51"],
             ),
+            // Core skips white space between the bytes; the node takes none.
+            (
+                &["-signet", "-signetchallenge= 51 AE\t52 "],
+                &["signet_challenge=51ae52"],
+            ),
             (&["-signetchallenge=51"], NONE),
         ],
     );
@@ -2325,6 +2459,22 @@ fn the_mempool_limits_the_clock_and_the_fees_are_checked_as_core_checks_them() {
                 &["-mocktime=-5"],
                 &[
                     "Refused: -mocktime=-5: a mock time is a number of seconds since 1970 and cannot be negative",
+                ],
+            ),
+        ],
+    );
+    // spec/07 section 3.5; core:src/chain.h:430-436.
+    check(
+        "-maxtipage",
+        &[
+            (&[], NONE),
+            (&["-maxtipage=86400"], NONE),
+            (&["-maxtipage=100"], &["max_tip_age=100"]),
+            (&["-maxtipage=0"], &["max_tip_age=0"]),
+            (
+                &["-maxtipage=-1"],
+                &[
+                    "Refused: -maxtipage=-1: the node takes no number below 0 here: it cannot be kept in its initial download for good",
                 ],
             ),
         ],

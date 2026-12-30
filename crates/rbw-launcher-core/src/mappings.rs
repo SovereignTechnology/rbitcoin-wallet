@@ -13,7 +13,8 @@
 //! node's listeners ([`net`]), and with `-maxconnections`, `-i2psam`, `-listenonion` and `-discover` they say who can
 //! reach the node ([`Inbound`]); `-proxy` and `-onion` are its two SOCKS proxies ([`proxies`]), and with `-connect`,
 //! `-onlynet`, `-i2psam` and `-cjdnsreachable` they say whom it can connect to ([`Reach`]). Each node key is written by
-//! one function only, so that no line is written twice; `listen` is `-bind`'s and `-listen`'s together, one line each.
+//! one function only, so that no line is written twice. Two keys can be there more than once, and each option has its
+//! own lines: `listen` for `-bind` and `-listen`, and `seed_node` for `-seednode` and `-signetseednode`.
 //!
 //! An address is taken as Core takes one that it may not look up: `SplitHostPort` and then an IP literal
 //! (`Lookup` with `fAllowLookup = false`, `core:src/netbase.cpp:191-214`). Literals are the ones Rust's
@@ -23,7 +24,9 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::os::unix::ffi::OsStrExt;
 
 use rbw_args::{ArgsError, ArgsManager, ChainType};
-use rbw_coreutil::{SafeChars, sanitize_bytes, split_host_port_parts, to_integral};
+use rbw_coreutil::{
+    SafeChars, hex_str, sanitize_bytes, split_host_port_parts, to_integral, try_parse_hex,
+};
 
 use crate::disk_space::MAIN_CHAIN;
 use crate::disposition::{NodeConf, Verdict};
@@ -93,6 +96,7 @@ fn function(id: &str) -> Option<MapFn> {
         "limitclustercount" => limitclustercount,
         "limitclustersize" => limitclustersize,
         "mocktime" => mocktime,
+        "maxtipage" => maxtipage,
         "uacomment" => uacomment,
         "dustrelayfee" => dustrelayfee,
         "minrelaytxfee" => minrelaytxfee,
@@ -100,6 +104,7 @@ fn function(id: &str) -> Option<MapFn> {
         "blockversion" => blockversion,
         "testactivationheight" => testactivationheight,
         "signetchallenge" => signetchallenge,
+        "signetseednode" => signetseednode,
         _ => return None,
     };
     Some(function)
@@ -347,9 +352,53 @@ fn endpoint(
 
 // ------------------------------------------------------------------------------------- general (section 3.2)
 
-/// `-assumevalid` (section 3.2): `0` is `milestone=0`, the node's switch for full script checks; any other
-/// hash is refused, since the node's explicit milestone is a height
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:2015-2020`, `:787-801`). Core's check:
+/// Whether the chain is the public signet, the only one for which Core has values built in
+/// (`core:src/kernel/chainparams.cpp:466-490`). An error here has ended the start before.
+fn is_public_signet(args: &ArgsManager, chain: ChainType) -> bool {
+    let custom = args.get_args("-signetchallenge");
+    chain == ChainType::Signet && custom.is_ok_and(|challenge| challenge.is_empty())
+}
+
+/// Core's default for `-assumevalid`, the block up to which it checks no scripts
+/// (`core:src/kernel/chainparams.cpp:142`, `:272`, `:379`, `:476`), and whether the node checks none up to the same
+/// block by itself (`rbitcoin:crates/rbitcoin-consensus/src/params.rs:627-687`). `None` where Core has no such block.
+/// The node's can be another with each of its releases, so `probe:node-default-milestone` asks it.
+fn assumed_valid(args: &ArgsManager, chain: ChainType) -> Option<(&'static str, bool)> {
+    Some(match chain {
+        ChainType::Main => (
+            "00000000000000000000748969ec33043c0e52a763c6dd5193861f559f2c72e3",
+            true,
+        ),
+        ChainType::Testnet => (
+            "00000000b318a3703d14a844c55ef507f4c2fc8f8766e24271fd43c180c51637",
+            true,
+        ),
+        ChainType::Testnet4 => (
+            "0000000021df65b91665a342e26ceb05e54826ad7d8fcd40316230058fa3b865",
+            false,
+        ),
+        ChainType::Signet if is_public_signet(args, chain) => (
+            "00000002a5e0ba0498f1e9f4591af0b66b63c654665efe65206fd0ae7bbaf923",
+            false,
+        ),
+        ChainType::Signet | ChainType::Regtest => return None,
+    })
+}
+
+/// Whether the node checks the scripts of blocks for which Core has their validity built in (decision D12).
+pub(crate) fn checks_more_scripts(args: &ArgsManager, chain: ChainType) -> bool {
+    assumed_valid(args, chain).is_some_and(|(_, node_too)| !node_too)
+}
+
+/// Hex digits without the zeros before them.
+fn significant(digits: &[u8]) -> &[u8] {
+    let zeros = digits.iter().take_while(|digit| **digit == b'0').count();
+    digits.get(zeros..).unwrap_or_default()
+}
+
+/// `-assumevalid` (section 3.2): `0` is `milestone=0`, the node's switch for full script checks. Core's own default
+/// changes nothing, and is warned about where the node does not have it. Any other hash is refused, since the node's
+/// explicit milestone is a height (`rbitcoin:crates/rbitcoin-node/src/config.rs:2015-2020`, `:787-801`). Core's check:
 /// `core:src/node/chainstatemanager_args.cpp:40-46`.
 fn assumevalid(ctx: &Ctx<'_>) -> Out {
     let Some(value) = ctx.args.get_arg("-assumevalid")? else {
@@ -365,11 +414,22 @@ fn assumevalid(ctx: &Ctx<'_>) -> Out {
             ],
         ));
     };
-    if digits.iter().any(|digit| *digit != b'0') {
-        let reason = "the node's milestone is a block height, not a block hash; only 0, which turns the skipping of script checks off, can be mapped";
-        return Err(refuse("-assumevalid", &value, reason));
+    let hash = significant(digits);
+    if hash.is_empty() {
+        return Ok(vec![conf("milestone", "0")]);
     }
-    Ok(vec![conf("milestone", "0")])
+    let default = assumed_valid(ctx.args, ctx.chain);
+    match default.filter(|(core, _)| hash.eq_ignore_ascii_case(significant(core.as_bytes()))) {
+        Some((_, true)) => Ok(Vec::new()),
+        Some((_, false)) => {
+            let text = "the node checks the scripts of every block on this chain";
+            Ok(vec![warning("-assumevalid", &value, text)])
+        }
+        None => {
+            let reason = "the node's milestone is a block height, not a block hash; only 0, which turns the skipping of script checks off, and Bitcoin Core's default for the chain can be given";
+            Err(refuse("-assumevalid", &value, reason))
+        }
+    }
 }
 
 /// `-maxmempool` (section 3.2): `mempool_size_mb`, the same number
@@ -408,12 +468,18 @@ fn maxmempool(ctx: &Ctx<'_>) -> Out {
     Ok(vec![conf("mempool_size_mb", megabytes.to_string())])
 }
 
+/// Core's default for `-minimumchainwork` on the public signet (`core:src/kernel/chainparams.cpp:475`).
+const SIGNET_CHAIN_WORK: &str = "1090e9dc1520";
+
 /// `-minimumchainwork` (section 3.2): `min_chain_work`, which reads the same hex number
 /// (`rbitcoin:crates/rbitcoin-node/src/config.rs:2246-2264`). Core's check:
-/// `core:src/node/chainstatemanager_args.cpp:32-38`.
+/// `core:src/node/chainstatemanager_args.cpp:32-38`. The node has Core's defaults built in for every chain but the
+/// public signet (`rbitcoin:crates/rbitcoin-consensus/src/params.rs:688-704`), where it is written.
 fn minimumchainwork(ctx: &Ctx<'_>) -> Out {
     let Some(value) = ctx.args.get_arg("-minimumchainwork")? else {
-        return Ok(Vec::new());
+        let default = is_public_signet(ctx.args, ctx.chain);
+        let line = default.then(|| conf("min_chain_work", SIGNET_CHAIN_WORK));
+        return Ok(line.into_iter().collect());
     };
     let Some(digits) = from_user_hex(&value) else {
         return Err(invalid(
@@ -1551,33 +1617,68 @@ fn connect(ctx: &Ctx<'_>) -> Out {
     Ok(out)
 }
 
-/// `-seednode` (section 3.3): each value is `seed_node`, an address with its port
-/// (`rbitcoin:crates/rbitcoin-node/src/run.rs:4017-4030`). Core looks a name up; the node would pass over it with a
-/// line in its own log, so it is refused. With `-connect` Core ignores the option, and says so where that names
-/// somebody (`core:src/init.cpp:2328-2341`).
-fn seednode(ctx: &Ctx<'_>) -> Out {
-    let args = ctx.args;
-    let values = args.get_args("-seednode")?;
-    let pinned = args.get_args("-connect")?;
-    if args.is_arg_negated("-connect") || !pinned.is_empty() {
-        let somebody = pinned.len() > 1 || pinned.iter().any(|peer| peer != b"0");
-        let line = b"-seednode is ignored when -connect is used".to_vec();
-        let said = somebody && !values.is_empty();
-        return Ok(said.then_some(Verdict::Note(line)).into_iter().collect());
-    }
-    let reach = Reach::read(args)?;
+/// Whether `-connect` is given, in any form: the node, as Core, then looks for no other peers.
+fn is_pinned(args: &ArgsManager) -> Result<bool, ArgsError> {
+    Ok(args.is_arg_negated("-connect") || !args.get_args("-connect")?.is_empty())
+}
+
+/// The lines for the values of `option`, `-seednode` or `-signetseednode`: each is `seed_node`, an address with its
+/// port (`rbitcoin:crates/rbitcoin-node/src/run.rs:4017-4030`). Core looks a name up; the node would pass over it with
+/// a line in its own log, so it is refused.
+fn seed_nodes(ctx: &Ctx<'_>, option: &str) -> Out {
+    let reach = Reach::read(ctx.args)?;
     let mut out = Vec::new();
-    for raw in &values {
-        let peer = peer("-seednode", raw, ctx.chain)?;
+    for raw in &ctx.args.get_args(option)? {
+        let peer = peer(option, raw, ctx.chain)?;
         if peer.net == "name" {
             let reason = "the node takes an IP address, an onion address or an I2P address here, not a host name";
-            return Err(refuse("-seednode", raw, reason));
+            return Err(refuse(option, raw, reason));
         }
         out.push(conf("seed_node", peer.value));
         let problem = reach.as_ref().and_then(|reach| reach.no_way(peer.net));
-        out.extend(problem.map(|problem| warning("-seednode", raw, problem)));
+        out.extend(problem.map(|problem| warning(option, raw, problem)));
     }
     Ok(out)
+}
+
+/// `-seednode` (section 3.3): [`seed_nodes`]. With `-connect` Core ignores the option, and says so where that names
+/// somebody (`core:src/init.cpp:2328-2341`).
+fn seednode(ctx: &Ctx<'_>) -> Out {
+    let args = ctx.args;
+    if is_pinned(args)? {
+        let pinned = args.get_args("-connect")?;
+        let somebody = pinned.len() > 1 || pinned.iter().any(|peer| peer != b"0");
+        let line = b"-seednode is ignored when -connect is used".to_vec();
+        let said = somebody && !args.get_args("-seednode")?.is_empty();
+        return Ok(said.then_some(Verdict::Note(line)).into_iter().collect());
+    }
+    seed_nodes(ctx, "-seednode")
+}
+
+/// `-signetseednode` (section 3.5): on signet, whom Core asks in the place of its own DNS seeds
+/// (`core:src/chainparams.cpp:99-103`, `core:src/kernel/chainparams.cpp:499-501`), and so not with `-dnsseed=0`. It
+/// looks up `x9.` and the value, which finds nothing for an address, and then connects to it to ask it for others
+/// (`core:src/net.cpp:2408-2435`), as it does with a `-seednode`: these are [`seed_nodes`] too. [`dnsseed`] turns the
+/// node's own seeds off.
+fn signetseednode(ctx: &Ctx<'_>) -> Out {
+    let asked = ctx.args.get_bool_arg_or("-dnsseed", true)? && !is_pinned(ctx.args)?;
+    if ctx.chain != ChainType::Signet || !asked {
+        return Ok(Vec::new());
+    }
+    seed_nodes(ctx, "-signetseednode")
+}
+
+/// The first value of `-signetseednode`, where it is given in the place of the seeds that the node has built in: those
+/// of the public signet (`rbitcoin:crates/rbitcoin-node/src/run.rs:2097-2102`).
+fn instead_of_seeds(args: &ArgsManager, chain: ChainType) -> Option<Vec<u8>> {
+    let given = args.get_args("-signetseednode").unwrap_or_default();
+    let first = given.into_iter().next();
+    first.filter(|_| is_public_signet(args, chain))
+}
+
+/// Whether the node uses the seeds it has built in, the DNS seeds and the fixed ones: it has one switch for both.
+pub(crate) fn has_seeds(args: &ArgsManager, chain: ChainType) -> Result<bool, ArgsError> {
+    Ok(args.get_bool_arg_or("-dnsseed", true)? && instead_of_seeds(args, chain).is_none())
 }
 
 /// `-dnsseed` (section 3.3): off, it is `no_seeds=1`, the node's one switch for its DNS seeds and its fixed ones
@@ -1587,10 +1688,19 @@ fn seednode(ctx: &Ctx<'_>) -> Out {
 /// It is off by itself where `-onlynet` leaves neither IPv4 nor IPv6 (`core:src/init.cpp:865-874`). There Core finds
 /// its first peers among the fixed seeds, and so does the node, which asks no DNS seed then. The line would leave it
 /// nobody to connect to, so it is written there for `-fixedseeds=0` alone. With `-connect` neither is used.
+///
+/// It is written for `-signetseednode` too, which names others in the place of Core's DNS seeds.
 fn dnsseed(ctx: &Ctx<'_>) -> Out {
+    const BOTH: &str = "the node's fixed seeds are off too, because it has one switch for both";
     let args = ctx.args;
-    let pinned = args.is_arg_negated("-connect") || !args.get_args("-connect")?.is_empty();
+    let pinned = is_pinned(args)?;
+    let fixed = args.get_bool_arg_or("-fixedseeds", true)?;
     if args.get_bool_arg_or("-dnsseed", true)? {
+        if let Some(first) = instead_of_seeds(args, ctx.chain).filter(|_| !pinned) {
+            let mut out = vec![conf("no_seeds", "1")];
+            out.extend(fixed.then(|| warning("-signetseednode", &first, BOTH)));
+            return Ok(out);
+        }
         let ignored = pinned && args.is_arg_set("-dnsseed") && args.is_arg_set("-proxy");
         // core:src/init.cpp:2343-2345
         let line = b"-dnsseed is ignored when -connect is used and -proxy is specified".to_vec();
@@ -1599,14 +1709,12 @@ fn dnsseed(ctx: &Ctx<'_>) -> Out {
     let nets = args.get_args("-onlynet")?;
     let clearnet =
         |net: &Vec<u8>| net.eq_ignore_ascii_case(b"ipv4") || net.eq_ignore_ascii_case(b"ipv6");
-    let fixed = args.get_bool_arg_or("-fixedseeds", true)?;
     if !(pinned || nets.is_empty() || nets.iter().any(clearnet)) && fixed {
         return Ok(Vec::new());
     }
     let mut out = vec![conf("no_seeds", "1")];
     if fixed && !pinned {
-        let text = "the node's fixed seeds are off too, because it has one switch for both";
-        out.push(warning("-dnsseed", b"0", text));
+        out.push(warning("-dnsseed", b"0", BOTH));
     }
     Ok(out)
 }
@@ -2331,6 +2439,21 @@ fn mocktime(ctx: &Ctx<'_>) -> Out {
     Ok(vec![conf("mock_time", seconds.to_string())])
 }
 
+/// `-maxtipage` (section 3.5): `max_tip_age`, the same number of seconds. With a negative one no tip is recent for Core
+/// but one from the future, so that its initial download does not end (`core:src/validation.cpp:3291-3298`,
+/// `core:src/chain.h:431-436`). The node takes none (`rbitcoin:crates/rbitcoin-node/src/config.rs:2104-2112`).
+fn maxtipage(ctx: &Ctx<'_>) -> Out {
+    // core:src/kernel/chainstatemanager_opts.h:24
+    const DEFAULT: i64 = 24 * 60 * 60;
+    let age = ctx.args.get_int_arg_or("-maxtipage", DEFAULT)?;
+    if age < 0 {
+        let reason = "the node takes no number below 0 here: it cannot be kept in its initial download for good";
+        return Err(refuse("-maxtipage", &shown(ctx)?, reason));
+    }
+    let line = (age != DEFAULT).then(|| conf("max_tip_age", age.to_string()));
+    Ok(line.into_iter().collect())
+}
+
 /// `-uacomment` (section 3.5): each value is a `ua_comment` line
 /// (`rbitcoin:crates/rbitcoin-node/src/config.rs:1877`). Core's check of the characters:
 /// `core:src/init.cpp:1732-1737`. Its check of the whole string's length (`:1738-1742`) needs the node's
@@ -2538,17 +2661,22 @@ fn testactivationheight(ctx: &Ctx<'_>) -> Out {
 /// `-signetchallenge` (section 3.5): `signet_challenge`, on signet, where Core reads it and the start
 /// sequence has checked that it is one hex string (`core:src/chainparams.cpp:99-113`). On another chain
 /// Core ignores it, and the node would refuse the key
-/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:928-934`).
+/// (`rbitcoin:crates/rbitcoin-node/src/config.rs:928-934`). Core skips white space between the bytes
+/// (`core:src/util/strencodings.cpp:49-66`) and the node does not take it, so what is written is the bytes that Core
+/// reads.
 fn signetchallenge(ctx: &Ctx<'_>) -> Out {
     if ctx.chain != ChainType::Signet {
         return Ok(Vec::new());
     }
     let values = ctx.args.get_args("-signetchallenge")?;
-    Ok(values
-        .into_iter()
-        .take(1)
-        .map(|challenge| conf("signet_challenge", challenge))
-        .collect())
+    let line = |challenge: Vec<u8>| {
+        let read = utf8(&challenge).and_then(try_parse_hex);
+        conf(
+            "signet_challenge",
+            read.map_or(challenge, |bytes| hex_str(&bytes).into_bytes()),
+        )
+    };
+    Ok(values.into_iter().take(1).map(line).collect())
 }
 
 #[cfg(test)]

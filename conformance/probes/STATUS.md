@@ -6,7 +6,7 @@ Every `probe:<name>` cited in `spec/`, and whether the probe run in `core-32.1/r
 our own programs a test of theirs, settles it.
 A requirement whose only verification is a probe marked *not run* is not yet verified.
 
-Cited: 144. Answered: 129. Partly: 8. Not run: 7.
+Cited: 145. Answered: 130. Partly: 8. Not run: 7.
 
 | Probe | Cited in | Status | Finding |
 |---|---|---|---|
@@ -93,6 +93,7 @@ Cited: 144. Answered: 129. Partly: 8. Not run: 7.
 | `node-budget` | 01 | answered | With the budget set to two, six calls at once never have more than two at the node, and all are answered. Long polls are outside the budget. |
 | `node-cluster-size-units` | 07 | answered | kvB, as Core's: with 1 a chain of transactions ends at 960 virtual bytes and with 2 at 1920, the next one being too many; `getmempoolinfo.limitclustersize` says 1000 and 2000. |
 | `node-conf-keys` | 08 | not run |  |
+| `node-default-milestone` | 07 | answered | By both programs' help it is Core's own block on mainnet and testnet3. On testnet4, signet, testnet5 and regtest the node has none and checks the scripts of every block. |
 | `node-down-28` | 01 | answered | Before the node serves, and again after it is gone, a forwarded call is -28 `Waiting for the node`, and so is making, loading or restoring a wallet, which leaves no folder. What the edge answers itself goes on. |
 | `node-dualstack-listen` | 07 | answered | They do not: the `[::]` listener takes IPv4 as well, and the node ends with status 1 and `Error: Unable to bind to 0.0.0.0:<port> on this computer.` The launcher therefore leaves the second line out there (LA-072). |
 | `node-env-scrub` | 06, 07 | answered | The node starts with `PATH` and nothing else, and so does every child of ours, whatever is in the launcher's environment. |

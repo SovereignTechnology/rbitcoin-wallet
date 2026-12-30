@@ -151,8 +151,10 @@ default_varies = true
 mapping = "assumevalid"
 conversion = "fn"
 node_key = "milestone"
-refused_when = "any hash other than 0: the node's explicit milestone is height-only"
-note = "0 -> milestone=0. Unset -> the node's anchored default milestone (rbitcoin:crates/rbitcoin-node/src/cli.rs:405-410). Any other hash refused: the node's explicit milestone is height-only"
+function = "Core's own default changes nothing: the node has the same block for mainnet and testnet3"
+refused_when = "any hash but 0 and Core's default for the chain: the node's explicit milestone is height-only"
+warning = "on signet and testnet4 the node has no such block, and checks the scripts of every one"
+note = "0 -> milestone=0. Unset or Core's default -> the node's anchored default milestone (rbitcoin:crates/rbitcoin-node/src/cli.rs:405-410), which signet and testnet4 have not. Any other hash refused: the node's explicit milestone is height-only"
 
 ["-blocksdir"]
 owner = "node"
@@ -279,7 +281,7 @@ default_varies = true
 mapping = "minimumchainwork"
 conversion = "fn"
 node_key = "min_chain_work"
-function = "Core checks the hex number"
+function = "Core checks the hex number; on the public signet Core's default is written, which the node does not have"
 note = "min_chain_work (rbitcoin:crates/rbitcoin-node/src/config.rs:2011)"
 
 ["-par"]
@@ -475,7 +477,7 @@ default = true
 mapping = "dnsseed"
 conversion = "fn"
 node_key = "no_seeds"
-function = "0 is not written where -onlynet leaves neither IPv4 nor IPv6, unless -fixedseeds=0 or -connect is given"
+function = "0 is not written where -onlynet leaves neither IPv4 nor IPv6, unless -fixedseeds=0 or -connect is given; it is written for -signetseednode on the public signet"
 warning = "the node's fixed seeds are off too, because it has one switch for both"
 note = "0 -> no_seeds=1 (rbitcoin:crates/rbitcoin-node/src/config.rs:2134), which also turns fixed seeds off; warned"
 
@@ -975,9 +977,10 @@ disposition = "mapped"
 requirement = "LA-043"
 default = 86400
 mapping = "maxtipage"
-conversion = "int"
+conversion = "fn"
 node_key = "max_tip_age"
-note = "max_tip_age"
+refused_when = "a negative number, which the node does not take"
+note = "max_tip_age (rbitcoin:crates/rbitcoin-node/src/config.rs:2104)"
 
 ["-printpriority"]
 owner = "node"
@@ -1393,15 +1396,20 @@ requirement = "LA-043"
 mapping = "signetchallenge"
 conversion = "fn"
 node_key = "signet_challenge"
-function = "read on signet only; one hex value (checked at start already)"
+function = "read on signet only; one hex value (checked at start already), written without the white space that Core skips"
 note = "signet_challenge; more than one value is Core's error (core:src/chainparams.cpp:105-111)"
 
 ["-signetseednode"]
 owner = "node"
-disposition = "refused"
-requirement = "LA-041"
-reason = "the node has no seed source of this kind; its seed_node is a different thing"
-note = "Core uses it as a seed source; the node's seed_node is not the same thing"
+disposition = "mapped"
+requirement = "LA-043"
+mapping = "signetseednode"
+conversion = "fn"
+node_key = "seed_node"
+function = "read on signet only, and not with -dnsseed=0 or -connect; an address goes with its port"
+refused_when = "a host name, which the node does not look up here; a value the node cannot use"
+warning = "the node cannot connect to a seed node of this network"
+note = "on signet each -> seed_node, in the place of the node's own seeds (no_seeds=1, which -dnsseed's function writes)"
 
 ["-addresstype"]
 owner = "walletd"

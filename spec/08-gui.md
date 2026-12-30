@@ -369,7 +369,7 @@ addr (`HOST:PORT`), list (repeatable), str, hex, btc (amount).
 | `sv2_tp_fee_delta` | int sat | 1000 (`rbitcoin:docs/operator/interfaces.md:326`) | Stratum v2 | node | | adv |
 | `sv2_tp_template_interval` | int s | 5 (`rbitcoin:docs/operator/interfaces.md:327`) | Stratum v2 | node | | adv |
 | `milestone` | int height | mainnet 966143 (:86) | Chain and validation | node | scripts below this height are not checked (`rbitcoin:docs/operator/storage.md:45`) | adv |
-| `min_chain_work` | hex | Core's value on mainnet, testnet3, testnet4 (:157) | Chain and validation | node | lowering it weakens the work floor for sync and relay (:157) | adv |
+| `min_chain_work` | hex | Core's value on mainnet, testnet3, testnet4 (:157); on signet the launcher writes it (`07` §3.2) | Chain and validation | node | lowering it weakens the work floor for sync and relay (:157) | adv |
 | `max_tip_age` | int s | 24 h (:145) | Chain and validation | node | | adv |
 | `check_blocks` | int | 6; ≤ 0 whole chain (:158) | Chain and validation | node | ≤ 0 checks the whole chain at every start | adv |
 | `log_level` | enum | info (:91) | Logging | node | | shown |
