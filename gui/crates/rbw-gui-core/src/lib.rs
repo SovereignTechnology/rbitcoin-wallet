@@ -9,6 +9,7 @@
 
 pub mod console;
 mod convert;
+pub mod edit;
 pub mod format;
 pub mod health;
 pub mod info;

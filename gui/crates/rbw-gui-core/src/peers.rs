@@ -455,8 +455,12 @@ impl Peers {
 
     /// The title of a column was clicked: the same one turns the order round, another starts with its smallest.
     pub fn sort_by(&mut self, column: Column) {
-        self.descending = column == self.column && !self.descending;
-        self.column = column;
+        self.set_order(column, column == self.column && !self.descending);
+    }
+
+    /// The order that was kept from the last time.
+    pub fn set_order(&mut self, column: Column, descending: bool) {
+        (self.column, self.descending) = (column, descending);
         self.sort();
     }
 
@@ -497,6 +501,13 @@ impl Peers {
     #[must_use]
     pub fn is_chosen(&self, id: i64) -> bool {
         self.selection.contains(&id)
+    }
+
+    /// The row where the arrow keys go on from.
+    #[must_use]
+    pub fn current(&self) -> Option<usize> {
+        let current = self.selection.current()?;
+        self.rows.iter().position(|peer| peer.id == *current)
     }
 
     fn chosen(&self) -> impl Iterator<Item = &Peer> {
@@ -633,8 +644,12 @@ impl Bans {
 
     /// The title of a column was clicked.
     pub fn sort_by(&mut self, column: BanColumn) {
-        self.descending = column == self.column && !self.descending;
-        self.column = column;
+        self.set_order(column, column == self.column && !self.descending);
+    }
+
+    /// The order that was kept from the last time.
+    pub fn set_order(&mut self, column: BanColumn, descending: bool) {
+        (self.column, self.descending) = (column, descending);
         self.sort();
     }
 
@@ -934,8 +949,10 @@ mod tests {
         peers.update(&json(r#"[{"id":4,"addr":"abc.onion:8333"},{"id":6}]"#));
         assert_eq!(peers.detailed().map(|peer| peer.id), Some(4));
         peers.pick(4, Pick::Only);
+        assert_eq!(peers.current(), Some(1));
         assert_eq!(peers.step(-1, false), Some(0));
         assert_eq!(peers.detailed().map(|peer| peer.id), Some(6));
+        assert_eq!(peers.current(), Some(0));
     }
 
     #[test]

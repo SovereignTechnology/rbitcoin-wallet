@@ -3,6 +3,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/rbw-gui",
     "crates/rbw-gui-core",
     "crates/rbw-gui-link",
 ]
@@ -25,6 +26,23 @@ rbw-http = { path = "../crates/rbw-http" }
 rbw-json = { path = "../crates/rbw-json" }
 
 rbw-gui-core = { path = "crates/rbw-gui-core" }
+rbw-gui-link = { path = "crates/rbw-gui-link" }
+
+# The toolkit (docs/gui-spikes.md). It draws on the CPU: no `wgpu`, so no graphics driver runs in the process that holds
+# the credential. `canvas` is for the traffic graph, `advanced` for widgets of our own.
+iced = { version = "0.14.0", default-features = false, features = [
+    "advanced", "canvas", "crisp", "thread-pool", "tiny-skia", "wayland", "x11",
+] }
+# The same without a screen, its painter, and what that paints into: for tests and measurements.
+iced_test = "0.14.0"
+iced_tiny_skia = { version = "0.14.1", default-features = false }
+tiny-skia = { version = "0.11.4", default-features = false }
+# The time a thread ran, for the measurements: what else the machine does is not in it.
+rustix = { version = "1.1.7", default-features = false, features = ["std", "time"] }
+# Where a letter with its accents ends: a text that is cut to fit is not cut in the middle of one.
+unicode-segmentation = { version = "1.14.0", default-features = false }
+# The time of day where the user is: the machine's own time zone files are read, none come with the program.
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system"] }
 
 # The lints of the daemon workspace; a workspace cannot inherit another's.
 [workspace.lints.rust]
